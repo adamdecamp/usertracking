@@ -3,10 +3,32 @@ import {normalizePrivilegedType} from './privileged-type-utils.ts';
 export const agreementArtifactKind='User Agreement';
 export const artifactKinds=['SAAR','DoD Cyber Cert',agreementArtifactKind,'8140 Cert Memo','Privileged User Training Cert','DTA Training'];
 const legacyAgreementKinds=new Set(['GEN USER AGREEMENT','GEN AND PRIV AGREEMENT']);
-export const canonicalArtifactKind=(kind:string)=>{const normalized=kind.trim().toUpperCase();if(legacyAgreementKinds.has(normalized))return agreementArtifactKind;if(normalized==='DTA TRAINING CERT')return'DTA Training';if(normalized==='8140 CERTIFICATION MEMO')return'8140 Cert Memo';if(normalized==='PRIVILEGED USER TRAINING')return'Privileged User Training Cert';return artifactKinds.find(value=>value.toUpperCase()===normalized)??kind};
+export const canonicalArtifactKind=(kind:string)=>{const normalized=kind.trim().toUpperCase();if(legacyAgreementKinds.has(normalized))return agreementArtifactKind;if(normalized==='DTA TRAINING CERT')return'DTA Training';if(normalized==='8140 CERTIFICATION MEMO')return'8140 Cert Memo';if(normalized==='PRIVILEGED USER TRAINING')return'Privileged User Training Cert';return artifactKinds.find(value=>value.toUpperCase()===normalized)??customEvidenceTypeNamed(normalized)?.name??kind};
+/** An evidence type a system adds to the built-in six: a display name, which is also its folder, and the filename code that identifies it. */
+export type CustomEvidenceType={name:string;code:string};
+let customTypes:CustomEvidenceType[]=[];
+const customEvidenceTypeNamed=(normalizedName:string)=>customTypes.find(type=>type.name.toUpperCase()===normalizedName);
+/** The filename tokens a custom code stands for: Badge_Training is BADGE then TRAINING. */
+export const customCodeTokens=(code:string)=>code.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+/**
+ * Refresh the custom evidence types every registered system defines. Recognition works from the filename before any
+ * system is known, so the types of every system are recognized; a name or code already taken keeps its first owner.
+ */
+export function registerCustomEvidenceTypes(types:readonly CustomEvidenceType[]){
+ const next:CustomEvidenceType[]=[];
+ for(const type of types)if(!next.some(item=>item.name.toUpperCase()===type.name.toUpperCase()||customCodeTokens(item.code).join('_')===customCodeTokens(type.code).join('_')))next.push({name:type.name,code:type.code});
+ if(next.length===customTypes.length&&next.every((type,index)=>type.name===customTypes[index].name&&type.code===customTypes[index].code))return;
+ customTypes=next;artifactKindCache.clear();
+}
+/** The custom evidence types currently recognized. */
+export function registeredCustomEvidenceTypes():readonly CustomEvidenceType[]{return customTypes}
+/** Every evidence type a filename can be recognized as: the built-in six, then each registered custom type. */
+export function allEvidenceKinds(){return [...artifactKinds,...customTypes.map(type=>type.name)]}
+/** The filename code for a kind: the custom code for a custom type, otherwise the built-in spelling. */
+export function evidenceFilenameCode(kind:string){const canonical=canonicalArtifactKind(kind);return customEvidenceTypeNamed(canonical.toUpperCase())?.code??(canonical==='DTA Training'?'DTA_Training':canonical.replaceAll(' ','_'))}
 export function artifactStorageFolder(kind:string){
  const canonical=canonicalArtifactKind(kind);
- return canonical==='SAAR'?'SAAR':canonical==='DoD Cyber Cert'?'DoD Cyber Cert':canonical===agreementArtifactKind?'User Agreement':canonical==='8140 Cert Memo'?'8140 Certification Memo':canonical==='Privileged User Training Cert'?'Privileged User Training':canonical==='DTA Training'?'DTA Training':undefined
+ return canonical==='SAAR'?'SAAR':canonical==='DoD Cyber Cert'?'DoD Cyber Cert':canonical===agreementArtifactKind?'User Agreement':canonical==='8140 Cert Memo'?'8140 Certification Memo':canonical==='Privileged User Training Cert'?'Privileged User Training':canonical==='DTA Training'?'DTA Training':customEvidenceTypeNamed(canonical.toUpperCase())?.name
 }
 const months=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
 const monthSpellings=[
@@ -137,6 +159,16 @@ export function legacy8570MemoFilename(filename:string){return !hasSaarMarker(fi
  */
 export function artifactKindFromFilename(filename:string){
  const cached=artifactKindCache.get(filename);if(cached!==undefined)return cached??undefined;
+ return remember(artifactKindCache,filename,recognizeArtifactKind(filename,true)??null)??undefined;
+}
+/** What the built-in rules alone make of a filename, ignoring every custom type. Used to keep custom codes unambiguous. */
+export function builtInArtifactKindFromFilename(filename:string){return recognizeArtifactKind(filename,false)}
+/** A custom type's code, found as consecutive words in the part of the name between the organization and the date. */
+function customKindFromDescriptor(descriptor:string){
+ const words=fileTokenList(descriptor);
+ return customTypes.find(type=>{const code=customCodeTokens(type.code);return code.length>0&&words.some((_,start)=>code.every((token,offset)=>words[start+offset]===token))})?.name;
+}
+function recognizeArtifactKind(filename:string,includeCustom:boolean){
  const descriptor=filenameDescriptor(filename),tokens=fileTokens(descriptor),compact=compactFilename(descriptor),has=(value:string)=>tokens.has(value);
  const trainingWords=['TRAINING','COURSE','RESPONSIBILITIES'],certificateWords=['CERT','CERTIFICATE','CERTIFICATION'],evidenceWords=[...trainingWords,...certificateWords],hasTrainingAlias=trainingWords.some(has),hasCertificateAlias=certificateWords.some(has),trainingPattern='(?:TRAINING|COURSE|RESPONSIBILITIES|CERT|CERTIFICATE|CERTIFICATION)';
  const has8140DocumentAlias=certificateWords.some(certificate=>['MEMO','LETTER'].some(document=>has(certificate)&&has(document)||compactHasPair(compact,certificate,document)));
@@ -147,7 +179,10 @@ export function artifactKindFromFilename(filename:string){
  // DTA Agreement is no longer a recognized artifact; only an explicit "User Agreement" survives a DTA marker.
  const retiredDtaAgreement=(has('DTA')||compact.includes('DATATRANSFERAGENT')||compact.includes('DTAAGREEMENT')||compact.includes('AGREEMENTDTA'))&&!has('USER')&&!compact.includes('USERAGREEMENT');
  let result:string|undefined;
+ // A custom code wins over the built-in word rules, which only guess; the SAAR marker still comes first.
+ const custom=includeCustom&&customTypes.length?customKindFromDescriptor(descriptor):undefined;
  if(hasSaarMarker(filename))result='SAAR';
+ else if(custom)result=custom;
  else if(!retiredDtaAgreement&&(has('AGREEMENT')||has('AGREEMENTS')||compact.includes('AGREEMENT')||compactHasPair(compact,'ACCEPTABLE','USE')))result='User Agreement';
  else if(has('8140')||compact.includes('8140')||has('8570'))result='8140 Cert Memo';
  else if(hasDtaTrainingAlias)result='DTA Training';
@@ -156,7 +191,7 @@ export function artifactKindFromFilename(filename:string){
  else if(has8140DocumentAlias)result='8140 Cert Memo';
  else if(hasCyberCertificateAlias)result='DoD Cyber Cert';
  else if(has('RESPONSIBILITIES')||has('COURSE'))result='Privileged User Training Cert';
- return remember(artifactKindCache,filename,result??null)??undefined;
+ return result;
 }
 export function filenameMatchesKind(filename:string,kind:string){return artifactKindFromFilename(filename)===canonicalArtifactKind(kind)}
 export function disabledSaarFilename(filename:string){return filenameMatchesKind(filename,'SAAR')&&fileTokens(filename).has('DISABLED')}
@@ -165,9 +200,8 @@ const canonicalFilePart=(value:string,maxLength=80)=>clean(value,maxLength).repl
 export function organizationArtifactStorageFolder(kind:string,organization:string){const folder=artifactStorageFolder(kind),prefix=canonicalFilePart(organization);return folder&&prefix?`${prefix} ${folder}`:undefined}
 export function canonicalManualEvidenceFilename(input:{filename:string;embeddedPdfFilename?:string;kind:string;last:string;first:string;organization:string;role?:'GEN'|'PRIV';privilegedType?:string;disabledSaar?:boolean}){
  const date=parseDate(input.filename)??parseDate(input.embeddedPdfFilename??''),kind=canonicalArtifactKind(input.kind),last=canonicalFilePart(input.last),first=canonicalFilePart(input.first),organization=canonicalFilePart(input.organization);
- if(!date||evidenceDateIsInFuture(date)||!artifactKinds.includes(kind)||!last||!first||!organization)return;
- let artifact=kind.replaceAll(' ','_');
- if(kind==='DTA Training')artifact='DTA_Training';
+ if(!date||evidenceDateIsInFuture(date)||!allEvidenceKinds().includes(kind)||!last||!first||!organization)return;
+ let artifact=evidenceFilenameCode(kind);
  if(kind==='SAAR'){
   if(input.role==='GEN')artifact='GEN_SAAR';
   else if(input.role==='PRIV'){const privilegedType=canonicalFilePart(normalizePrivilegedType(input.privilegedType??''));if(!privilegedType)return;artifact=`PRIV_${privilegedType}_SAAR`}
@@ -182,8 +216,7 @@ export function canonicalEvidenceFilename(filename:string,organizationOverride?:
  const identity=identityFromFilename(filename),organization=organizationOverride||organizationFrom(filename),date=parseDate(filename),kind=artifactKindFromFilename(filename);
  if(!identity||!organization||!date||evidenceDateIsInFuture(date)||!kind)return;
  const last=canonicalFilePart(identity.last),first=canonicalFilePart(identity.first),org=canonicalFilePart(organization),dateToken=`${String(date.getUTCDate()).padStart(2,'0')}${months[date.getUTCMonth()]}${date.getUTCFullYear()}`;if(!last||!first||!org)return;
- let artifact=kind.replaceAll(' ','_');
- if(kind==='DTA Training')artifact='DTA_Training';
+ let artifact=evidenceFilenameCode(kind);
  if(kind==='SAAR'){const markers=saarMarkers(filename);if(markers.general===!!markers.privilegedType)return;artifact=markers.general?'GEN_SAAR':`PRIV_${canonicalFilePart(normalizePrivilegedType(markers.privilegedType??''))}_SAAR`;if(artifact.includes('__'))return}
  const extension=/\.zip$/i.test(filename)?'.pdf.zip':'.pdf',target=`${last}_${first}_(${org})_${artifact}_${dateToken}${extension}`;
  return target.length<=180?target:undefined;

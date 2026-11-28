@@ -991,6 +991,24 @@ internal static class PortableStorageTests
             try { storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", invalid)); } catch (InvalidDataException) { rejectedWindow = true; }
             Assert(rejectedWindow && storage.ReadManifest("mapping-key").Contains("\"retentionYears\":7"), "An invalid " + invalidWindow.Key + " must be rejected without replacing the verified database.");
         }
+        Func<string, string, Dictionary<string, object>> customType = (name, code) => new Dictionary<string, object> { { "name", name }, { "code", code } };
+        var badgePolicy = new Dictionary<string, object> { { "requirements", new object[] { requirement("SAAR", null), requirement("Badge Training", 6) } }, { "customTypes", new object[] { customType("Badge Training", "Badge_Training") } } };
+        storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", badgePolicy));
+        Assert(storage.ReadManifest("mapping-key").Contains("\"customTypes\"") && PortableStorage.KnownCustomTypeName("badge training") == "Badge Training" && PortableStorage.AllArtifactDirectoryNames().Contains("Badge Training"), "A system's custom evidence types must survive the round trip, and the launcher must learn their folder names.");
+        var invalidCustomPolicies = new Dictionary<string, object>[] {
+            new Dictionary<string, object> { { "requirements", new object[] { requirement("SAAR", null), requirement("Badge Training", 6) } } },
+            new Dictionary<string, object> { { "requirements", new object[] { requirement("SAAR", null) } }, { "customTypes", new object[] { customType("User Agreement", "Signed_Form") } } },
+            new Dictionary<string, object> { { "requirements", new object[] { requirement("SAAR", null) } }, { "customTypes", new object[] { customType("Archive", "Archive_Form") } } },
+            new Dictionary<string, object> { { "requirements", new object[] { requirement("SAAR", null) } }, { "customTypes", new object[] { customType("Badge Training", "Badge Training") } } },
+            new Dictionary<string, object> { { "requirements", new object[] { requirement("SAAR", null) } }, { "customTypes", new object[] { customType("Badge Training", "Badge_Training"), customType("Badge Course", "badge_training") } } },
+            new Dictionary<string, object> { { "requirements", new object[] { requirement("SAAR", null) } }, { "customTypes", new object[0] } },
+            new Dictionary<string, object> { { "requirements", new object[] { requirement("SAAR", null) } }, { "customTypes", Enumerable.Range(0, 11).Select(index => (object)customType("Type " + (char)('A' + index), "Type_" + (char)('A' + index))).ToArray() } },
+        };
+        foreach (Dictionary<string, object> invalid in invalidCustomPolicies)
+        {
+            bool rejectedCustom = false;try { storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", invalid)); } catch (InvalidDataException) { rejectedCustom = true; }
+            Assert(rejectedCustom && storage.ReadManifest("mapping-key").Contains("\"Badge_Training\""), "An invalid custom evidence type list must be rejected without replacing the verified database.");
+        }
         Func<object, Dictionary<string, object>> systemWithRetention = years => { var system = new Dictionary<string, object> { { "id", "s1" } };if (years != null) system["requirementPolicy"] = new Dictionary<string, object> { { "requirements", new object[0] }, { "retentionYears", years } };return system; };
         Assert(PortableStorage.RetentionYearsIn(new Dictionary<string, object> { { "systems", new object[] { systemWithRetention(7) } } }, "s1") == 7, "Archive retention must come from the named system's policy.");
         Assert(PortableStorage.RetentionYearsIn(new Dictionary<string, object> { { "systems", new object[] { systemWithRetention(7) } } }, "mapping-key") == 7, "A mapped folder holding one system must use that system's retention.");

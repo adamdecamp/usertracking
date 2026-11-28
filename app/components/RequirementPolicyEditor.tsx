@@ -1,6 +1,6 @@
 'use client';
 
-import {draftFromPolicy,requirementChoices,type RequirementChoice,type RequirementDraft,type RequirementDraftRow} from '../application/requirement-policy-draft';
+import {canAddCustomRow,draftFromPolicy,newCustomRow,requirementChoices,suggestedCode,type RequirementChoice,type RequirementDraft,type RequirementDraftRow} from '../application/requirement-policy-draft';
 import {maxDueSoonDays,maxRetentionYears} from '../domain/requirement-policy';
 
 /**
@@ -14,18 +14,25 @@ export function RequirementPolicyEditor({draft,onChange,disabled=false}:{draft:R
   <legend>Evidence Requirements</legend>
   <p className="hint">Choose which evidence this system requires and how often it is renewed. Leave Renew Every blank for evidence that never expires. Changes apply to every user in this system once you save.</p>
   {draft.rows.map((row,index)=>{
-   const saar=row.kind==='SAAR',privileged=row.choice==='Privileged Users';
-   return <fieldset key={row.kind} className="requirement-row">
-    <legend>{row.kind}</legend>
-    <label>Required For<select aria-label={`${row.kind} Required For`} value={row.choice} disabled={saar} onChange={event=>update(index,{choice:event.target.value as RequirementChoice})}>{requirementChoices.map(choice=><option key={choice}>{choice}</option>)}</select></label>
-    <label>Renew Every (months)<input aria-label={`${row.kind} Renew Every (months)`} inputMode="numeric" maxLength={3} placeholder={saar?'Never expires':'Never'} value={row.renewalMonths} disabled={saar||row.choice==='Not Required'} onChange={event=>update(index,{renewalMonths:event.target.value})}/></label>
+   const saar=row.kind==='SAAR',privileged=row.choice==='Privileged Users',label=row.kind.trim()||'New Evidence Type';
+   // A custom row's name changes as it is typed, so it is keyed by position to keep focus in the field.
+   return <fieldset key={row.custom?`custom-${index}`:row.kind} className="requirement-row">
+    <legend>{label}</legend>
+    {row.custom&&<>
+     <label>Evidence Type Name<input aria-label={`${label} Evidence Type Name`} maxLength={40} placeholder="Badge Training" value={row.kind} readOnly={row.saved} onChange={event=>update(index,{kind:event.target.value})}/></label>
+     <label>Filename Code<input aria-label={`${label} Filename Code`} maxLength={40} readOnly={row.saved} placeholder={suggestedCode(row.kind)||'Badge_Training'} value={row.code??''} onChange={event=>update(index,{code:event.target.value})}/></label>
+    </>}
+    <label>Required For<select aria-label={`${label} Required For`} value={row.choice} disabled={saar} onChange={event=>update(index,{choice:event.target.value as RequirementChoice})}>{requirementChoices.map(choice=><option key={choice}>{choice}</option>)}</select></label>
+    <label>Renew Every (months)<input aria-label={`${label} Renew Every (months)`} inputMode="numeric" maxLength={3} placeholder={saar?'Never expires':'Never'} value={row.renewalMonths} disabled={saar||row.choice==='Not Required'} onChange={event=>update(index,{renewalMonths:event.target.value})}/></label>
     {privileged&&<>
-     <label>Only for Privileged Types<input aria-label={`${row.kind} Only for Privileged Types`} maxLength={500} placeholder="Any type" value={row.onlyForTypes} onChange={event=>update(index,{onlyForTypes:event.target.value})}/></label>
-     <label>Not When Their Only Types Are<input aria-label={`${row.kind} Not When Their Only Types Are`} maxLength={500} placeholder="None" value={row.exceptWhenOnlyTypes} onChange={event=>update(index,{exceptWhenOnlyTypes:event.target.value})}/></label>
+     <label>Only for Privileged Types<input aria-label={`${label} Only for Privileged Types`} maxLength={500} placeholder="Any type" value={row.onlyForTypes} onChange={event=>update(index,{onlyForTypes:event.target.value})}/></label>
+     <label>Not When Their Only Types Are<input aria-label={`${label} Not When Their Only Types Are`} maxLength={500} placeholder="None" value={row.exceptWhenOnlyTypes} onChange={event=>update(index,{exceptWhenOnlyTypes:event.target.value})}/></label>
     </>}
     {saar&&<small>Always required for all users and never expires, because account status is read from it.</small>}
+    {row.custom&&<small>Files are recognized by the code, as in Last_First_(ORG)_{row.code?.trim()||suggestedCode(row.kind)||'Code'}_01JAN2026.pdf, and stored in the organization&apos;s {row.kind.trim()||'type'} folder.{row.saved&&' Its name and code stay fixed, because stored evidence is filed under them; to change either, remove it and add a new type.'} <button type="button" className="link-button" onClick={()=>onChange({...draft,rows:draft.rows.filter((_,position)=>position!==index)})}>Remove {label}</button></small>}
    </fieldset>;
   })}
+  {canAddCustomRow(draft)&&<div className="system-actions"><button type="button" onClick={()=>onChange({...draft,rows:[...draft.rows,newCustomRow()]})}>Add Evidence Type</button></div>}
   <fieldset className="requirement-row">
    <legend>Timing</legend>
    <label>Due Soon Starts (days before due)<input aria-label="Due Soon Starts (days before due)" inputMode="numeric" maxLength={3} value={draft.dueSoonDays} onChange={event=>onChange({...draft,dueSoonDays:event.target.value})}/></label>

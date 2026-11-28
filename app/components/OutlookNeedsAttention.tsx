@@ -4,7 +4,7 @@ import {useEffect,useRef,useState} from 'react';
 import {decodeJsonResponse} from '../infrastructure/runtime-decoders';
 import {decodeOutlookHeldList,type OutlookHeldItem,type OutlookHeldList} from '../infrastructure/outlook-intake-contract';
 import {outlookHeldCorrection,outlookHeldDraft,outlookHeldFilename,outlookHeldReasonLabel,type OutlookHeldDraft} from '../application/outlook-intake';
-import {artifactKinds} from '../filename-utils';
+import {allEvidenceKinds} from '../filename-utils';
 import type {UserRecord} from '../domain/tracker-models';
 import type {OutlookIntakeRequest} from './OutlookIntakePanel';
 
@@ -50,7 +50,7 @@ export function OutlookNeedsAttention({systemId,users,request,refreshKey}:{syste
     {editing&&(item.reason==='filename'||item.reason==='sender')&&<div className="form-grid">
      <label><span>User</span><select aria-label="User" value={draft.userId} onChange={event=>{const user=systemUsers.find(candidate=>candidate.id===event.target.value),own=user&&list.organizations.find(value=>value.toUpperCase()===user.organization.toUpperCase());set({userId:event.target.value,...(own&&!draft.organization?{organization:own}:{})})}}><option value="">Choose…</option>{systemUsers.map(user=><option key={user.id} value={user.id}>{user.last}, {user.first}{user.email?` (${user.email})`:''}</option>)}</select></label>
      <label><span>Organization</span><select aria-label="Organization" value={draft.organization} onChange={event=>set({organization:event.target.value})}><option value="">Choose…</option>{list.organizations.map(value=><option key={value}>{value}</option>)}</select></label>
-     <label><span>Artifact Type</span><select aria-label="Artifact Type" value={draft.kind} onChange={event=>set({kind:event.target.value,role:event.target.value==='SAAR'?draft.role:''})}><option value="">Choose…</option>{artifactKinds.map(kind=><option key={kind}>{kind}</option>)}</select></label>
+     <label><span>Artifact Type</span><select aria-label="Artifact Type" value={draft.kind} onChange={event=>set({kind:event.target.value,role:event.target.value==='SAAR'?draft.role:''})}><option value="">Choose…</option>{allEvidenceKinds().map(kind=><option key={kind}>{kind}</option>)}</select></label>
      <label><span>Document Date</span><input type="date" aria-label="Document Date" value={draft.date} onChange={event=>set({date:event.target.value})}/></label>
      {draft.kind==='SAAR'&&<label><span>SAAR Type</span><select aria-label="SAAR Type" value={draft.role} onChange={event=>set({role:event.target.value as OutlookHeldDraft['role']})}><option value="">Choose…</option><option value="GEN">General</option><option value="PRIV">Privileged</option></select></label>}
      {draft.kind==='SAAR'&&draft.role==='PRIV'&&<label><span>Privileged Type</span><input aria-label="Privileged Type" value={draft.privilegedType} maxLength={40} onChange={event=>set({privilegedType:event.target.value})}/></label>}
