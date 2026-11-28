@@ -22,10 +22,27 @@ export type EvidenceRequirement={
  renewalMonths?:number;
 };
 
-export type RequirementPolicy={requirements:EvidenceRequirement[]};
+export type RequirementPolicy={
+ requirements:EvidenceRequirement[];
+ /** Days before the due date that evidence shows as Due Soon. Absent means the built-in 30. */
+ dueSoonDays?:number;
+ /** Years after its evidence date that archived evidence goes to Superseded. Absent means the built-in 5. */
+ retentionYears?:number;
+};
 
 export const maxRenewalMonths=120;
+export const defaultDueSoonDays=30,maxDueSoonDays=180;
+export const defaultRetentionYears=5,maxRetentionYears=50;
 const maxTypeConditions=20;
+
+export function dueSoonDaysUnder(policy:RequirementPolicy){return policy.dueSoonDays??defaultDueSoonDays}
+export function retentionYearsUnder(policy:RequirementPolicy){return policy.retentionYears??defaultRetentionYears}
+
+/**
+ * What people see for the Due Soon status. Its stored key stays 'Due Within 30 Days' for filters and saved state;
+ * the text follows the window, so the built-in 30 days reads exactly as before.
+ */
+export function dueSoonLabel(days:number|undefined){return days===undefined?'Due Soon':`Due Within ${days} Day${days===1?'':'s'}`}
 
 export const defaultRequirementPolicy:RequirementPolicy=Object.freeze({requirements:Object.freeze([
  Object.freeze({kind:'SAAR',audience:'All Users'}),
@@ -80,7 +97,11 @@ function decodeTypeList(value:unknown):string[]|undefined|false{
 
 /** Decode an untrusted stored policy; undefined when anything about it is invalid. */
 export function decodeRequirementPolicy(value:unknown):RequirementPolicy|undefined{
- if(!record(value)||Object.keys(value).some(key=>key!=='requirements')||!Array.isArray(value.requirements))return;
+ if(!record(value)||Object.keys(value).some(key=>!['requirements','dueSoonDays','retentionYears'].includes(key))||!Array.isArray(value.requirements))return;
+ const whole=(number:unknown,max:number)=>Number.isInteger(number)&&(number as number)>=1&&(number as number)<=max;
+ if(value.dueSoonDays!==undefined&&!whole(value.dueSoonDays,maxDueSoonDays))return;
+ if(value.retentionYears!==undefined&&!whole(value.retentionYears,maxRetentionYears))return;
+ const windows={...(value.dueSoonDays!==undefined?{dueSoonDays:value.dueSoonDays as number}:{}),...(value.retentionYears!==undefined?{retentionYears:value.retentionYears as number}:{})};
  const requirements:EvidenceRequirement[]=[],seen=new Set<string>();
  if(value.requirements.length<1||value.requirements.length>artifactKinds.length)return;
  for(const item of value.requirements){
@@ -97,7 +118,7 @@ export function decodeRequirementPolicy(value:unknown):RequirementPolicy|undefin
  const saar=requirements.find(requirement=>requirement.kind==='SAAR');
  if(!saar||saar.audience!=='All Users'||saar.renewalMonths!==undefined)return;
  // Keep the built-in order so columns, reports, and exports read the same for every system.
- return{requirements:requirements.sort((left,right)=>artifactKinds.indexOf(left.kind)-artifactKinds.indexOf(right.kind))};
+ return{requirements:requirements.sort((left,right)=>artifactKinds.indexOf(left.kind)-artifactKinds.indexOf(right.kind)),...windows};
 }
 
 const sameList=(left?:readonly string[],right?:readonly string[])=>(left??[]).join('\u0000')===(right??[]).join('\u0000');
@@ -107,8 +128,8 @@ function sameRequirement(left:EvidenceRequirement,right:EvidenceRequirement){
 
 /** True when two policies require the same thing; a missing policy means the default. */
 export function sameRequirementPolicy(left:RequirementPolicy|undefined,right:RequirementPolicy|undefined){
- const first=(left??defaultRequirementPolicy).requirements,second=(right??defaultRequirementPolicy).requirements;
- return first.length===second.length&&first.every((requirement,index)=>sameRequirement(requirement,second[index]));
+ const one=left??defaultRequirementPolicy,two=right??defaultRequirementPolicy,first=one.requirements,second=two.requirements;
+ return dueSoonDaysUnder(one)===dueSoonDaysUnder(two)&&retentionYearsUnder(one)===retentionYearsUnder(two)&&first.length===second.length&&first.every((requirement,index)=>sameRequirement(requirement,second[index]));
 }
 
 /** One readable line for a requirement, as used in the audit log and Manage Systems. */
@@ -122,7 +143,9 @@ export function describeRequirement(requirement:EvidenceRequirement){
 
 /** Audit text for a policy change, naming only the evidence types that changed. Empty when nothing changed. */
 export function describeRequirementPolicyChange(previous:RequirementPolicy|undefined,next:RequirementPolicy|undefined){
- const before=(previous??defaultRequirementPolicy).requirements,after=(next??defaultRequirementPolicy).requirements,changes:string[]=[];
+ const oldPolicy=previous??defaultRequirementPolicy,newPolicy=next??defaultRequirementPolicy,before=oldPolicy.requirements,after=newPolicy.requirements,changes:string[]=[];
+ if(dueSoonDaysUnder(oldPolicy)!==dueSoonDaysUnder(newPolicy))changes.push(`Due Soon window ${dueSoonDaysUnder(oldPolicy)} to ${dueSoonDaysUnder(newPolicy)} days`);
+ if(retentionYearsUnder(oldPolicy)!==retentionYearsUnder(newPolicy))changes.push(`archive retention ${retentionYearsUnder(oldPolicy)} to ${retentionYearsUnder(newPolicy)} years`);
  for(const kind of artifactKinds){
   const old=before.find(requirement=>requirement.kind===kind),now=after.find(requirement=>requirement.kind===kind);
   if(old&&!now)changes.push(`${kind} no longer required`);

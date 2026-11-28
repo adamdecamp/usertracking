@@ -42,7 +42,7 @@ export async function createExecutiveSummaryPdf(input:ExecutiveSummaryInput){
   'Folder-first automation restores mapped systems and supports operator-selected full-system or targeted organization Sync.',
   'Evidence-driven records discover users from validated SAARs or correctly named supporting evidence, while clearly marking absent SAARs and email data.',
   'Role-aware tracking distinguishes General and Privileged users, including multiple privileged types such as DTA, admin, developer, and cyber.',
-  'Actionable status identifies Current, Due Within 30 Days, Missing, and Overdue items and prepares targeted Outlook drafts with approved User Agreement templates when required.'
+  'Actionable status identifies Current, Due Soon (30 days unless a system sets its own window), Missing, and Overdue items and prepares targeted Outlook drafts with approved User Agreement templates when required.'
  ],42,leftY,248,regular);
 
  let rightY=611;rightY=heading(page,'Audit and Inspection Readiness',322,rightY,bold);rightY=bullets(page,[

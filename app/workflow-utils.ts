@@ -84,10 +84,11 @@ export function activeComplianceException(exceptions:ComplianceException[]|undef
  return exceptions?.filter(item=>{const expires=dayNumberOfCalendarDate(item.expiresOn);return item.artifact===artifact&&!item.revokedAt&&expires!==undefined&&expires>=today}).sort((a,b)=>b.expiresOn.localeCompare(a.expiresOn))[0];
 }
 
-export function archiveRetentionDisposition(filename:string,asOf=new Date()):'Archive'|'Superseded'{
+/** Archived evidence older than the system's retention period (5 years built in) goes to Superseded. */
+export function archiveRetentionDisposition(filename:string,asOf=new Date(),retentionYears=5):'Archive'|'Superseded'{
  const evidenceDate=parseDate(filename);if(!evidenceDate)return'Archive';
- const fiveYearCutoff=new Date(asOf);fiveYearCutoff.setUTCHours(0,0,0,0);fiveYearCutoff.setUTCFullYear(fiveYearCutoff.getUTCFullYear()-5);
- return evidenceDate<fiveYearCutoff?'Superseded':'Archive';
+ const cutoff=new Date(asOf);cutoff.setUTCHours(0,0,0,0);cutoff.setUTCFullYear(cutoff.getUTCFullYear()-retentionYears);
+ return evidenceDate<cutoff?'Superseded':'Archive';
 }
 
 export function removePreflightArchivedArtifacts<T extends{id:string;disabled?:boolean;artifacts:{filename:string;path?:string}[];changes?:{timestamp:string;actor:string;action:string;description:string;rolesBefore:string[];rolesAfter:string[];files:string[]}[];roles:string[]}>(users:T[],moves:RetentionMove[],timestamp:string,actor:string){

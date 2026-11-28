@@ -24,6 +24,8 @@ type DirectoryHeaderProps={
  affiliatedOrganizations:string[];
  privilegedTypes:string[];
  artifactKinds:readonly string[];
+ /** The Due Soon text for the selected system, such as Due Within 30 Days. The filter value stays the stored key. */
+ dueSoonLabel:string;
  directoryColumns:readonly (readonly [string,string])[];
  visibleColumnKinds:string[];
  setQuery:Setter;
@@ -46,13 +48,13 @@ type DirectoryHeaderProps={
  onAdd:()=>void;
 };
 
-type QuickView={label:string;matches:(props:DirectoryHeaderProps)=>boolean;apply:(props:DirectoryHeaderProps)=>void};
+type QuickView={label:string|((props:DirectoryHeaderProps)=>string);matches:(props:DirectoryHeaderProps)=>boolean;apply:(props:DirectoryHeaderProps)=>void};
 
 /** One-click views for the questions operators ask most. Each starts from the default filters, so a view never combines with a forgotten filter. */
 const quickViews:QuickView[]=[
  {label:'Not Compliant',matches:props=>props.complianceFilter===complianceLabels.notCompliant,apply:props=>props.setComplianceFilter(complianceLabels.notCompliant)},
  {label:'Overdue',matches:props=>props.statusFilter==='Overdue',apply:props=>props.setStatusFilter('Overdue')},
- {label:'Due Within 30 Days',matches:props=>props.statusFilter==='Due Within 30 Days',apply:props=>props.setStatusFilter('Due Within 30 Days')},
+ {label:props=>props.dueSoonLabel,matches:props=>props.statusFilter==='Due Within 30 Days',apply:props=>props.setStatusFilter('Due Within 30 Days')},
  {label:'Missing Items',matches:props=>props.statusFilter==='Missing',apply:props=>props.setStatusFilter('Missing')},
  {label:'SAAR Missing',matches:props=>props.saarFilter==='SAAR missing',apply:props=>props.setSaarFilter('SAAR missing')},
  {label:'Official Email Missing',matches:props=>props.emailFilter==='Official Email missing',apply:props=>props.setEmailFilter('Official Email missing')},
@@ -83,11 +85,11 @@ export function DirectoryHeader(props:DirectoryHeaderProps){
     </>}
    </div>
   </div>
-  <div className="quick-views" role="group" aria-label="Quick Views"><span>Quick Views</span>{quickViews.map(view=><button key={view.label} type="button" disabled={!props.hasSystem} aria-pressed={activeCount===1&&view.matches(props)} onClick={()=>{props.onReset();view.apply(props)}}>{view.label}</button>)}</div>
+  <div className="quick-views" role="group" aria-label="Quick Views"><span>Quick Views</span>{quickViews.map(view=>{const label=typeof view.label==='function'?view.label(props):view.label;return <button key={typeof view.label==='function'?'due-soon':view.label} type="button" disabled={!props.hasSystem} aria-pressed={activeCount===1&&view.matches(props)} onClick={()=>{props.onReset();view.apply(props)}}>{label}</button>})}</div>
   <div className="filters">
    <input aria-label="Search User Directory" className={on(!!props.query.trim())} placeholder="Search Users, Usernames, Email, Storage Org, Agency, or Contractor…" value={props.query} onChange={change(props.setQuery)}/>
    <select aria-label="User Compliance Filter" className={on(props.complianceFilter!==complianceFilterAll)} value={props.complianceFilter} onChange={change(props.setComplianceFilter)}>{complianceFilterChoices.map(value=><option key={value} value={value}>{value===complianceFilterAll?'Any Compliance':value}</option>)}</select>
-   <select aria-label="Compliance Status Filter" className={on(props.statusFilter!=='All statuses')} value={props.statusFilter} onChange={change(props.setStatusFilter)}><option value="All statuses">All Statuses</option><option>Missing</option><option>Due Within 30 Days</option><option>Overdue</option><option>Current</option></select>
+   <select aria-label="Compliance Status Filter" className={on(props.statusFilter!=='All statuses')} value={props.statusFilter} onChange={change(props.setStatusFilter)}><option value="All statuses">All Statuses</option><option>Missing</option><option value="Due Within 30 Days">{props.dueSoonLabel}</option><option>Overdue</option><option>Current</option></select>
    <select aria-label="Storage Organization Filter" className={on(props.organizationFilter!=='All organizations')} value={props.organizationFilter} onChange={change(props.setOrganizationFilter)}><option value="All organizations">All Storage Orgs</option>{props.organizations.map(value=><option key={value}>{value}</option>)}</select>
    <button type="button" className={on(moreActive>0)} aria-expanded={showMore} aria-controls="more-directory-filters" disabled={moreActive>0} title={moreActive>0?'Clear these filters or choose Reset Filters to hide them.':undefined} onClick={()=>setMoreOpen(value=>!value)}>{showMore?'Fewer Filters':'More Filters'}{moreActive>0?` (${moreActive} Set)`:''}</button>
   </div>

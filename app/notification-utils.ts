@@ -1,3 +1,6 @@
+import {defaultRequirementPolicy,dueSoonDaysUnder,dueSoonLabel,sameRequirementPolicy,type RequirementPolicy} from './domain/requirement-policy.ts';
+
+/** 'Due Within 30 Days' is the stored key of the Due Soon state; its text follows each system's window. */
 export type NotificationState='Missing'|'Due Within 30 Days'|'Overdue';
 
 export const dodCyberTrainingUrl='https://www.cyber.mil/cyber-awareness-challenge';
@@ -10,6 +13,37 @@ export const qualificationMemoNotice='Please complete and return only the attach
 
 export type NotificationTemplate='user-agreement'|'8140-qualification-memo'|null;
 export type NotificationIssue={state:NotificationState;requirement:string};
+
+/**
+ * What a draft says about timing for the recipients' system: the Due Soon window, and which documents are renewed
+ * how often. Undefined values mean the recipients' systems differ, so the draft uses wording true for all of them.
+ */
+export type NotificationWording={dueSoonDays?:number;revalidationNotice:string};
+export const mixedRevalidationNotice='Each document must be revalidated on the schedule set for your information system.';
+
+const pluralKind:Record<string,string>={'DoD Cyber Cert':'DoD Cyber Certifications','User Agreement':'User Agreements','8140 Cert Memo':'8140 Certification Memos','Privileged User Training Cert':'Privileged User Training','DTA Training':'DTA Training'};
+const listed=(items:string[])=>items.length<3?items.join(' and '):`${items.slice(0,-1).join(', ')}, and ${items.at(-1)}`;
+
+/** The renewal sentence for one policy. The built-in rules keep the original sentence word for word. */
+export function revalidationNoticeFor(policy:RequirementPolicy){
+ if(policy.requirements.every(item=>defaultRequirementPolicy.requirements.find(base=>base.kind===item.kind)?.renewalMonths===item.renewalMonths)&&policy.requirements.filter(item=>item.renewalMonths!==undefined).length===5)return annualRevalidationNotice;
+ const byMonths=new Map<number,string[]>();
+ for(const item of policy.requirements)if(item.renewalMonths!==undefined)byMonths.set(item.renewalMonths,[...(byMonths.get(item.renewalMonths)??[]),pluralKind[item.kind]??item.kind]);
+ if(!byMonths.size)return '';
+ return [...byMonths.entries()].sort(([left],[right])=>left-right).map(([months,kinds])=>`${listed(kinds)} must be revalidated ${months===12?'annually':months%12===0?`every ${months/12} years`:`every ${months} month${months===1?'':'s'}`}.`).join(' ');
+}
+
+/** Wording for a draft to users of these policies: exact when they agree, general when they differ. */
+export function notificationWordingFor(policies:readonly RequirementPolicy[]):NotificationWording{
+ const all=policies.length?policies:[defaultRequirementPolicy],same=all.every(policy=>sameRequirementPolicy(policy,all[0]));
+ const days=new Set(all.map(dueSoonDaysUnder));
+ return{dueSoonDays:days.size===1?[...days][0]:undefined,revalidationNotice:same?revalidationNoticeFor(all[0]):mixedRevalidationNotice};
+}
+
+const builtInWording:NotificationWording={dueSoonDays:30,revalidationNotice:annualRevalidationNotice};
+
+/** The text shown for a state: the Due Soon key reads as the recipients' window. */
+export function notificationStateLabel(state:NotificationState,dueSoonDays:number|undefined=30){return state==='Due Within 30 Days'?dueSoonLabel(dueSoonDays):state}
 
 const filenameByRequirement:Record<string,{format:string;example:string}>={
  SAAR:{format:'Last_First_(ORG)_GEN_SAAR_DDMMMYYYY.pdf or Last_First_(ORG)_PRIV_TYPE_SAAR_DDMMMYYYY.pdf',example:'Brown_Jacob_(LM)_GEN_SAAR_26AUG2026.pdf or Brown_Jacob_(LM)_PRIV_DTA_SAAR_26AUG2026.pdf'},
@@ -51,20 +85,22 @@ export function notificationKindForState(state:NotificationState,current:string,
  return available.includes(current)?current:available[0]??'';
 }
 
-export function notificationBody(state:NotificationState,requirement:string){
- const issue=state==='Missing'?`Our records show that we do not have a current ${requirement} for your account.`:state==='Due Within 30 Days'?`Our records show that your ${requirement} is due within 30 days.`:`Our records show that your ${requirement} is overdue.`;
+export function notificationBody(state:NotificationState,requirement:string,wording:NotificationWording=builtInWording){
+ const dueSoon=wording.dueSoonDays===undefined?'is due soon':`is due within ${wording.dueSoonDays} day${wording.dueSoonDays===1?'':'s'}`;
+ const issue=state==='Missing'?`Our records show that we do not have a current ${requirement} for your account.`:state==='Due Within 30 Days'?`Our records show that your ${requirement} ${dueSoon}.`:`Our records show that your ${requirement} is overdue.`;
  const filenameStandard=notificationFilenameStandard(requirement);
  const trainingInstruction=requirement==='DoD Cyber Cert'?`\n\nPlease complete the DoD Cyber Awareness Challenge at the official DoD Cyber Exchange website:\n${dodCyberTrainingUrl}`:requirement==='Privileged User Training Cert'?`\n\nPlease complete the CDSE Privileged User Cybersecurity Responsibilities training at the official CDSE website:\n${privilegedUserTrainingUrl}\n\nA free account is required to complete the training.`:requirement==='8140 Cert Memo'?`\n\n${qualificationMemoNotice}`:'';
  const trainingRequirement=['DoD Cyber Cert','Privileged User Training Cert','DTA Training'].includes(requirement),responseRequest=trainingRequirement?'Once complete, please send us a copy of your certificate using the filename format below.':requirement==='User Agreement'?'Please complete and return the User Agreement using the filename format below.':requirement==='SAAR'?'Please complete and return the SAAR using the filename format below.':requirement==='8140 Cert Memo'?'Use the filename format below when returning the completed memo.':`Please send us a current copy of your ${requirement} using the filename format below.`;
  const filenameInstruction=`\n\nUsing this format helps us associate the document with the correct account and accurately track its due date.\n\nIMPORTANT — REQUIRED FILE NAME\n\nFormat: ${filenameStandard.format}\nExample: ${filenameStandard.example}\n\nFiles that do not follow this naming standard may be returned for correction.`;
- return `Sir/Ma'am,\n\n${issue}\n\n${annualRevalidationNotice}${trainingInstruction}\n\n${digitalSignatureNotice}\n\n${responseRequest}${filenameInstruction}\n\nIf you have already submitted this document, please let us know so we can verify that it was received and properly recorded. Keeping this requirement current helps prevent an interruption to your system access.\n\nFor security, this message will never ask you to provide a password or other login credentials by email.\n\nThank you for your assistance.`;
+ const renewal=wording.revalidationNotice?`\n\n${wording.revalidationNotice}`:'';
+ return `Sir/Ma'am,\n\n${issue}${renewal}${trainingInstruction}\n\n${digitalSignatureNotice}\n\n${responseRequest}${filenameInstruction}\n\nIf you have already submitted this document, please let us know so we can verify that it was received and properly recorded. Keeping this requirement current helps prevent an interruption to your system access.\n\nFor security, this message will never ask you to provide a password or other login credentials by email.\n\nThank you for your assistance.`;
 }
 
-export function individualNotificationBody(issues:readonly NotificationIssue[],attemptNumber=1){
+export function individualNotificationBody(issues:readonly NotificationIssue[],attemptNumber=1,wording:NotificationWording=builtInWording){
  const unique=Array.from(new Map(issues.map(issue=>[`${issue.state}:${issue.requirement}`,issue])).values());
  if(!unique.length)throw new Error('At least one compliance requirement is needed to prepare an Outlook draft.');
  if(!Number.isSafeInteger(attemptNumber)||attemptNumber<1)throw new Error('The notification attempt number must be a positive whole number.');
- const issueLines=unique.map(issue=>`• ${issue.requirement} — ${issue.state}`).join('\n');
+ const issueLines=unique.map(issue=>`• ${issue.requirement} — ${notificationStateLabel(issue.state,wording.dueSoonDays)}`).join('\n');
  const requirements=new Set(unique.map(issue=>issue.requirement));
  const instructions:string[]=[];
  if(requirements.has('DoD Cyber Cert'))instructions.push(`DoD Cyber Awareness Challenge:\n${dodCyberTrainingUrl}`);
@@ -74,5 +110,5 @@ export function individualNotificationBody(issues:readonly NotificationIssue[],a
  const standards=unique.map(issue=>{const standard=notificationFilenameStandard(issue.requirement);return `${issue.requirement}\nFormat: ${standard.format}\nExample: ${standard.example}`}).join('\n\n');
  const supplemental=instructions.length?`\n\n${instructions.join('\n\n')}`:'';
  const priorDrafts=attemptNumber-1,attemptStatement=priorDrafts===0?'Contact Attempt 1: This is our first documented outreach regarding these requirements.':`Contact Attempt ${attemptNumber}: Our records show that ${priorDrafts} previous Outlook draft${priorDrafts===1?' was':'s were'} prepared regarding these outstanding requirements.`;
- return `Sir/Ma'am,\n\nOur records show that the following account documents need your attention:\n\n${issueLines}\n\n${attemptStatement}\n\n${annualRevalidationNotice}${supplemental}\n\n${digitalSignatureNotice}\n\nPlease complete or provide the applicable documents using the filename standards below. Using these formats helps us associate each document with the correct account and accurately track its due date.\n\nIMPORTANT — REQUIRED FILE NAMES\n\n${standards}\n\nFiles that do not follow these naming standards may be returned for correction.\n\nIf you have already submitted any of these documents, please let us know so we can verify that they were received and properly recorded. Keeping these requirements current helps prevent an interruption to your system access.\n\nFor security, this message will never ask you to provide a password or other login credentials by email.\n\nThank you for your assistance.`;
+ return `Sir/Ma'am,\n\nOur records show that the following account documents need your attention:\n\n${issueLines}\n\n${attemptStatement}${wording.revalidationNotice?`\n\n${wording.revalidationNotice}`:''}${supplemental}\n\n${digitalSignatureNotice}\n\nPlease complete or provide the applicable documents using the filename standards below. Using these formats helps us associate each document with the correct account and accurately track its due date.\n\nIMPORTANT — REQUIRED FILE NAMES\n\n${standards}\n\nFiles that do not follow these naming standards may be returned for correction.\n\nIf you have already submitted any of these documents, please let us know so we can verify that they were received and properly recorded. Keeping these requirements current helps prevent an interruption to your system access.\n\nFor security, this message will never ask you to provide a password or other login credentials by email.\n\nThank you for your assistance.`;
 }
