@@ -112,3 +112,4 @@ tests/requirement-policy.test.ts
 tests/due-soon-retention.test.ts
 tests/custom-evidence-types.test.ts
 tests/unsaved-entries.test.ts
+tests/notice-wording.test.ts

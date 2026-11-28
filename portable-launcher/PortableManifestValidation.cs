@@ -124,7 +124,7 @@ internal sealed partial class PortableStorage
     {
         if (!system.ContainsKey("requirementPolicy")) return;
         Dictionary<string, object> policy = system["requirementPolicy"] as Dictionary<string, object>;
-        object[] requirements = policy != null && policy.ContainsKey("requirements") && policy.Keys.All(key => key == "requirements" || key == "dueSoonDays" || key == "retentionYears" || key == "customTypes") ? policy["requirements"] as object[] : null;
+        object[] requirements = policy != null && policy.ContainsKey("requirements") && policy.Keys.All(key => key == "requirements" || key == "dueSoonDays" || key == "retentionYears" || key == "customTypes" || key == "noticeWording") ? policy["requirements"] as object[] : null;
         List<string> customNames = ValidateCustomTypes(policy == null ? null : policy.ContainsKey("customTypes") ? policy["customTypes"] : null, policy != null && policy.ContainsKey("customTypes"));
         if (requirements == null || requirements.Length < 1 || requirements.Length > RequirementEvidenceKinds.Length + customNames.Count) throw new InvalidDataException("A system record has an invalid requirementPolicy.");
         if (policy.ContainsKey("dueSoonDays") && !(policy["dueSoonDays"] is int && (int)policy["dueSoonDays"] >= 1 && (int)policy["dueSoonDays"] <= MaxDueSoonDays)) throw new InvalidDataException("A system record has an invalid Due Soon window.");
@@ -154,7 +154,28 @@ internal sealed partial class PortableStorage
             if (kind == "SAAR") { saar = true;if (audience != "All Users" || requirement.ContainsKey("renewalMonths")) throw new InvalidDataException("The SAAR must stay required for every user and never expire."); }
         }
         if (!saar) throw new InvalidDataException("The SAAR must stay required for every user and never expire.");
+        if (policy.ContainsKey("noticeWording")) ValidateNoticeWording(policy["noticeWording"], customNames);
         foreach (string name in customNames) KnownCustomTypeNames[name] = name;
+    }
+
+    // A system's notice wording: a greeting, a closing, and per-type instructions, each one plain line of bounded length.
+    // Outlook drafts are HTML-encoded line by line, so the text cannot add markup or links.
+    internal const int MaxGreetingLength = 60, MaxClosingLength = 300, MaxInstructionLength = 600;
+    private static bool NoticeText(object value, int max) { string text = value as string;return text != null && text.Length >= 1 && text.Length <= max && text == text.Trim() && !text.Any(Char.IsControl); }
+    private static void ValidateNoticeWording(object raw, List<string> customNames)
+    {
+        Dictionary<string, object> wording = raw as Dictionary<string, object>;
+        if (wording == null || wording.Count < 1 || wording.Keys.Any(key => key != "greeting" && key != "closing" && key != "instructions")) throw new InvalidDataException("A system record has invalid notice wording.");
+        if (wording.ContainsKey("greeting") && !NoticeText(wording["greeting"], MaxGreetingLength) || wording.ContainsKey("closing") && !NoticeText(wording["closing"], MaxClosingLength)) throw new InvalidDataException("A notice greeting or closing is invalid.");
+        if (!wording.ContainsKey("instructions")) return;
+        object[] instructions = wording["instructions"] as object[];var kinds = new HashSet<string>(StringComparer.Ordinal);
+        if (instructions == null || instructions.Length < 1 || instructions.Length > RequirementEvidenceKinds.Length + customNames.Count) throw new InvalidDataException("A system record has an invalid notice instruction list.");
+        foreach (object item in instructions)
+        {
+            Dictionary<string, object> instruction = item as Dictionary<string, object>;
+            string kind = instruction != null && instruction.ContainsKey("kind") ? instruction["kind"] as string : null;
+            if (instruction == null || instruction.Count != 2 || kind == null || Array.IndexOf(RequirementEvidenceKinds, kind) < 0 && !customNames.Contains(kind) || !kinds.Add(kind) || !instruction.ContainsKey("text") || !NoticeText(instruction["text"], MaxInstructionLength)) throw new InvalidDataException("A notice instruction is invalid.");
+        }
     }
 
     // Custom evidence types: up to 10 per system, each a display name (also its folder, "<ORG> <name>") and a filename

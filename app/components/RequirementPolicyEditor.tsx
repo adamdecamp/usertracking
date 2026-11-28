@@ -1,7 +1,10 @@
 'use client';
 
 import {canAddCustomRow,draftFromPolicy,newCustomRow,requirementChoices,suggestedCode,type RequirementChoice,type RequirementDraft,type RequirementDraftRow} from '../application/requirement-policy-draft';
-import {maxDueSoonDays,maxRetentionYears} from '../domain/requirement-policy';
+import {defaultNoticeClosing,defaultNoticeGreeting,maxClosingLength,maxDueSoonDays,maxGreetingLength,maxInstructionLength,maxRetentionYears} from '../domain/requirement-policy';
+
+// Evidence types whose notices carry a built-in instruction, such as a training link or the attached form.
+const builtInInstructionKinds=['DoD Cyber Cert','Privileged User Training Cert','8140 Cert Memo','User Agreement'];
 
 /**
  * Manage Systems editor for one system's evidence requirements: one row per built-in evidence type, saying who must
@@ -28,11 +31,18 @@ export function RequirementPolicyEditor({draft,onChange,disabled=false}:{draft:R
      <label>Only for Privileged Types<input aria-label={`${label} Only for Privileged Types`} maxLength={500} placeholder="Any type" value={row.onlyForTypes} onChange={event=>update(index,{onlyForTypes:event.target.value})}/></label>
      <label>Not When Their Only Types Are<input aria-label={`${label} Not When Their Only Types Are`} maxLength={500} placeholder="None" value={row.exceptWhenOnlyTypes} onChange={event=>update(index,{exceptWhenOnlyTypes:event.target.value})}/></label>
     </>}
+    <label className="wide">Notice Instruction<input aria-label={`${label} Notice Instruction`} maxLength={maxInstructionLength} placeholder={builtInInstructionKinds.includes(row.kind)?'Built-in instruction':'None'} value={row.instruction} onChange={event=>update(index,{instruction:event.target.value})}/></label>
     {saar&&<small>Always required for all users and never expires, because account status is read from it.</small>}
     {row.custom&&<small>Files are recognized by the code, as in Last_First_(ORG)_{row.code?.trim()||suggestedCode(row.kind)||'Code'}_01JAN2026.pdf, and stored in the organization&apos;s {row.kind.trim()||'type'} folder.{row.saved&&' Its name and code stay fixed, because stored evidence is filed under them; to change either, remove it and add a new type.'} <button type="button" className="link-button" onClick={()=>onChange({...draft,rows:draft.rows.filter((_,position)=>position!==index)})}>Remove {label}</button></small>}
    </fieldset>;
   })}
   {canAddCustomRow(draft)&&<div className="system-actions"><button type="button" onClick={()=>onChange({...draft,rows:[...draft.rows,newCustomRow()]})}>Add Evidence Type</button></div>}
+  <fieldset className="requirement-row">
+   <legend>Notices</legend>
+   <label>Greeting<input aria-label="Notice Greeting" maxLength={maxGreetingLength} placeholder={defaultNoticeGreeting} value={draft.greeting} onChange={event=>onChange({...draft,greeting:event.target.value})}/></label>
+   <label className="wide">Closing<input aria-label="Notice Closing" maxLength={maxClosingLength} placeholder={defaultNoticeClosing} value={draft.closing} onChange={event=>onChange({...draft,closing:event.target.value})}/></label>
+   <small>Blank keeps the built-in text. A Notice Instruction above replaces that type&apos;s built-in instruction, such as the training link. Outlook shows notice text as plain text, so a web address is not made into a link.</small>
+  </fieldset>
   <fieldset className="requirement-row">
    <legend>Timing</legend>
    <label>Due Soon Starts (days before due)<input aria-label="Due Soon Starts (days before due)" inputMode="numeric" maxLength={3} value={draft.dueSoonDays} onChange={event=>onChange({...draft,dueSoonDays:event.target.value})}/></label>

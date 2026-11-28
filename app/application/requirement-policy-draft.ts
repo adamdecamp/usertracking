@@ -1,5 +1,5 @@
 import {artifactKinds,type CustomEvidenceType} from '../filename-utils.ts';
-import {customTypeProblem,decodeRequirementPolicy,defaultDueSoonDays,defaultRequirementPolicy,defaultRetentionYears,dueSoonDaysUnder,maxCustomTypes,maxDueSoonDays,maxRenewalMonths,maxRetentionYears,retentionYearsUnder,type EvidenceRequirement,type RequirementAudience,type RequirementPolicy} from '../domain/requirement-policy.ts';
+import {customTypeProblem,decodeRequirementPolicy,defaultDueSoonDays,defaultNoticeClosing,defaultNoticeGreeting,maxClosingLength,maxGreetingLength,maxInstructionLength,noticeTextShape,type NoticeWording,defaultRequirementPolicy,defaultRetentionYears,dueSoonDaysUnder,maxCustomTypes,maxDueSoonDays,maxRenewalMonths,maxRetentionYears,retentionYearsUnder,type EvidenceRequirement,type RequirementAudience,type RequirementPolicy} from '../domain/requirement-policy.ts';
 import {parsePrivilegedTypes} from '../privileged-type-utils.ts';
 
 export type RequirementChoice='Not Required'|RequirementAudience;
@@ -11,23 +11,25 @@ export const requirementChoices:readonly RequirementChoice[]=['Not Required','Al
  */
 export type RequirementDraftRow={kind:string;choice:RequirementChoice;renewalMonths:string;onlyForTypes:string;exceptWhenOnlyTypes:string;custom?:true;code?:string;
  /** A custom type the system already saved. Its name and code are fixed: stored evidence and exceptions are filed under them. */
- saved?:true};
-/** The whole editor: the rows plus the system's Due Soon window and archive retention, as typed. */
-export type RequirementDraft={rows:RequirementDraftRow[];dueSoonDays:string;retentionYears:string};
+ saved?:true;
+ /** What this type's notices say in place of the built-in instruction. Blank keeps the built-in text. */
+ instruction:string};
+/** The whole editor: the rows, the system's Due Soon window and archive retention, and its notice greeting and closing, as typed. Blank keeps the built-in text. */
+export type RequirementDraft={rows:RequirementDraftRow[];dueSoonDays:string;retentionYears:string;greeting:string;closing:string};
 
 const rowFor=(kind:string,policy:RequirementPolicy):RequirementDraftRow=>{
  const requirement=policy.requirements.find(item=>item.kind===kind);
- return{kind,choice:requirement?.audience??'Not Required',renewalMonths:requirement?.renewalMonths===undefined?'':String(requirement.renewalMonths),onlyForTypes:requirement?.onlyForPrivilegedTypes?.join(', ')??'',exceptWhenOnlyTypes:requirement?.exceptWhenOnlyPrivilegedTypes?.join(', ')??''};
+ return{kind,choice:requirement?.audience??'Not Required',renewalMonths:requirement?.renewalMonths===undefined?'':String(requirement.renewalMonths),onlyForTypes:requirement?.onlyForPrivilegedTypes?.join(', ')??'',exceptWhenOnlyTypes:requirement?.exceptWhenOnlyPrivilegedTypes?.join(', ')??'',instruction:policy.noticeWording?.instructions?.find(item=>item.kind===kind)?.text??''};
 };
 
 /** The editor filled from `policy` (the built-in rules when it is undefined). */
 export function draftFromPolicy(policy:RequirementPolicy=defaultRequirementPolicy):RequirementDraft{
  const rows=[...artifactKinds.map(kind=>rowFor(kind,policy)),...(policy.customTypes??[]).map(type=>({...rowFor(type.name,policy),custom:true as const,code:type.code,saved:true as const}))];
- return{rows,dueSoonDays:String(dueSoonDaysUnder(policy)),retentionYears:String(retentionYearsUnder(policy))};
+ return{rows,dueSoonDays:String(dueSoonDaysUnder(policy)),retentionYears:String(retentionYearsUnder(policy)),greeting:policy.noticeWording?.greeting??'',closing:policy.noticeWording?.closing??''};
 }
 
 /** A new custom row: required for all users and renewed yearly until the operator says otherwise. */
-export function newCustomRow():RequirementDraftRow{return{kind:'',code:'',custom:true,choice:'All Users',renewalMonths:'12',onlyForTypes:'',exceptWhenOnlyTypes:''}}
+export function newCustomRow():RequirementDraftRow{return{kind:'',code:'',custom:true,choice:'All Users',renewalMonths:'12',onlyForTypes:'',exceptWhenOnlyTypes:'',instruction:''}}
 export const canAddCustomRow=(draft:RequirementDraft)=>draft.rows.filter(row=>row.custom).length<maxCustomTypes;
 
 /** The code a blank code field stands for: the name's words joined by underscores, as in Badge_Training. */
@@ -60,6 +62,21 @@ export function policyFromDraft(draft:RequirementDraft):{policy:RequirementPolic
  if(!wholeNumber(retention,maxRetentionYears))return{error:`Archive retention: enter how many years archived evidence is kept before it moves to Superseded, from 1 to ${maxRetentionYears}.`};
  // The built-in windows are not stored, so a policy that only matches the built-in rules stays equal to them.
  const windows={...(+dueSoon!==defaultDueSoonDays?{dueSoonDays:+dueSoon}:{}),...(+retention!==defaultRetentionYears?{retentionYears:+retention}:{})};
- const policy=decodeRequirementPolicy({requirements,...windows,...(customTypes.length?{customTypes}:{})});
+ const wording=noticeWordingFromDraft(draft);if('error'in wording)return wording;
+ const policy=decodeRequirementPolicy({requirements,...windows,...(customTypes.length?{customTypes}:{}),...(wording.noticeWording?{noticeWording:wording.noticeWording}:{})});
  return policy?{policy}:{error:'These evidence requirements could not be saved. Check each row and try again.'};
+}
+
+/** The notice wording the editor describes. Text equal to the built-in greeting or closing, or blank, is not stored. */
+function noticeWordingFromDraft(draft:RequirementDraft):{noticeWording?:NoticeWording}|{error:string}{
+ const greeting=draft.greeting.trim(),closing=draft.closing.trim(),instructions:{kind:string;text:string}[]=[];
+ if(greeting&&!noticeTextShape(greeting,maxGreetingLength))return{error:`Notice greeting: use one line of ${maxGreetingLength} characters or fewer.`};
+ if(closing&&!noticeTextShape(closing,maxClosingLength))return{error:`Notice closing: use one line of ${maxClosingLength} characters or fewer.`};
+ for(const row of draft.rows){
+  const text=row.instruction.trim(),kind=row.kind.trim();if(!text)continue;
+  if(!noticeTextShape(text,maxInstructionLength))return{error:`${kind}: use one line of ${maxInstructionLength} characters or fewer for its notice instruction.`};
+  instructions.push({kind,text});
+ }
+ const wording:NoticeWording={...(greeting&&greeting!==defaultNoticeGreeting?{greeting}:{}),...(closing&&closing!==defaultNoticeClosing?{closing}:{}),...(instructions.length?{instructions}:{})};
+ return Object.keys(wording).length?{noticeWording:wording}:{};
 }

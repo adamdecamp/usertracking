@@ -75,7 +75,7 @@ test('each system lists, requires, and renews its own custom types, and every sy
 
 test('the editor adds, names, and removes custom types and explains what to fix',()=>{
  const draft=draftFromPolicy(badgePolicy);
- assert.deepEqual(draft.rows.at(-1),{kind:'Badge Training',choice:'All Users',renewalMonths:'6',onlyForTypes:'',exceptWhenOnlyTypes:'',custom:true,code:'Badge_Training',saved:true});
+ assert.deepEqual(draft.rows.at(-1),{kind:'Badge Training',choice:'All Users',renewalMonths:'6',onlyForTypes:'',exceptWhenOnlyTypes:'',custom:true,code:'Badge_Training',saved:true,instruction:''});
  const round=policyFromDraft(draft);assert.ok('policy'in round);assert.deepEqual(round.policy,badgePolicy);
  assert.equal(suggestedCode(' Insider Threat - Annual '),'Insider_Threat_Annual');
  const added=policyFromDraft({...draft,rows:[...draft.rows,{...newCustomRow(),kind:'Insider Threat'}]});

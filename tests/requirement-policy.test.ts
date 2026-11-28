@@ -89,7 +89,7 @@ test('a stored policy is decoded strictly and put in the built-in order',()=>{
 
 test('the editor rows round-trip the built-in rules and explain what an operator must fix',()=>{
  const draft=draftFromPolicy(),{rows}=draft,withRows=(next:typeof rows)=>({...draft,rows:next});
- assert.equal(rows.length,6);assert.deepEqual(rows.find(row=>row.kind==='8140 Cert Memo'),{kind:'8140 Cert Memo',choice:'Privileged Users',renewalMonths:'12',onlyForTypes:'',exceptWhenOnlyTypes:'DTA'});
+ assert.equal(rows.length,6);assert.deepEqual(rows.find(row=>row.kind==='8140 Cert Memo'),{kind:'8140 Cert Memo',choice:'Privileged Users',renewalMonths:'12',onlyForTypes:'',exceptWhenOnlyTypes:'DTA',instruction:''});
  assert.deepEqual([draft.dueSoonDays,draft.retentionYears],['30','5'],'the built-in windows are shown, not left blank');
  const result=policyFromDraft(draft);
  assert.ok('policy'in result&&sameRequirementPolicy(result.policy,undefined));
