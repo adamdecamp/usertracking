@@ -1041,6 +1041,21 @@ internal static class PortableStorageTests
             try { storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", invalid)); } catch (InvalidDataException) { rejectedLabels = true; }
             Assert(rejectedLabels && storage.ReadManifest("mapping-key").Contains("Access Request (DD 2875)"), "Invalid display names must be rejected without replacing the verified database.");
         }
+        var roledPolicy = new Dictionary<string, object>(badgePolicy);roledPolicy["roleLabels"] = new Dictionary<string, object> { { "General", "Standard" }, { "Privileged", "Elevated" } };
+        storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", roledPolicy));
+        Assert(storage.ReadManifest("mapping-key").Contains("\"Privileged\":\"Elevated\""), "A system's role names must survive the sharded catalog round trip.");
+        foreach (Dictionary<string, object> invalidRoles in new[] {
+            new Dictionary<string, object>(),
+            new Dictionary<string, object> { { "Admin", "Administrator" } },
+            new Dictionary<string, object> { { "General", "Privileged" } },
+            new Dictionary<string, object> { { "General", "Standard" }, { "Privileged", "standard" } },
+            new Dictionary<string, object> { { "General", "Standard <1>" } },
+        })
+        {
+            var invalid = new Dictionary<string, object>(badgePolicy);invalid["roleLabels"] = invalidRoles;bool rejectedRoles = false;
+            try { storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", invalid)); } catch (InvalidDataException) { rejectedRoles = true; }
+            Assert(rejectedRoles && storage.ReadManifest("mapping-key").Contains("\"Privileged\":\"Elevated\""), "Invalid role names must be rejected without replacing the verified database.");
+        }
         Func<object, Dictionary<string, object>> systemWithRetention = years => { var system = new Dictionary<string, object> { { "id", "s1" } };if (years != null) system["requirementPolicy"] = new Dictionary<string, object> { { "requirements", new object[0] }, { "retentionYears", years } };return system; };
         Assert(PortableStorage.RetentionYearsIn(new Dictionary<string, object> { { "systems", new object[] { systemWithRetention(7) } } }, "s1") == 7, "Archive retention must come from the named system's policy.");
         Assert(PortableStorage.RetentionYearsIn(new Dictionary<string, object> { { "systems", new object[] { systemWithRetention(7) } } }, "mapping-key") == 7, "A mapped folder holding one system must use that system's retention.");

@@ -37,7 +37,27 @@ export type RequirementPolicy={
   * SAAR. Records, filenames, folders, and the audit log keep the built-in names.
   */
  typeLabels?:{kind:string;label:string}[];
+ /** What this system calls the General and Privileged roles on screen. Stored roles and the audit log keep the built-in names. */
+ roleLabels?:{General?:string;Privileged?:string};
 };
+
+export const userRoles=['General','Privileged'] as const;
+/** What a system shows for a role: its own name when it set one, otherwise the built-in role name. */
+export function roleLabelUnder(policy:RequirementPolicy,role:string){return (role==='General'||role==='Privileged')&&policy.roleLabels?.[role]||role}
+
+function decodeRoleLabels(value:unknown):{General?:string;Privileged?:string}|undefined|false{
+ if(value===undefined)return undefined;
+ if(!record(value)||!Object.keys(value).length||Object.keys(value).some(key=>key!=='General'&&key!=='Privileged'))return false;
+ const labels:{General?:string;Privileged?:string}={};
+ for(const role of userRoles){
+  const label=value[role];if(label===undefined)continue;
+  // A role may restate its own name in another case, but may not take the other role's name or display name.
+  const other=role==='General'?'Privileged':'General',otherShown=typeof value[other]==='string'?value[other] as string:other;
+  if(!typeLabelShape(label)||label.toUpperCase()===other.toUpperCase()||label.toUpperCase()===otherShown.toUpperCase())return false;
+  labels[role]=label;
+ }
+ return labels;
+}
 
 /** A display name: 2 to 40 letters, numbers, single spaces, and ( ) / . & ' - characters, starting with a letter or number. */
 export function typeLabelShape(label:unknown):label is string{return typeof label==='string'&&/^[A-Za-z0-9][A-Za-z0-9 ()/.&'-]{1,39}$/.test(label)&&label===label.trim()&&!/ {2}/.test(label)}
@@ -194,7 +214,7 @@ function decodeTypeList(value:unknown):string[]|undefined|false{
 
 /** Decode an untrusted stored policy; undefined when anything about it is invalid. */
 export function decodeRequirementPolicy(value:unknown):RequirementPolicy|undefined{
- if(!record(value)||Object.keys(value).some(key=>!['requirements','dueSoonDays','retentionYears','customTypes','noticeWording','typeLabels'].includes(key))||!Array.isArray(value.requirements))return;
+ if(!record(value)||Object.keys(value).some(key=>!['requirements','dueSoonDays','retentionYears','customTypes','noticeWording','typeLabels','roleLabels'].includes(key))||!Array.isArray(value.requirements))return;
  const customTypes:CustomEvidenceType[]=[];
  if(value.customTypes!==undefined){
   if(!Array.isArray(value.customTypes)||value.customTypes.length<1||value.customTypes.length>maxCustomTypes)return;
@@ -207,6 +227,7 @@ export function decodeRequirementPolicy(value:unknown):RequirementPolicy|undefin
  const known=[...artifactKinds,...customTypes.map(type=>type.name)];
  const noticeWording=decodeNoticeWording(value.noticeWording,known);if(noticeWording===false)return;
  const typeLabels=decodeTypeLabels(value.typeLabels,customTypes.map(type=>type.name));if(typeLabels===false)return;
+ const roleLabels=decodeRoleLabels(value.roleLabels);if(roleLabels===false)return;
  const whole=(number:unknown,max:number)=>Number.isInteger(number)&&(number as number)>=1&&(number as number)<=max;
  if(value.dueSoonDays!==undefined&&!whole(value.dueSoonDays,maxDueSoonDays))return;
  if(value.retentionYears!==undefined&&!whole(value.retentionYears,maxRetentionYears))return;
@@ -227,7 +248,7 @@ export function decodeRequirementPolicy(value:unknown):RequirementPolicy|undefin
  const saar=requirements.find(requirement=>requirement.kind==='SAAR');
  if(!saar||saar.audience!=='All Users'||saar.renewalMonths!==undefined)return;
  // Keep the built-in order, then the custom types in the order the system lists them, so columns and exports are stable.
- return{requirements:requirements.sort((left,right)=>known.indexOf(left.kind)-known.indexOf(right.kind)),...windows,...(customTypes.length?{customTypes}:{}),...(noticeWording?{noticeWording}:{}),...(typeLabels?{typeLabels}:{})};
+ return{requirements:requirements.sort((left,right)=>known.indexOf(left.kind)-known.indexOf(right.kind)),...windows,...(customTypes.length?{customTypes}:{}),...(noticeWording?{noticeWording}:{}),...(typeLabels?{typeLabels}:{}),...(roleLabels?{roleLabels}:{})};
 }
 
 const sameList=(left?:readonly string[],right?:readonly string[])=>(left??[]).join('\u0000')===(right??[]).join('\u0000');
@@ -241,7 +262,8 @@ export function sameRequirementPolicy(left:RequirementPolicy|undefined,right:Req
  const typesOf=(policy:RequirementPolicy)=>(policy.customTypes??[]).map(type=>`${type.name}\u0001${type.code}`);
  const wordingOf=(policy:RequirementPolicy)=>{const wording=policy.noticeWording;return[wording?.greeting??'',wording?.closing??'',...(wording?.instructions??[]).map(item=>`${item.kind}\u0001${item.text}`)]};
  const labelsOf=(policy:RequirementPolicy)=>(policy.typeLabels??[]).map(item=>`${item.kind}\u0001${item.label}`);
- return sameList(typesOf(one),typesOf(two))&&sameList(wordingOf(one),wordingOf(two))&&sameList(labelsOf(one),labelsOf(two))&&dueSoonDaysUnder(one)===dueSoonDaysUnder(two)&&retentionYearsUnder(one)===retentionYearsUnder(two)&&first.length===second.length&&first.every((requirement,index)=>sameRequirement(requirement,second[index]));
+ const rolesOf=(policy:RequirementPolicy)=>userRoles.map(role=>roleLabelUnder(policy,role));
+ return sameList(typesOf(one),typesOf(two))&&sameList(wordingOf(one),wordingOf(two))&&sameList(labelsOf(one),labelsOf(two))&&sameList(rolesOf(one),rolesOf(two))&&dueSoonDaysUnder(one)===dueSoonDaysUnder(two)&&retentionYearsUnder(one)===retentionYearsUnder(two)&&first.length===second.length&&first.every((requirement,index)=>sameRequirement(requirement,second[index]));
 }
 
 /** One readable line for a requirement, as used in the audit log and Manage Systems. */
@@ -258,6 +280,7 @@ export function describeRequirementPolicyChange(previous:RequirementPolicy|undef
  const oldPolicy=previous??defaultRequirementPolicy,newPolicy=next??defaultRequirementPolicy,before=oldPolicy.requirements,after=newPolicy.requirements,changes:string[]=[];
  if(dueSoonDaysUnder(oldPolicy)!==dueSoonDaysUnder(newPolicy))changes.push(`Due Soon window ${dueSoonDaysUnder(oldPolicy)} to ${dueSoonDaysUnder(newPolicy)} days`);
  if(retentionYearsUnder(oldPolicy)!==retentionYearsUnder(newPolicy))changes.push(`archive retention ${retentionYearsUnder(oldPolicy)} to ${retentionYearsUnder(newPolicy)} years`);
+ for(const role of userRoles){const before=roleLabelUnder(oldPolicy,role),after=roleLabelUnder(newPolicy,role);if(before!==after)changes.push(after===role?`${role} role shown by its own name again`:`${role} role shown as ${after}`)}
  for(const kind of artifactKinds){const before=kindLabelUnder(oldPolicy,kind),after=kindLabelUnder(newPolicy,kind);if(before!==after)changes.push(after===kind?`${kind} shown by its own name again`:`${kind} shown as ${after}`)}
  const oldWording=oldPolicy.noticeWording,newWording=newPolicy.noticeWording;
  if((oldWording?.greeting??defaultNoticeGreeting)!==(newWording?.greeting??defaultNoticeGreeting))changes.push(`notice greeting to "${newWording?.greeting??defaultNoticeGreeting}"`);
