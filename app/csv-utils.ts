@@ -2,7 +2,7 @@ import type {SystemRecord,UserRecord} from './domain/tracker-models.ts';
 import {oneLineText as oneLine} from './error-utils.ts';
 import {allEvidenceKinds} from './filename-utils.ts';
 import {daysOverdueFor,daysUntilDueFor,directoryStatusFor,exceptionFor,newestArtifactFor,requiredKinds,statusFor} from './user-status-utils.ts';
-import {evidenceKindsFor,requirementStatusLabel} from './user-requirements.ts';
+import {evidenceKindsFor,kindLabelFor,requirementStatusLabel} from './user-requirements.ts';
 import {complianceLabels,userComplianceLabel} from './application/user-compliance.ts';
 
 function safeCsv(value:string){const clean=oneLine(String(value));return /^[=+\-@\t]/.test(clean)?`'${clean}`:clean}
@@ -34,12 +34,12 @@ function requirementCell(user:UserRecord,kind:string,asOf:Date){
  */
 export function filteredDirectoryCsvRows(users:UserRecord[],system:SystemRecord,asOf:Date){
  const columns=evidenceKindsFor(system.id).filter(kind=>users.some(user=>requiredKinds(user).includes(kind)));
- const rows=[['Compliance','Last name','First name','Official email','Storage organization','Affiliated organizations','Information system','User status','Roles','Privileged user type','Requirements not met','Action needed',...columns,'Privileged username','Identity source','Organization source','Official email source','Account type source']];
+ const rows=[['Compliance','Last name','First name','Official email','Storage organization','Affiliated organizations','Information system','User status','Roles','Privileged user type','Requirements not met','Action needed',...columns.map(kind=>kindLabelFor(kind,system.id)),'Privileged username','Identity source','Organization source','Official email source','Account type source']];
  let notCompliant=0;
  for(const user of users){
   const required=requiredKinds(user),cells=new Map(required.map(kind=>[kind,requirementCell(user,kind,asOf)])),unmet=required.filter(kind=>!cells.get(kind)!.met);
   const compliance=userComplianceLabel(user,asOf);if(compliance===complianceLabels.notCompliant)notCompliant++;
-  rows.push([compliance,user.last,user.first,user.email,user.organization,user.affiliatedOrganizations.join('; '),system.name,user.disabled?'Disabled':'Active',user.roles.join('; '),user.privilegedTypes.join('; '),String(unmet.length),unmet.map(kind=>`${kind}: ${cells.get(kind)!.text}`).join('; '),...columns.map(kind=>cells.get(kind)?.text??'Not required'),user.privilegedUsernames.join('; '),source(user,'identity'),source(user,'organization'),source(user,'officialEmail'),source(user,'accountType')]);
+  rows.push([compliance,user.last,user.first,user.email,user.organization,user.affiliatedOrganizations.join('; '),system.name,user.disabled?'Disabled':'Active',user.roles.join('; '),user.privilegedTypes.join('; '),String(unmet.length),unmet.map(kind=>`${kindLabelFor(kind,system.id)}: ${cells.get(kind)!.text}`).join('; '),...columns.map(kind=>cells.get(kind)?.text??'Not required'),user.privilegedUsernames.join('; '),source(user,'identity'),source(user,'organization'),source(user,'officialEmail'),source(user,'accountType')]);
  }
  // The byte-order mark lets Excel open names with accents correctly.
  return{rowCount:rows.length-1,notCompliant,csv:'﻿'+render(rows)};

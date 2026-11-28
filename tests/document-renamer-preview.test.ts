@@ -230,7 +230,7 @@ test('User Agreement and 8140 notification templates are launcher-attached and e
  assert.match(page,/notificationTemplateFor\(state,selectedKind\)/);
  assert.match(page,/portableRequest\(draftRoot,'outlook-draft'/);
  assert.match(page,/templateType,auditSystemIds:systemIds/);
- assert.match(page,/subject=outlookDraftSubject\('Action Required',systemName,selectedKind,notificationStateLabel\(state,wording\.dueSoonDays\)\)/);
+ assert.match(page,/subject=outlookDraftSubject\('Action Required',systemName,wording\.labels\?\.\[selectedKind\]\?\?selectedKind,notificationStateLabel\(state,wording\.dueSoonDays\)\)/);
  assert.match(page,/qualificationMemoTemplatePattern/);
  assert.match(launcher,/StageOutlookTemplateAttachment/);
  assert.match(launcher,/temporaryAttachmentPath = templateLookup\.GetAwaiter\(\)\.GetResult\(\)/);

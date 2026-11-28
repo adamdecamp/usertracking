@@ -32,7 +32,32 @@ export type RequirementPolicy={
  customTypes?:CustomEvidenceType[];
  /** How this system's Outlook notices read. Absent parts keep the built-in wording. */
  noticeWording?:NoticeWording;
+ /**
+  * What this system calls built-in evidence types on screen and in notices, such as Access Request (DD 2875) for the
+  * SAAR. Records, filenames, folders, and the audit log keep the built-in names.
+  */
+ typeLabels?:{kind:string;label:string}[];
 };
+
+/** A display name: 2 to 40 letters, numbers, single spaces, and ( ) / . & ' - characters, starting with a letter or number. */
+export function typeLabelShape(label:unknown):label is string{return typeof label==='string'&&/^[A-Za-z0-9][A-Za-z0-9 ()/.&'-]{1,39}$/.test(label)&&label===label.trim()&&!/ {2}/.test(label)}
+
+/** What a system shows for an evidence type: its display name when it set one, otherwise the type's own name. */
+export function kindLabelUnder(policy:RequirementPolicy,kind:string){return policy.typeLabels?.find(item=>item.kind===kind)?.label??kind}
+
+function decodeTypeLabels(value:unknown,customNames:readonly string[]):{kind:string;label:string}[]|undefined|false{
+ if(value===undefined)return undefined;
+ if(!Array.isArray(value)||value.length<1||value.length>artifactKinds.length)return false;
+ const labels:{kind:string;label:string}[]=[],taken=new Set([...artifactKinds,...customNames].map(name=>name.toUpperCase()));
+ for(const item of value){
+  if(!record(item)||Object.keys(item).some(key=>key!=='kind'&&key!=='label')||typeof item.kind!=='string'||!artifactKinds.includes(item.kind)||labels.some(other=>other.kind===item.kind)||!typeLabelShape(item.label))return false;
+  // A display name may restate its own type, but never another type's name or display name, so no two types read the same.
+  const upper=item.label.toUpperCase();
+  if(upper!==item.kind.toUpperCase()&&taken.has(upper)||labels.some(other=>other.label.toUpperCase()===upper))return false;
+  labels.push({kind:item.kind,label:item.label});
+ }
+ return labels.sort((left,right)=>artifactKinds.indexOf(left.kind)-artifactKinds.indexOf(right.kind));
+}
 
 /** A system's own notice text: a greeting, a closing, and instructions that replace the built-in ones for an evidence type. */
 export type NoticeWording={greeting?:string;closing?:string;instructions?:{kind:string;text:string}[]};
@@ -169,7 +194,7 @@ function decodeTypeList(value:unknown):string[]|undefined|false{
 
 /** Decode an untrusted stored policy; undefined when anything about it is invalid. */
 export function decodeRequirementPolicy(value:unknown):RequirementPolicy|undefined{
- if(!record(value)||Object.keys(value).some(key=>!['requirements','dueSoonDays','retentionYears','customTypes','noticeWording'].includes(key))||!Array.isArray(value.requirements))return;
+ if(!record(value)||Object.keys(value).some(key=>!['requirements','dueSoonDays','retentionYears','customTypes','noticeWording','typeLabels'].includes(key))||!Array.isArray(value.requirements))return;
  const customTypes:CustomEvidenceType[]=[];
  if(value.customTypes!==undefined){
   if(!Array.isArray(value.customTypes)||value.customTypes.length<1||value.customTypes.length>maxCustomTypes)return;
@@ -181,6 +206,7 @@ export function decodeRequirementPolicy(value:unknown):RequirementPolicy|undefin
  }
  const known=[...artifactKinds,...customTypes.map(type=>type.name)];
  const noticeWording=decodeNoticeWording(value.noticeWording,known);if(noticeWording===false)return;
+ const typeLabels=decodeTypeLabels(value.typeLabels,customTypes.map(type=>type.name));if(typeLabels===false)return;
  const whole=(number:unknown,max:number)=>Number.isInteger(number)&&(number as number)>=1&&(number as number)<=max;
  if(value.dueSoonDays!==undefined&&!whole(value.dueSoonDays,maxDueSoonDays))return;
  if(value.retentionYears!==undefined&&!whole(value.retentionYears,maxRetentionYears))return;
@@ -201,7 +227,7 @@ export function decodeRequirementPolicy(value:unknown):RequirementPolicy|undefin
  const saar=requirements.find(requirement=>requirement.kind==='SAAR');
  if(!saar||saar.audience!=='All Users'||saar.renewalMonths!==undefined)return;
  // Keep the built-in order, then the custom types in the order the system lists them, so columns and exports are stable.
- return{requirements:requirements.sort((left,right)=>known.indexOf(left.kind)-known.indexOf(right.kind)),...windows,...(customTypes.length?{customTypes}:{}),...(noticeWording?{noticeWording}:{})};
+ return{requirements:requirements.sort((left,right)=>known.indexOf(left.kind)-known.indexOf(right.kind)),...windows,...(customTypes.length?{customTypes}:{}),...(noticeWording?{noticeWording}:{}),...(typeLabels?{typeLabels}:{})};
 }
 
 const sameList=(left?:readonly string[],right?:readonly string[])=>(left??[]).join('\u0000')===(right??[]).join('\u0000');
@@ -214,7 +240,8 @@ export function sameRequirementPolicy(left:RequirementPolicy|undefined,right:Req
  const one=left??defaultRequirementPolicy,two=right??defaultRequirementPolicy,first=one.requirements,second=two.requirements;
  const typesOf=(policy:RequirementPolicy)=>(policy.customTypes??[]).map(type=>`${type.name}\u0001${type.code}`);
  const wordingOf=(policy:RequirementPolicy)=>{const wording=policy.noticeWording;return[wording?.greeting??'',wording?.closing??'',...(wording?.instructions??[]).map(item=>`${item.kind}\u0001${item.text}`)]};
- return sameList(typesOf(one),typesOf(two))&&sameList(wordingOf(one),wordingOf(two))&&dueSoonDaysUnder(one)===dueSoonDaysUnder(two)&&retentionYearsUnder(one)===retentionYearsUnder(two)&&first.length===second.length&&first.every((requirement,index)=>sameRequirement(requirement,second[index]));
+ const labelsOf=(policy:RequirementPolicy)=>(policy.typeLabels??[]).map(item=>`${item.kind}\u0001${item.label}`);
+ return sameList(typesOf(one),typesOf(two))&&sameList(wordingOf(one),wordingOf(two))&&sameList(labelsOf(one),labelsOf(two))&&dueSoonDaysUnder(one)===dueSoonDaysUnder(two)&&retentionYearsUnder(one)===retentionYearsUnder(two)&&first.length===second.length&&first.every((requirement,index)=>sameRequirement(requirement,second[index]));
 }
 
 /** One readable line for a requirement, as used in the audit log and Manage Systems. */
@@ -231,6 +258,7 @@ export function describeRequirementPolicyChange(previous:RequirementPolicy|undef
  const oldPolicy=previous??defaultRequirementPolicy,newPolicy=next??defaultRequirementPolicy,before=oldPolicy.requirements,after=newPolicy.requirements,changes:string[]=[];
  if(dueSoonDaysUnder(oldPolicy)!==dueSoonDaysUnder(newPolicy))changes.push(`Due Soon window ${dueSoonDaysUnder(oldPolicy)} to ${dueSoonDaysUnder(newPolicy)} days`);
  if(retentionYearsUnder(oldPolicy)!==retentionYearsUnder(newPolicy))changes.push(`archive retention ${retentionYearsUnder(oldPolicy)} to ${retentionYearsUnder(newPolicy)} years`);
+ for(const kind of artifactKinds){const before=kindLabelUnder(oldPolicy,kind),after=kindLabelUnder(newPolicy,kind);if(before!==after)changes.push(after===kind?`${kind} shown by its own name again`:`${kind} shown as ${after}`)}
  const oldWording=oldPolicy.noticeWording,newWording=newPolicy.noticeWording;
  if((oldWording?.greeting??defaultNoticeGreeting)!==(newWording?.greeting??defaultNoticeGreeting))changes.push(`notice greeting to "${newWording?.greeting??defaultNoticeGreeting}"`);
  if((oldWording?.closing??defaultNoticeClosing)!==(newWording?.closing??defaultNoticeClosing))changes.push(`notice closing to "${newWording?.closing??defaultNoticeClosing}"`);
