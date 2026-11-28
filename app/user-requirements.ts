@@ -1,5 +1,6 @@
 import {normalizePrivilegedTypes,privilegedTypeMatches} from './privileged-type-utils.ts';
-import {allUserKindsUnder,defaultRequirementPolicy,dueSoonDaysUnder,dueSoonLabel,requiredKindsUnder,retentionYearsUnder,sameRequirementPolicy,type RequirementPolicy} from './domain/requirement-policy.ts';
+import {allUserKindsUnder,defaultRequirementPolicy,dueSoonDaysUnder,dueSoonLabel,evidenceKindsUnder,requiredKindsUnder,retentionYearsUnder,sameRequirementPolicy,type RequirementPolicy} from './domain/requirement-policy.ts';
+import {registerCustomEvidenceTypes} from './filename-utils.ts';
 
 /** The evidence every user needs under the built-in rules. A system's own policy may differ: see `allUserKindsFor`. */
 export const baseRequirementKinds=['SAAR','DoD Cyber Cert','User Agreement'] as const;
@@ -12,6 +13,18 @@ const systemPolicies=new Map<string,RequirementPolicy>();
 export function registerSystemRequirementPolicies(systems:readonly{id:string;requirementPolicy?:RequirementPolicy}[]):void{
  systemPolicies.clear();
  for(const system of systems)if(system.requirementPolicy)systemPolicies.set(system.id,system.requirementPolicy);
+ // Filenames are recognized before their system is known, so every system's custom types are recognized.
+ registerCustomEvidenceTypes(systems.flatMap(system=>system.requirementPolicy?.customTypes??[]));
+}
+
+/** The evidence types `systemId` knows: the built-in six, then its own custom types. */
+export function evidenceKindsFor(systemId?:string){return evidenceKindsUnder(requirementPolicyFor(systemId))}
+
+/** The evidence types any of these systems knows, built-in first, each once. */
+export function evidenceKindsForSystems(systemIds:Iterable<string>){
+ const kinds:string[]=[...evidenceKindsFor()];
+ for(const systemId of systemIds)for(const kind of evidenceKindsFor(systemId))if(!kinds.includes(kind))kinds.push(kind);
+ return kinds;
 }
 
 /** The policy that decides what users in `systemId` must hold; the built-in rules when the system has none. */

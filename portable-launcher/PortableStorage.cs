@@ -601,7 +601,7 @@ internal sealed partial class PortableStorage : IDisposable
             try
             {
                 var info = new FileInfo(path);info.Refresh();DateTime verifiedUtc;
-                if (info.Exists && info.Length == cached.SharedLength && new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds() == cached.SharedModifiedUnixMs && DateTime.TryParse(cached.VerifiedAtUtc, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out verifiedUtc) && DateTime.UtcNow - verifiedUtc.ToUniversalTime() <= TimeSpan.FromMinutes(ManifestCacheFreshMinutes)) { cacheHit = true;return cached.Manifest; }
+                if (info.Exists && info.Length == cached.SharedLength && new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds() == cached.SharedModifiedUnixMs && DateTime.TryParse(cached.VerifiedAtUtc, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out verifiedUtc) && DateTime.UtcNow - verifiedUtc.ToUniversalTime() <= TimeSpan.FromMinutes(ManifestCacheFreshMinutes)) { RememberCustomTypesFromCatalog(path);cacheHit = true;return cached.Manifest; }
             }
             catch { }
         }
@@ -2319,7 +2319,7 @@ internal sealed partial class PortableStorage : IDisposable
         lock (RootLock(systemId))
         {
             string root, source = ResolveEvidencePath(systemId, relative, out root);RecoverTransactions(root);string normalized = Relative(root, source), safeFolder = SafePart(folder, 60);
-            if (!ArtifactDirectoryNames.Any(item => String.Equals(item, safeFolder, StringComparison.OrdinalIgnoreCase)) || !String.Equals(safeFolder, folder, StringComparison.Ordinal)) throw new InvalidDataException("The evidence document-type folder is invalid.");
+            if (!AllArtifactDirectoryNames().Any(item => String.Equals(item, safeFolder, StringComparison.OrdinalIgnoreCase)) || !String.Equals(safeFolder, folder, StringComparison.Ordinal)) throw new InvalidDataException("The evidence document-type folder is invalid.");
             if (ContainsManagedStorageDirectory(normalized) && !IsOrganizationReworkEvidencePath(normalized)) throw new InvalidDataException("Only active evidence or corrected REWORK-marked evidence can be organized by document type.");
             if (!File.Exists(source)) throw new FileNotFoundException("The selected evidence file no longer exists.");
             byte[] sourceBytes = ReadAllBytesWithRetry(source, EvidenceLimit);string validationError;if (!TryValidateEvidenceBytes(sourceBytes, source, out validationError)) throw new InvalidDataException(String.IsNullOrWhiteSpace(validationError) ? "The selected evidence file is invalid." : validationError);
@@ -4148,7 +4148,7 @@ internal sealed partial class PortableStorage : IDisposable
     private static bool IsArtifactStorageDirectory(string name)
     {
         string value = (name ?? "").Trim();
-        return ArtifactDirectoryNames.Any(item => String.Equals(value, item, StringComparison.OrdinalIgnoreCase) || value.EndsWith(" " + item, StringComparison.OrdinalIgnoreCase));
+        return AllArtifactDirectoryNames().Any(item => String.Equals(value, item, StringComparison.OrdinalIgnoreCase) || value.EndsWith(" " + item, StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool IsIncomingStorageDirectory(string name)
@@ -4272,11 +4272,12 @@ internal sealed partial class PortableStorage : IDisposable
     {
         string normalized = (kind ?? "").Trim().ToUpperInvariant();
         if (normalized == "SAAR") return "SAAR";if (normalized == "DOD CYBER CERT") return "DoD Cyber Cert";if (normalized == "USER AGREEMENT" || normalized == "GEN USER AGREEMENT" || normalized == "GEN AND PRIV AGREEMENT") return "User Agreement";if (normalized == "8140 CERT MEMO" || normalized == "8140 CERTIFICATION MEMO") return "8140 Certification Memo";if (normalized == "PRIVILEGED USER TRAINING CERT" || normalized == "PRIVILEGED USER TRAINING") return "Privileged User Training";if (normalized == "DTA TRAINING" || normalized == "DTA TRAINING CERT") return "DTA Training";
+        string custom = KnownCustomTypeName(kind);if (custom != null) return custom;
         throw new InvalidDataException("The associated evidence document type is invalid.");
     }
     private static string OrganizationArtifactStorageFolder(string folder, string organization)
     {
-        string canonical = ArtifactDirectoryNames.FirstOrDefault(item => String.Equals(item, folder, StringComparison.OrdinalIgnoreCase));
+        string canonical = AllArtifactDirectoryNames().FirstOrDefault(item => String.Equals(item, folder, StringComparison.OrdinalIgnoreCase));
         if (canonical == null) throw new InvalidDataException("The evidence document-type folder is invalid.");
         return SafePart(ValidOrganizationName(organization), 80) + " " + canonical;
     }

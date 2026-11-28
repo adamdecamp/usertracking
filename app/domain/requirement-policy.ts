@@ -5,7 +5,7 @@
  * followed before policies existed. Evidence types are the built-in ones; the SAAR stays required for every user
  * and never expires, because account state, reactivation, and Sync matching are all read from it.
  */
-import {artifactKinds,canonicalArtifactKind} from '../filename-utils.ts';
+import {artifactKinds,artifactStorageFolder,builtInArtifactKindFromFilename,canonicalArtifactKind,customCodeTokens,type CustomEvidenceType} from '../filename-utils.ts';
 import {normalizePrivilegedTypes,privilegedTypeMatches,validPrivilegedType} from '../privileged-type-utils.ts';
 
 export type RequirementAudience='All Users'|'Privileged Users';
@@ -28,7 +28,54 @@ export type RequirementPolicy={
  dueSoonDays?:number;
  /** Years after its evidence date that archived evidence goes to Superseded. Absent means the built-in 5. */
  retentionYears?:number;
+ /** Evidence types this system adds to the built-in six. Requirements may name them like any built-in type. */
+ customTypes?:CustomEvidenceType[];
 };
+
+export const maxCustomTypes=10;
+// Organization folders end in these words, so a custom type named after one would be mistaken for that folder.
+const reservedTypeNames=['INCOMING','COMPLETE','ARCHIVE','SAAR ARCHIVE','REWORK','SUPERSEDED','ARCHIVE REVIEW','PENDING UPLOAD'];
+
+/**
+ * Why a custom type cannot be used, or undefined when it can. `others` are the system's other custom types. A code is
+ * refused when the built-in rules alone already read it as a built-in type, so no filename can mean two things.
+ */
+/** Whether a string has the shape of a custom type name: 3 to 40 letters, numbers, single spaces, or hyphens. */
+export function customTypeNameShape(name:string){return /^[A-Za-z][A-Za-z0-9 -]{1,38}[A-Za-z0-9]$/.test(name)&&!/ {2}/.test(name)}
+
+/**
+ * Why these custom types clash with another system's, or undefined when they do not. Filenames are recognized before
+ * their system is known, so one code must mean one type everywhere: the same name with another code, or the same code
+ * with another name, would let one system's files be read as the other's type.
+ */
+export function customTypeConflict(types:readonly CustomEvidenceType[],otherSystems:readonly{name:string;types:readonly CustomEvidenceType[]}[]){
+ const code=(value:string)=>customCodeTokens(value).join('_');
+ for(const type of types)for(const other of otherSystems)for(const theirs of other.types){
+  const sameName=theirs.name.toUpperCase()===type.name.toUpperCase(),sameCode=code(theirs.code)===code(type.code);
+  if(sameCode&&!sameName)return `The filename code ${type.code} already means ${theirs.name} in ${other.name}. Use another code, or name this type ${theirs.name}.`;
+  if(sameName&&!sameCode)return `${type.name} already uses the filename code ${theirs.code} in ${other.name}. Use that code, or another name.`;
+ }
+ return undefined;
+}
+
+/** Every other system's custom types, for `customTypeConflict`. */
+export function otherSystemCustomTypes(systems:readonly{id:string;name:string;requirementPolicy?:RequirementPolicy}[],systemId:string){
+ return systems.filter(system=>system.id!==systemId&&system.requirementPolicy?.customTypes?.length).map(system=>({name:system.name,types:system.requirementPolicy!.customTypes!}));
+}
+
+export function customTypeProblem(type:CustomEvidenceType,others:readonly CustomEvidenceType[]=[]){
+ const name=type.name,code=type.code,upper=name.toUpperCase();
+ if(!customTypeNameShape(name))return 'Use 3 to 40 letters, numbers, single spaces, or hyphens, starting with a letter.';
+ if(artifactKinds.some(kind=>kind.toUpperCase()===upper||artifactStorageFolder(kind)?.toUpperCase()===upper)||canonicalArtifactKind(name)!==name&&artifactKinds.includes(canonicalArtifactKind(name))||reservedTypeNames.includes(upper))return `${name} is already a built-in evidence type or folder name.`;
+ if(!/^[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*$/.test(code)||code.length<2||code.length>40||!/[A-Za-z]/.test(code))return 'Use a filename code of 2 to 40 letters or numbers, with words joined by underscores.';
+ if(builtInArtifactKindFromFilename(`Sample_Person_(ORG)_${code}_01JAN2026.pdf`))return `Files named with ${code} would be read as ${builtInArtifactKindFromFilename(`Sample_Person_(ORG)_${code}_01JAN2026.pdf`)}. Choose a code without those words.`;
+ if(others.some(other=>other.name.toUpperCase()===upper))return `${name} is listed twice.`;
+ if(others.some(other=>customCodeTokens(other.code).join('_')===customCodeTokens(code).join('_')))return `The filename code ${code} is used twice.`;
+ return undefined;
+}
+
+/** Every evidence type a policy can require: the built-in six, then its custom types. */
+export function evidenceKindsUnder(policy:RequirementPolicy){return [...artifactKinds,...(policy.customTypes??[]).map(type=>type.name)]}
 
 export const maxRenewalMonths=120;
 export const defaultDueSoonDays=30,maxDueSoonDays=180;
@@ -97,17 +144,27 @@ function decodeTypeList(value:unknown):string[]|undefined|false{
 
 /** Decode an untrusted stored policy; undefined when anything about it is invalid. */
 export function decodeRequirementPolicy(value:unknown):RequirementPolicy|undefined{
- if(!record(value)||Object.keys(value).some(key=>!['requirements','dueSoonDays','retentionYears'].includes(key))||!Array.isArray(value.requirements))return;
+ if(!record(value)||Object.keys(value).some(key=>!['requirements','dueSoonDays','retentionYears','customTypes'].includes(key))||!Array.isArray(value.requirements))return;
+ const customTypes:CustomEvidenceType[]=[];
+ if(value.customTypes!==undefined){
+  if(!Array.isArray(value.customTypes)||value.customTypes.length<1||value.customTypes.length>maxCustomTypes)return;
+  for(const item of value.customTypes){
+   if(!record(item)||Object.keys(item).some(key=>key!=='name'&&key!=='code')||typeof item.name!=='string'||typeof item.code!=='string')return;
+   const type={name:item.name,code:item.code};if(customTypeProblem(type,customTypes))return;
+   customTypes.push(type);
+  }
+ }
+ const known=[...artifactKinds,...customTypes.map(type=>type.name)];
  const whole=(number:unknown,max:number)=>Number.isInteger(number)&&(number as number)>=1&&(number as number)<=max;
  if(value.dueSoonDays!==undefined&&!whole(value.dueSoonDays,maxDueSoonDays))return;
  if(value.retentionYears!==undefined&&!whole(value.retentionYears,maxRetentionYears))return;
  const windows={...(value.dueSoonDays!==undefined?{dueSoonDays:value.dueSoonDays as number}:{}),...(value.retentionYears!==undefined?{retentionYears:value.retentionYears as number}:{})};
  const requirements:EvidenceRequirement[]=[],seen=new Set<string>();
- if(value.requirements.length<1||value.requirements.length>artifactKinds.length)return;
+ if(value.requirements.length<1||value.requirements.length>known.length)return;
  for(const item of value.requirements){
   if(!record(item)||Object.keys(item).some(key=>!requirementKeys.has(key)))return;
   const kind=item.kind,audience=item.audience,renewal=item.renewalMonths;
-  if(typeof kind!=='string'||!artifactKinds.includes(kind)||seen.has(kind))return;
+  if(typeof kind!=='string'||!known.includes(kind)||seen.has(kind))return;
   if(!requirementAudiences.includes(audience as RequirementAudience))return;
   if(renewal!==undefined&&(!Number.isInteger(renewal)||(renewal as number)<1||(renewal as number)>maxRenewalMonths))return;
   const only=decodeTypeList(item.onlyForPrivilegedTypes),except=decodeTypeList(item.exceptWhenOnlyPrivilegedTypes);
@@ -117,8 +174,8 @@ export function decodeRequirementPolicy(value:unknown):RequirementPolicy|undefin
  }
  const saar=requirements.find(requirement=>requirement.kind==='SAAR');
  if(!saar||saar.audience!=='All Users'||saar.renewalMonths!==undefined)return;
- // Keep the built-in order so columns, reports, and exports read the same for every system.
- return{requirements:requirements.sort((left,right)=>artifactKinds.indexOf(left.kind)-artifactKinds.indexOf(right.kind)),...windows};
+ // Keep the built-in order, then the custom types in the order the system lists them, so columns and exports are stable.
+ return{requirements:requirements.sort((left,right)=>known.indexOf(left.kind)-known.indexOf(right.kind)),...windows,...(customTypes.length?{customTypes}:{})};
 }
 
 const sameList=(left?:readonly string[],right?:readonly string[])=>(left??[]).join('\u0000')===(right??[]).join('\u0000');
@@ -129,7 +186,8 @@ function sameRequirement(left:EvidenceRequirement,right:EvidenceRequirement){
 /** True when two policies require the same thing; a missing policy means the default. */
 export function sameRequirementPolicy(left:RequirementPolicy|undefined,right:RequirementPolicy|undefined){
  const one=left??defaultRequirementPolicy,two=right??defaultRequirementPolicy,first=one.requirements,second=two.requirements;
- return dueSoonDaysUnder(one)===dueSoonDaysUnder(two)&&retentionYearsUnder(one)===retentionYearsUnder(two)&&first.length===second.length&&first.every((requirement,index)=>sameRequirement(requirement,second[index]));
+ const typesOf=(policy:RequirementPolicy)=>(policy.customTypes??[]).map(type=>`${type.name}\u0001${type.code}`);
+ return sameList(typesOf(one),typesOf(two))&&dueSoonDaysUnder(one)===dueSoonDaysUnder(two)&&retentionYearsUnder(one)===retentionYearsUnder(two)&&first.length===second.length&&first.every((requirement,index)=>sameRequirement(requirement,second[index]));
 }
 
 /** One readable line for a requirement, as used in the audit log and Manage Systems. */
@@ -146,7 +204,10 @@ export function describeRequirementPolicyChange(previous:RequirementPolicy|undef
  const oldPolicy=previous??defaultRequirementPolicy,newPolicy=next??defaultRequirementPolicy,before=oldPolicy.requirements,after=newPolicy.requirements,changes:string[]=[];
  if(dueSoonDaysUnder(oldPolicy)!==dueSoonDaysUnder(newPolicy))changes.push(`Due Soon window ${dueSoonDaysUnder(oldPolicy)} to ${dueSoonDaysUnder(newPolicy)} days`);
  if(retentionYearsUnder(oldPolicy)!==retentionYearsUnder(newPolicy))changes.push(`archive retention ${retentionYearsUnder(oldPolicy)} to ${retentionYearsUnder(newPolicy)} years`);
- for(const kind of artifactKinds){
+ const oldTypes=oldPolicy.customTypes??[],newTypes=newPolicy.customTypes??[];
+ for(const type of newTypes){const was=oldTypes.find(item=>item.name===type.name);if(!was)changes.push(`added evidence type ${type.name} (filename code ${type.code})`);else if(was.code!==type.code)changes.push(`${type.name} filename code ${was.code} to ${type.code}`)}
+ for(const type of oldTypes)if(!newTypes.some(item=>item.name===type.name))changes.push(`removed evidence type ${type.name}`);
+ for(const kind of [...artifactKinds,...newTypes.map(type=>type.name),...oldTypes.filter(type=>!newTypes.some(item=>item.name===type.name)).map(type=>type.name)]){
   const old=before.find(requirement=>requirement.kind===kind),now=after.find(requirement=>requirement.kind===kind);
   if(old&&!now)changes.push(`${kind} no longer required`);
   else if(now&&(!old||!sameRequirement(old,now)))changes.push(describeRequirement(now));

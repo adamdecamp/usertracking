@@ -3,13 +3,18 @@ import {isValidTimeZone} from '../compliance-time-zone';
 import {decodeOrganizationContacts} from '../domain/organization-contacts';
 import {decodePendingEvidenceMoves} from '../domain/pending-evidence-moves';
 import {decodeComplianceLog} from '../domain/compliance-log';
-import {decodeRequirementPolicy} from '../domain/requirement-policy';
-import {artifactKinds,canonicalArtifactKind} from '../filename-utils';
+import {customTypeNameShape,decodeRequirementPolicy,defaultRequirementPolicy,evidenceKindsUnder} from '../domain/requirement-policy';
+import {canonicalArtifactKind} from '../filename-utils';
 import {validManifestArtifactPath} from '../manifest-validation';
 import {normalizePrivilegedTypes} from '../privileged-type-utils';
 import {normalizeAffiliatedOrganizations} from '../affiliated-organization-utils';
 import type {Artifact,ChangeRecord,ComplianceException,ExtractionSource,FieldProvenance,RecognitionAlias,SystemRecord,TrackerDatabase,UserExtractionProvenance,UserRecord} from '../domain/tracker-models';
 
+/**
+ * An exception is kept for a type its system defines, and also for a custom type the system has since removed, so removing
+ * a type never deletes the approval record. Only names no type could have are dropped.
+ */
+const exceptionKindKept=(systemKinds:Set<string>|undefined,kind:string)=>!!systemKinds?.has(kind)||customTypeNameShape(kind);
 function stringArray(value:unknown):value is string[]{return Array.isArray(value)&&value.every(item=>typeof item==='string')}
 const boundedString=(value:unknown,max:number):value is string=>typeof value==='string'&&value.length<=max;
 const provenanceKeys=['identity','organization','officialEmail','designation','accountType'] as const,provenanceSources:ExtractionSource[]=['Filename','Organization Folder','SAAR AcroForm','DD2875 XFA','Selectable PDF Text','Operator'];
@@ -32,6 +37,8 @@ export function decodeTrackerManifest(value:unknown):TrackerDatabase|undefined{
   systems.push({id:s.id,name:s.name,type:s.type,organization:s.organization,archived:s.archived,...(s.timeZone!==undefined?{timeZone:s.timeZone}:{}),...(organizationContacts?{organizationContacts}:{}),...(pendingEvidenceMoves?.length?{pendingEvidenceMoves}:{}),...(requirementPolicy?{requirementPolicy}:{})});
  }
  const ids=new Set(systems.map(system=>system.id)),users:UserRecord[]=[];
+ // Exceptions may name a custom evidence type, so each is checked against its own system's types.
+ const kindsBySystem=new Map(systems.map(system=>[system.id,new Set(evidenceKindsUnder(system.requirementPolicy??defaultRequirementPolicy))]));
  for(const item of raw.users){
   if(!item||typeof item!=='object')return;
   const u=item as Partial<UserRecord>;
@@ -48,7 +55,8 @@ export function decodeTrackerManifest(value:unknown):TrackerDatabase|undefined{
   }
   const legacyDta=u.roles.includes('DTA'),roles=Array.from(new Set(u.roles.map(role=>role==='DTA'?'Privileged':role))),privilegedUsernames=roles.includes('Privileged')?(u.privilegedUsernames??[]):[],derivedTypes=normalizePrivilegedTypes(privilegedUsernames.map(value=>{const separator=value.lastIndexOf('_');return separator>0&&separator<value.length-1?value.slice(separator+1):''})),privilegedTypes=roles.includes('Privileged')?normalizePrivilegedTypes([...u.privilegedTypes,...derivedTypes,...(legacyDta?['DTA']:[])]):[];
   const changes=Array.isArray(u.changes)&&u.changes.length<=10000?u.changes.filter((change):change is ChangeRecord=>!!change&&typeof change==='object'&&boundedString((change as ChangeRecord).timestamp,50)&&boundedString((change as ChangeRecord).actor,500)&&boundedString((change as ChangeRecord).action,500)&&boundedString((change as ChangeRecord).description,500)&&stringArray((change as ChangeRecord).rolesBefore)&&(change as ChangeRecord).rolesBefore.length<=20&&stringArray((change as ChangeRecord).rolesAfter)&&(change as ChangeRecord).rolesAfter.length<=20&&stringArray((change as ChangeRecord).files)&&(change as ChangeRecord).files.length<=100):[];
-  const exceptions=Array.isArray(u.exceptions)&&u.exceptions.length<=1000?u.exceptions.filter((exception):exception is ComplianceException=>!!exception&&typeof exception==='object'&&boundedString((exception as ComplianceException).id,100)&&boundedString((exception as ComplianceException).artifact,100)&&artifactKinds.includes(canonicalArtifactKind((exception as ComplianceException).artifact))&&boundedString((exception as ComplianceException).reason,500)&&boundedString((exception as ComplianceException).approvedBy,200)&&boundedString((exception as ComplianceException).createdAt,50)&&boundedString((exception as ComplianceException).createdBy,500)&&/^\d{4}-\d{2}-\d{2}$/.test((exception as ComplianceException).expiresOn)&&((exception as ComplianceException).revokedAt===undefined||boundedString((exception as ComplianceException).revokedAt,50))&&((exception as ComplianceException).revokedBy===undefined||boundedString((exception as ComplianceException).revokedBy,500))).map(exception=>({...exception,artifact:canonicalArtifactKind(exception.artifact)})):[];
+  const systemKinds=kindsBySystem.get(u.systemId);
+  const exceptions=Array.isArray(u.exceptions)&&u.exceptions.length<=1000?u.exceptions.filter((exception):exception is ComplianceException=>!!exception&&typeof exception==='object'&&boundedString((exception as ComplianceException).id,100)&&boundedString((exception as ComplianceException).artifact,100)&&exceptionKindKept(systemKinds,canonicalArtifactKind((exception as ComplianceException).artifact))&&boundedString((exception as ComplianceException).reason,500)&&boundedString((exception as ComplianceException).approvedBy,200)&&boundedString((exception as ComplianceException).createdAt,50)&&boundedString((exception as ComplianceException).createdBy,500)&&/^\d{4}-\d{2}-\d{2}$/.test((exception as ComplianceException).expiresOn)&&((exception as ComplianceException).revokedAt===undefined||boundedString((exception as ComplianceException).revokedAt,50))&&((exception as ComplianceException).revokedBy===undefined||boundedString((exception as ComplianceException).revokedBy,500))).map(exception=>({...exception,artifact:canonicalArtifactKind(exception.artifact)})):[];
   const extractionProvenance=decodeProvenance(u.extractionProvenance);if(!extractionProvenance)return;
   const complianceLog=u.complianceLog===undefined?undefined:decodeComplianceLog(u.complianceLog);if(u.complianceLog!==undefined&&!complianceLog)return;
   users.push({id:u.id,systemId:u.systemId,organization:u.organization,affiliatedOrganizations:normalizeAffiliatedOrganizations(u.affiliatedOrganizations),last:u.last,first:u.first,middle:u.middle,email:u.email,disabled:u.disabled,roles,privilegedUsernames,privilegedTypes,artifacts,extractionProvenance,changes,exceptions,...(complianceLog?.length?{complianceLog}:{})});

@@ -1,4 +1,5 @@
 import {defaultRequirementPolicy,dueSoonDaysUnder,dueSoonLabel,sameRequirementPolicy,type RequirementPolicy} from './domain/requirement-policy.ts';
+import {evidenceFilenameCode} from './filename-utils.ts';
 
 /** 'Due Within 30 Days' is the stored key of the Due Soon state; its text follows each system's window. */
 export type NotificationState='Missing'|'Due Within 30 Days'|'Overdue';
@@ -62,7 +63,7 @@ export function outlookDraftSubject(tag:OutlookDraftSubjectTag,system:string,top
 }
 
 export function notificationFilenameStandard(requirement:string){
- const fallback=`Last_First_(ORG)_${requirement.replace(/[^A-Za-z0-9]+/g,'_')}_DDMMMYYYY.pdf`;
+ const fallback=`Last_First_(ORG)_${evidenceFilenameCode(requirement).replace(/[^A-Za-z0-9]+/g,'_')}_DDMMMYYYY.pdf`;
  return filenameByRequirement[requirement]??{format:fallback,example:fallback.replace('Last_First_(ORG)','Brown_Jacob_(LM)').replace('DDMMMYYYY','26AUG2026')};
 }
 

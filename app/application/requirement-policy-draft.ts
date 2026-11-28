@@ -1,37 +1,57 @@
-import {artifactKinds} from '../filename-utils.ts';
-import {decodeRequirementPolicy,defaultDueSoonDays,defaultRequirementPolicy,defaultRetentionYears,dueSoonDaysUnder,maxDueSoonDays,maxRenewalMonths,maxRetentionYears,retentionYearsUnder,type EvidenceRequirement,type RequirementAudience,type RequirementPolicy} from '../domain/requirement-policy.ts';
+import {artifactKinds,type CustomEvidenceType} from '../filename-utils.ts';
+import {customTypeProblem,decodeRequirementPolicy,defaultDueSoonDays,defaultRequirementPolicy,defaultRetentionYears,dueSoonDaysUnder,maxCustomTypes,maxDueSoonDays,maxRenewalMonths,maxRetentionYears,retentionYearsUnder,type EvidenceRequirement,type RequirementAudience,type RequirementPolicy} from '../domain/requirement-policy.ts';
 import {parsePrivilegedTypes} from '../privileged-type-utils.ts';
 
 export type RequirementChoice='Not Required'|RequirementAudience;
 export const requirementChoices:readonly RequirementChoice[]=['Not Required','All Users','Privileged Users'];
 
-/** One editable row per built-in evidence type. Text fields hold exactly what the operator typed. */
-export type RequirementDraftRow={kind:string;choice:RequirementChoice;renewalMonths:string;onlyForTypes:string;exceptWhenOnlyTypes:string};
+/**
+ * One editable row per evidence type. Text fields hold exactly what the operator typed. A custom row's `kind` is the
+ * name being typed and `code` its filename code; built-in rows have neither flag nor code.
+ */
+export type RequirementDraftRow={kind:string;choice:RequirementChoice;renewalMonths:string;onlyForTypes:string;exceptWhenOnlyTypes:string;custom?:true;code?:string;
+ /** A custom type the system already saved. Its name and code are fixed: stored evidence and exceptions are filed under them. */
+ saved?:true};
 /** The whole editor: the rows plus the system's Due Soon window and archive retention, as typed. */
 export type RequirementDraft={rows:RequirementDraftRow[];dueSoonDays:string;retentionYears:string};
 
+const rowFor=(kind:string,policy:RequirementPolicy):RequirementDraftRow=>{
+ const requirement=policy.requirements.find(item=>item.kind===kind);
+ return{kind,choice:requirement?.audience??'Not Required',renewalMonths:requirement?.renewalMonths===undefined?'':String(requirement.renewalMonths),onlyForTypes:requirement?.onlyForPrivilegedTypes?.join(', ')??'',exceptWhenOnlyTypes:requirement?.exceptWhenOnlyPrivilegedTypes?.join(', ')??''};
+};
+
 /** The editor filled from `policy` (the built-in rules when it is undefined). */
 export function draftFromPolicy(policy:RequirementPolicy=defaultRequirementPolicy):RequirementDraft{
- const rows=artifactKinds.map(kind=>{
-  const requirement=policy.requirements.find(item=>item.kind===kind);
-  return{kind,choice:requirement?.audience??'Not Required',renewalMonths:requirement?.renewalMonths===undefined?'':String(requirement.renewalMonths),onlyForTypes:requirement?.onlyForPrivilegedTypes?.join(', ')??'',exceptWhenOnlyTypes:requirement?.exceptWhenOnlyPrivilegedTypes?.join(', ')??''} satisfies RequirementDraftRow;
- });
+ const rows=[...artifactKinds.map(kind=>rowFor(kind,policy)),...(policy.customTypes??[]).map(type=>({...rowFor(type.name,policy),custom:true as const,code:type.code,saved:true as const}))];
  return{rows,dueSoonDays:String(dueSoonDaysUnder(policy)),retentionYears:String(retentionYearsUnder(policy))};
 }
+
+/** A new custom row: required for all users and renewed yearly until the operator says otherwise. */
+export function newCustomRow():RequirementDraftRow{return{kind:'',code:'',custom:true,choice:'All Users',renewalMonths:'12',onlyForTypes:'',exceptWhenOnlyTypes:''}}
+export const canAddCustomRow=(draft:RequirementDraft)=>draft.rows.filter(row=>row.custom).length<maxCustomTypes;
+
+/** The code a blank code field stands for: the name's words joined by underscores, as in Badge_Training. */
+export function suggestedCode(name:string){return name.trim().split(/[^A-Za-z0-9]+/).filter(Boolean).join('_')}
 
 const wholeNumber=(value:string,max:number)=>/^\d+$/.test(value)&&+value>=1&&+value<=max;
 
 /** The policy the editor describes, or the first problem an operator needs to fix. */
 export function policyFromDraft(draft:RequirementDraft):{policy:RequirementPolicy}|{error:string}{
+ const customTypes:CustomEvidenceType[]=[];
+ for(const row of draft.rows.filter(item=>item.custom)){
+  const name=row.kind.trim(),type={name,code:row.code?.trim()||suggestedCode(name)},problem=customTypeProblem(type,customTypes);
+  if(problem)return{error:`${name||'New evidence type'}: ${problem}`};
+  customTypes.push(type);
+ }
  const requirements:EvidenceRequirement[]=[];
  for(const row of draft.rows){
   if(row.choice==='Not Required')continue;
-  const months=row.renewalMonths.trim();
-  if(months&&!wholeNumber(months,maxRenewalMonths))return{error:`${row.kind}: enter a renewal period from 1 to ${maxRenewalMonths} months, or leave it blank if it never expires.`};
+  const kind=row.kind.trim(),months=row.renewalMonths.trim();
+  if(months&&!wholeNumber(months,maxRenewalMonths))return{error:`${kind}: enter a renewal period from 1 to ${maxRenewalMonths} months, or leave it blank if it never expires.`};
   const privileged=row.choice==='Privileged Users',only=privileged?parsePrivilegedTypes(row.onlyForTypes):[],except=privileged?parsePrivilegedTypes(row.exceptWhenOnlyTypes):[];
-  if(only.length>20||except.length>20)return{error:`${row.kind}: list at most 20 privileged types.`};
-  if(only.some(type=>type.length>100)||except.some(type=>type.length>100))return{error:`${row.kind}: each privileged type must be 100 characters or fewer.`};
-  requirements.push({kind:row.kind,audience:row.choice,...(only.length?{onlyForPrivilegedTypes:only}:{}),...(except.length?{exceptWhenOnlyPrivilegedTypes:except}:{}),...(months?{renewalMonths:+months}:{})});
+  if(only.length>20||except.length>20)return{error:`${kind}: list at most 20 privileged types.`};
+  if(only.some(type=>type.length>100)||except.some(type=>type.length>100))return{error:`${kind}: each privileged type must be 100 characters or fewer.`};
+  requirements.push({kind,audience:row.choice,...(only.length?{onlyForPrivilegedTypes:only}:{}),...(except.length?{exceptWhenOnlyPrivilegedTypes:except}:{}),...(months?{renewalMonths:+months}:{})});
  }
  const saar=requirements.find(item=>item.kind==='SAAR');
  if(!saar||saar.audience!=='All Users'||saar.renewalMonths!==undefined)return{error:'The SAAR must stay required for all users and never expire, because account status is read from it.'};
@@ -40,6 +60,6 @@ export function policyFromDraft(draft:RequirementDraft):{policy:RequirementPolic
  if(!wholeNumber(retention,maxRetentionYears))return{error:`Archive retention: enter how many years archived evidence is kept before it moves to Superseded, from 1 to ${maxRetentionYears}.`};
  // The built-in windows are not stored, so a policy that only matches the built-in rules stays equal to them.
  const windows={...(+dueSoon!==defaultDueSoonDays?{dueSoonDays:+dueSoon}:{}),...(+retention!==defaultRetentionYears?{retentionYears:+retention}:{})};
- const policy=decodeRequirementPolicy({requirements,...windows});
+ const policy=decodeRequirementPolicy({requirements,...windows,...(customTypes.length?{customTypes}:{})});
  return policy?{policy}:{error:'These evidence requirements could not be saved. Check each row and try again.'};
 }

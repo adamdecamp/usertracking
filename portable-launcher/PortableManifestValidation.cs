@@ -102,7 +102,7 @@ internal sealed partial class PortableStorage
             var info = new FileInfo(path);string stamp = path + "|" + info.Length.ToString(CultureInfo.InvariantCulture) + "|" + info.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture);
             Tuple<string, int> cached;
             lock (retentionGate) if (retentionCache.TryGetValue(systemId, out cached) && cached.Item1 == stamp) return cached.Item2;
-            Dictionary<string, object> database = local ? ReadLocalWorkspaceDatabase(workspace) : ObjectDictionary(json.DeserializeObject(File.ReadAllText(path, System.Text.Encoding.UTF8).TrimStart('﻿')));
+            Dictionary<string, object> database = local ? ReadLocalWorkspaceDatabase(workspace) : ObjectDictionary(json.DeserializeObject(File.ReadAllText(path, System.Text.Encoding.UTF8).TrimStart('\uFEFF')));
             int years = RetentionYearsIn(database, systemId);
             lock (retentionGate) retentionCache[systemId] = Tuple.Create(stamp, years);
             return years;
@@ -124,8 +124,9 @@ internal sealed partial class PortableStorage
     {
         if (!system.ContainsKey("requirementPolicy")) return;
         Dictionary<string, object> policy = system["requirementPolicy"] as Dictionary<string, object>;
-        object[] requirements = policy != null && policy.ContainsKey("requirements") && policy.Keys.All(key => key == "requirements" || key == "dueSoonDays" || key == "retentionYears") ? policy["requirements"] as object[] : null;
-        if (requirements == null || requirements.Length < 1 || requirements.Length > RequirementEvidenceKinds.Length) throw new InvalidDataException("A system record has an invalid requirementPolicy.");
+        object[] requirements = policy != null && policy.ContainsKey("requirements") && policy.Keys.All(key => key == "requirements" || key == "dueSoonDays" || key == "retentionYears" || key == "customTypes") ? policy["requirements"] as object[] : null;
+        List<string> customNames = ValidateCustomTypes(policy == null ? null : policy.ContainsKey("customTypes") ? policy["customTypes"] : null, policy != null && policy.ContainsKey("customTypes"));
+        if (requirements == null || requirements.Length < 1 || requirements.Length > RequirementEvidenceKinds.Length + customNames.Count) throw new InvalidDataException("A system record has an invalid requirementPolicy.");
         if (policy.ContainsKey("dueSoonDays") && !(policy["dueSoonDays"] is int && (int)policy["dueSoonDays"] >= 1 && (int)policy["dueSoonDays"] <= MaxDueSoonDays)) throw new InvalidDataException("A system record has an invalid Due Soon window.");
         if (policy.ContainsKey("retentionYears") && !(policy["retentionYears"] is int && (int)policy["retentionYears"] >= 1 && (int)policy["retentionYears"] <= MaxRetentionYears)) throw new InvalidDataException("A system record has an invalid archive retention period.");
         var allowedKeys = new HashSet<string>(new[] { "kind", "audience", "onlyForPrivilegedTypes", "exceptWhenOnlyPrivilegedTypes", "renewalMonths" }, StringComparer.Ordinal);
@@ -135,7 +136,7 @@ internal sealed partial class PortableStorage
             Dictionary<string, object> requirement = raw as Dictionary<string, object>;
             if (requirement == null || requirement.Keys.Any(key => !allowedKeys.Contains(key))) throw new InvalidDataException("An evidence requirement is invalid.");
             string kind = requirement.ContainsKey("kind") ? requirement["kind"] as string : null, audience = requirement.ContainsKey("audience") ? requirement["audience"] as string : null;
-            if (kind == null || Array.IndexOf(RequirementEvidenceKinds, kind) < 0 || !kinds.Add(kind)) throw new InvalidDataException("An evidence requirement names an unknown or repeated evidence type.");
+            if (kind == null || Array.IndexOf(RequirementEvidenceKinds, kind) < 0 && !customNames.Contains(kind) || !kinds.Add(kind)) throw new InvalidDataException("An evidence requirement names an unknown or repeated evidence type.");
             if (audience != "All Users" && audience != "Privileged Users") throw new InvalidDataException("An evidence requirement has an invalid audience.");
             bool conditions = requirement.ContainsKey("onlyForPrivilegedTypes") || requirement.ContainsKey("exceptWhenOnlyPrivilegedTypes");
             if (conditions && audience == "All Users") throw new InvalidDataException("A requirement for all users cannot depend on privileged types.");
@@ -153,6 +154,47 @@ internal sealed partial class PortableStorage
             if (kind == "SAAR") { saar = true;if (audience != "All Users" || requirement.ContainsKey("renewalMonths")) throw new InvalidDataException("The SAAR must stay required for every user and never expire."); }
         }
         if (!saar) throw new InvalidDataException("The SAAR must stay required for every user and never expire.");
+        foreach (string name in customNames) KnownCustomTypeNames[name] = name;
+    }
+
+    // Custom evidence types: up to 10 per system, each a display name (also its folder, "<ORG> <name>") and a filename
+    // code. The launcher only needs the names, to accept their folders; the client decides what a filename means.
+    internal const int MaxCustomTypes = 10;
+    private static readonly string[] ReservedCustomTypeNames = { "INCOMING", "COMPLETE", "ARCHIVE", "SAAR ARCHIVE", "REWORK", "SUPERSEDED", "ARCHIVE REVIEW", "PENDING UPLOAD" };
+    // Every custom type name a validated database has defined, so folders named for one are recognized in any operation.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> KnownCustomTypeNames = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    internal static string[] AllArtifactDirectoryNames() { return ArtifactDirectoryNames.Concat(KnownCustomTypeNames.Values.OrderBy(name => name, StringComparer.Ordinal)).ToArray(); }
+    internal static string KnownCustomTypeName(string name) { string known;return name != null && KnownCustomTypeNames.TryGetValue(name.Trim(), out known) ? known : null; }
+
+    private static List<string> ValidateCustomTypes(object raw, bool present)
+    {
+        var names = new List<string>();if (!present) return names;
+        object[] types = raw as object[];
+        if (types == null || types.Length < 1 || types.Length > MaxCustomTypes) throw new InvalidDataException("A system record has an invalid custom evidence type list.");
+        var codes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (object item in types)
+        {
+            Dictionary<string, object> type = item as Dictionary<string, object>;
+            string name = type != null && type.ContainsKey("name") ? type["name"] as string : null, code = type != null && type.ContainsKey("code") ? type["code"] as string : null;
+            bool validName = name != null && Regex.IsMatch(name, @"^[A-Za-z][A-Za-z0-9 -]{1,38}[A-Za-z0-9]$", RegexOptions.CultureInvariant) && name.IndexOf("  ", StringComparison.Ordinal) < 0;
+            bool validCode = code != null && code.Length >= 2 && code.Length <= 40 && Regex.IsMatch(code, @"^[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*$", RegexOptions.CultureInvariant) && code.Any(Char.IsLetter);
+            bool builtIn = name != null && (RequirementEvidenceKinds.Concat(ArtifactDirectoryNames).Any(value => String.Equals(value, name, StringComparison.OrdinalIgnoreCase)) || ReservedCustomTypeNames.Contains(name.ToUpperInvariant()));
+            if (type == null || type.Count != 2 || !validName || !validCode || builtIn || names.Any(value => String.Equals(value, name, StringComparison.OrdinalIgnoreCase)) || !codes.Add(code)) throw new InvalidDataException("A system record has an invalid custom evidence type.");
+            names.Add(name);
+        }
+        return names;
+    }
+
+    // A cached read of the shared database skips validation, so learn its custom type names from the small catalog.
+    private void RememberCustomTypesFromCatalog(string catalogPath)
+    {
+        try
+        {
+            Dictionary<string, object> catalog = ObjectDictionary(json.DeserializeObject(File.ReadAllText(catalogPath, System.Text.Encoding.UTF8).TrimStart('\uFEFF')));
+            object[] systems = catalog.ContainsKey("systems") ? catalog["systems"] as object[] : null;
+            if (systems != null) foreach (Dictionary<string, object> system in systems.OfType<Dictionary<string, object>>()) ValidateSystemRequirementPolicy(system);
+        }
+        catch (Exception) { }
     }
 
     internal const int ComplianceLogLimit = 500;
