@@ -123,5 +123,8 @@ test('the database carries the policy: decoded strictly, rolled back cleanly, va
  assert.match(validation,/internal const int MaxRenewalMonths = 120;/);
  assert.match(page,/registerSystemTimeZones\(systems\);registerSystemRequirementPolicies\(systems\);/,'policies are registered before any status is computed');
  assert.match(page,/if\(requirementPolicy&&!sameRequirementPolicy\(requirementPolicy,undefined\)\)updated\.requirementPolicy=requirementPolicy;else delete updated\.requirementPolicy;/,'the built-in rules are never stored as a copy');
- assert.match(modal,/const requirements=policyFromDraft\(editRequirements\);if\('error'in requirements\)\{setMessage\(requirements\.error\);return\}/,'an invalid row stops the save and says why');
+ assert.match(modal,/const requirements=policyFromDraft\(editRequirements\);if\('error'in requirements\)\{setEditError\(requirements\.error\);return\}/,'an invalid row stops the save and says why');
+ // The form is taller than the window, so the reason sits beside Save Changes rather than at the top of the window.
+ assert.match(modal,/\{editError&&<p className="renamer-message span2" role="alert">\{editError\}<\/p>\}<div className="system-actions">/);
+ assert.match(modal,/onChange=\{rows=>\{setEditRequirements\(rows\);setEditError\(''\)\}\}/,'the reason clears once a row changes');
 });
