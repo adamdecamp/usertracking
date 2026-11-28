@@ -1,9 +1,10 @@
 import type {SystemRecord} from '../domain/tracker-models.ts';
 import {describeOrganizationContactChanges} from '../domain/organization-contacts.ts';
+import {describeRequirementPolicyChange} from '../domain/requirement-policy.ts';
 
 /** Audit description of an information-system edit, listing only the fields that changed. */
 export function describeSystemEdit(previous:SystemRecord,next:SystemRecord):string{
- const contactChanges=describeOrganizationContactChanges(previous.organizationContacts,next.organizationContacts);
+ const contactChanges=describeOrganizationContactChanges(previous.organizationContacts,next.organizationContacts),requirementChanges=describeRequirementPolicyChange(previous.requirementPolicy,next.requirementPolicy);
  return [
   previous.name!==next.name?`name ${previous.name} to ${next.name}`:'',
   previous.type!==next.type?`type ${previous.type} to ${next.type}`:'',
@@ -11,6 +12,7 @@ export function describeSystemEdit(previous:SystemRecord,next:SystemRecord):stri
   previous.archived!==next.archived?`${next.archived?'archived':'unarchived'} system and linked user records`:'',
   previous.timeZone!==next.timeZone?`time zone ${previous.timeZone||'not set'} to ${next.timeZone||'not set'}`:'',
   contactChanges?`organization contacts ${contactChanges}`:'',
+  requirementChanges?`evidence requirements ${requirementChanges}`:'',
  ].filter(Boolean).join('; ');
 }
 

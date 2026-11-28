@@ -31,7 +31,8 @@ test('privilege modification records type changes rather than requiring a userna
 });
 
 test('active compliance exceptions satisfy newly required privilege evidence',()=>{
- assert.match(userModal,/changeKinds=modify\?newRequired\.filter\(kind=>!baseKinds\.includes\(kind\)&&!originalRequired\.includes\(kind\)&&!exceptionFor\(draft,kind\)\):\[\]/);
+ // Evidence every user of the system needs is never "newly required" by a role change, whatever the system requires.
+ assert.match(userModal,/changeKinds=modify\?newRequired\.filter\(kind=>!allUserKindsFor\(user\.systemId\)\.includes\(kind\)&&!originalRequired\.includes\(kind\)&&!exceptionFor\(draft,kind\)\):\[\]/);
  assert.doesNotMatch(userModal,/changeKinds\.every\(kind=>uploads\[kind\]\)/);
  assert.match(userModal,/missingChangeKinds=changeKinds\.filter\(kind=>!uploads\[kind\]\)/);
  assert.match(userModal,/left newly required evidence Missing/);

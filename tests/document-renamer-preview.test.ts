@@ -98,7 +98,7 @@ test('DTA Training is an annual DTA requirement throughout the directory workflo
  assert.match(statusUtils,/requiredKinds=\(user:UserRecord\)=>requiredKindsForUser\(user\)/);
  assert.match(page,/visible\.some\(u=>requirementAppliesToUser\(u,kind\)\)/);
  assert.match(page,/status not-applicable">N\/A/);
- assert.match(statusUtils,/return date\?evidenceStatusAt\(kind,date,asOf,zoneFor\(user\)\):'Missing'/);
+ assert.match(statusUtils,/return date\?evidenceStatusAt\(kind,date,asOf,zoneFor\(user\),policyOf\(user\)\):'Missing'/);
  assert.match(page,/\['8140 Cert Memo','Privileged User Training Cert','DTA Training'\]/);
 });
 
