@@ -275,8 +275,11 @@ export function describeRequirement(requirement:EvidenceRequirement){
  return `${requirement.kind}: ${who}${only}${except}, ${renewal}`;
 }
 
-/** Audit text for a policy change, naming only the evidence types that changed. Empty when nothing changed. */
-export function describeRequirementPolicyChange(previous:RequirementPolicy|undefined,next:RequirementPolicy|undefined){
+/** Audit text for a policy change, naming only what changed. Empty when nothing changed. */
+export function describeRequirementPolicyChange(previous:RequirementPolicy|undefined,next:RequirementPolicy|undefined){return describeRequirementPolicyChanges(previous,next).join('; ')}
+
+/** Each change in a policy as its own phrase, so a long edit can be audited in several entries. */
+export function describeRequirementPolicyChanges(previous:RequirementPolicy|undefined,next:RequirementPolicy|undefined):string[]{
  const oldPolicy=previous??defaultRequirementPolicy,newPolicy=next??defaultRequirementPolicy,before=oldPolicy.requirements,after=newPolicy.requirements,changes:string[]=[];
  if(dueSoonDaysUnder(oldPolicy)!==dueSoonDaysUnder(newPolicy))changes.push(`Due Soon window ${dueSoonDaysUnder(oldPolicy)} to ${dueSoonDaysUnder(newPolicy)} days`);
  if(retentionYearsUnder(oldPolicy)!==retentionYearsUnder(newPolicy))changes.push(`archive retention ${retentionYearsUnder(oldPolicy)} to ${retentionYearsUnder(newPolicy)} years`);
@@ -297,5 +300,5 @@ export function describeRequirementPolicyChange(previous:RequirementPolicy|undef
   if(old&&!now)changes.push(`${kind} no longer required`);
   else if(now&&(!old||!sameRequirement(old,now)))changes.push(describeRequirement(now));
  }
- return changes.join('; ');
+ return changes;
 }

@@ -67,7 +67,7 @@ import {decodeTrackerManifest,stripDemoData} from './application/manifest-servic
 import {calendarDateIn,complianceTimeZoneFor,isValidTimeZone,registerSystemTimeZones} from './compliance-time-zone';
 import {SystemTimeZoneGate} from './components/TimeZonePrompt';
 import {OrganizationContactsModal} from './components/OrganizationsModal';import {OrganizationStatusModal} from './components/OrganizationStatusModal';
-import {describeSystemEdit,systemEditIsUnchanged} from './application/system-edit'; import {customTypeConflict,decodeRequirementPolicy,kindLabelUnder,otherSystemCustomTypes,sameRequirementPolicy} from './domain/requirement-policy';
+import {systemEditAuditEntries,systemEditIsUnchanged} from './application/system-edit'; import {customTypeConflict,decodeRequirementPolicy,kindLabelUnder,otherSystemCustomTypes,sameRequirementPolicy} from './domain/requirement-policy';
 import {dashboardStats,issueItemsLabel} from './application/dashboard-stats';
 import {StorageHealthCard} from './components/StorageHealthCard';import {ComplianceBadge} from './components/ComplianceBadge';import {ShareWithOrganizationsModal} from './components/ShareWithOrganizationsModal';import {complianceFilterAll,complianceLabels,matchesComplianceFilter} from './application/user-compliance';
 import {SaveGenerations,staleSyncReviewMessage,staleSyncReviewTitle,syncReviewIsCurrent} from './application/sync-review-guard';
@@ -582,8 +582,8 @@ function duplicateArchiveCandidates(usersToCheck:UserRecord[],evidence:ScannedEv
     if(requirementPolicy&&!sameRequirementPolicy(requirementPolicy,undefined))updated.requirementPolicy=requirementPolicy;else delete updated.requirementPolicy;
     if(systemEditIsUnchanged(previous,updated))return;
     const root=rootFor(next.id);if(root&&trackerWindow().__activeSystemId!==next.id)throw new Error('Select this information system on the main page before editing its mapped record. This preserves the one-editor lock and verified backup.');
-    const nextSystems=systems.map(item=>item.id===updated.id?updated:item),details=describeSystemEdit(previous,updated);
-    if(root){await writeSystemManifest(root,updated.id,nextSystems,users);warnAuditFailure(await appendAudit(`EDIT SYSTEM: ${details}`,updated.id))}
+    const nextSystems=systems.map(item=>item.id===updated.id?updated:item);
+    if(root){await writeSystemManifest(root,updated.id,nextSystems,users);warnAuditFailure(await appendAudits(systemEditAuditEntries(previous,updated),updated.id))}
     setSystems(nextSystems);
    }
    async function deleteInformationSystem(systemId:string){
