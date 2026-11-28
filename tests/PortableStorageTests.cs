@@ -1056,6 +1056,10 @@ internal static class PortableStorageTests
             try { storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", invalid)); } catch (InvalidDataException) { rejectedRoles = true; }
             Assert(rejectedRoles && storage.ReadManifest("mapping-key").Contains("\"Privileged\":\"Elevated\""), "Invalid role names must be rejected without replacing the verified database.");
         }
+        PortableStorage.ValidateSystemRequirementPolicy(new Dictionary<string, object> { { "requirementPolicy", new Dictionary<string, object> { { "requirements", new object[] { requirement("SAAR", null) } }, { "customTypes", new object[] { customType("Team", "Team_Form") } } } } });
+        Assert(!PortableStorage.IsArtifactStorageDirectory("Red Team", "Organizations"), "A custom type named Team must not make an organization folder named Red Team look like a type folder.");
+        Assert(PortableStorage.IsArtifactStorageDirectory("GOV Team", "GOV") && PortableStorage.IsArtifactStorageDirectory("Team", "GOV") && !PortableStorage.IsArtifactStorageDirectory("NGC Team", "GOV"), "A custom type folder counts only as <ORG> <type> inside that organization, or the bare type name.");
+        Assert(PortableStorage.IsArtifactStorageDirectory("Legacy Name DoD Cyber Cert", "LM"), "Built-in type folders keep their distinctive-ending match.");
         Func<object, Dictionary<string, object>> systemWithRetention = years => { var system = new Dictionary<string, object> { { "id", "s1" } };if (years != null) system["requirementPolicy"] = new Dictionary<string, object> { { "requirements", new object[0] }, { "retentionYears", years } };return system; };
         Assert(PortableStorage.RetentionYearsIn(new Dictionary<string, object> { { "systems", new object[] { systemWithRetention(7) } } }, "s1") == 7, "Archive retention must come from the named system's policy.");
         Assert(PortableStorage.RetentionYearsIn(new Dictionary<string, object> { { "systems", new object[] { systemWithRetention(7) } } }, "mapping-key") == 7, "A mapped folder holding one system must use that system's retention.");

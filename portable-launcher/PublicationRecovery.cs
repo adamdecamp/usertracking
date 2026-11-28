@@ -256,7 +256,7 @@ internal sealed partial class PortableStorage
         }
         if (candidates.Count == 1) return candidates.Single();
         if (candidates.Count > 1) throw new InvalidDataException("The staged ZIP matches more than one user artifact. Resolve the record association before publication.");
-        if (parts.Length == 4 && IsArtifactStorageDirectory(parts[2])) return normalized;
+        if (parts.Length == 4 && IsArtifactStorageDirectory(parts[2], parts[1])) return normalized;
         throw new InvalidDataException("The staged ZIP " + stagedFilename + " is not associated with a user artifact. It was kept locally for Sync review and was not copied to an active shared organization folder.");
     }
 }

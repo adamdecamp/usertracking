@@ -116,6 +116,15 @@ test('Use Built-in Rules resets the built-in rules and keeps the system’s cust
  assert.match(read('../app/components/RequirementPolicyEditor.tsx'),/onClick=\{\(\)=>onChange\(builtInRulesKeepingCustomTypes\(draft\)\)\}>Use Built-in Rules</);
 });
 
+test('a short custom type name never makes an organization folder look like a type folder',()=>{
+ const storage=read('../portable-launcher/PortableStorage.cs'),systemStorage=read('../app/system-storage.ts'),evidence=read('../app/evidence-storage.ts');
+ assert.match(storage,/AllArtifactDirectoryNames\(\)\.Except\(ArtifactDirectoryNames\)\.Any\(item => String\.Equals\(value, item, StringComparison\.OrdinalIgnoreCase\) \|\| parent\.Length > 0 && String\.Equals\(value, parent \+ " " \+ item, StringComparison\.OrdinalIgnoreCase\)\)/,'custom folders match exactly');
+ assert.match(storage,/artifactStorage = IsArtifactStorageDirectory\(directory\)/);
+ assert.match(storage,/if \(IsManagedStorageDirectory\(name\) \|\| IsArtifactStorageDirectory\(directory\) \|\| reparsePoint\) continue;/);
+ assert.match(systemStorage,/if\(artifactKinds\.includes\(kind\)\)return value===folder\|\|value\.endsWith\(` \$\{folder\}`\);return value===folder\|\|!!parentName\.trim\(\)&&value===organizationArtifactStorageFolder\(kind,parentName\.trim\(\)\)\?\.toLowerCase\(\)/);
+ assert.match(evidence,/isArtifact=organizationArtifactDirectory\(name,current\.path\.split\('\/'\)\.at\(-1\)\?\?''\)/);
+});
+
 test('one filename code means one type in every system',()=>{
  const other=[{name:'Bravo',types:[badge]}];
  assert.equal(customTypeConflict([badge],other),undefined,'the same type in two systems is fine');
