@@ -27,7 +27,7 @@ test('an error notice shows its reason instead of repeating its title',()=>{
 
 test('closing a window with unsaved input asks first, for Escape, outside clicks, and the close button',()=>{
  const modal=read('../app/components/AccessibleModal.tsx');
- assert.match(modal,/const requestClose=\(\)=>\{if\(dirty\.current&&!window\.confirm\(unsavedChangesPrompt\)\)return;closeRef\.current\(\)\}/);
+ assert.match(modal,/const requestClose=\(\)=>\{if\(changed\.current\.size>0&&!window\.confirm\(unsavedChangesPrompt\)\)return;closeRef\.current\(\)\}/);
  assert.match(modal,/event\.key==='Escape'&&!closeDisabled\)\{event\.preventDefault\(\);requestCloseRef\.current\(\)/);
  assert.match(modal,/event\.target===event\.currentTarget&&!closeDisabled\)requestClose\(\)/);
  assert.match(modal,/className="close"[^>]*onClick=\{requestClose\}/);
