@@ -1,6 +1,7 @@
 'use client';
 
-import {useState} from 'react';
+import {useRef,useState} from 'react';
+import {useMarkSaved} from './AccessibleModal';
 import {contactLimits,contactMethodProblem,contactPositionChoices,normalizeContact,sortContacts,type ContactMethod,type ContactMethodType,type OrganizationContact} from '../domain/organization-contacts';
 
 const otherPosition='__other__';
@@ -10,10 +11,10 @@ const placeholder=(type:ContactMethodType)=>type==='Email'?'name@example.mil':'(
 
 /** Program Manager, CPSO/FSO/GSSO, ISSM, ISSO, System Administrator, and custom positions for each organization. */
 export function OrganizationContacts({organizations,contacts,onSave,readOnly=false}:{organizations:readonly string[];contacts:readonly OrganizationContact[];onSave:(contacts:OrganizationContact[])=>Promise<void>;readOnly?:boolean}){
- const[draft,setDraft]=useState<Draft>(),[busy,setBusy]=useState(false),[error,setError]=useState(''),[status,setStatus]=useState(''),[filter,setFilter]=useState('all');
+ const[draft,setDraft]=useState<Draft>(),[busy,setBusy]=useState(false),[error,setError]=useState(''),[status,setStatus]=useState(''),[filter,setFilter]=useState('all'),markSaved=useMarkSaved(),formRef=useRef<HTMLDivElement>(null);
  const choices=contactPositionChoices(contacts),allOrganizations=Array.from(new Set([...organizations,...contacts.map(contact=>contact.organization)])).sort((left,right)=>left.localeCompare(right));
  const shown=sortContacts(contacts.filter(contact=>filter==='all'||contact.organization===filter)),groups=Array.from(new Set(shown.map(contact=>contact.organization)));
- const save=async(next:OrganizationContact[],done:string)=>{setBusy(true);setError('');setStatus('');try{await onSave(sortContacts(next));setDraft(undefined);setStatus(done)}catch(caught){setError(caught instanceof Error?caught.message:'The contacts could not be saved.')}finally{setBusy(false)}};
+ const save=async(next:OrganizationContact[],done:string)=>{setBusy(true);setError('');setStatus('');try{await onSave(sortContacts(next));markSaved(formRef.current);setDraft(undefined);setStatus(done)}catch(caught){setError(caught instanceof Error?caught.message:'The contacts could not be saved.')}finally{setBusy(false)}};
  const startAdd=()=>{setError('');setStatus('');setDraft({id:crypto.randomUUID(),organization:filter!=='all'?filter:allOrganizations.length===1?allOrganizations[0]:'',position:'',customPosition:'',name:'',methods:[{type:'Email',value:''}]})};
  const startEdit=(contact:OrganizationContact)=>{setError('');setStatus('');setDraft({id:contact.id,organization:contact.organization,position:choices.includes(contact.position)?contact.position:otherPosition,customPosition:choices.includes(contact.position)?'':contact.position,name:contact.name,methods:contact.methods.map(method=>({...method}))})};
  const submit=()=>{if(!draft)return;try{const contact=normalizeContact({id:draft.id,organization:draft.organization,position:draft.position===otherPosition?draft.customPosition:draft.position,name:draft.name,methods:draft.methods},allOrganizations);const exists=contacts.some(item=>item.id===contact.id);void save(exists?contacts.map(item=>item.id===contact.id?contact:item):[...contacts,contact],`${exists?'Updated':'Added'} ${contact.position} ${contact.name} for ${contact.organization}.`)}catch(caught){setError(caught instanceof Error?caught.message:'The contact is incomplete.')}};
@@ -24,11 +25,11 @@ export function OrganizationContacts({organizations,contacts,onSave,readOnly=fal
   <h3>Organization Contacts</h3>
   {readOnly?<p className="hint">This session is read-only, so contacts can be viewed but not changed. Select an email address or phone number to contact them.</p>:<p className="hint">Record who to contact for each organization. Choose a standard position or <b>Other</b> to create your own; custom positions are offered for every organization in this system. Changes are saved to the database, audited, and included in the next Session Commit.</p>}
   <div className="directory-actions">
-   <label className="organization-contacts-filter">Organization<select aria-label="Filter Contacts by Organization" value={filter} onChange={event=>setFilter(event.target.value)}><option value="all">All Organizations</option>{allOrganizations.map(value=><option key={value}>{value}</option>)}</select></label>
+   <label className="organization-contacts-filter">Organization<select aria-label="Filter Contacts by Organization" data-ignore-unsaved value={filter} onChange={event=>setFilter(event.target.value)}><option value="all">All Organizations</option>{allOrganizations.map(value=><option key={value}>{value}</option>)}</select></label>
    {!readOnly&&<button type="button" className="primary" disabled={busy||!!draft||!allOrganizations.length||contacts.length>=contactLimits.perSystem} onClick={startAdd}>Add Contact</button>}
   </div>
   {!readOnly&&!allOrganizations.length&&<p className="hint">Create an organization before adding its contacts.</p>}
-  {draft&&<div className="organization-contact-form">
+  {draft&&<div className="organization-contact-form" ref={formRef}>
    <div className="form-grid">
     <label><span>Organization</span><select aria-label="Contact Organization" value={draft.organization} onChange={event=>update({organization:event.target.value})}><option value="">Choose…</option>{allOrganizations.map(value=><option key={value}>{value}</option>)}</select></label>
     <label><span>Position</span><select aria-label="Position" value={draft.position} onChange={event=>update({position:event.target.value})}><option value="">Choose…</option>{choices.map(value=><option key={value}>{value}</option>)}<option value={otherPosition}>Other…</option></select></label>
@@ -43,7 +44,7 @@ export function OrganizationContacts({organizations,contacts,onSave,readOnly=fal
    <div className="directory-actions">
     <button type="button" disabled={draft.methods.length>=contactLimits.methods} onClick={()=>update({methods:[...draft.methods,{type:draft.methods.some(method=>method.type==='Email')?'Phone':'Email',value:''}]})}>Add Email or Phone</button>
     <button type="button" className="primary" disabled={busy} onClick={submit}>{busy?'Saving…':'Save Contact'}</button>
-    <button type="button" disabled={busy} onClick={()=>{setDraft(undefined);setError('')}}>Cancel</button>
+    <button type="button" disabled={busy} onClick={()=>{markSaved(formRef.current);setDraft(undefined);setError('')}}>Cancel</button>
    </div>
   </div>}
   {status&&<p className="renamer-message" aria-live="polite">{status}</p>}
