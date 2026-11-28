@@ -1009,6 +1009,21 @@ internal static class PortableStorageTests
             bool rejectedCustom = false;try { storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", invalid)); } catch (InvalidDataException) { rejectedCustom = true; }
             Assert(rejectedCustom && storage.ReadManifest("mapping-key").Contains("\"Badge_Training\""), "An invalid custom evidence type list must be rejected without replacing the verified database.");
         }
+        var wordedPolicy = new Dictionary<string, object>(badgePolicy);wordedPolicy["noticeWording"] = new Dictionary<string, object> { { "greeting", "Hello," }, { "instructions", new object[] { new Dictionary<string, object> { { "kind", "Badge Training" }, { "text", "Bring your badge to the security office." } } } } };
+        storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", wordedPolicy));
+        Assert(storage.ReadManifest("mapping-key").Contains("\"greeting\":\"Hello,\""), "A system's notice wording must survive the sharded catalog round trip.");
+        foreach (object invalidWording in new object[] {
+            new Dictionary<string, object>(),
+            new Dictionary<string, object> { { "greeting", "Hello\nthere" } },
+            new Dictionary<string, object> { { "closing", new string('x', 301) } },
+            new Dictionary<string, object> { { "instructions", new object[] { new Dictionary<string, object> { { "kind", "Unknown Type" }, { "text", "x" } } } } },
+            new Dictionary<string, object> { { "signature", "x" } },
+        })
+        {
+            var invalid = new Dictionary<string, object>(badgePolicy);invalid["noticeWording"] = invalidWording;bool rejectedWording = false;
+            try { storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", invalid)); } catch (InvalidDataException) { rejectedWording = true; }
+            Assert(rejectedWording && storage.ReadManifest("mapping-key").Contains("\"greeting\":\"Hello,\""), "Invalid notice wording must be rejected without replacing the verified database.");
+        }
         Func<object, Dictionary<string, object>> systemWithRetention = years => { var system = new Dictionary<string, object> { { "id", "s1" } };if (years != null) system["requirementPolicy"] = new Dictionary<string, object> { { "requirements", new object[0] }, { "retentionYears", years } };return system; };
         Assert(PortableStorage.RetentionYearsIn(new Dictionary<string, object> { { "systems", new object[] { systemWithRetention(7) } } }, "s1") == 7, "Archive retention must come from the named system's policy.");
         Assert(PortableStorage.RetentionYearsIn(new Dictionary<string, object> { { "systems", new object[] { systemWithRetention(7) } } }, "mapping-key") == 7, "A mapped folder holding one system must use that system's retention.");
