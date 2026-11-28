@@ -114,3 +114,4 @@ tests/custom-evidence-types.test.ts
 tests/unsaved-entries.test.ts
 tests/notice-wording.test.ts
 tests/type-display-names.test.ts
+tests/role-display-names.test.ts

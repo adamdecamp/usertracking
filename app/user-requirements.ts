@@ -1,5 +1,5 @@
 import {normalizePrivilegedTypes,privilegedTypeMatches} from './privileged-type-utils.ts';
-import {allUserKindsUnder,defaultRequirementPolicy,dueSoonDaysUnder,dueSoonLabel,evidenceKindsUnder,kindLabelUnder,requiredKindsUnder,retentionYearsUnder,sameRequirementPolicy,type RequirementPolicy} from './domain/requirement-policy.ts';
+import {allUserKindsUnder,defaultRequirementPolicy,dueSoonDaysUnder,dueSoonLabel,evidenceKindsUnder,kindLabelUnder,roleLabelUnder,requiredKindsUnder,retentionYearsUnder,sameRequirementPolicy,type RequirementPolicy} from './domain/requirement-policy.ts';
 import {registerCustomEvidenceTypes} from './filename-utils.ts';
 
 /** The evidence every user needs under the built-in rules. A system's own policy may differ: see `allUserKindsFor`. */
@@ -19,6 +19,9 @@ export function registerSystemRequirementPolicies(systems:readonly{id:string;req
 
 /** What `systemId` shows for an evidence type: its display name when it set one, otherwise the type's own name. */
 export function kindLabelFor(kind:string,systemId?:string){return kindLabelUnder(requirementPolicyFor(systemId),kind)}
+
+/** What `systemId` shows for a role: its own name when it set one, otherwise the built-in role name. */
+export function roleLabelFor(role:string,systemId?:string){return roleLabelUnder(requirementPolicyFor(systemId),role)}
 
 /** The display name every listed system shares for a type, or the type's own name when they differ. */
 export function kindLabelForSystems(kind:string,systemIds:Iterable<string>){

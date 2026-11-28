@@ -2,7 +2,7 @@ import type {SystemRecord,UserRecord} from './domain/tracker-models.ts';
 import {oneLineText as oneLine} from './error-utils.ts';
 import {allEvidenceKinds} from './filename-utils.ts';
 import {daysOverdueFor,daysUntilDueFor,directoryStatusFor,exceptionFor,newestArtifactFor,requiredKinds,statusFor} from './user-status-utils.ts';
-import {evidenceKindsFor,kindLabelFor,requirementStatusLabel} from './user-requirements.ts';
+import {evidenceKindsFor,kindLabelFor,requirementStatusLabel,roleLabelFor} from './user-requirements.ts';
 import {complianceLabels,userComplianceLabel} from './application/user-compliance.ts';
 
 function safeCsv(value:string){const clean=oneLine(String(value));return /^[=+\-@\t]/.test(clean)?`'${clean}`:clean}
@@ -11,7 +11,7 @@ const source=(user:UserRecord,key:'identity'|'organization'|'officialEmail'|'acc
 
 export function csvRows(users:UserRecord[],systems:SystemRecord[],kinds:string[]=allEvidenceKinds(),state='all'){
  const asOf=new Date(),systemsById=new Map(systems.map(system=>[system.id,system])),rows=[['Last name','First name','Email','Storage organization','Affiliated organizations','Information system','System status','User status','Roles','Privileged username','Privileged user type','Identity source','Organization source','Official email source','Account type source','Artifact','Status','Filename','Active exception','Exception through','Exception approver','Exception reason']];
- users.forEach(user=>requiredKinds(user).filter(kind=>kinds.includes(kind)).forEach(kind=>{const rawStatus=statusFor(user,kind);if(state!=='all'&&rawStatus!==state)return;const system=systemsById.get(user.systemId),exception=user.disabled?undefined:exceptionFor(user,kind,asOf);rows.push([user.last,user.first,user.email,user.organization,user.affiliatedOrganizations.join('; '),system?.name||'',system?.archived?'Archived':'Active',user.disabled?'Disabled':'Active',user.roles.join('; '),user.privilegedUsernames.join('; '),user.privilegedTypes.join('; '),source(user,'identity'),source(user,'organization'),source(user,'officialEmail'),source(user,'accountType'),kind,requirementStatusLabel(kind,rawStatus),newestArtifactFor(user,kind)?.filename||'',exception?'Yes':'No',exception?.expiresOn??'',exception?.approvedBy??'',exception?.reason??''])}));
+ users.forEach(user=>requiredKinds(user).filter(kind=>kinds.includes(kind)).forEach(kind=>{const rawStatus=statusFor(user,kind);if(state!=='all'&&rawStatus!==state)return;const system=systemsById.get(user.systemId),exception=user.disabled?undefined:exceptionFor(user,kind,asOf);rows.push([user.last,user.first,user.email,user.organization,user.affiliatedOrganizations.join('; '),system?.name||'',system?.archived?'Archived':'Active',user.disabled?'Disabled':'Active',user.roles.map(role=>roleLabelFor(role,user.systemId)).join('; '),user.privilegedUsernames.join('; '),user.privilegedTypes.join('; '),source(user,'identity'),source(user,'organization'),source(user,'officialEmail'),source(user,'accountType'),kind,requirementStatusLabel(kind,rawStatus),newestArtifactFor(user,kind)?.filename||'',exception?'Yes':'No',exception?.expiresOn??'',exception?.approvedBy??'',exception?.reason??''])}));
  return render(rows);
 }
 
@@ -39,7 +39,7 @@ export function filteredDirectoryCsvRows(users:UserRecord[],system:SystemRecord,
  for(const user of users){
   const required=requiredKinds(user),cells=new Map(required.map(kind=>[kind,requirementCell(user,kind,asOf)])),unmet=required.filter(kind=>!cells.get(kind)!.met);
   const compliance=userComplianceLabel(user,asOf);if(compliance===complianceLabels.notCompliant)notCompliant++;
-  rows.push([compliance,user.last,user.first,user.email,user.organization,user.affiliatedOrganizations.join('; '),system.name,user.disabled?'Disabled':'Active',user.roles.join('; '),user.privilegedTypes.join('; '),String(unmet.length),unmet.map(kind=>`${kindLabelFor(kind,system.id)}: ${cells.get(kind)!.text}`).join('; '),...columns.map(kind=>cells.get(kind)?.text??'Not required'),user.privilegedUsernames.join('; '),source(user,'identity'),source(user,'organization'),source(user,'officialEmail'),source(user,'accountType')]);
+  rows.push([compliance,user.last,user.first,user.email,user.organization,user.affiliatedOrganizations.join('; '),system.name,user.disabled?'Disabled':'Active',user.roles.map(role=>roleLabelFor(role,system.id)).join('; '),user.privilegedTypes.join('; '),String(unmet.length),unmet.map(kind=>`${kindLabelFor(kind,system.id)}: ${cells.get(kind)!.text}`).join('; '),...columns.map(kind=>cells.get(kind)?.text??'Not required'),user.privilegedUsernames.join('; '),source(user,'identity'),source(user,'organization'),source(user,'officialEmail'),source(user,'accountType')]);
  }
  // The byte-order mark lets Excel open names with accents correctly.
  return{rowCount:rows.length-1,notCompliant,csv:'﻿'+render(rows)};

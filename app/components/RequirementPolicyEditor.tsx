@@ -39,6 +39,12 @@ export function RequirementPolicyEditor({draft,onChange,disabled=false}:{draft:R
   })}
   {canAddCustomRow(draft)&&<div className="system-actions"><button type="button" onClick={()=>onChange({...draft,rows:[...draft.rows,newCustomRow()]})}>Add Evidence Type</button></div>}
   <fieldset className="requirement-row">
+   <legend>Role Names</legend>
+   <label>General Shown As<input aria-label="General Shown As" maxLength={40} placeholder="General" value={draft.generalRole} onChange={event=>onChange({...draft,generalRole:event.target.value})}/></label>
+   <label>Privileged Shown As<input aria-label="Privileged Shown As" maxLength={40} placeholder="Privileged" value={draft.privilegedRole} onChange={event=>onChange({...draft,privilegedRole:event.target.value})}/></label>
+   <small>What this system calls each role on screen and in exports. Stored records, SAAR filenames (GEN and PRIV), and the audit log keep the built-in names. Blank keeps the built-in name.</small>
+  </fieldset>
+  <fieldset className="requirement-row">
    <legend>Notices</legend>
    <label>Greeting<input aria-label="Notice Greeting" maxLength={maxGreetingLength} placeholder={defaultNoticeGreeting} value={draft.greeting} onChange={event=>onChange({...draft,greeting:event.target.value})}/></label>
    <label className="wide">Closing<input aria-label="Notice Closing" maxLength={maxClosingLength} placeholder={defaultNoticeClosing} value={draft.closing} onChange={event=>onChange({...draft,closing:event.target.value})}/></label>

@@ -17,7 +17,9 @@ export type RequirementDraftRow={kind:string;choice:RequirementChoice;renewalMon
  /** Built-in rows: what the system shows for this type. Blank keeps the type's own name. */
  label:string};
 /** The whole editor: the rows, the system's Due Soon window and archive retention, and its notice greeting and closing, as typed. Blank keeps the built-in text. */
-export type RequirementDraft={rows:RequirementDraftRow[];dueSoonDays:string;retentionYears:string;greeting:string;closing:string};
+export type RequirementDraft={rows:RequirementDraftRow[];dueSoonDays:string;retentionYears:string;greeting:string;closing:string;
+ /** Role names as typed; blank keeps the built-in role names. */
+ generalRole:string;privilegedRole:string};
 
 const rowFor=(kind:string,policy:RequirementPolicy):RequirementDraftRow=>{
  const requirement=policy.requirements.find(item=>item.kind===kind);
@@ -27,7 +29,7 @@ const rowFor=(kind:string,policy:RequirementPolicy):RequirementDraftRow=>{
 /** The editor filled from `policy` (the built-in rules when it is undefined). */
 export function draftFromPolicy(policy:RequirementPolicy=defaultRequirementPolicy):RequirementDraft{
  const rows=[...artifactKinds.map(kind=>rowFor(kind,policy)),...(policy.customTypes??[]).map(type=>({...rowFor(type.name,policy),custom:true as const,code:type.code,saved:true as const}))];
- return{rows,dueSoonDays:String(dueSoonDaysUnder(policy)),retentionYears:String(retentionYearsUnder(policy)),greeting:policy.noticeWording?.greeting??'',closing:policy.noticeWording?.closing??''};
+ return{rows,dueSoonDays:String(dueSoonDaysUnder(policy)),retentionYears:String(retentionYearsUnder(policy)),greeting:policy.noticeWording?.greeting??'',closing:policy.noticeWording?.closing??'',generalRole:policy.roleLabels?.General??'',privilegedRole:policy.roleLabels?.Privileged??''};
 }
 
 /** A new custom row: required for all users and renewed yearly until the operator says otherwise. */
@@ -65,7 +67,7 @@ export function policyFromDraft(draft:RequirementDraft):{policy:RequirementPolic
  // The built-in windows are not stored, so a policy that only matches the built-in rules stays equal to them.
  const windows={...(+dueSoon!==defaultDueSoonDays?{dueSoonDays:+dueSoon}:{}),...(+retention!==defaultRetentionYears?{retentionYears:+retention}:{})};
  const wording=noticeWordingFromDraft(draft);if('error'in wording)return wording;
- // A display name equal to the type's own name, or blank, is not stored.
+ const roles=roleLabelsFromDraft(draft);if('error'in roles)return roles;const roleLabels=roles.roleLabels;
  const typeLabels:{kind:string;label:string}[]=[];
  for(const row of draft.rows.filter(item=>!item.custom)){
   const label=row.label.trim();if(!label||label===row.kind)continue;
@@ -73,7 +75,7 @@ export function policyFromDraft(draft:RequirementDraft):{policy:RequirementPolic
   if(typeLabels.some(other=>other.label.toUpperCase()===label.toUpperCase())||label.toUpperCase()!==row.kind.toUpperCase()&&draft.rows.some(other=>other!==row&&other.kind.trim().toUpperCase()===label.toUpperCase()))return{error:`${row.kind}: ${label} is already the name of another evidence type.`};
   typeLabels.push({kind:row.kind,label});
  }
- const policy=decodeRequirementPolicy({requirements,...windows,...(customTypes.length?{customTypes}:{}),...(wording.noticeWording?{noticeWording:wording.noticeWording}:{}),...(typeLabels.length?{typeLabels}:{})});
+ const policy=decodeRequirementPolicy({requirements,...windows,...(customTypes.length?{customTypes}:{}),...(wording.noticeWording?{noticeWording:wording.noticeWording}:{}),...(typeLabels.length?{typeLabels}:{}),...(roleLabels?{roleLabels}:{})});
  return policy?{policy}:{error:'These evidence requirements could not be saved. Check each row and try again.'};
 }
 
@@ -89,4 +91,16 @@ function noticeWordingFromDraft(draft:RequirementDraft):{noticeWording?:NoticeWo
  }
  const wording:NoticeWording={...(greeting&&greeting!==defaultNoticeGreeting?{greeting}:{}),...(closing&&closing!==defaultNoticeClosing?{closing}:{}),...(instructions.length?{instructions}:{})};
  return Object.keys(wording).length?{noticeWording:wording}:{};
+}
+/** Role names from the draft. A name equal to the role's own name, or blank, is not stored. */
+function roleLabelsFromDraft(draft:RequirementDraft):{roleLabels?:{General?:string;Privileged?:string}}|{error:string}{
+ const typed={General:draft.generalRole.trim(),Privileged:draft.privilegedRole.trim()},labels:{General?:string;Privileged?:string}={};
+ for(const role of ['General','Privileged'] as const){
+  const label=typed[role];if(!label||label===role)continue;
+  if(!typeLabelShape(label))return{error:`${role} role: use 2 to 40 letters, numbers, single spaces, or ( ) / . & ' - for the name it is shown as.`};
+  const other=role==='General'?'Privileged':'General';
+  if([other,typed[other]||other].some(name=>name.toUpperCase()===label.toUpperCase()))return{error:`${role} role: ${label} is already the name of the ${other} role.`};
+  labels[role]=label;
+ }
+ return Object.keys(labels).length?{roleLabels:labels}:{};
 }

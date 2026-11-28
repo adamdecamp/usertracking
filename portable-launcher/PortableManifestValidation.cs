@@ -124,7 +124,7 @@ internal sealed partial class PortableStorage
     {
         if (!system.ContainsKey("requirementPolicy")) return;
         Dictionary<string, object> policy = system["requirementPolicy"] as Dictionary<string, object>;
-        object[] requirements = policy != null && policy.ContainsKey("requirements") && policy.Keys.All(key => key == "requirements" || key == "dueSoonDays" || key == "retentionYears" || key == "customTypes" || key == "noticeWording" || key == "typeLabels") ? policy["requirements"] as object[] : null;
+        object[] requirements = policy != null && policy.ContainsKey("requirements") && policy.Keys.All(key => key == "requirements" || key == "dueSoonDays" || key == "retentionYears" || key == "customTypes" || key == "noticeWording" || key == "typeLabels" || key == "roleLabels") ? policy["requirements"] as object[] : null;
         List<string> customNames = ValidateCustomTypes(policy == null ? null : policy.ContainsKey("customTypes") ? policy["customTypes"] : null, policy != null && policy.ContainsKey("customTypes"));
         if (requirements == null || requirements.Length < 1 || requirements.Length > RequirementEvidenceKinds.Length + customNames.Count) throw new InvalidDataException("A system record has an invalid requirementPolicy.");
         if (policy.ContainsKey("dueSoonDays") && !(policy["dueSoonDays"] is int && (int)policy["dueSoonDays"] >= 1 && (int)policy["dueSoonDays"] <= MaxDueSoonDays)) throw new InvalidDataException("A system record has an invalid Due Soon window.");
@@ -156,6 +156,7 @@ internal sealed partial class PortableStorage
         if (!saar) throw new InvalidDataException("The SAAR must stay required for every user and never expire.");
         if (policy.ContainsKey("noticeWording")) ValidateNoticeWording(policy["noticeWording"], customNames);
         if (policy.ContainsKey("typeLabels")) ValidateTypeLabels(policy["typeLabels"], customNames);
+        if (policy.ContainsKey("roleLabels")) ValidateRoleLabels(policy["roleLabels"]);
         foreach (string name in customNames) KnownCustomTypeNames[name] = name;
     }
 
@@ -172,6 +173,20 @@ internal sealed partial class PortableStorage
             string kind = entry != null && entry.ContainsKey("kind") ? entry["kind"] as string : null, label = entry != null && entry.ContainsKey("label") ? entry["label"] as string : null;
             bool shape = label != null && Regex.IsMatch(label, @"^[A-Za-z0-9][A-Za-z0-9 ()/.&'-]{1,39}$", RegexOptions.CultureInvariant) && label == label.Trim() && label.IndexOf("  ", StringComparison.Ordinal) < 0;
             if (entry == null || entry.Count != 2 || kind == null || Array.IndexOf(RequirementEvidenceKinds, kind) < 0 || !kinds.Add(kind) || !shape || !String.Equals(label, kind, StringComparison.OrdinalIgnoreCase) && taken.Contains(label) || !shown.Add(label)) throw new InvalidDataException("A display name for an evidence type is invalid.");
+        }
+    }
+
+    // Display names for the General and Privileged roles. Stored roles keep the built-in names, so the two names only
+    // need the display-name shape and must not take each other's name.
+    private static readonly Regex DisplayNameShape = new Regex(@"^[A-Za-z0-9][A-Za-z0-9 ()/.&'-]{1,39}$", RegexOptions.CultureInvariant);
+    private static void ValidateRoleLabels(object raw)
+    {
+        Dictionary<string, object> labels = raw as Dictionary<string, object>;
+        if (labels == null || labels.Count < 1 || labels.Keys.Any(key => key != "General" && key != "Privileged")) throw new InvalidDataException("A system record has invalid role names.");
+        foreach (KeyValuePair<string, object> pair in labels)
+        {
+            string label = pair.Value as string, other = pair.Key == "General" ? "Privileged" : "General", otherShown = labels.ContainsKey(other) ? labels[other] as string ?? other : other;
+            if (label == null || !DisplayNameShape.IsMatch(label) || label != label.Trim() || label.IndexOf("  ", StringComparison.Ordinal) >= 0 || String.Equals(label, other, StringComparison.OrdinalIgnoreCase) || String.Equals(label, otherShown, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("A role name is invalid.");
         }
     }
 
