@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {artifactKindFromFilename,artifactStorageFolder,canonicalArtifactKind,canonicalEvidenceFilename,canonicalManualEvidenceFilename,organizationArtifactStorageFolder,registerCustomEvidenceTypes} from '../app/filename-utils.ts';
-import {customTypeConflict,customTypeProblem,decodeRequirementPolicy,describeRequirementPolicyChange,otherSystemCustomTypes,type RequirementPolicy} from '../app/domain/requirement-policy.ts';
-import {draftFromPolicy,newCustomRow,policyFromDraft,suggestedCode} from '../app/application/requirement-policy-draft.ts';
+import {customTypeConflict,customTypeProblem,decodeRequirementPolicy,defaultRequirementPolicy,describeRequirementPolicyChange,otherSystemCustomTypes,type RequirementPolicy} from '../app/domain/requirement-policy.ts';
+import {builtInRulesKeepingCustomTypes,draftFromPolicy,newCustomRow,policyFromDraft,suggestedCode} from '../app/application/requirement-policy-draft.ts';
 import {evidenceKindsFor,evidenceKindsForSystems,registerSystemRequirementPolicies,requiredKindsForUser} from '../app/user-requirements.ts';
 import {registerSystemTimeZones} from '../app/compliance-time-zone.ts';
 import {statusFor} from '../app/user-status-utils.ts';
@@ -102,6 +102,18 @@ test('a saved custom type keeps its name and code, because its evidence is filed
  const editor=read('../app/components/RequirementPolicyEditor.tsx');
  assert.match(editor,/value=\{row\.kind\} readOnly=\{row\.saved\}/);
  assert.match(editor,/aria-label=\{`\$\{label\} Filename Code`\} maxLength=\{40\} readOnly=\{row\.saved\}/);
+});
+
+test('Use Built-in Rules resets the built-in rules and keeps the system’s custom types',()=>{
+ const customised:RequirementPolicy={...badgePolicy,dueSoonDays:45,typeLabels:[{kind:'SAAR',label:'Access Request'}],noticeWording:{greeting:'Hello,',instructions:[{kind:'Badge Training',text:'Bring your badge.'}]}};
+ const reset=builtInRulesKeepingCustomTypes(draftFromPolicy(customised)),result=policyFromDraft(reset);
+ assert.ok('policy'in result);
+ assert.deepEqual(result.policy.customTypes,[badge],'the custom type stays');
+ assert.deepEqual(result.policy.requirements.find(item=>item.kind==='Badge Training'),{kind:'Badge Training',audience:'All Users',renewalMonths:6},'with its own requirement');
+ assert.deepEqual(result.policy.noticeWording,{instructions:[{kind:'Badge Training',text:'Bring your badge.'}]},'and its own instruction, while the greeting returns to the built-in text');
+ assert.equal(result.policy.dueSoonDays,undefined);assert.equal(result.policy.typeLabels,undefined);
+ assert.deepEqual(result.policy.requirements.filter(item=>item.kind!=='Badge Training'),defaultRequirementPolicy.requirements,'the built-in types follow the built-in rules');
+ assert.match(read('../app/components/RequirementPolicyEditor.tsx'),/onClick=\{\(\)=>onChange\(builtInRulesKeepingCustomTypes\(draft\)\)\}>Use Built-in Rules</);
 });
 
 test('one filename code means one type in every system',()=>{

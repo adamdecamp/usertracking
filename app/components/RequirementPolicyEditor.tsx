@@ -1,6 +1,6 @@
 'use client';
 
-import {canAddCustomRow,draftFromPolicy,newCustomRow,requirementChoices,suggestedCode,type RequirementChoice,type RequirementDraft,type RequirementDraftRow} from '../application/requirement-policy-draft';
+import {builtInRulesKeepingCustomTypes,canAddCustomRow,newCustomRow,requirementChoices,suggestedCode,type RequirementChoice,type RequirementDraft,type RequirementDraftRow} from '../application/requirement-policy-draft';
 import {defaultNoticeClosing,defaultNoticeGreeting,maxClosingLength,maxDueSoonDays,maxGreetingLength,maxInstructionLength,maxRetentionYears} from '../domain/requirement-policy';
 
 // Evidence types whose notices carry a built-in instruction, such as a training link or the attached form.
@@ -56,6 +56,6 @@ export function RequirementPolicyEditor({draft,onChange,disabled=false}:{draft:R
    <label>Keep Archived Evidence (years)<input aria-label="Keep Archived Evidence (years)" inputMode="numeric" maxLength={2} value={draft.retentionYears} onChange={event=>onChange({...draft,retentionYears:event.target.value})}/></label>
    <small>Due Soon: 1 to {maxDueSoonDays} days, 30 built in. Archived evidence older than the retention period moves to Superseded: 1 to {maxRetentionYears} years, 5 built in.</small>
   </fieldset>
-  <div className="system-actions"><button type="button" onClick={()=>onChange(draftFromPolicy())}>Use Built-in Rules</button></div>
+  <div className="system-actions"><button type="button" onClick={()=>onChange(builtInRulesKeepingCustomTypes(draft))}>Use Built-in Rules</button></div>
  </fieldset>;
 }
