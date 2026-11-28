@@ -78,5 +78,5 @@ test('every view, draft, and archive move reads the system’s own window and re
  assert.match(page,/<span>Users \{dueSoonLabelFor\(\[effectiveSelected\]\)\}<\/span>/);
  assert.match(page,/individualNotificationBody\(issues,attemptNumber,notificationWordingFor\(\[requirementPolicyFor\(user\.systemId\)\]\)\)/);
  assert.match(header,/<option value="Due Within 30 Days">\{props\.dueSoonLabel\}<\/option>/,'the filter keeps its stored value while its text follows the system');
- assert.match(messages,/wording=notificationWordingFor\(systemIds\.map\(requirementPolicyFor\)\),subject=outlookDraftSubject\('Action Required',systemName,selectedKind,notificationStateLabel\(state,wording\.dueSoonDays\)\),body=notificationBody\(state,selectedKind,wording\)/);
+ assert.match(messages,/wording=notificationWordingFor\(systemIds\.map\(requirementPolicyFor\)\),subject=outlookDraftSubject\('Action Required',systemName,wording\.labels\?\.\[selectedKind\]\?\?selectedKind,notificationStateLabel\(state,wording\.dueSoonDays\)\),body=notificationBody\(state,selectedKind,wording\)/);
 });

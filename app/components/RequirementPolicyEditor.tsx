@@ -21,6 +21,7 @@ export function RequirementPolicyEditor({draft,onChange,disabled=false}:{draft:R
    // A custom row's name changes as it is typed, so it is keyed by position to keep focus in the field.
    return <fieldset key={row.custom?`custom-${index}`:row.kind} className="requirement-row">
     <legend>{label}</legend>
+    {!row.custom&&<label>Shown As<input aria-label={`${label} Shown As`} maxLength={40} placeholder={row.kind} value={row.label} onChange={event=>update(index,{label:event.target.value})}/></label>}
     {row.custom&&<>
      <label>Evidence Type Name<input aria-label={`${label} Evidence Type Name`} maxLength={40} placeholder="Badge Training" value={row.kind} readOnly={row.saved} onChange={event=>update(index,{kind:event.target.value})}/></label>
      <label>Filename Code<input aria-label={`${label} Filename Code`} maxLength={40} readOnly={row.saved} placeholder={suggestedCode(row.kind)||'Badge_Training'} value={row.code??''} onChange={event=>update(index,{code:event.target.value})}/></label>

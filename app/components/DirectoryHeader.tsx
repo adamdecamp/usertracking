@@ -24,6 +24,8 @@ type DirectoryHeaderProps={
  affiliatedOrganizations:string[];
  privilegedTypes:string[];
  artifactKinds:readonly string[];
+ /** What the selected system calls each type; the filter value stays the stored type name. */
+ kindLabels?:Readonly<Record<string,string>>;
  /** The Due Soon text for the selected system, such as Due Within 30 Days. The filter value stays the stored key. */
  dueSoonLabel:string;
  directoryColumns:readonly (readonly [string,string])[];
@@ -95,7 +97,7 @@ export function DirectoryHeader(props:DirectoryHeaderProps){
   </div>
   {showMore&&<div className="filters more-filters" id="more-directory-filters">
    <select aria-label="User Status Filter" className={on(props.accountFilter!=='Active users')} value={props.accountFilter} onChange={change(props.setAccountFilter)}><option>Active users</option><option>Disabled users</option><option>All users</option></select>
-   <select aria-label="Artifact Filter" className={on(props.artifactFilter!=='All artifacts')} value={props.artifactFilter} onChange={change(props.setArtifactFilter)}><option value="All artifacts">All Artifacts</option>{props.artifactKinds.map(value=><option key={value}>{value}</option>)}</select>
+   <select aria-label="Artifact Filter" className={on(props.artifactFilter!=='All artifacts')} value={props.artifactFilter} onChange={change(props.setArtifactFilter)}><option value="All artifacts">All Artifacts</option>{props.artifactKinds.map(value=><option key={value} value={value}>{props.kindLabels?.[value]??value}</option>)}</select>
    <select aria-label="Role Filter" className={on(props.roleFilter!=='All roles')} value={props.roleFilter} onChange={event=>{props.setRoleFilter(event.target.value);if(event.target.value==='General')props.setPrivilegedTypeFilter('All privileged user types');props.onFiltersChanged()}}><option value="All roles">All Roles</option><option>General</option><option>Privileged</option></select>
    {props.roleFilter!=='General'&&<select aria-label="Privileged User Type Filter" className={on(props.privilegedTypeFilter!=='All privileged user types')} value={props.privilegedTypeFilter} onChange={change(props.setPrivilegedTypeFilter)}><option value="All privileged user types">All Privileged Types</option>{props.privilegedTypes.map(value=><option key={value}>{value}</option>)}</select>}
    <select aria-label="SAAR Status Filter" className={on(props.saarFilter!=='All SAAR statuses')} value={props.saarFilter} onChange={change(props.setSaarFilter)}><option>All SAAR statuses</option><option>SAAR missing</option><option>SAAR present</option></select>

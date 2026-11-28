@@ -1,5 +1,5 @@
 import {artifactKinds,type CustomEvidenceType} from '../filename-utils.ts';
-import {customTypeProblem,decodeRequirementPolicy,defaultDueSoonDays,defaultNoticeClosing,defaultNoticeGreeting,maxClosingLength,maxGreetingLength,maxInstructionLength,noticeTextShape,type NoticeWording,defaultRequirementPolicy,defaultRetentionYears,dueSoonDaysUnder,maxCustomTypes,maxDueSoonDays,maxRenewalMonths,maxRetentionYears,retentionYearsUnder,type EvidenceRequirement,type RequirementAudience,type RequirementPolicy} from '../domain/requirement-policy.ts';
+import {customTypeProblem,decodeRequirementPolicy,defaultDueSoonDays,defaultNoticeClosing,defaultNoticeGreeting,maxClosingLength,maxGreetingLength,maxInstructionLength,noticeTextShape,typeLabelShape,type NoticeWording,defaultRequirementPolicy,defaultRetentionYears,dueSoonDaysUnder,maxCustomTypes,maxDueSoonDays,maxRenewalMonths,maxRetentionYears,retentionYearsUnder,type EvidenceRequirement,type RequirementAudience,type RequirementPolicy} from '../domain/requirement-policy.ts';
 import {parsePrivilegedTypes} from '../privileged-type-utils.ts';
 
 export type RequirementChoice='Not Required'|RequirementAudience;
@@ -13,13 +13,15 @@ export type RequirementDraftRow={kind:string;choice:RequirementChoice;renewalMon
  /** A custom type the system already saved. Its name and code are fixed: stored evidence and exceptions are filed under them. */
  saved?:true;
  /** What this type's notices say in place of the built-in instruction. Blank keeps the built-in text. */
- instruction:string};
+ instruction:string;
+ /** Built-in rows: what the system shows for this type. Blank keeps the type's own name. */
+ label:string};
 /** The whole editor: the rows, the system's Due Soon window and archive retention, and its notice greeting and closing, as typed. Blank keeps the built-in text. */
 export type RequirementDraft={rows:RequirementDraftRow[];dueSoonDays:string;retentionYears:string;greeting:string;closing:string};
 
 const rowFor=(kind:string,policy:RequirementPolicy):RequirementDraftRow=>{
  const requirement=policy.requirements.find(item=>item.kind===kind);
- return{kind,choice:requirement?.audience??'Not Required',renewalMonths:requirement?.renewalMonths===undefined?'':String(requirement.renewalMonths),onlyForTypes:requirement?.onlyForPrivilegedTypes?.join(', ')??'',exceptWhenOnlyTypes:requirement?.exceptWhenOnlyPrivilegedTypes?.join(', ')??'',instruction:policy.noticeWording?.instructions?.find(item=>item.kind===kind)?.text??''};
+ return{kind,choice:requirement?.audience??'Not Required',renewalMonths:requirement?.renewalMonths===undefined?'':String(requirement.renewalMonths),onlyForTypes:requirement?.onlyForPrivilegedTypes?.join(', ')??'',exceptWhenOnlyTypes:requirement?.exceptWhenOnlyPrivilegedTypes?.join(', ')??'',instruction:policy.noticeWording?.instructions?.find(item=>item.kind===kind)?.text??'',label:policy.typeLabels?.find(item=>item.kind===kind)?.label??''};
 };
 
 /** The editor filled from `policy` (the built-in rules when it is undefined). */
@@ -29,7 +31,7 @@ export function draftFromPolicy(policy:RequirementPolicy=defaultRequirementPolic
 }
 
 /** A new custom row: required for all users and renewed yearly until the operator says otherwise. */
-export function newCustomRow():RequirementDraftRow{return{kind:'',code:'',custom:true,choice:'All Users',renewalMonths:'12',onlyForTypes:'',exceptWhenOnlyTypes:'',instruction:''}}
+export function newCustomRow():RequirementDraftRow{return{kind:'',code:'',custom:true,choice:'All Users',renewalMonths:'12',onlyForTypes:'',exceptWhenOnlyTypes:'',instruction:'',label:''}}
 export const canAddCustomRow=(draft:RequirementDraft)=>draft.rows.filter(row=>row.custom).length<maxCustomTypes;
 
 /** The code a blank code field stands for: the name's words joined by underscores, as in Badge_Training. */
@@ -63,7 +65,15 @@ export function policyFromDraft(draft:RequirementDraft):{policy:RequirementPolic
  // The built-in windows are not stored, so a policy that only matches the built-in rules stays equal to them.
  const windows={...(+dueSoon!==defaultDueSoonDays?{dueSoonDays:+dueSoon}:{}),...(+retention!==defaultRetentionYears?{retentionYears:+retention}:{})};
  const wording=noticeWordingFromDraft(draft);if('error'in wording)return wording;
- const policy=decodeRequirementPolicy({requirements,...windows,...(customTypes.length?{customTypes}:{}),...(wording.noticeWording?{noticeWording:wording.noticeWording}:{})});
+ // A display name equal to the type's own name, or blank, is not stored.
+ const typeLabels:{kind:string;label:string}[]=[];
+ for(const row of draft.rows.filter(item=>!item.custom)){
+  const label=row.label.trim();if(!label||label===row.kind)continue;
+  if(!typeLabelShape(label))return{error:`${row.kind}: use 2 to 40 letters, numbers, single spaces, or ( ) / . & ' - for the name it is shown as.`};
+  if(typeLabels.some(other=>other.label.toUpperCase()===label.toUpperCase())||label.toUpperCase()!==row.kind.toUpperCase()&&draft.rows.some(other=>other!==row&&other.kind.trim().toUpperCase()===label.toUpperCase()))return{error:`${row.kind}: ${label} is already the name of another evidence type.`};
+  typeLabels.push({kind:row.kind,label});
+ }
+ const policy=decodeRequirementPolicy({requirements,...windows,...(customTypes.length?{customTypes}:{}),...(wording.noticeWording?{noticeWording:wording.noticeWording}:{}),...(typeLabels.length?{typeLabels}:{})});
  return policy?{policy}:{error:'These evidence requirements could not be saved. Check each row and try again.'};
 }
 

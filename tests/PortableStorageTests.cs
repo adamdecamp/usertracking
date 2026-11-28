@@ -1024,6 +1024,23 @@ internal static class PortableStorageTests
             try { storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", invalid)); } catch (InvalidDataException) { rejectedWording = true; }
             Assert(rejectedWording && storage.ReadManifest("mapping-key").Contains("\"greeting\":\"Hello,\""), "Invalid notice wording must be rejected without replacing the verified database.");
         }
+        Func<string, string, Dictionary<string, object>> typeLabel = (kind, label) => new Dictionary<string, object> { { "kind", kind }, { "label", label } };
+        var labelledPolicy = new Dictionary<string, object>(badgePolicy);labelledPolicy["typeLabels"] = new object[] { typeLabel("SAAR", "Access Request (DD 2875)") };
+        storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", labelledPolicy));
+        Assert(storage.ReadManifest("mapping-key").Contains("Access Request (DD 2875)"), "A system's display names must survive the sharded catalog round trip.");
+        foreach (object[] invalidLabels in new[] {
+            new object[0],
+            new object[] { typeLabel("Badge Training", "Badges") },
+            new object[] { typeLabel("SAAR", "User Agreement") },
+            new object[] { typeLabel("SAAR", "Badge Training") },
+            new object[] { typeLabel("SAAR", "Access"), typeLabel("User Agreement", "access") },
+            new object[] { typeLabel("SAAR", "Access <Form>") },
+        })
+        {
+            var invalid = new Dictionary<string, object>(badgePolicy);invalid["typeLabels"] = invalidLabels;bool rejectedLabels = false;
+            try { storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", invalid)); } catch (InvalidDataException) { rejectedLabels = true; }
+            Assert(rejectedLabels && storage.ReadManifest("mapping-key").Contains("Access Request (DD 2875)"), "Invalid display names must be rejected without replacing the verified database.");
+        }
         Func<object, Dictionary<string, object>> systemWithRetention = years => { var system = new Dictionary<string, object> { { "id", "s1" } };if (years != null) system["requirementPolicy"] = new Dictionary<string, object> { { "requirements", new object[0] }, { "retentionYears", years } };return system; };
         Assert(PortableStorage.RetentionYearsIn(new Dictionary<string, object> { { "systems", new object[] { systemWithRetention(7) } } }, "s1") == 7, "Archive retention must come from the named system's policy.");
         Assert(PortableStorage.RetentionYearsIn(new Dictionary<string, object> { { "systems", new object[] { systemWithRetention(7) } } }, "mapping-key") == 7, "A mapped folder holding one system must use that system's retention.");

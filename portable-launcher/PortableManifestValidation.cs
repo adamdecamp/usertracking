@@ -124,7 +124,7 @@ internal sealed partial class PortableStorage
     {
         if (!system.ContainsKey("requirementPolicy")) return;
         Dictionary<string, object> policy = system["requirementPolicy"] as Dictionary<string, object>;
-        object[] requirements = policy != null && policy.ContainsKey("requirements") && policy.Keys.All(key => key == "requirements" || key == "dueSoonDays" || key == "retentionYears" || key == "customTypes" || key == "noticeWording") ? policy["requirements"] as object[] : null;
+        object[] requirements = policy != null && policy.ContainsKey("requirements") && policy.Keys.All(key => key == "requirements" || key == "dueSoonDays" || key == "retentionYears" || key == "customTypes" || key == "noticeWording" || key == "typeLabels") ? policy["requirements"] as object[] : null;
         List<string> customNames = ValidateCustomTypes(policy == null ? null : policy.ContainsKey("customTypes") ? policy["customTypes"] : null, policy != null && policy.ContainsKey("customTypes"));
         if (requirements == null || requirements.Length < 1 || requirements.Length > RequirementEvidenceKinds.Length + customNames.Count) throw new InvalidDataException("A system record has an invalid requirementPolicy.");
         if (policy.ContainsKey("dueSoonDays") && !(policy["dueSoonDays"] is int && (int)policy["dueSoonDays"] >= 1 && (int)policy["dueSoonDays"] <= MaxDueSoonDays)) throw new InvalidDataException("A system record has an invalid Due Soon window.");
@@ -155,7 +155,24 @@ internal sealed partial class PortableStorage
         }
         if (!saar) throw new InvalidDataException("The SAAR must stay required for every user and never expire.");
         if (policy.ContainsKey("noticeWording")) ValidateNoticeWording(policy["noticeWording"], customNames);
+        if (policy.ContainsKey("typeLabels")) ValidateTypeLabels(policy["typeLabels"], customNames);
         foreach (string name in customNames) KnownCustomTypeNames[name] = name;
+    }
+
+    // Display names for built-in evidence types. Records, filenames, folders, and the audit log keep the built-in names,
+    // so the launcher only checks the shape and that no two types would read the same.
+    private static void ValidateTypeLabels(object raw, List<string> customNames)
+    {
+        object[] labels = raw as object[];
+        if (labels == null || labels.Length < 1 || labels.Length > RequirementEvidenceKinds.Length) throw new InvalidDataException("A system record has an invalid display-name list.");
+        var kinds = new HashSet<string>(StringComparer.Ordinal);var shown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);var taken = new HashSet<string>(RequirementEvidenceKinds.Concat(customNames), StringComparer.OrdinalIgnoreCase);
+        foreach (object item in labels)
+        {
+            Dictionary<string, object> entry = item as Dictionary<string, object>;
+            string kind = entry != null && entry.ContainsKey("kind") ? entry["kind"] as string : null, label = entry != null && entry.ContainsKey("label") ? entry["label"] as string : null;
+            bool shape = label != null && Regex.IsMatch(label, @"^[A-Za-z0-9][A-Za-z0-9 ()/.&'-]{1,39}$", RegexOptions.CultureInvariant) && label == label.Trim() && label.IndexOf("  ", StringComparison.Ordinal) < 0;
+            if (entry == null || entry.Count != 2 || kind == null || Array.IndexOf(RequirementEvidenceKinds, kind) < 0 || !kinds.Add(kind) || !shape || !String.Equals(label, kind, StringComparison.OrdinalIgnoreCase) && taken.Contains(label) || !shown.Add(label)) throw new InvalidDataException("A display name for an evidence type is invalid.");
+        }
     }
 
     // A system's notice wording: a greeting, a closing, and per-type instructions, each one plain line of bounded length.

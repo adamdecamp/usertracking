@@ -1,5 +1,5 @@
 import {normalizePrivilegedTypes,privilegedTypeMatches} from './privileged-type-utils.ts';
-import {allUserKindsUnder,defaultRequirementPolicy,dueSoonDaysUnder,dueSoonLabel,evidenceKindsUnder,requiredKindsUnder,retentionYearsUnder,sameRequirementPolicy,type RequirementPolicy} from './domain/requirement-policy.ts';
+import {allUserKindsUnder,defaultRequirementPolicy,dueSoonDaysUnder,dueSoonLabel,evidenceKindsUnder,kindLabelUnder,requiredKindsUnder,retentionYearsUnder,sameRequirementPolicy,type RequirementPolicy} from './domain/requirement-policy.ts';
 import {registerCustomEvidenceTypes} from './filename-utils.ts';
 
 /** The evidence every user needs under the built-in rules. A system's own policy may differ: see `allUserKindsFor`. */
@@ -15,6 +15,20 @@ export function registerSystemRequirementPolicies(systems:readonly{id:string;req
  for(const system of systems)if(system.requirementPolicy)systemPolicies.set(system.id,system.requirementPolicy);
  // Filenames are recognized before their system is known, so every system's custom types are recognized.
  registerCustomEvidenceTypes(systems.flatMap(system=>system.requirementPolicy?.customTypes??[]));
+}
+
+/** What `systemId` shows for an evidence type: its display name when it set one, otherwise the type's own name. */
+export function kindLabelFor(kind:string,systemId?:string){return kindLabelUnder(requirementPolicyFor(systemId),kind)}
+
+/** The display name every listed system shares for a type, or the type's own name when they differ. */
+export function kindLabelForSystems(kind:string,systemIds:Iterable<string>){
+ const labels=new Set(Array.from(systemIds,systemId=>kindLabelFor(kind,systemId)));
+ return labels.size===1?[...labels][0]:kind;
+}
+
+/** Display names keyed by type for one system, for lists that keep the type as their value. */
+export function kindLabelsFor(systemId?:string):Readonly<Record<string,string>>{
+ return Object.fromEntries(evidenceKindsFor(systemId).map(kind=>[kind,kindLabelFor(kind,systemId)]));
 }
 
 /** The evidence types `systemId` knows: the built-in six, then its own custom types. */
