@@ -32,6 +32,14 @@ export function draftFromPolicy(policy:RequirementPolicy=defaultRequirementPolic
  return{rows,dueSoonDays:String(dueSoonDaysUnder(policy)),retentionYears:String(retentionYearsUnder(policy)),greeting:policy.noticeWording?.greeting??'',closing:policy.noticeWording?.closing??'',generalRole:policy.roleLabels?.General??'',privilegedRole:policy.roleLabels?.Privileged??''};
 }
 
+/**
+ * The built-in rules for the built-in types, timing, notice wording, and names, keeping the system's custom types as
+ * they are. A custom type is the system's own addition, and removing it would stop its stored evidence from counting.
+ */
+export function builtInRulesKeepingCustomTypes(draft:RequirementDraft):RequirementDraft{
+ const builtIn=draftFromPolicy();
+ return{...builtIn,rows:[...builtIn.rows,...draft.rows.filter(row=>row.custom)]};
+}
 /** A new custom row: required for all users and renewed yearly until the operator says otherwise. */
 export function newCustomRow():RequirementDraftRow{return{kind:'',code:'',custom:true,choice:'All Users',renewalMonths:'12',onlyForTypes:'',exceptWhenOnlyTypes:'',instruction:'',label:''}}
 export const canAddCustomRow=(draft:RequirementDraft)=>draft.rows.filter(row=>row.custom).length<maxCustomTypes;

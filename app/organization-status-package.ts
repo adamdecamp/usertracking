@@ -1,4 +1,12 @@
 import {sha256Bytes} from './backup-utils.ts';
+import {decodeRequirementPolicy,type RequirementPolicy} from './domain/requirement-policy.ts';
+import {isValidTimeZone} from './compliance-time-zone.ts';
+
+/**
+ * The system settings a snapshot carries, so its reader judges compliance by the system's own rules. Present only when
+ * the system has them, so a snapshot from a system on the built-in rules is byte-for-byte what it was before.
+ */
+export type OrganizationStatusSystem={id:string;name:string;type:string;requirementPolicy?:RequirementPolicy;timeZone?:string};
 
 export const organizationStatusPackageFormat='RAPTOR Organization Status';
 export const organizationStatusPackageVersion=1;
@@ -20,7 +28,7 @@ export function organizationStatusTrustNote(encrypted:boolean){
 export type OrganizationStatusArtifact={kind:string;filename:string};
 export type OrganizationStatusException={artifact:string;reason:string;expiresOn:string};
 export type OrganizationStatusUser={id:string;last:string;first:string;middle:string;email:string;disabled:boolean;roles:string[];privilegedTypes:string[];artifacts:OrganizationStatusArtifact[];exceptions:OrganizationStatusException[]};
-export type OrganizationStatusPayload={format:typeof organizationStatusPackageFormat;version:typeof organizationStatusPackageVersion;generatedAtUtc:string;applicationVersion:string;ruleSetVersion:string;system:{id:string;name:string;type:string};organization:string;users:OrganizationStatusUser[]};
+export type OrganizationStatusPayload={format:typeof organizationStatusPackageFormat;version:typeof organizationStatusPackageVersion;generatedAtUtc:string;applicationVersion:string;ruleSetVersion:string;system:OrganizationStatusSystem;organization:string;users:OrganizationStatusUser[]};
 export type OrganizationStatusPackage={payload:OrganizationStatusPayload;contentSha256:string};
 export type EncryptedOrganizationStatusPackage={format:typeof encryptedOrganizationStatusPackageFormat;version:typeof encryptedOrganizationStatusPackageVersion;kdf:{name:'PBKDF2';hash:'SHA-256';iterations:number;salt:string};cipher:{name:'AES-GCM';iv:string};ciphertext:string};
 
@@ -63,7 +71,15 @@ export async function parseOrganizationStatusPackage(text:string,passphrase=''):
  if(value.format!==organizationStatusPackageFormat||value.version!==organizationStatusPackageVersion||!system||!Array.isArray(rawUsers)||rawUsers.length>100000)throw new Error('The organization status package format or record count is invalid.');
  const organization=clean(value.organization,200),generatedAtUtc=clean(value.generatedAtUtc,50),generated=Date.parse(generatedAtUtc);if(!organization||!Number.isFinite(generated))throw new Error('The organization or generation time is invalid.');
  const users:OrganizationStatusUser[]=rawUsers.map((item,index)=>{if(!item||typeof item!=='object')throw new Error(`User record ${index+1} is invalid.`);const user=item as Record<string,unknown>,last=clean(user.last,100),first=clean(user.first,100),email=clean(user.email,254),artifacts=Array.isArray(user.artifacts)?user.artifacts.slice(0,100).map((artifact,artifactIndex)=>{if(!artifact||typeof artifact!=='object')throw new Error(`Artifact ${artifactIndex+1} for user ${index+1} is invalid.`);const evidence=artifact as Record<string,unknown>,kind=clean(evidence.kind,100),filename=clean(evidence.filename,500);if(!kind||!filename)throw new Error(`Artifact ${artifactIndex+1} for user ${index+1} is incomplete.`);return{kind,filename}}):[],exceptions=Array.isArray(user.exceptions)?user.exceptions.slice(0,100).map(entry=>{const exception=entry as Record<string,unknown>;return{artifact:clean(exception.artifact,100),reason:clean(exception.reason,500),expiresOn:clean(exception.expiresOn,20)}}).filter(entry=>entry.artifact&&entry.reason&&entry.expiresOn):[];if(!last||!first)throw new Error(`User record ${index+1} is missing a name.`);return{id:clean(user.id,100)||`imported-${index+1}`,last,first,middle:clean(user.middle,20),email,disabled:user.disabled===true,roles:textArray(user.roles,10,100),privilegedTypes:textArray(user.privilegedTypes,50,100),artifacts,exceptions}});
- const payload:OrganizationStatusPayload={format:organizationStatusPackageFormat,version:organizationStatusPackageVersion,generatedAtUtc:new Date(generated).toISOString(),applicationVersion:clean(value.applicationVersion,50),ruleSetVersion:clean(value.ruleSetVersion,100),system:{id:clean(system.id,100),name:clean(system.name,200),type:clean(system.type,200)},organization,users};if(!payload.system.id||!payload.system.name)throw new Error('The information-system identity is invalid.');
+ const payload:OrganizationStatusPayload={format:organizationStatusPackageFormat,version:organizationStatusPackageVersion,generatedAtUtc:new Date(generated).toISOString(),applicationVersion:clean(value.applicationVersion,50),ruleSetVersion:clean(value.ruleSetVersion,100),system:{id:clean(system.id,100),name:clean(system.name,200),type:clean(system.type,200),...statusSystemSettings(system)},organization,users};if(!payload.system.id||!payload.system.name)throw new Error('The information-system identity is invalid.');
  const expected=await sha256Bytes(new TextEncoder().encode(JSON.stringify(payload))),actual=clean(record.contentSha256,64).toLowerCase();if(actual!==expected)throw new Error('The organization status file failed its SHA-256 integrity check. Export it again from the authoritative R.A.P.T.O.R. database.');
  return{payload,contentSha256:actual};
+}
+
+/** The system's settings from an untrusted snapshot, decoded strictly; a snapshot with damaged settings is refused. */
+function statusSystemSettings(system:Record<string,unknown>):Pick<OrganizationStatusSystem,'requirementPolicy'|'timeZone'>{
+ const requirementPolicy=system.requirementPolicy===undefined?undefined:decodeRequirementPolicy(system.requirementPolicy);
+ if(system.requirementPolicy!==undefined&&!requirementPolicy)throw new Error('The information system’s evidence requirements in this snapshot are invalid.');
+ if(system.timeZone!==undefined&&!isValidTimeZone(system.timeZone))throw new Error('The information system’s time zone in this snapshot is invalid.');
+ return{...(requirementPolicy?{requirementPolicy}:{}),...(system.timeZone!==undefined?{timeZone:system.timeZone as string}:{})};
 }
