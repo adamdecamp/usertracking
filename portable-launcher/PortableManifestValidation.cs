@@ -81,6 +81,44 @@ internal sealed partial class PortableStorage
         }
     }
 
+    // Manifest v11 adds an optional per-system requirementPolicy: which built-in evidence types the system requires,
+    // from whom, and how many months until each is due again. The client applies it; this keeps a damaged or hostile
+    // policy out of the shared database. The SAAR stays required for every user and never expires.
+    internal static readonly string[] RequirementEvidenceKinds = { "SAAR", "DoD Cyber Cert", "User Agreement", "8140 Cert Memo", "Privileged User Training Cert", "DTA Training" };
+    internal const int MaxRenewalMonths = 120;
+    internal static void ValidateSystemRequirementPolicy(Dictionary<string, object> system)
+    {
+        if (!system.ContainsKey("requirementPolicy")) return;
+        Dictionary<string, object> policy = system["requirementPolicy"] as Dictionary<string, object>;
+        object[] requirements = policy != null && policy.Count == 1 && policy.ContainsKey("requirements") ? policy["requirements"] as object[] : null;
+        if (requirements == null || requirements.Length < 1 || requirements.Length > RequirementEvidenceKinds.Length) throw new InvalidDataException("A system record has an invalid requirementPolicy.");
+        var allowedKeys = new HashSet<string>(new[] { "kind", "audience", "onlyForPrivilegedTypes", "exceptWhenOnlyPrivilegedTypes", "renewalMonths" }, StringComparer.Ordinal);
+        var kinds = new HashSet<string>(StringComparer.Ordinal);bool saar = false;
+        foreach (object raw in requirements)
+        {
+            Dictionary<string, object> requirement = raw as Dictionary<string, object>;
+            if (requirement == null || requirement.Keys.Any(key => !allowedKeys.Contains(key))) throw new InvalidDataException("An evidence requirement is invalid.");
+            string kind = requirement.ContainsKey("kind") ? requirement["kind"] as string : null, audience = requirement.ContainsKey("audience") ? requirement["audience"] as string : null;
+            if (kind == null || Array.IndexOf(RequirementEvidenceKinds, kind) < 0 || !kinds.Add(kind)) throw new InvalidDataException("An evidence requirement names an unknown or repeated evidence type.");
+            if (audience != "All Users" && audience != "Privileged Users") throw new InvalidDataException("An evidence requirement has an invalid audience.");
+            bool conditions = requirement.ContainsKey("onlyForPrivilegedTypes") || requirement.ContainsKey("exceptWhenOnlyPrivilegedTypes");
+            if (conditions && audience == "All Users") throw new InvalidDataException("A requirement for all users cannot depend on privileged types.");
+            foreach (string key in new[] { "onlyForPrivilegedTypes", "exceptWhenOnlyPrivilegedTypes" })
+            {
+                if (!requirement.ContainsKey(key)) continue;
+                object[] types = requirement[key] as object[];
+                if (types == null || types.Length < 1 || types.Length > 20 || types.Any(type => !(type is string) || ((string)type).Trim().Length < 1 || ((string)type).Length > 100 || ((string)type).Any(Char.IsControl))) throw new InvalidDataException("An evidence requirement has an invalid privileged-type list.");
+            }
+            if (requirement.ContainsKey("renewalMonths"))
+            {
+                object months = requirement["renewalMonths"];
+                if (!(months is int) || (int)months < 1 || (int)months > MaxRenewalMonths) throw new InvalidDataException("An evidence requirement has an invalid renewal period.");
+            }
+            if (kind == "SAAR") { saar = true;if (audience != "All Users" || requirement.ContainsKey("renewalMonths")) throw new InvalidDataException("The SAAR must stay required for every user and never expire."); }
+        }
+        if (!saar) throw new InvalidDataException("The SAAR must stay required for every user and never expire.");
+    }
+
     internal const int ComplianceLogLimit = 500;
 
     // Manifest v10 adds optional per-user complianceLog: the calendar days a user became compliant or stopped being

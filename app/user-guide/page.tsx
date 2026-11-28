@@ -110,13 +110,16 @@ export default function Guide(){
    <ul>
     <li>User roles are <b>General</b> and <b>Privileged</b>.</li>
     <li>DTA is a Privileged User Type, not a separate role.</li>
+    <li>Each system decides which evidence it requires. Unless its <b>Evidence Requirements</b> are changed, a system uses the built-in rules below.</li>
     <li>All users require a SAAR, DoD Cyber Cert, and User Agreement.</li>
     <li>Privileged users require Privileged User Training.</li>
     <li>Non-DTA privileged types require an 8140 Certification Memo.</li>
     <li>DTA-only users require DTA Training and show 8140 Memo as N/A.</li>
-    <li>SAAR status is <b>Present</b> or <b>Missing</b>; SAARs never expire.</li>
-    <li>Annual evidence becomes Due Within 30 Days, then Overdue, and remains Overdue until replaced.</li>
-    <li>Evidence is due one year after its filename date and shows <b>Due Today</b> on that date. It becomes Overdue at midnight in the system&apos;s time zone, so every operator sees the same day counts.</li>
+    <li>SAAR status is <b>Present</b> or <b>Missing</b>; SAARs never expire, and every system requires one.</li>
+    <li>Evidence that expires becomes Due Within 30 Days, then Overdue, and remains Overdue until replaced.</li>
+    <li>Under the built-in rules, evidence is due one year after its filename date and shows <b>Due Today</b> on that date. It becomes Overdue at midnight in the system&apos;s time zone, so every operator sees the same day counts.</li>
+    <li>To change a system&apos;s rules, open <b>Manage Systems → Edit</b>. Under <b>Evidence Requirements</b>, choose who needs each evidence type (<b>All Users</b>, <b>Privileged Users</b>, or <b>Not Required</b>) and how many months it lasts. Leave <b>Renew Every</b> blank for evidence that never expires. For privileged users, a requirement can apply only to some privileged types, or be skipped when a user&apos;s only types are listed. <b>Use Built-in Rules</b> restores the rules above. A period that ends past the last day of a shorter month falls due on that month&apos;s last day.</li>
+    <li>Changing a system&apos;s rules changes its users&apos; compliance at once, and the change is recorded in the audit log.</li>
     <li>A temporary exception applies through the end of its expiration date in the system&apos;s time zone.</li>
    </ul>
    <h3>Add a User</h3>

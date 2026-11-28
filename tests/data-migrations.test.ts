@@ -120,9 +120,9 @@ test('rolls v8 back to v7 by removing only organization contacts',()=>{
 const queued={id:'m1',work:'archive-user',userId:'u1',userLabel:'Test, Synthetic',requestedAt:'2026-11-25T12:00:00.000Z',requestedBy:'Operator'};
 
 test('migrates v8 forward without inventing pending file moves and keeps a queue that is set',()=>{
- assert.equal(currentManifestVersion,10);
+ assert.equal(currentManifestVersion,11);
  const v8=migrateManifestPayload({version:8,minimumApplicationVersion:applicationVersion,lastWriterVersion:applicationVersion,systems:[{id:'s1',name:'System',type:'Test',organization:'GOV',archived:false,organizationContacts:[contact]}],users:[],recognitionAliases:[]})!;
- assert.equal(v8.version,10);
+ assert.equal(v8.version,11);
  assert.equal('pendingEvidenceMoves'in(v8.systems as Record<string,unknown>[])[0],false);
  const withQueue=migrateManifestPayload(current({systems:[{id:'s1',name:'System',type:'Test',organization:'GOV',archived:false,pendingEvidenceMoves:[queued]}],users:[],recognitionAliases:[]}))!;
  assert.deepEqual((withQueue.systems as Record<string,unknown>[])[0].pendingEvidenceMoves,[queued]);
@@ -138,9 +138,9 @@ test('rolls v9 back to v8 only when no file move is still waiting',()=>{
 
 test('migrates v9 to v10 without inventing compliance history, and rolls v10 back by dropping only that history',()=>{
  const v9=migrateManifestPayload({version:9,minimumApplicationVersion:applicationVersion,lastWriterVersion:applicationVersion,systems:[{id:'s1',name:'System',type:'Test',organization:'GOV',archived:false}],users:[{id:'u1',systemId:'s1'}],recognitionAliases:[]})!;
- assert.equal(v9.version,10);
+ assert.equal(v9.version,11);
  assert.equal('complianceLog'in(v9.users as Record<string,unknown>[])[0],false);
- const log=[{on:'2026-11-01',compliant:false},{on:'2026-11-20',compliant:true}],withLog=current({systems:[{id:'s1',name:'System',type:'Test',organization:'GOV',archived:false}],users:[{id:'u1',systemId:'s1',complianceLog:log}],recognitionAliases:[]});
+ const log=[{on:'2026-11-01',compliant:false},{on:'2026-11-20',compliant:true}],withLog={...current({systems:[{id:'s1',name:'System',type:'Test',organization:'GOV',archived:false}],users:[{id:'u1',systemId:'s1',complianceLog:log}],recognitionAliases:[]}),version:10};
  assert.deepEqual((migrateManifestPayload(withLog)!.users as Record<string,unknown>[])[0].complianceLog,log);
  const rolled=rollbackManifestV10ToV9(withLog)!;
  assert.equal(rolled.version,9);assert.deepEqual(rolled.users,[{id:'u1',systemId:'s1'}]);

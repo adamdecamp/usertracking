@@ -150,6 +150,13 @@ internal static class PortableStorageTests
         return Json.Serialize(database);
     }
 
+    private static string DatabaseWithRequirementPolicy(string email, Dictionary<string, object> policy)
+    {
+        Dictionary<string, object> database = (Dictionary<string, object>)Json.DeserializeObject(Database(email));
+        ((Dictionary<string, object>)((object[])database["systems"])[0])["requirementPolicy"] = policy;
+        return Json.Serialize(database);
+    }
+
     private static string DatabaseWithTimeZone(string email, string timeZone)
     {
         Dictionary<string, object> database = (Dictionary<string, object>)Json.DeserializeObject(Database(email));
@@ -952,9 +959,29 @@ internal static class PortableStorageTests
         Assert(repairedLegacyHistory.Contains("\"files\":[]") && repairedLegacyHistory.Contains("\"rolesBefore\":[]") && repairedLegacyHistory.Contains("\"rolesAfter\":[]"), "Storage verification must repair historical change entries that predate the non-identity array fields instead of blocking Sync.");
         storage.SaveManifest("mapping-key", DatabaseWithTimeZone("first@example.mil", "America/Denver"));
         string zonedManifest = storage.ReadManifest("mapping-key"), zonedCatalog = File.ReadAllText(Path.Combine(root, "System", "information-system-user-tracker.json"), Encoding.UTF8);
-        Assert(zonedManifest.Contains("\"timeZone\":\"America/Denver\"") && zonedManifest.Contains("\"version\":10") && zonedCatalog.Contains("\"version\":7"), "A system time zone must survive the sharded catalog round trip as manifest v9 in catalog v7.");
+        Assert(zonedManifest.Contains("\"timeZone\":\"America/Denver\"") && zonedManifest.Contains("\"version\":11") && zonedCatalog.Contains("\"version\":7"), "A system time zone must survive the sharded catalog round trip as the current manifest in catalog v7.");
         bool rejectedTimeZone = false;try { storage.SaveManifest("mapping-key", DatabaseWithTimeZone("first@example.mil", "Denver time; DROP")); } catch (InvalidDataException) { rejectedTimeZone = true; }
         Assert(rejectedTimeZone && storage.ReadManifest("mapping-key").Contains("\"timeZone\":\"America/Denver\""), "A malformed system time zone must be rejected without replacing the verified database.");
+        Func<string, object, Dictionary<string, object>> requirement = (kind, months) => { var item = new Dictionary<string, object> { { "kind", kind }, { "audience", "All Users" } };if (months != null) item["renewalMonths"] = months;return item; };
+        var sixMonthPolicy = new Dictionary<string, object> { { "requirements", new object[] { requirement("SAAR", null), requirement("DoD Cyber Cert", 6), new Dictionary<string, object> { { "kind", "DTA Training" }, { "audience", "Privileged Users" }, { "onlyForPrivilegedTypes", new object[] { "DTA" } }, { "renewalMonths", 24 } } } } };
+        storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", sixMonthPolicy));
+        string policyManifest = storage.ReadManifest("mapping-key");
+        Assert(policyManifest.Contains("\"requirementPolicy\"") && policyManifest.Contains("\"renewalMonths\":6") && policyManifest.Contains("\"onlyForPrivilegedTypes\":[\"DTA\"]"), "A system's evidence requirements must survive the sharded catalog round trip as manifest v11.");
+        var invalidPolicies = new Dictionary<string, object>[] {
+            new Dictionary<string, object> { { "requirements", new object[] { requirement("DoD Cyber Cert", 12) } } },
+            new Dictionary<string, object> { { "requirements", new object[] { requirement("SAAR", 12) } } },
+            new Dictionary<string, object> { { "requirements", new object[] { requirement("SAAR", null), requirement("Unknown Evidence", 12) } } },
+            new Dictionary<string, object> { { "requirements", new object[] { requirement("SAAR", null), requirement("DoD Cyber Cert", 0) } } },
+            new Dictionary<string, object> { { "requirements", new object[] { requirement("SAAR", null), requirement("DoD Cyber Cert", 121) } } },
+            new Dictionary<string, object> { { "requirements", new object[] { requirement("SAAR", null), requirement("SAAR", null) } } },
+            new Dictionary<string, object> { { "requirements", new object[] { requirement("SAAR", null), new Dictionary<string, object> { { "kind", "User Agreement" }, { "audience", "All Users" }, { "onlyForPrivilegedTypes", new object[] { "DTA" } } } } } },
+            new Dictionary<string, object> { { "requirements", new object[] { requirement("SAAR", null) } }, { "extra", true } },
+        };
+        foreach (Dictionary<string, object> invalid in invalidPolicies)
+        {
+            bool rejectedPolicy = false;try { storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", invalid)); } catch (InvalidDataException) { rejectedPolicy = true; }
+            Assert(rejectedPolicy && storage.ReadManifest("mapping-key").Contains("\"renewalMonths\":6"), "An invalid evidence-requirement policy must be rejected without replacing the verified database.");
+        }
         var contact = new Dictionary<string, object> { { "id", "c1" }, { "organization", "GOV" }, { "position", "ISSM" }, { "name", "Jordan Lee" }, { "methods", new object[] { new Dictionary<string, object> { { "type", "Email" }, { "value", "jordan.lee@example.mil" } }, new Dictionary<string, object> { { "type", "Phone" }, { "value", "(555) 555-0100 x12" } } } } };
         storage.SaveManifest("mapping-key", DatabaseWithContacts("first@example.mil", new object[] { contact }));
         Assert(storage.ReadManifest("mapping-key").Contains("\"name\":\"Jordan Lee\"") && storage.ReadManifest("mapping-key").Contains("\"position\":\"ISSM\""), "Organization contacts must survive the sharded catalog round trip as manifest v8.");

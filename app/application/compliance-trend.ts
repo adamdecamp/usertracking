@@ -4,6 +4,7 @@ import {requirementDueDate} from '../compliance-rules.ts';
 import {calendarDateIn,complianceTimeZoneFor,dayNumberOfCalendarDate,dayNumberOfUtcDate} from '../compliance-time-zone.ts';
 import {parseDate} from '../filename-utils.ts';
 import {newestArtifactFor,requiredKinds} from '../user-status-utils.ts';
+import {requirementPolicyFor} from '../user-requirements.ts';
 import {userIsCompliant} from './user-compliance.ts';
 
 const dayMs=86_400_000;
@@ -12,7 +13,7 @@ const dateOfDay=(day:number)=>new Date(day*dayMs).toISOString().slice(0,10);
 /** For each required item: the day its current document is dated and the last day it is current (undefined = never expires). */
 function currentDocuments(user:UserRecord){
  return requiredKinds(user).map(kind=>{
-  const artifact=newestArtifactFor(user,kind),date=artifact?parseDate(artifact.filename):undefined,due=date?requirementDueDate(kind,date):undefined;
+  const artifact=newestArtifactFor(user,kind),date=artifact?parseDate(artifact.filename):undefined,due=date?requirementDueDate(kind,date,requirementPolicyFor(user.systemId)):undefined;
   return date?{documentDay:dayNumberOfUtcDate(date),dueDay:due?dayNumberOfUtcDate(due):undefined}:undefined;
  });
 }

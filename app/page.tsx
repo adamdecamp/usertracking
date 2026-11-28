@@ -58,7 +58,7 @@ import {type SaarReadResult} from './application/saar-reader';
 import {accessModeCanWrite,automaticSaveAllowed,idleActivityTime,idleClockBusy,idleTimeoutMs,sessionIdleExpired,type AccessMode} from './session-utils';
 import {isSyncCancellation,syncIndexEntryMatches,syncIndexKey,throwIfSyncCancelled,unpackPortableScan,type SyncIndexEntry} from './sync-utils';
 import {officialEmailUpdate} from './user-update-utils';
-import {requirementAppliesToUser} from './user-requirements';
+import {registerSystemRequirementPolicies,requirementAppliesToUser} from './user-requirements';
 import {applicationVersion,complianceRuleSetVersion,evidenceValidationCacheVersion} from './version';
 import {applySyncArtifactProvenance,automaticDatabaseCompressionCandidateIds,clearComplianceNotificationHistory,duplicateContentGroups,evidenceAssociationMatchesTransfer,isComplianceNotificationChange,newestSaarAccountState,proposedNewUserArtifacts,reactivationSaarEligibility,reconcileEvidence,reconciliationIncludesEvidence,recordComplianceNotificationHistory,recordIndividualComplianceNotificationHistory,removePreflightArchivedArtifacts,requiresSaarFormClassification,saarAccountMetadata,saarAccountMetadataChanged,sameYearSupportingEvidenceEligible,shouldDisableUserFromSaarState,type ReconciliationIssue} from './workflow-utils';
 import type {Artifact,ChangeRecord,RecognitionAlias,SystemRecord,UserRecord} from './domain/tracker-models';
@@ -67,7 +67,7 @@ import {decodeTrackerManifest,stripDemoData} from './application/manifest-servic
 import {calendarDateIn,complianceTimeZoneFor,isValidTimeZone,registerSystemTimeZones} from './compliance-time-zone';
 import {SystemTimeZoneGate} from './components/TimeZonePrompt';
 import {OrganizationContactsModal} from './components/OrganizationsModal';import {OrganizationStatusModal} from './components/OrganizationStatusModal';
-import {describeSystemEdit,systemEditIsUnchanged} from './application/system-edit';
+import {describeSystemEdit,systemEditIsUnchanged} from './application/system-edit'; import {decodeRequirementPolicy,sameRequirementPolicy} from './domain/requirement-policy';
 import {dashboardStats,issueItemsLabel} from './application/dashboard-stats';
 import {StorageHealthCard} from './components/StorageHealthCard';import {ComplianceBadge} from './components/ComplianceBadge';import {ShareWithOrganizationsModal} from './components/ShareWithOrganizationsModal';import {complianceFilterAll,complianceLabels,matchesComplianceFilter} from './application/user-compliance';
 import {SaveGenerations,staleSyncReviewMessage,staleSyncReviewTitle,syncReviewIsCurrent} from './application/sync-review-guard';
@@ -200,8 +200,8 @@ export default function Home(){
  useLayoutEffect(()=>{try{applyColorScheme(resolveColorScheme(parseColorSchemeChoice(localStorage.getItem(colorSchemeStorageKey))),document.documentElement)}catch{}},[]);
  useLayoutEffect(()=>{try{if(localStorage.getItem('isut-theme')==='dark')document.querySelector('main.app')?.classList.add('dark')}catch{}},[]);
  useEffect(()=>{if(!hydrated)return;applyColorScheme(resolveColorScheme(colorScheme),document.documentElement);try{localStorage.setItem(colorSchemeStorageKey,JSON.stringify(colorScheme))}catch{}},[colorScheme,hydrated]);
- // Register each system's time zone before any status is computed from these systems.
- const systemsById=useMemo(()=>{registerSystemTimeZones(systems);return new Map(systems.map(item=>[item.id,item]))},[systems]),effectiveSelected=systems.some(s=>s.id===selected&&!s.archived)?selected:systems.find(s=>!s.archived)?.id??selected,system=systemsById.get(effectiveSelected),systemUsers=useMemo(()=>users.filter(u=>u.systemId===effectiveSelected),[users,effectiveSelected]),orgs=useMemo(()=>Array.from(new Set(systemUsers.map(u=>u.organization))).sort(),[systemUsers]),affiliatedOrganizations=useMemo(()=>normalizeAffiliatedOrganizations(systemUsers.flatMap(u=>u.affiliatedOrganizations)).sort((a,b)=>a.localeCompare(b)),[systemUsers]),privilegedTypes=useMemo(()=>normalizePrivilegedTypes(systemUsers.flatMap(u=>u.privilegedTypes)).sort(),[systemUsers]);
+ // Register each system's time zone and evidence requirements before any status is computed from these systems.
+ const systemsById=useMemo(()=>{registerSystemTimeZones(systems);registerSystemRequirementPolicies(systems);return new Map(systems.map(item=>[item.id,item]))},[systems]),effectiveSelected=systems.some(s=>s.id===selected&&!s.archived)?selected:systems.find(s=>!s.archived)?.id??selected,system=systemsById.get(effectiveSelected),systemUsers=useMemo(()=>users.filter(u=>u.systemId===effectiveSelected),[users,effectiveSelected]),orgs=useMemo(()=>Array.from(new Set(systemUsers.map(u=>u.organization))).sort(),[systemUsers]),affiliatedOrganizations=useMemo(()=>normalizeAffiliatedOrganizations(systemUsers.flatMap(u=>u.affiliatedOrganizations)).sort((a,b)=>a.localeCompare(b)),[systemUsers]),privilegedTypes=useMemo(()=>normalizePrivilegedTypes(systemUsers.flatMap(u=>u.privilegedTypes)).sort(),[systemUsers]);
  const recoveryRoot=rootFor(effectiveSelected),recoveryRequest=recoveryRoot&&isPortableRoot(recoveryRoot)?(action:string,init?:RequestInit)=>portableRequest(recoveryRoot,action,init):undefined;
  const recovery=useRecoveryCenter({request:recoveryRequest,system:system?{id:system.id,name:system.name}:undefined,canWrite:accessModeCanWrite(accessMode)&&sessionState==='active',operator:currentActor(),applicationVersion,ruleSetVersion:complianceRuleSetVersion,onManifestRestored:value=>applyVerifiedSystemManifest(effectiveSelected,value),onAudit:async action=>warnAuditFailure(await appendAudit(action,effectiveSelected)),onError:async(context,error,fallback)=>(await reportOperationalError(context,error,effectiveSelected,{audit:false,fallback})).message});
  const health=storageHealth[effectiveSelected]??{status:rootFor(effectiveSelected)?'healthy':'unmapped'} as StorageHealth,snapshotView=isOfflineSnapshotSystem(effectiveSelected);
@@ -571,7 +571,11 @@ function duplicateArchiveCandidates(usersToCheck:UserRecord[],evidence:ScannedEv
     if(!previous)throw new Error('The selected information system no longer exists.');
     if(!name||name.length>200||!type||type.length>200||organization.length>200)throw new Error('System Name and System Type are required and must be 200 characters or fewer.');
     const timeZone=next.timeZone??previous.timeZone;if(timeZone!==undefined&&!isValidTimeZone(timeZone))throw new Error('Choose a valid time zone for this information system.');
-    const organizationContacts=next.organizationContacts??previous.organizationContacts,updated:SystemRecord={...previous,name,type,organization,archived:next.archived,...(timeZone!==undefined?{timeZone}:{}),...(organizationContacts?{organizationContacts}:{})};if(systemEditIsUnchanged(previous,updated))return;
+    const organizationContacts=next.organizationContacts??previous.organizationContacts,updated:SystemRecord={...previous,name,type,organization,archived:next.archived,...(timeZone!==undefined?{timeZone}:{}),...(organizationContacts?{organizationContacts}:{})};
+    // A policy equal to the built-in rules is not stored, so the database only records what a system changed.
+    const policyInput=Object.hasOwn(next,'requirementPolicy')?next.requirementPolicy:previous.requirementPolicy,requirementPolicy=policyInput===undefined?undefined:decodeRequirementPolicy(policyInput);if(policyInput!==undefined&&!requirementPolicy)throw new Error('The evidence requirements are not valid. The SAAR must stay required for every user, and each renewal period must be 1 to 120 months.');
+    if(requirementPolicy&&!sameRequirementPolicy(requirementPolicy,undefined))updated.requirementPolicy=requirementPolicy;else delete updated.requirementPolicy;
+    if(systemEditIsUnchanged(previous,updated))return;
     const root=rootFor(next.id);if(root&&trackerWindow().__activeSystemId!==next.id)throw new Error('Select this information system on the main page before editing its mapped record. This preserves the one-editor lock and verified backup.');
     const nextSystems=systems.map(item=>item.id===updated.id?updated:item),details=describeSystemEdit(previous,updated);
     if(root){await writeSystemManifest(root,updated.id,nextSystems,users);warnAuditFailure(await appendAudit(`EDIT SYSTEM: ${details}`,updated.id))}

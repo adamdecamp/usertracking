@@ -5,11 +5,12 @@ import {applicationVersion} from './version.ts';
 /**
  * v7 adds an optional per-system `timeZone`; v8 adds optional per-system
  * `organizationContacts`; v9 adds optional per-system `pendingEvidenceMoves`;
- * v10 adds optional per-user `complianceLog` (compliance history).
+ * v10 adds optional per-user `complianceLog` (compliance history);
+ * v11 adds optional per-system `requirementPolicy` (required evidence).
  * Older clients rebuild records field by field and would silently drop
  * these, so they must refuse newer databases rather than open them.
  */
-export const currentManifestVersion=10;
+export const currentManifestVersion=11;
 export const currentBackupVersion=1;
 export const currentAuditVersion=1;
 export const currentSyncIndexVersion=1;
@@ -114,6 +115,18 @@ export function rollbackManifestV10ToV9(value:unknown):JsonRecord|undefined{
  const input=clone(value);
  if(Array.isArray(input.users))input.users=input.users.map(user=>{if(!record(user))return user;const rest={...user};delete rest.complianceLog;return rest});
  input.version=9;return input;
+}
+
+/**
+ * Explicit rollback for the additive v11 evidence requirements. Drops only
+ * `systems[].requirementPolicy`; every system then follows the built-in rules,
+ * so its users' compliance may change.
+ */
+export function rollbackManifestV11ToV10(value:unknown):JsonRecord|undefined{
+ if(!record(value)||value.version!==11)return;
+ const input=clone(value);
+ if(Array.isArray(input.systems))input.systems=input.systems.map(system=>{if(!record(system))return system;const rest={...system};delete rest.requirementPolicy;return rest});
+ input.version=10;return input;
 }
 
 export function migrateBackupPayload(value:unknown):JsonRecord|undefined{

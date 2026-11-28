@@ -3,6 +3,7 @@ import {isValidTimeZone} from '../compliance-time-zone';
 import {decodeOrganizationContacts} from '../domain/organization-contacts';
 import {decodePendingEvidenceMoves} from '../domain/pending-evidence-moves';
 import {decodeComplianceLog} from '../domain/compliance-log';
+import {decodeRequirementPolicy} from '../domain/requirement-policy';
 import {artifactKinds,canonicalArtifactKind} from '../filename-utils';
 import {validManifestArtifactPath} from '../manifest-validation';
 import {normalizePrivilegedTypes} from '../privileged-type-utils';
@@ -27,7 +28,8 @@ export function decodeTrackerManifest(value:unknown):TrackerDatabase|undefined{
   if(s.timeZone!==undefined&&!isValidTimeZone(s.timeZone))return;
   const organizationContacts=s.organizationContacts===undefined?undefined:decodeOrganizationContacts(s.organizationContacts);if(s.organizationContacts!==undefined&&!organizationContacts)return;
   const pendingEvidenceMoves=s.pendingEvidenceMoves===undefined?undefined:decodePendingEvidenceMoves(s.pendingEvidenceMoves);if(s.pendingEvidenceMoves!==undefined&&!pendingEvidenceMoves)return;
-  systems.push({id:s.id,name:s.name,type:s.type,organization:s.organization,archived:s.archived,...(s.timeZone!==undefined?{timeZone:s.timeZone}:{}),...(organizationContacts?{organizationContacts}:{}),...(pendingEvidenceMoves?.length?{pendingEvidenceMoves}:{})});
+  const requirementPolicy=s.requirementPolicy===undefined?undefined:decodeRequirementPolicy(s.requirementPolicy);if(s.requirementPolicy!==undefined&&!requirementPolicy)return;
+  systems.push({id:s.id,name:s.name,type:s.type,organization:s.organization,archived:s.archived,...(s.timeZone!==undefined?{timeZone:s.timeZone}:{}),...(organizationContacts?{organizationContacts}:{}),...(pendingEvidenceMoves?.length?{pendingEvidenceMoves}:{}),...(requirementPolicy?{requirementPolicy}:{})});
  }
  const ids=new Set(systems.map(system=>system.id)),users:UserRecord[]=[];
  for(const item of raw.users){
