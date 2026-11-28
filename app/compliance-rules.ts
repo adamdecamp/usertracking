@@ -1,6 +1,6 @@
 import {canonicalArtifactKind} from './filename-utils.ts';
 import {dayNumberOfUtcDate,fallbackTimeZone,localDayNumber} from './compliance-time-zone.ts';
-import {defaultRequirementPolicy,renewalMonthsUnder,type RequirementPolicy} from './domain/requirement-policy.ts';
+import {defaultRequirementPolicy,dueSoonDaysUnder,renewalMonthsUnder,type RequirementPolicy} from './domain/requirement-policy.ts';
 
 /** The kinds the built-in rules renew every year. A system's own policy may set other periods. */
 export const annualRevalidationKinds=[
@@ -51,8 +51,8 @@ export function evidenceDaysOverdue(kind:string,evidenceDate:Date,asOf:Date,time
  return days!==undefined&&days<0?-days:0;
 }
 
-/** Days until due when within 30 days (0 means due today); otherwise undefined. */
+/** Days until due when within the system's Due Soon window (30 days built in; 0 means due today); otherwise undefined. */
 export function evidenceDaysUntilDue(kind:string,evidenceDate:Date,asOf:Date,timeZone=fallbackTimeZone(),policy:RequirementPolicy=defaultRequirementPolicy){
  const days=daysToDue(kind,evidenceDate,asOf,timeZone,policy);
- return days!==undefined&&days>=0&&days<=30?days:undefined;
+ return days!==undefined&&days>=0&&days<=dueSoonDaysUnder(policy)?days:undefined;
 }

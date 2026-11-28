@@ -1939,7 +1939,7 @@ internal sealed partial class PortableStorage : IDisposable
             if (IsLocalWorkspaceRoot(systemId, root)) return json.Serialize(new Dictionary<string, object> { { "archived", StageLocalArchive(systemId, source, requestedFilename) } });
             Tuple<string, string> organization = OrganizationStorageLocation(root, source);
             string filename = SafePart(Path.GetFileName(source), 180), sourceExtension = filename.EndsWith(".pdf.zip", StringComparison.OrdinalIgnoreCase) ? ".pdf.zip" : Path.GetExtension(filename), archiveFilename = String.IsNullOrWhiteSpace(requestedFilename) ? filename : SafePart(requestedFilename, 180);if (String.IsNullOrWhiteSpace(sourceExtension) || !archiveFilename.EndsWith(sourceExtension, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The archive filename must preserve the PDF or ZIP evidence extension.");bool permanentSaar = IsSaarFilename(filename);
-            string bucket = permanentSaar ? "Permanent SAAR" : EvidenceOlderThanYears(filename, 5) ? "Superseded" : DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), directory = permanentSaar ? Path.Combine(organization.Item1, SafePart(organization.Item2, 60) + " SAAR Archive") : Path.Combine(organization.Item1, SafePart(organization.Item2, 60) + " Archive", bucket);
+            string bucket = permanentSaar ? "Permanent SAAR" : EvidenceOlderThanYears(filename, RetentionYearsFor(systemId)) ? "Superseded" : DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), directory = permanentSaar ? Path.Combine(organization.Item1, SafePart(organization.Item2, 60) + " SAAR Archive") : Path.Combine(organization.Item1, SafePart(organization.Item2, 60) + " Archive", bucket);
             Directory.CreateDirectory(directory);
             string extension = archiveFilename.EndsWith(".pdf.zip", StringComparison.OrdinalIgnoreCase) ? archiveFilename.Substring(archiveFilename.Length - 8) : Path.GetExtension(archiveFilename);archiveFilename = FitFilenameForDirectory(directory, archiveFilename, extension);string stem = archiveFilename.Substring(0, archiveFilename.Length - extension.Length), destination = Path.Combine(directory, archiveFilename);
             for (int index = 1; File.Exists(destination); index++) destination = Path.Combine(directory, stem + "_" + index.ToString(CultureInfo.InvariantCulture) + extension);
@@ -2029,7 +2029,7 @@ internal sealed partial class PortableStorage : IDisposable
         lock (RootLock(systemId))
         {
             string root = SyncOperationRoot(systemId, forceFull, legacyImport), cleanOrganization = String.IsNullOrWhiteSpace(organization) ? null : ValidOrganizationName(organization), scanRoot = OrganizationScopeRoot(root, cleanOrganization);bool localWorkspace = IsLocalWorkspaceRoot(systemId, root);RecoverTransactions(root);
-            string cleanRuleSet = CleanLine(ruleSetVersion, 100);if (String.IsNullOrWhiteSpace(cleanRuleSet)) cleanRuleSet = "legacy";
+            string cleanRuleSet = CleanLine(ruleSetVersion, 100);if (String.IsNullOrWhiteSpace(cleanRuleSet)) cleanRuleSet = "legacy";int retentionYears = RetentionYearsFor(systemId);
             string today = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), systemDirectory = Path.Combine(root, SystemDirectoryName), markerName = cleanOrganization == null ? RetentionMarkerFilename : ".retention-sweep-" + SafePart(cleanOrganization, 60) + ".txt", markerPath = Path.Combine(systemDirectory, markerName);
             bool fastDaily = !forceFull && !legacyImport, dailyFullSweep = forceFull;try { dailyFullSweep = dailyFullSweep || !fastDaily && (!File.Exists(markerPath) || !String.Equals(ReadText(markerPath, 128).Trim(), today, StringComparison.Ordinal)); } catch { dailyFullSweep = !fastDaily; }
             Dictionary<string, Dictionary<string, object>> previous = dailyFullSweep ? new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase) : LoadSyncIndex(root, cleanRuleSet, cleanOrganization);
@@ -2106,7 +2106,7 @@ internal sealed partial class PortableStorage : IDisposable
                         catch (Exception error) { errors.Add(RetentionError(root, source, "Rework extraction failed: " + CleanLine(error.Message, 260)));continue; }
                     }
                     bool saar = IsSaarFilename(filename), disabledSaar = saar && IsDisabledSaarFilename(filename), archivedSaar = current.Item3 && !current.Item4 && saar;
-                    DateTime? evidenceDate = EvidenceDate(filename);bool insideSuperseded = current.Item3 && IsSupersededDirectory(root, current.Item1), datedArchiveRepair = insideSuperseded && !saar && evidenceDate.HasValue && evidenceDate.Value >= DateTime.UtcNow.Date.AddYears(-5);
+                    DateTime? evidenceDate = EvidenceDate(filename);bool insideSuperseded = current.Item3 && IsSupersededDirectory(root, current.Item1), datedArchiveRepair = insideSuperseded && !saar && evidenceDate.HasValue && evidenceDate.Value >= DateTime.UtcNow.Date.AddYears(-retentionYears);
                     if (current.Item4) continue;
                     if (current.Item3 && !archivedSaar && !datedArchiveRepair) continue;
                     if (!current.Item3 && saar && !disabledSaar) { skippedSaar++;continue; }
@@ -2123,7 +2123,7 @@ internal sealed partial class PortableStorage : IDisposable
                             moved.Add(new Dictionary<string, object> { { "source", original }, { "archived", archived }, { "bucket", saar ? "Permanent SAAR" : insideSuperseded ? "Superseded" : today }, { "evidenceDate", evidenceDate.HasValue ? evidenceDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "Permanent SAAR" } });continue;
                         }
                         Tuple<string, string> orgLocation = OrganizationStorageLocation(root, effectiveSource);
-                        bool permanentSaar = disabledSaar || archivedSaar;string bucket = permanentSaar ? "Permanent SAAR" : evidenceDate.HasValue && evidenceDate.Value < DateTime.UtcNow.Date.AddYears(-5) ? "Superseded" : DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                        bool permanentSaar = disabledSaar || archivedSaar;string bucket = permanentSaar ? "Permanent SAAR" : evidenceDate.HasValue && evidenceDate.Value < DateTime.UtcNow.Date.AddYears(-retentionYears) ? "Superseded" : DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                         string directory = permanentSaar ? Path.Combine(orgLocation.Item1, SafePart(orgLocation.Item2, 60) + " SAAR Archive") : Path.Combine(orgLocation.Item1, SafePart(orgLocation.Item2, 60) + " Archive", bucket), destination;
                         Directory.CreateDirectory(directory);destination = UniqueDestination(directory, filename);
                         string sourceHash = Sha256Bytes(File.ReadAllBytes(effectiveSource)), transaction = BeginTransaction(root, "retention-preflight", effectiveSource, destination, sourceHash, "");
@@ -3810,7 +3810,7 @@ internal sealed partial class PortableStorage : IDisposable
         if (!filename.EndsWith(sourceExtension, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The archive filename must preserve the PDF or ZIP evidence extension.");
         string directory = Path.Combine(organization.Item1, SafePart(organization.Item2, 80) + " Complete", PendingUploadDirectoryName);Directory.CreateDirectory(directory);
         filename = FitFilenameForDirectory(directory, filename, sourceExtension);string destination = UniqueDestination(directory, filename), hash = TryFileHash(source);
-        string archiveFolder = IsSaarFilename(filename) ? SafePart(organization.Item2, 60) + " SAAR Archive" : Path.Combine(SafePart(organization.Item2, 60) + " Archive", EvidenceOlderThanYears(filename, 5) ? "Superseded" : DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        string archiveFolder = IsSaarFilename(filename) ? SafePart(organization.Item2, 60) + " SAAR Archive" : Path.Combine(SafePart(organization.Item2, 60) + " Archive", EvidenceOlderThanYears(filename, RetentionYearsFor(systemId)) ? "Superseded" : DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
         string sharedRelative = Path.Combine("Organizations", organization.Item2, archiveFolder, Path.GetFileName(destination)).Replace(Path.DirectorySeparatorChar, '/');
         string transaction = BeginTransaction(root, "archive", source, destination, hash, "");File.Move(source, destination);FailAfter("archive-move");
         if (!String.Equals(TryFileHash(destination), hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The retained local evidence failed SHA-256 verification.");

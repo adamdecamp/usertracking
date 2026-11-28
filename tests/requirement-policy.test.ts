@@ -88,19 +88,25 @@ test('a stored policy is decoded strictly and put in the built-in order',()=>{
 });
 
 test('the editor rows round-trip the built-in rules and explain what an operator must fix',()=>{
- const rows=draftFromPolicy();
+ const draft=draftFromPolicy(),{rows}=draft,withRows=(next:typeof rows)=>({...draft,rows:next});
  assert.equal(rows.length,6);assert.deepEqual(rows.find(row=>row.kind==='8140 Cert Memo'),{kind:'8140 Cert Memo',choice:'Privileged Users',renewalMonths:'12',onlyForTypes:'',exceptWhenOnlyTypes:'DTA'});
- const result=policyFromDraft(rows);
+ assert.deepEqual([draft.dueSoonDays,draft.retentionYears],['30','5'],'the built-in windows are shown, not left blank');
+ const result=policyFromDraft(draft);
  assert.ok('policy'in result&&sameRequirementPolicy(result.policy,undefined));
- const edited=rows.map(row=>row.kind==='User Agreement'?{...row,choice:'Not Required' as const}:row.kind==='DoD Cyber Cert'?{...row,renewalMonths:' 6 '}:row),changed=policyFromDraft(edited);
+ assert.ok('policy'in result&&!('dueSoonDays'in result.policy)&&!('retentionYears'in result.policy),'the built-in windows are not stored');
+ const edited=rows.map(row=>row.kind==='User Agreement'?{...row,choice:'Not Required' as const}:row.kind==='DoD Cyber Cert'?{...row,renewalMonths:' 6 '}:row),changed=policyFromDraft(withRows(edited));
  assert.ok('policy'in changed);
  assert.deepEqual(requiredKindsUnder(changed.policy,general),['SAAR','DoD Cyber Cert']);
  assert.equal(changed.policy.requirements[1].renewalMonths,6);
- assert.match((policyFromDraft(rows.map(row=>row.kind==='DoD Cyber Cert'?{...row,renewalMonths:'0'}:row)) as {error:string}).error,/DoD Cyber Cert: enter a renewal period from 1 to 120 months/);
- assert.match((policyFromDraft(rows.map(row=>row.kind==='DoD Cyber Cert'?{...row,renewalMonths:'six'}:row)) as {error:string}).error,/DoD Cyber Cert/);
- assert.match((policyFromDraft(rows.map(row=>row.kind==='SAAR'?{...row,choice:'Not Required' as const}:row)) as {error:string}).error,/The SAAR must stay required/);
+ assert.match((policyFromDraft(withRows(rows.map(row=>row.kind==='DoD Cyber Cert'?{...row,renewalMonths:'0'}:row))) as {error:string}).error,/DoD Cyber Cert: enter a renewal period from 1 to 120 months/);
+ assert.match((policyFromDraft(withRows(rows.map(row=>row.kind==='DoD Cyber Cert'?{...row,renewalMonths:'six'}:row))) as {error:string}).error,/DoD Cyber Cert/);
+ assert.match((policyFromDraft(withRows(rows.map(row=>row.kind==='SAAR'?{...row,choice:'Not Required' as const}:row))) as {error:string}).error,/The SAAR must stay required/);
+ const timed=policyFromDraft({...draft,dueSoonDays:' 45 ',retentionYears:'7'});
+ assert.ok('policy'in timed);assert.deepEqual([timed.policy.dueSoonDays,timed.policy.retentionYears],[45,7]);
+ for(const[field,value]of [['dueSoonDays','0'],['dueSoonDays','181'],['dueSoonDays',''],['retentionYears','0'],['retentionYears','51'],['retentionYears','2.5']] as const)
+  assert.match((policyFromDraft({...draft,[field]:value}) as {error:string}).error,field==='dueSoonDays'?/^Due Soon: .*from 1 to 180/:/^Archive retention: .*from 1 to 50/,`${field}=${value}`);
  // Type conditions only mean something for privileged users, so switching a row to all users drops them.
- const widened=policyFromDraft(rows.map(row=>row.kind==='DTA Training'?{...row,choice:'All Users' as const}:row));
+ const widened=policyFromDraft(withRows(rows.map(row=>row.kind==='DTA Training'?{...row,choice:'All Users' as const}:row)));
  assert.ok('policy'in widened);assert.deepEqual(widened.policy.requirements.find(item=>item.kind==='DTA Training'),{kind:'DTA Training',audience:'All Users',renewalMonths:12});
 });
 
@@ -120,11 +126,11 @@ test('the database carries the policy: decoded strictly, rolled back cleanly, va
  assert.match(storage,/if \(version == 10\) \{ value\["version"\] = 11;version = 11; \}/);
  assert.match(storage,/ValidateSystemPendingEvidenceMoves\(system\);ValidateSystemRequirementPolicy\(system\);/);
  assert.match(validation,/internal static readonly string\[\] RequirementEvidenceKinds = \{ "SAAR", "DoD Cyber Cert", "User Agreement", "8140 Cert Memo", "Privileged User Training Cert", "DTA Training" \};/);
- assert.match(validation,/internal const int MaxRenewalMonths = 120;/);
+ assert.match(validation,/internal const int MaxRenewalMonths = 120,/);
  assert.match(page,/registerSystemTimeZones\(systems\);registerSystemRequirementPolicies\(systems\);/,'policies are registered before any status is computed');
  assert.match(page,/if\(requirementPolicy&&!sameRequirementPolicy\(requirementPolicy,undefined\)\)updated\.requirementPolicy=requirementPolicy;else delete updated\.requirementPolicy;/,'the built-in rules are never stored as a copy');
  assert.match(modal,/const requirements=policyFromDraft\(editRequirements\);if\('error'in requirements\)\{setEditError\(requirements\.error\);return\}/,'an invalid row stops the save and says why');
  // The form is taller than the window, so the reason sits beside Save Changes rather than at the top of the window.
  assert.match(modal,/\{editError&&<p className="renamer-message span2" role="alert">\{editError\}<\/p>\}<div className="system-actions">/);
- assert.match(modal,/onChange=\{rows=>\{setEditRequirements\(rows\);setEditError\(''\)\}\}/,'the reason clears once a row changes');
+ assert.match(modal,/onChange=\{draft=>\{setEditRequirements\(draft\);setEditError\(''\)\}\}/,'the reason clears once a row changes');
 });

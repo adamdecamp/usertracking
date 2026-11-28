@@ -116,9 +116,9 @@ export default function Guide(){
     <li>Non-DTA privileged types require an 8140 Certification Memo.</li>
     <li>DTA-only users require DTA Training and show 8140 Memo as N/A.</li>
     <li>SAAR status is <b>Present</b> or <b>Missing</b>; SAARs never expire, and every system requires one.</li>
-    <li>Evidence that expires becomes Due Within 30 Days, then Overdue, and remains Overdue until replaced.</li>
+    <li>Evidence that expires becomes Due Within 30 Days, then Overdue, and remains Overdue until replaced. A system can set its own Due Soon window; its dashboard, filters, and notices then name that number of days.</li>
     <li>Under the built-in rules, evidence is due one year after its filename date and shows <b>Due Today</b> on that date. It becomes Overdue at midnight in the system&apos;s time zone, so every operator sees the same day counts.</li>
-    <li>To change a system&apos;s rules, open <b>Manage Systems → Edit</b>. Under <b>Evidence Requirements</b>, choose who needs each evidence type (<b>All Users</b>, <b>Privileged Users</b>, or <b>Not Required</b>) and how many months it lasts. Leave <b>Renew Every</b> blank for evidence that never expires. For privileged users, a requirement can apply only to some privileged types, or be skipped when a user&apos;s only types are listed. <b>Use Built-in Rules</b> restores the rules above. A period that ends past the last day of a shorter month falls due on that month&apos;s last day.</li>
+    <li>To change a system&apos;s rules, open <b>Manage Systems → Edit</b>. Under <b>Evidence Requirements</b>, choose who needs each evidence type (<b>All Users</b>, <b>Privileged Users</b>, or <b>Not Required</b>) and how many months it lasts. Leave <b>Renew Every</b> blank for evidence that never expires. For privileged users, a requirement can apply only to some privileged types, or be skipped when a user&apos;s only types are listed. Under <b>Timing</b>, set when evidence starts showing as Due Soon (1 to 180 days before the due date) and how many years archived evidence is kept before it moves to Superseded (1 to 50). <b>Use Built-in Rules</b> restores the rules above, a 30-day Due Soon window, and 5-year retention. A period that ends past the last day of a shorter month falls due on that month&apos;s last day.</li>
     <li>Changing a system&apos;s rules changes its users&apos; compliance at once, and the change is recorded in the audit log.</li>
     <li>A temporary exception applies through the end of its expiration date in the system&apos;s time zone.</li>
    </ul>
@@ -386,7 +386,7 @@ export default function Guide(){
     <li>To export one organization, choose it in the <b>Storage Org</b> filter first. The file is named with the system, organization, and date.</li>
     <li>Each user is one row. The first column, <b>Compliance</b>, says <b>Compliant</b>, <b>Not Compliant</b>, or <b>Disabled</b>. In Excel, choose <b>Data &gt; Filter</b> and filter that column.</li>
     <li><b>Requirements not met</b> and <b>Action needed</b> list what each user still needs, such as <i>DoD Cyber Cert: Overdue 12 Days</i>. Each requirement also has its own column; one a user does not need says <b>Not required</b>.</li>
-    <li>A user is compliant when every required item is current. An item due within 30 days still counts as current. An approved exception is shown beside the item but does not make the user compliant, matching the dashboard totals.</li>
+    <li>A user is compliant when every required item is current. An item that is due soon still counts as current. An approved exception is shown beside the item but does not make the user compliant, matching the dashboard totals.</li>
     <li>Use <b>Reset Filters</b> before exporting all users in the selected system.</li>
    </ul>
    <h3>Organization Status File</h3>
@@ -408,7 +408,7 @@ export default function Guide(){
    </ol>
    <ul>
     <li>Recipients are placed in BCC for bulk drafts.</li>
-    <li>Every Outlook draft subject uses one format: <b>Tag — System — Topic — Detail</b>. Examples: <i>Action Required — ALPHA — DTA Training — Due Within 30 Days</i>, <i>Action Required — ALPHA — Account Documents — Contact Attempt 2</i>, and <i>For Review — ALPHA — User Status Snapshot — GOV</i>.</li>
+    <li>Every Outlook draft subject uses one format: <b>Tag — System — Topic — Detail</b>. Examples: <i>Action Required — ALPHA — DTA Training — Due Within 30 Days</i> (the number follows the system&apos;s Due Soon window), <i>Action Required — ALPHA — Account Documents — Contact Attempt 2</i>, and <i>For Review — ALPHA — User Status Snapshot — GOV</i>.</li>
     <li>SAAR appears only in Missing notifications because it does not expire.</li>
     <li>User Agreement notices attach the approved User Agreement template.</li>
      <li>8140 notices attach the newest approved template matching Last_First_(Org)_8140_Qualification_Memo_DDMMMYYYY.pdf.</li>
@@ -443,7 +443,7 @@ export default function Guide(){
     <li>Archived systems and users remain locked, read-only history.</li>
     <li>Unarchive a system to restore normal editing.</li>
     <li>SAAR history is retained permanently in the organization SAAR Archive.</li>
-    <li>Other archived evidence follows the configured five-year retention workflow.</li>
+    <li>Other archived evidence follows the system&apos;s retention period: five years unless the system sets its own under <b>Manage Systems → Edit → Timing</b>.</li>
    </ul>
   </section>
   <footer>R.A.P.T.O.R. is an administrative evidence-management tool. Operators remain responsible for source-document accuracy, approvals, access decisions, and records policy.</footer>

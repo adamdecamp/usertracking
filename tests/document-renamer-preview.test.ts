@@ -216,7 +216,7 @@ test('individual User Record drafts include all actionable requirements and prio
  assert.match(userModal,/Previously Drafted Emails For Current Requirements/);
  assert.match(userModal,/Prepare Outlook Draft/);
  assert.match(userModal,/notificationIssues:NotificationIssue\[\]/);
- assert.match(page,/individualNotificationBody\(issues,attemptNumber\)/);
+ assert.match(page,/individualNotificationBody\(issues,attemptNumber,notificationWordingFor\(\[requirementPolicyFor\(user\.systemId\)\]\)\)/);
  assert.match(page,/Contact Attempt \$\{attemptNumber\}/);
  assert.match(page,/templateTypes,auditSystemIds:\[user\.systemId\]/);
  assert.match(launcher,/requestedTemplateValues/);
@@ -230,7 +230,7 @@ test('User Agreement and 8140 notification templates are launcher-attached and e
  assert.match(page,/notificationTemplateFor\(state,selectedKind\)/);
  assert.match(page,/portableRequest\(draftRoot,'outlook-draft'/);
  assert.match(page,/templateType,auditSystemIds:systemIds/);
- assert.match(page,/subject=outlookDraftSubject\('Action Required',systemName,selectedKind,state\)/);
+ assert.match(page,/subject=outlookDraftSubject\('Action Required',systemName,selectedKind,notificationStateLabel\(state,wording\.dueSoonDays\)\)/);
  assert.match(page,/qualificationMemoTemplatePattern/);
  assert.match(launcher,/StageOutlookTemplateAttachment/);
  assert.match(launcher,/temporaryAttachmentPath = templateLookup\.GetAwaiter\(\)\.GetResult\(\)/);

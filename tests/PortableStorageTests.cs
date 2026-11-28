@@ -982,6 +982,20 @@ internal static class PortableStorageTests
             bool rejectedPolicy = false;try { storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", invalid)); } catch (InvalidDataException) { rejectedPolicy = true; }
             Assert(rejectedPolicy && storage.ReadManifest("mapping-key").Contains("\"renewalMonths\":6"), "An invalid evidence-requirement policy must be rejected without replacing the verified database.");
         }
+        var timedPolicy = new Dictionary<string, object>(sixMonthPolicy);timedPolicy["dueSoonDays"] = 45;timedPolicy["retentionYears"] = 7;
+        storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", timedPolicy));
+        Assert(storage.ReadManifest("mapping-key").Contains("\"dueSoonDays\":45") && storage.ReadManifest("mapping-key").Contains("\"retentionYears\":7"), "A system's Due Soon window and archive retention must survive the sharded catalog round trip.");
+        foreach (KeyValuePair<string, object> invalidWindow in new[] { new KeyValuePair<string, object>("dueSoonDays", 0), new KeyValuePair<string, object>("dueSoonDays", 181), new KeyValuePair<string, object>("retentionYears", 0), new KeyValuePair<string, object>("retentionYears", 51), new KeyValuePair<string, object>("retentionYears", "7") })
+        {
+            var invalid = new Dictionary<string, object>(sixMonthPolicy);invalid[invalidWindow.Key] = invalidWindow.Value;bool rejectedWindow = false;
+            try { storage.SaveManifest("mapping-key", DatabaseWithRequirementPolicy("first@example.mil", invalid)); } catch (InvalidDataException) { rejectedWindow = true; }
+            Assert(rejectedWindow && storage.ReadManifest("mapping-key").Contains("\"retentionYears\":7"), "An invalid " + invalidWindow.Key + " must be rejected without replacing the verified database.");
+        }
+        Func<object, Dictionary<string, object>> systemWithRetention = years => { var system = new Dictionary<string, object> { { "id", "s1" } };if (years != null) system["requirementPolicy"] = new Dictionary<string, object> { { "requirements", new object[0] }, { "retentionYears", years } };return system; };
+        Assert(PortableStorage.RetentionYearsIn(new Dictionary<string, object> { { "systems", new object[] { systemWithRetention(7) } } }, "s1") == 7, "Archive retention must come from the named system's policy.");
+        Assert(PortableStorage.RetentionYearsIn(new Dictionary<string, object> { { "systems", new object[] { systemWithRetention(7) } } }, "mapping-key") == 7, "A mapped folder holding one system must use that system's retention.");
+        Assert(PortableStorage.RetentionYearsIn(new Dictionary<string, object> { { "systems", new object[] { systemWithRetention(7), systemWithRetention(9) } } }, "other") == 5, "When the folder holds several systems and none is named, the built-in five years must apply.");
+        Assert(PortableStorage.RetentionYearsIn(new Dictionary<string, object> { { "systems", new object[] { systemWithRetention(null) } } }, "s1") == 5 && PortableStorage.RetentionYearsIn(new Dictionary<string, object> { { "systems", new object[] { systemWithRetention(99) } } }, "s1") == 5, "A system without a retention period, or with one out of range, must use the built-in five years.");
         var contact = new Dictionary<string, object> { { "id", "c1" }, { "organization", "GOV" }, { "position", "ISSM" }, { "name", "Jordan Lee" }, { "methods", new object[] { new Dictionary<string, object> { { "type", "Email" }, { "value", "jordan.lee@example.mil" } }, new Dictionary<string, object> { { "type", "Phone" }, { "value", "(555) 555-0100 x12" } } } } };
         storage.SaveManifest("mapping-key", DatabaseWithContacts("first@example.mil", new object[] { contact }));
         Assert(storage.ReadManifest("mapping-key").Contains("\"name\":\"Jordan Lee\"") && storage.ReadManifest("mapping-key").Contains("\"position\":\"ISSM\""), "Organization contacts must survive the sharded catalog round trip as manifest v8.");

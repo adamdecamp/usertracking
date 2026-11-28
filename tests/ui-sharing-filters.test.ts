@@ -15,7 +15,9 @@ test('the User Record shows the contacts for the user’s organization',()=>{
 });
 
 test('quick views start from the default filters and the less-used filters sit under More Filters',()=>{
- for(const label of ['Not Compliant','Overdue','Due Within 30 Days','Missing Items','SAAR Missing','Official Email Missing'])assert.ok(header.includes(`label:'${label}'`),`${label} is a quick view`);
+ for(const label of ['Not Compliant','Overdue','Missing Items','SAAR Missing','Official Email Missing'])assert.ok(header.includes(`label:'${label}'`),`${label} is a quick view`);
+ // The Due Soon view names the selected system's window, such as Due Within 30 Days.
+ assert.ok(header.includes("{label:props=>props.dueSoonLabel,matches:props=>props.statusFilter==='Due Within 30 Days'"),'Due Soon is a quick view');
  assert.match(header,/onClick=\{\(\)=>\{props\.onReset\(\);view\.apply\(props\)\}\}/,'a view resets the other filters first');
  assert.match(header,/aria-pressed=\{activeCount===1&&view\.matches\(props\)\}/,'a view is shown as selected only while it is the only filter');
  const visible=header.slice(header.indexOf('<div className="filters">'),header.indexOf('{showMore&&')),more=header.slice(header.indexOf('{showMore&&'),header.indexOf('<div className="directory-subbar">'));

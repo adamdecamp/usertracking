@@ -1,5 +1,5 @@
 import {normalizePrivilegedTypes,privilegedTypeMatches} from './privileged-type-utils.ts';
-import {allUserKindsUnder,defaultRequirementPolicy,requiredKindsUnder,type RequirementPolicy} from './domain/requirement-policy.ts';
+import {allUserKindsUnder,defaultRequirementPolicy,dueSoonDaysUnder,dueSoonLabel,requiredKindsUnder,retentionYearsUnder,sameRequirementPolicy,type RequirementPolicy} from './domain/requirement-policy.ts';
 
 /** The evidence every user needs under the built-in rules. A system's own policy may differ: see `allUserKindsFor`. */
 export const baseRequirementKinds=['SAAR','DoD Cyber Cert','User Agreement'] as const;
@@ -17,6 +17,31 @@ export function registerSystemRequirementPolicies(systems:readonly{id:string;req
 /** The policy that decides what users in `systemId` must hold; the built-in rules when the system has none. */
 export function requirementPolicyFor(systemId?:string):RequirementPolicy{
  return (systemId&&systemPolicies.get(systemId))||defaultRequirementPolicy;
+}
+
+/** Days before the due date that evidence in `systemId` shows as Due Soon. */
+export function dueSoonDaysFor(systemId?:string){return dueSoonDaysUnder(requirementPolicyFor(systemId))}
+
+/** Years after its evidence date that archived evidence in `systemId` goes to Superseded. */
+export function retentionYearsFor(systemId?:string){return retentionYearsUnder(requirementPolicyFor(systemId))}
+
+/**
+ * The Due Soon window shared by every listed system, or undefined when they differ (shown as plain "Due Soon").
+ * No systems means the built-in window.
+ */
+export function sharedDueSoonDays(systemIds:Iterable<string>){
+ const days=new Set(Array.from(systemIds,dueSoonDaysFor));
+ return days.size===0?dueSoonDaysUnder(defaultRequirementPolicy):days.size===1?[...days][0]:undefined;
+}
+
+/** The Due Soon label for the listed systems: "Due Within N Days" when they agree, "Due Soon" when they do not. */
+export function dueSoonLabelFor(systemIds:Iterable<string>){return dueSoonLabel(sharedDueSoonDays(systemIds))}
+
+/** The policy every listed system follows, or undefined when they differ. */
+export function sharedRequirementPolicy(systemIds:Iterable<string>):RequirementPolicy|undefined{
+ const policies=Array.from(systemIds,requirementPolicyFor);
+ if(!policies.length)return defaultRequirementPolicy;
+ return policies.every(policy=>sameRequirementPolicy(policy,policies[0]))?policies[0]:undefined;
 }
 
 export function isDtaOnlyPrivilegedUser(user:RequirementUser){

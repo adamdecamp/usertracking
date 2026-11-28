@@ -85,13 +85,49 @@ internal sealed partial class PortableStorage
     // from whom, and how many months until each is due again. The client applies it; this keeps a damaged or hostile
     // policy out of the shared database. The SAAR stays required for every user and never expires.
     internal static readonly string[] RequirementEvidenceKinds = { "SAAR", "DoD Cyber Cert", "User Agreement", "8140 Cert Memo", "Privileged User Training Cert", "DTA Training" };
-    internal const int MaxRenewalMonths = 120;
+    internal const int MaxRenewalMonths = 120, MaxDueSoonDays = 180, DefaultRetentionYears = 5, MaxRetentionYears = 50;
+
+    // Archive moves send evidence older than the system's retention period to Superseded. The period is read from the
+    // database the archive works against: the local workspace copy when there is one, otherwise the shared catalog.
+    // It is cached by that file's size and write time, so the database is parsed again only after it changes.
+    private readonly Dictionary<string, Tuple<string, int>> retentionCache = new Dictionary<string, Tuple<string, int>>(StringComparer.Ordinal);
+    private readonly object retentionGate = new object();
+    internal int RetentionYearsFor(string systemId)
+    {
+        try
+        {
+            string workspace = LocalWorkspaceRoot(systemId), localPath = LocalWorkspaceManifestPath(workspace);bool local = File.Exists(localPath);
+            string path = local ? localPath : Path.Combine(Root(systemId), SystemDirectoryName, ManifestFilename);
+            if (!File.Exists(path)) return DefaultRetentionYears;
+            var info = new FileInfo(path);string stamp = path + "|" + info.Length.ToString(CultureInfo.InvariantCulture) + "|" + info.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture);
+            Tuple<string, int> cached;
+            lock (retentionGate) if (retentionCache.TryGetValue(systemId, out cached) && cached.Item1 == stamp) return cached.Item2;
+            Dictionary<string, object> database = local ? ReadLocalWorkspaceDatabase(workspace) : ObjectDictionary(json.DeserializeObject(File.ReadAllText(path, System.Text.Encoding.UTF8).TrimStart('﻿')));
+            int years = RetentionYearsIn(database, systemId);
+            lock (retentionGate) retentionCache[systemId] = Tuple.Create(stamp, years);
+            return years;
+        }
+        catch (Exception) { return DefaultRetentionYears; }
+    }
+
+    // The system the request names, or the only system in a mapped folder's database.
+    internal static int RetentionYearsIn(Dictionary<string, object> database, string systemId)
+    {
+        object[] systems = database != null && database.ContainsKey("systems") ? database["systems"] as object[] : null;
+        if (systems == null) return DefaultRetentionYears;
+        Dictionary<string, object> system = systems.OfType<Dictionary<string, object>>().FirstOrDefault(item => item.ContainsKey("id") && String.Equals(item["id"] as string, systemId, StringComparison.Ordinal)) ?? (systems.Length == 1 ? systems[0] as Dictionary<string, object> : null);
+        Dictionary<string, object> policy = system != null && system.ContainsKey("requirementPolicy") ? system["requirementPolicy"] as Dictionary<string, object> : null;
+        object years = policy != null && policy.ContainsKey("retentionYears") ? policy["retentionYears"] : null;
+        return years is int && (int)years >= 1 && (int)years <= MaxRetentionYears ? (int)years : DefaultRetentionYears;
+    }
     internal static void ValidateSystemRequirementPolicy(Dictionary<string, object> system)
     {
         if (!system.ContainsKey("requirementPolicy")) return;
         Dictionary<string, object> policy = system["requirementPolicy"] as Dictionary<string, object>;
-        object[] requirements = policy != null && policy.Count == 1 && policy.ContainsKey("requirements") ? policy["requirements"] as object[] : null;
+        object[] requirements = policy != null && policy.ContainsKey("requirements") && policy.Keys.All(key => key == "requirements" || key == "dueSoonDays" || key == "retentionYears") ? policy["requirements"] as object[] : null;
         if (requirements == null || requirements.Length < 1 || requirements.Length > RequirementEvidenceKinds.Length) throw new InvalidDataException("A system record has an invalid requirementPolicy.");
+        if (policy.ContainsKey("dueSoonDays") && !(policy["dueSoonDays"] is int && (int)policy["dueSoonDays"] >= 1 && (int)policy["dueSoonDays"] <= MaxDueSoonDays)) throw new InvalidDataException("A system record has an invalid Due Soon window.");
+        if (policy.ContainsKey("retentionYears") && !(policy["retentionYears"] is int && (int)policy["retentionYears"] >= 1 && (int)policy["retentionYears"] <= MaxRetentionYears)) throw new InvalidDataException("A system record has an invalid archive retention period.");
         var allowedKeys = new HashSet<string>(new[] { "kind", "audience", "onlyForPrivilegedTypes", "exceptWhenOnlyPrivilegedTypes", "renewalMonths" }, StringComparer.Ordinal);
         var kinds = new HashSet<string>(StringComparer.Ordinal);bool saar = false;
         foreach (object raw in requirements)
