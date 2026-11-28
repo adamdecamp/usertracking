@@ -5,7 +5,7 @@ import type {RestoreCandidate} from './components/RecoveryPanel';
 import {backupSnapshotLimit,buildCompressedBackupSnapshot,checksumFilename,checksumFromText,sha256Bytes,sha256Hex,verifyStoredBackupSnapshot,type BackupDatabase} from './backup-utils';
 import {oneLineText as oneLine} from './error-utils';
 import {lastLogonFromAudit} from './last-logon-utils';
-import {allEvidenceKinds,artifactStorageFolder} from './filename-utils';
+import {allEvidenceKinds,artifactKinds,artifactStorageFolder,organizationArtifactStorageFolder} from './filename-utils';
 import {withOperationTimeout} from './operation-timeout';
 import {PortableStorageBusyError} from './portable-request-utils';
 import {createSyncIndex,readSyncIndex,syncIndexChecksumFilename,syncIndexFilename,syncIndexKey,throwIfSyncCancelled,type SyncIndexEntry} from './sync-utils';
@@ -60,7 +60,12 @@ export async function readVerifiedBackup(root:FileSystemDirectoryHandle,filename
 export async function listRestoreCandidates(root:FileSystemDirectoryHandle,systemId:string){const directory=await browserSupportDirectory(root,'backup'),names=(await snapshotNames(directory)).slice(0,backupSnapshotLimit),items:RestoreCandidate[]=[];for(const filename of names){try{const backup=await readVerifiedBackup(root,filename,systemId),system=backup.data.systems[0];items.push({filename,created:backup.created,systemName:system.name,userCount:backup.data.users.length,valid:true})}catch(error){items.push({filename,valid:false,error:error instanceof Error?error.message:'The backup could not be verified.'})}}return items}
 export function withStorageMutationTimeout<T>(label:string,operation:(signal:AbortSignal)=>Promise<T>,signal?:AbortSignal){return withOperationTimeout(operation,{timeoutMs:120000,message:`${label} did not finish within two minutes. Processing continued with the file recorded in the error report for reconciliation.`,signal})}
 export function organizationIncomingDirectory(name:string){const value=name.trim().toLowerCase();return value==='incoming'||value.endsWith(' incoming')}
-export function organizationArtifactDirectory(name:string){const value=name.trim().toLowerCase();return allEvidenceKinds().some(kind=>{const folder=artifactStorageFolder(kind)?.trim().toLowerCase();return !!folder&&(value===folder||value.endsWith(` ${folder}`))})}
+/**
+ * Whether a folder holds one evidence type. Built-in type folders keep their distinctive-ending match. A custom type's
+ * name can be short, so its folder counts only as the exact "<ORG> <type>" inside `parentName` (or the bare type name),
+ * so that a custom type named Team never makes an organization folder named Red Team look like a type folder.
+ */
+export function organizationArtifactDirectory(name:string,parentName=''){const value=name.trim().toLowerCase();return allEvidenceKinds().some(kind=>{const folder=artifactStorageFolder(kind)?.trim().toLowerCase();if(!folder)return false;if(artifactKinds.includes(kind))return value===folder||value.endsWith(` ${folder}`);return value===folder||!!parentName.trim()&&value===organizationArtifactStorageFolder(kind,parentName.trim())?.toLowerCase()})}
 export async function verifyBrowserManifestChecksum(directory:FileSystemDirectoryHandle,text:string,required=false){try{const handle=await directory.getFileHandle(manifestChecksumFilename),file=await handle.getFile();if(file.size<=0||file.size>1024)throw new Error('The live database integrity checksum file is invalid.');const expected=checksumFromText(await file.text(),manifestFilename);if(!expected)throw new Error('The live database integrity checksum file is invalid.');const actual=await sha256Hex(text);if(actual!==expected)throw new Error('The live database failed its SHA-256 integrity check. Full Access is blocked until an operator restores a verified backup.');return actual}catch(error){if(error instanceof DOMException&&error.name==='NotFoundError'&&!required)return;throw error}}
 export async function hydrateBrowserManifest(directory:FileSystemDirectoryHandle,text:string){
  const raw=JSON.parse(text) as Record<string,unknown>;

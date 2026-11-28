@@ -1315,7 +1315,7 @@ internal sealed partial class PortableStorage : IDisposable
                     if (!scanningSharedRoot && IsCompleteStorageDirectory(name)) continue;
                     bool permanentSaarArchive = IsPermanentSaarArchiveDirectory(name);
                     if (IsReworkStorageDirectory(name)) continue;
-                    bool incoming = IsIncomingStorageDirectory(name), artifactStorage = IsArtifactStorageDirectory(name), managedStorage = IsManagedStorageDirectory(name) || incoming || artifactStorage;
+                    bool incoming = IsIncomingStorageDirectory(name), artifactStorage = IsArtifactStorageDirectory(directory), managedStorage = IsManagedStorageDirectory(name) || incoming || artifactStorage;
                     if (current.Item3) continue;
                     if (dailyIncomingOnly && managedStorage && !incoming) continue;
                     if (permanentSaarArchive) continue;
@@ -2145,7 +2145,7 @@ internal sealed partial class PortableStorage : IDisposable
                     if (current.Item3 || name.EndsWith(" Archive", StringComparison.OrdinalIgnoreCase)) { if (!fastDaily && !reparsePoint) pending.Push(Tuple.Create(directory, current.Item2 + 1, true, current.Item4 || isSaarArchive, false, false));continue; }
                     if (IsReworkStorageDirectory(name)) continue;
                     if (isIncoming) { pending.Push(Tuple.Create(directory, current.Item2 + 1, false, false, false, true));continue; }
-                    if (IsManagedStorageDirectory(name) || IsArtifactStorageDirectory(name) || reparsePoint) continue;
+                    if (IsManagedStorageDirectory(name) || IsArtifactStorageDirectory(directory) || reparsePoint) continue;
                     pending.Push(Tuple.Create(directory, current.Item2 + 1, false, false, false, false));
                 }
             }
@@ -4145,11 +4145,16 @@ internal sealed partial class PortableStorage : IDisposable
         return String.Equals(value, SystemDirectoryName, StringComparison.OrdinalIgnoreCase) || String.Equals(value, TemplateDirectoryName, StringComparison.OrdinalIgnoreCase) || String.Equals(value, ErrorReportsDirectoryName, StringComparison.OrdinalIgnoreCase) || String.Equals(value, "Audit Logs", StringComparison.OrdinalIgnoreCase) || String.Equals(value, "backup", StringComparison.OrdinalIgnoreCase) || String.Equals(value, "Archive Review", StringComparison.OrdinalIgnoreCase) || String.Equals(value, "Rework", StringComparison.OrdinalIgnoreCase) || String.Equals(value, "Reports", StringComparison.OrdinalIgnoreCase) || String.Equals(value, "Sync Journals", StringComparison.OrdinalIgnoreCase) || String.Equals(value, "Storage Transactions", StringComparison.OrdinalIgnoreCase) || value.EndsWith(" Rework", StringComparison.OrdinalIgnoreCase) || value.EndsWith(" Archive", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsArtifactStorageDirectory(string name)
+    // A built-in type folder is recognized by its distinctive ending, as before. A custom type's name can be short, so its
+    // folder counts only as the exact "<ORG> <type>" inside that organization (or the bare type name): otherwise a custom
+    // type named Team would make an organization folder named Red Team look like a type folder, and scans would skip it.
+    internal static bool IsArtifactStorageDirectory(string name, string parentName)
     {
-        string value = (name ?? "").Trim();
-        return AllArtifactDirectoryNames().Any(item => String.Equals(value, item, StringComparison.OrdinalIgnoreCase) || value.EndsWith(" " + item, StringComparison.OrdinalIgnoreCase));
+        string value = (name ?? "").Trim(), parent = SafePart((parentName ?? "").Trim(), 80);
+        return ArtifactDirectoryNames.Any(item => String.Equals(value, item, StringComparison.OrdinalIgnoreCase) || value.EndsWith(" " + item, StringComparison.OrdinalIgnoreCase))
+            || AllArtifactDirectoryNames().Except(ArtifactDirectoryNames).Any(item => String.Equals(value, item, StringComparison.OrdinalIgnoreCase) || parent.Length > 0 && String.Equals(value, parent + " " + item, StringComparison.OrdinalIgnoreCase));
     }
+    private static bool IsArtifactStorageDirectory(string directory) { return IsArtifactStorageDirectory(Path.GetFileName(directory), Path.GetFileName(Path.GetDirectoryName(directory) ?? "")); }
 
     private static bool IsIncomingStorageDirectory(string name)
     {
