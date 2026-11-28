@@ -125,6 +125,11 @@ test('a short custom type name never makes an organization folder look like a ty
  assert.match(evidence,/isArtifact=organizationArtifactDirectory\(name,current\.path\.split\('\/'\)\.at\(-1\)\?\?''\)/);
 });
 
+test('editor hints wrap anywhere, so a sample filename never widens a narrow window',()=>{
+ // A custom type's hint shows a filename with no spaces; without this, the editor scrolled sideways at 360 px wide.
+ assert.match(read('../app/globals.css'),/\.requirement-row small\{grid-column:1\/-1;color:var\(--rc-56675f,#56675f\);overflow-wrap:anywhere\}/);
+});
+
 test('one filename code means one type in every system',()=>{
  const other=[{name:'Bravo',types:[badge]}];
  assert.equal(customTypeConflict([badge],other),undefined,'the same type in two systems is fine');
