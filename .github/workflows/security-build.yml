@@ -1,10 +1,12 @@
 name: Security and build
 
 on:
+  # Only a push to main builds and attests. The tailorable branch is developed separately, so pull requests
+  # into it get the same checks, but a merge into it is never attested.
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, tailorable]
   workflow_dispatch:
 
 # Pull requests and the build itself only read the repository. Signing-identity and attestation

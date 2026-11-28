@@ -16,6 +16,10 @@ test('GitHub default CodeQL is not duplicated and the release workflow keeps pin
  assert.doesNotMatch(workflow,/uses:\s+[^\s]+@v\d/m);
 });
 
+test('pull requests into main and tailorable are checked, and only a push to main is attested',()=>{
+ assert.match(workflow,/^ {2}push:\s*\n {4}branches: \[main\]\s*\n {2}pull_request:\s*\n {4}branches: \[main, tailorable\]\s*\n/m);
+});
+
 // A PowerShell step fails only on the exit code of its last command. Two tool commands in one step would let the
 // first fail without stopping the workflow, so every gate must be a step of its own in both workflows.
 test('no workflow step runs more than one tool command, so every gate can stop the build',()=>{
