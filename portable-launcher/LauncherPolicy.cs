@@ -44,7 +44,7 @@ internal static class LauncherPolicy
     {
         action = action ?? "";
         if (action.StartsWith("lease-", StringComparison.Ordinal)) return false;
-        if (String.Equals(action, "select", StringComparison.Ordinal) || String.Equals(action, "select-readonly", StringComparison.Ordinal) || String.Equals(action, "forget", StringComparison.Ordinal)) return false;
+        if (String.Equals(action, "select", StringComparison.Ordinal) || String.Equals(action, "select-readonly", StringComparison.Ordinal)) return false;
         if (String.Equals(action, "error-report", StringComparison.Ordinal) || String.Equals(action, "audit", StringComparison.Ordinal) || String.Equals(action, "audit-batch", StringComparison.Ordinal)) return false;
         return !ReadOnlyStorageActionAllowed(action, method);
     }
@@ -54,12 +54,10 @@ internal static class LauncherPolicy
         action = action ?? "";
         // Mapping is the bootstrap that makes the local receipt store available.
         // It cannot safely consult that store beforehand, and replaying a prior
-        // folder-picker response would not recreate the in-memory mapping. Forget
-        // removes the mapping before a receipt could be saved. These session-boundary
-        // actions are deliberately repeatable instead of receipt-replayed.
+        // folder-picker response would not recreate the in-memory mapping. These
+        // session-boundary actions are deliberately repeatable instead of receipt-replayed.
         return !String.Equals(action, "select", StringComparison.Ordinal)
-            && !String.Equals(action, "select-readonly", StringComparison.Ordinal)
-            && !String.Equals(action, "forget", StringComparison.Ordinal);
+            && !String.Equals(action, "select-readonly", StringComparison.Ordinal);
     }
 
     internal static int StorageQueueWaitMilliseconds(string action, string method)

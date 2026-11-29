@@ -8,15 +8,15 @@ const syncScopeComponent=readFileSync(new URL('../app/components/TrackerViewPart
 const syncUi=`${page}\n${syncScopeComponent}`;
 const launcher=readFileSync(new URL('../portable-launcher/Program.cs',import.meta.url),'utf8');
 
-test('does not start Sync while restoring, mapping, or selecting a system',()=>{
+test('does not start Sync while restoring or mapping the system',()=>{
  const between=(start:string,end:string)=>{const from=page.indexOf(start);assert.ok(from>=0,`marker not found: ${start}`);const to=page.indexOf(end,from);assert.ok(to>from+200,`the code after ${start} was not found, so the check would be vacuous`);return page.slice(from,to)};
  const restore=between('||mappingRestoreStarted.current)return;','// Persist only the actively leased system');
  assert.match(restore,/mappingRestoreStarted\.current=true/,'the slice covers the startup mapping restore');
  const mapping=between('async function mapFolder','async function scan');
- const selection=between('async function selectInformationSystem','function openUser');
+
  assert.doesNotMatch(restore,/syncMapped\s*\(/);
  assert.doesNotMatch(mapping,/syncMapped\s*\(/);
- assert.doesNotMatch(selection,/syncMapped\s*\(/);
+
  assert.match(syncUi,/Sync never starts automatically/);
 });
 

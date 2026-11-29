@@ -51,7 +51,7 @@ internal sealed partial class PortableStorage : IDisposable
     private const string ManifestStorageFormat = "organization-sharded-v1";
     private const int ManifestShardVersion = 1;
     internal const int AuditEditionCatalogVersion = 8;
-    internal const string ConvertedToAuditEditionMessage = "This information system was converted to A.U.D.I.T., the Tailorable Edition. It holds per-system rules that R.A.P.T.O.R. cannot read, so R.A.P.T.O.R. will not open it and those rules are never lost. Open this system in A.U.D.I.T.";
+    internal const string ConvertedToAuditEditionMessage = "This information system was converted to A.U.D.I.T., the Multi-System Edition. It holds per-system rules that R.A.P.T.O.R. cannot read, so R.A.P.T.O.R. will not open it and those rules are never lost. Open this system in A.U.D.I.T.";
     private const string ManifestShardDirectoryName = "Database Shards";
     private const string LocalManifestCacheFilename = "verified-manifest.cache";
     private const string LocalWorkspaceManifestFilename = "information-system-user-tracker.local.json";
@@ -380,7 +380,8 @@ internal sealed partial class PortableStorage : IDisposable
                     localWorkspaceRemapped = true;if (heldLeases.TryGetValue(systemId, out held)) heldLeases.Remove(systemId);
                 }
                 roots[systemId] = full;
-                foreach (string duplicate in cachedRoots.Where(item => !String.Equals(item.Key, systemId, StringComparison.Ordinal) && String.Equals(item.Value, full, StringComparison.OrdinalIgnoreCase)).Select(item => item.Key).ToArray()) cachedRoots.Remove(duplicate);
+                // R.A.P.T.O.R. keeps exactly one information system: mapping a folder replaces any other saved mapping.
+                foreach (string other in cachedRoots.Keys.Where(key => !String.Equals(key, systemId, StringComparison.Ordinal)).ToArray()) cachedRoots.Remove(other);
                 cachedRoots[systemId] = full;
                 lastSystemId = systemId;
             }
@@ -437,7 +438,7 @@ internal sealed partial class PortableStorage : IDisposable
             roots[systemId] = full;
             if (!rootLocks.ContainsKey(systemId)) rootLocks[systemId] = new object();
             if (!leaseLocks.ContainsKey(systemId)) leaseLocks[systemId] = new object();
-            foreach (string duplicate in cachedRoots.Where(item => !String.Equals(item.Key, systemId, StringComparison.Ordinal) && String.Equals(item.Value, full, StringComparison.OrdinalIgnoreCase)).Select(item => item.Key).ToArray()) cachedRoots.Remove(duplicate);
+            foreach (string other in cachedRoots.Keys.Where(key => !String.Equals(key, systemId, StringComparison.Ordinal)).ToArray()) cachedRoots.Remove(other);
             cachedRoots[systemId] = full;
             lastSystemId = systemId;
         }
@@ -495,6 +496,7 @@ internal sealed partial class PortableStorage : IDisposable
         selected = selectedMapping != null ? Convert.ToString(selectedMapping["systemId"]) : available.Count > 0 ? Convert.ToString(available[0]["systemId"]) : "";
         var result = new Dictionary<string, object> { { "lastSystemId", selected ?? "" }, { "mappings", available } };
         if (convertedToAudit.Count > 0) result["convertedToAudit"] = convertedToAudit.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();
+        lock (mapGate) { if (droppedMappingFolders.Count > 0) { result["droppedMappings"] = droppedMappingFolders.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();droppedMappingFolders.Clear(); } }
         return json.Serialize(result);
     }
 
@@ -629,7 +631,7 @@ internal sealed partial class PortableStorage : IDisposable
         if (!String.Equals(storageFormat, ManifestStorageFormat, StringComparison.Ordinal)) return MigrateDatabaseObject(stored);
         if (!stored.ContainsKey("version") || !stored.ContainsKey("systems") || !stored.ContainsKey("userShards") || !stored.ContainsKey("stateHash") || !stored.ContainsKey("userCount")) throw new InvalidDataException("The sharded database catalog is invalid.");
         int catalogVersion = Convert.ToInt32(stored["version"], CultureInfo.InvariantCulture);
-        // A.U.D.I.T., the Tailorable Edition, writes catalog v8: it keeps per-system rules this edition cannot read and would drop on its next save.
+        // A.U.D.I.T., the Multi-System Edition, writes catalog v8: it keeps per-system rules this edition cannot read and would drop on its next save.
         if (catalogVersion == AuditEditionCatalogVersion) throw new InvalidDataException(ConvertedToAuditEditionMessage);
         if (catalogVersion < 2 || catalogVersion > 7) throw new InvalidDataException("The sharded database catalog uses an unsupported version.");
         int expectedTotal = Convert.ToInt32(stored["userCount"], CultureInfo.InvariantCulture);if (expectedTotal < 0 || expectedTotal > 100000) throw new InvalidDataException("The sharded database catalog user count is invalid.");
@@ -4033,7 +4035,19 @@ internal sealed partial class PortableStorage : IDisposable
             if (!String.IsNullOrWhiteSpace(selected) && cachedRoots.ContainsKey(selected)) lastSystemId = selected;
         }
         catch { cachedRoots.Clear(); lastSystemId = null; }
+        // A workstation from before R.A.P.T.O.R. kept one system may list several mapped folders. Keep the last-used one, drop the
+        // others from this local list only (their shared folders are untouched), and tell the operator once which were dropped.
+        if (cachedRoots.Count > 1)
+        {
+            string keep = !String.IsNullOrWhiteSpace(lastSystemId) && cachedRoots.ContainsKey(lastSystemId) ? lastSystemId : cachedRoots.Keys.First();
+            foreach (KeyValuePair<string, string> other in cachedRoots.Where(item => !String.Equals(item.Key, keep, StringComparison.Ordinal)).ToArray()) { droppedMappingFolders.Add(new DirectoryInfo(other.Value).Name);cachedRoots.Remove(other.Key); }
+            lastSystemId = keep;
+            SaveMappingCache();
+        }
     }
+
+    /// <summary>The folder names dropped when an older multi-system mapping list was reduced to one; reported to the operator once.</summary>
+    private readonly List<string> droppedMappingFolders = new List<string>();
 
     private void SaveMappingCache()
     {

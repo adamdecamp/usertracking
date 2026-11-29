@@ -33,7 +33,7 @@ test('a system A.U.D.I.T. has saved is sent to A.U.D.I.T., never to a R.A.P.T.O.
 });
 
 test('startup names mapped folders A.U.D.I.T. has converted instead of letting them vanish',()=>{
- assert.equal(convertedToAuditNotice(['ALPHA']),'ALPHA was converted to A.U.D.I.T., the Tailorable Edition, which keeps per-system rules R.A.P.T.O.R. cannot read. R.A.P.T.O.R. does not open it, so those rules are never lost. Open it in A.U.D.I.T.');
+ assert.equal(convertedToAuditNotice(['ALPHA']),'ALPHA was converted to A.U.D.I.T., the Multi-System Edition, which keeps per-system rules R.A.P.T.O.R. cannot read. R.A.P.T.O.R. does not open it, so those rules are never lost. Open it in A.U.D.I.T.');
  assert.match(convertedToAuditNotice(['ALPHA','BRAVO','CHARLIE']),/^ALPHA, BRAVO and CHARLIE were converted .* does not open them, .* Open them in A\.U\.D\.I\.T\.$/);
  assert.deepEqual(decodeCachedMappingResponse({lastSystemId:'',mappings:[],convertedToAudit:['ALPHA']}).convertedToAudit,['ALPHA']);
  assert.equal(decodeCachedMappingResponse({lastSystemId:'',mappings:[]}).convertedToAudit,undefined);
@@ -48,7 +48,7 @@ test('forced read-only mode presents retry, verified-backup, and continue option
  assert.match(panel,/never bypasses database, audit-chain, application-version, or exclusive-editor protections/);
  assert.match(page,/activateReadOnlyRecovery\(target,'Startup storage verification failed\.'/);
  assert.match(page,/activateReadOnlyRecovery\(mappedSystemId,'Mapped-folder startup storage verification failed\.'/);
- assert.match(page,/activateReadOnlyRecovery\(systemId,'System-switch startup storage verification failed\.'/);
+ assert.doesNotMatch(page,/System-switch startup storage verification failed/,'R.A.P.T.O.R. has one system, so there is no system switch');
  assert.match(page,/activateReadOnlyRecovery\(systemId,'Reconnection storage verification failed\.'/);
  assert.match(page,/activateReadOnlyRecovery\(systemId,'Switch to Full Access failed\.'/);
  assert.match(page,/readOnlyRecovery&&sessionState==='active'&&modal!=='restore'/);

@@ -376,6 +376,24 @@ internal static class PortableStorageTests
         return String.Join(",", cells.Select(value => "\"" + value.Replace("\"", "\"\"") + "\""));
     }
 
+    // R.A.P.T.O.R. keeps one information system. A workstation from before that may list several mapped folders.
+    private static void RunSingleSystemMappingCache(string parent)
+    {
+        string first = Path.Combine(parent, "single-system-first"), last = Path.Combine(parent, "single-system-last"), replacement = Path.Combine(parent, "single-system-replacement"), cache = Path.Combine(parent, "single-system-cache", "mappings.json");
+        foreach (string directory in new[] { first, last, replacement, Path.GetDirectoryName(cache) }) Directory.CreateDirectory(directory);
+        File.WriteAllText(cache, Json.Serialize(new Dictionary<string, object> { { "version", 2 }, { "lastSystemId", "last" }, { "mappings", new object[] { new Dictionary<string, object> { { "systemId", "first" }, { "path", first } }, new Dictionary<string, object> { { "systemId", "last" }, { "path", last } } } } }), Encoding.UTF8);
+        using (var storage = new PortableStorage("DOMAIN\\single-system", cache))
+        {
+            string reported = storage.CachedMappings(false), again = storage.CachedMappings(false), saved = File.ReadAllText(cache, Encoding.UTF8);
+            Assert(reported.Contains("\"droppedMappings\":[\"single-system-first\"]") && !again.Contains("droppedMappings"), "The dropped folder is reported to the operator exactly once.");
+            Assert(saved.Contains("\"lastSystemId\":\"last\"") && saved.Contains("single-system-last") && !saved.Contains("single-system-first"), "Only the last-used mapping is kept; the other shared folder is untouched.");
+            Assert(Directory.Exists(first) && !Directory.EnumerateFileSystemEntries(first).Any(), "The dropped folder itself is never changed.");
+            storage.Map("replacement", replacement);
+            string remapped = File.ReadAllText(cache, Encoding.UTF8);
+            Assert(remapped.Contains("single-system-replacement") && !remapped.Contains("single-system-last") && remapped.Contains("\"lastSystemId\":\"replacement\""), "Mapping a folder replaces the one saved mapping.");
+        }
+    }
+
     private static void RunPublicationRecovery(string parent)
     {
         string shared = Path.Combine(parent, "publication-recovery-share"), cache = Path.Combine(parent, "publication-recovery", "mappings.json");Directory.CreateDirectory(shared);
@@ -816,7 +834,7 @@ internal static class PortableStorageTests
         Assert(Convert.ToString(optionalQueryValue.Invoke(null, new object[] { "/api/storage/system/archive?path=file.pdf&filename=", "filename" })) == "", "An explicitly empty optional archive filename should use the source filename.");
         Assert(optionalQueryValue.Invoke(null, new object[] { "/api/storage/system/archive?path=file.pdf", "filename" }) == null, "A missing optional archive filename must not reject an otherwise valid archive request.");
         Assert(TrackerContext.ReadOnlyStorageActionAllowed("manifest", "GET") && TrackerContext.ReadOnlyStorageActionAllowed("operation-status", "GET") && TrackerContext.ReadOnlyStorageActionAllowed("file", "GET") && !TrackerContext.ReadOnlyStorageActionAllowed("file-location", "POST") && !TrackerContext.ReadOnlyStorageActionAllowed("performance", "GET") && !TrackerContext.ReadOnlyStorageActionAllowed("diagnostics", "GET") && TrackerContext.ReadOnlyStorageActionAllowed("audit-batch", "POST") && TrackerContext.ReadOnlyStorageActionAllowed("last-logon", "GET") && TrackerContext.ReadOnlyStorageActionAllowed("error-report", "POST") && TrackerContext.ReadOnlyStorageActionAllowed("backups", "GET") && TrackerContext.ReadOnlyStorageActionAllowed("restore-drill", "POST") && !TrackerContext.ReadOnlyStorageActionAllowed("restore", "POST") && !TrackerContext.ReadOnlyStorageActionAllowed("manifest", "POST") && !TrackerContext.ReadOnlyStorageActionAllowed("scan", "GET") && !TrackerContext.ReadOnlyStorageActionAllowed("evidence", "POST"), "Read-Only launcher enforcement should allow status lookup, prior-session review, verified backup inspection, non-destructive restore drills, operation reconciliation, sanitized diagnostics, local performance diagnostics, session/error logging, and auditing while rejecting restoration, File Explorer exposure, and every database, evidence, or Sync mutation.");
-        Assert(!LauncherPolicy.StorageActionUsesOperationReceipt("select") && !LauncherPolicy.StorageActionUsesOperationReceipt("select-readonly") && !LauncherPolicy.StorageActionUsesOperationReceipt("forget") && LauncherPolicy.StorageActionUsesOperationReceipt("workspace-publish"), "First mapping and mapping removal must not depend on or replay a system-scoped operation receipt.");
+        Assert(!LauncherPolicy.StorageActionUsesOperationReceipt("select") && !LauncherPolicy.StorageActionUsesOperationReceipt("select-readonly") && LauncherPolicy.StorageActionUsesOperationReceipt("workspace-publish"), "First mapping must not depend on or replay a system-scoped operation receipt.");
         string[] mutationActions = { "manifest", "csv", "state-commit", "workspace-publish", "sync-pipeline", "scan", "archive", "rework", "compress", "organize", "evidence", "evidence-pdf", "report", "restore", "restore-active" };
         foreach (string action in mutationActions) Assert(!TrackerContext.ReadOnlyStorageActionAllowed(action, action == "scan" ? "GET" : "POST") && TrackerContext.StorageActionRequiresLease(action, action == "scan" ? "GET" : "POST"), "Mutation policy drifted for " + action + ".");
         Assert(TrackerContext.StorageActionDisplayName("workspace-publish?ignored=1") == "workspace publish", "Busy-storage diagnostics should name the active operation without exposing query values.");
@@ -849,6 +867,7 @@ internal static class PortableStorageTests
         RunLocalWorkflowLayout(Path.GetDirectoryName(root));
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunPublicationRecovery(Path.GetDirectoryName(root));
+        RunSingleSystemMappingCache(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
         string compatibilityRoot = Path.Combine(root, "write-compatibility"), compatibilityCache = Path.Combine(root, "write-compatibility-mappings.json");
         Directory.CreateDirectory(compatibilityRoot);

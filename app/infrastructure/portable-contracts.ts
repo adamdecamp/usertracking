@@ -40,14 +40,15 @@ export type SelectedFolderResponse={cancelled?:boolean;folderName?:string;manife
 export const decodeSelectedFolderResponse:RuntimeDecoder<SelectedFolderResponse>=value=>{const context='Folder selection',record=objectValue(value,context);return{cancelled:optionalBoolean(record,'cancelled',context),folderName:optionalString(record,'folderName',context,500),manifest:record.manifest}};
 
 export type CachedMappingContract={storageId:string;systemId:string;folderName:string;manifest:unknown;source?:'local-cache'|'shared'|'shared-cache';cachedAtUtc?:string;stateHash?:string};
-export type CachedMappingResponse={lastSystemId?:string;mappings?:CachedMappingContract[];convertedToAudit?:string[]};
+export type CachedMappingResponse={lastSystemId?:string;mappings?:CachedMappingContract[];convertedToAudit?:string[];droppedMappings?:string[]};
 export const decodeCachedMappingResponse:RuntimeDecoder<CachedMappingResponse>=value=>{
  const context='Saved mappings',record=objectValue(value,context),input=record.mappings;
  if(input!==undefined&&(!Array.isArray(input)||input.length>1000))throw new Error(`${context} returned an invalid mappings list.`);
  const mappings=input?.map((item,index)=>{const mapping=objectValue(item,context,`$.mappings[${index}]`),source=optionalString(mapping,'source',context,20);if(source!==undefined&&!['local-cache','shared','shared-cache'].includes(source))throw new RuntimeDecodeError(context,`$.mappings[${index}].source`,'a recognized mapping source');const stateHash=optionalString(mapping,'stateHash',context,64);if(stateHash!==undefined&&!sha256(stateHash))throw new Error(`${context} returned an invalid state hash.`);return{storageId:stringValue(mapping.storageId,context,`$.mappings[${index}].storageId`,100),systemId:stringValue(mapping.systemId,context,`$.mappings[${index}].systemId`,100),folderName:stringValue(mapping.folderName,context,`$.mappings[${index}].folderName`,500),manifest:mapping.manifest,source:source as CachedMappingContract['source'],cachedAtUtc:optionalString(mapping,'cachedAtUtc',context,50),stateHash}});
  // Folders A.U.D.I.T. has converted: named so the operator learns where they went instead of seeing them vanish.
  const converted=record.convertedToAudit;if(converted!==undefined&&(!Array.isArray(converted)||converted.length>1000||!converted.every(name=>typeof name==='string'&&name.length>0&&name.length<=500)))throw new Error(`${context} returned an invalid converted-folder list.`);
- return{lastSystemId:optionalString(record,'lastSystemId',context,100),mappings,...(converted?.length?{convertedToAudit:converted as string[]}:{})};
+ const dropped=record.droppedMappings;if(dropped!==undefined&&(!Array.isArray(dropped)||dropped.length>1000||!dropped.every(name=>typeof name==='string'&&name.length>0&&name.length<=500)))throw new Error(`${context} returned an invalid dropped-mapping list.`);
+ return{lastSystemId:optionalString(record,'lastSystemId',context,100),mappings,...(converted?.length?{convertedToAudit:converted as string[]}:{}),...(dropped?.length?{droppedMappings:dropped as string[]}:{})};
 };
 
 export type LastLogonRecord={available:boolean;actor:string;timestampUtc:string;accessMode:string;actionCount:number;syncActions:number;userChanges:number;evidenceActions:number;reportActions:number;administrativeActions:number};

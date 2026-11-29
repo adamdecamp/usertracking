@@ -30,7 +30,7 @@ test('Share with Organizations replaces the status-file button and opens each fo
  assert.match(page,/onPdf=\{\(organizations,emailing\)=>\{setReportPreset\(\{systemIds:\[system\.id\],organizations,emailing\}\);setModal\('report'\)\}\}/);
  assert.match(page,/onStatusFile=\{organization=>\{setStatusOrganization\(organization\);setModal\('organization-status'\)\}\}/);
  assert.match(page,/onComplianceSnapshot=\{\(\)=>\{setReportPreset\(undefined\);setModal\('report'\)\}\}/,'the Reports menu still opens Compliance Snapshot with its usual defaults');
- assert.match(page,/useState<string\[\]>\(preset\?\.systemIds\?\?/);
+ assert.match(page,/systemIds=\(defaults\.length\?defaults:systems\.map\(system=>system\.id\)\)\.slice\(0,1\)/,'the snapshot always covers the one system');
  assert.match(page,/useState<string\[\]>\(preset\?\.organizations\?\?/);
  assert.match(page,/useState\(preset\?\.emailing\?\?false\)/);
  assert.match(status,/first=organizations\.includes\(initialOrganization\)\?initialOrganization:organizations\[0\]/);

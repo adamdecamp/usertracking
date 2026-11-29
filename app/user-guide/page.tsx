@@ -24,7 +24,7 @@ export default function Guide(){
    <ol>
     <li>Launch R.A.P.T.O.R. If your verified Windows ID has no saved name, enter your full name when prompted.</li>
     <li>Choose <b>Read-Only Access</b> or <b>Full Access</b>.</li>
-    <li>Select an information system or choose <b>Map System Folder</b>.</li>
+    <li>Choose <b>Map System Folder</b> to open the system&apos;s shared folder, or use <b>User Administration → Set Up System</b> the first time.</li>
     <li>For Full Access, wait for storage verification and the exclusive editor lock.</li>
     <li>Choose <b>Sync</b>, then select Daily Sync or Legacy Import and the required scope.</li>
     <li>Review proposed record changes, conflicts, REWORK items, and cleanup actions.</li>
@@ -70,14 +70,12 @@ export default function Guide(){
   </section>
 
   <section id="systems">
-   <h2>2. Manage Information Systems</h2>
+   <h2>2. The Information System</h2>
    <ul>
-    <li>Use <b>Manage Systems</b> to add, edit, archive, unarchive, or delete a registration.</li>
-    <li>Deleting a registration does not delete its mapped folder, evidence, database, or backups.</li>
-    <li>Archiving locks the system and its users while preserving the records.</li>
-    <li>Mapping remembers the path for the signed-in Windows user and loads an existing system manifest.</li>
+    <li>R.A.P.T.O.R. tracks one information system. Set it up once with <b>User Administration → Set Up System</b> (name, type, and organization); afterward, <b>Edit System</b> changes those details and its time zone. A.U.D.I.T. is the edition for managing several systems.</li>
+    <li>Mapping remembers the path for the signed-in Windows user and loads the existing system manifest. A computer keeps one mapped system; mapping another folder replaces it, and a computer that had several mapped keeps the one used last.</li>
     <li>Remap only when the shared path changes or becomes unavailable.</li>
-    <li>Each system has a <b>Time Zone</b>. Full Access asks for it the first time a system without one is opened; change it later with <b>Manage Systems → Edit</b>. Until it is set, each computer uses its own time zone.</li>
+    <li>Each system has a <b>Time Zone</b>. Full Access asks for it the first time a system without one is opened; change it later with <b>Edit System</b>. Until it is set, each computer uses its own time zone.</li>
    </ul>
    <h3>Organization Folders</h3>
    <ul>
@@ -101,7 +99,7 @@ export default function Guide(){
     <li>Contacts can be edited or removed at any time. Positions are not required, so an organization without a contact is not flagged.</li>
     <li>Contacts are saved in the system database, included in Session Commit and backups, and every addition, change, or removal is recorded in the audit log by name and position.</li>
     <li>Contacts need database version 8. After anyone saves a system with this version, operators on older R.A.P.T.O.R. releases must update before they can open that system.</li>
-    <li>A system converted to A.U.D.I.T., the Tailorable Edition, holds per-system rules that R.A.P.T.O.R. cannot read. R.A.P.T.O.R. shows <b>Open This System in A.U.D.I.T.</b> and does not open it, so those rules are never lost; open it in A.U.D.I.T. instead.</li>
+    <li>A system converted to A.U.D.I.T., the Multi-System Edition, holds per-system rules that R.A.P.T.O.R. cannot read. R.A.P.T.O.R. shows <b>Open This System in A.U.D.I.T.</b> and does not open it, so those rules are never lost; open it in A.U.D.I.T. instead.</li>
    </ul>
   </section>
 
@@ -362,7 +360,7 @@ export default function Guide(){
    <h3>Compliance Snapshot (PDF)</h3>
    <ul>
     <li>Choose <b>Compliance Snapshot (PDF)</b> under <b>Reports &amp; Oversight</b>. This is the PDF report; the <b>Organization Status File</b> below is a different, read-only file for an ISSO to open in R.A.P.T.O.R.</li>
-    <li>Select mapped systems, organizations, and the reporting date. <b>Select All</b> and <b>Clear</b> check or uncheck every organization.</li>
+    <li>Select the organizations and the reporting date. <b>Select All</b> and <b>Clear</b> check or uncheck every organization.</li>
     <li>Disabled users are excluded.</li>
     <li>The PDF includes report identity, UTC time, operator, versions, scope, totals, aging, exceptions, and required breakdowns.</li>
     <li>A checksum-protected copy is stored under <code>System/Reports</code>.</li>
@@ -400,7 +398,7 @@ export default function Guide(){
    <h3>Outlook Notifications</h3>
    <ol>
     <li>Open one User Record or select Missing, Due Within 30 Days, or Overdue from the dashboard.</li>
-    <li>Select one system, organization, and artifact type.</li>
+    <li>Select the organization and artifact type.</li>
     <li>Review recipients and exclusions.</li>
     <li>Open each Outlook batch and review it before sending.</li>
    </ol>
@@ -422,7 +420,6 @@ export default function Guide(){
    <h3>Email All Active Users</h3>
    <p>At the bottom of the notifications window, <b>Email All Active Users</b> prepares a general message to every enabled user of the selected information system, such as a maintenance notice.</p>
    <ol>
-    <li>Select one information system at the top of the window.</li>
     <li>Choose the subject tag (<b>Notice</b>, <b>Action Required</b>, or <b>For Review</b>), enter a topic, and optionally a detail. The subject follows the standard format, for example <i>Notice — ALPHA — System Maintenance — 15 DEC 2026</i>.</li>
     <li>Optionally type the message, or write it in Outlook.</li>
     <li>Open each batch, review the draft, and send it yourself.</li>
@@ -436,10 +433,8 @@ export default function Guide(){
   </section>
 
   <section id="archive">
-   <h2>8. Review Archived Records</h2>
+   <h2>8. Review Archived Evidence</h2>
    <ul>
-    <li>Archived systems and users remain locked, read-only history.</li>
-    <li>Unarchive a system to restore normal editing.</li>
     <li>SAAR history is retained permanently in the organization SAAR Archive.</li>
     <li>Other archived evidence follows the configured five-year retention workflow.</li>
    </ul>

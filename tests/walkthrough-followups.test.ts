@@ -34,5 +34,5 @@ test('fields that had no accessible name are named for screen readers',()=>{
  assert.match(page,/placeholder="System Type" aria-label="System Type"/);
  assert.match(page,/placeholder="Organization" aria-label="System Organization"/);
  assert.match(read('../app/components/OrganizationsModal.tsx'),/aria-label="New Organization Name"/);
- assert.match(read('../app/components/OperatorDashboardHeader.tsx'),/<select aria-label="Information System" value=\{props\.selectedSystemId\}/);
+ assert.match(read('../app/components/OperatorDashboardHeader.tsx'),/<label>Information System<\/label><strong className="system-name">\{props\.system\?\.name\?\?'No System Set Up'\}<\/strong>/,'the one system is named, not chosen');
 });
