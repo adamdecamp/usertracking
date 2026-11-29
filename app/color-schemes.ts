@@ -20,7 +20,7 @@ const stylesheetSchemeId='green';
 /** Hues avoid red and gold, which mean "problem" and "warning" throughout the app. */
 export const colorSchemes:readonly ColorScheme[]=[
  {id:'audit',label:'A.U.D.I.T. Blue',description:'The original A.U.D.I.T. colors.',hue:214,saturation:1},
- {id:stylesheetSchemeId,label:'Green',description:'The colors of R.A.P.T.O.R., the standard edition.',hue:brandHue,saturation:1},
+ {id:stylesheetSchemeId,label:'Green',description:'The colors of R.A.P.T.O.R., the single-system version.',hue:brandHue,saturation:1},
  {id:'teal',label:'Teal',description:'Blue-green.',hue:186,saturation:1},
  {id:'slate',label:'Slate Gray',description:'Muted, nearly gray.',hue:212,saturation:0.25},
  {id:'purple',label:'Purple',description:'Violet headers and accents.',hue:268,saturation:0.9},

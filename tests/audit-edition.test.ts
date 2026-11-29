@@ -12,7 +12,7 @@ const read=(path:string)=>readFileSync(new URL(path,import.meta.url),'utf8');
 test('A.U.D.I.T. names itself, with its edition, wherever it introduces itself',()=>{
  assert.equal(applicationName,'A.U.D.I.T.');
  assert.equal(applicationFullName,'Automated User Data Integration and Tracking');
- assert.equal(editionLabel,'Tailorable Edition');
+ assert.equal(editionLabel,'Multi-System Edition');
  const header=read('../app/components/OperatorDashboardHeader.tsx'),session=read('../app/components/SessionPanels.tsx'),guide=read('../app/user-guide/page.tsx'),layout=read('../app/layout.tsx');
  assert.match(header,/<h1>A\.U\.D\.I\.T\.<\/h1><span className="edition-badge">\{editionLabel\}<\/span>/);
  assert.match(session,/A\.U\.D\.I\.T\. Session <span className="edition-badge light">\{editionLabel\}<\/span>/,'the access choice shows the edition');
