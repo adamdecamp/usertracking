@@ -72,7 +72,7 @@ export default function Guide(){
   <section id="systems">
    <h2>2. The Information System</h2>
    <ul>
-    <li>R.A.P.T.O.R. tracks one information system. Set it up once with <b>User Administration → Set Up System</b> (name, type, and organization); afterward, <b>Edit System</b> changes those details and its time zone. A.U.D.I.T. is the edition for managing several systems.</li>
+    <li>R.A.P.T.O.R. tracks one information system. Set it up once with <b>User Administration → Set Up System</b> (name, type, and organization); afterward, <b>Edit System</b> changes those details and its time zone.</li>
     <li>Mapping remembers the path for the signed-in Windows user and loads the existing system manifest. A computer keeps one mapped system; mapping another folder replaces it, and a computer that had several mapped keeps the one used last.</li>
     <li>Remap only when the shared path changes or becomes unavailable.</li>
     <li>Each system has a <b>Time Zone</b>. Full Access asks for it the first time a system without one is opened; change it later with <b>Edit System</b>. Until it is set, each computer uses its own time zone.</li>
@@ -99,7 +99,6 @@ export default function Guide(){
     <li>Contacts can be edited or removed at any time. Positions are not required, so an organization without a contact is not flagged.</li>
     <li>Contacts are saved in the system database, included in Session Commit and backups, and every addition, change, or removal is recorded in the audit log by name and position.</li>
     <li>Contacts need database version 8. After anyone saves a system with this version, operators on older R.A.P.T.O.R. releases must update before they can open that system.</li>
-    <li>A system converted to A.U.D.I.T., the Multi-System Edition, holds per-system rules that R.A.P.T.O.R. cannot read. R.A.P.T.O.R. shows <b>Open This System in A.U.D.I.T.</b> and does not open it, so those rules are never lost; open it in A.U.D.I.T. instead.</li>
    </ul>
   </section>
 
