@@ -1,4 +1,4 @@
-import {artifactKindFromFilename,evidenceFilenamePassesStorageGate,identityFromFilename,legacy8570MemoFilename,plausiblePersonIdentity} from './filename-utils.ts';
+import {artifactKindFromFilename,evidenceFilenameCode,evidenceFilenamePassesStorageGate,identityFromFilename,legacy8570MemoFilename,plausiblePersonIdentity} from './filename-utils.ts';
 import {normalizePrivilegedType} from './privileged-type-utils.ts';
 import {artifactKindCandidates,recognizeEvidence,type RecognitionCandidate} from './application/evidence-recognition-service.ts';
 import type {RecognitionAlias} from './domain/tracker-models.ts';
@@ -121,7 +121,8 @@ export function applySaarFormFallback(analysis:RenamerAnalysis,identity?:{first:
 
 export function buildTrackerFilename(input:Pick<RenamerAnalysis,'kind'|'first'|'last'|'organization'|'date'|'role'|'privilegedType'>){
  const last=token(input.last),first=token(input.first),organization=token(input.organization),dateMatch=input.date.match(/^(\d{4})-(\d{2})-(\d{2})$/);if(!last||!first||!organization||!dateMatch||!input.kind)return;
- const month=+dateMatch[2],date=`${dateMatch[3]}${months[month-1]??''}${dateMatch[1]}`;if(!months[month-1])return;let kind=input.kind==='DTA Training'?'DTA_Training':token(input.kind);
+ const month=+dateMatch[2],date=`${dateMatch[3]}${months[month-1]??''}${dateMatch[1]}`;if(!months[month-1])return;// The type's filename code, so a custom type is named with its code (not its display name) and recognized again.
+ let kind=evidenceFilenameCode(input.kind);
  if(input.kind==='SAAR'){if(!input.role)return;kind=input.role==='PRIV'?`PRIV_${token(normalizePrivilegedType(input.privilegedType))}_SAAR`:'GEN_SAAR';if(kind.includes('__'))return}
  const value=`${last}_${first}_(${organization})_${kind}_${date}.pdf`;return value.length<=180?value:undefined;
 }
