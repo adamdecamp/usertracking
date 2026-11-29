@@ -12,16 +12,15 @@ const read=(path:string)=>readFileSync(new URL(path,import.meta.url),'utf8');
 test('A.U.D.I.T. names itself, with its edition, wherever it introduces itself',()=>{
  assert.equal(applicationName,'A.U.D.I.T.');
  assert.equal(applicationFullName,'Automated User Data Integration and Tracking');
- assert.equal(editionLabel,'Multi-System Edition');
+ assert.equal(editionLabel,'Multi-System');
  const header=read('../app/components/OperatorDashboardHeader.tsx'),session=read('../app/components/SessionPanels.tsx'),guide=read('../app/user-guide/page.tsx'),layout=read('../app/layout.tsx');
  assert.match(header,/<h1>A\.U\.D\.I\.T\.<\/h1><span className="edition-badge">\{editionLabel\}<\/span>/);
  assert.match(session,/A\.U\.D\.I\.T\. Session <span className="edition-badge light">\{editionLabel\}<\/span>/,'the access choice shows the edition');
  assert.match(session,/Verified Operator Identity <span className="edition-badge light">\{editionLabel\}<\/span>/,'so does the name prompt');
  assert.match(guide,/<h1>A\.U\.D\.I\.T\. User Guide<\/h1><p className="guide-edition">\{editionLabel\}<\/p>/);
  assert.match(layout,/title:'A\.U\.D\.I\.T\. — Automated User Data Integration and Tracking'/);
- // The guide names R.A.P.T.O.R. only where it explains converting a R.A.P.T.O.R. system, never in its own heading.
- const guideHeading=guide.slice(guide.indexOf('<header>'),guide.indexOf('</header>'));
- for(const [path,source] of [['header',header],['session',session],['guide heading',guideHeading],['layout',layout]] as const)assert.doesNotMatch(source,/R\.A\.P\.T\.O\.R\.|Role-Based Access Personnel/,`${path} no longer names R.A.P.T.O.R.`);
+ // A.U.D.I.T. stands on its own: no other application is named where it introduces itself or anywhere in its User Guide.
+ for(const [path,source] of [['header',header],['session',session],['guide',guide],['layout',layout]] as const)assert.doesNotMatch(source,/R\.A\.P\.T\.O\.R\.|Role-Based Access Personnel/,`${path} names no other application`);
 });
 
 test('a new workstation can add its first system in Full Access before any folder is mapped',()=>{
@@ -56,9 +55,9 @@ test('the dashboard shows the selected system’s own rules up front, with an ed
  assert.match(page,/\{system&&<SystemRulesSummary systemId=\{system\.id\} systemName=\{system\.name\} canEdit=\{canWrite&&!snapshotView\} onEdit=\{\(\)=>setModal\('systems'\)\}\/>\}\r?\n <ComplianceTrendChart/,'above the trend chart, editable only with Full Access and never from a status file');
 });
 
-test('A.U.D.I.T. runs beside R.A.P.T.O.R. on one workstation without sharing its port, folders, or mappings',()=>{
+test('A.U.D.I.T. uses its own port and local folders',()=>{
  const program=read('../portable-launcher/Program.cs'),storage=read('../portable-launcher/PortableStorage.cs'),profile=read('../portable-launcher/OperatorProfile.cs');
- assert.match(program,/private const int DefaultPort = 38474;/,'R.A.P.T.O.R. listens on 38473');
+ assert.match(program,/private const int DefaultPort = 38474;/);
  assert.match(profile,/LocalApplicationData\), "AUDIT", "System"\)/);
  assert.match(storage,/LocalApplicationData\), "AUDIT", "Tracker", "folder-mappings\.json"\)/);
  for(const file of ['Program.cs','PortableStorage.cs','OperatorProfile.cs','OutlookSendFrom.cs','PortableWorkspaceReconciliation.cs','OutlookDraftFallback.cs','OutlookReportAttachment.cs']){

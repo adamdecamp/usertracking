@@ -17,7 +17,7 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 internal sealed partial class TrackerContext : ApplicationContext
 {
-    private const int DefaultPort = 38474; // R.A.P.T.O.R. uses 38473, so both editions can run on one workstation.
+    private const int DefaultPort = 38474;
     private const long KiB = 1024L;
     private const long MiB = 1024L * 1024L;
     private sealed class WebAsset { public byte[] Bytes; public string ContentType; }
@@ -290,7 +290,6 @@ internal sealed partial class TrackerContext : ApplicationContext
                     else if (action == "manifest" && parts[0] == "GET") response = storage.ReadManifest(systemId) ?? "null";
                     else if (action == "local-manifest" && parts[0] == "GET") response = storage.ReadWorkingManifest(systemId) ?? "null";
                     else if (action == "manifest" && parts[0] == "POST") response = storage.SaveManifest(systemId, Encoding.UTF8.GetString(requestBody));
-                    else if (action == "convert-edition" && parts[0] == "POST") response = storage.ConvertToAuditEdition(systemId);
                     else if (action == "csv" && parts[0] == "POST") response = "{\"saved\":\"" + Json(storage.SaveCsv(systemId, requestBody)) + "\"}";
                     else if (action == "state-commit" && parts[0] == "POST") response = storage.SaveSystemState(systemId, requestBody);
                     else if (action == "workspace-status" && parts[0] == "POST") response = storage.WorkspaceStatus(systemId, requestBody);

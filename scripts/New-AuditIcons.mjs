@@ -1,5 +1,5 @@
 // Renders the A.U.D.I.T. mark (portable-launcher/AUDIT-logo.svg) into the page logo, the browser favicon, and the
-// Windows application icon, so the tailorable edition is easy to tell apart from R.A.P.T.O.R. in the taskbar.
+// Windows application icon from one source.
 // Run: node scripts/New-AuditIcons.mjs   (uses the Playwright Chromium the end-to-end tests already install)
 import {readFileSync,writeFileSync} from 'node:fs';
 import {chromium} from '@playwright/test';

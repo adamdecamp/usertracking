@@ -383,27 +383,23 @@ internal static class PortableStorageTests
         return String.Join(",", cells.Select(value => "\"" + value.Replace("\"", "\"\"") + "\""));
     }
 
-    // Converting mid-session rewrites the catalog (same records, new checksum). The local workspace must follow it, or every commit
-    // in that session is refused as if another operator had changed the shared copy.
-    private static void RunConversionThenPublish(string parent)
+    // A shared catalog in an older format is upgraded by the next publish; the local workspace, rebased onto it, publishes normally.
+    private static void RunOlderCatalogUpgradesOnPublish(string parent)
     {
-        string shared = Path.Combine(parent, "conversion-publish-share"), cache = Path.Combine(parent, "conversion-publish", "mappings.json");Directory.CreateDirectory(shared);
-        using (var storage = new PortableStorage("DOMAIN\\conversion-operator", cache))
+        string shared = Path.Combine(parent, "older-catalog-share"), cache = Path.Combine(parent, "older-catalog", "mappings.json");Directory.CreateDirectory(shared);
+        using (var storage = new PortableStorage("DOMAIN\\older-catalog-operator", cache))
         {
-            Assert(storage.MapForFullSession("conversion-publish", shared, "conversion-publish-session"), "Conversion tests require an isolated editor lease.");
-            var database = (Dictionary<string, object>)Json.DeserializeObject(Database("before-conversion@example.mil"));
-            storage.PublishWorkspace("conversion-publish", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "initial" } })));
-            // Make the shared catalog a R.A.P.T.O.R. (v7) one, as an earlier release would have written it, and let the workspace rebase onto it.
+            Assert(storage.MapForFullSession("older-catalog", shared, "older-catalog-session"), "Older-catalog tests require an isolated editor lease.");
+            var database = (Dictionary<string, object>)Json.DeserializeObject(Database("before-upgrade@example.mil"));
+            storage.PublishWorkspace("older-catalog", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "initial" } })));
             string catalogPath = Path.Combine(shared, "System", "information-system-user-tracker.json");
-            byte[] raptorCatalog = Encoding.UTF8.GetBytes(File.ReadAllText(catalogPath, Encoding.UTF8).Replace("\"version\":8", "\"version\":7"));File.WriteAllBytes(catalogPath, raptorCatalog);
-            using (var sha = System.Security.Cryptography.SHA256.Create()) File.WriteAllText(catalogPath + ".sha256", BitConverter.ToString(sha.ComputeHash(raptorCatalog)).Replace("-", "").ToLowerInvariant() + "  information-system-user-tracker.json", Encoding.ASCII);
-            storage.FinalizeMappedBackups();storage.VerifyLatest("conversion-publish", "system-1");
-            Assert(storage.SharedEdition(catalogPath) == "raptor", "The test starts from a R.A.P.T.O.R. catalog.");
-            var edited = (Dictionary<string, object>)Json.DeserializeObject(Database("after-conversion@example.mil"));
-            storage.SaveSystemState("conversion-publish", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", edited }, { "csv", "edited" } })));
-            Assert(storage.ConvertToAuditEdition("conversion-publish").Contains("\"converted\":true"), "The system converts.");
-            string refusal = null;try { storage.PublishWorkspace("conversion-publish", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", edited }, { "csv", "edited" } }))); } catch (InvalidDataException error) { refusal = error.Message; }
-            Assert(refusal == null && storage.ReadManifest("conversion-publish").Contains("after-conversion@example.mil") && storage.SharedEdition(catalogPath) == "audit", "A commit right after converting must publish, not be refused as a newer shared copy. Refusal: " + (refusal ?? "none"));
+            byte[] olderCatalog = Encoding.UTF8.GetBytes(File.ReadAllText(catalogPath, Encoding.UTF8).Replace("\"version\":8", "\"version\":7"));File.WriteAllBytes(catalogPath, olderCatalog);
+            using (var sha = System.Security.Cryptography.SHA256.Create()) File.WriteAllText(catalogPath + ".sha256", BitConverter.ToString(sha.ComputeHash(olderCatalog)).Replace("-", "").ToLowerInvariant() + "  information-system-user-tracker.json", Encoding.ASCII);
+            storage.FinalizeMappedBackups();storage.VerifyLatest("older-catalog", "system-1");
+            var edited = (Dictionary<string, object>)Json.DeserializeObject(Database("after-upgrade@example.mil"));
+            storage.SaveSystemState("older-catalog", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", edited }, { "csv", "edited" } })));
+            string refusal = null;try { storage.PublishWorkspace("older-catalog", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", edited }, { "csv", "edited" } }))); } catch (InvalidDataException error) { refusal = error.Message; }
+            Assert(refusal == null && storage.ReadManifest("older-catalog").Contains("after-upgrade@example.mil") && File.ReadAllText(catalogPath, Encoding.UTF8).Contains("\"version\":8"), "Publishing over an older catalog upgrades it. Refusal: " + (refusal ?? "none"));
         }
     }
 
@@ -880,7 +876,7 @@ internal static class PortableStorageTests
         RunLocalWorkflowLayout(Path.GetDirectoryName(root));
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunPublicationRecovery(Path.GetDirectoryName(root));
-        RunConversionThenPublish(Path.GetDirectoryName(root));
+        RunOlderCatalogUpgradesOnPublish(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
         string compatibilityRoot = Path.Combine(root, "write-compatibility"), compatibilityCache = Path.Combine(root, "write-compatibility-mappings.json");
         Directory.CreateDirectory(compatibilityRoot);
@@ -979,15 +975,11 @@ internal static class PortableStorageTests
         var competingStorage = new PortableStorage("DOMAIN\\second-operator", mappingCache);
         competingStorage.Map("mapping-key", root);
 
-        // The mapped folder holds a R.A.P.T.O.R.-era database. A.U.D.I.T. reads it, but saves only after an operator converts it.
+        // The mapped folder holds a database in an older format. A.U.D.I.T. reads it and upgrades it on the next save.
         string sharedCatalogPath = Path.Combine(root, "System", "information-system-user-tracker.json");
-        byte[] raptorCatalog = File.ReadAllBytes(sharedCatalogPath);string raptorRecords = storage.ReadManifest("mapping-key");
-        string refusal = null;try { storage.SaveManifest("mapping-key", DatabaseWithLegacyChangeArrays("first@example.mil")); } catch (InvalidDataException error) { refusal = error.Message; }
-        Assert(refusal == PortableStorage.RaptorSystemNeedsConversionMessage && storage.SharedEdition(sharedCatalogPath) == "raptor" && File.ReadAllBytes(sharedCatalogPath).SequenceEqual(raptorCatalog), "A.U.D.I.T. must never save over a R.A.P.T.O.R. system that has not been converted, and the refusal changes nothing.");
-        string conversion = storage.ConvertToAuditEdition("mapping-key"), convertedCatalog = File.ReadAllText(sharedCatalogPath, Encoding.UTF8);
-        Assert(conversion.Contains("\"converted\":true") && storage.SharedEdition(sharedCatalogPath) == "audit" && convertedCatalog.Contains("\"version\":8") && convertedCatalog.Contains("\"storageFormat\":\"organization-sharded-v1\""), "Converting rewrites the shared catalog as A.U.D.I.T. catalog v8.");
-        Assert(storage.ReadManifest("mapping-key").Contains("legacy-layout@example.mil") && raptorRecords.Contains("legacy-layout@example.mil"), "Converting keeps every record it found.");
-        Assert(storage.ConvertToAuditEdition("mapping-key").Contains("\"converted\":false"), "Converting an A.U.D.I.T. system again does nothing.");
+        Assert(storage.ReadManifest("mapping-key").Contains("legacy-layout@example.mil"), "An older-format database is read as it is.");
+        storage.SaveManifest("mapping-key", DatabaseWithLegacyChangeArrays("first@example.mil"));
+        Assert(File.ReadAllText(sharedCatalogPath, Encoding.UTF8).Contains("\"version\":8"), "Saving writes the current catalog version.");
         storage.SaveManifest("mapping-key", DatabaseWithLegacyChangeArrays("first@example.mil"));
         string repairedLegacyHistory = storage.ReadManifest("mapping-key");
         Assert(repairedLegacyHistory.Contains("\"files\":[]") && repairedLegacyHistory.Contains("\"rolesBefore\":[]") && repairedLegacyHistory.Contains("\"rolesAfter\":[]"), "Storage verification must repair historical change entries that predate the non-identity array fields instead of blocking Sync.");

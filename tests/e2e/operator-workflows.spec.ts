@@ -126,7 +126,7 @@ test('a color scheme applies at once, closes without a prompt, and is remembered
  await page.getByRole('button',{name:'Color Scheme'}).click();
  const schemes=page.getByRole('dialog',{name:'Color Scheme'});
  await schemes.getByRole('radio',{name:/^Green/}).check();
- // Green brings back the R.A.P.T.O.R. colors.
+ // Green brings back the colors the stylesheet is written in.
  expect(await brandColor()).toBe('#277457');
  await page.keyboard.press('Escape');
  await expect(schemes).toBeHidden();
