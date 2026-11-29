@@ -50,6 +50,10 @@ internal sealed partial class PortableStorage : IDisposable
     private const string ManifestChecksumFilename = ManifestFilename + ".sha256";
     private const string ManifestStorageFormat = "organization-sharded-v1";
     private const int ManifestShardVersion = 1;
+    // A.U.D.I.T. writes catalog v8 (manifest v11). R.A.P.T.O.R. reads catalogs up to v7, so it refuses an A.U.D.I.T. system instead of
+    // opening it and dropping per-system rules it cannot read. A R.A.P.T.O.R. catalog is converted only when an operator confirms it.
+    internal const int AuditEditionCatalogVersion = 8;
+    internal const string RaptorSystemNeedsConversionMessage = "This information system is still a R.A.P.T.O.R. system. A.U.D.I.T. saves it only after an operator converts it in Full Access, because R.A.P.T.O.R. cannot open a converted system.";
     private const string ManifestShardDirectoryName = "Database Shards";
     private const string LocalManifestCacheFilename = "verified-manifest.cache";
     private const string LocalWorkspaceManifestFilename = "information-system-user-tracker.local.json";
@@ -623,7 +627,7 @@ internal sealed partial class PortableStorage : IDisposable
         string storageFormat = stored.ContainsKey("storageFormat") ? Convert.ToString(stored["storageFormat"], CultureInfo.InvariantCulture) : "";
         if (!String.Equals(storageFormat, ManifestStorageFormat, StringComparison.Ordinal)) return MigrateDatabaseObject(stored);
         if (!stored.ContainsKey("version") || !stored.ContainsKey("systems") || !stored.ContainsKey("userShards") || !stored.ContainsKey("stateHash") || !stored.ContainsKey("userCount")) throw new InvalidDataException("The sharded database catalog is invalid.");
-        int catalogVersion = Convert.ToInt32(stored["version"], CultureInfo.InvariantCulture);if (catalogVersion < 2 || catalogVersion > 7) throw new InvalidDataException("The sharded database catalog uses an unsupported version.");
+        int catalogVersion = Convert.ToInt32(stored["version"], CultureInfo.InvariantCulture);if (catalogVersion < 2 || catalogVersion > AuditEditionCatalogVersion) throw new InvalidDataException("The sharded database catalog uses an unsupported version.");
         int expectedTotal = Convert.ToInt32(stored["userCount"], CultureInfo.InvariantCulture);if (expectedTotal < 0 || expectedTotal > 100000) throw new InvalidDataException("The sharded database catalog user count is invalid.");
         object[] shardReferences = ObjectArray(stored["userShards"]);if (shardReferences.Length > 1000) throw new InvalidDataException("The sharded database catalog exceeds its organization limit.");
         string systemDirectory = Path.Combine(root, SystemDirectoryName), shardRoot = Path.Combine(systemDirectory, ManifestShardDirectoryName), shardRootPrefix = Path.GetFullPath(shardRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
@@ -653,7 +657,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         if (positionedUsers.Count != expectedTotal) throw new InvalidDataException("The sharded database catalog user count does not match its organization shards.");
         object[] users = positionedUsers.OrderBy(value => value.Item1).Select(value => value.Item2).ToArray();
-        var storedLogical = new Dictionary<string, object> { { "version", catalogVersion + 2 } /* catalog v7 holds manifest v9, v6 holds v8, and so on */, { "updated", stored.ContainsKey("updated") ? stored["updated"] : "" }, { "systems", stored["systems"] }, { "users", users.ToArray() } };
+        var storedLogical = new Dictionary<string, object> { { "version", catalogVersion == AuditEditionCatalogVersion ? 11 : catalogVersion + 2 } /* catalog v8 holds manifest v11; v7 holds v9, v6 holds v8, and so on */, { "updated", stored.ContainsKey("updated") ? stored["updated"] : "" }, { "systems", stored["systems"] }, { "users", users.ToArray() } };
         if (catalogVersion >= 3) { storedLogical["minimumApplicationVersion"] = stored["minimumApplicationVersion"];storedLogical["lastWriterVersion"] = stored["lastWriterVersion"]; }
         if (catalogVersion >= 4) storedLogical["recognitionAliases"] = stored.ContainsKey("recognitionAliases") ? stored["recognitionAliases"] : new object[0];
         // Verify the exact persisted representation before applying backward-compatible
@@ -679,7 +683,7 @@ internal sealed partial class PortableStorage : IDisposable
             else { AtomicWrite(path, bytes);if (!String.Equals(TryFileHash(path), hash, StringComparison.OrdinalIgnoreCase)) throw new IOException("A database organization shard failed post-write SHA-256 verification."); }
             references.Add(new Dictionary<string, object> { { "organization", group.Key }, { "file", ManifestShardDirectoryName + "/" + filename }, { "sha256", hash }, { "records", records.Length } });
         }
-        var catalog = new Dictionary<string, object> { { "version", 7 }, { "minimumApplicationVersion", database["minimumApplicationVersion"] }, { "lastWriterVersion", CurrentApplicationVersion }, { "updated", updated }, { "storageFormat", ManifestStorageFormat }, { "stateHash", StateHash(database) }, { "systems", database["systems"] }, { "recognitionAliases", database["recognitionAliases"] }, { "userCount", users.Length }, { "userShards", references.ToArray() } };
+        var catalog = new Dictionary<string, object> { { "version", AuditEditionCatalogVersion },{ "minimumApplicationVersion", database["minimumApplicationVersion"] }, { "lastWriterVersion", CurrentApplicationVersion }, { "updated", updated }, { "storageFormat", ManifestStorageFormat }, { "stateHash", StateHash(database) }, { "systems", database["systems"] }, { "recognitionAliases", database["recognitionAliases"] }, { "userCount", users.Length }, { "userShards", references.ToArray() } };
         byte[] catalogBytes = Encoding.UTF8.GetBytes(json.Serialize(catalog));if (catalogBytes.LongLength > ManifestLimit) throw new InvalidDataException("The sharded database catalog exceeds the 50 MB safety limit.");
         return catalogBytes;
     }
@@ -720,7 +724,32 @@ internal sealed partial class PortableStorage : IDisposable
         return ReadDatabaseManifest(root, text);
     }
 
-    public string SaveManifest(string systemId, string text)
+    public string SaveManifest(string systemId, string text) { return SaveManifest(systemId, text, false); }
+
+    /// <summary>Which edition last wrote the shared catalog: "new" (none yet), "audit" (catalog v8), or "raptor" (anything older).</summary>
+    internal string SharedEdition(string manifestPath)
+    {
+        if (!File.Exists(manifestPath)) return "new";
+        Dictionary<string, object> stored;
+        try { stored = ObjectDictionary(json.DeserializeObject(ReadText(manifestPath, ManifestLimit))); }
+        catch (Exception) { throw new InvalidDataException("The database manifest is invalid JSON."); }
+        bool sharded = stored.ContainsKey("storageFormat") && String.Equals(Convert.ToString(stored["storageFormat"], CultureInfo.InvariantCulture), ManifestStorageFormat, StringComparison.Ordinal);
+        return sharded && stored.ContainsKey("version") && Convert.ToInt32(stored["version"], CultureInfo.InvariantCulture) == AuditEditionCatalogVersion ? "audit" : "raptor";
+    }
+
+    /// <summary>Rewrites a R.A.P.T.O.R. system as an A.U.D.I.T. catalog holding the same records, after an operator confirms it in Full Access.</summary>
+    public string ConvertToAuditEdition(string systemId)
+    {
+        lock (RootLock(systemId))
+        {
+            string manifest = SystemFile(Root(systemId), ManifestFilename), edition = SharedEdition(manifest);
+            if (!String.Equals(edition, "raptor", StringComparison.Ordinal)) return json.Serialize(new Dictionary<string, object> { { "converted", false }, { "edition", edition } });
+            SaveManifest(systemId, ReadManifest(systemId), true);
+            return json.Serialize(new Dictionary<string, object> { { "converted", true }, { "edition", "audit" } });
+        }
+    }
+
+    private string SaveManifest(string systemId, string text, bool convertEdition)
     {
         Dictionary<string, object> database = ValidateDatabase(text);
         string requestedStateHash = StateHash(database), now = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
@@ -728,7 +757,8 @@ internal sealed partial class PortableStorage : IDisposable
         {
             string root = Root(systemId), manifest = SystemFile(root, ManifestFilename);
             RecoverTransactions(root);
-            if (File.Exists(manifest))
+            if (!convertEdition && String.Equals(SharedEdition(manifest), "raptor", StringComparison.Ordinal)) throw new InvalidDataException(RaptorSystemNeedsConversionMessage);
+            if (File.Exists(manifest) && !convertEdition)
             {
                 try
                 {
@@ -1063,6 +1093,7 @@ internal sealed partial class PortableStorage : IDisposable
             object[] systems = ObjectArray(restored["systems"]);
             if (systems.Length != 1 || !String.Equals(Convert.ToString(ObjectDictionary(systems[0])["id"]), logicalSystemId, StringComparison.Ordinal)) throw new InvalidDataException("The backup does not match the selected information system.");
             string manifestPath = SystemFile(Root(systemId), ManifestFilename);
+            if (String.Equals(SharedEdition(manifestPath), "raptor", StringComparison.Ordinal)) throw new InvalidDataException(RaptorSystemNeedsConversionMessage);
             if (File.Exists(manifestPath))
             {
                 string catalogHash;Dictionary<string, object> current = ReadManifestFullyVerified(Root(systemId), manifestPath, true, out catalogHash);
@@ -1147,7 +1178,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         else { WriteLocalWorkspaceBaseDatabase(workspaceRoot, ObjectDictionary(json.DeserializeObject(json.Serialize(manifestDatabase))), manifestSha256);WriteLocalWorkspaceDatabase(workspaceRoot, manifestDatabase, manifestSha256, false); }
         string recoveryWarning = rejectedBackups.Count == 0 && !backupRebuilt ? "" : (backupRebuilt ? "The backup set contained no usable snapshot. A new verified backup was created from the checksum-verified live database after the audit chain passed." : rejectedBackups.Count.ToString(CultureInfo.InvariantCulture) + " newer or invalid backup snapshot(s) were skipped; the newest valid verified backup was used.");
-        return json.Serialize(new Dictionary<string, object> { { "healthy", true }, { "saved", File.GetLastWriteTimeUtc(manifestPath).ToString("o") }, { "backup", Convert.ToString(envelope["created"]) }, { "filename", Path.GetFileName(latest) }, { "auditHealthy", true }, { "auditEntries", audit.Entries }, { "auditHeadHash", audit.HeadHash }, { "auditVerification", audit.Incremental ? "verified-checkpoint" : "full-chain" }, { "lastLogon", LastLogonResult(audit) }, { "manifestSha256", manifestSha256 }, { "checksumInitialized", checksumInitialized }, { "manifest", manifestDatabase }, { "localWorkspace", true }, { "workspacePath", workspaceRoot }, { "workspaceResumed", workspaceResumed }, { "workspaceRebased", workspaceRebased }, { "backupRecoveryWarning", recoveryWarning }, { "skippedBackupCount", rejectedBackups.Count }, { "backupRebuilt", backupRebuilt } });
+        return json.Serialize(new Dictionary<string, object> { { "healthy", true }, { "sharedEdition", SharedEdition(manifestPath) }, { "saved", File.GetLastWriteTimeUtc(manifestPath).ToString("o") }, { "backup", Convert.ToString(envelope["created"]) }, { "filename", Path.GetFileName(latest) }, { "auditHealthy", true },{ "auditEntries", audit.Entries }, { "auditHeadHash", audit.HeadHash }, { "auditVerification", audit.Incremental ? "verified-checkpoint" : "full-chain" }, { "lastLogon", LastLogonResult(audit) }, { "manifestSha256", manifestSha256 }, { "checksumInitialized", checksumInitialized }, { "manifest", manifestDatabase }, { "localWorkspace", true }, { "workspacePath", workspaceRoot }, { "workspaceResumed", workspaceResumed }, { "workspaceRebased", workspaceRebased }, { "backupRecoveryWarning", recoveryWarning }, { "skippedBackupCount", rejectedBackups.Count }, { "backupRebuilt", backupRebuilt } });
     }
 
     public void FinalizeMappedBackups()

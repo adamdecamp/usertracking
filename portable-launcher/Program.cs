@@ -290,6 +290,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                     else if (action == "manifest" && parts[0] == "GET") response = storage.ReadManifest(systemId) ?? "null";
                     else if (action == "local-manifest" && parts[0] == "GET") response = storage.ReadWorkingManifest(systemId) ?? "null";
                     else if (action == "manifest" && parts[0] == "POST") response = storage.SaveManifest(systemId, Encoding.UTF8.GetString(requestBody));
+                    else if (action == "convert-edition" && parts[0] == "POST") response = storage.ConvertToAuditEdition(systemId);
                     else if (action == "csv" && parts[0] == "POST") response = "{\"saved\":\"" + Json(storage.SaveCsv(systemId, requestBody)) + "\"}";
                     else if (action == "state-commit" && parts[0] == "POST") response = storage.SaveSystemState(systemId, requestBody);
                     else if (action == "workspace-status" && parts[0] == "POST") response = storage.WorkspaceStatus(systemId, requestBody);
