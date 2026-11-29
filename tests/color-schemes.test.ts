@@ -16,7 +16,7 @@ test('every brand color in the stylesheets is a scheme variable that defaults to
  const translucent=[...css.matchAll(/#([0-9a-fA-F]{6})[0-9a-fA-F]{2}\b/g)].map(match=>match[1].toLowerCase()).filter(hex=>{const h=hue(hex),[r,g,b]=[0,2,4].map(i=>parseInt(hex.slice(i,i+2),16));return Math.max(r,g,b)-Math.min(r,g,b)>8&&h>=120&&h<=200});
  assert.deepEqual(translucent,[],'a see-through brand color, such as a dialog backdrop, mixes its scheme variable with transparency instead of a fixed green');
  for(const status of ['b9554e','d4a62b','8b312a','d6a526'])assert.ok(css.includes(`#${status}`)&&!css.includes(`--rc-${status}`),`status color ${status} never changes`);
- assert.equal(globals.split('\n')[1],auditRootCss(),'the A.U.D.I.T. blue at the top of globals.css is exactly the default scheme, so every page is blue from the first paint');
+ assert.equal(globals.split(/\r?\n/)[1],auditRootCss(),'the A.U.D.I.T. blue at the top of globals.css is exactly the default scheme, so every page is blue from the first paint');
 });
 
 test('a scheme moves brand colors to its hue and keeps their lightness; A.U.D.I.T. Blue sets nothing',()=>{

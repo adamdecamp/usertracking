@@ -45,7 +45,7 @@ test('the dashboard shows the selected system’s own rules up front, with an ed
  registerSystemRequirementPolicies([]);
  assert.deepEqual([1,6,12,18,36].map(renewalText),['Every month','Every 6 months','Every year','Every 18 months','Every 3 years']);
  const page=read('../app/page.tsx');
- assert.match(page,/\{system&&<SystemRulesSummary systemId=\{system\.id\} systemName=\{system\.name\} canEdit=\{canWrite&&!snapshotView\} onEdit=\{\(\)=>setModal\('systems'\)\}\/>\}\n <ComplianceTrendChart/,'above the trend chart, editable only with Full Access and never from a status file');
+ assert.match(page,/\{system&&<SystemRulesSummary systemId=\{system\.id\} systemName=\{system\.name\} canEdit=\{canWrite&&!snapshotView\} onEdit=\{\(\)=>setModal\('systems'\)\}\/>\}\r?\n <ComplianceTrendChart/,'above the trend chart, editable only with Full Access and never from a status file');
 });
 
 test('A.U.D.I.T. runs beside R.A.P.T.O.R. on one workstation without sharing its port, folders, or mappings',()=>{
