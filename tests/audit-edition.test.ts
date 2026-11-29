@@ -24,6 +24,12 @@ test('A.U.D.I.T. names itself, with its edition, wherever it introduces itself',
  for(const [path,source] of [['header',header],['session',session],['guide heading',guideHeading],['layout',layout]] as const)assert.doesNotMatch(source,/R\.A\.P\.T\.O\.R\.|Role-Based Access Personnel/,`${path} no longer names R.A.P.T.O.R.`);
 });
 
+test('a new workstation can add its first system in Full Access before any folder is mapped',()=>{
+ const header=read('../app/components/OperatorDashboardHeader.tsx');
+ assert.match(header,/\{props\.accessMode==='full'&&<button disabled=\{props\.syncRunning\} onClick=\{\(\)=>runMenuAction\(props\.onManageSystems\)\}>Manage Systems<\/button>\}/,'not gated on an active (mapped) session, which a new workstation does not have');
+ assert.match(header,/\(props\.accessMode==='full'\?'Add a System to Begin':'Map an Existing System to Begin'\)/);
+});
+
 test('the dashboard shows the selected system’s own rules up front, with an edit link only for Full Access',()=>{
  registerSystemRequirementPolicies([]);
  const builtIn=systemRulesSummary('plain');
