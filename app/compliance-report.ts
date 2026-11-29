@@ -16,6 +16,9 @@ export type ComplianceReportInput={
  selectedOrganizations:string[];
  users:ReportUser[];
  requirements:ReportRequirement[];
+ /** What the systems in scope call each evidence type and role, when they agree; records keep the built-in names. */
+ typeLabels?:Readonly<Record<string,string>>;
+ roleLabels?:Readonly<Partial<Record<'General'|'Privileged',string>>>;
 };
 export type BreakdownRow={label:string;users:number;current:number;missing:number;overdue:number};
 export type ComplianceReportProgress=(phase:string,processed:number,total:number)=>void;
@@ -42,9 +45,9 @@ export function summarizeCompliance(input:ComplianceReportInput){
   byOrganization:breakdown(input.requirements,row=>[row.organization]),
   byAffiliatedOrganization:breakdown(input.requirements,row=>row.affiliatedOrganizations),
   bySystem:breakdown(input.requirements,row=>[row.systemName]),
-  byRole:breakdown(input.requirements,row=>row.roles),
+  byRole:breakdown(input.requirements,row=>row.roles.map(role=>input.roleLabels?.[role as 'General'|'Privileged']??role)),
   byPrivilegedType:breakdown(input.requirements,row=>normalizePrivilegedTypes(row.privilegedTypes)),
-  byArtifact:breakdown(input.requirements,row=>[row.artifact]),
+  byArtifact:breakdown(input.requirements,row=>[input.typeLabels?.[row.artifact]??row.artifact]),
  };
 }
 
@@ -79,8 +82,8 @@ export async function createComplianceSnapshotPdf(input:ComplianceReportInput,on
  section('Executive Summary');
  cards([
   {label:'Users in Scope',value:String(summary.users)},
-  {label:'General Users',value:String(summary.generalUsers)},
-  {label:'Privileged Users',value:String(summary.privilegedUsers)},
+  {label:`${input.roleLabels?.General??'General'} Users`,value:String(summary.generalUsers)},
+  {label:`${input.roleLabels?.Privileged??'Privileged'} Users`,value:String(summary.privilegedUsers)},
   {label:'Current Requirements',value:String(summary.current),color:green},
   {label:'Missing Requirements',value:String(summary.missing),color:red},
   {label:'Overdue Requirements',value:String(summary.overdue),color:amber},
