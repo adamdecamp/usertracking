@@ -262,6 +262,27 @@ test('each system reads its own custom codes, even when another system gives the
  assert.match(modal,/\{customTypeClashes\(systems\)\.length>0&&<div className="restore-warning" role="alert">/);
 });
 
+test('Sync and the Document Renamer judge a loose PDF’s name by the system’s own custom codes',async()=>{
+ const {documentNeedsFilenameNormalization}=await import('../app/document-renamer-utils.ts');
+ const {looksLikeEvidenceFilename}=await import('../app/filename-utils.ts');
+ const policy=(code:string):RequirementPolicy=>decodeRequirementPolicy({requirements:[saar,{kind:'Badge Training',audience:'All Users',renewalMonths:12}],customTypes:[{name:'Badge Training',code}]})!;
+ // The same type name with a different code on each system: the shared list keeps the first system's code.
+ registerSystemRequirementPolicies([{id:'sys-b',requirementPolicy:policy('BADGE')},{id:'sys-c',requirementPolicy:policy('BDG_TRN')}]);
+ const file='Doe_Jane_(ORG)_BDG_TRN_01JAN2026.pdf',path=`ORG/${file}`;
+ assert.equal(documentNeedsFilenameNormalization(file,path,'ORG'),true,'without the system, the second system’s code is not known');
+ assert.equal(documentNeedsFilenameNormalization(file,path,'ORG','sys-c'),false,'its own system reads the name as already standard');
+ assert.equal(documentNeedsFilenameNormalization(file,path,'ORG','sys-b'),true,'a system that uses another code still offers a rename');
+ assert.equal(looksLikeEvidenceFilename(file),false);
+ assert.equal(looksLikeEvidenceFilename(file,'sys-c'),true);
+ registerSystemRequirementPolicies([]);
+ const page=read('../app/page.tsx'),renamer=read('../app/renamer-analysis.ts'),modal=read('../app/components/DocumentRenamerModal.tsx');
+ assert.match(page,/looksLikeEvidenceFilename\(rejected\.filename,systemId\)/);
+ assert.match(page,/evidenceFiles=files\.filter\(filename=>looksLikeEvidenceFilename\(filename,systemId\)\)/,'new-user evidence is read by the system too');
+ assert.match(page,/documentNeedsFilenameNormalization\(item\.filename,item\.path,h\.name,systemId\)/);
+ assert.equal(renamer.match(/documentNeedsFilenameNormalization\([^)]*,systemId\)/g)?.length,2,'both Renamer folder walks pass the system');
+ assert.doesNotMatch(modal,/discoverRenamerPdfs\(root,root\.name\)/,'every Renamer search names its system');
+});
+
 test('notices name each system’s own filename code for a custom type',async()=>{
  const {notificationBody,notificationWordingFor,individualNotificationBody}=await import('../app/notification-utils.ts');
  const policy=(code:string):RequirementPolicy=>decodeRequirementPolicy({requirements:[saar,{kind:'Badge Training',audience:'All Users',renewalMonths:12}],customTypes:[{name:'Badge Training',code}]})!;
