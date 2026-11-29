@@ -954,12 +954,21 @@ internal static class PortableStorageTests
         var competingStorage = new PortableStorage("DOMAIN\\second-operator", mappingCache);
         competingStorage.Map("mapping-key", root);
 
+        // The mapped folder holds a R.A.P.T.O.R.-era database. A.U.D.I.T. reads it, but saves only after an operator converts it.
+        string sharedCatalogPath = Path.Combine(root, "System", "information-system-user-tracker.json");
+        byte[] raptorCatalog = File.ReadAllBytes(sharedCatalogPath);string raptorRecords = storage.ReadManifest("mapping-key");
+        string refusal = null;try { storage.SaveManifest("mapping-key", DatabaseWithLegacyChangeArrays("first@example.mil")); } catch (InvalidDataException error) { refusal = error.Message; }
+        Assert(refusal == PortableStorage.RaptorSystemNeedsConversionMessage && storage.SharedEdition(sharedCatalogPath) == "raptor" && File.ReadAllBytes(sharedCatalogPath).SequenceEqual(raptorCatalog), "A.U.D.I.T. must never save over a R.A.P.T.O.R. system that has not been converted, and the refusal changes nothing.");
+        string conversion = storage.ConvertToAuditEdition("mapping-key"), convertedCatalog = File.ReadAllText(sharedCatalogPath, Encoding.UTF8);
+        Assert(conversion.Contains("\"converted\":true") && storage.SharedEdition(sharedCatalogPath) == "audit" && convertedCatalog.Contains("\"version\":8") && convertedCatalog.Contains("\"storageFormat\":\"organization-sharded-v1\""), "Converting rewrites the shared catalog as A.U.D.I.T. catalog v8.");
+        Assert(storage.ReadManifest("mapping-key").Contains("legacy-layout@example.mil") && raptorRecords.Contains("legacy-layout@example.mil"), "Converting keeps every record it found.");
+        Assert(storage.ConvertToAuditEdition("mapping-key").Contains("\"converted\":false"), "Converting an A.U.D.I.T. system again does nothing.");
         storage.SaveManifest("mapping-key", DatabaseWithLegacyChangeArrays("first@example.mil"));
         string repairedLegacyHistory = storage.ReadManifest("mapping-key");
         Assert(repairedLegacyHistory.Contains("\"files\":[]") && repairedLegacyHistory.Contains("\"rolesBefore\":[]") && repairedLegacyHistory.Contains("\"rolesAfter\":[]"), "Storage verification must repair historical change entries that predate the non-identity array fields instead of blocking Sync.");
         storage.SaveManifest("mapping-key", DatabaseWithTimeZone("first@example.mil", "America/Denver"));
         string zonedManifest = storage.ReadManifest("mapping-key"), zonedCatalog = File.ReadAllText(Path.Combine(root, "System", "information-system-user-tracker.json"), Encoding.UTF8);
-        Assert(zonedManifest.Contains("\"timeZone\":\"America/Denver\"") && zonedManifest.Contains("\"version\":11") && zonedCatalog.Contains("\"version\":7"), "A system time zone must survive the sharded catalog round trip as the current manifest in catalog v7.");
+        Assert(zonedManifest.Contains("\"timeZone\":\"America/Denver\"") && zonedManifest.Contains("\"version\":11") && zonedCatalog.Contains("\"version\":8"), "A system time zone must survive the sharded catalog round trip as the current manifest in A.U.D.I.T. catalog v8.");
         bool rejectedTimeZone = false;try { storage.SaveManifest("mapping-key", DatabaseWithTimeZone("first@example.mil", "Denver time; DROP")); } catch (InvalidDataException) { rejectedTimeZone = true; }
         Assert(rejectedTimeZone && storage.ReadManifest("mapping-key").Contains("\"timeZone\":\"America/Denver\""), "A malformed system time zone must be rejected without replacing the verified database.");
         Func<string, object, Dictionary<string, object>> requirement = (kind, months) => { var item = new Dictionary<string, object> { { "kind", kind }, { "audience", "All Users" } };if (months != null) item["renewalMonths"] = months;return item; };

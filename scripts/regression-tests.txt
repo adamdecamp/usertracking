@@ -119,3 +119,4 @@ tests/status-file-system-settings.test.ts
 tests/audit-entry.test.ts
 tests/directory-filter-scope.test.ts
 tests/audit-edition.test.ts
+tests/edition-conversion.test.ts

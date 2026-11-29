@@ -19,7 +19,9 @@ test('A.U.D.I.T. names itself, with its edition, wherever it introduces itself',
  assert.match(session,/Verified Operator Identity <span className="edition-badge light">\{editionLabel\}<\/span>/,'so does the name prompt');
  assert.match(guide,/<h1>A\.U\.D\.I\.T\. User Guide<\/h1><p className="guide-edition">\{editionLabel\}<\/p>/);
  assert.match(layout,/title:'A\.U\.D\.I\.T\. — Automated User Data Integration and Tracking'/);
- for(const [path,source] of [['header',header],['session',session],['guide',guide],['layout',layout]] as const)assert.doesNotMatch(source,/R\.A\.P\.T\.O\.R\.|Role-Based Access Personnel/,`${path} no longer names R.A.P.T.O.R.`);
+ // The guide names R.A.P.T.O.R. only where it explains converting a R.A.P.T.O.R. system, never in its own heading.
+ const guideHeading=guide.slice(guide.indexOf('<header>'),guide.indexOf('</header>'));
+ for(const [path,source] of [['header',header],['session',session],['guide heading',guideHeading],['layout',layout]] as const)assert.doesNotMatch(source,/R\.A\.P\.T\.O\.R\.|Role-Based Access Personnel/,`${path} no longer names R.A.P.T.O.R.`);
 });
 
 test('the dashboard shows the selected system’s own rules up front, with an edit link only for Full Access',()=>{

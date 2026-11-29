@@ -113,6 +113,7 @@ export default function Guide(){
     <li>DTA is a Privileged User Type, not a separate role.</li>
     <li>Each system decides which evidence it requires. Unless its <b>Evidence Requirements</b> are changed, a system uses the built-in rules below.</li>
     <li>The dashboard shows the selected system&apos;s rules above its numbers: each required item in the system&apos;s own names, who needs it, how often it renews, the Due Soon window, archive retention, and any custom types. In Full Access, <b>Edit in Manage Systems</b> opens the window where they are changed.</li>
+    <li>A system R.A.P.T.O.R. last saved opens normally in Read-Only Access. The first time it is opened in Full Access, A.U.D.I.T. asks to <b>Convert This System to A.U.D.I.T.</b>: every record is kept and the conversion is recorded in the audit log, but afterward R.A.P.T.O.R. no longer opens the system, so anyone still using R.A.P.T.O.R. for it must move to A.U.D.I.T. Choose Cancel to keep it a R.A.P.T.O.R. system in Read-Only Access.</li>
     <li>All users require a SAAR, DoD Cyber Cert, and User Agreement.</li>
     <li>Privileged users require Privileged User Training.</li>
     <li>Non-DTA privileged types require an 8140 Certification Memo.</li>
