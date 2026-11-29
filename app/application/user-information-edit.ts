@@ -16,7 +16,7 @@ export async function relabelArtifactsForUserIdentity<TLocated extends{path:stri
  relocate:(artifact:Artifact,targetFilename:string,located:TLocated)=>Promise<string>,
 ){
  const result=await runBestEffort(previous.artifacts,async artifact=>{
-  const role=next.roles.includes('Privileged')?'PRIV':'GEN',canonical=canonicalManualEvidenceFilename({filename:artifact.filename,kind:artifact.kind,last:next.last,first:next.first,organization:next.organization,role,privilegedType:next.privilegedTypes[0]});
+  const role=next.roles.includes('Privileged')?'PRIV':'GEN',canonical=canonicalManualEvidenceFilename({filename:artifact.filename,kind:artifact.kind,last:next.last,first:next.first,organization:next.organization,role,privilegedType:next.privilegedTypes[0],systemId:next.systemId});
   if(!canonical)throw new Error(`${artifact.filename} cannot be safely relabeled because its evidence type, role, or complete date is not recognizable.`);
   // Canonical names end in .pdf.zip; a file stored as a plain PDF keeps .pdf.
   const located=await locate(artifact),targetFilename=preserveEvidenceExtension(located.path,canonical);

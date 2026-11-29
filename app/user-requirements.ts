@@ -1,6 +1,6 @@
 import {normalizePrivilegedTypes,privilegedTypeMatches} from './privileged-type-utils.ts';
 import {allUserKindsUnder,defaultRequirementPolicy,dueSoonDaysUnder,dueSoonLabel,evidenceKindsUnder,kindLabelUnder,roleLabelUnder,requiredKindsUnder,retentionYearsUnder,sameRequirementPolicy,type RequirementPolicy} from './domain/requirement-policy.ts';
-import {registerCustomEvidenceTypes} from './filename-utils.ts';
+import {registerSystemCustomEvidenceTypes} from './filename-utils.ts';
 
 /** The evidence every user needs under the built-in rules. A system's own policy may differ: see `allUserKindsFor`. */
 export const baseRequirementKinds=['SAAR','DoD Cyber Cert','User Agreement'] as const;
@@ -13,8 +13,8 @@ const systemPolicies=new Map<string,RequirementPolicy>();
 export function registerSystemRequirementPolicies(systems:readonly{id:string;requirementPolicy?:RequirementPolicy}[]):void{
  systemPolicies.clear();
  for(const system of systems)if(system.requirementPolicy)systemPolicies.set(system.id,system.requirementPolicy);
- // Filenames are recognized before their system is known, so every system's custom types are recognized.
- registerCustomEvidenceTypes(systems.flatMap(system=>system.requirementPolicy?.customTypes??[]));
+ // Each system's own codes decide its filenames; every system's are recognized for files whose system is not known yet.
+ registerSystemCustomEvidenceTypes(systems.map(system=>({id:system.id,types:system.requirementPolicy?.customTypes??[]})));
 }
 
 /** What `systemId` shows for an evidence type: its display name when it set one, otherwise the type's own name. */

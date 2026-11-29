@@ -1,7 +1,7 @@
 import {mapWithConcurrency} from './concurrency-utils.ts';
 import {canonicalArtifactKind,filenameIdentityMatches,filenameMatchesKind,organizationFrom} from './filename-utils.ts';
 
-type ProvenanceTarget={user:{last:string;first:string;organization?:string};artifact:{filename:string;kind?:string;path?:string}};
+type ProvenanceTarget={user:{last:string;first:string;organization?:string;systemId?:string};artifact:{filename:string;kind?:string;path?:string}};
 type ProvenanceEvidence={filename:string;path:string;folderOrganization?:string};
 type ProvenanceResolution<TEvidence>={evidence:TEvidence}|{error:string};
 
@@ -24,7 +24,7 @@ export function resolveSyncProvenanceEvidence<TEvidence extends ProvenanceEviden
  const containerKey=evidenceContainerKey(target.artifact.filename),exact=identityMatches.filter(item=>evidenceContainerKey(item.filename)===containerKey);
  if(exact.length===1)return{evidence:exact[0]!} as const;
  if(exact.length>1)return{error:`Multiple current evidence files match ${target.artifact.filename}; resolve the duplicate before applying this update.`} as const;
- const kind=target.artifact.kind&&canonicalArtifactKind(target.artifact.kind),sameKind=kind?identityMatches.filter(item=>filenameMatchesKind(item.filename,kind)):[];
+ const kind=target.artifact.kind&&canonicalArtifactKind(target.artifact.kind),sameKind=kind?identityMatches.filter(item=>filenameMatchesKind(item.filename,kind,target.user.systemId)):[];
  if(sameKind.length===1)return{evidence:sameKind[0]!} as const;
  if(sameKind.length>1)return{error:`Multiple current ${kind} files match ${target.user.last}, ${target.user.first}; resolve the duplicate before applying this update.`} as const;
  return{error:`The Sync evidence for ${target.artifact.filename} could not be located at its current path.`} as const;

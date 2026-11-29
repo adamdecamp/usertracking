@@ -13,7 +13,9 @@ export type SyncProvenanceArtifact={kind:string;filename:string;sha256?:string;p
 export type SyncProvenanceUser={id:string;last:string;first:string;organization?:string;artifacts:SyncProvenanceArtifact[]};
 export type UserEvidenceArchiveScope={last:string;first:string;organization:string};
 export type TransferEvidenceArtifact={kind:string;filename:string;sha256?:string;path?:string};
-export type DeletionEvidenceUser=UserEvidenceArchiveScope&{id:string;disabled:boolean;artifacts:TransferEvidenceArtifact[]};
+export type DeletionEvidenceUser=UserEvidenceArchiveScope&{id:string;disabled:boolean;artifacts:TransferEvidenceArtifact[];
+ /** The user's system, whose own custom codes decide what its filenames mean. */
+ systemId?:string};
 export type DeletionEvidenceItem={filename:string;path:string;kind?:string};
 export type HashedEvidence={filename:string;path:string;sha256:string};
 export type RetentionMove={source:string;archived:string;bucket:string};
@@ -68,12 +70,12 @@ export function sameYearSupportingEvidenceEligible(filename:string,scanDate=new 
  return !!date&&!filenameMatchesKind(filename,'SAAR')&&date.getUTCFullYear()===scanDate.getUTCFullYear();
 }
 
-export function proposedNewUserArtifacts(filenames:string[],user:{last:string;first:string;organization?:string},kinds:string[],saarSource:string){
+export function proposedNewUserArtifacts(filenames:string[],user:{last:string;first:string;organization?:string;systemId?:string},kinds:string[],saarSource:string){
  const organization=user.organization?.trim().toUpperCase(),sameOrganization=(filename:string)=>!organization||organizationFrom(filename)?.trim().toUpperCase()===organization;
  const identityFiles=filenames.filter(filename=>filenameIdentityMatches(filename,user)&&sameOrganization(filename));
  return kinds.map(kind=>{
   if(kind==='SAAR')return !disabledSaarFilename(saarSource)&&filenameIdentityMatches(saarSource,user)&&sameOrganization(saarSource)&&filenameMatchesKind(saarSource,'SAAR')?{kind,filename:saarSource}:undefined;
-  const filename=identityFiles.filter(item=>filenameMatchesKind(item,kind)&&!!parseDate(item)).sort((left,right)=>(parseDate(right)!.getTime()-parseDate(left)!.getTime())||left.localeCompare(right))[0];
+  const filename=identityFiles.filter(item=>filenameMatchesKind(item,kind,user.systemId)&&!!parseDate(item)).sort((left,right)=>(parseDate(right)!.getTime()-parseDate(left)!.getTime())||left.localeCompare(right))[0];
   return filename?{kind,filename}:undefined;
  }).filter((artifact):artifact is{kind:string;filename:string}=>!!artifact);
 }
@@ -135,7 +137,7 @@ export function evidenceBelongsToUserArchiveScope(item:{filename:string;folderOr
 
 function normalizedEvidencePath(value?:string){return value?.replaceAll('\\','/').toUpperCase()}
 export function activeUserProtectsEvidenceFromDeletion(item:DeletionEvidenceItem,deletingUser:DeletionEvidenceUser,users:DeletionEvidenceUser[]){
- const itemPath=normalizedEvidencePath(item.path),itemKind=canonicalArtifactKind(item.kind??artifactKindFromFilename(item.filename)??'Associated Evidence');
+ const itemPath=normalizedEvidencePath(item.path),itemKind=canonicalArtifactKind(item.kind??artifactKindFromFilename(item.filename,deletingUser.systemId)??'Associated Evidence');
  return users.some(user=>user.id!==deletingUser.id&&!user.disabled&&user.artifacts.some(artifact=>{
   const artifactPath=normalizedEvidencePath(artifact.path);
   if(itemPath&&artifactPath)return itemPath===artifactPath;

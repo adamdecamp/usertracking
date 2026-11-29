@@ -25,7 +25,7 @@ export function DocumentRenamerModal({system,users,root,onProcessing}:{system:Sy
  const[items,setItems]=useState<RenamerItem[]>([]),[loading,setLoading]=useState(true),[applying,setApplying]=useState(false),[message,setMessage]=useState(''),[stats,setStats]=useState<RenamerStats>({renamed:0,needsInput:0,collisions:0,skippedZips:0,skippedArchives:0}),[preview,setPreview]=useState<RenamerPreview|null>(null),pauseRequested=useRef(false),previewSequence=useRef(0);
  useEffect(()=>()=>{if(preview?.url)URL.revokeObjectURL(preview.url)},[preview?.url]);
  // Only this system's evidence types are offered or named; its own display names are shown.
- const systemKinds=evidenceKindsFor(system.id),systemKindLabels=kindLabelsFor(system.id),proposalState=(source:RenamerItem[])=>renamerProposalState(source,systemKinds);
+ const systemKinds=evidenceKindsFor(system.id),systemKindLabels=kindLabelsFor(system.id),proposalState=(source:RenamerItem[])=>renamerProposalState(source,systemKinds,system.id);
  async function renameBatch(source:RenamerItem[],automatic:boolean){
   const plan=proposalState(source),prepared=source.map(item=>automatic&&plan.duplicateIds.has(item.id)?{...item,selected:false}:item),eligible=prepared.filter(item=>{const target=plan.targets.get(item.id);return !!target&&target!==item.filename&&!plan.duplicateIds.has(item.id)&&(automatic?item.confidence==='High':item.selected)}),completed=new Set<string>(),patches=new Map<string,Partial<RenamerItem>>(),auditActions:string[]=[];let failures=0;
   if(!eligible.length)return{remaining:prepared,renamed:0,failures:0};

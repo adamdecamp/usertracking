@@ -3,7 +3,7 @@ import {normalizePrivilegedType} from './privileged-type-utils.ts';
 import {artifactKindCandidates,recognizeEvidence,type RecognitionCandidate} from './application/evidence-recognition-service.ts';
 import type {RecognitionAlias} from './domain/tracker-models.ts';
 
-export type RenamerUser={id?:string;first:string;last:string;organization:string;email?:string;disabled?:boolean;roles:string[];privilegedTypes:string[]};
+export type RenamerUser={id?:string;first:string;last:string;organization:string;email?:string;disabled?:boolean;roles:string[];privilegedTypes:string[];systemId?:string};
 export type RenamerAnalysis={kind:string;first:string;last:string;organization:string;date:string;role:'GEN'|'PRIV'|'';privilegedType:string;confidence:'High'|'Review'|'Manual';evidence:string[];score?:number;margin?:number;vetoes?:string[];candidates?:RecognitionCandidate[];normalizedPattern?:string;decisionSource?:'automatic'|'alias'|'review'};
 
 const months=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
@@ -66,7 +66,7 @@ const kindRules:[string,RegExp[]][]=[
  ['DoD Cyber Cert',[/\b(?:(?:DOD|DOW)\s+)?CYBER\s+AWARENESS(?:\s+CHALLENGE)?(?:\s+(?:CERTIFICATE|CERTIFICATION))?\b/i,/\bAWARENESS\s+CHALLENGE(?:\s+(?:CERTIFICATE|CERTIFICATION))?\b/i,/\bINFORMATION\s+ASSURANCE\b.{0,80}\bAWARENESS\b/i]],
 ];
 
-function detectKind(text:string,filename:string){const filenameKind=artifactKindFromFilename(filename);if(filenameKind)return filenameKind;const filenameText=filename.replace(/[^A-Za-z0-9.]+/g,' '),source=`${filenameText}\n${text}`.slice(0,120000);for(const[kind,rules]of kindRules)if(rules.some(rule=>rule.test(source)))return kind;return''}
+function detectKind(text:string,filename:string,systemId?:string){const filenameKind=artifactKindFromFilename(filename,systemId);if(filenameKind)return filenameKind;const filenameText=filename.replace(/[^A-Za-z0-9.]+/g,' '),source=`${filenameText}\n${text}`.slice(0,120000);for(const[kind,rules]of kindRules)if(rules.some(rule=>rule.test(source)))return kind;return''}
 function detectKinds(text:string,filename:string){const source=`${filename}\n${text}`.slice(0,120000),kinds=new Set(artifactKindCandidates(filename));for(const[kind,rules]of kindRules)if(rules.some(rule=>rule.test(source)))kinds.add(kind);return[...kinds]}
 
 function identifyUsers(text:string,filename:string,users:RenamerUser[]){
@@ -107,8 +107,9 @@ function signedDate(text:string,kind:string){
 }
 
 export function analyzeDocumentText(text:string,filename:string,users:RenamerUser[],defaultOrganization='',aliases:RecognitionAlias[]=[]):RenamerAnalysis{
- const legacyKind=detectKind(text,filename),pdfIdentity=labeledName(text),contentMatches=identifyUsers(text,filename,users),legacyMatched=contentMatches.length&&(contentMatches.length===1||contentMatches[0].score>contentMatches[1].score)?contentMatches[0].user:undefined,signed=signedDate(text,legacyKind),documentDate=signed&&signed.score>=2?signed:undefined,upper=normalized(`${text}\n${filename}`),role:RenamerAnalysis['role']=/\bPRIV(?:ILEGED)?\b/.test(upper)&&legacyKind==='SAAR'?'PRIV':/\bGEN(?:ERAL)?\b/.test(upper)&&legacyKind==='SAAR'?'GEN':'',privilegedType=role==='PRIV'?(legacyMatched?.privilegedTypes.length===1?normalizePrivilegedType(legacyMatched.privilegedTypes[0]):''):'',matchable=users.map((user,index)=>({id:user.id??`renamer-${index}`,last:user.last,first:user.first,organization:user.organization,email:user.email??'',disabled:user.disabled??false}));
- const decision=recognizeEvidence({filename,authoritativeOrganization:defaultOrganization,users:matchable,pdfIdentity,pdfDate:documentDate?.date,pdfArtifactKinds:detectKinds(text,filename),role,privilegedType,aliases,contentCandidateUserIds:contentMatches.map(match=>matchable[users.indexOf(match.user)]?.id).filter((value):value is string=>!!value),canonicalFilename:proposal=>buildTrackerFilename({kind:proposal.artifactKind??'',first:proposal.identity?.first??'',last:proposal.identity?.last??'',organization:proposal.organization??'',date:proposal.date??'',role:proposal.role??'',privilegedType:proposal.privilegedType??''})});
+ // The Renamer works on one system, so its users name the system whose own codes decide the filename.
+ const systemId=users.find(user=>user.systemId)?.systemId,legacyKind=detectKind(text,filename,systemId),pdfIdentity=labeledName(text),contentMatches=identifyUsers(text,filename,users),legacyMatched=contentMatches.length&&(contentMatches.length===1||contentMatches[0].score>contentMatches[1].score)?contentMatches[0].user:undefined,signed=signedDate(text,legacyKind),documentDate=signed&&signed.score>=2?signed:undefined,upper=normalized(`${text}\n${filename}`),role:RenamerAnalysis['role']=/\bPRIV(?:ILEGED)?\b/.test(upper)&&legacyKind==='SAAR'?'PRIV':/\bGEN(?:ERAL)?\b/.test(upper)&&legacyKind==='SAAR'?'GEN':'',privilegedType=role==='PRIV'?(legacyMatched?.privilegedTypes.length===1?normalizePrivilegedType(legacyMatched.privilegedTypes[0]):''):'',matchable=users.map((user,index)=>({id:user.id??`renamer-${index}`,last:user.last,first:user.first,organization:user.organization,email:user.email??'',disabled:user.disabled??false}));
+ const decision=recognizeEvidence({filename,systemId,authoritativeOrganization:defaultOrganization,users:matchable,pdfIdentity,pdfDate:documentDate?.date,pdfArtifactKinds:detectKinds(text,filename),role,privilegedType,aliases,contentCandidateUserIds:contentMatches.map(match=>matchable[users.indexOf(match.user)]?.id).filter((value):value is string=>!!value),canonicalFilename:proposal=>buildTrackerFilename({kind:proposal.artifactKind??'',first:proposal.identity?.first??'',last:proposal.identity?.last??'',organization:proposal.organization??'',date:proposal.date??'',role:proposal.role??'',privilegedType:proposal.privilegedType??'',systemId})});
  const proposal=decision.proposal,evidence=[`Original filename: ${filename}`,...decision.reasons,...decision.vetoes.map(value=>`Review required: ${value}`)];if(documentDate)evidence.push(`Document date source: ${documentDate.context}`);
  const result={kind:proposal?.artifactKind??legacyKind,first:proposal?.identity?.first??pdfIdentity?.first??'',last:proposal?.identity?.last??pdfIdentity?.last??'',organization:proposal?.organization??defaultOrganization,date:proposal?.date??documentDate?.date??'',role,privilegedType,evidence};
  const complete=!!result.kind&&!!result.first&&!!result.last&&!!result.organization&&!!result.date&&(result.kind!=='SAAR'||!!result.role)&&(result.role!=='PRIV'||!!result.privilegedType),reviewable=!!result.first&&!!result.last&&!!result.organization&&!!result.date&&decision.vetoes.length>0;
@@ -119,10 +120,10 @@ export function applySaarFormFallback(analysis:RenamerAnalysis,identity?:{first:
  return{...analysis,kind:'SAAR',first:analysis.first||clean(identity?.first??'',100),last:analysis.last||clean(identity?.last??'',100),organization:analysis.organization||clean(organization??'',100)};
 }
 
-export function buildTrackerFilename(input:Pick<RenamerAnalysis,'kind'|'first'|'last'|'organization'|'date'|'role'|'privilegedType'>){
+export function buildTrackerFilename(input:Pick<RenamerAnalysis,'kind'|'first'|'last'|'organization'|'date'|'role'|'privilegedType'>&{systemId?:string}){
  const last=token(input.last),first=token(input.first),organization=token(input.organization),dateMatch=input.date.match(/^(\d{4})-(\d{2})-(\d{2})$/);if(!last||!first||!organization||!dateMatch||!input.kind)return;
  const month=+dateMatch[2],date=`${dateMatch[3]}${months[month-1]??''}${dateMatch[1]}`;if(!months[month-1])return;// The type's filename code, so a custom type is named with its code (not its display name) and recognized again.
- let kind=evidenceFilenameCode(input.kind);
+ let kind=evidenceFilenameCode(input.kind,input.systemId);
  if(input.kind==='SAAR'){if(!input.role)return;kind=input.role==='PRIV'?`PRIV_${token(normalizePrivilegedType(input.privilegedType))}_SAAR`:'GEN_SAAR';if(kind.includes('__'))return}
  const value=`${last}_${first}_(${organization})_${kind}_${date}.pdf`;return value.length<=180?value:undefined;
 }

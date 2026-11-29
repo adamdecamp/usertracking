@@ -7,7 +7,7 @@ const read=(path:string)=>readFileSync(new URL(path,import.meta.url),'utf8');
 const page=readPageSource();
 
 test('Sync does not insert the organization into a filename with no recognizable document type',()=>{
- assert.match(page,/organizationNormalization=deferSaarOrganization\|\|!identity\|\|!artifactKindFromFilename\(dated\)\?undefined:normalizeFilenameOrganization\(dated,folderOrganization\)/);
+ assert.match(page,/organizationNormalization=deferSaarOrganization\|\|!identity\|\|!artifactKindFromFilename\(dated,systemId\)\?undefined:normalizeFilenameOrganization\(dated,folderOrganization\)/);
 });
 
 test('Review Sync Results leads with counts and folds the rule explanation away',()=>{
