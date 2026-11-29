@@ -20,12 +20,25 @@ export function registerCustomEvidenceTypes(types:readonly CustomEvidenceType[])
  if(next.length===customTypes.length&&next.every((type,index)=>type.name===customTypes[index].name&&type.code===customTypes[index].code))return;
  customTypes=next;artifactKindCache.clear();
 }
+/**
+ * Each registered system's own custom types. Two systems set up on different workstations can give one code to two
+ * different types, so wherever the system is known its own codes decide what a filename means; the shared list above
+ * is only for files whose system is not known yet.
+ */
+const systemCustomTypes=new Map<string,readonly CustomEvidenceType[]>();
+export function registerSystemCustomEvidenceTypes(systems:readonly{id:string;types:readonly CustomEvidenceType[]}[]){
+ const same=systems.length===systemCustomTypes.size&&systems.every(system=>{const current=systemCustomTypes.get(system.id);return !!current&&current.length===system.types.length&&current.every((type,index)=>type.name===system.types[index].name&&type.code===system.types[index].code)});
+ if(!same){systemCustomTypes.clear();for(const system of systems)systemCustomTypes.set(system.id,system.types.map(type=>({name:type.name,code:type.code})));artifactKindCache.clear()}
+ registerCustomEvidenceTypes(systems.flatMap(system=>system.types));
+}
+/** The custom types that decide a filename for `systemId`: that system's own, or every system's when it is not known. */
+const customTypesFor=(systemId?:string):readonly CustomEvidenceType[]=>(systemId!==undefined?systemCustomTypes.get(systemId):undefined)??customTypes;
 /** The custom evidence types currently recognized. */
 export function registeredCustomEvidenceTypes():readonly CustomEvidenceType[]{return customTypes}
 /** Every evidence type a filename can be recognized as: the built-in six, then each registered custom type. */
 export function allEvidenceKinds(){return [...artifactKinds,...customTypes.map(type=>type.name)]}
-/** The filename code for a kind: the custom code for a custom type, otherwise the built-in spelling. */
-export function evidenceFilenameCode(kind:string){const canonical=canonicalArtifactKind(kind);return customEvidenceTypeNamed(canonical.toUpperCase())?.code??(canonical==='DTA Training'?'DTA_Training':canonical.replaceAll(' ','_'))}
+/** The filename code for a kind: the custom code for a custom type (the system's own when `systemId` is given), otherwise the built-in spelling. */
+export function evidenceFilenameCode(kind:string,systemId?:string){const canonical=canonicalArtifactKind(kind),upper=canonical.toUpperCase();return (customTypesFor(systemId).find(type=>type.name.toUpperCase()===upper)??customEvidenceTypeNamed(upper))?.code??(canonical==='DTA Training'?'DTA_Training':canonical.replaceAll(' ','_'))}
 export function artifactStorageFolder(kind:string){
  const canonical=canonicalArtifactKind(kind);
  return canonical==='SAAR'?'SAAR':canonical==='DoD Cyber Cert'?'DoD Cyber Cert':canonical===agreementArtifactKind?'User Agreement':canonical==='8140 Cert Memo'?'8140 Certification Memo':canonical==='Privileged User Training Cert'?'Privileged User Training':canonical==='DTA Training'?'DTA Training':customEvidenceTypeNamed(canonical.toUpperCase())?.name
@@ -157,12 +170,12 @@ export function legacy8570MemoFilename(filename:string){return !hasSaarMarker(fi
  * Only the basename is inspected. When the required parenthesized organization
  * marker is present, its identity and organization prefix is excluded too.
  */
-export function artifactKindFromFilename(filename:string){
- const cached=artifactKindCache.get(filename);if(cached!==undefined)return cached??undefined;
- return remember(artifactKindCache,filename,recognizeArtifactKind(filename,true)??null)??undefined;
+export function artifactKindFromFilename(filename:string,systemId?:string){
+ const key=systemId===undefined?filename:`${systemId}\u0001${filename}`,cached=artifactKindCache.get(key);if(cached!==undefined)return cached??undefined;
+ return remember(artifactKindCache,key,recognizeArtifactKind(filename,customTypesFor(systemId))??null)??undefined;
 }
 /** What the built-in rules alone make of a filename, ignoring every custom type. Used to keep custom codes unambiguous. */
-export function builtInArtifactKindFromFilename(filename:string){return recognizeArtifactKind(filename,false)}
+export function builtInArtifactKindFromFilename(filename:string){return recognizeArtifactKind(filename,[])}
 /**
  * The built-in types' names as filename words: their filename codes, folder names, and older spellings. A file that
  * names a built-in type in full is that type even when a custom code also appears in it.
@@ -171,15 +184,15 @@ export const builtInFilenameNames:readonly string[]=['User_Agreement','DoD_Cyber
 export const builtInNameWordRuns:readonly(readonly string[])[]=builtInFilenameNames.map(customCodeTokens);
 const containsRun=(words:readonly string[],run:readonly string[])=>run.length>0&&words.some((_,start)=>run.every((token,offset)=>words[start+offset]===token));
 /** A custom type's code, found as consecutive words in the part of the name between the organization and the date. */
-function customKindFromDescriptor(descriptor:string){
+function customKindFromDescriptor(descriptor:string,types:readonly CustomEvidenceType[]){
  const words=fileTokenList(descriptor);
  if(builtInNameWordRuns.some(run=>containsRun(words,run)))return undefined;
  // The longest code found wins, so Badge_Training is not read as Badge.
  let found:CustomEvidenceType|undefined,foundLength=0;
- for(const type of customTypes){const code=customCodeTokens(type.code);if(code.length>foundLength&&containsRun(words,code)){found=type;foundLength=code.length}}
+ for(const type of types){const code=customCodeTokens(type.code);if(code.length>foundLength&&containsRun(words,code)){found=type;foundLength=code.length}}
  return found?.name;
 }
-function recognizeArtifactKind(filename:string,includeCustom:boolean){
+function recognizeArtifactKind(filename:string,types:readonly CustomEvidenceType[]){
  const descriptor=filenameDescriptor(filename),tokens=fileTokens(descriptor),compact=compactFilename(descriptor),has=(value:string)=>tokens.has(value);
  const trainingWords=['TRAINING','COURSE','RESPONSIBILITIES'],certificateWords=['CERT','CERTIFICATE','CERTIFICATION'],evidenceWords=[...trainingWords,...certificateWords],hasTrainingAlias=trainingWords.some(has),hasCertificateAlias=certificateWords.some(has),trainingPattern='(?:TRAINING|COURSE|RESPONSIBILITIES|CERT|CERTIFICATE|CERTIFICATION)';
  const has8140DocumentAlias=certificateWords.some(certificate=>['MEMO','LETTER'].some(document=>has(certificate)&&has(document)||compactHasPair(compact,certificate,document)));
@@ -192,7 +205,7 @@ function recognizeArtifactKind(filename:string,includeCustom:boolean){
  let result:string|undefined;
  // A custom code wins over the built-in word rules, which only guess; the SAAR marker and a built-in type named in
  // full still come first.
- const custom=includeCustom&&customTypes.length?customKindFromDescriptor(descriptor):undefined;
+ const custom=types.length?customKindFromDescriptor(descriptor,types):undefined;
  if(hasSaarMarker(filename))result='SAAR';
  else if(custom)result=custom;
  else if(!retiredDtaAgreement&&(has('AGREEMENT')||has('AGREEMENTS')||compact.includes('AGREEMENT')||compactHasPair(compact,'ACCEPTABLE','USE')))result='User Agreement';
@@ -205,15 +218,18 @@ function recognizeArtifactKind(filename:string,includeCustom:boolean){
  else if(has('RESPONSIBILITIES')||has('COURSE'))result='Privileged User Training Cert';
  return result;
 }
-export function filenameMatchesKind(filename:string,kind:string){return artifactKindFromFilename(filename)===canonicalArtifactKind(kind)}
+/** Whether a filename is evidence of `kind`; with `systemId`, read by that system's own custom codes. */
+export function filenameMatchesKind(filename:string,kind:string,systemId?:string){return artifactKindFromFilename(filename,systemId)===canonicalArtifactKind(kind)}
 export function disabledSaarFilename(filename:string){return filenameMatchesKind(filename,'SAAR')&&fileTokens(filename).has('DISABLED')}
 
 const canonicalFilePart=(value:string,maxLength=80)=>clean(value,maxLength).replace(/[<>:"/\\|?*()]/g,' ').replace(/[^A-Za-z0-9'+.-]+/g,'_').replace(/^_+|_+$/g,'');
 export function organizationArtifactStorageFolder(kind:string,organization:string){const folder=artifactStorageFolder(kind),prefix=canonicalFilePart(organization);return folder&&prefix?`${prefix} ${folder}`:undefined}
-export function canonicalManualEvidenceFilename(input:{filename:string;embeddedPdfFilename?:string;kind:string;last:string;first:string;organization:string;role?:'GEN'|'PRIV';privilegedType?:string;disabledSaar?:boolean}){
+export function canonicalManualEvidenceFilename(input:{filename:string;embeddedPdfFilename?:string;kind:string;last:string;first:string;organization:string;role?:'GEN'|'PRIV';privilegedType?:string;disabledSaar?:boolean;
+ /** The user's system, whose own code names a custom type. */
+ systemId?:string}){
  const date=parseDate(input.filename)??parseDate(input.embeddedPdfFilename??''),kind=canonicalArtifactKind(input.kind),last=canonicalFilePart(input.last),first=canonicalFilePart(input.first),organization=canonicalFilePart(input.organization);
  if(!date||evidenceDateIsInFuture(date)||!allEvidenceKinds().includes(kind)||!last||!first||!organization)return;
- let artifact=evidenceFilenameCode(kind);
+ let artifact=evidenceFilenameCode(kind,input.systemId);
  if(kind==='SAAR'){
   if(input.role==='GEN')artifact='GEN_SAAR';
   else if(input.role==='PRIV'){const privilegedType=canonicalFilePart(normalizePrivilegedType(input.privilegedType??''));if(!privilegedType)return;artifact=`PRIV_${privilegedType}_SAAR`}
@@ -223,25 +239,25 @@ export function canonicalManualEvidenceFilename(input:{filename:string;embeddedP
  const dateToken=`${String(date.getUTCDate()).padStart(2,'0')}${months[date.getUTCMonth()]}${date.getUTCFullYear()}`,target=`${last}_${first}_(${organization})_${artifact}_${dateToken}.pdf.zip`;
  return target.length<=180?target:undefined;
 }
-export function canonicalEvidenceFilename(filename:string,organizationOverride?:string){
+export function canonicalEvidenceFilename(filename:string,organizationOverride?:string,systemId?:string){
  if(legacy8570MemoFilename(filename))return;
- const identity=identityFromFilename(filename),organization=organizationOverride||organizationFrom(filename),date=parseDate(filename),kind=artifactKindFromFilename(filename);
+ const identity=identityFromFilename(filename),organization=organizationOverride||organizationFrom(filename),date=parseDate(filename),kind=artifactKindFromFilename(filename,systemId);
  if(!identity||!organization||!date||evidenceDateIsInFuture(date)||!kind)return;
  const last=canonicalFilePart(identity.last),first=canonicalFilePart(identity.first),org=canonicalFilePart(organization),dateToken=`${String(date.getUTCDate()).padStart(2,'0')}${months[date.getUTCMonth()]}${date.getUTCFullYear()}`;if(!last||!first||!org)return;
- let artifact=evidenceFilenameCode(kind);
+ let artifact=evidenceFilenameCode(kind,systemId);
  if(kind==='SAAR'){const markers=saarMarkers(filename);if(markers.general===!!markers.privilegedType)return;artifact=markers.general?'GEN_SAAR':`PRIV_${canonicalFilePart(normalizePrivilegedType(markers.privilegedType??''))}_SAAR`;if(artifact.includes('__'))return}
  const extension=/\.zip$/i.test(filename)?'.pdf.zip':'.pdf',target=`${last}_${first}_(${org})_${artifact}_${dateToken}${extension}`;
  return target.length<=180?target:undefined;
 }
 
-export function pdfFilenameNeedsRework(filename:string,organizationOverride?:string){
+export function pdfFilenameNeedsRework(filename:string,organizationOverride?:string,systemId?:string){
  if(!filename.toLowerCase().endsWith('.pdf'))return false;
- return !evidenceFilenamePassesStorageGate(filename,organizationOverride);
+ return !evidenceFilenamePassesStorageGate(filename,organizationOverride,systemId);
 }
 
-export function zipFilenameNeedsRework(filename:string,organizationOverride?:string){
+export function zipFilenameNeedsRework(filename:string,organizationOverride?:string,systemId?:string){
  if(!filename.toLowerCase().endsWith('.zip'))return false;
- return !evidenceFilenamePassesStorageGate(filename,organizationOverride);
+ return !evidenceFilenamePassesStorageGate(filename,organizationOverride,systemId);
 }
 
 /**
@@ -249,7 +265,7 @@ export function zipFilenameNeedsRework(filename:string,organizationOverride?:str
  * names are normalized before this gate; only the resulting complete canonical
  * name may enter a managed document-type folder.
  */
-export function evidenceFilenamePassesStorageGate(filename:string,organizationOverride?:string){
+export function evidenceFilenamePassesStorageGate(filename:string,organizationOverride?:string,systemId?:string){
  if(!/\.pdf(?:\.zip)?$/i.test(filename))return false;
  if(legacy8570MemoFilename(filename)){
   const identity=identityFromFilename(filename),organization=organizationFrom(filename),date=parseDate(filename);
@@ -257,7 +273,7 @@ export function evidenceFilenamePassesStorageGate(filename:string,organizationOv
   return !organizationOverride||clean(organization).toUpperCase()===clean(organizationOverride).toUpperCase();
  }
  if(filenameMatchesKind(filename,'SAAR')&&!validateNewUserSaarFilename(filename,{organization:organizationOverride,allowDisabled:true}).valid)return false;
- const canonical=canonicalEvidenceFilename(filename,organizationOverride);
+ const canonical=canonicalEvidenceFilename(filename,organizationOverride,systemId);
  return !!canonical&&canonical.toUpperCase()===filename.toUpperCase();
 }
 

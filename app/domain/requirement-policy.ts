@@ -128,6 +128,21 @@ export function customTypeConflict(types:readonly CustomEvidenceType[],otherSyst
  return undefined;
 }
 
+/**
+ * Every pair of systems on this workstation whose custom types clash: one filename code for two types, or one name with
+ * two codes. Systems set up on different workstations can clash without either save seeing it. Each system still reads
+ * its own files by its own codes; the clash is shown so one code can be changed.
+ */
+export function customTypeClashes(systems:readonly{id:string;name:string;requirementPolicy?:RequirementPolicy}[]){
+ const code=(value:string)=>customCodeTokens(value).join('_'),clashes:string[]=[];
+ for(const[index,system]of systems.entries())for(const other of systems.slice(index+1))for(const type of system.requirementPolicy?.customTypes??[])for(const theirs of other.requirementPolicy?.customTypes??[]){
+  const sameName=theirs.name.toUpperCase()===type.name.toUpperCase(),sameCode=code(theirs.code)===code(type.code);
+  if(sameCode&&!sameName)clashes.push(`The filename code ${type.code} means ${type.name} in ${system.name} and ${theirs.name} in ${other.name}.`);
+  else if(sameName&&!sameCode)clashes.push(`${type.name} uses the filename code ${type.code} in ${system.name} and ${theirs.code} in ${other.name}.`);
+ }
+ return clashes;
+}
+
 /** Every other system's custom types, for `customTypeConflict`. */
 export function otherSystemCustomTypes(systems:readonly{id:string;name:string;requirementPolicy?:RequirementPolicy}[],systemId:string){
  return systems.filter(system=>system.id!==systemId&&system.requirementPolicy?.customTypes?.length).map(system=>({name:system.name,types:system.requirementPolicy!.customTypes!}));

@@ -76,11 +76,11 @@ export function inspectEvidenceBytes(filename:string,bytes:Uint8Array):Inspected
 
 export function acceptsEvidenceExtension(filename:string){const lower=filename.toLowerCase();return lower.endsWith('.pdf')||lower.endsWith('.zip')}
 
-type ExpectedEvidenceIdentity={last:string;first:string;organization:string;kind:string};
+type ExpectedEvidenceIdentity={last:string;first:string;organization:string;kind:string;systemId?:string};
 
 function encryptedFilenameOverrideAllowed(filename:string,path:string,rootName='',expected?:ExpectedEvidenceIdentity){
  const identity=identityFromFilename(filename),organization=organizationFromFolderPath(path,rootName,identity);
- return evidenceFilenamePassesStorageGate(filename,organization)&&(!expected||filenameIdentityMatches(filename,expected)&&organization.toUpperCase()===expected.organization.toUpperCase()&&filenameMatchesKind(filename,expected.kind));
+ return evidenceFilenamePassesStorageGate(filename,organization,expected?.systemId)&&(!expected||filenameIdentityMatches(filename,expected)&&organization.toUpperCase()===expected.organization.toUpperCase()&&filenameMatchesKind(filename,expected.kind,expected.systemId));
 }
 
 export async function validateReadableOrStrictEncryptedEvidence(inspected:InspectedEvidence,filename:string,path:string,rootName='',expected?:ExpectedEvidenceIdentity){

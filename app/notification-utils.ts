@@ -23,7 +23,9 @@ export type NotificationWording={dueSoonDays?:number;revalidationNotice:string;
  /** The system's own greeting, closing, and per-type instructions. Absent means the built-in text. */
  greeting?:string;closing?:string;instructions?:Readonly<Record<string,string>>;
  /** Display names the recipients' systems share for built-in types. Filename formats keep the stored names. */
- labels?:Readonly<Record<string,string>>};
+ labels?:Readonly<Record<string,string>>;
+ /** Filename codes the recipients' systems share for custom types, so a notice names each system's own code. */
+ codes?:Readonly<Record<string,string>>};
 const shownName=(wording:NotificationWording,requirement:string)=>wording.labels?.[requirement]??requirement;
 export const mixedRevalidationNotice='Each document must be revalidated on the schedule set for your information system.';
 
@@ -47,8 +49,17 @@ export function notificationWordingFor(policies:readonly RequirementPolicy[]):No
  return{dueSoonDays:days.size===1?[...days][0]:undefined,revalidationNotice:same?revalidationNoticeFor(all[0]):mixedRevalidationNotice,
   ...(notice?.greeting?{greeting:notice.greeting}:{}),...(notice?.closing?{closing:notice.closing}:{}),
   ...(notice?.instructions?.length?{instructions:Object.fromEntries(notice.instructions.map(item=>[item.kind,item.text]))}:{}),
-  ...sharedLabels(all)};
+  ...sharedLabels(all),...sharedCodes(all)};
 }
+
+/** Custom-type codes every policy that defines the type agrees on. */
+function sharedCodes(policies:readonly RequirementPolicy[]){
+ const byName=new Map<string,Set<string>>();
+ for(const policy of policies)for(const type of policy.customTypes??[])byName.set(type.name,(byName.get(type.name)??new Set<string>()).add(type.code));
+ const codes=[...byName].filter(([,values])=>values.size===1).map(([name,values])=>[name,[...values][0]]);
+ return codes.length?{codes:Object.fromEntries(codes) as Record<string,string>}:{};
+}
+
 
 /** Display names every policy agrees on; a type whose name differs between them keeps its own name. */
 function sharedLabels(policies:readonly RequirementPolicy[]){
@@ -77,8 +88,8 @@ export function outlookDraftSubject(tag:OutlookDraftSubjectTag,system:string,top
  return [tag,part(system)||'Information System',part(topic),part(detail)].filter(Boolean).join(' — ');
 }
 
-export function notificationFilenameStandard(requirement:string){
- const fallback=`Last_First_(ORG)_${evidenceFilenameCode(requirement).replace(/[^A-Za-z0-9]+/g,'_')}_DDMMMYYYY.pdf`;
+export function notificationFilenameStandard(requirement:string,code?:string){
+ const fallback=`Last_First_(ORG)_${(code??evidenceFilenameCode(requirement)).replace(/[^A-Za-z0-9]+/g,'_')}_DDMMMYYYY.pdf`;
  return filenameByRequirement[requirement]??{format:fallback,example:fallback.replace('Last_First_(ORG)','Brown_Jacob_(LM)').replace('DDMMMYYYY','26AUG2026')};
 }
 
@@ -104,7 +115,7 @@ export function notificationKindForState(state:NotificationState,current:string,
 export function notificationBody(state:NotificationState,requirement:string,wording:NotificationWording=builtInWording){
  const dueSoon=wording.dueSoonDays===undefined?'is due soon':`is due within ${wording.dueSoonDays} day${wording.dueSoonDays===1?'':'s'}`;
  const issue=state==='Missing'?`Our records show that we do not have a current ${shownName(wording,requirement)} for your account.`:state==='Due Within 30 Days'?`Our records show that your ${shownName(wording,requirement)} ${dueSoon}.`:`Our records show that your ${shownName(wording,requirement)} is overdue.`;
- const filenameStandard=notificationFilenameStandard(requirement);
+ const filenameStandard=notificationFilenameStandard(requirement,wording.codes?.[requirement]);
  const customInstruction=wording.instructions?.[requirement];
  const trainingInstruction=customInstruction?`\n\n${customInstruction}`:requirement==='DoD Cyber Cert'?`\n\nPlease complete the DoD Cyber Awareness Challenge at the official DoD Cyber Exchange website:\n${dodCyberTrainingUrl}`:requirement==='Privileged User Training Cert'?`\n\nPlease complete the CDSE Privileged User Cybersecurity Responsibilities training at the official CDSE website:\n${privilegedUserTrainingUrl}\n\nA free account is required to complete the training.`:requirement==='8140 Cert Memo'?`\n\n${qualificationMemoNotice}`:'';
  const trainingRequirement=['DoD Cyber Cert','Privileged User Training Cert','DTA Training'].includes(requirement),responseRequest=trainingRequirement?'Once complete, please send us a copy of your certificate using the filename format below.':requirement==='User Agreement'?`Please complete and return the ${shownName(wording,requirement)} using the filename format below.`:requirement==='SAAR'?`Please complete and return the ${shownName(wording,requirement)} using the filename format below.`:requirement==='8140 Cert Memo'?'Use the filename format below when returning the completed memo.':`Please send us a current copy of your ${shownName(wording,requirement)} using the filename format below.`;
@@ -130,7 +141,7 @@ export function individualNotificationBody(issues:readonly NotificationIssue[],a
  const requirements=new Set(unique.map(issue=>issue.requirement));
  // A system's own instruction replaces the built-in one for its type; types with no instruction add nothing.
  const instructions=[...individualInstructionOrder.filter(kind=>requirements.has(kind)),...[...requirements].filter(kind=>!individualInstructionOrder.includes(kind))].map(kind=>wording.instructions?.[kind]??builtInIndividualInstruction[kind]).filter((text):text is string=>!!text);
- const standards=unique.map(issue=>{const standard=notificationFilenameStandard(issue.requirement);return `${shownName(wording,issue.requirement)}\nFormat: ${standard.format}\nExample: ${standard.example}`}).join('\n\n');
+ const standards=unique.map(issue=>{const standard=notificationFilenameStandard(issue.requirement,wording.codes?.[issue.requirement]);return `${shownName(wording,issue.requirement)}\nFormat: ${standard.format}\nExample: ${standard.example}`}).join('\n\n');
  const supplemental=instructions.length?`\n\n${instructions.join('\n\n')}`:'';
  const priorDrafts=attemptNumber-1,attemptStatement=priorDrafts===0?'Contact Attempt 1: This is our first documented outreach regarding these requirements.':`Contact Attempt ${attemptNumber}: Our records show that ${priorDrafts} previous Outlook draft${priorDrafts===1?' was':'s were'} prepared regarding these outstanding requirements.`;
  return `${wording.greeting??defaultNoticeGreeting}\n\nOur records show that the following account documents need your attention:\n\n${issueLines}\n\n${attemptStatement}${wording.revalidationNotice?`\n\n${wording.revalidationNotice}`:''}${supplemental}\n\n${digitalSignatureNotice}\n\nPlease complete or provide the applicable documents using the filename standards below. Using these formats helps us associate each document with the correct account and accurately track its due date.\n\nIMPORTANT — REQUIRED FILE NAMES\n\n${standards}\n\nFiles that do not follow these naming standards may be returned for correction.\n\nIf you have already submitted any of these documents, please let us know so we can verify that they were received and properly recorded. Keeping these requirements current helps prevent an interruption to your system access.\n\nFor security, this message will never ask you to provide a password or other login credentials by email.\n\n${wording.closing??defaultNoticeClosing}`;

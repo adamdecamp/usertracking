@@ -73,7 +73,7 @@ const isoDate=(date:Date|undefined)=>date?date.toISOString().slice(0,10):'';
 export function outlookHeldDraft(item:OutlookHeldItem,users:readonly DraftUser[],systemId:string,organizations:readonly string[]):OutlookHeldDraft{
  const own=users.filter(user=>user.systemId===systemId),byName=own.filter(user=>filenameIdentityMatches(item.filename,user)),bySender=own.filter(user=>address(user.email)===address(item.sender));
  const user=byName.length===1?byName[0]:bySender.length===1?bySender[0]:undefined,key=(value:string)=>value.toUpperCase().replace(/[^A-Z0-9]+/g,''),known=(value:string)=>value.trim()?organizations.find(organization=>key(organization)===key(value))??'':'';
- const kind=artifactKindFromFilename(item.filename)??'',upper=item.filename.toUpperCase(),role:OutlookHeldDraft['role']=kind!=='SAAR'?'':/(^|[^A-Z])PRIV/.test(upper)?'PRIV':/(^|[^A-Z])GEN/.test(upper)?'GEN':'';
+ const kind=artifactKindFromFilename(item.filename,systemId)??'',upper=item.filename.toUpperCase(),role:OutlookHeldDraft['role']=kind!=='SAAR'?'':/(^|[^A-Z])PRIV/.test(upper)?'PRIV':/(^|[^A-Z])GEN/.test(upper)?'GEN':'';
  return{userId:user?.id??'',organization:known(item.organization)||known(item.code)||known(user?.organization??''),kind,date:isoDate(parseDate(item.filename)),role,privilegedType:role==='PRIV'&&user?.privilegedTypes.length===1?user.privilegedTypes[0]:''};
 }
 
@@ -87,7 +87,7 @@ export function outlookHeldFilename(draft:OutlookHeldDraft,users:readonly DraftU
  if(evidenceDateIsInFuture(new Date(`${draft.date}T00:00:00Z`)))return{problem:'The document date cannot be in the future.'};
  if(draft.kind==='SAAR'&&!draft.role)return{problem:'Choose whether the SAAR is General or Privileged.'};
  if(draft.kind==='SAAR'&&draft.role==='PRIV'&&!draft.privilegedType.trim())return{problem:'Enter the privileged access type.'};
- const filename=buildTrackerFilename({kind:draft.kind,first:user.first,last:user.last,organization:draft.organization,date:draft.date,role:draft.kind==='SAAR'?draft.role:'',privilegedType:draft.privilegedType});
+ const filename=buildTrackerFilename({kind:draft.kind,first:user.first,last:user.last,organization:draft.organization,date:draft.date,role:draft.kind==='SAAR'?draft.role:'',privilegedType:draft.privilegedType,systemId:user.systemId});
  return filename?{filename}:{problem:'These details do not make a valid evidence filename.'};
 }
 

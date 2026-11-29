@@ -66,7 +66,7 @@ test('both Sync modes normalize complete noncanonical ZIP names before routing a
  const invalidZipGate=page.match(/const invalidZipCorrections:[\s\S]*?invalidZipPaths=/)?.[0]??'';
  const normalizable=page.match(/const normalizableByPath=[\s\S]*?const filenameRenames=/)?.[0]??'';
  assert.ok(invalidZipGate,'The invalid ZIP gate was not found.');
- assert.match(invalidZipGate,/zipFilenameNeedsRework\(item\.filename,folderOrganization\)&&!canonicalEvidenceFilename\(item\.filename,folderOrganization\)/);
+ assert.match(invalidZipGate,/zipFilenameNeedsRework\(item\.filename,folderOrganization,systemId\)&&!canonicalEvidenceFilename\(item\.filename,folderOrganization,systemId\)/);
  assert.ok(normalizable,'The shared PDF and ZIP normalization collection was not found.');
  assert.match(normalizable,/scanResult\.evidence/);
  assert.match(normalizable,/!invalidZipPaths\.has/);

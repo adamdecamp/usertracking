@@ -22,6 +22,8 @@ export type EvidenceRecognitionInput={
  encryptedPdf?:boolean;
  duplicateSha256Identity?:string;
  canonicalFilename?:(proposal:RecognitionProposal)=>string|undefined;
+ /** The system the file belongs to, whose own custom codes decide its type. */
+ systemId?:string;
 };
 
 const clean=(value:string)=>value.normalize('NFKC').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim();
@@ -38,7 +40,7 @@ export function normalizedRecognitionPattern(filename:string){
  return withoutExtension.normalize('NFKC').toLocaleUpperCase('en-US').replace(/[\u2018\u2019]/g,"'").replace(dateToken,'{DATE}').split(/[_\-.\s(),]+/).filter(Boolean).join('|');
 }
 
-export function artifactKindCandidates(filename:string){
+export function artifactKindCandidates(filename:string,systemId?:string){
  const source=tokens(filename),set=new Set(source),compact=source.join(''),matches:string[]=[];
  for(const rule of artifactRecognitionRules){
   const any=rule.any?.some(value=>set.has(value))??false;
@@ -46,7 +48,7 @@ export function artifactKindCandidates(filename:string){
   const compactMatch=rule.compact?.some(value=>compact.includes(value))??false;
   if(any||all||compactMatch)matches.push(rule.kind);
  }
- const current=artifactKindFromFilename(filename);if(current&&!matches.includes(current))matches.unshift(current);
+ const current=artifactKindFromFilename(filename,systemId);if(current&&!matches.includes(current))matches.unshift(current);
  return matches;
 }
 
@@ -90,7 +92,7 @@ function candidateRecords(identity:RecognitionIdentity|undefined,organization:st
 
 export function recognizeEvidence(input:EvidenceRecognitionInput):RecognitionDecision{
  const reasons:string[]=[],vetoes:string[]=[],pattern=normalizedRecognitionPattern(input.filename),activeAliases=(input.aliases??[]).filter(alias=>!alias.revokedAtUtc&&alias.normalizedPattern===pattern),alias=activeAliases.find(item=>!input.authoritativeOrganization||item.organization.toUpperCase()===input.authoritativeOrganization.toUpperCase());
- const parsed=parseRecognitionIdentity(input.filename),filenameIdentity=plausibleFilenameIdentity(parsed.identity)?parsed.identity:undefined,filenameDate=isoDate(parseDate(input.filename)),filenameKinds=artifactKindCandidates(input.filename);let organization=clean(input.authoritativeOrganization||organizationFrom(input.filename)||'');const contentUserId=input.contentCandidateUserIds?.length===1?input.contentCandidateUserIds[0]:undefined,contentUser=contentUserId?input.users.find(user=>user.id===contentUserId):undefined;if(!organization&&contentUser){organization=clean(contentUser.organization);reasons.push(`Organization resolved from the uniquely matched directory user: ${organization}.`)}const placeholderOrg=/^(?:ORG|ORGANIZATION)$/i.test(organization);
+ const parsed=parseRecognitionIdentity(input.filename),filenameIdentity=plausibleFilenameIdentity(parsed.identity)?parsed.identity:undefined,filenameDate=isoDate(parseDate(input.filename)),filenameKinds=artifactKindCandidates(input.filename,input.systemId);let organization=clean(input.authoritativeOrganization||organizationFrom(input.filename)||'');const contentUserId=input.contentCandidateUserIds?.length===1?input.contentCandidateUserIds[0]:undefined,contentUser=contentUserId?input.users.find(user=>user.id===contentUserId):undefined;if(!organization&&contentUser){organization=clean(contentUser.organization);reasons.push(`Organization resolved from the uniquely matched directory user: ${organization}.`)}const placeholderOrg=/^(?:ORG|ORGANIZATION)$/i.test(organization);
  if(parsed.identity&&!filenameIdentity)reasons.push('Filename identity-like tokens describe the document rather than a person; PDF identity fallback is permitted.');
  if(parsed.reason)reasons.push(parsed.reason);if(filenameIdentity)reasons.push(`Filename identity: ${filenameIdentity.last}, ${filenameIdentity.first}.`);
  if(organization)reasons.push(`Authoritative organization: ${organization}.`);if(filenameKinds.length)reasons.push(`Filename artifact markers: ${filenameKinds.join(', ')}.`);if(filenameDate)reasons.push(`Filename date: ${filenameDate}.`);
@@ -114,11 +116,11 @@ export function recognizeEvidence(input:EvidenceRecognitionInput):RecognitionDec
  if((input.contentCandidateUserIds?.length??0)>1)vetoes.push('PDF text contains more than one plausible user identity.');
  if(filenameIdentity&&parsed.ambiguous&&!(candidates[0]?.score>=0.99&&margin>=recognitionThresholds.minimumMargin))vetoes.push(parsed.reason??'Filename identity order is ambiguous.');
  if(input.duplicateSha256Identity)vetoes.push(`The same PDF SHA-256 is already associated with ${input.duplicateSha256Identity}.`);
- const strictGate=evidenceFilenamePassesStorageGate(input.filename,organization||undefined);if(input.encryptedPdf&&!strictGate)vetoes.push('The encrypted PDF cannot be content-validated and does not already pass the strict canonical gate.');
+ const strictGate=evidenceFilenamePassesStorageGate(input.filename,organization||undefined,input.systemId);if(input.encryptedPdf&&!strictGate)vetoes.push('The encrypted PDF cannot be content-validated and does not already pass the strict canonical gate.');
  if(!identity)vetoes.push('Identity is unresolved.');if(!artifactKind)vetoes.push('Artifact type is unresolved.');if(!date)vetoes.push('Evidence date is unresolved.');
  const proposal:RecognitionProposal={identity,organization:organization&&!placeholderOrg?organization:undefined,artifactKind,date,role:input.role,privilegedType:input.privilegedType};
  if(proposal&&input.canonicalFilename)proposal.canonicalFilename=input.canonicalFilename(proposal);
- if(proposal.canonicalFilename&&proposal.organization&&!evidenceFilenamePassesStorageGate(proposal.canonicalFilename,proposal.organization))vetoes.push('The proposed filename does not pass the strict evidence storage gate.');
+ if(proposal.canonicalFilename&&proposal.organization&&!evidenceFilenamePassesStorageGate(proposal.canonicalFilename,proposal.organization,input.systemId))vetoes.push('The proposed filename does not pass the strict evidence storage gate.');
  let score=0;if(identity)score+=0.25;if(organization&&!placeholderOrg)score+=0.20;if(artifactKind)score+=0.20;if(date)score+=0.20;if(filenameIdentity&&filenameKinds.length===1&&(filenameDate||input.pdfDate))score+=0.13;else if(input.pdfIdentity&&input.pdfDate&&contentKinds.length===1)score+=0.13;if(input.pdfIdentity&&input.pdfDate)score+=0.02;if(alias)score=Math.max(score,0.99);score=Math.min(1,Number(score.toFixed(2)));
  const automatic=!!proposal.identity&&!!proposal.organization&&!!proposal.artifactKind&&!!proposal.date&&!!proposal.canonicalFilename&&score>=recognitionThresholds.automatic&&margin>=recognitionThresholds.minimumMargin&&!vetoes.length;
  return{proposal,score,margin,reasons,vetoes,candidates,normalizedPattern:pattern,automatic,decisionSource:alias?'alias':automatic?'automatic':'review'};
