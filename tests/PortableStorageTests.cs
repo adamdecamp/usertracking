@@ -383,6 +383,30 @@ internal static class PortableStorageTests
         return String.Join(",", cells.Select(value => "\"" + value.Replace("\"", "\"\"") + "\""));
     }
 
+    // Converting mid-session rewrites the catalog (same records, new checksum). The local workspace must follow it, or every commit
+    // in that session is refused as if another operator had changed the shared copy.
+    private static void RunConversionThenPublish(string parent)
+    {
+        string shared = Path.Combine(parent, "conversion-publish-share"), cache = Path.Combine(parent, "conversion-publish", "mappings.json");Directory.CreateDirectory(shared);
+        using (var storage = new PortableStorage("DOMAIN\\conversion-operator", cache))
+        {
+            Assert(storage.MapForFullSession("conversion-publish", shared, "conversion-publish-session"), "Conversion tests require an isolated editor lease.");
+            var database = (Dictionary<string, object>)Json.DeserializeObject(Database("before-conversion@example.mil"));
+            storage.PublishWorkspace("conversion-publish", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "initial" } })));
+            // Make the shared catalog a R.A.P.T.O.R. (v7) one, as an earlier release would have written it, and let the workspace rebase onto it.
+            string catalogPath = Path.Combine(shared, "System", "information-system-user-tracker.json");
+            byte[] raptorCatalog = Encoding.UTF8.GetBytes(File.ReadAllText(catalogPath, Encoding.UTF8).Replace("\"version\":8", "\"version\":7"));File.WriteAllBytes(catalogPath, raptorCatalog);
+            using (var sha = System.Security.Cryptography.SHA256.Create()) File.WriteAllText(catalogPath + ".sha256", BitConverter.ToString(sha.ComputeHash(raptorCatalog)).Replace("-", "").ToLowerInvariant() + "  information-system-user-tracker.json", Encoding.ASCII);
+            storage.FinalizeMappedBackups();storage.VerifyLatest("conversion-publish", "system-1");
+            Assert(storage.SharedEdition(catalogPath) == "raptor", "The test starts from a R.A.P.T.O.R. catalog.");
+            var edited = (Dictionary<string, object>)Json.DeserializeObject(Database("after-conversion@example.mil"));
+            storage.SaveSystemState("conversion-publish", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", edited }, { "csv", "edited" } })));
+            Assert(storage.ConvertToAuditEdition("conversion-publish").Contains("\"converted\":true"), "The system converts.");
+            string refusal = null;try { storage.PublishWorkspace("conversion-publish", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", edited }, { "csv", "edited" } }))); } catch (InvalidDataException error) { refusal = error.Message; }
+            Assert(refusal == null && storage.ReadManifest("conversion-publish").Contains("after-conversion@example.mil") && storage.SharedEdition(catalogPath) == "audit", "A commit right after converting must publish, not be refused as a newer shared copy. Refusal: " + (refusal ?? "none"));
+        }
+    }
+
     private static void RunPublicationRecovery(string parent)
     {
         string shared = Path.Combine(parent, "publication-recovery-share"), cache = Path.Combine(parent, "publication-recovery", "mappings.json");Directory.CreateDirectory(shared);
@@ -856,6 +880,7 @@ internal static class PortableStorageTests
         RunLocalWorkflowLayout(Path.GetDirectoryName(root));
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunPublicationRecovery(Path.GetDirectoryName(root));
+        RunConversionThenPublish(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
         string compatibilityRoot = Path.Combine(root, "write-compatibility"), compatibilityCache = Path.Combine(root, "write-compatibility-mappings.json");
         Directory.CreateDirectory(compatibilityRoot);

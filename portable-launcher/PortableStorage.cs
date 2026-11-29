@@ -744,7 +744,12 @@ internal sealed partial class PortableStorage : IDisposable
         {
             string manifest = SystemFile(Root(systemId), ManifestFilename), edition = SharedEdition(manifest);
             if (!String.Equals(edition, "raptor", StringComparison.Ordinal)) return json.Serialize(new Dictionary<string, object> { { "converted", false }, { "edition", edition } });
+            string beforeHash = ReadManifestChecksumHash(manifest, true);
             SaveManifest(systemId, ReadManifest(systemId), true);
+            // The records are unchanged; only the catalog's edition marker (and so its checksum) moved. A local workspace based on the
+            // pre-conversion catalog is moved to the converted one, so this session's commit is not mistaken for a newer shared copy.
+            string afterHash = ReadManifestChecksumHash(manifest, false), workspaceRoot = LocalWorkspaceRoot(systemId);LocalWorkspaceState workspaceState = ReadLocalWorkspaceState(workspaceRoot);
+            if (workspaceState != null && IsSha256(beforeHash) && IsSha256(afterHash) && String.Equals(workspaceState.BaseSharedSha256, beforeHash, StringComparison.OrdinalIgnoreCase)) { workspaceState.BaseSharedSha256 = afterHash.ToLowerInvariant();WriteLocalWorkspaceState(workspaceRoot, workspaceState); }
             return json.Serialize(new Dictionary<string, object> { { "converted", true }, { "edition", "audit" } });
         }
     }
