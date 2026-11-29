@@ -41,12 +41,13 @@ export function insideArchiveTree(path:string){
  return directories.some(segment=>{const value=normalized(segment);return value==='ARCHIVE'||value==='ARCHIVE REVIEW'||value.endsWith(' ARCHIVE')});
 }
 
-export function documentNeedsFilenameNormalization(filename:string,path:string,rootFallback=''){
+/** Whether a loose PDF needs a standard name, read by the system's own custom codes when `systemId` is given. */
+export function documentNeedsFilenameNormalization(filename:string,path:string,rootFallback='',systemId?:string){
  if(!/\.pdf$/i.test(filename))return false;
  if(insideArchiveTree(path))return false;
  if(legacy8570MemoFilename(filename))return false;
  const organization=organizationFromFolderPath(path,rootFallback,identityFromFilename(filename));
- return !evidenceFilenamePassesStorageGate(filename,organization);
+ return !evidenceFilenamePassesStorageGate(filename,organization,systemId);
 }
 
 export function normalizeFilenameOrganization(filename:string,organization:string){

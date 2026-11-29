@@ -287,7 +287,7 @@ export function operatorMarkedIncomplete(filename:string){
  return/(?:^|[^A-Z0-9])INCOMPLETE(?:[^A-Z0-9]|$)/i.test(base);
 }
 
-export function looksLikeEvidenceFilename(filename:string){return !!parseDate(filename)&&!!artifactKindFromFilename(filename)}
+export function looksLikeEvidenceFilename(filename:string,systemId?:string){return !!parseDate(filename)&&!!artifactKindFromFilename(filename,systemId)}
 
 /** Drop trailing _ , . - and whitespace in linear time (an end-anchored regex is quadratic on long inner runs). */
 function trimTrailingSeparators(value:string){let end=value.length;while(end>0&&/[_,\s.-]/.test(value[end-1]))end--;return value.slice(0,end)}
