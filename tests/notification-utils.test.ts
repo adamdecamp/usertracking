@@ -33,7 +33,7 @@ test('prominently adds the appropriate filename instructions to every notificati
   ['SAAR','Last_First_(ORG)_GEN_SAAR_DDMMMYYYY.pdf or Last_First_(ORG)_PRIV_TYPE_SAAR_DDMMMYYYY.pdf'],
   ['User Agreement','Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf'],
   ['8140 Cert Memo','Last_First_(ORG)_8140_Cert_Memo_DDMMMYYYY.pdf'],
-  ['Privileged User Training Cert','Last_First_(ORG)_PRIV_User_Training_DDMMMYYYY.pdf'],
+  ['Privileged User Training Cert','Last_First_(ORG)_Privileged_User_Training_Cert_DDMMMYYYY.pdf'],
   ['DTA Training','Last_First_(ORG)_DTA_Training_DDMMMYYYY.pdf'],
  ] as const;
  for(const state of['Missing','Due Within 30 Days','Overdue'] as const)for(const[requirement,format]of expected){
@@ -54,7 +54,7 @@ test('creates the approved overdue-artifact message',()=>{
 test('creates the approved due-within-30-days message',()=>{
  const message=notificationBody('Due Within 30 Days','Privileged User Training Cert');
  assert.match(message,/^Sir\/Ma'am,\n\nOur records show that your Privileged User Training Cert is due within 30 days\./);
- assert.match(message,/IMPORTANT — REQUIRED FILE NAME\n\nFormat: Last_First_\(ORG\)_PRIV_User_Training_DDMMMYYYY\.pdf\nExample: Brown_Jacob_\(LM\)_PRIV_User_Training_26AUG2026\.pdf/);
+ assert.match(message,/IMPORTANT — REQUIRED FILE NAME\n\nFormat: Last_First_\(ORG\)_Privileged_User_Training_Cert_DDMMMYYYY\.pdf\nExample: Brown_Jacob_\(LM\)_Privileged_User_Training_Cert_26AUG2026\.pdf/);
  assert.match(message,/A free account is required to complete the training\./);
 });
 
@@ -167,4 +167,18 @@ test('every Outlook draft subject uses Tag — System — Topic — Detail',()=>
  assert.match(page,/subject:organizationReportSubject\(/);
  assert.match(organizationEmail,/return outlookDraftSubject\('For Review'/,'organization Compliance Snapshot emails use the shared subject too');
  assert.equal(/subject=`/.test(page),false,'no draft builds its own subject template');
+});
+
+test('every filename format the notices and the User Guide give passes the app’s own storage check',async()=>{
+ const {notificationFilenameStandard}=await import('../app/notification-utils.ts');
+ const {canonicalEvidenceFilename,evidenceFilenamePassesStorageGate}=await import('../app/filename-utils.ts');
+ const passes=(name:string,where:string)=>{assert.ok(evidenceFilenamePassesStorageGate(name,'LM'),`${where}: ${name} would be flagged for renaming as ${canonicalEvidenceFilename(name,'LM')}`)};
+ for(const requirement of['SAAR','DoD Cyber Cert','User Agreement','8140 Cert Memo','Privileged User Training Cert','DTA Training']){
+  const {format,example}=notificationFilenameStandard(requirement);
+  for(const name of example.split(' or '))passes(name,`${requirement} notice example`);
+  for(const name of format.split(' or '))passes(name.replace('Last_First_(ORG)','Brown_Jacob_(LM)').replace('PRIV_TYPE_','PRIV_DTA_').replace('DDMMMYYYY','26AUG2026'),`${requirement} notice format`);
+ }
+ const guide=readFileSync(new URL('../app/user-guide/page.tsx',import.meta.url),'utf8'),formats=[...guide.slice(0,guide.indexOf('];')).matchAll(/'(Last_First_\(ORG\)_[A-Za-z0-9_]+_DDMMMYYYY)'/g)].map(match=>match[1]);
+ assert.equal(formats.length,7,'the guide lists every built-in format');
+ for(const format of formats)passes(`${format.replace('Last_First_(ORG)','Brown_Jacob_(LM)').replace('PRIV_TYPE_','PRIV_DTA_').replace('DDMMMYYYY','26AUG2026')}.pdf`,'User Guide');
 });

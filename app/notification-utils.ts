@@ -77,7 +77,7 @@ const filenameByRequirement:Record<string,{format:string;example:string}>={
  'DoD Cyber Cert':{format:'Last_First_(ORG)_DoD_Cyber_Cert_DDMMMYYYY.pdf',example:'Brown_Jacob_(LM)_DoD_Cyber_Cert_26AUG2026.pdf'},
  'User Agreement':{format:'Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf',example:'Brown_Jacob_(LM)_User_Agreement_26AUG2026.pdf'},
  '8140 Cert Memo':{format:'Last_First_(ORG)_8140_Cert_Memo_DDMMMYYYY.pdf',example:'Brown_Jacob_(LM)_8140_Cert_Memo_26AUG2026.pdf'},
- 'Privileged User Training Cert':{format:'Last_First_(ORG)_PRIV_User_Training_DDMMMYYYY.pdf',example:'Brown_Jacob_(LM)_PRIV_User_Training_26AUG2026.pdf'},
+ 'Privileged User Training Cert':{format:'Last_First_(ORG)_Privileged_User_Training_Cert_DDMMMYYYY.pdf',example:'Brown_Jacob_(LM)_Privileged_User_Training_Cert_26AUG2026.pdf'},
  'DTA Training':{format:'Last_First_(ORG)_DTA_Training_DDMMMYYYY.pdf',example:'Brown_Jacob_(LM)_DTA_Training_26AUG2026.pdf'},
 };
 
