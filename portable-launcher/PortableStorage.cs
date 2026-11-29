@@ -50,6 +50,8 @@ internal sealed partial class PortableStorage : IDisposable
     private const string ManifestChecksumFilename = ManifestFilename + ".sha256";
     private const string ManifestStorageFormat = "organization-sharded-v1";
     private const int ManifestShardVersion = 1;
+    internal const int AuditEditionCatalogVersion = 8;
+    internal const string ConvertedToAuditEditionMessage = "This information system was converted to A.U.D.I.T., the Tailorable Edition. It holds per-system rules that R.A.P.T.O.R. cannot read, so R.A.P.T.O.R. will not open it and those rules are never lost. Open this system in A.U.D.I.T.";
     private const string ManifestShardDirectoryName = "Database Shards";
     private const string LocalManifestCacheFilename = "verified-manifest.cache";
     private const string LocalWorkspaceManifestFilename = "information-system-user-tracker.local.json";
@@ -452,7 +454,7 @@ internal sealed partial class PortableStorage : IDisposable
         KeyValuePair<string, string>[] mappings;
         string selected;
         lock (mapGate) { mappings = cachedRoots.ToArray(); selected = lastSystemId; }
-        var available = new List<Dictionary<string, object>>();
+        var available = new List<Dictionary<string, object>>();var convertedToAudit = new List<string>();
         foreach (KeyValuePair<string, string> mapping in mappings)
         {
             try
@@ -485,12 +487,15 @@ internal sealed partial class PortableStorage : IDisposable
                 }
                 available.Add(new Dictionary<string, object> { { "storageId", mapping.Key }, { "systemId", logicalSystemId }, { "folderName", new DirectoryInfo(mapping.Value).Name }, { "manifest", database }, { "stateHash", StateHash(database) }, { "source", source }, { "cachedAtUtc", cachedAtUtc } });
             }
-            catch { }
+            // A folder A.U.D.I.T. has converted is named, so the operator is told where it went instead of seeing it vanish.
+            catch (Exception error) { if (error is InvalidDataException && String.Equals(error.Message, ConvertedToAuditEditionMessage, StringComparison.Ordinal)) convertedToAudit.Add(new DirectoryInfo(mapping.Value).Name); }
         }
         available = available.GroupBy(item => Convert.ToString(item["systemId"]), StringComparer.Ordinal).Select(group => group.FirstOrDefault(item => String.Equals(Convert.ToString(item["storageId"]), selected, StringComparison.Ordinal)) ?? group.Last()).ToList();
         Dictionary<string, object> selectedMapping = available.FirstOrDefault(item => String.Equals(Convert.ToString(item["storageId"]), selected, StringComparison.Ordinal));
         selected = selectedMapping != null ? Convert.ToString(selectedMapping["systemId"]) : available.Count > 0 ? Convert.ToString(available[0]["systemId"]) : "";
-        return json.Serialize(new Dictionary<string, object> { { "lastSystemId", selected ?? "" }, { "mappings", available } });
+        var result = new Dictionary<string, object> { { "lastSystemId", selected ?? "" }, { "mappings", available } };
+        if (convertedToAudit.Count > 0) result["convertedToAudit"] = convertedToAudit.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();
+        return json.Serialize(result);
     }
 
     public string FolderName(string systemId) { return new DirectoryInfo(Root(systemId)).Name; }
@@ -623,7 +628,10 @@ internal sealed partial class PortableStorage : IDisposable
         string storageFormat = stored.ContainsKey("storageFormat") ? Convert.ToString(stored["storageFormat"], CultureInfo.InvariantCulture) : "";
         if (!String.Equals(storageFormat, ManifestStorageFormat, StringComparison.Ordinal)) return MigrateDatabaseObject(stored);
         if (!stored.ContainsKey("version") || !stored.ContainsKey("systems") || !stored.ContainsKey("userShards") || !stored.ContainsKey("stateHash") || !stored.ContainsKey("userCount")) throw new InvalidDataException("The sharded database catalog is invalid.");
-        int catalogVersion = Convert.ToInt32(stored["version"], CultureInfo.InvariantCulture);if (catalogVersion < 2 || catalogVersion > 7) throw new InvalidDataException("The sharded database catalog uses an unsupported version.");
+        int catalogVersion = Convert.ToInt32(stored["version"], CultureInfo.InvariantCulture);
+        // A.U.D.I.T., the Tailorable Edition, writes catalog v8: it keeps per-system rules this edition cannot read and would drop on its next save.
+        if (catalogVersion == AuditEditionCatalogVersion) throw new InvalidDataException(ConvertedToAuditEditionMessage);
+        if (catalogVersion < 2 || catalogVersion > 7) throw new InvalidDataException("The sharded database catalog uses an unsupported version.");
         int expectedTotal = Convert.ToInt32(stored["userCount"], CultureInfo.InvariantCulture);if (expectedTotal < 0 || expectedTotal > 100000) throw new InvalidDataException("The sharded database catalog user count is invalid.");
         object[] shardReferences = ObjectArray(stored["userShards"]);if (shardReferences.Length > 1000) throw new InvalidDataException("The sharded database catalog exceeds its organization limit.");
         string systemDirectory = Path.Combine(root, SystemDirectoryName), shardRoot = Path.Combine(systemDirectory, ManifestShardDirectoryName), shardRootPrefix = Path.GetFullPath(shardRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;

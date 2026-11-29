@@ -101,6 +101,7 @@ export default function Guide(){
     <li>Contacts can be edited or removed at any time. Positions are not required, so an organization without a contact is not flagged.</li>
     <li>Contacts are saved in the system database, included in Session Commit and backups, and every addition, change, or removal is recorded in the audit log by name and position.</li>
     <li>Contacts need database version 8. After anyone saves a system with this version, operators on older R.A.P.T.O.R. releases must update before they can open that system.</li>
+    <li>A system converted to A.U.D.I.T., the Tailorable Edition, holds per-system rules that R.A.P.T.O.R. cannot read. R.A.P.T.O.R. shows <b>Open This System in A.U.D.I.T.</b> and does not open it, so those rules are never lost; open it in A.U.D.I.T. instead.</li>
    </ul>
   </section>
 
