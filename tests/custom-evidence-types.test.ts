@@ -202,3 +202,25 @@ test('Notices and Daily Sync use only the types the systems in scope know',()=>{
  assert.match(page,/kind=syncKinds\.find\(candidate=>candidate!=='SAAR'&&filenameMatchesKind/,'supporting evidence proposes users only for this system’s types');
  assert.match(page,/const group=groups\[0\],kinds=syncKinds\.filter\(/);
 });
+
+test('the Renamer and Outlook intake name custom-type files with the type’s code and offer only the system’s types',async()=>{
+ const {buildTrackerFilename}=await import('../app/document-renamer-utils.ts');
+ const {renamerProposalState}=await import('../app/application/renamer-review-service.ts');
+ registerCustomEvidenceTypes([{name:'Insider Threat',code:'ITA_Annual'}]);
+ const name=buildTrackerFilename({kind:'Insider Threat',first:'Jane',last:'Doe',organization:'ORG',date:'2026-01-01',role:'',privilegedType:''});
+ assert.equal(name,'Doe_Jane_(ORG)_ITA_Annual_01JAN2026.pdf');
+ assert.equal(artifactKindFromFilename(name!),'Insider Threat','the new name is read back as the same type');
+ for(const[kind,code]of [['DoD Cyber Cert','DoD_Cyber_Cert'],['User Agreement','User_Agreement'],['8140 Cert Memo','8140_Cert_Memo'],['Privileged User Training Cert','Privileged_User_Training_Cert'],['DTA Training','DTA_Training']])
+  assert.equal(buildTrackerFilename({kind,first:'Jane',last:'Doe',organization:'ORG',date:'2026-01-01',role:'',privilegedType:''}),`Doe_Jane_(ORG)_${code}_01JAN2026.pdf`,'built-in names are unchanged');
+ const item={id:'one',kind:'Insider Threat',first:'Jane',last:'Doe',organization:'ORG',date:'2026-01-01',role:'',privilegedType:''} as unknown as Parameters<typeof renamerProposalState>[0][number];
+ assert.ok(renamerProposalState([item]).targets.has('one'));
+ assert.ok(!renamerProposalState([item],['SAAR','DoD Cyber Cert']).targets.has('one'),'another system’s type gets no new name');
+ registerCustomEvidenceTypes([]);
+ const modal=read('../app/components/DocumentRenamerModal.tsx'),card=read('../app/components/RenamerReview.tsx'),outlook=read('../app/components/OutlookNeedsAttention.tsx');
+ assert.match(modal,/const systemKinds=evidenceKindsFor\(system\.id\),systemKindLabels=kindLabelsFor\(system\.id\),proposalState=\(source:RenamerItem\[\]\)=>renamerProposalState\(source,systemKinds\);/);
+ assert.match(card,/<select value=\{kinds\.includes\(item\.kind\)\?item\.kind:''\}[^>]*>.*\{kinds\.map\(kind=><option key=\{kind\} value=\{kind\}>\{kindLabels\[kind\]\?\?kind\}<\/option>\)\}/);
+ assert.match(outlook,/const systemKinds=evidenceKindsFor\(systemId\),onlySystemKind=/);
+ assert.match(outlook,/setDraft\(onlySystemKind\(outlookHeldDraft\(/);
+ assert.match(outlook,/\{systemKinds\.map\(kind=><option key=\{kind\} value=\{kind\}>\{kindLabelFor\(kind,systemId\)\}<\/option>\)\}/);
+ assert.doesNotMatch(outlook,/allEvidenceKinds/);
+});

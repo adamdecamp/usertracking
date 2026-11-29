@@ -13,6 +13,7 @@ import type {RenamerItem,RenamerPreview,RenamerStats,ScannedEvidence,StorageRoot
 import {openPdfInReservedWindow,reservePdfPreviewWindow,showPdfPreviewWindowError} from '../application/pdf-preview-window';
 import {aliasesFromReviewedItems} from '../application/recognition-alias-service';
 import {renamerProposalState} from '../application/renamer-review-service';
+import {evidenceKindsFor,kindLabelsFor} from '../user-requirements';
 import {appendAudits,currentActor,reportOperationalError,requireActiveLease,writeErrorReport} from '../storage-session';
 import {clearRenamerQueue,readRenamerQueue,renamerBatchSize,renamerReadConcurrency,saveRenamerQueue,scanPathKey,warnAuditFailure,withStorageMutationTimeout} from '../system-storage';
 import {normalizeEvidenceDate,readEvidencePayload} from '../evidence-storage';
@@ -23,7 +24,8 @@ export function DocumentRenamerModal({system,users,root,onProcessing}:{system:Sy
  const bridge=recognitionAliasSnapshot(),aliases=bridge.aliases.filter(alias=>alias.systemId===system.id),onAliasesChange=bridge.save;
  const[items,setItems]=useState<RenamerItem[]>([]),[loading,setLoading]=useState(true),[applying,setApplying]=useState(false),[message,setMessage]=useState(''),[stats,setStats]=useState<RenamerStats>({renamed:0,needsInput:0,collisions:0,skippedZips:0,skippedArchives:0}),[preview,setPreview]=useState<RenamerPreview|null>(null),pauseRequested=useRef(false),previewSequence=useRef(0);
  useEffect(()=>()=>{if(preview?.url)URL.revokeObjectURL(preview.url)},[preview?.url]);
- const proposalState=renamerProposalState;
+ // Only this system's evidence types are offered or named; its own display names are shown.
+ const systemKinds=evidenceKindsFor(system.id),systemKindLabels=kindLabelsFor(system.id),proposalState=(source:RenamerItem[])=>renamerProposalState(source,systemKinds);
  async function renameBatch(source:RenamerItem[],automatic:boolean){
   const plan=proposalState(source),prepared=source.map(item=>automatic&&plan.duplicateIds.has(item.id)?{...item,selected:false}:item),eligible=prepared.filter(item=>{const target=plan.targets.get(item.id);return !!target&&target!==item.filename&&!plan.duplicateIds.has(item.id)&&(automatic?item.confidence==='High':item.selected)}),completed=new Set<string>(),patches=new Map<string,Partial<RenamerItem>>(),auditActions:string[]=[];let failures=0;
   if(!eligible.length)return{remaining:prepared,renamed:0,failures:0};
@@ -79,7 +81,7 @@ export function DocumentRenamerModal({system,users,root,onProcessing}:{system:Sy
  }
  function renderRenamerItem(item:RenamerItem){
   const target=plan.targets.get(item.id),duplicate=plan.duplicateIds.has(item.id);
-  const similarCount=item.normalizedPattern?items.filter(value=>value.normalizedPattern===item.normalizedPattern).length:0;return <RenamerReviewCard key={item.id} item={item} target={target} duplicate={duplicate} applying={applying} similarCount={similarCount} onUpdate={change=>update(item.id,change)} onApplySimilar={()=>applySimilar(item)} onPreview={()=>void showPreview(item)}/>
+  const similarCount=item.normalizedPattern?items.filter(value=>value.normalizedPattern===item.normalizedPattern).length:0;return <RenamerReviewCard key={item.id} item={item} kinds={systemKinds} kindLabels={systemKindLabels} target={target} duplicate={duplicate} applying={applying} similarCount={similarCount} onUpdate={change=>update(item.id,change)} onApplySimilar={()=>applySimilar(item)} onPreview={()=>void showPreview(item)}/>
  }
  return <><p className="eyebrow">Local Batch Preparation</p><h2>Document Renamer</h2><p className="hint">The first pass reads only loose PDFs that do not already have valid tracker names. Unique high-confidence results are renamed automatically. A second metadata-only pass verifies the current locations without reopening document contents. PDF bytes are never rewritten; every rename is SHA-256 verified and audited.</p>
   <RecognitionAliasPanel/>
