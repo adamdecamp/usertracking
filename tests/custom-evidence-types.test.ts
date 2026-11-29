@@ -187,3 +187,18 @@ test('a new custom code that is part of a built-in name is refused, but a saved 
  const page=read('../app/page.tsx');
  assert.match(page,/filter\(type=>!savedCodes\.has\(`\$\{type\.name\}\\u0001\$\{type\.code\}`\)\)\.map\(type=>customCodeInsideBuiltInName\(type\.code\)\)\.find\(Boolean\);if\(codeProblem\)throw new Error\(codeProblem\)/);
 });
+
+test('Notices and Daily Sync use only the types the systems in scope know',()=>{
+ registerSystemRequirementPolicies([{id:'sys-badge',requirementPolicy:badgePolicy},{id:'sys-plain'}]);
+ assert.ok(!evidenceKindsForSystems(['sys-plain']).includes('Badge Training'),'a system without the type does not list it');
+ assert.ok(evidenceKindsForSystems(['sys-plain','sys-badge']).includes('Badge Training'));
+ registerSystemRequirementPolicies([]);
+ const notices=read('../app/components/MessageAutomation.tsx');
+ assert.match(notices,/scopeKinds=evidenceKindsForSystems\(sys==='all'\?systems\.filter\(s=>!s\.archived\)\.map\(s=>s\.id\):\[sys\]\),availableKinds=availableNotificationKinds\(state,scopeKinds\),selectedKind=notificationKindForState\(state,kind,scopeKinds\)/);
+ assert.match(notices,/setKind\(current=>notificationKindForState\(next,current,scopeKinds\)\)/);
+ const page=read('../app/page.tsx');
+ assert.match(page,/const syncKinds=evidenceKindsUnder\(sourceSystem\?\.requirementPolicy\?\?defaultRequirementPolicy\);/);
+ assert.match(page,/const kind=legacy8570\?'8140 Cert Memo':syncKinds\.find\(/,'the organize step files only this system’s types');
+ assert.match(page,/kind=syncKinds\.find\(candidate=>candidate!=='SAAR'&&filenameMatchesKind/,'supporting evidence proposes users only for this system’s types');
+ assert.match(page,/const group=groups\[0\],kinds=syncKinds\.filter\(/);
+});
