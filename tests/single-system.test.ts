@@ -23,8 +23,26 @@ test('the system window sets the one system up once, then edits it; it cannot ad
  assert.match(systemsWindow,/SET UP SYSTEM:/);
  assert.match(systemsWindow,/<h2>Edit System<\/h2>/);
  for(const removed of [/Add System/,/Archive System/,/Unarchive/,/Delete System/,/systems\.map\(/])assert.doesNotMatch(systemsWindow,removed);
- assert.match(page,/<SystemsModal system=\{system\} setSystems=\{setSystems\} folderName=\{system\?folderNames\[system\.id\]:undefined\} onMap=\{systemId=>void mapFolder\(systemId\)\} onEdit=\{updateInformationSystem\}\/>/);
+ assert.match(page,/<SystemsModal system=\{system\} setSystems=\{setSystems\} folderName=\{system\?folderNames\[system\.id\]:undefined\} onMap=\{systemId=>void mapFolder\(systemId\)\} onReplace=\{systemId=>\{setModal\(null\);void mapFolder\(systemId,\{replace:true\}\)\}\} onEdit=\{updateInformationSystem\}\/>/);
+ assert.match(systemsWindow,/onClick=\{\(\)=>onReplace\(system\.id\)\}>Use a Different System Folder<\/button>/);
  assert.match(page,/updated:SystemRecord=\{\.\.\.previous,name,type,organization,archived:false,/,'an edit never archives the system');
+});
+
+test('a new workstation can set up its first system in Full Access before any folder is mapped',()=>{
+ assert.match(header,/\{props\.accessMode==='full'&&<button disabled=\{props\.syncRunning\} onClick=\{\(\)=>runMenuAction\(props\.onManageSystems\)\}>\{props\.system\?'Edit System':'Set Up System'\}<\/button>\}/,'not gated on an active (mapped) session');
+ assert.match(page,/if\(!current\)throw new Error\('Set up the information system first \(User Administration → Set Up System\), or select a folder that already contains a system\.'\)/);
+});
+
+test('moving to another system asks first and never points the current workspace at the other folder',()=>{
+ const start=page.indexOf('async function mapFolder('),mapping=page.slice(start,page.indexOf('async function scan(',start));
+ assert.ok(start>=0);
+ assert.match(mapping,/if\(!await requestConfirmation\(\{title:'Open a Different System Folder\?'/,'Full Access asks before anything happens');
+ assert.match(mapping,/await publishSystemWorkspace\(leavingRoot,leaving\.id,systems,users\);warnAuditFailure\(await appendAudit\(`SYSTEM FOLDER CHANGE: pending changes/,'pending changes are published before a folder is chosen');
+ assert.match(mapping,/const storageId=leaving\?uid\(\):targetSystemId\|\|uid\(\)/,'the new folder is mapped under a fresh key');
+ assert.match(mapping,/if\(!readOnly\)throw new Error\(`This folder belongs to \$\{stored\.name\}, not \$\{current\.name\}\. To open \$\{stored\.name\} instead, use User Administration → Edit System → Use a Different System Folder\.`\)/,'the ordinary Map Folder never swaps systems in Full Access');
+ assert.match(mapping,/if\(!await requestConfirmation\(\{title:`Open \$\{stored\.name\} Instead\?`/,'Read-Only, which writes nothing, asks and then switches');
+ assert.match(mapping,/SYSTEM FOLDER CHANGE: this computer now opens \$\{stored\.name\} instead of \$\{replaced\.name\}/);
+ assert.match(mapping,/mappedSystemId=stored\.id;nextSystems=\[stored\];nextUsers=existing\.users\.filter\(u=>u\.systemId===stored\.id\);/,'only the one system remains');
 });
 
 test('reports and notices always cover the one system',()=>{

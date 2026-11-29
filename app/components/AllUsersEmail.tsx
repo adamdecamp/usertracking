@@ -13,7 +13,7 @@ type DraftRequest=(action:'outlook-draft',init?:RequestInit)=>Promise<Response>;
 export function AllUsersEmail({systems,users,systemId,request,audit}:{systems:readonly SystemRecord[];users:readonly UserRecord[];systemId:string;request?:DraftRequest;audit:(action:string,systemId:string)=>Promise<boolean>}){
  const[tag,setTag]=useState<OutlookDraftSubjectTag>('Notice'),[topic,setTopic]=useState(''),[detail,setDetail]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState<number|null>(null),[status,setStatus]=useState(''),[error,setError]=useState('');
  const system=systems.find(item=>item.id===systemId&&!item.archived);
- if(!system)return <section className="outlook-intake" aria-label="Email All Active Users"><h3>Email All Active Users</h3><p className="hint">Choose one information system above to email all of its active users.</p></section>;
+ if(!system)return <section className="outlook-intake" aria-label="Email All Active Users"><h3>Email All Active Users</h3><p className="hint">Map the information system&apos;s folder to email all of its active users.</p></section>;
  const batches=allUsersEmailBatches(users,system.id),recipients=batches.reduce((total,batch)=>total+batch.length,0),unreachable=activeUsersWithoutEmail(users,system.id),subject=allUsersEmailSubject(tag,system.name,topic,detail),ready=!!topic.trim()&&busy===null;
  const open=async(batch:string[],index:number)=>{
   setBusy(index);setError('');setStatus('Auditing and preparing the Outlook draft…');
