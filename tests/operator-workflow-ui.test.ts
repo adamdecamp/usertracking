@@ -82,7 +82,7 @@ test('directory choices persist without retaining the search text',()=>{
 });
 
 test('high-impact operations use reviewed confirmation summaries',()=>{
- assert.match(pageAndWindows,/requestConfirmation\(\{title:`Delete \$\{system\.name\}\?`/);
+ assert.doesNotMatch(pageAndWindows,/requestConfirmation\(\{title:`Delete \$\{system\.name\}\?`/,'R.A.P.T.O.R. has no system to delete');
  assert.match(pageAndWindows,/requestConfirmation\(\{title:`Delete \$\{user\.last\}, \$\{user\.first\}\?`/);
  assert.match(pageAndWindows,/title:statusChange\?\(user\.disabled\?'Re-enable User':'Disable User'\):'Modify User Privileges'/);
  assert.match(confirmations,/confirmation-impact/);

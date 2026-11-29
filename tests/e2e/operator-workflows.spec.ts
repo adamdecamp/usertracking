@@ -40,11 +40,12 @@ test('opens every dashboard menu without blanking the application',async({page})
  await page.getByRole('dialog',{name:'Choose Your Access'}).getByRole('button',{name:'Read-Only Access'}).click();
 
  await page.getByText('User Administration',{exact:true}).click();
- await expect(page.getByRole('button',{name:'Archived Systems'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Operator Directory'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Archived Systems'})).toHaveCount(0);
 
  await page.getByText('Reports & Oversight',{exact:true}).click();
  await expect(page.getByRole('button',{name:'View Audit Log'})).toBeVisible();
- await expect(page.getByRole('button',{name:'Archived Systems'})).toBeHidden();
+ await expect(page.getByRole('button',{name:'Operator Directory'})).toBeHidden();
 
  // Read-Only still has System Tools for Color Scheme; the removed windows are gone.
  await page.getByText('System Tools',{exact:true}).click();

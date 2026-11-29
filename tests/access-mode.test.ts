@@ -108,7 +108,8 @@ test('every protected mutation is authorized by the backend lease owner',()=>{
 
 test('clean-install folder mapping does not require a pre-existing mapped workspace',()=>{
  assert.match(policy,/StorageActionUsesOperationReceipt/);
- assert.match(policy,/action, "select"[\s\S]*?action, "select-readonly"[\s\S]*?action, "forget"/);
+ assert.match(policy,/action, "select"[\s\S]*?action, "select-readonly"/);
+ assert.doesNotMatch(policy,/"forget"/,'R.A.P.T.O.R. keeps one mapping, so there is no forget route');
  assert.match(launcher,/operationReceiptEnabled = mutation && LauncherPolicy\.StorageActionUsesOperationReceipt\(action\)/);
  assert.match(launcher,/if \(operationReceiptEnabled && !String\.IsNullOrWhiteSpace\(operationId\) && storage\.TryReplayOperation/);
  assert.match(launcher,/if \(operationReceiptEnabled && !String\.IsNullOrWhiteSpace\(operationId\)\) storage\.SaveOperationReceipt/);

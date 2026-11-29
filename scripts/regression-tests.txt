@@ -112,3 +112,4 @@ tests/unsaved-entries.test.ts
 tests/audit-entry.test.ts
 tests/directory-filter-scope.test.ts
 tests/status-file-time-zone.test.ts
+tests/single-system.test.ts

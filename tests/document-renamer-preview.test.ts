@@ -236,7 +236,7 @@ test('User Agreement and 8140 notification templates are launcher-attached and e
  assert.match(launcher,/temporaryAttachmentPath = templateLookup\.GetAwaiter\(\)\.GetResult\(\)/);
  assert.match(page,/auditSystemIds:systemIds/);
  assert.match(page,/disabled=\{draftBusyIndex!==null\}/);
- assert.match(page,/Each system receives its own draft with Template\//);
+ assert.match(page,/Each draft has Template\/\$\{templateFilename\} attached\./);
  assert.match(launcher,/outlookThread\.SetApartmentState\(ApartmentState\.STA\)/);
  assert.match(launcher,/Interlocked\.CompareExchange\(ref outlookDraftActive/);
  assert.match(launcher,/templateLookup\.Wait\(TimeSpan\.FromMinutes\(5\)\)/);
@@ -251,11 +251,8 @@ test('User Agreement and 8140 notification templates are launcher-attached and e
  assert.match(launcher,/cdse\.edu\/Training\/eLearning\/DS-IA112/);
 });
 
-test('Manage Systems supports verified editing and recoverable deletion',()=>{
+test('R.A.P.T.O.R. edits its one system and has no way to add, switch, archive, or delete systems',()=>{
  assert.match(page,/async function updateInformationSystem/);
- assert.match(page,/async function deleteInformationSystem/);
- assert.match(page,/DELETE SYSTEM REGISTRATION/);
- assert.match(page,/Delete System/);
- assert.match(page,/Shared evidence, backups, and the mapped database remain available for recovery/i);
- assert.match(launcher,/action == "forget"/);
+ for(const removed of [/async function deleteInformationSystem/,/async function selectInformationSystem/,/DELETE SYSTEM REGISTRATION/,/Delete System/,/Archived Systems/,/All Active Systems/])assert.doesNotMatch(page,removed);
+ assert.doesNotMatch(launcher,/action == "forget"/);
 });

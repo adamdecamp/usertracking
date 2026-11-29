@@ -1,7 +1,6 @@
 'use client';
 
 import {useState,type ReactNode} from 'react';
-import type {SystemRecord,UserRecord} from '../domain/tracker-models';
 import {directoryPageSizes} from '../pagination-utils';
 import {requirementStatusLabel} from '../user-requirements';
 import {isLegacyImport,syncModeDescription,syncModeLabel,type SyncMode} from '../sync-mode-utils';
@@ -13,7 +12,6 @@ export function SyncScopeModal({organizations,hasPendingResults,onStart,outlook}
 
 export function Status({value,kind,days,dueDays}:{value:string;kind?:string;days?:number;dueDays?:number}){const due=value==='Current'&&dueDays!==undefined,displayValue=kind?requirementStatusLabel(kind,value):value,label=value==='Overdue'&&days?`Overdue ${days} Day${days===1?'':'s'}`:due?(dueDays===0?'Due Today':`Due in ${dueDays} Day${dueDays===1?'':'s'}`):displayValue;return <span className={`status ${due?'due':displayValue.toLowerCase()}`}>{label}</span>}
 
-export function Archived({systems,users,onUser}:{systems:SystemRecord[];users:UserRecord[];onUser:(u:UserRecord)=>void}){return <><p className="eyebrow">Read-Only History</p><h2>Archived Systems</h2>{systems.filter(s=>s.archived).map(s=><section className="archive-card" key={s.id}><strong>{s.name}</strong><small>{s.type} · Locked</small>{users.filter(u=>u.systemId===s.id).map(u=><button key={u.id} onClick={()=>onUser(u)}>{u.last}, {u.first}<span>View Record →</span></button>)}</section>)}</>}
 
 export function DirectoryPagination({page,pageCount,start,end,total,pageSize,onPage,onPageSize}:{page:number;pageCount:number;start:number;end:number;total:number;pageSize:number;onPage:(page:number)=>void;onPageSize:(pageSize:number)=>void}){
  if(total===0)return null;
