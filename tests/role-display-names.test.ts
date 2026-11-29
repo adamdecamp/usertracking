@@ -4,6 +4,8 @@ import test from 'node:test';
 import {decodeRequirementPolicy,defaultRequirementPolicy,describeRequirementPolicyChange,roleLabelUnder,sameRequirementPolicy,type RequirementPolicy} from '../app/domain/requirement-policy.ts';
 import {draftFromPolicy,policyFromDraft} from '../app/application/requirement-policy-draft.ts';
 import {registerSystemRequirementPolicies,roleLabelFor} from '../app/user-requirements.ts';
+import {syncNewUserReviewText} from '../app/sync-review-utils.ts';
+import type {UserRecord} from '../app/domain/tracker-models.ts';
 
 // Synthetic records only; no operational data.
 const read=(path:string)=>readFileSync(new URL(path,import.meta.url),'utf8');
@@ -44,4 +46,18 @@ test('screens show role names while stored roles, SAAR markers, and the audit lo
  assert.match(modal,/changed roles from \$\{user\.roles\.join\(', '\)\|\|'none'\} to \$\{draft\.roles\.join\(', '\)\|\|'none'\}/,'the audit log keeps the stored roles');
  assert.match(csv,/user\.roles\.map\(role=>roleLabelFor\(role,system\.id\)\)\.join\('; '\)/);
  assert.match(validation,/private static void ValidateRoleLabels\(object raw\)/);
+});
+
+test('confirmation boxes and Sync Review show the system’s own role names, while audit text keeps the built-in ones',()=>{
+ registerSystemRequirementPolicies([{id:'sys-roles',requirementPolicy:{...defaultRequirementPolicy,roleLabels:{General:'Standard',Privileged:'Admin'}}}]);
+ const record={systemId:'sys-roles',roles:['General','Privileged'],artifacts:[],disabled:false} as unknown as UserRecord;
+ assert.match(syncNewUserReviewText({record}),/Role: Standard, Admin · 0 evidence files matched/);
+ registerSystemRequirementPolicies([]);
+ const modal=readFileSync(new URL('../app/components/UserModal.tsx',import.meta.url),'utf8');
+ assert.match(modal,/const shownRoles=\(roles:readonly string\[\]\)=>roles\.map\(role=>roleLabelFor\(role,user\.systemId\)\)\.join\(', '\);/);
+ assert.match(modal,/`Roles: \$\{shownRoles\(user\.roles\)\|\|'None'\}\$\{modify\?` → \$\{shownRoles\(draft\.roles\)\|\|'None'\}`/);
+ assert.match(modal,/`Roles: \$\{shownRoles\(user\.roles\)\|\|'None'\}`,`Associated evidence records/);
+ assert.match(modal,/changed roles from \$\{user\.roles\.join\(', '\)\|\|'none'\}/,'the audit entry keeps the built-in role names');
+ const review=readFileSync(new URL('../app/components/SyncReview.tsx',import.meta.url),'utf8');
+ assert.match(review,/Account: \$\{candidate\.roles\.map\(role=>roleLabelFor\(role,user\?\.systemId\)\)\.join\(', '\)\}/);
 });
