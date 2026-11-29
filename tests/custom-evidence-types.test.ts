@@ -248,3 +248,14 @@ test('each system reads its own custom codes, even when another system gives the
  assert.doesNotMatch(page.slice(page.indexOf('async function syncMapped('),page.indexOf('async function syncMapped(')+60000),/filenameMatchesKind\(item\.filename,(kind|candidate)\)/,'Sync reads every file by the synced system');
  assert.match(modal,/\{customTypeClashes\(systems\)\.length>0&&<div className="restore-warning" role="alert">/);
 });
+
+test('notices name each system’s own filename code for a custom type',async()=>{
+ const {notificationBody,notificationWordingFor,individualNotificationBody}=await import('../app/notification-utils.ts');
+ const policy=(code:string):RequirementPolicy=>decodeRequirementPolicy({requirements:[saar,{kind:'Badge Training',audience:'All Users',renewalMonths:12}],customTypes:[{name:'Badge Training',code}]})!;
+ registerSystemRequirementPolicies([{id:'sys-b',requirementPolicy:policy('BADGE')},{id:'sys-c',requirementPolicy:policy('BDG_TRN')}]);
+ const own=notificationWordingFor([policy('BDG_TRN')]);
+ assert.match(notificationBody('Missing','Badge Training',own),/Last_First_\(ORG\)_BDG_TRN_DDMMMYYYY\.pdf/);
+ assert.match(individualNotificationBody([{state:'Missing',requirement:'Badge Training'}],1,own),/Format: Last_First_\(ORG\)_BDG_TRN_DDMMMYYYY\.pdf/);
+ assert.equal(notificationWordingFor([policy('BADGE'),policy('BDG_TRN')]).codes,undefined,'systems that differ share no code');
+ registerSystemRequirementPolicies([]);
+});
