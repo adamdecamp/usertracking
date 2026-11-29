@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {artifactKindFromFilename,artifactStorageFolder,canonicalArtifactKind,canonicalEvidenceFilename,canonicalManualEvidenceFilename,organizationArtifactStorageFolder,registerCustomEvidenceTypes} from '../app/filename-utils.ts';
-import {customTypeConflict,customTypeProblem,decodeRequirementPolicy,defaultRequirementPolicy,describeRequirementPolicyChange,otherSystemCustomTypes,type RequirementPolicy} from '../app/domain/requirement-policy.ts';
+import {customCodeInsideBuiltInName,customTypeConflict,customTypeProblem,decodeRequirementPolicy,defaultRequirementPolicy,describeRequirementPolicyChange,otherSystemCustomTypes,type RequirementPolicy} from '../app/domain/requirement-policy.ts';
 import {builtInRulesKeepingCustomTypes,draftFromPolicy,newCustomRow,policyFromDraft,suggestedCode} from '../app/application/requirement-policy-draft.ts';
 import {evidenceKindsFor,evidenceKindsForSystems,registerSystemRequirementPolicies,requiredKindsForUser} from '../app/user-requirements.ts';
 import {registerSystemTimeZones} from '../app/compliance-time-zone.ts';
@@ -152,4 +152,38 @@ test('the launcher accepts each system’s custom folders, learns them on every 
  assert.match(page,/const customColumns=useMemo\(\(\)=>\(systemsById\.get\(effectiveSelected\)\?\.requirementPolicy\?\.customTypes\?\?\[\]\)/);
  assert.match(page,/directoryColumns=\{systemColumns\} visibleColumnKinds=\{shownColumnKinds\}/);
  assert.match(page,/setVisibleColumnKinds=\{chooseColumns\}/);
+});
+
+test('a custom code never takes over a file that names a built-in type in full',()=>{
+ const builtIn=['User_Agreement','GEN_USER_AGREEMENT','DoD_Cyber_Cert','8140_Cert_Memo','Privileged_User_Training_Cert','DTA_Training'];
+ for(const code of ['USER','CYBER','TRAINING','CERT','GEN','DOD','MEMO','DTA','USER_TRAINING']){
+  registerCustomEvidenceTypes([{name:'Probe Type',code}]);
+  for(const name of builtIn)assert.notEqual(artifactKindFromFilename(`Doe_Jane_(ORG)_${name}_01JAN2026.pdf.zip`),'Probe Type',`${code} must not take ${name}`);
+ }
+ registerCustomEvidenceTypes([{name:'Probe Type',code:'TRAINING'}]);
+ assert.equal(artifactKindFromFilename('Doe_Jane_(ORG)_DTA_Training_01JAN2026.pdf.zip'),'DTA Training');
+ assert.equal(artifactKindFromFilename('Doe_Jane_(ORG)_Privileged_User_Training_Cert_01JAN2026.pdf.zip'),'Privileged User Training Cert');
+ registerCustomEvidenceTypes([]);
+});
+
+test('the longest custom code found in a filename wins',()=>{
+ const badge={name:'Badge',code:'BADGE'},training={name:'Badge Training',code:'Badge_Training'};
+ for(const order of [[badge,training],[training,badge]]){
+  registerCustomEvidenceTypes(order);
+  assert.equal(artifactKindFromFilename('Doe_Jane_(ORG)_Badge_Training_01JAN2026.pdf.zip'),'Badge Training');
+  assert.equal(artifactKindFromFilename('Doe_Jane_(ORG)_Badge_01JAN2026.pdf.zip'),'Badge');
+ }
+ registerCustomEvidenceTypes([]);
+});
+
+test('a new custom code that is part of a built-in name is refused, but a saved one still loads and saves',()=>{
+ for(const code of ['TRAINING','Cert','User','DTA','Cyber_Cert','USER_TRAINING'])assert.match(customCodeInsideBuiltInName(code)??'',/is part of the built-in name/,code);
+ for(const code of ['Badge_Training','Insider_Threat','Badge','Training_Refresher'])assert.equal(customCodeInsideBuiltInName(code),undefined,code);
+ const draft=draftFromPolicy(badgePolicy);
+ assert.match((policyFromDraft({...draft,rows:[...draft.rows,{...newCustomRow(),kind:'Training'}]}) as {error:string}).error,/^Training: The filename code Training is part of the built-in name Privileged_User_Training_Cert, so other files with those words would be read as this type\. Add a word of your own, such as Badge_Training\.$/);
+ const legacy={...badgePolicy,customTypes:[{name:'Annual Training',code:'TRAINING'}],requirements:[...badgePolicy.requirements.filter(item=>item.kind!=='Badge Training'),{kind:'Annual Training',audience:'All Users' as const}]};
+ assert.ok(decodeRequirementPolicy(legacy),'a saved database with such a code still loads');
+ assert.ok('policy'in policyFromDraft(draftFromPolicy(decodeRequirementPolicy(legacy)!)),'its saved type does not block other edits');
+ const page=read('../app/page.tsx');
+ assert.match(page,/filter\(type=>!savedCodes\.has\(`\$\{type\.name\}\\u0001\$\{type\.code\}`\)\)\.map\(type=>customCodeInsideBuiltInName\(type\.code\)\)\.find\(Boolean\);if\(codeProblem\)throw new Error\(codeProblem\)/);
 });

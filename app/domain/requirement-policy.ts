@@ -5,7 +5,7 @@
  * followed before policies existed. Evidence types are the built-in ones; the SAAR stays required for every user
  * and never expires, because account state, reactivation, and Sync matching are all read from it.
  */
-import {artifactKinds,artifactStorageFolder,builtInArtifactKindFromFilename,canonicalArtifactKind,customCodeTokens,type CustomEvidenceType} from '../filename-utils.ts';
+import {artifactKinds,artifactStorageFolder,builtInArtifactKindFromFilename,builtInFilenameNames,builtInNameWordRuns,canonicalArtifactKind,customCodeTokens,type CustomEvidenceType} from '../filename-utils.ts';
 import {normalizePrivilegedTypes,privilegedTypeMatches,validPrivilegedType} from '../privileged-type-utils.ts';
 
 export type RequirementAudience='All Users'|'Privileged Users';
@@ -142,6 +142,18 @@ export function customTypeProblem(type:CustomEvidenceType,others:readonly Custom
  if(others.some(other=>other.name.toUpperCase()===upper))return `${name} is listed twice.`;
  if(others.some(other=>customCodeTokens(other.code).join('_')===customCodeTokens(code).join('_')))return `The filename code ${code} is used twice.`;
  return undefined;
+}
+
+/**
+ * Why a new or edited custom code cannot be saved because it is part of a built-in type's name, such as TRAINING in
+ * DTA_Training, or undefined when it can. Files that name the built-in type in full stay that type, but other files
+ * with those words would be read as the custom type. Only the editor and the save step refuse such a code; a saved
+ * database that already has one still loads.
+ */
+export function customCodeInsideBuiltInName(code:string){
+ const tokens=customCodeTokens(code);
+ const index=builtInNameWordRuns.findIndex(words=>tokens.length>0&&words.some((_,start)=>tokens.every((token,offset)=>words[start+offset]===token)));
+ return index>=0?`The filename code ${code} is part of the built-in name ${builtInFilenameNames[index]}, so other files with those words would be read as this type. Add a word of your own, such as Badge_${code}.`:undefined;
 }
 
 /** Every evidence type a policy can require: the built-in six, then its custom types. */

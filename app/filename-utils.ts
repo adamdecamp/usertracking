@@ -163,10 +163,21 @@ export function artifactKindFromFilename(filename:string){
 }
 /** What the built-in rules alone make of a filename, ignoring every custom type. Used to keep custom codes unambiguous. */
 export function builtInArtifactKindFromFilename(filename:string){return recognizeArtifactKind(filename,false)}
+/**
+ * The built-in types' names as filename words: their filename codes, folder names, and older spellings. A file that
+ * names a built-in type in full is that type even when a custom code also appears in it.
+ */
+export const builtInFilenameNames:readonly string[]=['User_Agreement','DoD_Cyber_Cert','8140_Cert_Memo','Privileged_User_Training_Cert','DTA_Training','8140_Certification_Memo','Privileged_User_Training','GEN_USER_AGREEMENT','GEN_AND_PRIV_AGREEMENT','DTA_Training_Cert'];
+export const builtInNameWordRuns:readonly(readonly string[])[]=builtInFilenameNames.map(customCodeTokens);
+const containsRun=(words:readonly string[],run:readonly string[])=>run.length>0&&words.some((_,start)=>run.every((token,offset)=>words[start+offset]===token));
 /** A custom type's code, found as consecutive words in the part of the name between the organization and the date. */
 function customKindFromDescriptor(descriptor:string){
  const words=fileTokenList(descriptor);
- return customTypes.find(type=>{const code=customCodeTokens(type.code);return code.length>0&&words.some((_,start)=>code.every((token,offset)=>words[start+offset]===token))})?.name;
+ if(builtInNameWordRuns.some(run=>containsRun(words,run)))return undefined;
+ // The longest code found wins, so Badge_Training is not read as Badge.
+ let found:CustomEvidenceType|undefined,foundLength=0;
+ for(const type of customTypes){const code=customCodeTokens(type.code);if(code.length>foundLength&&containsRun(words,code)){found=type;foundLength=code.length}}
+ return found?.name;
 }
 function recognizeArtifactKind(filename:string,includeCustom:boolean){
  const descriptor=filenameDescriptor(filename),tokens=fileTokens(descriptor),compact=compactFilename(descriptor),has=(value:string)=>tokens.has(value);
@@ -179,7 +190,8 @@ function recognizeArtifactKind(filename:string,includeCustom:boolean){
  // DTA Agreement is no longer a recognized artifact; only an explicit "User Agreement" survives a DTA marker.
  const retiredDtaAgreement=(has('DTA')||compact.includes('DATATRANSFERAGENT')||compact.includes('DTAAGREEMENT')||compact.includes('AGREEMENTDTA'))&&!has('USER')&&!compact.includes('USERAGREEMENT');
  let result:string|undefined;
- // A custom code wins over the built-in word rules, which only guess; the SAAR marker still comes first.
+ // A custom code wins over the built-in word rules, which only guess; the SAAR marker and a built-in type named in
+ // full still come first.
  const custom=includeCustom&&customTypes.length?customKindFromDescriptor(descriptor):undefined;
  if(hasSaarMarker(filename))result='SAAR';
  else if(custom)result=custom;

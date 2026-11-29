@@ -67,7 +67,7 @@ import {decodeTrackerManifest,stripDemoData} from './application/manifest-servic
 import {calendarDateIn,complianceTimeZoneFor,isValidTimeZone,registerSystemTimeZones} from './compliance-time-zone';
 import {SystemTimeZoneGate} from './components/TimeZonePrompt';
 import {OrganizationContactsModal} from './components/OrganizationsModal';import {OrganizationStatusModal} from './components/OrganizationStatusModal';
-import {systemEditAuditEntries,systemEditIsUnchanged} from './application/system-edit'; import {customTypeConflict,decodeRequirementPolicy,kindLabelUnder,otherSystemCustomTypes,sameRequirementPolicy} from './domain/requirement-policy';
+import {systemEditAuditEntries,systemEditIsUnchanged} from './application/system-edit'; import {customCodeInsideBuiltInName,customTypeConflict,decodeRequirementPolicy,kindLabelUnder,otherSystemCustomTypes,sameRequirementPolicy} from './domain/requirement-policy';
 import {dashboardStats,issueItemsLabel} from './application/dashboard-stats';
 import {StorageHealthCard} from './components/StorageHealthCard';import {ComplianceBadge} from './components/ComplianceBadge';import {ShareWithOrganizationsModal} from './components/ShareWithOrganizationsModal';import {complianceFilterAll,complianceLabels,matchesComplianceFilter} from './application/user-compliance';
 import {SaveGenerations,staleSyncReviewMessage,staleSyncReviewTitle,syncReviewIsCurrent} from './application/sync-review-guard';
@@ -579,6 +579,8 @@ function duplicateArchiveCandidates(usersToCheck:UserRecord[],evidence:ScannedEv
     // A policy equal to the built-in rules is not stored, so the database only records what a system changed.
     const policyInput=Object.hasOwn(next,'requirementPolicy')?next.requirementPolicy:previous.requirementPolicy,requirementPolicy=policyInput===undefined?undefined:decodeRequirementPolicy(policyInput);if(policyInput!==undefined&&!requirementPolicy)throw new Error('The evidence requirements are not valid. The SAAR must stay required for every user, and each renewal period must be 1 to 120 months.');
     const typeConflict=requirementPolicy?.customTypes&&customTypeConflict(requirementPolicy.customTypes,otherSystemCustomTypes(systems,next.id));if(typeConflict)throw new Error(typeConflict);
+    // A code already saved is kept so the system still saves; a new or changed code must not be part of a built-in name.
+    const savedCodes=new Set((previous.requirementPolicy?.customTypes??[]).map(type=>`${type.name}\u0001${type.code}`)),codeProblem=(requirementPolicy?.customTypes??[]).filter(type=>!savedCodes.has(`${type.name}\u0001${type.code}`)).map(type=>customCodeInsideBuiltInName(type.code)).find(Boolean);if(codeProblem)throw new Error(codeProblem);
     if(requirementPolicy&&!sameRequirementPolicy(requirementPolicy,undefined))updated.requirementPolicy=requirementPolicy;else delete updated.requirementPolicy;
     if(systemEditIsUnchanged(previous,updated))return;
     const root=rootFor(next.id);if(root&&trackerWindow().__activeSystemId!==next.id)throw new Error('Select this information system on the main page before editing its mapped record. This preserves the one-editor lock and verified backup.');

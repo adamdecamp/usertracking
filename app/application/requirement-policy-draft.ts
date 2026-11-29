@@ -1,5 +1,5 @@
 import {artifactKinds,type CustomEvidenceType} from '../filename-utils.ts';
-import {customTypeProblem,decodeRequirementPolicy,defaultDueSoonDays,defaultNoticeClosing,defaultNoticeGreeting,maxClosingLength,maxGreetingLength,maxInstructionLength,noticeTextShape,typeLabelShape,type NoticeWording,defaultRequirementPolicy,defaultRetentionYears,dueSoonDaysUnder,maxCustomTypes,maxDueSoonDays,maxRenewalMonths,maxRetentionYears,retentionYearsUnder,type EvidenceRequirement,type RequirementAudience,type RequirementPolicy} from '../domain/requirement-policy.ts';
+import {customCodeInsideBuiltInName,customTypeProblem,decodeRequirementPolicy,defaultDueSoonDays,defaultNoticeClosing,defaultNoticeGreeting,maxClosingLength,maxGreetingLength,maxInstructionLength,noticeTextShape,typeLabelShape,type NoticeWording,defaultRequirementPolicy,defaultRetentionYears,dueSoonDaysUnder,maxCustomTypes,maxDueSoonDays,maxRenewalMonths,maxRetentionYears,retentionYearsUnder,type EvidenceRequirement,type RequirementAudience,type RequirementPolicy} from '../domain/requirement-policy.ts';
 import {parsePrivilegedTypes} from '../privileged-type-utils.ts';
 
 export type RequirementChoice='Not Required'|RequirementAudience;
@@ -53,7 +53,7 @@ const wholeNumber=(value:string,max:number)=>/^\d+$/.test(value)&&+value>=1&&+va
 export function policyFromDraft(draft:RequirementDraft):{policy:RequirementPolicy}|{error:string}{
  const customTypes:CustomEvidenceType[]=[];
  for(const row of draft.rows.filter(item=>item.custom)){
-  const name=row.kind.trim(),type={name,code:row.code?.trim()||suggestedCode(name)},problem=customTypeProblem(type,customTypes);
+  const name=row.kind.trim(),type={name,code:row.code?.trim()||suggestedCode(name)},problem=customTypeProblem(type,customTypes)??(row.saved?undefined:customCodeInsideBuiltInName(type.code));
   if(problem)return{error:`${name||'New evidence type'}: ${problem}`};
   customTypes.push(type);
  }
