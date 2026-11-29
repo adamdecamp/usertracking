@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {artifactKindFromFilename,artifactStorageFolder,canonicalArtifactKind,canonicalEvidenceFilename,canonicalManualEvidenceFilename,organizationArtifactStorageFolder,registerCustomEvidenceTypes} from '../app/filename-utils.ts';
-import {addedCustomTypes,customCodeInsideBuiltInName,customTypeClashes,customTypeConflict,customTypeProblem,decodeRequirementPolicy,defaultRequirementPolicy,describeRequirementPolicyChange,otherSystemCustomTypes,type RequirementPolicy} from '../app/domain/requirement-policy.ts';
+import {addedCustomTypes,customCodeInsideBuiltInName,customTypeClashes,customTypeConflict,customTypeProblem,decodeRequirementPolicy,removedCustomTypes,defaultRequirementPolicy,describeRequirementPolicyChange,otherSystemCustomTypes,type RequirementPolicy} from '../app/domain/requirement-policy.ts';
 import {builtInRulesKeepingCustomTypes,draftFromPolicy,newCustomRow,policyFromDraft,suggestedCode} from '../app/application/requirement-policy-draft.ts';
 import {evidenceKindsFor,evidenceKindsForSystems,registerSystemRequirementPolicies,requiredKindsForUser} from '../app/user-requirements.ts';
 import {registerSystemTimeZones} from '../app/compliance-time-zone.ts';
@@ -271,4 +271,18 @@ test('notices name each system’s own filename code for a custom type',async()=
  assert.match(individualNotificationBody([{state:'Missing',requirement:'Badge Training'}],1,own),/Format: Last_First_\(ORG\)_BDG_TRN_DDMMMYYYY\.pdf/);
  assert.equal(notificationWordingFor([policy('BADGE'),policy('BDG_TRN')]).codes,undefined,'systems that differ share no code');
  registerSystemRequirementPolicies([]);
+});
+
+test('removing a saved custom type is confirmed first, with how many users have evidence filed under it',()=>{
+ const kept={name:'Badge Training',code:'Badge_Training'},dropped={name:'Gate Pass',code:'GTE_PSS'};
+ const saved:RequirementPolicy={...badgePolicy,customTypes:[kept,dropped]};
+ assert.deepEqual(removedCustomTypes(badgePolicy,saved),[dropped]);
+ assert.deepEqual(removedCustomTypes(saved,saved),[],'an unchanged save removes nothing');
+ assert.deepEqual(removedCustomTypes(badgePolicy,undefined),[],'a system with no saved types removes nothing');
+ const modal=read('../app/components/SystemsModal.tsx'),page=read('../app/page.tsx'),editor=read('../app/components/RequirementPolicyEditor.tsx');
+ assert.match(modal,/if\(typeConflict\)\{setEditError\(typeConflict\);return\}if\(!\(await confirmRemovedTypes\(system,requirements\.policy\)\)\)return;setBusy\(system\.id\);/,'the confirmation comes before anything is saved');
+ assert.match(modal,/user\.systemId===system\.id&&user\.artifacts\.some\(artifact=>artifact\.kind===name\)/);
+ assert.match(modal,/Adding the type back with the same name and filename code makes that evidence count again\./);
+ assert.match(page,/<SystemsModal systems=\{systems\} users=\{users\} setSystems=\{setSystems\}/);
+ assert.doesNotMatch(editor,/remove it and add a new type/,'the hint no longer suggests remove-and-re-add to change a code');
 });
