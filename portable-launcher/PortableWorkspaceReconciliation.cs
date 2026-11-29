@@ -9,7 +9,7 @@ internal sealed partial class PortableStorage
     private string LocalWorkspaceRoot(string systemId)
     {
         string sharedRoot = Root(systemId), parent = Path.GetDirectoryName(mappingCachePath);
-        if (String.IsNullOrWhiteSpace(parent)) parent = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InformationSystemUserTracker");
+        if (String.IsNullOrWhiteSpace(parent)) parent = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AUDIT", "Tracker");
         string rootKey = Sha256(Path.GetFullPath(sharedRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToUpperInvariant()).Substring(0, 24), workspace = Path.Combine(parent, "Local Workspaces", rootKey);
         if (workspace.Length > 120) workspace = Path.Combine(parent, "W", rootKey.Substring(0, 16));
         Directory.CreateDirectory(workspace);bool harden;lock (localWorkspaceAclGate) harden = hardenedLocalWorkspaces.Add(workspace);

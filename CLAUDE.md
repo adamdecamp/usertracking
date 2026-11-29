@@ -38,7 +38,7 @@ pnpm exec playwright test
 - `starterSystems` and `starterUsers` in `app/page.tsx` must stay empty arrays.
 - System and user records must never be persisted to `localStorage`.
 - Never commit runtime data or synthetic test packages: `information-system-user-tracker.json`, `tracker-active-session.json`, `tracker-exclusive-session.lock`, or anything under `Organizations/`, `User Evidence/`, `System/`, `Error Reports/`, `Audit Logs/`, `backup/`, `Reports/`, `Archive Review/`, `test-data/`, or `test-evidence-package/`.
-- The release package may contain only `RAPTOR.exe`, `RAPTOR-Executive-Capability-Summary.pdf`, and `SHA256SUMS.txt`.
+- The release package may contain only `AUDIT.exe`, `AUDIT-Executive-Capability-Summary.pdf`, and `SHA256SUMS.txt`.
 
 ## Workflow
 

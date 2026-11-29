@@ -65,7 +65,7 @@ internal static class OutlookDraftFallback
 
     internal static string Open(string to, IEnumerable<string> bcc, string subject, string htmlBody, string plainBody, IEnumerable<string> attachmentPaths, string cc = "")
     {
-        string directory = Path.Combine(Path.GetTempPath(), "RAPTOR", "Drafts");Directory.CreateDirectory(directory);string path = Path.Combine(directory, "RAPTOR-Draft-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffZ") + ".eml");File.WriteAllBytes(path, BuildEml(to, bcc, subject, htmlBody, attachmentPaths, cc));
+        string directory = Path.Combine(Path.GetTempPath(), "AUDIT", "Drafts");Directory.CreateDirectory(directory);string path = Path.Combine(directory, "AUDIT-Draft-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffZ") + ".eml");File.WriteAllBytes(path, BuildEml(to, bcc, subject, htmlBody, attachmentPaths, cc));
         try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });return "EML fallback"; }
         catch
         {

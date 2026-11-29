@@ -68,21 +68,21 @@ if ($compressedAssetBytes -gt 2MB) { throw "Portable browser assets exceed the 2
 [System.IO.File]::WriteAllLines($assetManifest, $assetManifestLines, (New-Object System.Text.UTF8Encoding($false)))
 $faviconSource = Join-Path $projectRoot "public\favicon.ico"
 $faviconCompressed = Join-Path $embeddedRoot "favicon.ico.gz"
-if (-not (Test-Path -LiteralPath $faviconSource)) { throw "The R.A.P.T.O.R. browser favicon was not found." }
+if (-not (Test-Path -LiteralPath $faviconSource)) { throw "The A.U.D.I.T. browser favicon was not found." }
 Compress-Asset $faviconSource $faviconCompressed
 $brandLogoSource = Join-Path $projectRoot "public\raptor-icon.png"
 $brandLogoCompressed = Join-Path $embeddedRoot "raptor-icon.png.gz"
-if (-not (Test-Path -LiteralPath $brandLogoSource)) { throw "The R.A.P.T.O.R. page logo was not found." }
+if (-not (Test-Path -LiteralPath $brandLogoSource)) { throw "The A.U.D.I.T. page logo was not found." }
 Compress-Asset $brandLogoSource $brandLogoCompressed
 
 $compiler = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if (-not (Test-Path -LiteralPath $compiler)) { throw "The Windows C# compiler was not found." }
-$executable = Join-Path $outputRoot "RAPTOR.exe"
-$executiveSummary = Join-Path $outputRoot "RAPTOR-Executive-Capability-Summary.pdf"
+$executable = Join-Path $outputRoot "AUDIT.exe"
+$executiveSummary = Join-Path $outputRoot "AUDIT-Executive-Capability-Summary.pdf"
 $manifest = Join-Path $portableRoot "app.manifest"
 $icon = Join-Path $portableRoot "RAPTOR.ico"
 if (-not (Test-Path -LiteralPath $manifest)) { throw "The Windows application manifest was not found." }
-if (-not (Test-Path -LiteralPath $icon)) { throw "The R.A.P.T.O.R. Windows application icon was not found." }
+if (-not (Test-Path -LiteralPath $icon)) { throw "The A.U.D.I.T. Windows application icon was not found." }
 $compilerArgs = New-Object System.Collections.Generic.List[string]
 @('/nologo', '/target:winexe', '/platform:x64', "/out:$executable", "/win32manifest:$manifest", "/win32icon:$icon", '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll', '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll', '/reference:System.Security.dll', "/resource:$webRoot\index.html,Tracker.Index", "/resource:$assetManifest,Tracker.AssetManifest", "/resource:$faviconCompressed,Tracker.Favicon", "/resource:$brandLogoCompressed,Tracker.BrandLogo") | ForEach-Object { $compilerArgs.Add($_) }
 $assetResourceArgs | ForEach-Object { $compilerArgs.Add($_) }
@@ -120,11 +120,11 @@ $compilerArgs.Add('/warn:4')
 $compilerArgs.Add('/warnaserror+')
 & $compiler $compilerArgs
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $executable)) { throw "Standalone launcher compilation failed." }
-if ((Get-Item -LiteralPath $executable).Length -gt 3MB) { throw "RAPTOR.exe exceeds the 3 MB lightweight release budget." }
+if ((Get-Item -LiteralPath $executable).Length -gt 3MB) { throw "AUDIT.exe exceeds the 3 MB lightweight release budget." }
 
 & (Get-Command node.exe -ErrorAction Stop).Source --experimental-strip-types (Join-Path $projectRoot "scripts\New-ExecutiveSummaryPdf.ts") --output $executiveSummary
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $executiveSummary)) { throw "Executive summary PDF generation failed." }
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $executable).Hash.ToLowerInvariant()
 $summaryHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $executiveSummary).Hash.ToLowerInvariant()
-Set-Content -LiteralPath (Join-Path $outputRoot "SHA256SUMS.txt") -Encoding ascii -Value @("$hash  RAPTOR.exe", "$summaryHash  RAPTOR-Executive-Capability-Summary.pdf")
+Set-Content -LiteralPath (Join-Path $outputRoot "SHA256SUMS.txt") -Encoding ascii -Value @("$hash  AUDIT.exe", "$summaryHash  AUDIT-Executive-Capability-Summary.pdf")
 Write-Host "Built $executable ($((Get-Item -LiteralPath $executable).Length) bytes)"

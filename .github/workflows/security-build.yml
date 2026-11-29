@@ -83,7 +83,7 @@ jobs:
         with:
           path: .
           format: spdx-json
-          output-file: artifacts/raptor-user-tracker.spdx.json
+          output-file: artifacts/audit-user-tracker.spdx.json
           upload-artifact: false
 
       - name: Upload unsigned validation build
@@ -91,10 +91,10 @@ jobs:
         with:
           name: unsigned-validation-build
           path: |
-            release/RAPTOR.exe
-            release/RAPTOR-Executive-Capability-Summary.pdf
+            release/AUDIT.exe
+            release/AUDIT-Executive-Capability-Summary.pdf
             release/SHA256SUMS.txt
-            artifacts/raptor-user-tracker.spdx.json
+            artifacts/audit-user-tracker.spdx.json
           if-no-files-found: error
           retention-days: 7
 
@@ -120,8 +120,8 @@ jobs:
         continue-on-error: true
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-path: release/RAPTOR.exe
-          sbom-path: artifacts/raptor-user-tracker.spdx.json
+          subject-path: release/AUDIT.exe
+          sbom-path: artifacts/audit-user-tracker.spdx.json
 
       - name: Wait before retrying SBOM attestation
         if: github.event_name != 'pull_request' && steps.attest_sbom.outcome == 'failure'
@@ -132,8 +132,8 @@ jobs:
         if: github.event_name != 'pull_request' && steps.attest_sbom.outcome == 'failure'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-path: release/RAPTOR.exe
-          sbom-path: artifacts/raptor-user-tracker.spdx.json
+          subject-path: release/AUDIT.exe
+          sbom-path: artifacts/audit-user-tracker.spdx.json
 
       - name: Attest release build provenance
         if: github.event_name != 'pull_request'
@@ -142,8 +142,8 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: |
-            release/RAPTOR.exe
-            release/RAPTOR-Executive-Capability-Summary.pdf
+            release/AUDIT.exe
+            release/AUDIT-Executive-Capability-Summary.pdf
             release/SHA256SUMS.txt
 
       - name: Wait before retrying release provenance attestation
@@ -156,6 +156,6 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: |
-            release/RAPTOR.exe
-            release/RAPTOR-Executive-Capability-Summary.pdf
+            release/AUDIT.exe
+            release/AUDIT-Executive-Capability-Summary.pdf
             release/SHA256SUMS.txt

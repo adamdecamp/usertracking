@@ -22,7 +22,7 @@ export function organizationCsv(system:SystemRecord,activeUsers:readonly UserRec
 export function organizationCsvEmail(system:SystemRecord,organization:string,asOf:Date,rowCount:number,notCompliant:number){
  return{
   subject:outlookDraftSubject('For Review',system.name,'Compliance Spreadsheet',organization).slice(0,200),
-  body:`Sir/Ma'am,\n\nAttached is the R.A.P.T.O.R. compliance spreadsheet for ${organization} on ${system.name} as of ${systemDate(system,asOf)}. It lists ${rowCount} active user${rowCount===1?'':'s'}, one per row, with Compliance first so it can be filtered in Excel; ${notCompliant} ${notCompliant===1?'is':'are'} not compliant. Disabled users and other organizations are not included.\n\nPlease review any requirement shown as missing, due, or overdue and send updated documents to the system administration team. Contact us if a record appears incorrect.`,
+  body:`Sir/Ma'am,\n\nAttached is the A.U.D.I.T. compliance spreadsheet for ${organization} on ${system.name} as of ${systemDate(system,asOf)}. It lists ${rowCount} active user${rowCount===1?'':'s'}, one per row, with Compliance first so it can be filtered in Excel; ${notCompliant} ${notCompliant===1?'is':'are'} not compliant. Disabled users and other organizations are not included.\n\nPlease review any requirement shown as missing, due, or overdue and send updated documents to the system administration team. Contact us if a record appears incorrect.`,
  };
 }
 
@@ -33,13 +33,13 @@ export function organizationStatusPayload(system:SystemRecord,users:readonly Use
  return{format:organizationStatusPackageFormat,version:organizationStatusPackageVersion,generatedAtUtc:generatedAt.toISOString(),applicationVersion,ruleSetVersion:complianceRuleSetVersion,system:{id:system.id,name:system.name,type:system.type,...(system.requirementPolicy?{requirementPolicy:system.requirementPolicy}:{}),...(system.timeZone?{timeZone:system.timeZone}:{})},organization,users:organizationUsers.map(user=>({id:user.id,last:user.last,first:user.first,middle:user.middle,email:user.email,disabled:user.disabled,roles:[...user.roles],privilegedTypes:[...user.privilegedTypes],artifacts:user.artifacts.map(artifact=>({kind:canonicalArtifactKind(artifact.kind),filename:artifact.filename})),exceptions:(user.exceptions??[]).filter(item=>!item.revokedAt).map(item=>({artifact:item.artifact,reason:item.reason,expiresOn:item.expiresOn}))}))};
 }
 
-export const organizationStatusFilename=(system:SystemRecord,organization:string,when=new Date())=>`${shareFilePart(system.name,60)}_${shareFilePart(organization,60)}_RAPTOR_Status_${day(system,when)}.raptor-status.json`;
+export const organizationStatusFilename=(system:SystemRecord,organization:string,when=new Date())=>`${shareFilePart(system.name,60)}_${shareFilePart(organization,60)}_AUDIT_Status_${day(system,when)}.raptor-status.json`;
 
 /** Subject and message for one organization's Status File. */
 export function organizationStatusEmail(system:SystemRecord,organization:string,counts:{total:number;active:number;disabled:number},generatedAt:string,encrypted:boolean){
  const protection=encrypted?' The attachment is passphrase-encrypted; provide the passphrase through a separate approved channel.':'';
  return{
   subject:outlookDraftSubject('For Review',system.name,'User Status Snapshot',organization),
-  body:`Sir/Ma'am,\n\nAttached is the R.A.P.T.O.R. user-status snapshot for ${organization} on ${system.name}. It contains ${counts.total} user records (${counts.active} active and ${counts.disabled} disabled) and was generated ${generatedAt}.\n\nOpen the attached .raptor-status.json file with the R.A.P.T.O.R. portable application, then choose Open Organization Status File (Open Organization Snapshot in older versions). The snapshot is read-only and checked for file damage when opened.${protection} It does not contain evidence documents, shared-folder paths, audit logs, or records from other organizations.\n\nPlease contact the system administration team if a record appears incorrect.`,
+  body:`Sir/Ma'am,\n\nAttached is the A.U.D.I.T. user-status snapshot for ${organization} on ${system.name}. It contains ${counts.total} user records (${counts.active} active and ${counts.disabled} disabled) and was generated ${generatedAt}.\n\nOpen the attached .raptor-status.json file with the A.U.D.I.T. portable application, then choose Open Organization Status File (Open Organization Snapshot in older versions). The snapshot is read-only and checked for file damage when opened.${protection} It does not contain evidence documents, shared-folder paths, audit logs, or records from other organizations.\n\nPlease contact the system administration team if a record appears incorrect.`,
  };
 }

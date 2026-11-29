@@ -1,5 +1,5 @@
 /**
- * Stable domain records used by every R.A.P.T.O.R. layer.
+ * Stable domain records used by every A.U.D.I.T. layer.
  *
  * Keep browser handles, HTTP response shapes, and storage paths out of this
  * module. Those concerns belong to the presentation and infrastructure layers.

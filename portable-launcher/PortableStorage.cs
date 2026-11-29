@@ -341,8 +341,8 @@ internal sealed partial class PortableStorage : IDisposable
     public PortableStorage(string currentActor, string cachePath = null)
     {
         actor = CleanLine(currentActor, 500);
-        // Keep the legacy cache directory so R.A.P.T.O.R. restores existing mappings without migration or remapping.
-        mappingCachePath = String.IsNullOrWhiteSpace(cachePath) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InformationSystemUserTracker", "folder-mappings.json") : Path.GetFullPath(cachePath);
+        // A.U.D.I.T. keeps its own mappings, apart from R.A.P.T.O.R.'s, so the two editions never open each other's systems by accident.
+        mappingCachePath = String.IsNullOrWhiteSpace(cachePath) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AUDIT", "Tracker", "folder-mappings.json") : Path.GetFullPath(cachePath);
         LoadMappingCache();
         backupTimer = new Timer(delegate { try { FlushDueBackups(false); } catch { } }, null, TimeSpan.FromSeconds(BackupCoalesceSeconds), TimeSpan.FromSeconds(BackupCoalesceSeconds));
     }
@@ -426,7 +426,7 @@ internal sealed partial class PortableStorage : IDisposable
         string full = NormalizeRootPath(path);
         if (!DirectoryExistsWithRetry(full)) throw new DirectoryNotFoundException("The selected system folder is unavailable after network-aware retries.");
         string manifestPath = Path.Combine(full, SystemDirectoryName, ManifestFilename);
-        if (!File.Exists(manifestPath)) throw new FileNotFoundException("The selected folder does not contain an initialized R.A.P.T.O.R. system database.");
+        if (!File.Exists(manifestPath)) throw new FileNotFoundException("The selected folder does not contain an initialized A.U.D.I.T. system database.");
         bool manifestCacheHit;string manifestText = ReadManifestOptimized(full, manifestPath, out manifestCacheHit);
         bool localWorkspaceRemapped = false;
         lock (mapGate)
@@ -555,7 +555,7 @@ internal sealed partial class PortableStorage : IDisposable
         else if (String.Equals(templateType, "user-agreement", StringComparison.Ordinal)) source = ResolveUserAgreementTemplate(systemId);
         else throw new InvalidDataException("The requested Outlook template type is invalid.");
         byte[] bytes = ReadAllBytesWithRetry(source, EvidenceLimit);
-        string directory = Path.Combine(Path.GetTempPath(), "RAPTOR", "Outlook Attachments", Guid.NewGuid().ToString("N")), destination = Path.Combine(directory, Path.GetFileName(source));
+        string directory = Path.Combine(Path.GetTempPath(), "AUDIT", "Outlook Attachments", Guid.NewGuid().ToString("N")), destination = Path.Combine(directory, Path.GetFileName(source));
         try
         {
             Directory.CreateDirectory(directory);
@@ -1212,7 +1212,7 @@ internal sealed partial class PortableStorage : IDisposable
                     if (pendingBackups.TryGetValue(pending.SystemId, out current) && Object.ReferenceEquals(current, pending)) pendingBackups.Remove(pending.SystemId);
                 }
             }
-            catch (Exception error) { if (!pending.FailureReported) { pending.FailureReported = true;try { StoreErrorReport(pending.SystemId, "error-report-" + DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".txt", "R.A.P.T.O.R. Error Entry\r\nGeneration Time UTC: " + DateTime.UtcNow.ToString("o") + "\r\nContext: Deferred backup or CSV flush failure.\r\nDetails: " + error); } catch { } }if (force) throw; }
+            catch (Exception error) { if (!pending.FailureReported) { pending.FailureReported = true;try { StoreErrorReport(pending.SystemId, "error-report-" + DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".txt", "A.U.D.I.T. Error Entry\r\nGeneration Time UTC: " + DateTime.UtcNow.ToString("o") + "\r\nContext: Deferred backup or CSV flush failure.\r\nDetails: " + error); } catch { } }if (force) throw; }
         }
     }
 
@@ -1648,7 +1648,7 @@ internal sealed partial class PortableStorage : IDisposable
     private string LocalCacheParent()
     {
         string parent = Path.GetDirectoryName(mappingCachePath);
-        return String.IsNullOrWhiteSpace(parent) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InformationSystemUserTracker") : parent;
+        return String.IsNullOrWhiteSpace(parent) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AUDIT", "Tracker") : parent;
     }
 
     // Performance Diagnostics was removed. Its timing logs sat in a "Performance" folder under this Windows
@@ -1854,7 +1854,7 @@ internal sealed partial class PortableStorage : IDisposable
     private string EvidenceValidationCacheDirectory(string root)
     {
         string baseDirectory = Path.GetDirectoryName(mappingCachePath);
-        if (String.IsNullOrWhiteSpace(baseDirectory)) baseDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InformationSystemUserTracker");
+        if (String.IsNullOrWhiteSpace(baseDirectory)) baseDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AUDIT", "Tracker");
         string rootKey = Sha256(Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToUpperInvariant()).Substring(0, 12), directory = Path.Combine(baseDirectory, "ev", rootKey);
         Directory.CreateDirectory(directory);return directory;
     }
@@ -3262,7 +3262,7 @@ internal sealed partial class PortableStorage : IDisposable
         if (version == 6) { value["version"] = 7;version = 7; }if (version == 7) { value["version"] = 8;version = 8; }if (version == 8) { value["version"] = 9;version = 9; }if (version == 9) { value["version"] = 10;version = 10; }if (version == 10) { value["version"] = 11;version = 11; } // v7 adds optional systems[].timeZone, v8 optional systems[].organizationContacts, v9 optional systems[].pendingEvidenceMoves, v10 optional users[].complianceLog, and v11 optional systems[].requirementPolicy; older clients drop them, so they must refuse newer versions.
         if (version != 11 || !value.ContainsKey("systems") || !value.ContainsKey("users") || !value.ContainsKey("recognitionAliases")) throw new InvalidDataException("The database manifest format is invalid or uses a newer unsupported schema.");
         string minimumVersion = RequiredBoundedString(value, "minimumApplicationVersion", 40, false, "database"), lastWriterVersion = RequiredBoundedString(value, "lastWriterVersion", 40, false, "database");
-        if (CompareApplicationVersions(minimumVersion, CurrentApplicationVersion) > 0) throw new InvalidDataException("This shared system requires R.A.P.T.O.R. " + CleanLine(minimumVersion, 40) + " or newer. Install the current approved release before opening this system.");
+        if (CompareApplicationVersions(minimumVersion, CurrentApplicationVersion) > 0) throw new InvalidDataException("This shared system requires A.U.D.I.T. " + CleanLine(minimumVersion, 40) + " or newer. Install the current approved release before opening this system.");
         if (!ValidApplicationVersion(lastWriterVersion)) throw new InvalidDataException("The database manifest contains an invalid writer version.");
         object[] systems = ObjectArray(value["systems"]), users = ObjectArray(value["users"]);
         if (systems.Length > 1000 || users.Length > 100000) throw new InvalidDataException("The database manifest exceeds its record limits.");

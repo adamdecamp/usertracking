@@ -10,10 +10,10 @@ export function LegacyWorkspaceRecoveryPanel({storageId,logicalSystemId,status,o
  const screen=useRef<HTMLDivElement>(null);useFocusTrap(screen);
  const runExport=async()=>{setBusy('export');setError('');try{setReviewPackage(await exportLegacyWorkspaceRecovery(storageId,logicalSystemId))}catch(value){setError(value instanceof Error?value.message:'The protected review package could not be created.')}finally{setBusy('')}};
  const runReset=async()=>{setBusy('reset');setError('');try{await onRecovered(await resetLegacyWorkspaceRecovery(storageId,logicalSystemId))}catch(value){setError(value instanceof Error?value.message:'The protected workspace could not be recovered.')}finally{setBusy('')}};
- const runReadOnly=async()=>{setBusy('readonly');setError('');try{await onContinueReadOnly()}catch(value){setError(value instanceof Error?value.message:'R.A.P.T.O.R. could not continue in Read-Only mode.')}finally{setBusy('')}};
+ const runReadOnly=async()=>{setBusy('readonly');setError('');try{await onContinueReadOnly()}catch(value){setError(value instanceof Error?value.message:'A.U.D.I.T. could not continue in Read-Only mode.')}finally{setBusy('')}};
  return <div className="backdrop" role="presentation"><div ref={screen} tabIndex={-1} className="modal" role="dialog" aria-modal="true" aria-labelledby="legacy-recovery-title">
   <p className="eyebrow">Protected Local Recovery</p><h2 id="legacy-recovery-title">Recover Legacy Workspace</h2>
-  <p>This computer has unsent local changes from an older R.A.P.T.O.R. release, and another operator has since updated the verified shared master. R.A.P.T.O.R. blocked a stale overwrite.</p>
+  <p>This computer has unsent local changes from an older A.U.D.I.T. release, and another operator has since updated the verified shared master. A.U.D.I.T. blocked a stale overwrite.</p>
   <div className="notice"><strong>{status.systemName}</strong><br/>{status.userCount} local user record{status.userCount===1?'':'s'} · Last local save {status.savedAtUtc?new Date(status.savedAtUtc).toLocaleString():'Unknown'}<br/><small>Shared database and evidence files will not be changed by either recovery option.</small></div>
   <h3>1. Preserve For Review</h3><p>Create a SHA-256-verified local ZIP containing the stale local database and recovery details. Evidence remains preserved in the protected local workspace.</p>
   <button type="button" disabled={!!busy} onClick={()=>void runExport()}>{busy==='export'?'Creating Review Package…':'Export Preserved Workspace For Review'}</button>

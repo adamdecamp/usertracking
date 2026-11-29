@@ -28,7 +28,7 @@ test('requires an explicit access choice and opens a read-only session',async({p
  // A cold Windows or CI launch can spend several seconds starting the local
  // launcher handshake before the access gate closes.
  await expect(gate).toBeHidden({timeout:15_000});
- await expect(page.getByRole('heading',{name:'R.A.P.T.O.R.'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'A.U.D.I.T.'})).toBeVisible();
  await expect(page.getByText('Read-Only Access',{exact:true}).first()).toBeVisible();
  await expect(page.getByRole('button',{name:'+ Add User'})).toHaveCount(0);
 });
@@ -51,7 +51,7 @@ test('opens every dashboard menu without blanking the application',async({page})
  await expect(page.getByRole('button',{name:'Color Scheme'})).toBeVisible();
  await expect(page.getByRole('button',{name:'Performance'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'Release Health'})).toHaveCount(0);
- await expect(page.getByRole('heading',{name:'R.A.P.T.O.R.'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'A.U.D.I.T.'})).toBeVisible();
  expect(pageErrors).toEqual([]);
 });
 
@@ -88,7 +88,7 @@ test('opens an integrity-checked organization snapshot as a populated read-only 
   buffer:Buffer.from(JSON.stringify(statusPackage)),
  });
  await expect(page.getByRole('dialog',{name:'Choose Your Access'})).toBeHidden();
- await expect(page.getByRole('heading',{name:'E2E Information System — GOV Snapshot'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'E2E Information System — GOV Snapshot',exact:true})).toBeVisible();
  await expect(page.getByText('Shaw, Vivian A')).toBeVisible();
  await expect(page.getByText('vivian.shaw@example.test')).toBeVisible();
  await expect(page.getByText(organizationStatusTrustNote(false))).toBeVisible();
@@ -119,11 +119,15 @@ test('a color scheme applies at once, closes without a prompt, and is remembered
  await page.goto('/');
  await page.getByRole('dialog',{name:'Choose Your Access'}).getByRole('button',{name:'Read-Only Access'}).click();
  expect(await brandColor()).toBe('');
+ const shownBrandColor=()=>page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--rc-277457').trim());
+ // A.U.D.I.T. is blue from the first paint, with no scheme saved.
+ expect(await shownBrandColor()).toBe('#274874');
  await page.getByText('System Tools',{exact:true}).click();
  await page.getByRole('button',{name:'Color Scheme'}).click();
  const schemes=page.getByRole('dialog',{name:'Color Scheme'});
- await schemes.getByRole('radio',{name:/Navy Blue/}).check();
- expect(await brandColor()).not.toBe('');
+ await schemes.getByRole('radio',{name:/^Green/}).check();
+ // Green brings back the R.A.P.T.O.R. colors.
+ expect(await brandColor()).toBe('#277457');
  await page.keyboard.press('Escape');
  await expect(schemes).toBeHidden();
  expect(dialogs).toEqual([]);
@@ -135,6 +139,7 @@ test('a color scheme applies at once, closes without a prompt, and is remembered
  await page.getByRole('button',{name:'Color Scheme'}).click();
  await page.getByRole('dialog',{name:'Color Scheme'}).getByRole('button',{name:'Restore Original Colors'}).click();
  expect(await brandColor()).toBe('');
+ expect(await shownBrandColor()).toBe('#274874');
 });
 
 test('the compliance trend chart offers 3, 6, 9, and 12 months and reflects an organization status file',async({page})=>{

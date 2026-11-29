@@ -14,7 +14,7 @@ internal sealed partial class PortableStorage
     private string OutlookSendFromPath()
     {
         string parent = Path.GetDirectoryName(mappingCachePath);
-        if (String.IsNullOrWhiteSpace(parent)) parent = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InformationSystemUserTracker");
+        if (String.IsNullOrWhiteSpace(parent)) parent = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AUDIT", "Tracker");
         Directory.CreateDirectory(parent);
         return Path.Combine(parent, "outlook-send-from.json");
     }

@@ -69,7 +69,7 @@ test('operator logoff arms launcher shutdown before final network publication',(
  const logoff=page.slice(page.indexOf('async function logOff()'),page.indexOf('async function reconnect'));
  assert.ok(logoff.indexOf("'/api/logoff'")<logoff.indexOf('publishForShutdown'));
  assert.match(logoff,/syncAbort\.current\?\.abort\(\)/);
- assert.match(logoff,/You may close this window; R\.A\.P\.T\.O\.R\. will finish publishing in the system tray/);
+ assert.match(logoff,/You may close this window; A\.U\.D\.I\.T\. will finish publishing in the system tray/);
  assert.match(launcher,/\/api\/logoff[\s\S]*?SetLongOperation\(true\);RequestShutdown\("operator-logoff"\)/);
  assert.match(logoff,/finally\{[\s\S]*?shutdown-ready/);
 });

@@ -32,7 +32,7 @@ test('shared file names and the email date use the information system\'s calenda
   assert.equal(systemDate(system,evening),'2026-11-26');
   assert.equal(organizationCsv(system,users,['GOV'],evening).filename,'Test System_GOV_Compliance_20261126.csv');
   assert.match(organizationCsvEmail(system,'GOV',evening,2,0).body,/as of 2026-11-26\./);
-  assert.equal(organizationStatusFilename(system,'GOV',evening),'Test System_GOV_RAPTOR_Status_20261126.raptor-status.json');
+  assert.equal(organizationStatusFilename(system,'GOV',evening),'Test System_GOV_AUDIT_Status_20261126.raptor-status.json');
   registerSystemTimeZones([{id:'s1',timeZone:'Asia/Tokyo'}]);
   assert.equal(organizationCsv(system,users,['GOV'],evening).filename,'Test System_GOV_Compliance_20261127.csv');
  }finally{registerSystemTimeZones([])}
@@ -56,7 +56,7 @@ test('each organization gets its own Status File with its active and disabled us
  assert.deepEqual(payload.users.map(item=>[item.last,item.disabled]),[['Ames',false],['Birch',true],['Drake',false]]);
  assert.equal(payload.organization,'GOV');assert.equal(payload.generatedAtUtc,'2026-11-26T12:00:00.000Z');
  assert.equal(JSON.stringify(payload).includes('Organizations/'),false,'no shared-folder paths are included');
- assert.equal(organizationStatusFilename(system,'GOV',asOf),'Test System_GOV_RAPTOR_Status_20261126.raptor-status.json');
+ assert.equal(organizationStatusFilename(system,'GOV',asOf),'Test System_GOV_AUDIT_Status_20261126.raptor-status.json');
  assert.throws(()=>organizationStatusPayload(system,users,'NONE',asOf),/has User Directory records/);
  const email=organizationStatusEmail(system,'GOV',{total:3,active:2,disabled:1},payload.generatedAtUtc,false);
  assert.equal(email.subject,'For Review — Test System — User Status Snapshot — GOV');

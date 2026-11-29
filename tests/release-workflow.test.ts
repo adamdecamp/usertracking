@@ -31,10 +31,10 @@ test('retries transient GitHub attestation service failures without weakening th
  assert.match(release,/Retry signed release provenance attestation[\s\S]*?SHA256SUMS\.txt/);
 });
 
-test('packages the R.A.P.T.O.R. brand and application icons consistently',()=>{
+test('packages the A.U.D.I.T. brand and application icons consistently',()=>{
  for(const source of [validation,release,buildScript]){
-  assert.match(source,/RAPTOR\.exe/);
-  assert.match(source,/RAPTOR-Executive-Capability-Summary\.pdf/);
+  assert.match(source,/AUDIT\.exe/);
+  assert.match(source,/AUDIT-Executive-Capability-Summary\.pdf/);
   assert.doesNotMatch(source,/InformationSystemUserTracker\.exe/);
  }
  assert.match(buildScript,/win32icon:\$icon/);
@@ -49,11 +49,11 @@ test('packages the R.A.P.T.O.R. brand and application icons consistently',()=>{
  assert.doesNotMatch(page,/Disable user completed with missing evidence files/);
  assert.match(page,/formatDeleteUserCompletionAudit/);
  assert.match(deletionService,/already-missing evidence reference/);
- assert.match(dashboard,/<h1>R\.A\.P\.T\.O\.R\.<\/h1>/);
- assert.match(dashboard,/Role-Based Access Personnel Tracking &amp; Oversight Registry/);
+ assert.match(dashboard,/<h1>A\.U\.D\.I\.T\.<\/h1>/);
+ assert.match(dashboard,/Automated User Data Integration and Tracking/);
  assert.match(dashboard,/src="\/raptor-icon\.png"/);
- assert.match(layout,/R\.A\.P\.T\.O\.R\. — Role-Based Access Personnel Tracking & Oversight Registry/);
- assert.match(guide,/R\.A\.P\.T\.O\.R\. User Guide/);
+ assert.match(layout,/A\.U\.D\.I\.T\. — Automated User Data Integration and Tracking/);
+ assert.match(guide,/A\.U\.D\.I\.T\. User Guide/);
  assert.match(guide,/src="\/raptor-icon\.png"/);
  for(const asset of ['../public/raptor-icon.png','../public/favicon.ico','../portable-launcher/RAPTOR.ico']){
   const url=new URL(asset,import.meta.url);
@@ -67,10 +67,10 @@ test('future version tags publish a verified formal GitHub Release',()=>{
  assert.match(release,/pnpm audit --audit-level low --ignore GHSA-fc5q-39xc-vjpf/);
  assert.match(release,/gh release create "\$\{\{ github\.ref_name \}\}"/);
  for(const asset of [
-  'release\\RAPTOR.exe',
-  'release\\RAPTOR-Executive-Capability-Summary.pdf',
+  'release\\AUDIT.exe',
+  'release\\AUDIT-Executive-Capability-Summary.pdf',
   'release\\SHA256SUMS.txt',
-  'artifacts\\raptor-user-tracker.spdx.json',
+  'artifacts\\audit-user-tracker.spdx.json',
  ]){
   assert.ok(release.includes(`"${asset}"`),asset);
  }
