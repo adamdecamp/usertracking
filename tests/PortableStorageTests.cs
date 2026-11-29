@@ -953,6 +953,19 @@ internal static class PortableStorageTests
         storage.SaveManifest("mapping-key", DatabaseWithTimeZone("first@example.mil", "America/Denver"));
         string zonedManifest = storage.ReadManifest("mapping-key"), zonedCatalog = File.ReadAllText(Path.Combine(root, "System", "information-system-user-tracker.json"), Encoding.UTF8);
         Assert(zonedManifest.Contains("\"timeZone\":\"America/Denver\"") && zonedManifest.Contains("\"version\":10") && zonedCatalog.Contains("\"version\":7"), "A system time zone must survive the sharded catalog round trip as manifest v9 in catalog v7.");
+        // A catalog A.U.D.I.T. wrote (v8) is refused with a message naming A.U.D.I.T., and nothing on the share changes.
+        string catalogPath = Path.Combine(root, "System", "information-system-user-tracker.json"), catalogChecksumPath = catalogPath + ".sha256";
+        byte[] r5Catalog = File.ReadAllBytes(catalogPath), r5Checksum = File.ReadAllBytes(catalogChecksumPath);
+        byte[] auditCatalog = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(r5Catalog).Replace("\"version\":7", "\"version\":8"));
+        File.WriteAllBytes(catalogPath, auditCatalog);
+        using (var sha = System.Security.Cryptography.SHA256.Create()) File.WriteAllText(catalogChecksumPath, BitConverter.ToString(sha.ComputeHash(auditCatalog)).Replace("-", "").ToLowerInvariant() + "  information-system-user-tracker.json", Encoding.ASCII);
+        string auditRefusal = null;try { storage.ReadManifest("mapping-key"); } catch (InvalidDataException error) { auditRefusal = error.Message; }
+        bool auditWriteRefused = false;try { storage.SaveManifest("mapping-key", DatabaseWithTimeZone("first@example.mil", "America/Denver")); } catch (InvalidDataException) { auditWriteRefused = true; }
+        Assert(auditRefusal == PortableStorage.ConvertedToAuditEditionMessage && auditWriteRefused && File.ReadAllBytes(catalogPath).SequenceEqual(auditCatalog), "R.A.P.T.O.R. must refuse to read or save a system A.U.D.I.T. has converted, so its per-system rules are never dropped.");
+        string mappingsWithConverted = storage.CachedMappings(false);
+        Assert(mappingsWithConverted.Contains("\"convertedToAudit\":[\"" + new DirectoryInfo(root).Name + "\"]") && !mappingsWithConverted.Contains("\"storageId\":\"mapping-key\""), "Startup must name a converted folder instead of silently dropping it.");
+        File.WriteAllBytes(catalogPath, r5Catalog);File.WriteAllBytes(catalogChecksumPath, r5Checksum);
+        Assert(storage.ReadManifest("mapping-key").Contains("\"timeZone\":\"America/Denver\""), "Restoring the R.A.P.T.O.R. catalog must make the system readable again.");
         bool rejectedTimeZone = false;try { storage.SaveManifest("mapping-key", DatabaseWithTimeZone("first@example.mil", "Denver time; DROP")); } catch (InvalidDataException) { rejectedTimeZone = true; }
         Assert(rejectedTimeZone && storage.ReadManifest("mapping-key").Contains("\"timeZone\":\"America/Denver\""), "A malformed system time zone must be rejected without replacing the verified database.");
         var contact = new Dictionary<string, object> { { "id", "c1" }, { "organization", "GOV" }, { "position", "ISSM" }, { "name", "Jordan Lee" }, { "methods", new object[] { new Dictionary<string, object> { { "type", "Email" }, { "value", "jordan.lee@example.mil" } }, new Dictionary<string, object> { { "type", "Phone" }, { "value", "(555) 555-0100 x12" } } } } };

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {readOnlyRecoveryFor} from '../app/application/read-only-recovery.ts';
+import {convertedToAuditNotice,readOnlyRecoveryFor} from '../app/application/read-only-recovery.ts';
+import {decodeCachedMappingResponse} from '../app/infrastructure/portable-contracts.ts';
 
 const page=readFileSync(new URL('../app/page.tsx',import.meta.url),'utf8');
 const panel=readFileSync(new URL('../app/components/ReadOnlyRecoveryPanel.tsx',import.meta.url),'utf8');
@@ -14,6 +15,30 @@ test('read-only recovery classifies failures into safe operator actions',()=>{
  assert.equal(readOnlyRecoveryFor('s','Startup verification',new Error('The audit hash chain is invalid')).backupRestoreAvailable,false);
  assert.equal(readOnlyRecoveryFor('s','Startup verification',new Error('The database requires a newer client version')).category,'compatibility');
  assert.equal(readOnlyRecoveryFor('s','Startup verification',new Error('The protected local workspace cannot be decrypted by this Windows account')).category,'local-workspace');
+});
+
+test('a system A.U.D.I.T. has saved is sent to A.U.D.I.T., never to a R.A.P.T.O.R. update that cannot open it',()=>{
+ const storage=readFileSync(new URL('../portable-launcher/PortableStorage.cs',import.meta.url),'utf8');
+ const message=/ConvertedToAuditEditionMessage = "([^"]+)";/.exec(storage)?.[1];
+ assert.ok(message,'the launcher names the other edition');
+ assert.match(storage,/if \(catalogVersion == AuditEditionCatalogVersion\) throw new InvalidDataException\(ConvertedToAuditEditionMessage\);\r?\n\s+if \(catalogVersion < 2 \|\| catalogVersion > 7\)/,'checked before the generic unsupported-version refusal');
+ assert.match(storage,/internal const int AuditEditionCatalogVersion = 8;/);
+ const recovery=readOnlyRecoveryFor('s','Startup verification',new Error(message));
+ assert.equal(recovery.category,'other-edition');
+ assert.equal(recovery.title,'Open This System in A.U.D.I.T.');
+ assert.match(recovery.guidance,/Open the system in A\.U\.D\.I\.T\. instead/);
+ assert.doesNotMatch(recovery.guidance,/update/i,'no R.A.P.T.O.R. release can open it, so updating is never suggested');
+ assert.equal(recovery.backupRestoreAvailable,false,'restoring an older backup over it would throw away the A.U.D.I.T. rules');
+ assert.equal(readOnlyRecoveryFor('s','Startup verification',new Error('The sharded database catalog uses an unsupported version.')).category,'compatibility','any other newer catalog still asks for an update');
+});
+
+test('startup names mapped folders A.U.D.I.T. has converted instead of letting them vanish',()=>{
+ assert.equal(convertedToAuditNotice(['ALPHA']),'ALPHA was converted to A.U.D.I.T., the Tailorable Edition, which keeps per-system rules R.A.P.T.O.R. cannot read. R.A.P.T.O.R. does not open it, so those rules are never lost. Open it in A.U.D.I.T.');
+ assert.match(convertedToAuditNotice(['ALPHA','BRAVO','CHARLIE']),/^ALPHA, BRAVO and CHARLIE were converted .* does not open them, .* Open them in A\.U\.D\.I\.T\.$/);
+ assert.deepEqual(decodeCachedMappingResponse({lastSystemId:'',mappings:[],convertedToAudit:['ALPHA']}).convertedToAudit,['ALPHA']);
+ assert.equal(decodeCachedMappingResponse({lastSystemId:'',mappings:[]}).convertedToAudit,undefined);
+ assert.throws(()=>decodeCachedMappingResponse({mappings:[],convertedToAudit:[42]}),/invalid converted-folder list/);
+ assert.match(page,/if\(sharedMappings\?\.convertedToAudit\?\.length\)notify\(convertedToAuditNotice\(sharedMappings\.convertedToAudit\),'warning',sharedMappings\.convertedToAudit\.length===1\?'Open This System in A\.U\.D\.I\.T\.':'Open These Systems in A\.U\.D\.I\.T\.'\)/);
 });
 
 test('forced read-only mode presents retry, verified-backup, and continue options',()=>{

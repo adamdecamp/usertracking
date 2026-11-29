@@ -77,7 +77,7 @@ import {validateOperatorFullName} from './operator-identity';
 import type {ArchiveCandidate,AuditView,BrowserFileRef,BrowserScanCacheState,CachedMapping,CollisionCandidate,CollisionResolution,CollisionStage,DirectoryWithEntries,DisabledStatusUpdate,EvidenceHandle,IdentityConflict,PendingSync,PortableFileRef,PortableRoot,ReactivationCandidate,ReworkCandidate,ScanRejection,ScannedEvidence,StorageHealth,StorageRoot,SyncCandidate,SyncNewUser} from './tracker-workflow-types';
 
 import {formatDeleteUserCompletionAudit} from './application/user-deletion-service';
-import {readOnlyRecoveryFor,type ReadOnlyRecovery} from './application/read-only-recovery';
+import {convertedToAuditNotice,readOnlyRecoveryFor,type ReadOnlyRecovery} from './application/read-only-recovery';
 import {isOfflineSnapshotSystem,offlineSnapshotRecords} from './application/offline-snapshot';
 import {userInformationEditNotice} from './application/user-information-edit';
 import {possibleDuplicateUserIssues,possibleExistingUserMatches,userInformationEditConflicts} from './application/user-match-service';
@@ -168,7 +168,7 @@ export default function Home(){
    try{
     // The protected cache identifies the active mapping without touching every saved
     // share. Only a first-time workstation falls back to the all-mapping bootstrap.
-    const restored=localResult??applyMappings(await readMappings(false));restoredFromShared=!localResult;
+    const sharedMappings=localResult?undefined:await readMappings(false);if(sharedMappings?.convertedToAudit?.length)notify(convertedToAuditNotice(sharedMappings.convertedToAudit),'warning',sharedMappings.convertedToAudit.length===1?'Open This System in A.U.D.I.T.':'Open These Systems in A.U.D.I.T.');const restored=localResult??(sharedMappings?applyMappings(sharedMappings):null);restoredFromShared=!localResult;
     if(!restored?.target||!restored.root){if(localResult?.target){await activateReadOnlyRecovery(localResult.target,'Saved shared-folder restoration failed.',new Error('The shared folder is unavailable.'),'The shared folder is unavailable. Protected cached status is available in Read-Only mode.','Showing protected cached status; shared verification is unavailable.')}return}
     const{target,root}=restored;
     setSyncOrganizations(await organizationFolderNames(root));
