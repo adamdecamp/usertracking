@@ -152,6 +152,9 @@ export function addedCustomTypes(policy:RequirementPolicy|undefined,saved:Requir
  return (policy?.customTypes??[]).filter(type=>!kept.has(`${type.name}\u0001${type.code}`));
 }
 
+/** The saved custom types a save drops, by name and code. Their stored evidence stops counting until they are added back. */
+export function removedCustomTypes(policy:RequirementPolicy|undefined,saved:RequirementPolicy|undefined){return addedCustomTypes(saved,policy)}
+
 /** Every other system's custom types, for `customTypeConflict`. */
 export function otherSystemCustomTypes(systems:readonly{id:string;name:string;requirementPolicy?:RequirementPolicy}[],systemId:string){
  return systems.filter(system=>system.id!==systemId&&system.requirementPolicy?.customTypes?.length).map(system=>({name:system.name,types:system.requirementPolicy!.customTypes!}));
