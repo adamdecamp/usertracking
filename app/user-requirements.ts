@@ -29,6 +29,18 @@ export function kindLabelForSystems(kind:string,systemIds:Iterable<string>){
  return labels.size===1?[...labels][0]:kind;
 }
 
+/** The name every listed system shares for a role, or the built-in role name when they differ. */
+export function roleLabelForSystems(role:string,systemIds:Iterable<string>){
+ const labels=new Set(Array.from(systemIds,systemId=>roleLabelFor(role,systemId)));
+ return labels.size===1?[...labels][0]:role;
+}
+
+/** The type and role names every listed system shares, for a report that covers them all. */
+export function sharedLabelsFor(systemIds:Iterable<string>,kinds:Iterable<string>){
+ const ids=[...new Set(systemIds)];
+ return{typeLabels:Object.fromEntries([...new Set(kinds)].map(kind=>[kind,kindLabelForSystems(kind,ids)])),roleLabels:{General:roleLabelForSystems('General',ids),Privileged:roleLabelForSystems('Privileged',ids)}};
+}
+
 /** Display names keyed by type for one system, for lists that keep the type as their value. */
 export function kindLabelsFor(systemId?:string):Readonly<Record<string,string>>{
  return Object.fromEntries(evidenceKindsFor(systemId).map(kind=>[kind,kindLabelFor(kind,systemId)]));
