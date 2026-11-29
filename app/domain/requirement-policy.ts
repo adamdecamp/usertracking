@@ -143,6 +143,15 @@ export function customTypeClashes(systems:readonly{id:string;name:string;require
  return clashes;
 }
 
+/**
+ * The custom types a save adds or changes. A saved type's name and code are fixed, so only these are checked against
+ * other systems: a clash already saved (set up on two workstations) must not block every other edit to the system.
+ */
+export function addedCustomTypes(policy:RequirementPolicy|undefined,saved:RequirementPolicy|undefined){
+ const kept=new Set((saved?.customTypes??[]).map(type=>`${type.name}\u0001${type.code}`));
+ return (policy?.customTypes??[]).filter(type=>!kept.has(`${type.name}\u0001${type.code}`));
+}
+
 /** Every other system's custom types, for `customTypeConflict`. */
 export function otherSystemCustomTypes(systems:readonly{id:string;name:string;requirementPolicy?:RequirementPolicy}[],systemId:string){
  return systems.filter(system=>system.id!==systemId&&system.requirementPolicy?.customTypes?.length).map(system=>({name:system.name,types:system.requirementPolicy!.customTypes!}));

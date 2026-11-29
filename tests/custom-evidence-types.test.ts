@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {artifactKindFromFilename,artifactStorageFolder,canonicalArtifactKind,canonicalEvidenceFilename,canonicalManualEvidenceFilename,organizationArtifactStorageFolder,registerCustomEvidenceTypes} from '../app/filename-utils.ts';
-import {customCodeInsideBuiltInName,customTypeClashes,customTypeConflict,customTypeProblem,decodeRequirementPolicy,defaultRequirementPolicy,describeRequirementPolicyChange,otherSystemCustomTypes,type RequirementPolicy} from '../app/domain/requirement-policy.ts';
+import {addedCustomTypes,customCodeInsideBuiltInName,customTypeClashes,customTypeConflict,customTypeProblem,decodeRequirementPolicy,defaultRequirementPolicy,describeRequirementPolicyChange,otherSystemCustomTypes,type RequirementPolicy} from '../app/domain/requirement-policy.ts';
 import {builtInRulesKeepingCustomTypes,draftFromPolicy,newCustomRow,policyFromDraft,suggestedCode} from '../app/application/requirement-policy-draft.ts';
 import {evidenceKindsFor,evidenceKindsForSystems,registerSystemRequirementPolicies,requiredKindsForUser} from '../app/user-requirements.ts';
 import {registerSystemTimeZones} from '../app/compliance-time-zone.ts';
@@ -137,8 +137,21 @@ test('one filename code means one type in every system',()=>{
  assert.equal(customTypeConflict([{name:'badge training',code:'Badge_Course'}],other),'badge training already uses the filename code Badge_Training in Bravo. Use that code, or another name.');
  assert.deepEqual(otherSystemCustomTypes([{id:'a',name:'Alpha',requirementPolicy:badgePolicy},{id:'b',name:'Bravo'},{id:'c',name:'Charlie',requirementPolicy:badgePolicy}],'a'),[{name:'Charlie',types:[badge]}]);
  const page=read('../app/page.tsx'),modal=read('../app/components/SystemsModal.tsx');
- assert.match(page,/const typeConflict=requirementPolicy\?\.customTypes&&customTypeConflict\(requirementPolicy\.customTypes,otherSystemCustomTypes\(systems,next\.id\)\);if\(typeConflict\)throw new Error\(typeConflict\);/);
- assert.match(modal,/const typeConflict=requirements\.policy\.customTypes&&customTypeConflict\(requirements\.policy\.customTypes,otherSystemCustomTypes\(systems,system\.id\)\);if\(typeConflict\)\{setEditError\(typeConflict\);return\}/,'the reason shows beside Save Changes');
+ assert.match(page,/const typeConflict=customTypeConflict\(addedCustomTypes\(requirementPolicy,previous\.requirementPolicy\),otherSystemCustomTypes\(systems,next\.id\)\);if\(typeConflict\)throw new Error\(typeConflict\);/);
+ assert.match(modal,/const typeConflict=customTypeConflict\(addedCustomTypes\(requirements\.policy,system\.requirementPolicy\),otherSystemCustomTypes\(systems,system\.id\)\);if\(typeConflict\)\{setEditError\(typeConflict\);return\}/,'the reason shows beside Save Changes');
+});
+
+test('a clash already saved on two workstations never blocks other edits, but a new clashing type is still refused',()=>{
+ const policy=(name:string):RequirementPolicy=>decodeRequirementPolicy({requirements:[saar,{kind:name,audience:'All Users',renewalMonths:12}],customTypes:[{name,code:'BADGE'}]})!;
+ const alpha=policy('Building Badge'),others=[{name:'Bravo',types:[...policy('Badge Training').customTypes!,{name:'Badge Course',code:'BDG_CRS'}]}];
+ const draft=draftFromPolicy(alpha);draft.dueSoonDays='45';
+ const edited=policyFromDraft(draft);assert.ok('policy'in edited);
+ assert.deepEqual(addedCustomTypes(edited.policy,alpha),[],'a saved type is not checked again');
+ assert.equal(customTypeConflict(addedCustomTypes(edited.policy,alpha),others),undefined,'changing the Due Soon window is allowed');
+ const added=policyFromDraft({...draft,rows:[...draft.rows,{...newCustomRow(),kind:'Gate Pass',code:'BDG_CRS'}]});assert.ok('policy'in added);
+ assert.deepEqual(addedCustomTypes(added.policy,alpha),[{name:'Gate Pass',code:'BDG_CRS'}]);
+ assert.match(customTypeConflict(addedCustomTypes(added.policy,alpha),others)??'',/^The filename code BDG_CRS already means Badge Course in Bravo/,'a new type that clashes is still refused');
+ assert.deepEqual(addedCustomTypes(alpha,undefined),alpha.customTypes,'every type is new to a system that had none');
 });
 
 test('the launcher accepts each system’s custom folders, learns them on every read, and creates only built-in folders up front',()=>{
