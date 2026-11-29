@@ -7,7 +7,7 @@ const formats=[
  ['DoD Cyber Awareness','Last_First_(ORG)_DoD_Cyber_Cert_DDMMMYYYY'],
  ['User Agreement','Last_First_(ORG)_User_Agreement_DDMMMYYYY'],
  ['8140 Certification Memo','Last_First_(ORG)_8140_Cert_Memo_DDMMMYYYY'],
- ['Privileged User Training','Last_First_(ORG)_PRIV_Training_Cert_DDMMMYYYY'],
+ ['Privileged User Training','Last_First_(ORG)_Privileged_User_Training_Cert_DDMMMYYYY'],
  ['DTA Training','Last_First_(ORG)_DTA_Training_DDMMMYYYY'],
 ];
 
