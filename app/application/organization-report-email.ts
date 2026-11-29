@@ -30,7 +30,7 @@ export function organizationReportSubject(systemNames:readonly string[],organiza
 }
 
 export function organizationReportBody({organization,systemNames,reportingDate,userCount,reportId,sha256}:{organization:string;systemNames:readonly string[];reportingDate:string;userCount:number;reportId:string;sha256:string}){
- return `Sir/Ma'am,\n\nAttached is the R.A.P.T.O.R. Compliance Snapshot for ${organization} as of ${reportingDate}. It covers ${userCount} active user${userCount===1?'':'s'} on ${systemNames.join(', ')}. Disabled users and other organizations are not included.\n\nPlease review any requirement shown as missing, due, or overdue and send updated documents to the system administration team. Contact us if a record appears incorrect.\n\nReport ${reportId}\nSHA-256 ${sha256}`;
+ return `Sir/Ma'am,\n\nAttached is the A.U.D.I.T. Compliance Snapshot for ${organization} as of ${reportingDate}. It covers ${userCount} active user${userCount===1?'':'s'} on ${systemNames.join(', ')}. Disabled users and other organizations are not included.\n\nPlease review any requirement shown as missing, due, or overdue and send updated documents to the system administration team. Contact us if a record appears incorrect.\n\nReport ${reportId}\nSHA-256 ${sha256}`;
 }
 
 /** The launcher prepares one Outlook draft at a time; a later draft waits for the previous one to open. */

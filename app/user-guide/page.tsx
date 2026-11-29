@@ -1,4 +1,5 @@
 import './user-guide.css';
+import {editionLabel} from '../app-edition';
 /* eslint-disable @next/next/no-img-element -- The small static logo must remain compatible with the portable Vite build. */
 
 const formats=[
@@ -14,15 +15,15 @@ const formats=[
 export default function Guide(){
  return <main className="guide">
   {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-  <a href="/">← Return to R.A.P.T.O.R.</a>
-  <header><div className="guide-brand"><img src="/raptor-icon.png" alt="R.A.P.T.O.R. raptor claw and verified document logo"/><div><p>Reference</p><h1>R.A.P.T.O.R. User Guide</h1><p>Role-Based Access Personnel Tracking &amp; Oversight Registry</p></div></div></header>
+  <a href="/">← Return to A.U.D.I.T.</a>
+  <header><div className="guide-brand"><img src="/raptor-icon.png" alt="A.U.D.I.T. logo: a verified document under a magnifying glass"/><div><p>Reference</p><h1>A.U.D.I.T. User Guide</h1><p className="guide-edition">{editionLabel}</p><p>Automated User Data Integration and Tracking</p></div></div></header>
   <nav>{['Getting Started','Systems','Users','Evidence','Sync & Backup','Reconciliation & Exceptions','Exports & Notifications','Archive'].map(item=><a key={item} href={`#${item.toLowerCase().split(' ')[0]}`}>{item}</a>)}</nav>
   <aside><ul><li>Use this guide for routine operation, evidence handling, reporting, and recovery.</li><li>Each signed release also includes a one-page Executive Capability Summary.</li></ul></aside>
 
   <section id="getting">
    <h2>1. Getting Started</h2>
    <ol>
-    <li>Launch R.A.P.T.O.R. If your verified Windows ID has no saved name, enter your full name when prompted.</li>
+    <li>Launch A.U.D.I.T. If your verified Windows ID has no saved name, enter your full name when prompted.</li>
     <li>Choose <b>Read-Only Access</b> or <b>Full Access</b>.</li>
     <li>Select an information system or choose <b>Map System Folder</b>.</li>
     <li>For Full Access, wait for storage verification and the exclusive editor lock.</li>
@@ -38,7 +39,7 @@ export default function Guide(){
     <li>Read-Only Access is identified by a persistent banner and gold frame. Choose <b>Switch to Full Access</b> in the banner to make changes.</li>
     <li>Keyboard users can press Tab once after the page loads and choose <b>Skip to User Directory</b>. Windows open on their first control, Esc closes them, and focus returns to where you were. Screens that must be answered, such as Choose Your Access, Previous Application Logon, and the session lock, ignore Esc and keep Tab inside until you choose an option.</li>
     <li>Multiple Read-Only operators may connect; only one Full Access operator may edit at a time.</li>
-    <li>If Full Access is already locked, R.A.P.T.O.R. identifies the current editor by full name, Windows ID, workstation, and session start time.</li>
+    <li>If Full Access is already locked, A.U.D.I.T. identifies the current editor by full name, Windows ID, workstation, and session start time.</li>
     <li>Open <b>User Administration → Operator Directory</b> to view names and Windows IDs recorded in the selected system&apos;s verified audit history.</li>
    </ul>
    <h3>Dashboard Navigation and Status</h3>
@@ -100,7 +101,7 @@ export default function Guide(){
     <li>When you prepare a follow-up email from a User Record, check <b>CC</b> next to each contact you want copied. Each checked contact&apos;s first email address goes on the CC line; contacts without an email address are not listed, and the user is never copied on their own email. Up to 20 contacts can be copied, and the audit record names them by position and name.</li>
     <li>Contacts can be edited or removed at any time. Positions are not required, so an organization without a contact is not flagged.</li>
     <li>Contacts are saved in the system database, included in Session Commit and backups, and every addition, change, or removal is recorded in the audit log by name and position.</li>
-    <li>Contacts need database version 8. After anyone saves a system with this version, operators on older R.A.P.T.O.R. releases must update before they can open that system.</li>
+    <li>Contacts need database version 8. After anyone saves a system with this version, operators on older A.U.D.I.T. releases must update before they can open that system.</li>
    </ul>
   </section>
 
@@ -111,6 +112,7 @@ export default function Guide(){
     <li>User roles are <b>General</b> and <b>Privileged</b>.</li>
     <li>DTA is a Privileged User Type, not a separate role.</li>
     <li>Each system decides which evidence it requires. Unless its <b>Evidence Requirements</b> are changed, a system uses the built-in rules below.</li>
+    <li>The dashboard shows the selected system&apos;s rules above its numbers: each required item in the system&apos;s own names, who needs it, how often it renews, the Due Soon window, archive retention, and any custom types. In Full Access, <b>Edit in Manage Systems</b> opens the window where they are changed.</li>
     <li>All users require a SAAR, DoD Cyber Cert, and User Agreement.</li>
     <li>Privileged users require Privileged User Training.</li>
     <li>Non-DTA privileged types require an 8140 Certification Memo.</li>
@@ -250,17 +252,17 @@ export default function Guide(){
     <li>Document-type subfolders cannot be selected as independent Sync scopes.</li>
    </ul>
    <h3>Send Notices from a Group Mailbox</h3>
-   <p>Open <b>Notifications</b> and choose <b>Change</b> next to <b>Send From</b>, then enter the Exchange group mailbox address. The setting is kept on this computer and applies to every Outlook draft R.A.P.T.O.R. prepares: artifact notifications, individual follow-ups, and ISSO snapshots.</p>
+   <p>Open <b>Notifications</b> and choose <b>Change</b> next to <b>Send From</b>, then enter the Exchange group mailbox address. The setting is kept on this computer and applies to every Outlook draft A.U.D.I.T. prepares: artifact notifications, individual follow-ups, and ISSO snapshots.</p>
    <ul>
     <li>If the group mailbox is an account in your Outlook, the draft uses that account. Otherwise it is sent on behalf of the mailbox, which needs <b>Send As</b> or <b>Send on Behalf</b> permission from your Exchange administrator.</li>
-    <li>Drafts still open for your review; R.A.P.T.O.R. never sends mail itself. Replies go to the group mailbox, where <b>Check Outlook</b> can collect them.</li>
+    <li>Drafts still open for your review; A.U.D.I.T. never sends mail itself. Replies go to the group mailbox, where <b>Check Outlook</b> can collect them.</li>
     <li>While a group mailbox is set, a computer without classic Outlook opens no draft, so a notice cannot go out from a personal address by mistake.</li>
     <li>Choose <b>Use My Account</b> to return to your default Outlook account. Every change is recorded in the audit log, and each draft&apos;s audit entry names the mailbox it was prepared from.</li>
    </ul>
    <h3>Evidence from Outlook</h3>
    <p>In Full Access, the Sync window can collect evidence that users email back. Ask users to reply with the requested file named in the standard format, such as <b>Brown_Jacob_(LM)_DTA_Training_26AUG2026.pdf</b>. An Outlook rule that moves those replies into a dedicated folder keeps the check fast.</p>
    <ol>
-    <li>Choose <b>Sync</b>, then <b>Choose Outlook Folder</b> once on each computer and select the folder in the Outlook window. If you choose <b>Check Outlook</b> first, or the saved folder was moved or renamed, R.A.P.T.O.R. asks you to choose the folder and then checks it.</li>
+    <li>Choose <b>Sync</b>, then <b>Choose Outlook Folder</b> once on each computer and select the folder in the Outlook window. If you choose <b>Check Outlook</b> first, or the saved folder was moved or renamed, A.U.D.I.T. asks you to choose the folder and then checks it.</li>
     <li>Choose how far back to read with <b>Look Back</b>: 1 day, 3 days, or 1 to 4 weeks (1 week is the default). Messages already checked are skipped quickly, so a short period suits a daily check and a longer one catches up after time away.</li>
     <li>Choose <b>Check Outlook</b>. PDF attachments from that period are copied into their organization intake folder when the sender&apos;s address is the Official Email of a user in this system, the filename names an existing organization, and the file is a real PDF.</li>
     <li>Read the results table. It shows how many attachments were <b>Copied to Intake</b>, <b>Already Recorded</b>, <b>Duplicates</b>, added to <b>Needs Attention</b>, or <b>Skipped</b>. Choose <b>Show Files</b> in any row to see the files and the reason for each.</li>
@@ -272,7 +274,7 @@ export default function Guide(){
     <li>Attachments that do not match are held under <b>Needs Attention</b> on this computer instead of being skipped. Each one shows why it was held, and only the fixes that apply to it:
      <ul>
       <li><b>Organization Not Found:</b> choose the organization. The organization code in the filename is corrected to match.</li>
-      <li><b>Filename Not Recognized:</b> choose the user, organization, artifact type, and document date (and the SAAR type for a SAAR). R.A.P.T.O.R. builds the standard filename and shows it before copying.</li>
+      <li><b>Filename Not Recognized:</b> choose the user, organization, artifact type, and document date (and the SAAR type for a SAAR). A.U.D.I.T. builds the standard filename and shows it before copying.</li>
       <li><b>Unknown Sender:</b> the sender is not a user&apos;s Official Email, or Outlook hid the address. Choose the user the file belongs to. This accepts that one file; the user&apos;s Official Email does not change.</li>
       <li><b>Name Already Waiting:</b> a different file with the same name is already waiting for Sync. Run Sync, then choose <b>Retry</b>. The waiting file is never overwritten.</li>
       <li><b>Not a Usable PDF:</b> a Word document, scan file, empty file, or a file named .pdf that is not a PDF. These can only be dismissed; ask the sender for a PDF.</li>
@@ -282,7 +284,7 @@ export default function Guide(){
     <li>Unusable files from unknown senders are skipped without being held. A file that could not be saved because of an Outlook error is tried again on the next check.</li>
     <li><b>Already recorded:</b> before anything is copied or held, each PDF is compared with the evidence already recorded in this system&apos;s database. An exact copy, even when renamed or sent by someone else, is skipped and reported as already recorded for that user and artifact type, so re-sent copies never reach Sync review. Evidence stored as a .pdf.zip is compared by the PDF inside it. A stored file with the same name is always compared; the rest are read for about 30 seconds per check and remembered on this computer, so on a large system the full comparison builds up over the first few checks.</li>
     <li>A file sent by one user but named for another, such as a supervisor sending for a team member, is marked so you can confirm the identity in Sync review.</li>
-    <li>While Outlook is being read, the rest of R.A.P.T.O.R. keeps working; the system is held only briefly while the copies are filed. A check that takes longer than 20 minutes is stopped, and nothing from it is copied.</li>
+    <li>While Outlook is being read, the rest of A.U.D.I.T. keeps working; the system is held only briefly while the copies are filed. A check that takes longer than 20 minutes is stopped, and nothing from it is copied.</li>
     <li><b>Outlook security prompt:</b> if Outlook shows &quot;A program is trying to access e-mail address information&quot;, choose <b>Allow</b> (allowing for 10 minutes is enough for one check). The check waits until you answer, and drafts wait about 10 seconds before reporting that an Outlook window is open. If the prompt appears every time, ask your IT administrator about Outlook&apos;s programmatic access setting.</li>
     <li>Requires the classic desktop Outlook app. The new Outlook app cannot be read by other programs, and some organizations block programmatic access; the Sync window shows the reason if Outlook refuses.</li>
     <li>Every check is recorded in the audit log with message and file counts. Email bodies are never stored.</li>
@@ -292,7 +294,7 @@ export default function Guide(){
     <li>New SAARs create users before supporting evidence is matched.</li>
     <li>Same-year supporting evidence may create a user with SAAR marked Missing.</li>
     <li>When a discovered identity resembles an existing user, Sync shows possible matches based on reversed names, common nicknames, close spelling, initials, organization, or Official Email.</li>
-    <li>The operator must select the correct existing profile or explicitly confirm a new user. R.A.P.T.O.R. never merges a possible match automatically.</li>
+    <li>The operator must select the correct existing profile or explicitly confirm a new user. A.U.D.I.T. never merges a possible match automatically.</li>
     <li>Each confirmed evidence match displays the destination user profile before changes are applied.</li>
     <li>The newest valid file date controls each user requirement.</li>
     <li>Duplicates, collisions, and conflicts are review items and do not stop unrelated work.</li>
@@ -304,7 +306,7 @@ export default function Guide(){
    </ul>
    <h3>Local-First Session</h3>
    <ul>
-    <li>R.A.P.T.O.R. uses a Windows-user-protected local workspace for responsive editing.</li>
+    <li>A.U.D.I.T. uses a Windows-user-protected local workspace for responsive editing.</li>
     <li>Changes remain local until <b>Commit Session</b> publishes them to the shared system.</li>
     <li>Only changed files and changed organization data are published.</li>
     <li>Successful files move to the local Complete area for manual review; nothing is deleted automatically.</li>
@@ -367,7 +369,7 @@ export default function Guide(){
    </ul>
    <h3>Compliance Snapshot (PDF)</h3>
    <ul>
-    <li>Choose <b>Compliance Snapshot (PDF)</b> under <b>Reports &amp; Oversight</b>. This is the PDF report; the <b>Organization Status File</b> below is a different, read-only file for an ISSO to open in R.A.P.T.O.R.</li>
+    <li>Choose <b>Compliance Snapshot (PDF)</b> under <b>Reports &amp; Oversight</b>. This is the PDF report; the <b>Organization Status File</b> below is a different, read-only file for an ISSO to open in A.U.D.I.T.</li>
     <li>Select mapped systems, organizations, and the reporting date. <b>Select All</b> and <b>Clear</b> check or uncheck every organization.</li>
     <li>Disabled users are excluded.</li>
     <li>The PDF includes report identity, UTC time, operator, versions, scope, totals, aging, exceptions, and required breakdowns.</li>
@@ -379,8 +381,8 @@ export default function Guide(){
     <li>Each selected organization gets its own PDF covering only its active users. Every PDF is stored and audited under <code>System/Reports</code> like any other Compliance Snapshot.</li>
     <li>Each organization&apos;s PDF is attached to its own Outlook draft, addressed to its <b>Organization Contacts</b> in the checked positions. Up to 20 addresses go on the To line.</li>
     <li>An organization with no email address for the checked positions is listed and skipped. Add one in Organization Contacts and run it again.</li>
-    <li>Drafts open one at a time. Review each draft before sending. R.A.P.T.O.R. never sends email.</li>
-    <li>This needs the R.A.P.T.O.R. portable application and Microsoft Outlook. If Outlook asks whether to allow access, choose <b>Allow</b>.</li>
+    <li>Drafts open one at a time. Review each draft before sending. A.U.D.I.T. never sends email.</li>
+    <li>This needs the A.U.D.I.T. portable application and Microsoft Outlook. If Outlook asks whether to allow access, choose <b>Allow</b>.</li>
    </ul>
    <h3>CSV Export</h3>
    <ul>
@@ -401,7 +403,7 @@ export default function Guide(){
     <li>Use passphrase encryption for transport outside the protected shared folder.</li>
     <li>An unencrypted snapshot is checked for file damage only; anyone could edit it and recompute its checksum. Encrypt it when the recipient must trust that it was not altered.</li>
     <li>Send the passphrase separately.</li>
-    <li>The recipient opens the snapshot in the standalone R.A.P.T.O.R. executable without main-share access.</li>
+    <li>The recipient opens the snapshot in the standalone A.U.D.I.T. executable without main-share access.</li>
    </ul>
    <h3>Outlook Notifications</h3>
    <ol>
@@ -423,7 +425,7 @@ export default function Guide(){
     <li>Messages explain the annual revalidation requirement and show a filename example.</li>
     <li>Messages use the Sir/Ma&apos;am salutation and never request credentials.</li>
     <li>Draft attempts are recorded in the User Record and clear when the evidence is updated.</li>
-    <li>R.A.P.T.O.R. prepares drafts but never sends email automatically.</li>
+    <li>A.U.D.I.T. prepares drafts but never sends email automatically.</li>
    </ul>
    <h3>Email All Active Users</h3>
    <p>At the bottom of the notifications window, <b>Email All Active Users</b> prepares a general message to every enabled user of the selected information system, such as a maintenance notice.</p>
@@ -450,6 +452,6 @@ export default function Guide(){
     <li>Other archived evidence follows the system&apos;s retention period: five years unless the system sets its own under <b>Manage Systems → Edit → Timing</b>.</li>
    </ul>
   </section>
-  <footer>R.A.P.T.O.R. is an administrative evidence-management tool. Operators remain responsible for source-document accuracy, approvals, access decisions, and records policy.</footer>
+  <footer>A.U.D.I.T. is an administrative evidence-management tool. Operators remain responsible for source-document accuracy, approvals, access decisions, and records policy.</footer>
  </main>;
 }

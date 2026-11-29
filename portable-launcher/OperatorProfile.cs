@@ -52,6 +52,6 @@ internal sealed class OperatorProfile
     }
 
     private static JavaScriptSerializer Serializer() { return new JavaScriptSerializer { MaxJsonLength = 4096, RecursionLimit = 4 }; }
-    private static string ProfileDirectory() { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RAPTOR", "System"); }
+    private static string ProfileDirectory() { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AUDIT", "System"); }
     private static string Normalize(string value) { return String.IsNullOrWhiteSpace(value) ? "" : String.Join(" ", value.Where(character => !Char.IsControl(character)).Aggregate(new StringBuilder(), (builder, character) => builder.Append(Char.IsWhiteSpace(character) ? ' ' : character)).ToString().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)); }
 }

@@ -1,6 +1,6 @@
-# R.A.P.T.O.R. architecture
+# A.U.D.I.T. architecture
 
-R.A.P.T.O.R. is a local-first Windows application. The React client works against a loopback-only launcher. The launcher owns Windows identity, authorization, exclusive writer leases, protected local state, filesystem access, evidence publication, audit writes, and recovery.
+A.U.D.I.T. is a local-first Windows application. The React client works against a loopback-only launcher. The launcher owns Windows identity, authorization, exclusive writer leases, protected local state, filesystem access, evidence publication, audit writes, and recovery.
 
 ## Layer boundaries
 

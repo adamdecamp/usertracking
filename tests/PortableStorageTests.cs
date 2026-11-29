@@ -1449,8 +1449,8 @@ internal static class PortableStorageTests
         try { storage.StageOutlookReportAttachment("mapping-key", "..\\Compliance-Snapshot_TEST.pdf", reportHash); } catch (InvalidDataException) { rejectedOutsideReports = true; }
         try { PortableStorage.ValidateOutlookReportReference("Compliance-Snapshot_TEST.pdf", "not-a-hash"); } catch (InvalidDataException) { rejectedBadChecksum = true; }
         Assert(rejectedChangedReport && rejectedMissingReport && rejectedOutsideReports && rejectedBadChecksum, "Outlook report attachments should require the exact stored Reports-folder file named by its checksum.");
-        string errorReportResult = storage.StoreErrorReport("mapping-key", "ERR-TEST.txt", "R.A.P.T.O.R. Error Entry\r\nDetails: simulated failure");
-        string secondErrorReportResult = storage.StoreErrorReport("mapping-key", "ERR-SECOND.txt", "R.A.P.T.O.R. Error Entry\r\nDetails: second simulated failure");
+        string errorReportResult = storage.StoreErrorReport("mapping-key", "ERR-TEST.txt", "A.U.D.I.T. Error Entry\r\nDetails: simulated failure");
+        string secondErrorReportResult = storage.StoreErrorReport("mapping-key", "ERR-SECOND.txt", "A.U.D.I.T. Error Entry\r\nDetails: second simulated failure");
         string dailyErrorName = "error-report-" + DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".txt", dailyErrorPath = Path.Combine(root, "System", "Error Reports", dailyErrorName), dailyErrorText = File.ReadAllText(dailyErrorPath, Encoding.UTF8);
         Assert(errorReportResult.Contains("System/Error Reports/" + dailyErrorName) && secondErrorReportResult.Contains("System/Error Reports/" + dailyErrorName) && dailyErrorText.Contains("simulated failure") && dailyErrorText.Contains("second simulated failure") && Directory.EnumerateFiles(Path.Combine(root, "System", "Error Reports"), "error-report-*.txt").Count() == 1, "Plain-text error entries should append to one UTC-daily Notepad file beneath System/Error Reports.");
 

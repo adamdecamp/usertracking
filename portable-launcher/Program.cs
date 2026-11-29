@@ -17,7 +17,7 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 internal sealed partial class TrackerContext : ApplicationContext
 {
-    private const int DefaultPort = 38473;
+    private const int DefaultPort = 38474; // R.A.P.T.O.R. uses 38473, so both editions can run on one workstation.
     private const long KiB = 1024L;
     private const long MiB = 1024L * 1024L;
     private sealed class WebAsset { public byte[] Bytes; public string ContentType; }
@@ -109,9 +109,9 @@ internal sealed partial class TrackerContext : ApplicationContext
         listener.Start();
         port = ((IPEndPoint)listener.LocalEndpoint).Port;
         Icon appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Shield;
-        tray = new NotifyIcon { Icon = appIcon, Text = "R.A.P.T.O.R.", Visible = true };
+        tray = new NotifyIcon { Icon = appIcon, Text = "A.U.D.I.T.", Visible = true };
         var menu = new ContextMenuStrip();
-        menu.Items.Add("Open R.A.P.T.O.R.", null, delegate { OpenTracker(); });
+        menu.Items.Add("Open A.U.D.I.T.", null, delegate { OpenTracker(); });
         menu.Items.Add("Exit", null, delegate { RequestShutdown("operator-exit"); });
         tray.ContextMenuStrip = menu;
         tray.DoubleClick += delegate { OpenTracker(); };
@@ -127,7 +127,7 @@ internal sealed partial class TrackerContext : ApplicationContext
 #if RAPTOR_E2E
     internal TrackerContext(string e2eRoot)
     {
-        indexHtml = Encoding.UTF8.GetBytes("<!doctype html><title>R.A.P.T.O.R. E2E</title>");
+        indexHtml = Encoding.UTF8.GetBytes("<!doctype html><title>A.U.D.I.T. E2E</title>");
         assets = new Dictionary<string, WebAsset>(StringComparer.Ordinal);
         user = "RAPTOR\\E2E";
         operatorProfile = new OperatorProfile(user, false);
@@ -211,14 +211,14 @@ internal sealed partial class TrackerContext : ApplicationContext
             try { path = Uri.UnescapeDataString(target.Split('?')[0]); }
             catch (UriFormatException) { }
             if (path == null) { await Respond(stream, 400, "text/plain", Encoding.UTF8.GetBytes("Bad Request"), parts[0] == "HEAD", "no-store"); return; }
-            if (path.StartsWith("/api/", StringComparison.Ordinal) && !SessionTokenMatches(presentedToken)) { await Respond(stream, 401, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("The launcher session is missing or invalid. Reopen R.A.P.T.O.R. from its Windows launcher."), false, "no-store"); return; }
+            if (path.StartsWith("/api/", StringComparison.Ordinal) && !SessionTokenMatches(presentedToken)) { await Respond(stream, 401, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("The launcher session is missing or invalid. Reopen A.U.D.I.T. from its Windows launcher."), false, "no-store"); return; }
             if (invalidContentLength || !String.IsNullOrWhiteSpace(transferEncoding)) { await Respond(stream, 400, "text/plain", Encoding.UTF8.GetBytes("The request framing is invalid. Chunked transfer encoding is not accepted."), false, "no-store"); return; }
             long requestLimit = RequestBodyLimit(path, parts[0]);
             if (contentLength > requestLimit) { await Respond(stream, 413, "text/plain", Encoding.UTF8.GetBytes("Request body exceeds the limit for this endpoint."), false, "no-store"); return; }
             byte[] requestBody = contentLength > 0 ? await ReadBody(stream, contentLength, requestLimit) : new byte[0];
             if (path == "/api/session-user") { await Respond(stream, 200, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(operatorProfile.SessionUserJson()), parts[0] == "HEAD", "no-store"); return; }
             if (path == "/api/operator-profile" && parts[0] == "POST") { if (!String.Equals(SessionAccessMode(), "unselected", StringComparison.Ordinal)) { await Respond(stream, 409, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("The operator identity can be registered only before choosing an access mode."), false, "no-store");return; }string json = operatorProfile.Save(requestBody);storage.UpdateActor(operatorProfile.Actor);await Respond(stream, 200, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), false, "no-store");return; }
-            if (path == "/api/session-open" && parts[0] == "POST") { string mode = QueryValue(target, "mode");if (!OpenSession(mode)) { await Respond(stream, 409, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("This launcher session already has a different access mode. Restart R.A.P.T.O.R. to choose another mode."), false, "no-store");return; }await Respond(stream, 200, "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"mode\":\"" + Json(SessionAccessMode()) + "\"}"), false, "no-store");return; }
+            if (path == "/api/session-open" && parts[0] == "POST") { string mode = QueryValue(target, "mode");if (!OpenSession(mode)) { await Respond(stream, 409, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("This launcher session already has a different access mode. Restart A.U.D.I.T. to choose another mode."), false, "no-store");return; }await Respond(stream, 200, "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"mode\":\"" + Json(SessionAccessMode()) + "\"}"), false, "no-store");return; }
             if (path == "/api/session-downgrade" && parts[0] == "POST")
             {
                 if (!await DowngradeSessionAndReleaseLeases()) { await Respond(stream, 503, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("The launcher entered Read-Only Access, but an active verified storage operation is still finishing. Its exclusive lease was retained and will be released safely after the operation completes or expires."), false, "no-store");return; }
@@ -270,7 +270,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                     }
                     else if (action == "select-readonly" && parts[0] == "POST")
                     {
-                        string selected = await ChooseFolder("Select an Existing R.A.P.T.O.R. Information System Folder", null, false);
+                        string selected = await ChooseFolder("Select an Existing A.U.D.I.T. Information System Folder", null, false);
                         if (selected == null) { await Respond(stream, 200, "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"cancelled\":true}"), false, "no-store"); return; }
                         storage.MapReadOnly(systemId, selected); string manifest = storage.ReadManifest(systemId);
                         response = "{\"cancelled\":false,\"folderName\":\"" + Json(storage.FolderName(systemId)) + "\",\"manifest\":" + (manifest ?? "null") + "}";
@@ -361,7 +361,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                     string message = StorageError(ex, storageAction) + (String.IsNullOrWhiteSpace(operationId) ? "" : " Operation ID: " + CleanError(operationId).Substring(0, Math.Min(CleanError(operationId).Length, 100)) + ".");
                     if (!String.Equals(storageAction, "error-report", StringComparison.Ordinal)) try
                     {
-                        string now = DateTime.UtcNow.ToString("o"), report = "R.A.P.T.O.R. Error Entry\r\nApplication: Role-Based Access Personnel Tracking & Oversight Registry\r\nGeneration Time UTC: " + now + "\r\nWindows Operator: " + OperatorActor() + "\r\nInformation System ID: " + systemId + "\r\nContext: Windows launcher storage operation " + CleanError(storageAction) + ".\r\nDetails: " + ErrorReportDetail(ex) + "\r\nOperation ID: " + CleanError(operationId ?? "Unavailable");
+                        string now = DateTime.UtcNow.ToString("o"), report = "A.U.D.I.T. Error Entry\r\nApplication: Automated User Data Integration and Tracking\r\nGeneration Time UTC: " + now + "\r\nWindows Operator: " + OperatorActor() + "\r\nInformation System ID: " + systemId + "\r\nContext: Windows launcher storage operation " + CleanError(storageAction) + ".\r\nDetails: " + ErrorReportDetail(ex) + "\r\nOperation ID: " + CleanError(operationId ?? "Unavailable");
                         storage.StoreErrorReport(systemId, "error-report-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".txt", report);
                     }
                     catch { }
@@ -634,11 +634,11 @@ internal sealed partial class TrackerContext : ApplicationContext
         {
             if (String.IsNullOrWhiteSpace(attachmentText) || Encoding.UTF8.GetByteCount(attachmentText) > 25 * 1024 * 1024) throw new InvalidDataException("The organization status attachment is empty or exceeds 25 MB.");
             if (String.IsNullOrWhiteSpace(attachmentFilename) || attachmentFilename.Length > 180 || !(attachmentFilename.EndsWith(".raptor-status.json", StringComparison.OrdinalIgnoreCase) || organizationCsv) || !String.Equals(Path.GetFileName(attachmentFilename), attachmentFilename, StringComparison.Ordinal) || attachmentFilename.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) throw new InvalidDataException("The organization status attachment filename is invalid.");
-            if (organizationCsv) { if (!attachmentText.StartsWith("\uFEFF\"Compliance\",\"Last name\",\"First name\",\"Official email\",\"Storage organization\",", StringComparison.Ordinal)) throw new InvalidDataException("The organization CSV attachment is not a R.A.P.T.O.R. compliance spreadsheet."); } else { Dictionary<string, object> package; // A spreadsheet must be R.A.P.T.O.R.'s own compliance CSV (byte-order mark, then its fixed first columns); a status file must be a valid snapshot.
+            if (organizationCsv) { if (!attachmentText.StartsWith("\uFEFF\"Compliance\",\"Last name\",\"First name\",\"Official email\",\"Storage organization\",", StringComparison.Ordinal)) throw new InvalidDataException("The organization CSV attachment is not an A.U.D.I.T. compliance spreadsheet."); } else { Dictionary<string, object> package; // A spreadsheet must be A.U.D.I.T.'s own compliance CSV (byte-order mark, then its fixed first columns); a status file must be a valid snapshot.
             try { package = serializer.DeserializeObject(attachmentText) as Dictionary<string, object>; }
             catch (Exception error) { throw new InvalidDataException("The organization status attachment is not valid JSON.", error); }
             var payload = package != null && package.ContainsKey("payload") ? package["payload"] as Dictionary<string, object> : null;
-            if (payload == null || !payload.ContainsKey("format") || !String.Equals(Convert.ToString(payload["format"]), "RAPTOR Organization Status", StringComparison.Ordinal)) throw new InvalidDataException("The organization status attachment is not a valid R.A.P.T.O.R. snapshot."); }
+            if (payload == null || !payload.ContainsKey("format") || !String.Equals(Convert.ToString(payload["format"]), "RAPTOR Organization Status", StringComparison.Ordinal)) throw new InvalidDataException("The organization status attachment is not a valid A.U.D.I.T. snapshot."); }
         }
         string sendFrom = storage.ReadOutlookSendFrom();if (Interlocked.CompareExchange(ref outlookDraftActive, 1, 0) != 0) throw new InvalidOperationException("Another Outlook draft is still being prepared. Wait for it to open before trying again.");
         string htmlBody = OutlookHtmlBody(body), operationId = Guid.NewGuid().ToString("N").ToUpperInvariant();
@@ -661,7 +661,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                 else if (attachReport) { Task<string> reportLookup = Task.Run(() => storage.StageOutlookReportAttachment(systemId, reportFilename, reportSha256));if (!reportLookup.Wait(TimeSpan.FromMinutes(5))) throw new TimeoutException("The Compliance Snapshot could not be read from the Reports folder within five minutes. Confirm that the mapped folder is available and try again.");string stagedReport = reportLookup.GetAwaiter().GetResult();temporaryAttachmentPaths.Add(stagedReport);attachmentPaths.Add(stagedReport); }
                 else if (attachOrganizationSnapshot)
                 {
-                    string temporaryDirectory = Path.Combine(Path.GetTempPath(), "RAPTOR", "Organization Status");Directory.CreateDirectory(temporaryDirectory);
+                    string temporaryDirectory = Path.Combine(Path.GetTempPath(), "AUDIT", "Organization Status");Directory.CreateDirectory(temporaryDirectory);
                     string temporaryAttachmentPath = Path.Combine(temporaryDirectory, Guid.NewGuid().ToString("N") + "-" + attachmentFilename);
                     File.WriteAllText(temporaryAttachmentPath, attachmentText, new UTF8Encoding(false));
                     temporaryAttachmentPaths.Add(temporaryAttachmentPath);attachmentPaths.Add(temporaryAttachmentPath);
@@ -688,7 +688,7 @@ internal sealed partial class TrackerContext : ApplicationContext
             {
                 string failure = OutlookDialogOpen(error) ? OutlookDialogOpenMessage : CleanError(error.InnerException != null ? error.InnerException.Message : error.Message);
                 RecordOutlookOutcome(auditSystemIds, "OUTLOOK DRAFT FAILED: operation " + operationId + "; " + failure, failure, operationId);
-                try { dispatcher.BeginInvoke(new Action(delegate { MessageBox.Show("Microsoft Outlook could not create the draft. " + failure, "R.A.P.T.O.R.", MessageBoxButtons.OK, MessageBoxIcon.Error); })); }
+                try { dispatcher.BeginInvoke(new Action(delegate { MessageBox.Show("Microsoft Outlook could not create the draft. " + failure, "A.U.D.I.T.", MessageBoxButtons.OK, MessageBoxIcon.Error); })); }
                 catch { }
             }
             finally
@@ -703,7 +703,7 @@ internal sealed partial class TrackerContext : ApplicationContext
             }
         }));
         outlookThread.IsBackground = true;
-        outlookThread.Name = "R.A.P.T.O.R. Outlook Draft";
+        outlookThread.Name = "A.U.D.I.T. Outlook Draft";
         outlookThread.SetApartmentState(ApartmentState.STA);
         try { outlookThread.Start(); }
         catch { Interlocked.Exchange(ref outlookDraftActive, 0);throw; }
@@ -750,7 +750,7 @@ internal sealed partial class TrackerContext : ApplicationContext
             if (failure == null && auditFailure == null) continue;
             try
             {
-                string now = DateTime.UtcNow.ToString("o"), detail = failure ?? ("The Outlook draft was displayed, but its completion audit could not be recorded. " + auditFailure), report = "R.A.P.T.O.R. Error Entry\r\nApplication: Role-Based Access Personnel Tracking & Oversight Registry\r\nGeneration Time UTC: " + now + "\r\nWindows Operator: " + OperatorActor() + "\r\nInformation System ID: " + id + "\r\nContext: Outlook draft outcome.\r\nDetails: " + detail + "\r\nOperation ID: " + operationId;
+                string now = DateTime.UtcNow.ToString("o"), detail = failure ?? ("The Outlook draft was displayed, but its completion audit could not be recorded. " + auditFailure), report = "A.U.D.I.T. Error Entry\r\nApplication: Automated User Data Integration and Tracking\r\nGeneration Time UTC: " + now + "\r\nWindows Operator: " + OperatorActor() + "\r\nInformation System ID: " + id + "\r\nContext: Outlook draft outcome.\r\nDetails: " + detail + "\r\nOperation ID: " + operationId;
                 storage.StoreErrorReport(id, "error-report-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".txt", report);
             }
             catch { }
@@ -1041,9 +1041,9 @@ internal static class Program
     {
         try
         {
-            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RAPTOR", "System", "Error Reports"), path = Path.Combine(directory, "error-report-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".txt");Directory.CreateDirectory(directory);
+            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AUDIT", "System", "Error Reports"), path = Path.Combine(directory, "error-report-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".txt");Directory.CreateDirectory(directory);
             string detail = error == null ? "The launcher failed without an exception detail." : error.ToString().Replace("\0", " ");if (detail.Length > 64 * 1024) detail = detail.Substring(0, 64 * 1024);
-            File.AppendAllText(path, "R.A.P.T.O.R. Error Entry\r\nGeneration Time UTC: " + DateTime.UtcNow.ToString("o") + "\r\nContext: " + context.Replace("\r", " ").Replace("\n", " ") + ".\r\nDetails: " + detail + "\r\n\r\n", Encoding.UTF8);
+            File.AppendAllText(path, "A.U.D.I.T. Error Entry\r\nGeneration Time UTC: " + DateTime.UtcNow.ToString("o") + "\r\nContext: " + context.Replace("\r", " ").Replace("\n", " ") + ".\r\nDetails: " + detail + "\r\n\r\n", Encoding.UTF8);
         }
         catch { }
     }
@@ -1052,7 +1052,7 @@ internal static class Program
     {
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
         try { Application.Run(new TrackerContext()); }
-        catch (SocketException) { MessageBox.Show("R.A.P.T.O.R. is already running.", "R.A.P.T.O.R.", MessageBoxButtons.OK, MessageBoxIcon.Information); }
-        catch (Exception ex) { WriteLocalError("Windows launcher startup failure", ex);MessageBox.Show(ex.Message, "Unable to Start R.A.P.T.O.R.", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        catch (SocketException) { MessageBox.Show("A.U.D.I.T. is already running.", "A.U.D.I.T.", MessageBoxButtons.OK, MessageBoxIcon.Information); }
+        catch (Exception ex) { WriteLocalError("Windows launcher startup failure", ex);MessageBox.Show(ex.Message, "Unable to Start A.U.D.I.T.", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 }

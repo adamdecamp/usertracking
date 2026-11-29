@@ -7,12 +7,12 @@ import {colorSchemes,customColorScheme,defaultColorSchemeId,resolveColorScheme,s
 const sampleBrands=['1e5848','3d966e','eaf1ed'] as const;
 
 function Swatches({scheme}:{scheme:ColorScheme}){
- return <span className="color-scheme-swatches" aria-hidden="true">{sampleBrands.map(brand=><span key={brand} style={{background:scheme.id===defaultColorSchemeId?`#${brand}`:schemeColor(scheme,brand)}}/>)}</span>;
+ return <span className="color-scheme-swatches" aria-hidden="true">{sampleBrands.map(brand=><span key={brand} style={{background:schemeColor(scheme,brand)}}/>)}</span>;
 }
 
 /** Chooses the app's color scheme. The choice applies at once and is kept for this Windows user on this computer. */
 export function ColorSchemeModal({choice,onChoose}:{choice:ColorSchemeChoice;onChoose:(choice:ColorSchemeChoice)=>void}){
- const active=resolveColorScheme(choice),[custom,setCustom]=useState(choice.custom??'#277457'),customScheme=customColorScheme(custom);
+ const active=resolveColorScheme(choice),[custom,setCustom]=useState(choice.custom??schemeColor(resolveColorScheme({id:defaultColorSchemeId}),'277457')),customScheme=customColorScheme(custom);
  return <><p className="eyebrow">System Tools</p><h2>Color Scheme</h2>
   <p className="hint">Choose the colors for headers, buttons, and highlights. Red and gold keep their meaning (problems and warnings) in every scheme. Light or dark mode is still set with the Dark Mode button.</p>
   {/* A choice applies and is saved at once, so closing never needs the unsaved-changes prompt. */}

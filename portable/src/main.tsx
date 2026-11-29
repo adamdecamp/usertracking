@@ -53,7 +53,7 @@ async function readSessionUser():Promise<{user?:string;fullName?:string}|'refuse
 }
 
 function LauncherUnreachable(){
- return <main className="app" role="alert" style={{padding:'48px 24px',maxWidth:640,margin:'0 auto'}}><h1>R.A.P.T.O.R. Could Not Reach Its Windows Launcher</h1><p>The application could not confirm your Windows account with the launcher, so it did not open. No records were changed.</p><p>Close this window and open R.A.P.T.O.R. again from its Windows launcher. If this keeps happening, restart the launcher first.</p><p><button type="button" onClick={()=>location.reload()}>Try Again</button></p></main>;
+ return <main className="app" role="alert" style={{padding:'48px 24px',maxWidth:640,margin:'0 auto'}}><h1>A.U.D.I.T. Could Not Reach Its Windows Launcher</h1><p>The application could not confirm your Windows account with the launcher, so it did not open. No records were changed.</p><p>Close this window and open A.U.D.I.T. again from its Windows launcher. If this keeps happening, restart the launcher first.</p><p><button type="button" onClick={()=>location.reload()}>Try Again</button></p></main>;
 }
 
 async function start(){

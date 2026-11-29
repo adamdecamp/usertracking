@@ -389,7 +389,7 @@ internal sealed partial class TrackerContext
     {
         string result = null;Exception failure = null;
         var thread = new Thread(delegate () { try { result = work(); } catch (Exception error) { failure = error; } });
-        thread.IsBackground = true;thread.Name = "R.A.P.T.O.R. Outlook Intake";thread.SetApartmentState(ApartmentState.STA);thread.Start();
+        thread.IsBackground = true;thread.Name = "A.U.D.I.T. Outlook Intake";thread.SetApartmentState(ApartmentState.STA);thread.Start();
         if (!thread.Join(TimeSpan.FromMinutes(20)))
         {
             if (cancel != null) cancel.Cancel();

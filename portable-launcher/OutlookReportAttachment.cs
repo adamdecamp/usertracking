@@ -26,7 +26,7 @@ internal sealed partial class PortableStorage
         if (!File.Exists(source)) throw new FileNotFoundException("The Compliance Snapshot is no longer in this system's Reports folder, so it was not attached.");
         byte[] bytes = ReadAllBytesWithRetry(source, 25L * 1024 * 1024);
         if (!String.Equals(Sha256Bytes(bytes), expectedSha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The stored Compliance Snapshot changed after it was generated, so it was not attached.");
-        string directory = Path.Combine(Path.GetTempPath(), "RAPTOR", "Outlook Attachments", Guid.NewGuid().ToString("N")), destination = Path.Combine(directory, filename);
+        string directory = Path.Combine(Path.GetTempPath(), "AUDIT", "Outlook Attachments", Guid.NewGuid().ToString("N")), destination = Path.Combine(directory, filename);
         try
         {
             Directory.CreateDirectory(directory);

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- A.U.D.I.T. mark: a verified document under a magnifying glass. Source for public/raptor-icon.png,
+       public/favicon.ico and portable-launcher/RAPTOR.ico (scripts/New-AuditIcons.mjs). -->
+  <defs>
+    <linearGradient id="page" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e3eaf5"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4f7fbd"/>
+      <stop offset="1" stop-color="#1e3158"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6cf52"/>
+      <stop offset="1" stop-color="#d49a16"/>
+    </linearGradient>
+    <radialGradient id="lens" cx="0.4" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#cfe0f5" stop-opacity="0.85"/>
+    </radialGradient>
+  </defs>
+  <!-- document -->
+  <path d="M96 44h208l100 100v292a32 32 0 0 1-32 32H96a32 32 0 0 1-32-32V76a32 32 0 0 1 32-32z" fill="#14233f"/>
+  <path d="M100 66h192l90 90v276a14 14 0 0 1-14 14H100a14 14 0 0 1-14-14V80a14 14 0 0 1 14-14z" fill="url(#page)"/>
+  <path d="M292 66v66a24 24 0 0 0 24 24h66z" fill="#b9c9e2"/>
+  <g stroke="#3d6996" stroke-width="16" stroke-linecap="round">
+    <path d="M128 150h120"/>
+    <path d="M128 196h176"/>
+    <path d="M128 242h112"/>
+  </g>
+  <!-- gold check -->
+  <path d="M118 330l44 44 92-100" fill="none" stroke="#14233f" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M118 330l44 44 92-100" fill="none" stroke="url(#gold)" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- magnifying glass -->
+  <path d="M398 392l66 66" stroke="#14233f" stroke-width="66" stroke-linecap="round"/>
+  <path d="M398 392l62 62" stroke="url(#ring)" stroke-width="40" stroke-linecap="round"/>
+  <path d="M404 398l16 16" stroke="url(#gold)" stroke-width="40" stroke-linecap="butt"/>
+  <circle cx="338" cy="330" r="104" fill="#14233f"/>
+  <circle cx="338" cy="330" r="90" fill="url(#ring)"/>
+  <circle cx="338" cy="330" r="64" fill="url(#lens)"/>
+  <path d="M300 306a48 48 0 0 1 40-36" fill="none" stroke="#ffffff" stroke-width="12" stroke-linecap="round" opacity="0.9"/>
+  <path d="M310 334l20 20 40-44" fill="none" stroke="#2c4980" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
