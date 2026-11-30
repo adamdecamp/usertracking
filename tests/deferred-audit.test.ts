@@ -13,6 +13,10 @@ test('an audit action for a system without a mapped folder is held, not dropped'
  assert.match(session,/if\(pendingAudits\.length>500\)pendingAudits\.splice\(0,pendingAudits\.length-500\)/,'the hold is bounded');
 });
 
+test('ADD SYSTEM is recorded in the open system’s log and in the new system’s own log',()=>{
+ assert.match(read('../app/components/SystemsModal.tsx'),/const id=uid\(\);setSystems\(\[\.\.\.systems,\{id,name:cleanName,[^}]*\}\]\);const added=`ADD SYSTEM: [^`]*`;\/\*[^*]*\*\/audit\(added\);audit\(added,id\);/);
+});
+
 test('held actions are written to that system’s log, with when they were taken, once its folder is mapped',()=>{
  assert.match(storage,/export async function flushPendingAudits\(systemId:string\)\{if\(!rootFor\(systemId\)\)return;const mine=pendingAudits\.filter\(item=>item\.systemId===systemId\);/);
  assert.match(storage,/`\$\{item\.action\} \(taken \$\{item\.atUtc\}, before the system folder was mapped\)`/);
