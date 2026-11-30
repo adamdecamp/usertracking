@@ -73,6 +73,7 @@ tests/system-commit-service.test.ts
 tests/runtime-contract-fuzz.test.ts
 tests/architecture-boundaries.test.ts
 tests/security-workflow.test.ts
+tests/input-error-not-logged.test.ts
 tests/keyed-serial-queue.test.ts
 tests/lease-held-message.test.ts
 tests/legacy-workspace-recovery.test.ts
