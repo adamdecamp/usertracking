@@ -2,6 +2,7 @@
 import {lazy,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,Suspense} from 'react';
 import {ComplianceTrendChart} from './components/ComplianceTrendChart';
 import {recordComplianceHistory} from './application/compliance-trend';
+import {InputError} from './input-error';
 import {applyColorScheme,colorSchemeStorageKey,defaultColorSchemeId,parseColorSchemeChoice,resolveColorScheme,type ColorSchemeChoice} from './color-schemes';
 
 
@@ -625,12 +626,12 @@ function duplicateArchiveCandidates(usersToCheck:UserRecord[],evidence:ScannedEv
    const root=rootFor(previous.systemId);
    if(!root)throw new Error('Map this system before editing user information.');await requireActiveLease(root);
    const last=oneLine(input.last),first=oneLine(input.first),middle=oneLine(input.middle),organization=oneLine(input.organization),affiliatedOrganizations=normalizeAffiliatedOrganizations(input.affiliatedOrganizations),emailResult=officialEmailUpdate(previous.email,input.email,users.filter(item=>item.systemId===previous.systemId&&item.id!==previous.id).map(item=>item.email));
-   if(!last||last.length>100||!first||first.length>100)throw new Error('First and Last Name are required and limited to 100 characters.');
-   if(middle.length>20)throw new Error('Middle Initial is limited to 20 characters.');
-   if(!validOrganizationFolderName(organization))throw new Error('Select or enter a valid storage organization folder name.');
-   if(!emailResult.allowed)throw new Error(emailResult.reason);
+   if(!last||last.length>100||!first||first.length>100)throw new InputError('First and Last Name are required and limited to 100 characters.');
+   if(middle.length>20)throw new InputError('Middle Initial is limited to 20 characters.');
+   if(!validOrganizationFolderName(organization))throw new InputError('Select or enter a valid storage organization folder name.');
+   if(!emailResult.allowed)throw new InputError(emailResult.reason);
    const identityChanged=identityKey(previous.last,previous.first)!==identityKey(last,first)||previous.organization.trim().toUpperCase()!==organization.toUpperCase();
-   if(previous.disabled&&identityChanged)throw new Error('Re-enable a disabled user before changing the name or storage organization. Official Email, Middle Initial, and affiliations can still be corrected.');
+   if(previous.disabled&&identityChanged)throw new InputError('Re-enable a disabled user before changing the name or storage organization. Official Email, Middle Initial, and affiliations can still be corrected.');
    const conflictSummary=userInformationEditConflicts(previous,{last,first,organization,email:emailResult.email},users).messages.join(' ');
    const affiliationsChanged=previous.affiliatedOrganizations.join('\0')!==affiliatedOrganizations.join('\0'),changed=previous.last!==last||previous.first!==first||previous.middle!==middle||previous.organization!==organization||previous.email!==emailResult.email||affiliationsChanged;
    if(!changed)return previous;
