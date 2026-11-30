@@ -44,7 +44,7 @@ internal static class LauncherPolicy
     {
         action = action ?? "";
         if (action.StartsWith("lease-", StringComparison.Ordinal)) return false;
-        if (String.Equals(action, "select", StringComparison.Ordinal) || String.Equals(action, "select-readonly", StringComparison.Ordinal) || String.Equals(action, "forget", StringComparison.Ordinal)) return false;
+        if (String.Equals(action, "select", StringComparison.Ordinal) || String.Equals(action, "select-readonly", StringComparison.Ordinal) || String.Equals(action, "select-confirm", StringComparison.Ordinal) || String.Equals(action, "forget", StringComparison.Ordinal)) return false;
         if (String.Equals(action, "error-report", StringComparison.Ordinal) || String.Equals(action, "audit", StringComparison.Ordinal) || String.Equals(action, "audit-batch", StringComparison.Ordinal)) return false;
         return !ReadOnlyStorageActionAllowed(action, method);
     }
@@ -59,6 +59,7 @@ internal static class LauncherPolicy
         // actions are deliberately repeatable instead of receipt-replayed.
         return !String.Equals(action, "select", StringComparison.Ordinal)
             && !String.Equals(action, "select-readonly", StringComparison.Ordinal)
+            && !String.Equals(action, "select-confirm", StringComparison.Ordinal)
             && !String.Equals(action, "forget", StringComparison.Ordinal);
     }
 
@@ -78,7 +79,7 @@ internal static class LauncherPolicy
     internal static bool ReadOnlyStorageActionAllowed(string action, string method)
     {
         action = action ?? "";method = method ?? "";
-        if (String.Equals(action, "select-readonly", StringComparison.Ordinal) && String.Equals(method, "POST", StringComparison.Ordinal)) return true;
+        if ((String.Equals(action, "select-readonly", StringComparison.Ordinal) || String.Equals(action, "select-confirm", StringComparison.Ordinal)) && String.Equals(method, "POST", StringComparison.Ordinal)) return true;
         if (String.Equals(action, "error-report", StringComparison.Ordinal) && String.Equals(method, "POST", StringComparison.Ordinal)) return true;
         if ((String.Equals(action, "audit", StringComparison.Ordinal) || String.Equals(action, "audit-batch", StringComparison.Ordinal)) && String.Equals(method, "POST", StringComparison.Ordinal)) return true;
         if (String.Equals(action, "restore-drill", StringComparison.Ordinal) && String.Equals(method, "POST", StringComparison.Ordinal)) return true;
