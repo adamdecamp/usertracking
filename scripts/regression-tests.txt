@@ -77,6 +77,7 @@ tests/outlook-intake.test.ts
 tests/organization-contacts.test.ts
 tests/all-users-email.test.ts
 tests/organization-report-email.test.ts
+tests/deferred-audit.test.ts
 tests/directory-csv.test.ts
 tests/user-compliance.test.ts
 tests/ui-sharing-filters.test.ts
