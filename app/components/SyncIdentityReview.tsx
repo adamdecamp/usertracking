@@ -1,3 +1,5 @@
+'use client';
+import {useState} from 'react';
 import type {UserRecord} from '../domain/tracker-models';
 import type {SyncNewUser} from '../tracker-workflow-types';
 import {normalizePrivilegedTypes} from '../privileged-type-utils';
@@ -11,6 +13,18 @@ export function syncIdentityReviewState(items:ReviewedSyncNewUser[],users:UserRe
  for(const item of selected.filter(item=>!item.matchToUserId)){const email=item.record.email.trim().toUpperCase();if(email)selectedEmailCounts.set(email,(selectedEmailCounts.get(email)??0)+1)}
  const valid=selected.every(item=>{if(item.possibleMatches?.length&&!item.matchToUserId&&!item.confirmedNewUser)return false;if(item.matchToUserId)return users.some(user=>user.id===item.matchToUserId);const email=item.record.email.trim(),emailKey=email.toUpperCase(),emailAllowed=item.emailRequired===false?(!email||emailAccepted(email)):emailAccepted(email),emailUnique=!email||(!existingEmails.has(emailKey)&&selectedEmailCounts.get(emailKey)===1);return!!item.record.last&&!!item.record.first&&!!item.record.organization&&emailAllowed&&emailUnique&&(!needsElevatedRole(item.record.roles)||item.emailRequired===false||item.record.privilegedTypes.length>0)});
  return{selected,existingEmails,selectedEmailCounts,valid};
+}
+
+const privilegedTypeText=(types:string[])=>types.map(type=>`_${type}`).join(', ');
+
+/**
+ * Keeps the operator's typing as entered, so a comma or a leading underscore
+ * stays while the next type is typed. The parsed types are saved on each
+ * keystroke, and the text is tidied when the field loses focus.
+ */
+function PrivilegedTypeInput({types,onTypes}:{types:string[];onTypes:(types:string[])=>void}){
+ const[text,setText]=useState(()=>privilegedTypeText(types));
+ return <input aria-label="Privileged Account Type" placeholder="_type" value={text} onChange={event=>{setText(event.target.value);onTypes(normalizePrivilegedTypes(event.target.value.split(',')))}} onBlur={()=>setText(privilegedTypeText(types))}/>;
 }
 
 export function SyncIdentityReview({items,users,existingEmails,selectedEmailCounts,onChange}:{
@@ -29,7 +43,7 @@ export function SyncIdentityReview({items,users,existingEmails,selectedEmailCoun
     <label>Last Name<input value={item.record.last} onChange={event=>onChange(item.id,current=>({...current,record:{...current.record,last:event.target.value}}))}/></label>
     <label>First Name<input value={item.record.first} onChange={event=>onChange(item.id,current=>({...current,record:{...current.record,first:event.target.value}}))}/></label>
     <label>Organization<input value={item.record.organization} onChange={event=>onChange(item.id,current=>({...current,record:{...current.record,organization:event.target.value}}))}/></label>
-    {needsElevatedRole(item.record.roles)&&<div className="sync-type-input"><input aria-label="Privileged Account Type" placeholder="_type" value={item.record.privilegedTypes.map(type=>`_${type}`).join(', ')} onChange={event=>onChange(item.id,current=>({...current,record:{...current.record,privilegedTypes:normalizePrivilegedTypes(event.target.value.split(','))}}))}/></div>}
+    {needsElevatedRole(item.record.roles)&&<div className="sync-type-input"><PrivilegedTypeInput types={item.record.privilegedTypes} onTypes={privilegedTypes=>onChange(item.id,current=>({...current,record:{...current.record,privilegedTypes}}))}/></div>}
     <label>Official Email<input readOnly={!item.missingOfficialEmail} type="email" value={item.record.email} placeholder={item.missingOfficialEmail?'Enter now or add from the User Record':''} onChange={event=>onChange(item.id,current=>({...current,record:{...current.record,email:event.target.value}}))}/></label>
    </div>
    {matchedUser&&<small className="renamer-message">Matched User Profile: {matchedUser.last}, {matchedUser.first} · {matchedUser.organization} · {matchedUser.email||'Official Email Missing'} · {matchedUser.disabled?'Disabled':'Active'}</small>}
