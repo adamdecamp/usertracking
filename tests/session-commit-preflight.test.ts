@@ -84,6 +84,7 @@ test('logoff rechecks local evidence after a clean manual commit even when React
  const statusPath=page.slice(page.indexOf('async function publishSystemWorkspace'),page.indexOf('async function publishForShutdown'));
  assert.match(shutdown,/const queued=await runQueuedEvidenceMoves\(root,systemId\),result=await withOperationTimeout\(signal=>publishSystemWorkspace\(root,systemId,queued\.systems,queued\.users,signal\)/,'Every shutdown path must run queued file moves, then enter the same local preflight used by manual Session Commit.');
  assert.match(statusPath,/'workspace-status'/,'The shared shutdown path must observe evidence-only Incoming changes through protected local status.');
- assert.match(statusPath,/if\(status\.noChanges\)[\s\S]*?return/,'Only an authoritative no-change response may skip workspace-publish.');
+ assert.match(statusPath,/if\(nothingToPublish\)[\s\S]*?return/,'Only a no-change result backed by the launcher may skip workspace-publish.');
+ assert.match(statusPath,/committedStateHashes\.current\.get\(systemId\)===stateHash&&!status\.dirty&&status\.metadataCurrent&&!status\.evidenceWorkPending/,'the launcher still decides about unpublished saves and local evidence');
  assert.doesNotMatch(shutdown,/stateHash[\s\S]*?return\{performed:false/,'A matching browser state hash must not bypass the local evidence check.');
 });
