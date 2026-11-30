@@ -43,6 +43,14 @@ test('the User Guide lists only the directory filters that exist; the system is 
  assert.match(guide,/The directory shows the information system chosen in the header\. Filter by organization, affiliated organization,/);
 });
 
+test('editing a system without a time zone keeps it unset unless one is chosen',()=>{
+ const systemsWindow=read('../app/components/SystemsModal.tsx');
+ assert.match(systemsWindow,/setEditTimeZone\(system\.timeZone\?\?''\)/,'the form starts unset instead of pre-filling this computer’s zone');
+ assert.match(systemsWindow,/timeZone:editTimeZone\|\|undefined/);
+ assert.match(systemsWindow,/unsetLabel=\{system\.timeZone\?undefined:'Not Set \(using each computer’s time zone\)'\}/,'a zone, once set, cannot be cleared here');
+ assert.match(read('../app/components/TimeZonePrompt.tsx'),/\{unsetLabel!==undefined&&<option value="">\{unsetLabel\}<\/option>\}/);
+});
+
 test('a new workstation can add its first system in Full Access before any folder is mapped',()=>{
  const header=read('../app/components/OperatorDashboardHeader.tsx');
  assert.match(header,/\{props\.accessMode==='full'&&<button disabled=\{props\.syncRunning\} onClick=\{\(\)=>runMenuAction\(props\.onManageSystems\)\}>Manage Systems<\/button>\}/,'not gated on an active (mapped) session, which a new workstation does not have');
