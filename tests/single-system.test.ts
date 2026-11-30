@@ -60,7 +60,8 @@ test('a chosen folder is only inspected until the app accepts it, so a refusal o
  const start=page.indexOf('async function mapFolder('),mapping=page.slice(start,page.indexOf('async function scan(',start));
  assert.match(mapping,/pendingSelection=selection\.selection;/);
  assert.ok(mapping.indexOf('await confirmFolder();')>mapping.indexOf("Open ${stored.name} Instead?"),'confirmed only after the mismatch checks and their confirmation');
- assert.ok(mapping.indexOf('await confirmFolder();')<mapping.indexOf('const replaced='),'and before anything is switched');
+ assert.ok(mapping.indexOf('await confirmFolder();')<mapping.indexOf('systemRoots().delete(replaced.id)'),'and before anything is switched');
+ assert.ok(mapping.indexOf('SYSTEM FOLDER CHANGE: this computer now opens')<mapping.indexOf('await confirmFolder();'),'the change is recorded in the log of the system being left, before confirming re-points its mapping');
  assert.match(mapping,/if\(!current\)throw new Error\('Set up the information system first[^']*'\);await confirmFolder\(\);mappedSystemId=current\.id/);
 });
 
