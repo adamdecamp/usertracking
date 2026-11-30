@@ -174,7 +174,7 @@ export default function Guide(){
    <h3>User Directory</h3>
    <ul>
     <li>Search by name, email, Storage Organization, Affiliated Organization, contractor, privileged account, or type.</li>
-    <li>Filter by system, organization, status, role, privileged type, email, SAAR, artifact, and compliance. Search, compliance, status, and Storage Org are always shown; choose <b>More Filters</b> for the rest. More Filters stays open while one of its filters is set, so no filter is ever hidden while it narrows the list.</li>
+    <li>The directory shows the information system chosen in the header. Filter by organization, affiliated organization, status, role, privileged type, email, SAAR, artifact, and compliance. Search, compliance, status, and Storage Org are always shown; choose <b>More Filters</b> for the rest. More Filters stays open while one of its filters is set, so no filter is ever hidden while it narrows the list.</li>
     <li>Choose a <b>Quick View</b> for common questions: <b>Not Compliant</b>, <b>Overdue</b>, <b>Due Within 30 Days</b>, <b>Missing Items</b>, <b>SAAR Missing</b>, or <b>Official Email Missing</b>. A quick view clears the other filters first.</li>
     <li>Select <b>SAAR Missing</b> to isolate records without a SAAR.</li>
     <li>The Privileged User Type filter and column hide when General is selected.</li>

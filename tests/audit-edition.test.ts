@@ -32,6 +32,13 @@ test('deleting a system other than the one in use leaves that session, its lease
  for(const reset of ["trackerWindow().__activeSystemId=''","setSessionState('unmapped')",'setSelected(nextSelected)','await selectInformationSystem(nextSelected)'])assert.ok(remove.indexOf(reset)>keep,`${reset} happens only when the deleted system was the one in use`);
 });
 
+test('the User Guide lists only the directory filters that exist; the system is chosen in the header',()=>{
+ const guide=read('../app/user-guide/page.tsx'),filters=read('../app/components/DirectoryHeader.tsx');
+ assert.doesNotMatch(filters,/aria-label="[^"]*System[^"]*Filter"/);
+ assert.doesNotMatch(guide,/Filter by system/);
+ assert.match(guide,/The directory shows the information system chosen in the header\. Filter by organization, affiliated organization,/);
+});
+
 test('a new workstation can add its first system in Full Access before any folder is mapped',()=>{
  const header=read('../app/components/OperatorDashboardHeader.tsx');
  assert.match(header,/\{props\.accessMode==='full'&&<button disabled=\{props\.syncRunning\} onClick=\{\(\)=>runMenuAction\(props\.onManageSystems\)\}>Manage Systems<\/button>\}/,'not gated on an active (mapped) session, which a new workstation does not have');
