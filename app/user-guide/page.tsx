@@ -15,7 +15,7 @@ const formats=[
 export default function Guide(){
  return <main className="guide">
   <GuideReturnLink appName="R.A.P.T.O.R."/>
-  <header><div className="guide-brand"><img src="/raptor-icon.png" alt="R.A.P.T.O.R. raptor claw and verified document logo"/><div><p>Reference</p><h1>R.A.P.T.O.R. User Guide</h1><p>Role-Based Access Personnel Tracking &amp; Oversight Registry</p></div></div></header>
+  <header><div className="guide-brand"><img src="/raptor-icon.png" alt="R.A.P.T.O.R. raptor claw and verified document logo"/><div><p>Reference</p><h1>R.A.P.T.O.R. User Guide</h1><p>Role-Based Access Personnel Tracking &amp; Oversight - RockNet</p></div></div></header>
   <nav>{['Getting Started','Systems','Users','Evidence','Sync & Backup','Reconciliation & Exceptions','Exports & Notifications','Archive'].map(item=><a key={item} href={`#${item.toLowerCase().split(' ')[0]}`}>{item}</a>)}</nav>
   <aside><ul><li>Use this guide for routine operation, evidence handling, reporting, and recovery.</li><li>Each signed release also includes a one-page Executive Capability Summary.</li></ul></aside>
 
