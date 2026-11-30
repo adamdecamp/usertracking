@@ -65,6 +65,7 @@ tests/user-match-service.test.ts
 tests/workflow-utils.test.ts
 tests/data-migrations.test.ts
 tests/extraction-provenance.test.ts
+tests/map-other-system.test.ts
 tests/network-performance.test.ts
 tests/performance-budget.test.ts
 tests/system-commit-service.test.ts
