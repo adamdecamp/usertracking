@@ -23,6 +23,10 @@ test('A.U.D.I.T. names itself, with its edition, wherever it introduces itself',
  for(const [path,source] of [['header',header],['session',session],['guide',guide],['layout',layout]] as const)assert.doesNotMatch(source,/R\.A\.P\.T\.O\.R\.|Role-Based Access Personnel/,`${path} names no other application`);
 });
 
+test('Add System is unavailable until a name and type are entered, instead of silently doing nothing',()=>{
+ assert.match(read('../app/components/SystemsModal.tsx'),/<button className="primary" disabled=\{!oneLine\(name\)\|\|!oneLine\(type\)\} onClick=\{\(\)=>\{const cleanName=oneLine\(name\)/);
+});
+
 test('a new workstation can add its first system in Full Access before any folder is mapped',()=>{
  const header=read('../app/components/OperatorDashboardHeader.tsx');
  assert.match(header,/\{props\.accessMode==='full'&&<button disabled=\{props\.syncRunning\} onClick=\{\(\)=>runMenuAction\(props\.onManageSystems\)\}>Manage Systems<\/button>\}/,'not gated on an active (mapped) session, which a new workstation does not have');
