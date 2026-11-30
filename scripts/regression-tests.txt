@@ -118,6 +118,7 @@ tests/launcher-route-usage.test.ts
 tests/focus-trap.test.ts
 tests/requirement-policy.test.ts
 tests/due-soon-retention.test.ts
+tests/contact-remove-dialog.test.ts
 tests/custom-evidence-types.test.ts
 tests/unsaved-entries.test.ts
 tests/notice-wording.test.ts
