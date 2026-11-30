@@ -35,7 +35,7 @@ test('AccessibleModal asks only about changed fields and lets its windows mark e
 
 test('windows that save in place mark the saved section, not the whole window',()=>{
  const cases:[string,RegExp[]][]=[
-  ['SystemsModal.tsx',[/timeZone:editTimeZone\}\);markSaved\(editRef\.current\);setEditing\(false\)/,/markSaved\(addRef\.current\);setName\(''\)/,/className="form-grid add-system" ref=\{addRef\}/,/className="form-grid system-edit" ref=\{editRef\}/]],
+  ['SystemsModal.tsx',[/timeZone:editTimeZone\|\|undefined\}\);markSaved\(editRef\.current\);setEditing\(false\)/,/markSaved\(addRef\.current\);setName\(''\)/,/className="form-grid add-system" ref=\{addRef\}/,/className="form-grid system-edit" ref=\{editRef\}/]],
   ['OrganizationsModal.tsx',[/markSaved\(addRef\.current\);setName\(''\)/,/className="form-grid add-system" ref=\{addRef\}/]],
   ['OrganizationContacts.tsx',[/await onSave\(sortContacts\(next\)\);markSaved\(formRef\.current\)/,/className="organization-contact-form" ref=\{formRef\}/,/aria-label="Filter Contacts by Organization" data-ignore-unsaved/]],
   ['UserModal.tsx',[/markSaved\(identityRef\.current\);setEditingInfo\(false\)/,/className="change-box identity-edit" ref=\{identityRef\}/,/markSaved\(exceptionRef\.current\);setDraft\(updated\)/,/className="change-box exception-form" ref=\{exceptionRef\}/]],
