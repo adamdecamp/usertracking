@@ -15,7 +15,7 @@ test('a folder open in Full Access elsewhere is refused with a next step',()=>{
 test('Switch to Full Access while another operator has it stays in Read-Only with healthy storage and no error report',()=>{
  const page=readPageSource(),start=page.indexOf("if(error instanceof SessionLeaseLostError){await downgradeLauncherSession()"),branch=page.slice(start,page.indexOf("const reported=await reportOperationalError('Switch to Full Access failed.'",start));
  assert.ok(start>=0);
- assert.match(branch,/setAccessMode\('read-only'\)/);
+ assert.match(branch,/setAccessMode\('read-only'\);lastActivity\.current=Date\.now\(\);setSessionState\('active'\);setSessionMessage\(''\);/,'the switch set the session to starting, so it must be made active again or the header buttons stay disabled');
  assert.match(branch,/updateHealth\(systemId,\{status:'healthy'/);
  assert.match(branch,/notify\(`\$\{error\.message\} Read-Only Access remains active; choose Switch to Full Access again after they log off\.`,'info','Full Access Is in Use'\);return\}/);
  assert.doesNotMatch(branch,/reportOperationalError|activateReadOnlyRecovery/);
