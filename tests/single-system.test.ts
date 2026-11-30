@@ -54,7 +54,7 @@ test('reports and notices always cover the one system',()=>{
 });
 
 test('a workstation that had several folders mapped keeps the last-used one and is told once',()=>{
- assert.equal(droppedMappingsNotice(['ALPHA']),'R.A.P.T.O.R. tracks one information system, so this computer now keeps only the system you used last. ALPHA is no longer mapped here; nothing in that shared folder was changed. A.U.D.I.T. manages several systems.');
+ assert.equal(droppedMappingsNotice(['ALPHA']),'R.A.P.T.O.R. tracks one information system, so this computer now keeps only the system you used last. ALPHA is no longer mapped here; nothing in that shared folder was changed.');
  assert.match(droppedMappingsNotice(['ALPHA','BRAVO']),/ALPHA and BRAVO are no longer mapped here; nothing in those shared folders was changed\./);
  assert.deepEqual(decodeCachedMappingResponse({mappings:[],droppedMappings:['ALPHA']}).droppedMappings,['ALPHA']);
  assert.equal(decodeCachedMappingResponse({mappings:[]}).droppedMappings,undefined);

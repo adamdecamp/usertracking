@@ -92,7 +92,7 @@ test('startup uses a protected verified local cache while shared verification ru
 
 test('VPN startup reads only the selected system and reuses its verified manifest',()=>{
  const startup=page.slice(page.indexOf('// This effect intentionally runs once after hydration'),page.indexOf('// Persist only the actively leased system'));
- // Shared mappings are read only when the protected local cache has none, as before; they may also name folders A.U.D.I.T. converted.
+ // Shared mappings are read only when the protected local cache has none, as before.
  assert.match(startup,/const sharedMappings=localResult\?undefined:await readMappings\(false\);.*const restored=localResult\?\?\(sharedMappings\?applyMappings\(sharedMappings\):null\);/);
  assert.match(startup,/if\(verification\.manifest\)await applyVerifiedSystemManifest\(target,verification\.manifest\)/);
  assert.match(startup,/unrelated system folders were not opened/);

@@ -2,7 +2,7 @@
 
 <img src="public/raptor-icon.png" alt="R.A.P.T.O.R. raptor claw and verified document mark" width="96" height="96">
 
-R.A.P.T.O.R. is a portable Windows administrative evidence tracker for information-system users, access documentation, training, and inspection readiness. It is purpose-made for one information system, tailored down from A.U.D.I.T. (Automated User Data Integration and Tracking, the `tailorable` branch) to reduce complexity; A.U.D.I.T. is the Multi-System Edition for any DoD or government system.
+R.A.P.T.O.R. is a portable Windows administrative evidence tracker for information-system users, access documentation, training, and inspection readiness. It is purpose-made for one information system.
 
 A lightweight Windows administrative tool for tracking information-system users, access roles, training requirements, and supporting evidence. The portable application runs locally, opens its interface in the default browser, stages day-to-day work in a protected per-user local workspace, and publishes verified records and ZIP evidence to a user-selected shared directory.
 
