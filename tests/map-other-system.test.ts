@@ -17,6 +17,8 @@ test('mapping another system’s folder publishes and releases the open system f
 
 test('the open system is left only after the new folder is confirmed, so a refusal leaves it untouched',()=>{
  assert.match(mapping,/accepted=true;await leaveOpenSystem\(\)\};/);
+ assert.match(mapping,/await confirmFolder\(\);mappedSystemId=current\.id;setSelected\(current\.id\)\}/,'a new, empty folder opens its system on screen too, as an existing folder already does');
+ assert.match(mapping,/await confirmFolder\(\);mappedSystemId=stored\.id;[^}]*setSelected\(stored\.id\)/);
  const select=page.slice(page.indexOf('async function selectInformationSystem('),page.indexOf('async function selectInformationSystem(')+2000);
  assert.match(select,/FULL ACCESS SYSTEM SWITCH: local workspace published before leaving system/,'the same steps switching systems already takes');
 });
