@@ -5,6 +5,7 @@ import {renewalText,systemRulesHeadline,systemRulesSummary} from '../app/applica
 import {applicationFullName,applicationName,editionLabel} from '../app/app-edition.ts';
 import {decodeRequirementPolicy} from '../app/domain/requirement-policy.ts';
 import {registerSystemRequirementPolicies} from '../app/user-requirements.ts';
+import {readPageSource} from './page-source.ts';
 
 // Synthetic settings only; no operational data.
 const read=(path:string)=>readFileSync(new URL(path,import.meta.url),'utf8');
@@ -21,6 +22,14 @@ test('A.U.D.I.T. names itself, with its edition, wherever it introduces itself',
  assert.match(layout,/title:'A\.U\.D\.I\.T\. — Automated User Data Integration and Tracking'/);
  // A.U.D.I.T. stands on its own: no other application is named where it introduces itself or anywhere in its User Guide.
  for(const [path,source] of [['header',header],['session',session],['guide',guide],['layout',layout]] as const)assert.doesNotMatch(source,/R\.A\.P\.T\.O\.R\.|Role-Based Access Personnel/,`${path} names no other application`);
+});
+
+test('deleting a system other than the one in use leaves that session, its lease, and its unpublished work alone',()=>{
+ const page=readPageSource(),start=page.indexOf('async function deleteInformationSystem('),remove=page.slice(start,page.indexOf('function openUser(',start));
+ assert.ok(start>=0);
+ const keep=remove.indexOf('if(activeSystemId&&activeSystemId!==systemId)return;');
+ assert.ok(keep>0,'returns before touching the session');
+ for(const reset of ["trackerWindow().__activeSystemId=''","setSessionState('unmapped')",'setSelected(nextSelected)','await selectInformationSystem(nextSelected)'])assert.ok(remove.indexOf(reset)>keep,`${reset} happens only when the deleted system was the one in use`);
 });
 
 test('Add System is unavailable until a name and type are entered, instead of silently doing nothing',()=>{

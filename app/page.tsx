@@ -603,7 +603,10 @@ function duplicateArchiveCandidates(usersToCheck:UserRecord[],evidence:ScannedEv
     if(root){await writeSystemManifest(root,systemId,systems,users);warnAuditFailure(await appendAudit(`DELETE SYSTEM REGISTRATION: ${deleted.name}; ${users.filter(user=>user.systemId===systemId).length} linked user records detached; shared folder and evidence retained for recovery`,systemId));if(accessMode==='full')await releaseLease(root,sessionId);if(isPortableRoot(root))await portableRequest(root,'forget',{method:'POST'})}
     systemRoots().delete(systemId);pendingSyncBySystem.current.delete(systemId);if(pendingSync?.systemId===systemId)setPendingSync(null);
     const nextSystems=systems.filter(item=>item.id!==systemId),nextUsers=users.filter(user=>user.systemId!==systemId),nextSelected=nextSystems.find(item=>!item.archived)?.id??nextSystems[0]?.id??'';
-    setSystems(nextSystems);setUsers(nextUsers);setSelected(nextSelected);setFolderNames(current=>{const copy={...current};delete copy[systemId];return copy});setStorageHealth(current=>{const copy={...current};delete copy[systemId];return copy});trackerWindow().__activeSystemId='';setSessionState('unmapped');setSessionMessage(`${deleted.name} was removed from this app. Its mapped folder, evidence, database, and backups were retained and can be mapped again.`);
+    setSystems(nextSystems);setUsers(nextUsers);setFolderNames(current=>{const copy={...current};delete copy[systemId];return copy});setStorageHealth(current=>{const copy={...current};delete copy[systemId];return copy});
+    // Deleting a system other than the one in use leaves that session, its lease, and its unpublished work alone.
+    if(activeSystemId&&activeSystemId!==systemId)return;
+    setSelected(nextSelected);trackerWindow().__activeSystemId='';setSessionState('unmapped');setSessionMessage(`${deleted.name} was removed from this app. Its mapped folder, evidence, database, and backups were retained and can be mapped again.`);
     if(nextSelected)await selectInformationSystem(nextSelected);
    }
   function openUser(u:UserRecord){setActiveUser(u);setModal('user')}function openMessages(state:NotificationState){if(accessMode==='read-only'){setStatusFilter(state);setArtifactFilter('All artifacts');setDirectoryPageIndex(0);return}setMessagePreset(state);setModal('messages')}
