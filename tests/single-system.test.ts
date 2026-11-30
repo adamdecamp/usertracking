@@ -77,6 +77,12 @@ test('the User Guide describes how the one system is changed, and no system filt
  assert.doesNotMatch(guide,/Filter by system/,'the directory has no system filter');
 });
 
+test('on-screen and report wording names one system',()=>{
+ assert.match(read('../app/components/DirectoryHeader.tsx'),/'No Information System Set Up'/);
+ assert.match(read('../app/compliance-report.ts'),/text\(`Information System: \$\{/);
+ assert.match(read('../app/components/MessageAutomation.tsx'),/Map the system folder before opening this draft/);
+});
+
 test('reports and notices always cover the one system',()=>{
  const report=read('../app/components/ComplianceReportModal.tsx'),notices=read('../app/components/MessageAutomation.tsx');
  assert.doesNotMatch(report,/<h3>Information Systems<\/h3>|toggle\(system\.id/);

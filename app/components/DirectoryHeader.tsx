@@ -72,7 +72,7 @@ export function DirectoryHeader(props:DirectoryHeaderProps){
  const allColumnsShown=props.directoryColumns.every(([,kind])=>props.visibleColumnKinds.includes(kind));
  return <div className="directory-head">
   <div className="directory-title-row">
-   <div><p className="eyebrow">User Directory</p><h2>{props.title??'No Information Systems Configured'}</h2></div>
+   <div><p className="eyebrow">User Directory</p><h2>{props.title??'No Information System Set Up'}</h2></div>
    {/* Organization Contacts is one click away for every session, including read-only ones. */}
    <div className="directory-actions">
     <button disabled={!props.hasSystem} onClick={props.onContacts}>Organization Contacts</button>
