@@ -100,7 +100,8 @@ jobs:
 
   attest:
     needs: validate
-    if: github.event_name != 'pull_request'
+    # GitHub Free has no artifact attestations for private repositories, so attest only while the repository is public.
+    if: github.event_name != 'pull_request' && !github.event.repository.private
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

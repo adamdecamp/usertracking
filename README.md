@@ -97,7 +97,7 @@ The local browser and portable build gates run strict TypeScript and lint checks
 
 For manual testing, `.\scripts\New-TestEvidencePackage.ps1` builds a synthetic evidence package: 50 fictional users across six organizations with current, overdue, and mixed evidence, a roster CSV, and instructions. It writes to `test-evidence-package/` and `test-data/RAPTOR-Test-Evidence.zip`, both of which are ignored by Git and must never be committed; `Test-ReleaseClean.ps1` fails if either is tracked. Never test with real personnel or compliance records.
 
-Architecture boundaries, trust boundaries, and change rules are documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and enforced by the regression suite. GitHub default CodeQL setup analyzes both the TypeScript application and C# launcher without a conflicting advanced workflow.
+Architecture boundaries, trust boundaries, and change rules are documented in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and enforced by the regression suite. GitHub default CodeQL setup analyzes both the TypeScript application and C# launcher without a conflicting advanced workflow while the repository is public. The repository is private on a GitHub Free plan, where code scanning and build attestations are unavailable, so the attest job runs only when the repository is public.
 
 ## Public release setup
 

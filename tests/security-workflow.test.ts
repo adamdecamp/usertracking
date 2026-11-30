@@ -20,6 +20,10 @@ test('pull requests into main and tailorable are checked, and only a push to mai
  assert.match(workflow,/^ {2}push:\s*\n {4}branches: \[main\]\s*\n {2}pull_request:\s*\n {4}branches: \[main, tailorable\]\s*\n/m);
 });
 
+test('the attest job runs only while the repository is public, since GitHub Free has no private-repository attestations',()=>{
+ assert.match(workflow,/ {2}attest:\s*\n {4}needs: validate\s*\n(?: {4}#[^\n]*\n)? {4}if: github\.event_name != 'pull_request' && !github\.event\.repository\.private\s*\n/);
+});
+
 // A PowerShell step fails only on the exit code of its last command. Two tool commands in one step would let the
 // first fail without stopping the workflow, so every gate must be a step of its own in both workflows.
 test('no workflow step runs more than one tool command, so every gate can stop the build',()=>{
