@@ -23,6 +23,13 @@ test('A.U.D.I.T. names itself, with its edition, wherever it introduces itself',
  for(const [path,source] of [['header',header],['session',session],['guide',guide],['layout',layout]] as const)assert.doesNotMatch(source,/R\.A\.P\.T\.O\.R\.|Role-Based Access Personnel/,`${path} names no other application`);
 });
 
+test('the User Guide lists only the directory filters that exist; the system is chosen in the header',()=>{
+ const guide=read('../app/user-guide/page.tsx'),filters=read('../app/components/DirectoryHeader.tsx');
+ assert.doesNotMatch(filters,/aria-label="[^"]*System[^"]*Filter"/);
+ assert.doesNotMatch(guide,/Filter by system/);
+ assert.match(guide,/The directory shows the information system chosen in the header\. Filter by organization, affiliated organization,/);
+});
+
 test('a new workstation can add its first system in Full Access before any folder is mapped',()=>{
  const header=read('../app/components/OperatorDashboardHeader.tsx');
  assert.match(header,/\{props\.accessMode==='full'&&<button disabled=\{props\.syncRunning\} onClick=\{\(\)=>runMenuAction\(props\.onManageSystems\)\}>Manage Systems<\/button>\}/,'not gated on an active (mapped) session, which a new workstation does not have');
