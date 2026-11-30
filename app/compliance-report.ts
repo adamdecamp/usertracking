@@ -73,7 +73,7 @@ export async function createComplianceSnapshotPdf(input:ComplianceReportInput,on
  metadata('Rule-Set Version',input.ruleSetVersion);
  metadata('Reporting Date',input.reportingDate);
  section('Scope');
- text(`Information Systems: ${input.selectedSystems.join(', ')||'None'}`);
+ text(`Information System: ${input.selectedSystems.join(', ')||'None'}`);
  text(`Organizations: ${input.selectedOrganizations.join(', ')||'None'}`);
  text(`User Record Status: ${input.recordStatus}`,9,{gap:5});
  section('Executive Summary');
