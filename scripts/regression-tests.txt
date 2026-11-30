@@ -73,6 +73,7 @@ tests/runtime-contract-fuzz.test.ts
 tests/architecture-boundaries.test.ts
 tests/security-workflow.test.ts
 tests/keyed-serial-queue.test.ts
+tests/lease-held-message.test.ts
 tests/legacy-workspace-recovery.test.ts
 tests/read-only-recovery.test.ts
 tests/outlook-intake.test.ts
