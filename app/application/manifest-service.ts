@@ -27,7 +27,8 @@ export function decodeTrackerManifest(value:unknown):TrackerDatabase|undefined{
   if(s.timeZone!==undefined&&!isValidTimeZone(s.timeZone))return;
   const organizationContacts=s.organizationContacts===undefined?undefined:decodeOrganizationContacts(s.organizationContacts);if(s.organizationContacts!==undefined&&!organizationContacts)return;
   const pendingEvidenceMoves=s.pendingEvidenceMoves===undefined?undefined:decodePendingEvidenceMoves(s.pendingEvidenceMoves);if(s.pendingEvidenceMoves!==undefined&&!pendingEvidenceMoves)return;
-  systems.push({id:s.id,name:s.name,type:s.type,organization:s.organization,archived:s.archived,...(s.timeZone!==undefined?{timeZone:s.timeZone}:{}),...(organizationContacts?{organizationContacts}:{}),...(pendingEvidenceMoves?.length?{pendingEvidenceMoves}:{})});
+  // R.A.P.T.O.R. keeps one system and has no archive, so a system an earlier release archived opens as active and is saved that way.
+  systems.push({id:s.id,name:s.name,type:s.type,organization:s.organization,archived:false,...(s.timeZone!==undefined?{timeZone:s.timeZone}:{}),...(organizationContacts?{organizationContacts}:{}),...(pendingEvidenceMoves?.length?{pendingEvidenceMoves}:{})});
  }
  const ids=new Set(systems.map(system=>system.id)),users:UserRecord[]=[];
  for(const item of raw.users){
