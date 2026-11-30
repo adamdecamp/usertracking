@@ -391,6 +391,7 @@ internal static class PortableStorageTests
             storage.Map("replacement", replacement);
             string remapped = File.ReadAllText(cache, Encoding.UTF8);
             Assert(remapped.Contains("single-system-replacement") && !remapped.Contains("single-system-last") && remapped.Contains("\"lastSystemId\":\"replacement\""), "Mapping a folder replaces the one saved mapping.");
+            Assert(storage.InspectFolderManifest(last) == null && File.ReadAllText(cache, Encoding.UTF8) == remapped && storage.FolderPath("replacement") == Path.GetFullPath(replacement), "Inspecting a chosen folder never changes the saved or active mapping.");
         }
     }
 
