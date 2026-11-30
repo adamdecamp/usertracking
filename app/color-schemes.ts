@@ -6,7 +6,7 @@
  *
  * A.U.D.I.T. is blue: its scheme's variables are written into the top of globals.css (`auditRootCss`), so every
  * page, the User Guide and the sign-in screens included, is blue from the first paint. The green the stylesheet is
- * written in is R.A.P.T.O.R.'s, offered here as a choice.
+ * written in is offered here as a choice.
  */
 export const brandColors=['07110d','08140f','091510','0a1b15','0c3525','101715','101915','103e32','111916','131c18','163f34','17231f','17392f','173c30','174b3d','17654f','18251e','183127','18332a','18342b','19231f','1b352a','1c5947','1c755b','1e5848','1f6a4b','24322d','27352f','277457','2a6151','2c8067','2d3b35','2f4a40','31423b','315c50','344b41','3d966e','3f9e78','405049','41534b','42574e','4c776b','4d7769','4d9a79','4f9b78','52645d','52665e','56675f','596861','5c6d66','5e7069','61736c','64786f','667a72','677971','70b89f','80a397','84948d','85d7bb','86cfb2','8a9993','8cc3b0','8fd3bb','9fb4aa','a7b8b0','a9d4c6','add2c6','afc0b9','b7c7bf','b9c9c2','bcd6ce','bdd5cb','bdf0dc','bfcac5','c7d3ce','cad8d2','ccd7d2','d4dfda','d5e2dc','d8e2dd','d8e6df','d8e7e1','d9e2de','daf0e5','dbe3df','dce4e0','dce5e0','e0e7e3','e4e9e6','e4ece8','e5f4ed','e7ece9','e7eeeb','e7f1ed','e7f2ed','e7f4ef','e9eeec','eaf1ed','edf1ee','edf3f0','edf4f1','edf5f1','edf7f2','edf7f3','f2f7f4','f3f8f5','f4f7f5','f5f8f6','f8fbf9'] as const;
 
@@ -20,7 +20,7 @@ const stylesheetSchemeId='green';
 /** Hues avoid red and gold, which mean "problem" and "warning" throughout the app. */
 export const colorSchemes:readonly ColorScheme[]=[
  {id:'audit',label:'A.U.D.I.T. Blue',description:'The original A.U.D.I.T. colors.',hue:214,saturation:1},
- {id:stylesheetSchemeId,label:'Green',description:'The colors of R.A.P.T.O.R., the single-system version.',hue:brandHue,saturation:1},
+ {id:stylesheetSchemeId,label:'Green',description:'Green headers and accents.',hue:brandHue,saturation:1},
  {id:'teal',label:'Teal',description:'Blue-green.',hue:186,saturation:1},
  {id:'slate',label:'Slate Gray',description:'Muted, nearly gray.',hue:212,saturation:0.25},
  {id:'purple',label:'Purple',description:'Violet headers and accents.',hue:268,saturation:0.9},

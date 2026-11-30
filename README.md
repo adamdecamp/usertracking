@@ -4,11 +4,9 @@
 
 A.U.D.I.T. is a portable Windows administrative evidence tracker for information-system users, access documentation, training, and inspection readiness.
 
-A.U.D.I.T. is the **Multi-System Edition**: the full product, for any DoD or government information system. It manages any number of systems, and each one can set its own required evidence and renewal periods, Due Soon window, archive retention, custom evidence types, notice wording, and names for types and roles. The dashboard shows the selected system's rules above the numbers measured against them.
+A.U.D.I.T. is for any DoD or government information system. It manages any number of systems, and each one can set its own required evidence and renewal periods, Due Soon window, archive retention, custom evidence types, notice wording, and names for types and roles. The dashboard shows the selected system's rules above the numbers measured against them.
 
-R.A.P.T.O.R. (Role-Based Access Personnel Tracking & Oversight Registry, the `main` branch) is the same tracker tailored down to one purpose-made system, to reduce complexity: it has one information system and the built-in rules.
-
-The two editions can run on one workstation at the same time: A.U.D.I.T. builds `AUDIT.exe`, listens on port 38474 (R.A.P.T.O.R. uses 38473), and keeps its own local folders under `%LOCALAPPDATA%\AUDIT`. They share status-file and backup formats. A.U.D.I.T. writes the shared database as catalog v8, which R.A.P.T.O.R. refuses with "Open This System in A.U.D.I.T.", so R.A.P.T.O.R. can never drop the per-system rules it cannot read. A.U.D.I.T. reads a system R.A.P.T.O.R. last saved, but before Full Access can save it the operator must confirm a one-time conversion, which is recorded in the audit log; Cancel keeps it a R.A.P.T.O.R. system in Read-Only Access. The logo, favicon, and Windows icon are rendered from `portable-launcher/AUDIT-logo.svg` with `node scripts/New-AuditIcons.mjs`.
+A.U.D.I.T. builds `AUDIT.exe`, listens on port 38474, and keeps its local folders under `%LOCALAPPDATA%\AUDIT`. The shared database is written as catalog v8; a folder in an older format is read and upgraded on its next save. The logo, favicon, and Windows icon are rendered from `portable-launcher/AUDIT-logo.svg` with `node scripts/New-AuditIcons.mjs`.
 
 A lightweight Windows administrative tool for tracking information-system users, access roles, training requirements, and supporting evidence. The portable application runs locally, opens its interface in the default browser, stages day-to-day work in a protected per-user local workspace, and publishes verified records and ZIP evidence to a user-selected shared directory.
 

@@ -30,7 +30,7 @@ test('a scheme moves brand colors to its hue and keeps their lightness; A.U.D.I.
  assert.ok(Math.abs(lightness(schemeColor(slate,'277457'))-lightness('277457'))<0.01);
  for(const scheme of colorSchemes){const h=hue(schemeColor(scheme,'277457'));assert.ok(h>=70&&h<=300,`${scheme.label} avoids the red and gold status hues`)}
  const green=colorSchemes.find(scheme=>scheme.id==='green')!,greenVariables=schemeVariables(green);
- assert.ok(brandColors.every(brand=>greenVariables[`--rc-${brand}`]===`#${brand}`),'Green restores exactly the R.A.P.T.O.R. colors the stylesheet is written in');
+ assert.ok(brandColors.every(brand=>greenVariables[`--rc-${brand}`]===`#${brand}`),'Green restores exactly the colors the stylesheet is written in');
 });
 
 test('a custom color, a saved choice, and applying a scheme are all safe',()=>{

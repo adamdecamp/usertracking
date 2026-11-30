@@ -1,6 +1,4 @@
-import {RaptorSystemKeptError,raptorSystemKeptContext} from './edition-conversion.ts';
-
-export type ReadOnlyRecoveryCategory='availability'|'exclusive-access'|'database-integrity'|'audit-integrity'|'compatibility'|'other-edition'|'local-workspace'|'unknown';
+export type ReadOnlyRecoveryCategory='availability'|'exclusive-access'|'database-integrity'|'audit-integrity'|'compatibility'|'local-workspace'|'unknown';
 
 export type ReadOnlyRecovery={
  systemId:string;
@@ -17,8 +15,6 @@ function recoveryDetail(error:unknown){return error instanceof Error?error.messa
 
 export function readOnlyRecoveryFor(systemId:string,context:string,error:unknown):ReadOnlyRecovery{
  const detail=recoveryDetail(error),combined=`${context} ${detail}`;
- // A R.A.P.T.O.R. system the operator chose not to convert (or one the launcher will not save unconverted): nothing is wrong with it.
- if(/still a R\.A\.P\.T\.O\.R\. system/.test(detail))return{systemId,context:error instanceof RaptorSystemKeptError?raptorSystemKeptContext:context,detail,category:'other-edition',title:'Kept as a R.A.P.T.O.R. System',guidance:'R.A.P.T.O.R. last saved this information system. A.U.D.I.T. shows it in Read-Only Access; Full Access needs a one-time conversion, after which R.A.P.T.O.R. no longer opens it. Choose Ask Again to convert it, or keep using R.A.P.T.O.R. for this system.',retryLabel:'Ask Again',backupRestoreAvailable:false};
  if(/audit|hash chain|chain head|signature receipt/i.test(combined))return{systemId,context,detail,category:'audit-integrity',title:'Audit Integrity Requires Attention',guidance:'The audit chain must be repaired or independently reviewed before Full Access can reopen. A database backup cannot replace audit history.',retryLabel:'Verify Audit And Retry',backupRestoreAvailable:false};
  if(/schema|database version|client version|requires (?:a )?newer|unsupported version|incompatible/i.test(combined))return{systemId,context,detail,category:'compatibility',title:'Application Update Required',guidance:'Use the current approved A.U.D.I.T. release, then retry. This version will not overwrite records created by a newer client.',retryLabel:'Retry After Updating',backupRestoreAvailable:false};
  if(/another operator|exclusive|editor lease|lease.*(?:owned|held|acquire)|in use/i.test(combined))return{systemId,context,detail,category:'exclusive-access',title:'Another Editor Has Full Access',guidance:'Read-Only lookup can continue. Retry after the other operator commits or ends the Full Access session.',retryLabel:'Retry Full Access',backupRestoreAvailable:false};
