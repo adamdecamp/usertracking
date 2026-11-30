@@ -36,8 +36,9 @@ export const decodeStoredEvidenceResponse:RuntimeDecoder<StoredEvidenceResponse>
 export type EvidenceStatusResponse=StoredEvidenceResponse&{stored:boolean};
 export const decodeEvidenceStatusResponse:RuntimeDecoder<EvidenceStatusResponse>=value=>{const decoded=decodeStoredEvidenceResponse(value);if(decoded.stored===undefined)throw new Error('Evidence status returned no stored flag.');return{...decoded,stored:decoded.stored}};
 
-export type SelectedFolderResponse={cancelled?:boolean;folderName?:string;manifest?:unknown};
-export const decodeSelectedFolderResponse:RuntimeDecoder<SelectedFolderResponse>=value=>{const context='Folder selection',record=objectValue(value,context);return{cancelled:optionalBoolean(record,'cancelled',context),folderName:optionalString(record,'folderName',context,500),manifest:record.manifest}};
+/** A folder chosen in the picker: inspected only. `selection` is the one-time token that `select-confirm` maps it with. */
+export type SelectedFolderResponse={cancelled?:boolean;folderName?:string;selection?:string;manifest?:unknown};
+export const decodeSelectedFolderResponse:RuntimeDecoder<SelectedFolderResponse>=value=>{const context='Folder selection',record=objectValue(value,context);return{cancelled:optionalBoolean(record,'cancelled',context),folderName:optionalString(record,'folderName',context,500),...(record.selection!==undefined?{selection:optionalString(record,'selection',context,64)}:{}),manifest:record.manifest}};
 
 export type CachedMappingContract={storageId:string;systemId:string;folderName:string;manifest:unknown;source?:'local-cache'|'shared'|'shared-cache';cachedAtUtc?:string;stateHash?:string};
 export type CachedMappingResponse={lastSystemId?:string;mappings?:CachedMappingContract[];droppedMappings?:string[]};

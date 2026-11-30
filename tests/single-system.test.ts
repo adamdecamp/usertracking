@@ -45,6 +45,22 @@ test('moving to another system asks first and never points the current workspace
  assert.match(mapping,/mappedSystemId=stored\.id;nextSystems=\[stored\];nextUsers=existing\.users\.filter\(u=>u\.systemId===stored\.id\);/,'only the one system remains');
 });
 
+test('a chosen folder is only inspected until the app accepts it, so a refusal or Cancel changes nothing',()=>{
+ const program=read('../portable-launcher/Program.cs'),policy=read('../portable-launcher/LauncherPolicy.cs');
+ const select=program.slice(program.indexOf('if (action == "select" && parts[0] == "POST")'),program.indexOf('else if (action == "select-confirm"'));
+ assert.doesNotMatch(select,/MapForFullSession|MapReadOnly/,'picking a folder maps nothing');
+ assert.match(select,/storage\.InspectFolderManifest\(selected\), selection = RememberFolderSelection\(systemId, selected, false\)/);
+ assert.match(select,/storage\.InspectFolderManifest\(selected\), selection = RememberFolderSelection\(systemId, selected, true\)/);
+ assert.match(program,/else if \(action == "select-confirm" && parts\[0\] == "POST"\) \{ PendingFolderSelection pending = TakeFolderSelection\(QueryValue\(target, "selection"\), systemId\);/);
+ assert.match(program,/if \(!pending\.ReadOnly && !String\.Equals\(SessionAccessMode\(\), "full", StringComparison\.Ordinal\)\)/,'a Read-Only session cannot confirm an editing map');
+ assert.match(policy,/String\.Equals\(action, "select-confirm", StringComparison\.Ordinal\)\) return false;/);
+ const start=page.indexOf('async function mapFolder('),mapping=page.slice(start,page.indexOf('async function scan(',start));
+ assert.match(mapping,/pendingSelection=selection\.selection;/);
+ assert.ok(mapping.indexOf('await confirmFolder();')>mapping.indexOf("Open ${stored.name} Instead?"),'confirmed only after the mismatch checks and their confirmation');
+ assert.ok(mapping.indexOf('await confirmFolder();')<mapping.indexOf('const replaced='),'and before anything is switched');
+ assert.match(mapping,/if\(!current\)throw new Error\('Set up the information system first[^']*'\);await confirmFolder\(\);mappedSystemId=current\.id/);
+});
+
 test('reports and notices always cover the one system',()=>{
  const report=read('../app/components/ComplianceReportModal.tsx'),notices=read('../app/components/MessageAutomation.tsx');
  assert.doesNotMatch(report,/<h3>Information Systems<\/h3>|toggle\(system\.id/);

@@ -576,6 +576,20 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
+    /// <summary>
+    /// Reads the system database in a chosen folder without mapping it, so the app can decide whether to use that folder before
+    /// anything changes: no mapping, lease, or saved mapping is touched. Returns null for a folder with no database yet.
+    /// </summary>
+    public string InspectFolderManifest(string path)
+    {
+        string full = NormalizeRootPath(path);
+        if (!DirectoryExistsWithRetry(full)) throw new DirectoryNotFoundException("The selected system folder is unavailable after network-aware retries.");
+        string manifestPath = Path.Combine(full, SystemDirectoryName, ManifestFilename);
+        if (File.Exists(manifestPath)) { bool cacheHit;return ReadManifestOptimized(full, manifestPath, out cacheHit); }
+        string legacyManifest = Path.Combine(full, ManifestFilename);
+        return File.Exists(legacyManifest) ? json.Serialize(ValidateDatabase(ReadText(legacyManifest, ManifestLimit))) : null;
+    }
+
     public string ReadManifest(string systemId)
     {
         string root = Root(systemId), path = Path.Combine(root, SystemDirectoryName, ManifestFilename);
