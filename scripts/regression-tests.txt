@@ -13,6 +13,7 @@ tests/dashboard-stats.test.ts
 tests/filename-regex-performance.test.ts
 tests/sync-review-guard.test.ts
 tests/executive-summary.test.ts
+tests/change-indicator.test.ts
 tests/cleanup-utils.test.ts
 tests/concurrency-utils.test.ts
 tests/notification-utils.test.ts
