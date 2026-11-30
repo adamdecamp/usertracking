@@ -365,7 +365,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                     string message = StorageError(ex, storageAction) + (String.IsNullOrWhiteSpace(operationId) ? "" : " Operation ID: " + CleanError(operationId).Substring(0, Math.Min(CleanError(operationId).Length, 100)) + ".");
                     if (!String.Equals(storageAction, "error-report", StringComparison.Ordinal)) try
                     {
-                        string now = DateTime.UtcNow.ToString("o"), report = "R.A.P.T.O.R. Error Entry\r\nApplication: Role-Based Access Personnel Tracking & Oversight Registry\r\nGeneration Time UTC: " + now + "\r\nWindows Operator: " + OperatorActor() + "\r\nInformation System ID: " + systemId + "\r\nContext: Windows launcher storage operation " + CleanError(storageAction) + ".\r\nDetails: " + ErrorReportDetail(ex) + "\r\nOperation ID: " + CleanError(operationId ?? "Unavailable");
+                        string now = DateTime.UtcNow.ToString("o"), report = "R.A.P.T.O.R. Error Entry\r\nApplication: Role-Based Access Personnel Tracking & Oversight - RockNet\r\nGeneration Time UTC: " + now + "\r\nWindows Operator: " + OperatorActor() + "\r\nInformation System ID: " + systemId + "\r\nContext: Windows launcher storage operation " + CleanError(storageAction) + ".\r\nDetails: " + ErrorReportDetail(ex) + "\r\nOperation ID: " + CleanError(operationId ?? "Unavailable");
                         storage.StoreErrorReport(systemId, "error-report-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".txt", report);
                     }
                     catch { }
@@ -754,7 +754,7 @@ internal sealed partial class TrackerContext : ApplicationContext
             if (failure == null && auditFailure == null) continue;
             try
             {
-                string now = DateTime.UtcNow.ToString("o"), detail = failure ?? ("The Outlook draft was displayed, but its completion audit could not be recorded. " + auditFailure), report = "R.A.P.T.O.R. Error Entry\r\nApplication: Role-Based Access Personnel Tracking & Oversight Registry\r\nGeneration Time UTC: " + now + "\r\nWindows Operator: " + OperatorActor() + "\r\nInformation System ID: " + id + "\r\nContext: Outlook draft outcome.\r\nDetails: " + detail + "\r\nOperation ID: " + operationId;
+                string now = DateTime.UtcNow.ToString("o"), detail = failure ?? ("The Outlook draft was displayed, but its completion audit could not be recorded. " + auditFailure), report = "R.A.P.T.O.R. Error Entry\r\nApplication: Role-Based Access Personnel Tracking & Oversight - RockNet\r\nGeneration Time UTC: " + now + "\r\nWindows Operator: " + OperatorActor() + "\r\nInformation System ID: " + id + "\r\nContext: Outlook draft outcome.\r\nDetails: " + detail + "\r\nOperation ID: " + operationId;
                 storage.StoreErrorReport(id, "error-report-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".txt", report);
             }
             catch { }

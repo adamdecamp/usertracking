@@ -28,12 +28,12 @@ function bullets(page:PDFPage,items:string[],x:number,y:number,width:number,font
 
 export async function createExecutiveSummaryPdf(input:ExecutiveSummaryInput){
  const pdf=await PDFDocument.create(),regular=await pdf.embedFont(StandardFonts.Helvetica),bold=await pdf.embedFont(StandardFonts.HelveticaBold),page=pdf.addPage([612,792]);
- pdf.setTitle('R.A.P.T.O.R. - Executive Capability Summary');pdf.setAuthor('Role-Based Access Personnel Tracking & Oversight Registry');pdf.setSubject('Executive summary of administrative user-access and compliance evidence capabilities');pdf.setKeywords(['R.A.P.T.O.R.','user tracking','audit evidence','access administration','NIST SP 800-53']);pdf.setCreationDate(new Date(input.generatedAtUtc));pdf.setModificationDate(new Date(input.generatedAtUtc));
+ pdf.setTitle('R.A.P.T.O.R. - Executive Capability Summary');pdf.setAuthor('Role-Based Access Personnel Tracking & Oversight - RockNet');pdf.setSubject('Executive summary of administrative user-access and compliance evidence capabilities');pdf.setKeywords(['R.A.P.T.O.R.','user tracking','audit evidence','access administration','NIST SP 800-53']);pdf.setCreationDate(new Date(input.generatedAtUtc));pdf.setModificationDate(new Date(input.generatedAtUtc));
 
  page.drawRectangle({x:0,y:642,width:612,height:150,color:navy});page.drawRectangle({x:0,y:642,width:9,height:150,color:green});
  page.drawText('EXECUTIVE CAPABILITY BRIEF',{x:42,y:757,size:9,font:bold,color:rgb(0.53,0.89,0.72)});
  page.drawText('R.A.P.T.O.R.',{x:42,y:719,size:25,font:bold,color:white});
- page.drawText('Role-Based Access Personnel Tracking & Oversight Registry',{x:42,y:704,size:8.5,font:regular,color:rgb(.84,.91,.88)});
+ page.drawText('Role-Based Access Personnel Tracking & Oversight - RockNet',{x:42,y:704,size:8.5,font:regular,color:rgb(.84,.91,.88)});
  page.drawText('Audit-ready administrative oversight for access and training evidence',{x:42,y:684,size:11,font:regular,color:rgb(0.86,0.91,0.94)});
  page.drawRectangle({x:42,y:658,width:332,height:21,color:green});
  page.drawText(`Release ${input.version}   |   Rule Set ${input.ruleSetVersion}`,{x:54,y:665,size:8.5,font:bold,color:white});

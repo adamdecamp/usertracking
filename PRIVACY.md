@@ -1,6 +1,6 @@
 # Privacy
 
-R.A.P.T.O.R. — Role-Based Access Personnel Tracking & Oversight Registry — is designed for local administrative use.
+R.A.P.T.O.R. — Role-Based Access Personnel Tracking & Oversight - RockNet — is designed for local administrative use.
 
 - The executable hosts its interface only on the local Windows computer.
 - It reads the active Windows account name to attribute consequential audit actions.
