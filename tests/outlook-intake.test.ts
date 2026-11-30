@@ -18,7 +18,7 @@ const result:OutlookIntakeResult={cancelled:false,folder:'RAPTOR Intake',scanned
 
 test('only Official Emails of users in the selected system become approved senders',()=>{
  assert.deepEqual(outlookIntakeSenders(users,'s1'),['supervisor@example.mil','vivian.shaw@example.mil']);
- assert.deepEqual(JSON.parse(outlookIntakeRequest(users,'s1')),{senders:['supervisor@example.mil','vivian.shaw@example.mil'],days:7});
+ assert.deepEqual(JSON.parse(outlookIntakeRequest(users,'s1')),{senders:['supervisor@example.mil','vivian.shaw@example.mil'],days:1},'1 day is the default Look Back');
  assert.throws(()=>outlookIntakeRequest(users,'empty'),/no approved sender/);
 });
 
@@ -57,8 +57,8 @@ test('the launcher response is decoded strictly',()=>{
 });
 
 test('the lead says what was copied and that Sync review comes next',()=>{
- assert.equal(outlookIntakeLead(result),'Copied 1 PDF from RAPTOR Intake. Start Daily Sync to review it; no user record changes until you approve. Read 7 messages from the last week, 2 of them already checked.');
- assert.equal(outlookIntakeLead({...result,saved:[],skipped:[],previouslyProcessed:0,scanned:1}),'No new evidence was found in RAPTOR Intake. Read 1 message from the last week.');
+ assert.equal(outlookIntakeLead(result,7),'Copied 1 PDF from RAPTOR Intake. Start Daily Sync to review it; no user record changes until you approve. Read 7 messages from the last week, 2 of them already checked.');
+ assert.equal(outlookIntakeLead({...result,saved:[],skipped:[],previouslyProcessed:0,scanned:1},7),'No new evidence was found in RAPTOR Intake. Read 1 message from the last week.');
 });
 
 const people=[
