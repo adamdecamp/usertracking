@@ -174,7 +174,7 @@ test('startup reuses a recently fully verified audit checkpoint; explicit checks
  assert.match(lastLogon,/StartupAuditFullVerificationDays = 7/);
  assert.match(lastLogon,/now - fullyVerified < TimeSpan\.FromDays\(StartupAuditFullVerificationDays\)/);
  assert.match(launcher,/VerifyLatest\(systemId, QueryValue\(target, "logical"\), String\.Equals\(QueryValue\(target, "audit"\), "startup", StringComparison\.Ordinal\)\)/);
- assert.match(page,/verify\?logical=\$\{encodeURIComponent\(systemId\)\}\$\{startup\?'&audit=startup':''\}/);
+ assert.match(page,/verify\?logical=\$\{encodeURIComponent\(systemId\)\}&audit=\$\{startup\?'startup':'manual'\}/,'every check sends the audit value the launcher requires; only startup reuses the checkpoint');
  assert.equal((page.match(/verifyMappedStorageHealth\([^)]*,true,true\)/g)??[]).length,5,'the five startup, reconnect, and Full Access paths use the startup check');
  for(const explicit of ['async function verifyStorage',"updateProcessing('Verifying Restored Database And Audit Chain'"]){const start=page.indexOf(explicit);assert.ok(start>=0,explicit);assert.match(page.slice(start,start+1500),/verifyMappedStorageHealth\(root,systemId,true\)/,`${explicit} keeps the full-chain check`)}
 });
