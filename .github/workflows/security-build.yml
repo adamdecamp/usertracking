@@ -1,12 +1,11 @@
 name: Security and build
 
 on:
-  # Only a push to main builds and attests. The tailorable branch is developed separately, so pull requests
-  # into it get the same checks, but a merge into it is never attested.
+  # Pull requests into main get every check; only a push to main also attests.
   push:
     branches: [main]
   pull_request:
-    branches: [main, tailorable]
+    branches: [main]
   workflow_dispatch:
 
 # Pull requests and the build itself only read the repository. Signing-identity and attestation
@@ -17,7 +16,11 @@ permissions:
 jobs:
   validate:
     runs-on: windows-2025
-    timeout-minutes: 20
+    # Private repositories on GitHub Free get a smaller runner: Node's default heap there is about 2 GB, which
+    # ESLint outgrows, and every step runs slower.
+    timeout-minutes: 45
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,7 +103,8 @@ jobs:
 
   attest:
     needs: validate
-    if: github.event_name != 'pull_request'
+    # GitHub Free has no artifact attestations for private repositories, so attest only while the repository is public.
+    if: github.event_name != 'pull_request' && !github.event.repository.private
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
