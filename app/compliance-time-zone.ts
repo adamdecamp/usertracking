@@ -79,6 +79,18 @@ export function calendarDateLabel(value:string):string{
  return new Date(day*millisecondsPerDay).toLocaleDateString(undefined,{timeZone:'UTC'});
 }
 
+/**
+ * A moment that falls on the calendar day `date` (YYYY-MM-DD) in `timeZone`, so
+ * day-based statuses are computed for that day there. A fixed UTC time would
+ * already be the next day east of UTC, or the day before west of it.
+ */
+export function instantOnCalendarDay(date:string,timeZone:string):Date{
+ const target=dayNumberOfCalendarDate(date);if(target===undefined)throw new Error('Choose a valid reporting date.');
+ let time=target*millisecondsPerDay+12*3_600_000;
+ for(let attempt=0;attempt<3;attempt++){const shift=target-localDayNumber(new Date(time),timeZone);if(!shift)break;time+=shift*millisecondsPerDay}
+ return new Date(time);
+}
+
 /** Day number for a date stored as UTC midnight, such as a parsed evidence date. */
 export function dayNumberOfUtcDate(value:Date):number{
  return Math.floor(value.getTime()/millisecondsPerDay);
