@@ -23,6 +23,10 @@ test('A.U.D.I.T. names itself, with its edition, wherever it introduces itself',
  for(const [path,source] of [['header',header],['session',session],['guide',guide],['layout',layout]] as const)assert.doesNotMatch(source,/R\.A\.P\.T\.O\.R\.|Role-Based Access Personnel/,`${path} names no other application`);
 });
 
+test('Add System is unavailable until a name and type are entered, instead of silently doing nothing',()=>{
+ assert.match(read('../app/components/SystemsModal.tsx'),/<button className="primary" disabled=\{!oneLine\(name\)\|\|!oneLine\(type\)\} onClick=\{\(\)=>\{const cleanName=oneLine\(name\)/);
+});
+
 test('the User Guide lists only the directory filters that exist; the system is chosen in the header',()=>{
  const guide=read('../app/user-guide/page.tsx'),filters=read('../app/components/DirectoryHeader.tsx');
  assert.doesNotMatch(filters,/aria-label="[^"]*System[^"]*Filter"/);
