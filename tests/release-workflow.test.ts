@@ -53,6 +53,9 @@ test('packages the R.A.P.T.O.R. brand and application icons consistently',()=>{
  assert.match(dashboard,/Role-Based Access Personnel Tracking &amp; Oversight - RockNet/);
  assert.match(dashboard,/src="\/raptor-icon\.png"/);
  assert.match(layout,/R\.A\.P\.T\.O\.R\. — Role-Based Access Personnel Tracking & Oversight - RockNet/);
+ // The portable build serves portable/index.html, so its title must carry the same name as the Next.js layout.
+ assert.match(portableIndex,/<title>R\.A\.P\.T\.O\.R\. — Role-Based Access Personnel Tracking &amp; Oversight - RockNet<\/title>/);
+ assert.doesNotMatch(portableIndex,/Oversight Registry/);
  assert.match(guide,/R\.A\.P\.T\.O\.R\. User Guide/);
  assert.match(guide,/src="\/raptor-icon\.png"/);
  for(const asset of ['../public/raptor-icon.png','../public/favicon.ico','../portable-launcher/RAPTOR.ico']){
