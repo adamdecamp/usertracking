@@ -21,3 +21,9 @@ test('action summary remains concise across categories and handles first use',()
  assert.equal(lastLogonActionSummary(result),'1 sync or cleanup action, 1 user-record action and 1 evidence action.');
  assert.equal(lastLogonActionSummary(lastLogonFromAudit([])),'No prior application logon is recorded for this information system.');
 });
+
+test('errors and log-offs are not counted as actions, whatever their wording',()=>{
+ const result=lastLogonFromAudit([entry(1,'DOMAIN\\operator','FULL ACCESS SESSION START: system opened'),entry(2,'DOMAIN\\operator','ERROR: System folder mapping failed.; details To open it instead, use User Administration → Edit System.'),entry(3,'DOMAIN\\operator','FULL ACCESS OPERATOR LOG OFF: protected local status confirmed no pending database, evidence, or recovery changes')]);
+ assert.equal(result.actionCount,0);
+ assert.equal(lastLogonActionSummary(result),'No recorded changes or exports followed that logon.');
+});
