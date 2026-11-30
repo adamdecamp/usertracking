@@ -1,4 +1,5 @@
 import './user-guide.css';
+import {GuideReturnLink} from '../components/GuideReturnLink';
 import {editionLabel} from '../app-edition';
 /* eslint-disable @next/next/no-img-element -- The small static logo must remain compatible with the portable Vite build. */
 
@@ -14,8 +15,7 @@ const formats=[
 
 export default function Guide(){
  return <main className="guide">
-  {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-  <a href="/">← Return to A.U.D.I.T.</a>
+  <GuideReturnLink appName="A.U.D.I.T."/>
   <header><div className="guide-brand"><img src="/raptor-icon.png" alt="A.U.D.I.T. logo: a verified document under a magnifying glass"/><div><p>Reference</p><h1>A.U.D.I.T. User Guide</h1><p className="guide-edition">{editionLabel}</p><p>Automated User Data Integration and Tracking</p></div></div></header>
   <nav>{['Getting Started','Systems','Users','Evidence','Sync & Backup','Reconciliation & Exceptions','Exports & Notifications','Archive'].map(item=><a key={item} href={`#${item.toLowerCase().split(' ')[0]}`}>{item}</a>)}</nav>
   <aside><ul><li>Use this guide for routine operation, evidence handling, reporting, and recovery.</li><li>Each signed release also includes a one-page Executive Capability Summary.</li></ul></aside>
