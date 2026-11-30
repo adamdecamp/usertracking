@@ -43,6 +43,6 @@ pnpm exec playwright test
 ## Workflow
 
 - Work on a branch and open a pull request against `main`. `Security and build` runs on pull requests, so CI has to pass before merging.
-- Attestation steps run only on pushes to `main`, not on pull requests.
+- Attestation steps run only on pushes to `main`, not on pull requests, and only while the repository is public. It is private on GitHub Free, where attestations, code scanning and branch protection are unavailable, so required checks are not enforced: confirm CI is green before merging.
 - Get the owner's explicit approval before running `signed-release.yml` or doing anything else that produces, signs, or attests a public release.
 - Don't weaken or remove CI gates, audit settings, or release-clean checks to make a build pass.
