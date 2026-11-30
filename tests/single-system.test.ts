@@ -45,6 +45,12 @@ test('moving to another system asks first and never points the current workspace
  assert.match(mapping,/mappedSystemId=stored\.id;nextSystems=\[stored\];nextUsers=existing\.users\.filter\(u=>u\.systemId===stored\.id\);/,'only the one system remains');
 });
 
+test('a system an earlier release archived opens as active, since there is no way to unarchive it',()=>{
+ const decoder=read('../app/application/manifest-service.ts');
+ assert.match(decoder,/typeof s\.archived!=='boolean'\)return;/,'a malformed flag is still refused');
+ assert.match(decoder,/systems\.push\(\{id:s\.id,name:s\.name,type:s\.type,organization:s\.organization,archived:false,/,'every loaded system is active, so its users are shown and its records editable');
+});
+
 test('reports and notices always cover the one system',()=>{
  const report=read('../app/components/ComplianceReportModal.tsx'),notices=read('../app/components/MessageAutomation.tsx');
  assert.doesNotMatch(report,/<h3>Information Systems<\/h3>|toggle\(system\.id/);

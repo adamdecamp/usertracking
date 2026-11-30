@@ -75,7 +75,7 @@ export default function Guide(){
     <li>R.A.P.T.O.R. tracks one information system. Set it up once with <b>User Administration → Set Up System</b> (name, type, and organization); afterward, <b>Edit System</b> changes those details and its time zone.</li>
     <li>Mapping remembers the path for the signed-in Windows user and loads the existing system manifest. A computer keeps one mapped system; mapping another folder replaces it, and a computer that had several mapped keeps the one used last.</li>
     <li>Remap only when the shared path changes or becomes unavailable.</li>
-    <li>Each system has a <b>Time Zone</b>. Full Access asks for it the first time a system without one is opened; change it later with <b>Edit System</b>. Until it is set, each computer uses its own time zone.</li>
+    <li>The system has a <b>Time Zone</b>. Full Access asks for it the first time the system is opened without one; change it later with <b>Edit System</b>. Until it is set, each computer uses its own time zone.</li>
    </ul>
    <h3>Organization Folders</h3>
    <ul>
