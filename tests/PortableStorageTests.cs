@@ -400,6 +400,8 @@ internal static class PortableStorageTests
             storage.SaveSystemState("older-catalog", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", edited }, { "csv", "edited" } })));
             string refusal = null;try { storage.PublishWorkspace("older-catalog", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", edited }, { "csv", "edited" } }))); } catch (InvalidDataException error) { refusal = error.Message; }
             Assert(refusal == null && storage.ReadManifest("older-catalog").Contains("after-upgrade@example.mil") && File.ReadAllText(catalogPath, Encoding.UTF8).Contains("\"version\":8"), "Publishing over an older catalog upgrades it. Refusal: " + (refusal ?? "none"));
+            string otherFolder = Path.Combine(parent, "older-catalog-other");Directory.CreateDirectory(otherFolder);string mappingsBefore = File.ReadAllText(cache, Encoding.UTF8);
+            Assert(storage.InspectFolderManifest(shared).Contains("after-upgrade@example.mil") && storage.InspectFolderManifest(otherFolder) == null && File.ReadAllText(cache, Encoding.UTF8) == mappingsBefore && storage.FolderPath("older-catalog") == Path.GetFullPath(shared), "Inspecting a chosen folder reads it without changing any mapping.");
         }
     }
 

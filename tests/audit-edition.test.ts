@@ -55,6 +55,20 @@ test('the dashboard shows the selected system’s own rules up front, with an ed
  assert.match(page,/\{system&&<SystemRulesSummary systemId=\{system\.id\} systemName=\{system\.name\} canEdit=\{canWrite&&!snapshotView\} onEdit=\{\(\)=>setModal\('systems'\)\}\/>\}\r?\n <ComplianceTrendChart/,'above the trend chart, editable only with Full Access and never from a status file');
 });
 
+test('a chosen folder is only inspected until the app accepts it, so a refusal changes nothing',()=>{
+ const program=read('../portable-launcher/Program.cs'),policy=read('../portable-launcher/LauncherPolicy.cs'),page=read('../app/page.tsx');
+ const select=program.slice(program.indexOf('if (action == "select" && parts[0] == "POST")'),program.indexOf('else if (action == "select-confirm"'));
+ assert.doesNotMatch(select,/MapForFullSession|MapReadOnly/,'picking a folder maps nothing');
+ assert.match(select,/storage\.InspectFolderManifest\(selected\), selection = RememberFolderSelection\(systemId, selected, false\)/);
+ assert.match(select,/storage\.InspectFolderManifest\(selected\), selection = RememberFolderSelection\(systemId, selected, true\)/);
+ assert.match(program,/else if \(action == "select-confirm" && parts\[0\] == "POST"\) \{ PendingFolderSelection pending = TakeFolderSelection\(QueryValue\(target, "selection"\), systemId\);/);
+ assert.match(program,/if \(!pending\.ReadOnly && !String\.Equals\(SessionAccessMode\(\), "full", StringComparison\.Ordinal\)\)/);
+ assert.match(policy,/String\.Equals\(action, "select-confirm", StringComparison\.Ordinal\) \|\| String\.Equals\(action, "forget"/);
+ assert.match(page,/pendingSelection=selection\.selection;/);
+ assert.match(page,/if\(current&&stored\.id!==current\.id\)throw new Error\(`This folder belongs to \$\{stored\.name\}, not \$\{current\.name\}\.`\);await confirmFolder\(\);mappedSystemId=stored\.id;/,'the folder is mapped only after the system check passes');
+ assert.match(page,/if\(!current\)throw new Error\('Add an information system first[^']*'\);await confirmFolder\(\);mappedSystemId=current\.id/);
+});
+
 test('A.U.D.I.T. uses its own port and local folders',()=>{
  const program=read('../portable-launcher/Program.cs'),storage=read('../portable-launcher/PortableStorage.cs'),profile=read('../portable-launcher/OperatorProfile.cs');
  assert.match(program,/private const int DefaultPort = 38474;/);

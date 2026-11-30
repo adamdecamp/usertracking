@@ -29,6 +29,10 @@ internal sealed partial class TrackerContext : ApplicationContext
     private readonly byte[] indexHtml;
     private readonly Dictionary<string, WebAsset> assets;
     private readonly TcpListener listener;
+    // A picked folder is only inspected; select-confirm maps it once the app accepts it, so a refused or cancelled choice never re-points, leases, or saves a mapping.
+    private sealed class PendingFolderSelection { public string StorageId; public string Path; public bool ReadOnly; public DateTime CreatedUtc; } private readonly Dictionary<string, PendingFolderSelection> pendingFolderSelections = new Dictionary<string, PendingFolderSelection>(StringComparer.Ordinal); private readonly object pendingFolderSelectionsGate = new object();
+    private string RememberFolderSelection(string storageId, string path, bool readOnly) { lock (pendingFolderSelectionsGate) { foreach (string stale in pendingFolderSelections.Where(item => DateTime.UtcNow - item.Value.CreatedUtc > TimeSpan.FromMinutes(10) || String.Equals(item.Value.StorageId, storageId, StringComparison.Ordinal)).Select(item => item.Key).ToArray()) pendingFolderSelections.Remove(stale); string token = Guid.NewGuid().ToString("N"); pendingFolderSelections[token] = new PendingFolderSelection { StorageId = storageId, Path = path, ReadOnly = readOnly, CreatedUtc = DateTime.UtcNow }; return token; } }
+    private PendingFolderSelection TakeFolderSelection(string token, string storageId) { lock (pendingFolderSelectionsGate) { PendingFolderSelection pending; if (String.IsNullOrWhiteSpace(token) || !pendingFolderSelections.TryGetValue(token, out pending)) return null; pendingFolderSelections.Remove(token); return DateTime.UtcNow - pending.CreatedUtc <= TimeSpan.FromMinutes(10) && String.Equals(pending.StorageId, storageId, StringComparison.Ordinal) ? pending : null; } }
     private readonly CancellationTokenSource stop = new CancellationTokenSource();
     private readonly SemaphoreSlim connections = new SemaphoreSlim(16, 16);
     private readonly Dictionary<string, SemaphoreSlim> storageOperations = new Dictionary<string, SemaphoreSlim>(StringComparer.Ordinal);
@@ -265,16 +269,17 @@ internal sealed partial class TrackerContext : ApplicationContext
                     {
                         string selected = await ChooseFolder();
                         if (selected == null) { await Respond(stream, 200, "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"cancelled\":true}"), false, "no-store"); return; }
-                        if (!storage.MapForFullSession(systemId, selected, leaseSession)) { await Respond(stream, 409, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Another operator holds the exclusive mapped-folder lease."), false, "no-store");return; }string manifest = storage.ReadManifest(systemId);
-                        response = "{\"cancelled\":false,\"folderName\":\"" + Json(storage.FolderName(systemId)) + "\",\"manifest\":" + (manifest ?? "null") + "}";
+                        string manifest = storage.InspectFolderManifest(selected), selection = RememberFolderSelection(systemId, selected, false);
+                        response = "{\"cancelled\":false,\"folderName\":\"" + Json(new DirectoryInfo(selected).Name) + "\",\"selection\":\"" + selection + "\",\"manifest\":" + (manifest ?? "null") + "}";
                     }
                     else if (action == "select-readonly" && parts[0] == "POST")
                     {
                         string selected = await ChooseFolder("Select an Existing A.U.D.I.T. Information System Folder", null, false);
                         if (selected == null) { await Respond(stream, 200, "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"cancelled\":true}"), false, "no-store"); return; }
-                        storage.MapReadOnly(systemId, selected); string manifest = storage.ReadManifest(systemId);
-                        response = "{\"cancelled\":false,\"folderName\":\"" + Json(storage.FolderName(systemId)) + "\",\"manifest\":" + (manifest ?? "null") + "}";
+                        string manifest = storage.InspectFolderManifest(selected), selection = RememberFolderSelection(systemId, selected, true);
+                        response = "{\"cancelled\":false,\"folderName\":\"" + Json(new DirectoryInfo(selected).Name) + "\",\"selection\":\"" + selection + "\",\"manifest\":" + (manifest ?? "null") + "}";
                     }
+                    else if (action == "select-confirm" && parts[0] == "POST") { PendingFolderSelection pending = TakeFolderSelection(QueryValue(target, "selection"), systemId); if (pending == null) { await Respond(stream, 409, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("That folder choice expired or was already used. Choose the folder again."), false, "no-store"); return; } if (!pending.ReadOnly && !String.Equals(SessionAccessMode(), "full", StringComparison.Ordinal)) { await Respond(stream, 403, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Full Access is required to map this folder for editing."), false, "no-store"); return; } if (pending.ReadOnly) storage.MapReadOnly(systemId, pending.Path); else if (!storage.MapForFullSession(systemId, pending.Path, leaseSession)) { await Respond(stream, 409, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Another operator holds the exclusive mapped-folder lease."), false, "no-store"); return; } string manifest = storage.ReadManifest(systemId); response = "{\"folderName\":\"" + Json(storage.FolderName(systemId)) + "\",\"manifest\":" + (manifest ?? "null") + "}"; }
                     else if (action == "forget" && parts[0] == "POST") { storage.ForgetMapping(systemId); response = "{\"removed\":true}"; }
                     else if (action == "unarchive-select-folder" && parts[0] == "POST")
                     {
