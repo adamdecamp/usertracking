@@ -67,6 +67,8 @@ test('a chosen folder is only inspected until the app accepts it, so a refusal c
  assert.match(page,/pendingSelection=selection\.selection;/);
  assert.match(page,/if\(current&&stored\.id!==current\.id\)throw new Error\(`This folder belongs to \$\{stored\.name\}, not \$\{current\.name\}\.`\);await confirmFolder\(\);mappedSystemId=stored\.id;/,'the folder is mapped only after the system check passes');
  assert.match(page,/if\(!current\)throw new Error\('Add an information system first[^']*'\);await confirmFolder\(\);mappedSystemId=current\.id/);
+ assert.match(page,/const confirmFolder=async\(\)=>\{accepted=true;/,'a folder counts as accepted only once every check has passed');
+ assert.match(page,/showOperationalError\('System folder mapping failed\.',error,mappedSystemId\|\|targetSystemId\):undefined;if\(!accepted\)return;/,'a refused folder leaves the open session mapped, with Sync and Commit still available');
 });
 
 test('A.U.D.I.T. uses its own port and local folders',()=>{
