@@ -73,6 +73,7 @@ test('a system an earlier release archived opens as active, since there is no wa
 test('the User Guide describes how the one system is changed, and no system filter',()=>{
  const guide=read('../app/user-guide/page.tsx');
  assert.doesNotMatch(guide,/mapping another folder replaces it/,'Full Access Map System Folder refuses another system');
+ assert.doesNotMatch(read('../README.md'),/mapping another folder replaces it/);
  assert.match(guide,/<b>User Administration → Edit System → Use a Different System Folder<\/b>/);
  assert.doesNotMatch(guide,/Filter by system/,'the directory has no system filter');
 });
