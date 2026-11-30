@@ -4,7 +4,8 @@ import type {OutlookHeldItem,OutlookHeldReason,OutlookIntakeFile,OutlookIntakeRe
 
 /** How far back Check Outlook reads. The launcher accepts 1 to 90 days; these are the choices offered. */
 export const outlookIntakeLookbackChoices=[{days:1,label:'1 day'},{days:3,label:'3 days'},{days:7,label:'1 week'},{days:14,label:'2 weeks'},{days:21,label:'3 weeks'},{days:28,label:'4 weeks'}] as const;
-export const outlookIntakeLookbackDays=7;
+/** Preselected Look Back: one day suits a daily check; a longer period catches up after time away. */
+export const outlookIntakeLookbackDays=1;
 
 /** "the last day", "the last 3 days", "the last week", "the last 2 weeks". */
 export function outlookIntakeWindow(days:number){
