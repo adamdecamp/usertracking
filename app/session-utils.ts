@@ -32,3 +32,10 @@ export function sessionIdleExpired(now:number,lastActivity:number,operationInPro
 export function automaticSaveAllowed(hydrated:boolean,sessionState:string,syncRunning:boolean,accessMode:AccessMode='full'){
  return hydrated&&sessionState==='active'&&!syncRunning&&accessModeCanWrite(accessMode);
 }
+
+/** The later of two saved-at timestamps. A storage check reports the verified shared copy, which is older than a local save that still awaits Commit Session. */
+export function laterTimestamp(first?:string,second?:string){
+ const a=first?Date.parse(first):Number.NaN,b=second?Date.parse(second):Number.NaN;
+ if(Number.isNaN(a))return second;if(Number.isNaN(b))return first;
+ return b>=a?second:first;
+}
