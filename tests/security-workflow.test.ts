@@ -16,8 +16,8 @@ test('GitHub default CodeQL is not duplicated and the release workflow keeps pin
  assert.doesNotMatch(workflow,/uses:\s+[^\s]+@v\d/m);
 });
 
-test('pull requests into main and tailorable are checked, and only a push to main is attested',()=>{
- assert.match(workflow,/^ {2}push:\s*\n {4}branches: \[main\]\s*\n {2}pull_request:\s*\n {4}branches: \[main, tailorable\]\s*\n/m);
+test('pull requests into main are checked, and only a push to main is attested',()=>{
+ assert.match(workflow,/^ {2}push:\s*\n {4}branches: \[main\]\s*\n {2}pull_request:\s*\n {4}branches: \[main\]\s*\n/m);
 });
 
 test('the attest job runs only while the repository is public, since GitHub Free has no private-repository attestations',()=>{
