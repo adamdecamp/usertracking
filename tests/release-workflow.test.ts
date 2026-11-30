@@ -50,9 +50,9 @@ test('packages the R.A.P.T.O.R. brand and application icons consistently',()=>{
  assert.match(page,/formatDeleteUserCompletionAudit/);
  assert.match(deletionService,/already-missing evidence reference/);
  assert.match(dashboard,/<h1>R\.A\.P\.T\.O\.R\.<\/h1>/);
- assert.match(dashboard,/Role-Based Access Personnel Tracking &amp; Oversight Registry/);
+ assert.match(dashboard,/Role-Based Access Personnel Tracking &amp; Oversight - RockNet/);
  assert.match(dashboard,/src="\/raptor-icon\.png"/);
- assert.match(layout,/R\.A\.P\.T\.O\.R\. — Role-Based Access Personnel Tracking & Oversight Registry/);
+ assert.match(layout,/R\.A\.P\.T\.O\.R\. — Role-Based Access Personnel Tracking & Oversight - RockNet/);
  assert.match(guide,/R\.A\.P\.T\.O\.R\. User Guide/);
  assert.match(guide,/src="\/raptor-icon\.png"/);
  for(const asset of ['../public/raptor-icon.png','../public/favicon.ico','../portable-launcher/RAPTOR.ico']){

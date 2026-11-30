@@ -1,4 +1,4 @@
-# R.A.P.T.O.R. — Role-Based Access Personnel Tracking & Oversight Registry
+# R.A.P.T.O.R. — Role-Based Access Personnel Tracking & Oversight - RockNet
 
 <img src="public/raptor-icon.png" alt="R.A.P.T.O.R. raptor claw and verified document mark" width="96" height="96">
 
