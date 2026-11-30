@@ -63,6 +63,7 @@ tests/user-status-association.test.ts
 tests/user-save-timeout.test.ts
 tests/user-edit-ui.test.ts
 tests/user-match-service.test.ts
+tests/wheel-activity.test.ts
 tests/workflow-utils.test.ts
 tests/data-migrations.test.ts
 tests/extraction-provenance.test.ts
