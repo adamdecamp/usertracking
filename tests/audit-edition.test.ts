@@ -5,6 +5,7 @@ import {renewalText,systemRulesHeadline,systemRulesSummary} from '../app/applica
 import {applicationFullName,applicationName,editionLabel} from '../app/app-edition.ts';
 import {decodeRequirementPolicy} from '../app/domain/requirement-policy.ts';
 import {registerSystemRequirementPolicies} from '../app/user-requirements.ts';
+import {readPageSource} from './page-source.ts';
 
 // Synthetic settings only; no operational data.
 const read=(path:string)=>readFileSync(new URL(path,import.meta.url),'utf8');
@@ -23,6 +24,14 @@ test('A.U.D.I.T. names itself, with its edition, wherever it introduces itself',
  for(const [path,source] of [['header',header],['session',session],['guide',guide],['layout',layout]] as const)assert.doesNotMatch(source,/R\.A\.P\.T\.O\.R\.|Role-Based Access Personnel/,`${path} names no other application`);
 });
 
+test('deleting a system other than the one in use leaves that session, its lease, and its unpublished work alone',()=>{
+ const page=readPageSource(),start=page.indexOf('async function deleteInformationSystem('),remove=page.slice(start,page.indexOf('function openUser(',start));
+ assert.ok(start>=0);
+ const keep=remove.indexOf('if(activeSystemId&&activeSystemId!==systemId)return;');
+ assert.ok(keep>0,'returns before touching the session');
+ for(const reset of ["trackerWindow().__activeSystemId=''","setSessionState('unmapped')",'setSelected(nextSelected)','await selectInformationSystem(nextSelected)'])assert.ok(remove.indexOf(reset)>keep,`${reset} happens only when the deleted system was the one in use`);
+});
+
 test('Add System is unavailable until a name and type are entered, instead of silently doing nothing',()=>{
  assert.match(read('../app/components/SystemsModal.tsx'),/<button className="primary" disabled=\{!oneLine\(name\)\|\|!oneLine\(type\)\} onClick=\{\(\)=>\{const cleanName=oneLine\(name\)/);
 });
@@ -32,6 +41,14 @@ test('the User Guide lists only the directory filters that exist; the system is 
  assert.doesNotMatch(filters,/aria-label="[^"]*System[^"]*Filter"/);
  assert.doesNotMatch(guide,/Filter by system/);
  assert.match(guide,/The directory shows the information system chosen in the header\. Filter by organization, affiliated organization,/);
+});
+
+test('editing a system without a time zone keeps it unset unless one is chosen',()=>{
+ const systemsWindow=read('../app/components/SystemsModal.tsx');
+ assert.match(systemsWindow,/setEditTimeZone\(system\.timeZone\?\?''\)/,'the form starts unset instead of pre-filling this computer’s zone');
+ assert.match(systemsWindow,/timeZone:editTimeZone\|\|undefined/);
+ assert.match(systemsWindow,/unsetLabel=\{system\.timeZone\?undefined:'Not Set \(using each computer’s time zone\)'\}/,'a zone, once set, cannot be cleared here');
+ assert.match(read('../app/components/TimeZonePrompt.tsx'),/\{unsetLabel!==undefined&&<option value="">\{unsetLabel\}<\/option>\}/);
 });
 
 test('a new workstation can add its first system in Full Access before any folder is mapped',()=>{
@@ -78,7 +95,7 @@ test('a chosen folder is only inspected until the app accepts it, so a refusal c
  assert.match(page,/pendingSelection=selection\.selection;/);
  assert.match(page,/if\(current&&stored\.id!==current\.id\)throw new Error\(`This folder belongs to \$\{stored\.name\}, not \$\{current\.name\}\.`\);await confirmFolder\(\);mappedSystemId=stored\.id;/,'the folder is mapped only after the system check passes');
  assert.match(page,/if\(!current\)throw new Error\('Add an information system first[^']*'\);await confirmFolder\(\);mappedSystemId=current\.id/);
- assert.match(page,/const confirmFolder=async\(\)=>\{accepted=true;/,'a folder counts as accepted only once every check has passed');
+ assert.match(page,/h=\{\.\.\.h,name:confirmed\.folderName\?\?h\.name\}\}accepted=true\};/,'a folder counts as accepted only once every check has passed and the launcher has confirmed it');
  assert.match(page,/showOperationalError\('System folder mapping failed\.',error,mappedSystemId\|\|targetSystemId\):undefined;if\(!accepted\)return;/,'a refused folder leaves the open session mapped, with Sync and Commit still available');
 });
 

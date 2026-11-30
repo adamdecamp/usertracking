@@ -15,9 +15,10 @@ export function SystemTimeZoneGate({system,editorReady,onSave}:{system:SystemRec
 }
 
 /** A time-zone picker listing common zones first, then every other IANA zone. */
-export function TimeZoneSelect({value,onChange,id,disabled=false}:{value:string;onChange:(value:string)=>void;id?:string;disabled?:boolean}){
+/** With `unsetLabel`, an empty value is offered first so a system without a zone can be edited without being given one. */
+export function TimeZoneSelect({value,onChange,id,disabled=false,unsetLabel}:{value:string;onChange:(value:string)=>void;id?:string;disabled?:boolean;unsetLabel?:string}){
  const options=useMemo(()=>{const all=timeZoneOptions();return value&&!all.includes(value)?[value,...all]:all},[value]);
- return <select id={id} value={value} disabled={disabled} onChange={event=>onChange(event.target.value)}>{options.map(zone=><option key={zone} value={zone}>{timeZoneLabel(zone)}</option>)}</select>;
+ return <select id={id} value={value} disabled={disabled} onChange={event=>onChange(event.target.value)}>{unsetLabel!==undefined&&<option value="">{unsetLabel}</option>}{options.map(zone=><option key={zone} value={zone}>{timeZoneLabel(zone)}</option>)}</select>;
 }
 
 /**
