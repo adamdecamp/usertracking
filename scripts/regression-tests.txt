@@ -9,6 +9,7 @@ tests/compliance-time-zone.test.ts
 tests/system-edit.test.ts
 tests/folder-choice-expiry.test.ts
 tests/future-evidence-date.test.ts
+tests/contact-remove-dialog.test.ts
 tests/dashboard-stats.test.ts
 tests/filename-regex-performance.test.ts
 tests/sync-review-guard.test.ts

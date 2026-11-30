@@ -2,6 +2,7 @@
 
 import {useRef,useState} from 'react';
 import {useMarkSaved} from './AccessibleModal';
+import {requestConfirmation} from './ConfirmationCenter';
 import {contactLimits,contactMethodProblem,contactPositionChoices,normalizeContact,sortContacts,type ContactMethod,type ContactMethodType,type OrganizationContact} from '../domain/organization-contacts';
 
 const otherPosition='__other__';
@@ -18,7 +19,7 @@ export function OrganizationContacts({organizations,contacts,onSave,readOnly=fal
  const startAdd=()=>{setError('');setStatus('');setDraft({id:crypto.randomUUID(),organization:filter!=='all'?filter:allOrganizations.length===1?allOrganizations[0]:'',position:'',customPosition:'',name:'',methods:[{type:'Email',value:''}]})};
  const startEdit=(contact:OrganizationContact)=>{setError('');setStatus('');setDraft({id:contact.id,organization:contact.organization,position:choices.includes(contact.position)?contact.position:otherPosition,customPosition:choices.includes(contact.position)?'':contact.position,name:contact.name,methods:contact.methods.map(method=>({...method}))})};
  const submit=()=>{if(!draft)return;try{const contact=normalizeContact({id:draft.id,organization:draft.organization,position:draft.position===otherPosition?draft.customPosition:draft.position,name:draft.name,methods:draft.methods},allOrganizations);const exists=contacts.some(item=>item.id===contact.id);void save(exists?contacts.map(item=>item.id===contact.id?contact:item):[...contacts,contact],`${exists?'Updated':'Added'} ${contact.position} ${contact.name} for ${contact.organization}.`)}catch(caught){setError(caught instanceof Error?caught.message:'The contact is incomplete.')}};
- const remove=(contact:OrganizationContact)=>{if(globalThis.confirm(`Remove ${contact.position} ${contact.name} from ${contact.organization}?`))void save(contacts.filter(item=>item.id!==contact.id),`Removed ${contact.position} ${contact.name} from ${contact.organization}.`)};
+ const remove=async(contact:OrganizationContact)=>{if(await requestConfirmation({title:`Remove ${contact.position} ${contact.name}?`,summary:`${contact.name} is removed from the ${contact.organization} contacts. The removal is saved to the database and audited.`,confirmLabel:'Remove Contact',danger:true}))void save(contacts.filter(item=>item.id!==contact.id),`Removed ${contact.position} ${contact.name} from ${contact.organization}.`)};
  const update=(change:Partial<Draft>)=>setDraft(current=>current&&{...current,...change});
  const updateMethod=(index:number,change:Partial<ContactMethod>)=>setDraft(current=>current&&{...current,methods:current.methods.map((method,position)=>position===index?{...method,...change}:method)});
  return <section className="organization-contacts" aria-label="Organization Contacts">
@@ -53,7 +54,7 @@ export function OrganizationContacts({organizations,contacts,onSave,readOnly=fal
    <h4>{organization}</h4>
    <div className="system-list">{shown.filter(contact=>contact.organization===organization).map(contact=><div key={contact.id}>
     <div><strong>{contact.position}</strong><small>{contact.name}</small><small>{contact.methods.map((method,index)=><span key={index}>{index>0?' · ':''}<a href={method.type==='Email'?`mailto:${method.value}`:`tel:${method.value.replace(/[^0-9+]/g,'')}`}>{method.value}</a></span>)}</small></div>
-    {!readOnly&&<div className="directory-actions"><button type="button" disabled={busy||!!draft} onClick={()=>startEdit(contact)}>Edit</button><button type="button" disabled={busy||!!draft} onClick={()=>remove(contact)}>Remove</button></div>}
+    {!readOnly&&<div className="directory-actions"><button type="button" disabled={busy||!!draft} onClick={()=>startEdit(contact)}>Edit</button><button type="button" disabled={busy||!!draft} onClick={()=>void remove(contact)}>Remove</button></div>}
    </div>)}</div>
   </div>)}
   {!contacts.length&&(readOnly||allOrganizations.length>0)&&<div className="empty">No contacts have been added yet.</div>}
