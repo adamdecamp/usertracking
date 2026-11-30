@@ -73,7 +73,8 @@ export default function Guide(){
    <h2>2. The Information System</h2>
    <ul>
     <li>R.A.P.T.O.R. tracks one information system. Set it up once with <b>User Administration → Set Up System</b> (name, type, and organization); afterward, <b>Edit System</b> changes those details and its time zone.</li>
-    <li>Mapping remembers the path for the signed-in Windows user and loads the existing system manifest. A computer keeps one mapped system; mapping another folder replaces it, and a computer that had several mapped keeps the one used last.</li>
+    <li>Mapping remembers the path for the signed-in Windows user and loads the existing system manifest. A computer keeps one mapped system, and a computer that had several mapped keeps the one used last.</li>
+    <li>In Full Access, <b>Map System Folder</b> reopens only the current system&apos;s folder; a folder that belongs to another system is refused and nothing changes. To work on a different system, choose <b>User Administration → Edit System → Use a Different System Folder</b>: pending changes are published first, then the other system replaces this one on this computer. In Read-Only, mapping another system&apos;s folder asks before opening it.</li>
     <li>Remap only when the shared path changes or becomes unavailable.</li>
     <li>The system has a <b>Time Zone</b>. Full Access asks for it the first time the system is opened without one; change it later with <b>Edit System</b>. Until it is set, each computer uses its own time zone.</li>
    </ul>
@@ -163,7 +164,7 @@ export default function Guide(){
    <h3>User Directory</h3>
    <ul>
     <li>Search by name, email, Storage Organization, Affiliated Organization, contractor, privileged account, or type.</li>
-    <li>Filter by system, organization, status, role, privileged type, email, SAAR, artifact, and compliance. Search, compliance, status, and Storage Org are always shown; choose <b>More Filters</b> for the rest. More Filters stays open while one of its filters is set, so no filter is ever hidden while it narrows the list.</li>
+    <li>Filter by organization, affiliated organization, status, role, privileged type, email, SAAR, artifact, and compliance. Search, compliance, status, and Storage Org are always shown; choose <b>More Filters</b> for the rest. More Filters stays open while one of its filters is set, so no filter is ever hidden while it narrows the list.</li>
     <li>Choose a <b>Quick View</b> for common questions: <b>Not Compliant</b>, <b>Overdue</b>, <b>Due Within 30 Days</b>, <b>Missing Items</b>, <b>SAAR Missing</b>, or <b>Official Email Missing</b>. A quick view clears the other filters first.</li>
     <li>Select <b>SAAR Missing</b> to isolate records without a SAAR.</li>
     <li>The Privileged User Type filter and column hide when General is selected.</li>
