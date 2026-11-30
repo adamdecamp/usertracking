@@ -85,6 +85,13 @@ test('on-screen and report wording names one system',()=>{
  assert.match(read('../app/components/MessageAutomation.tsx'),/Map the system folder before opening this draft/);
 });
 
+test('editing a system without a time zone keeps it unset unless one is chosen',()=>{
+ assert.match(systemsWindow,/setEditTimeZone\(current\.timeZone\?\?''\)/,'the form starts unset instead of pre-filling this computer’s zone');
+ assert.match(systemsWindow,/timeZone:editTimeZone\|\|undefined/);
+ assert.match(systemsWindow,/unsetLabel=\{system\.timeZone\?undefined:'Not Set \(using each computer’s time zone\)'\}/,'a zone, once set, cannot be cleared here');
+ assert.match(read('../app/components/TimeZonePrompt.tsx'),/\{unsetLabel!==undefined&&<option value="">\{unsetLabel\}<\/option>\}/);
+});
+
 test('reports and notices always cover the one system',()=>{
  const report=read('../app/components/ComplianceReportModal.tsx'),notices=read('../app/components/MessageAutomation.tsx');
  assert.doesNotMatch(report,/<h3>Information Systems<\/h3>|toggle\(system\.id/);
