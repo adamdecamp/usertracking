@@ -3,6 +3,8 @@ import type {LastLogonRecord} from './infrastructure/portable-contracts.ts';
 
 export const emptyLastLogonRecord=():LastLogonRecord=>({available:false,actor:'',timestampUtc:'',accessMode:'',actionCount:0,syncActions:0,userChanges:0,evidenceActions:0,reportActions:0,administrativeActions:0});
 const startsSession=(action:string)=>/^(?:READ-ONLY SESSION START|FULL ACCESS SESSION START|MAP SYSTEM FOLDER)\b/i.test(action);
+// Errors, log-offs, and session ends are not actions the operator took, and their wording (e.g. "User Administration", "evidence") would otherwise be miscounted.
+const notAnAction=(action:string)=>/^ERROR:|LOG OFF|SESSION END|APPLICATION SHUTDOWN/i.test(action);
 
 function classify(record:LastLogonRecord,action:string){
  record.actionCount++;
@@ -20,7 +22,7 @@ export function lastLogonFromAudit(entries:AuditEntry[]):LastLogonRecord{
    Object.assign(record,emptyLastLogonRecord(),{available:true,actor:entry.actor,timestampUtc:entry.timestampUtc,accessMode:/^READ-ONLY/i.test(entry.action)?'Read-Only':'Full Access'});
    continue;
   }
-  if(!record.available||entry.actor.toLocaleLowerCase()!==record.actor.toLocaleLowerCase()||/SESSION END|APPLICATION SHUTDOWN/i.test(entry.action))continue;
+  if(!record.available||entry.actor.toLocaleLowerCase()!==record.actor.toLocaleLowerCase()||notAnAction(entry.action))continue;
   classify(record,entry.action);
  }
  return record;
