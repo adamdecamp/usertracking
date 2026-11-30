@@ -42,9 +42,9 @@ test('moving to another system asks first and never points the current workspace
  assert.match(mapping,/if\(!readOnly\)throw new Error\(`This folder belongs to \$\{stored\.name\}, not \$\{current\.name\}\. To open \$\{stored\.name\} instead, use User Administration → Edit System → Use a Different System Folder\.`\)/,'the ordinary Map Folder never swaps systems in Full Access');
  assert.match(mapping,/if\(!await requestConfirmation\(\{title:`Open \$\{stored\.name\} Instead\?`/,'Read-Only, which writes nothing, asks and then switches');
  assert.match(mapping,/SYSTEM FOLDER CHANGE: this computer now opens \$\{stored\.name\} instead of \$\{replaced\.name\}/);
- assert.match(mapping,/const confirmFolder=async\(\)=>\{accepted=true;/,'a folder counts as accepted only once every check has passed');
- assert.match(mapping,/showOperationalError\('System folder mapping failed\.',error,mappedSystemId\|\|targetSystemId\):undefined;if\(!accepted\)return;/,'a refused folder leaves the open session mapped, with Sync and Commit still available');
- assert.ok(mapping.indexOf('if(!accepted)return;')<mapping.indexOf("setSessionState('unmapped')"),'the refusal returns before the session is marked unmapped');
+ assert.match(mapping,/h=\{\.\.\.h,name:confirmed\.folderName\?\?h\.name\}\}accepted=true;unconfirmedChange=undefined\};/,'a folder counts as accepted only once every check has passed and the launcher has confirmed it');
+ assert.match(mapping,/showOperationalError\('System folder mapping failed\.',error,mappedSystemId\|\|targetSystemId\):undefined;if\(!accepted\)\{/,'a refused folder leaves the open session mapped, with Sync and Commit still available');
+ assert.ok(mapping.indexOf('if(!accepted){')<mapping.indexOf("setSessionState('unmapped')"),'the refusal returns before the session is marked unmapped');
  assert.match(mapping,/mappedSystemId=stored\.id;nextSystems=\[stored\];nextUsers=existing\.users\.filter\(u=>u\.systemId===stored\.id\);/,'only the one system remains');
 });
 
