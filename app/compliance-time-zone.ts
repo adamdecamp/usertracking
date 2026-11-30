@@ -69,6 +69,16 @@ export function dayNumberOfCalendarDate(value:string):number|undefined{
  return Math.round(time/millisecondsPerDay);
 }
 
+/**
+ * Shows a stored YYYY-MM-DD calendar date, such as an exception's end date, in
+ * the operator's date format. Formatting it as UTC keeps the same day: as a
+ * local time, UTC midnight falls on the day before anywhere west of UTC.
+ */
+export function calendarDateLabel(value:string):string{
+ const day=dayNumberOfCalendarDate(value);if(day===undefined)return value;
+ return new Date(day*millisecondsPerDay).toLocaleDateString(undefined,{timeZone:'UTC'});
+}
+
 /** Day number for a date stored as UTC midnight, such as a parsed evidence date. */
 export function dayNumberOfUtcDate(value:Date):number{
  return Math.floor(value.getTime()/millisecondsPerDay);

@@ -7,6 +7,7 @@ tests/audit-anchor.test.ts
 tests/compliance-report.test.ts
 tests/compliance-rules.test.ts
 tests/compliance-time-zone.test.ts
+tests/calendar-date-label.test.ts
 tests/system-edit.test.ts
 tests/folder-choice-expiry.test.ts
 tests/future-evidence-date.test.ts
