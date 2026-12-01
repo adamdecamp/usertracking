@@ -22,7 +22,7 @@ test('a partial verification failure leaves the scan index retryable',()=>{
 });
 
 test('Sync reads SAAR designation for every existing record and applies a missing Official Email',()=>{
- assert.match(page,/read\?\?=await readSaar\(evidence\.ref,controller\.signal,!existing\.email\.trim\(\)\)/);
+ assert.match(page,/read\?\?=await readSaarOnce\(evidence,controller\.signal,!existing\.email\.trim\(\)\)/);
  assert.match(page,/read\.designation\?withSaarDesignationAffiliation\(existing\.affiliatedOrganizations,read\.designation\)/);
  assert.match(page,/Official Email belongs to another User Directory record/);
  assert.match(page,/\.\.\.\(detectedEmail\?\{email:detectedEmail\}:\{\}\)/);
