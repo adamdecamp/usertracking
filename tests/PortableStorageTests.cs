@@ -536,6 +536,14 @@ internal static class PortableStorageTests
             catch (System.Runtime.InteropServices.COMException) { Assert(otherAttempts == 1, "Only the open-dialog error may be retried."); }
             try { TrackerContext.OutlookWhenNoDialog(delegate { throw new System.Runtime.InteropServices.COMException("Outlook can't do this because a dialog box is open."); }, 2, 1);Assert(false, "A dialog that stays open must eventually fail."); }
             catch (Exception error) { Assert(TrackerContext.OutlookDialogOpen(error), "A dialog that stays open must be recognized so the operator sees the plain-language message."); }
+            int startAttempts = 0;
+            object started = TrackerContext.OutlookInstance(delegate { if (++startAttempts < 3) throw new System.Runtime.InteropServices.COMException("Server execution failed", unchecked((int)0x80080005)); return "outlook"; }, 3, 1);
+            Assert((string)started == "outlook" && startAttempts == 3, "Starting Outlook must try again briefly while Outlook is still loading.");
+            int deniedAttempts = 0;
+            try { TrackerContext.OutlookInstance(delegate { deniedAttempts++;throw new System.Runtime.InteropServices.COMException("Access is denied.", unchecked((int)0x80070005)); }, 3, 1);Assert(false, "Other Outlook start errors must not be swallowed."); }
+            catch (System.Runtime.InteropServices.COMException) { Assert(deniedAttempts == 1, "Only the start failure may be retried."); }
+            try { TrackerContext.OutlookInstance(delegate { throw new System.Runtime.InteropServices.COMException("Server execution failed", unchecked((int)0x80080005)); }, 2, 1);Assert(false, "An Outlook that never starts must eventually fail."); }
+            catch (Exception error) { Assert(TrackerContext.OutlookStartFailed(error) && !TrackerContext.OutlookDialogOpen(error), "An Outlook that cannot be started must be recognized so the operator sees the start-failure message, not the security-settings one."); }
             byte[] pdf = Encoding.ASCII.GetBytes("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"), notPdf = Encoding.ASCII.GetBytes("PK\u0003\u0004 not a pdf");Func<string, byte[]> pdfFor = tag => Encoding.ASCII.GetBytes("%PDF-1.4\n% " + tag + "\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");byte[] xyzPdf = pdfFor("xyz"), qqPdf = pdfFor("qq"), hiddenPdf = pdfFor("hidden");
             const string good = "Shaw_Vivian_(GOV)_DTA_Training_26AUG2026.pdf";
             var messages = new List<OutlookIntakeMessage>

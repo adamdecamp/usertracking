@@ -363,6 +363,26 @@ internal sealed partial class TrackerContext
     }
 
     internal const string OutlookDialogOpenMessage = "Outlook has a window open that is waiting for your answer, such as a prompt asking whether to allow access, a reminder, or a sign-in box. Switch to Outlook, answer or close that window, and then try again.";
+    internal const string OutlookStartFailedMessage = "Outlook could not be started or reached (error 0x80080005). This usually means Outlook was opened with Run as administrator, or Outlook is still starting, closing, or not responding. Close Outlook completely, open it normally from the Start menu, wait until it finishes loading, and then try again.";
+
+    // CO_E_SERVER_EXEC_FAILURE: Windows could not start Outlook or reach the running copy. This is not an
+    // Outlook security refusal; it usually means Outlook runs as administrator or is busy starting or closing.
+    internal static bool OutlookStartFailed(Exception error)
+    {
+        for (Exception cause = error; cause != null; cause = cause.InnerException)
+            if (cause is COMException && cause.HResult == unchecked((int)0x80080005)) return true;
+        return false;
+    }
+
+    // Starts or attaches to Outlook, trying again for about ten seconds while Outlook is still loading or closing.
+    internal static object OutlookInstance(Func<object> create, int attempts = 3, int waitMilliseconds = 5000)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try { return create(); }
+            catch (Exception error) { if (attempt >= attempts || !OutlookStartFailed(error)) throw;Thread.Sleep(waitMilliseconds); }
+        }
+    }
 
     // Outlook refuses automation while one of its own dialogs waits for an answer
     // ("Outlook can't do this because a dialog box is open").
@@ -397,6 +417,7 @@ internal sealed partial class TrackerContext
         }
         while (failure is TargetInvocationException && failure.InnerException != null) failure = failure.InnerException;
         if (OutlookDialogOpen(failure)) throw new InvalidOperationException(OutlookDialogOpenMessage, failure);
+        if (OutlookStartFailed(failure)) throw new InvalidOperationException(OutlookStartFailedMessage, failure);
         if (failure is COMException) throw new InvalidOperationException("Microsoft Outlook refused the request: " + CleanError(failure.Message) + " Outlook security settings may be blocking programmatic access.", failure);
         if (failure != null) throw failure;
         return result;
@@ -406,7 +427,7 @@ internal sealed partial class TrackerContext
     {
         Type outlookType = Type.GetTypeFromProgID("Outlook.Application");
         if (outlookType == null) throw new InvalidOperationException("Classic Microsoft Outlook for Windows is not installed. Outlook intake needs the classic desktop app; the new Outlook app cannot be read by other programs.");
-        return Activator.CreateInstance(outlookType);
+        return OutlookInstance(() => Activator.CreateInstance(outlookType));
     }
 
     private static object OutlookCall(object target, string name, params object[] arguments) { return target.GetType().InvokeMember(name, BindingFlags.InvokeMethod | OutlookMember, null, target, arguments); }

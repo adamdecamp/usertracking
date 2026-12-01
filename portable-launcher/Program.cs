@@ -672,7 +672,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                 }
                 Type outlookType = Type.GetTypeFromProgID("Outlook.Application");
                 if (outlookType == null) { RefuseOutlookFallbackForSendFrom(sendFrom);string fallback = OutlookDraftFallback.Open(to, recipients, subject, htmlBody, body, attachmentPaths, cc);RecordOutlookOutcome(auditSystemIds, "OUTLOOK DRAFT DISPLAYED: operation " + operationId + "; " + fallback + "; operator review required before sending", null, operationId);return; }
-                outlook = Activator.CreateInstance(outlookType);
+                outlook = OutlookInstance(() => Activator.CreateInstance(outlookType));
                 message = OutlookWhenNoDialog(() => outlookType.InvokeMember("CreateItem", BindingFlags.InvokeMethod | BindingFlags.Public | BindingFlags.Instance, null, outlook, new object[] { 0 }));string sentFrom = ApplyOutlookSendFrom(outlook, message, sendFrom);
                 Type messageType = message.GetType();
                 if (!String.IsNullOrWhiteSpace(to)) { messageType.InvokeMember("To", BindingFlags.SetProperty | BindingFlags.Public | BindingFlags.Instance, null, message, new object[] { to });if (cc.Length > 0) messageType.InvokeMember("CC", BindingFlags.SetProperty | BindingFlags.Public | BindingFlags.Instance, null, message, new object[] { cc }); }
@@ -690,7 +690,7 @@ internal sealed partial class TrackerContext : ApplicationContext
             }
             catch (Exception error)
             {
-                string failure = OutlookDialogOpen(error) ? OutlookDialogOpenMessage : CleanError(error.InnerException != null ? error.InnerException.Message : error.Message);
+                string failure = OutlookDialogOpen(error) ? OutlookDialogOpenMessage : OutlookStartFailed(error) ? OutlookStartFailedMessage : CleanError(error.InnerException != null ? error.InnerException.Message : error.Message);
                 RecordOutlookOutcome(auditSystemIds, "OUTLOOK DRAFT FAILED: operation " + operationId + "; " + failure, failure, operationId);
                 try { dispatcher.BeginInvoke(new Action(delegate { MessageBox.Show("Microsoft Outlook could not create the draft. " + failure, "R.A.P.T.O.R.", MessageBoxButtons.OK, MessageBoxIcon.Error); })); }
                 catch { }
