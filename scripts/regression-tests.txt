@@ -37,6 +37,7 @@ tests/sync-scope.test.ts
 tests/sync-apply-isolation.test.ts
 tests/session-utils.test.ts
 tests/last-logon-utils.test.ts
+tests/last-logon-action-names.test.ts
 tests/directory-search-words.test.ts
 tests/session-commit-preflight.test.ts
 tests/artifact-kind-classifier.test.ts
