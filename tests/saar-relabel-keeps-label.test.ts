@@ -14,7 +14,7 @@ test('a name change keeps each SAAR label, privileged type and disabled marker',
   {kind:'DoD Cyber Cert',filename:'Shaw_Vivian_(GOV)_DoD_Cyber_Cert_05MAY2026.pdf.zip',path:'Organizations/GOV/GOV DoD Cyber Cert/Shaw_Vivian_(GOV)_DoD_Cyber_Cert_05MAY2026.pdf.zip'},
  ];
  const prior={...base,artifacts},next={...prior,last:'Shaw-Lee'},targets:string[]=[];
- const result=await relabelArtifactsForUserIdentity(prior,next,async artifact=>({path:artifact.path}),async(_artifact,filename)=>{targets.push(filename);return`Organizations/GOV/${filename}`});
+ const result=await relabelArtifactsForUserIdentity(prior,next,async artifact=>({path:artifact.path!}),async(_artifact,filename)=>{targets.push(filename);return`Organizations/GOV/${filename}`});
  assert.equal(result.issues.length,0);
  assert.deepEqual(targets,[
   'Shaw-Lee_Vivian_(GOV)_GEN_SAAR_02FEB2026.pdf.zip',
@@ -26,7 +26,7 @@ test('a name change keeps each SAAR label, privileged type and disabled marker',
 
 test('a SAAR whose filename shows no label still takes it from the user roles',async()=>{
  const prior={...base,roles:['Privileged'],privilegedTypes:['SA'],artifacts:[{kind:'SAAR',filename:'Shaw_Vivian_(GOV)_SAAR_02FEB2026.pdf.zip',path:'Organizations/GOV/Shaw_Vivian_(GOV)_SAAR_02FEB2026.pdf.zip'}]},next={...prior,organization:'NAVY'},targets:string[]=[];
- await relabelArtifactsForUserIdentity(prior,next,async artifact=>({path:artifact.path}),async(_artifact,filename)=>{targets.push(filename);return filename});
+ await relabelArtifactsForUserIdentity(prior,next,async artifact=>({path:artifact.path!}),async(_artifact,filename)=>{targets.push(filename);return filename});
  assert.deepEqual(targets,['Shaw_Vivian_(NAVY)_PRIV_SA_SAAR_02FEB2026.pdf.zip']);
 });
 
