@@ -2,7 +2,8 @@ import {artifactKinds} from '../filename-utils.ts';
 import type {RecognitionAlias,UserRecord} from '../domain/tracker-models.ts';
 import type {RenamerAnalysis} from '../document-renamer-utils.ts';
 import type {RenamerItem} from '../tracker-workflow-types.ts';
-import {editRecognitionAlias,revokeRecognitionAlias} from '../application/recognition-alias-service.ts';
+import {useState} from 'react';
+import {aliasOrganizationEdit,editRecognitionAlias,revokeRecognitionAlias} from '../application/recognition-alias-service.ts';
 
 type AliasBridge={aliases:RecognitionAlias[];users:UserRecord[];operator:string;save:(aliases:RecognitionAlias[],action:string,users?:UserRecord[])=>Promise<void>};
 const aliasBridge:AliasBridge={aliases:[],users:[],operator:'',save:async()=>{throw new Error('The recognition-alias store is not ready.')}};
@@ -21,8 +22,19 @@ export function RenamerReviewCard({item,target,duplicate,applying,similarCount,o
  </details>
 }
 
+/**
+ * An alias's organization is saved once, when the operator leaves the box or presses Enter, not on every
+ * keystroke: each save is audited, and a half-typed organization must never route evidence. A blank or
+ * unchanged entry saves nothing, and Escape restores the saved organization.
+ */
+function AliasOrganizationInput({alias,onSave}:{alias:RecognitionAlias;onSave:(organization:string)=>void}){
+ const[draft,setDraft]=useState(alias.organization);
+ const commit=()=>{const organization=aliasOrganizationEdit(alias.organization,draft);if(organization)onSave(organization);else setDraft(alias.organization)};
+ return <input aria-label={`Organization for ${alias.originalFilename}`} maxLength={200} value={draft} onChange={event=>setDraft(event.target.value)} onBlur={commit} onKeyDown={event=>{if(event.key==='Enter')event.currentTarget.blur();else if(event.key==='Escape')setDraft(alias.organization)}}/>;
+}
+
 export function RecognitionAliasPanel(){
  const{aliases,users,operator,save}=aliasBridge,onEdit=(alias:RecognitionAlias,change:Pick<RecognitionAlias,'organization'|'artifactKind'|'userId'>)=>void save(editRecognitionAlias(aliases,alias.id,change),`RECOGNITION ALIAS EDITED: ${alias.id}; pattern ${alias.normalizedPattern}`),onRevoke=(alias:RecognitionAlias)=>{const result=revokeRecognitionAlias(aliases,users,alias.id,operator,new Date().toISOString());void save(result.aliases,`RECOGNITION ALIAS REVOKED: ${alias.id}; ${result.affected} associated evidence record${result.affected===1?'':'s'} flagged for review`,result.users)};
  const active=aliases.filter(alias=>!alias.revokedAtUtc);
- return <details className="renamer-group"><summary>Recognition Aliases ({active.length})</summary><p>Operator-approved patterns are checked before automatic matching. Edit or revoke them here; revocation flags associated records for review and never silently reroutes evidence.</p>{active.map(alias=><div className="system-actions" key={alias.id}><code>{alias.normalizedPattern}</code><small>{alias.originalFilename} · Approved {new Date(alias.createdAtUtc).toLocaleString()} by {alias.operator}</small><input aria-label={`Organization for ${alias.originalFilename}`} value={alias.organization} onChange={event=>onEdit(alias,{organization:event.target.value,artifactKind:alias.artifactKind,userId:alias.userId})}/><select aria-label={`Artifact type for ${alias.originalFilename}`} value={alias.artifactKind??''} onChange={event=>onEdit(alias,{organization:alias.organization,artifactKind:event.target.value,userId:alias.userId})}><option value="">No Artifact Type</option>{artifactKinds.map(kind=><option key={kind}>{kind}</option>)}</select><select aria-label={`User for ${alias.originalFilename}`} value={alias.userId??''} onChange={event=>onEdit(alias,{organization:alias.organization,artifactKind:alias.artifactKind,userId:event.target.value||undefined})}><option value="">No User</option>{users.filter(user=>user.organization.localeCompare(alias.organization,undefined,{sensitivity:'accent'})===0).map(user=><option value={user.id} key={user.id}>{user.last}, {user.first}</option>)}</select><button type="button" onClick={()=>onRevoke(alias)}>Revoke</button></div>)}{!active.length&&<div className="empty">No approved recognition aliases.</div>}</details>
+ return <details className="renamer-group"><summary>Recognition Aliases ({active.length})</summary><p>Operator-approved patterns are checked before automatic matching. Edit or revoke them here; revocation flags associated records for review and never silently reroutes evidence.</p>{active.map(alias=><div className="system-actions" key={alias.id}><code>{alias.normalizedPattern}</code><small>{alias.originalFilename} · Approved {new Date(alias.createdAtUtc).toLocaleString()} by {alias.operator}</small><AliasOrganizationInput key={`${alias.id}:${alias.organization}`} alias={alias} onSave={organization=>onEdit(alias,{organization,artifactKind:alias.artifactKind,userId:alias.userId})}/><select aria-label={`Artifact type for ${alias.originalFilename}`} value={alias.artifactKind??''} onChange={event=>onEdit(alias,{organization:alias.organization,artifactKind:event.target.value,userId:alias.userId})}><option value="">No Artifact Type</option>{artifactKinds.map(kind=><option key={kind}>{kind}</option>)}</select><select aria-label={`User for ${alias.originalFilename}`} value={alias.userId??''} onChange={event=>onEdit(alias,{organization:alias.organization,artifactKind:alias.artifactKind,userId:event.target.value||undefined})}><option value="">No User</option>{users.filter(user=>user.organization.localeCompare(alias.organization,undefined,{sensitivity:'accent'})===0).map(user=><option value={user.id} key={user.id}>{user.last}, {user.first}</option>)}</select><button type="button" onClick={()=>onRevoke(alias)}>Revoke</button></div>)}{!active.length&&<div className="empty">No approved recognition aliases.</div>}</details>
 }
