@@ -35,8 +35,16 @@ export function privilegedTypeFromUsername(value:string){
  return separator>0&&separator<clean.length-1?clean.slice(separator+1):'';
 }
 
+/** Comma-separated privileged usernames, once each. Windows account names ignore case, so JDOE_SA and jdoe_sa are one account; the first spelling is kept. */
 export function parsePrivilegedUsernames(value:string){
- return Array.from(new Set(value.split(',').map(item=>item.replace(/[\r\n\u0000-\u001f\u007f]/g,' ').trim()).filter(Boolean))).slice(0,50);
+ const seen=new Set<string>(),usernames:string[]=[];
+ for(const item of value.split(',')){
+  const username=item.replace(/[\r\n\u0000-\u001f\u007f]/g,' ').trim(),key=username.toLowerCase();
+  if(!username||seen.has(key))continue;
+  seen.add(key);usernames.push(username);
+  if(usernames.length>=50)break;
+ }
+ return usernames;
 }
 
 export function privilegedTypesFromUsernames(values:string[]){
