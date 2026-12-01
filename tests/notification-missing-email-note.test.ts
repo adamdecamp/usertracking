@@ -13,3 +13,7 @@ test('each listed user without a valid Official Email is marked Not in a Draft',
  assert.match(source,/\{n\.user\.email\|\|'No Official Email'\}/);
  assert.match(source,/\{!validEmail\(n\.user\.email\.trim\(\)\)&&<span>Not in a Draft<\/span>\}/);
 });
+
+test('a user excluded by an exception shows the same email and organization details as the other rows',()=>{
+ assert.match(source,/<small>\{user\.email\|\|'No Official Email'\} · \{user\.organization\} · Exception through \{calendarDateLabel\(item\.expiresOn\)\}<\/small>/);
+});
