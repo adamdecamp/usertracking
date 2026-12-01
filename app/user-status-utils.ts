@@ -1,5 +1,5 @@
 import type {ComplianceStatus} from './compliance-report.ts';
-import {evidenceDaysOverdue,evidenceDaysUntilDue,evidenceStatusAt} from './compliance-rules.ts';
+import {evidenceDaysOverdue,evidenceDaysToDue,evidenceDaysUntilDue,evidenceStatusAt} from './compliance-rules.ts';
 import {complianceTimeZoneFor} from './compliance-time-zone.ts';
 import {acceptsEvidenceExtension} from './evidence-validation.ts';
 import {canonicalArtifactKind,disabledSaarFilename,evidenceDateIsInFuture,filenameMatchesKind,parseDate} from './filename-utils.ts';
@@ -15,6 +15,7 @@ const zoneFor=(user:UserRecord)=>complianceTimeZoneFor(user.systemId);
 export function statusFor(user:UserRecord,kind:string,asOf=new Date()):ComplianceStatus{const artifact=newestArtifactFor(user,kind,asOf),date=artifact&&parseDate(artifact.filename);return date?evidenceStatusAt(kind,date,asOf,zoneFor(user)):'Missing'}
 export function daysOverdueFor(user:UserRecord,kind:string,asOf:Date){const artifact=newestArtifactFor(user,kind,asOf),date=artifact&&parseDate(artifact.filename);return date?evidenceDaysOverdue(kind,date,asOf,zoneFor(user)):0}
 export function daysUntilDueFor(user:UserRecord,kind:string,asOf:Date){const artifact=newestArtifactFor(user,kind,asOf),date=artifact&&parseDate(artifact.filename);return date?evidenceDaysUntilDue(kind,date,asOf,zoneFor(user)):undefined}
+export function daysToDueFor(user:UserRecord,kind:string,asOf:Date){const artifact=newestArtifactFor(user,kind,asOf),date=artifact&&parseDate(artifact.filename);return date?evidenceDaysToDue(kind,date,asOf,zoneFor(user)):undefined}
 export function isDueWithin30Days(user:UserRecord,kind:string,asOf=new Date()){return statusFor(user,kind,asOf)==='Current'&&daysUntilDueFor(user,kind,asOf)!==undefined}
 export function directoryStatusFor(user:UserRecord,kind:string,asOf:Date){return isDueWithin30Days(user,kind,asOf)?'Due Within 30 Days':statusFor(user,kind,asOf)}
 export const exceptionFor=(user:UserRecord,kind:string,asOf=new Date())=>activeComplianceException(user.exceptions,kind,asOf,zoneFor(user));
