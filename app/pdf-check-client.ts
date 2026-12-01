@@ -74,9 +74,9 @@ async function run(work:PdfCheckWork,signal?:AbortSignal):Promise<unknown>{
  });
 }
 
-/** Full content check of one evidence file; true when it is an encrypted PDF accepted by its filename. */
-export async function validateEvidenceOffThread(bytes:Uint8Array,filename:string,gateFilename:string,path:string,rootName:string,signal?:AbortSignal){
- return await run({op:'validate-evidence',bytes,filename,gateFilename,path,rootName},signal) as boolean;
+/** Full content check of one evidence file; true when it is an encrypted PDF accepted by its filename. With `requireSignature`, an unsigned User Agreement or 8140 Cert Memo is rejected. */
+export async function validateEvidenceOffThread(bytes:Uint8Array,filename:string,gateFilename:string,path:string,rootName:string,signal?:AbortSignal,requireSignature=false){
+ return await run({op:'validate-evidence',bytes,filename,gateFilename,path,rootName,requireSignature},signal) as boolean;
 }
 
 /** Reads the SAAR form fields that Sync and Add User need. */

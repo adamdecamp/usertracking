@@ -121,5 +121,5 @@ test('the worker ships as its own same-origin script, which the launcher securit
  assert.doesNotMatch(pdfText,/\?worker&inline/);
  assert.match(saar,/readSaarFieldsOffThread\(bytes,signal\)/);
  assert.match(page,/const readSaarFormFields=async\(bytes:Uint8Array\)=>\(await import\('\.\/pdf-check-client'\)\)\.readSaarFieldsOffThread\(bytes\);/);
- assert.match(recheck,/validateEvidenceOffThread\(loaded\.bytes,filename,withoutReworkMarker\(filename\),path,rootName,operationSignal\)/);
+ assert.match(recheck,/validateEvidenceOffThread\(loaded\.bytes,filename,withoutReworkMarker\(filename\),path,rootName,operationSignal,requireSignature\)/);
 });

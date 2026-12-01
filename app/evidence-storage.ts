@@ -9,7 +9,7 @@ import {collisionArchiveFilename,distinctByPath} from './cleanup-utils';
 import {mapWithConcurrency} from './concurrency-utils';
 import {insideArchiveTree,organizationCleanupDirectory,organizationFromFolderPath,organizationStorageLocation,validOrganizationFolderName} from './document-renamer-utils';
 import {errorDetail,isMissingEvidenceError,oneLineText as oneLine} from './error-utils';
-import {acceptsEvidenceExtension,evidenceFileLimit,inspectEvidenceBytes,validateReadableOrStrictEncryptedEvidence} from './evidence-validation';
+import {acceptsEvidenceExtension,assertDigitalSignature,evidenceFileLimit,inspectEvidenceBytes,validateReadableOrStrictEncryptedEvidence} from './evidence-validation';
 import {artifactKinds,artifactStorageFolder,canonicalArtifactKind,canonicalManualEvidenceFilename,disabledSaarFilename,filenameMatchesKind,identityFromFilename,operatorMarkedIncomplete,organizationArtifactStorageFolder,parseDate,preserveEvidenceExtension,saarLabelFromFilename} from './filename-utils';
 import {validManifestArtifactPath} from './manifest-validation';
 import {OperationTimeoutError,withOperationTimeout,withReadRetry} from './operation-timeout';
@@ -53,6 +53,8 @@ export async function validateManualEvidenceSelection(user:Pick<UserRecord,'orga
  if(source.size>evidenceFileLimit)throw new InputError(`${source.name} exceeds the 100 MB file limit.`);
  const bytes=await withOperationTimeout(async()=>new Uint8Array(await source.arrayBuffer()),{timeoutMs:120000,message:`${source.name} could not be inspected within two minutes.`}),inspected=asInputError(()=>inspectEvidenceBytes(source.name,bytes)),role=user.roles.includes('Privileged')?'PRIV':'GEN',canonicalName=canonicalManualEvidenceFilename({filename:source.name,embeddedPdfFilename:inspected.pdfName,kind,last:user.last,first:user.first,organization:user.organization,role,privilegedType:user.privilegedTypes[0],disabledSaar:kind==='SAAR'&&disabledSaar});
  if(!canonicalName)throw new InputError(`Document Renamer could not produce a valid ${kind} filename. Confirm the user name, organization, account type, and a complete evidence date that is not in the future before selecting this file.`);
+ // An unsigned User Agreement or 8140 Cert Memo is refused as soon as it is chosen, not only when it is stored.
+ try{await assertDigitalSignature(inspected,source.name,kind)}catch(error){throw new InputError(error instanceof Error?error.message:String(error))}
  return canonicalName;
 }
 export async function storeEvidence(root:StorageRoot,user:Pick<UserRecord,'organization'|'last'|'first'|'roles'|'privilegedTypes'>,kind:string,source:File,signal?:AbortSignal,disabledSaar=false):Promise<StoredEvidenceResult>{
@@ -62,7 +64,7 @@ export async function storeEvidence(root:StorageRoot,user:Pick<UserRecord,'organ
  const sourceBytes=await withOperationTimeout(async operationSignal=>{throwIfSyncCancelled(operationSignal);return new Uint8Array(await source.arrayBuffer())},{timeoutMs:120000,message:`${source.name} could not be read within two minutes.`,signal});
  throwIfSyncCancelled(signal);
  const inspected=inspectEvidenceBytes(source.name,sourceBytes),sourcePath=`Organizations/${safeFilePart(user.organization)}/${source.name}`;
- await withOperationTimeout(()=>validateReadableOrStrictEncryptedEvidence(inspected,source.name,sourcePath,'',{last:user.last,first:user.first,organization:user.organization,kind}),{timeoutMs:120000,message:`${source.name} PDF validation did not finish within two minutes. The file was not stored.`,signal});
+ await withOperationTimeout(()=>validateReadableOrStrictEncryptedEvidence(inspected,source.name,sourcePath,'',{last:user.last,first:user.first,organization:user.organization,kind},{requireSignature:true}),{timeoutMs:120000,message:`${source.name} PDF validation did not finish within two minutes. The file was not stored.`,signal});
  throwIfSyncCancelled(signal);
  const role=user.roles.includes('Privileged')?'PRIV':'GEN',canonicalZipName=canonicalManualEvidenceFilename({filename:source.name,embeddedPdfFilename:inspected.pdfName,kind,last:user.last,first:user.first,organization:user.organization,role,privilegedType:user.privilegedTypes[0],disabledSaar:kind==='SAAR'&&disabledSaar});
  if(!canonicalZipName)throw new Error(`Document Renamer could not produce a valid ${kind} filename. Check that the evidence date is not in the future. The file was not stored.`);

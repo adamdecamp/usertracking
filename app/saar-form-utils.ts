@@ -80,6 +80,11 @@ function signedSignature(field:PDFSignature){
  return{name:clean(field.getName(),300),date}
 }
 
+/** True when any signature field in the PDF holds a completed digital signature. */
+export function pdfHasSignedSignatureField(pdf:PDFDocument):boolean{
+ try{return pdf.getForm().getFields().some(field=>field instanceof PDFSignature&&!!signedSignature(field))}catch{return false}
+}
+
 function latestDate(values:(string|undefined)[]){return values.filter((value):value is string=>!!value).sort().at(-1)}
 
 function signatureSummary(fields:PDFField[]):PdfDigitalSignatureSummary{
