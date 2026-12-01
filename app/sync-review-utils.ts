@@ -1,4 +1,6 @@
 import type {UserRecord} from './domain/tracker-models';
+import {oneLineText} from './error-utils.ts';
+import {existingOrganizationName} from './organization-name.ts';
 
 type SyncReviewUser={record:UserRecord;emailRequired?:boolean;missingOfficialEmail?:boolean;encryptedFilenameOverride?:boolean};
 
@@ -9,4 +11,14 @@ export function syncNewUserReviewText(item:SyncReviewUser){
  if(item.missingOfficialEmail)return`${item.record.email?'Official Email was entered manually during Sync Review.':'Official Email Missing — manual entry is required in Sync Review or the User Record.'} The validated SAAR remains associated with this user · ${role}`;
  if(item.emailRequired===false)return`Supporting evidence created this record; SAAR and Official Email are Missing · ${role}`;
  return`Email read from the fillable SAAR · ${role}`;
+}
+
+/**
+ * A new user approved in Sync review, with the names the operator typed trimmed to one line and kept within
+ * what a saved record allows (100 characters for each name, 200 for the organization). An organization that
+ * matches an existing one ignoring case keeps the existing spelling.
+ */
+export function approvedNewUserRecord(record:UserRecord,existingOrganizations:readonly string[]):UserRecord{
+ const line=(value:string,limit:number)=>oneLineText(value).slice(0,limit).trim();
+ return{...record,last:line(record.last,100),first:line(record.first,100),organization:existingOrganizationName(line(record.organization,200),existingOrganizations)};
 }
