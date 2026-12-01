@@ -31,6 +31,13 @@ export function evidenceMoveOutcomes<Raw,Value>(response:unknown,expected:number
  });
 }
 
+/** The Unarchive Evidence result. It asks for PDF edits only when a PDF was extracted to edit. */
+export function unarchiveSummary(extracted:number,failed:number){
+ const files=(count:number)=>`${count} ZIP file${count===1?'':'s'}`;
+ if(!extracted)return`No ZIP file was extracted. ${files(failed)} remained unchanged for review; each shows why below.`;
+ return`${files(extracted)} extracted in place${failed?`; ${failed} remained unchanged for review`:''}. Edit the loose PDFs, then run Sync.`;
+}
+
 /**
  * Sends items in batches and hands every file's outcome to onOutcome in the original order,
  * exactly as the one-file-at-a-time loops did. If a whole batch request fails, each file in
