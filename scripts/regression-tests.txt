@@ -132,6 +132,7 @@ tests/affiliated-organization-utils.test.ts
 tests/operator-workflow-ui.test.ts
 tests/privileged-type-utils.test.ts
 tests/processing-status.test.ts
+tests/system-edit-no-changes.test.ts
 tests/reconciliation-report.test.ts
 tests/sync-mode-utils.test.ts
 tests/sync-user-match-ui.test.ts
