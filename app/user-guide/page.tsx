@@ -338,7 +338,7 @@ export default function Guide(){
    </ul>
    <h3>Temporary Exceptions</h3>
    <ul>
-    <li>Open a User Record and choose the requirement, approving official, justification, and expiration date.</li>
+    <li>Open a User Record and choose the requirement, approving official, justification, and expiration date. An exception can last at most one year from the day it is recorded. If more time is approved, record a new exception when it ends.</li>
     <li>The underlying Missing or Overdue status remains visible.</li>
     <li>Active exceptions appear in the directory, reports, and CSV exports.</li>
     <li>Active exceptions are excluded from notification drafts.</li>
