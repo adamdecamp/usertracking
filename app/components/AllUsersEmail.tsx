@@ -3,7 +3,7 @@
 import {useState} from 'react';
 import {decodeJsonResponse} from '../infrastructure/runtime-decoders';
 import {decodeOperationReceipt} from '../infrastructure/portable-contracts';
-import {activeUsersWithoutEmail,allUsersEmailBatches,allUsersEmailBody,allUsersEmailDetailLimit,allUsersEmailRequest,allUsersEmailSubject,allUsersEmailTags,allUsersEmailTopicLimit} from '../application/all-users-email';
+import {activeUsersWithoutEmail,allUsersEmailBatches,allUsersEmailBody,allUsersEmailDetailLimit,allUsersEmailMessageLimit,allUsersEmailRequest,allUsersEmailSubject,allUsersEmailTags,allUsersEmailTopicLimit} from '../application/all-users-email';
 import type {OutlookDraftSubjectTag} from '../notification-utils';
 import type {SystemRecord,UserRecord} from '../domain/tracker-models';
 
@@ -33,7 +33,7 @@ export function AllUsersEmail({systems,users,systemId,request,audit}:{systems:re
    <label><span>Topic</span><input aria-label="Topic" value={topic} maxLength={allUsersEmailTopicLimit} placeholder="System Maintenance" onChange={event=>setTopic(event.target.value)}/></label>
    <label><span>Detail (Optional)</span><input aria-label="Detail" value={detail} maxLength={allUsersEmailDetailLimit} placeholder="15 DEC 2026" onChange={event=>setDetail(event.target.value)}/></label>
   </div>
-  <label className="all-users-message"><span>Message (Optional; you can also write it in Outlook)</span><textarea aria-label="Message" rows={4} value={message} onChange={event=>setMessage(event.target.value)}/></label>
+  <label className="all-users-message"><span>Message (Optional; you can also write it in Outlook)</span><textarea aria-label="Message" rows={4} maxLength={allUsersEmailMessageLimit} value={message} onChange={event=>setMessage(event.target.value)}/></label>
   <p className="hint"><b>Subject:</b> {subject}</p>
   <div className="message-summary" aria-live="polite"><strong>{recipients} Recipient{recipients===1?'':'s'} · {batches.length} Batch{batches.length===1?'':'es'}</strong>{unreachable>0&&<span>{unreachable} active user{unreachable===1?' has':'s have'} no valid Official Email and will not be included</span>}</div>
   {!topic.trim()&&batches.length>0&&<p className="hint">Enter a topic to open the drafts.</p>}

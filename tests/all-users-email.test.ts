@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {activeUserEmails,activeUsersWithoutEmail,allUsersEmailBatches,allUsersEmailBody,allUsersEmailRequest,allUsersEmailSubject} from '../app/application/all-users-email.ts';
+import {activeUserEmails,activeUsersWithoutEmail,allUsersEmailBatches,allUsersEmailBody,allUsersEmailMessageLimit,allUsersEmailRequest,allUsersEmailSubject} from '../app/application/all-users-email.ts';
 import {readPageSource} from './page-source.ts';
 
 const users=[
@@ -48,4 +48,10 @@ test('the notification window offers the all-users draft and every batch is audi
  assert.ok(auditAt>0&&draftAt>auditAt,'the audit entry is written before the draft is requested');
  assert.match(panel,/mailto:\?bcc=/);
  assert.equal(/mailto:\$\{/.test(panel)||/[?&]to=/.test(panel),false,'the fallback never puts recipients in To');
+});
+
+test('the Message box stops at the length the draft keeps, so nothing typed is cut off silently',()=>{
+ const component=readFileSync(new URL('../app/components/AllUsersEmail.tsx',import.meta.url),'utf8');
+ assert.match(component,/<textarea aria-label="Message" rows=\{4\} maxLength=\{allUsersEmailMessageLimit\} /);
+ assert.ok(allUsersEmailBody('x'.repeat(allUsersEmailMessageLimit)).includes('x'.repeat(allUsersEmailMessageLimit)),'a message at the limit is kept whole');
 });
