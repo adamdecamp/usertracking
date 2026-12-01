@@ -38,7 +38,7 @@ test('shared file names and the email date use the information system\'s calenda
  }finally{registerSystemTimeZones([])}
  const page=read('../app/page.tsx'),report=read('../app/components/ComplianceReportModal.tsx');
  assert.match(page,/Compliance_\$\{calendarDateIn\(asOf,complianceTimeZoneFor\(system\.id\)\)\.replaceAll\('-',''\)\}\.csv/,'the dashboard CSV download uses the same day');
- assert.match(report,/const today=calendarDateIn\(new Date\(\),fallbackTimeZone\(\)\),/,'the report never defaults to tomorrow\'s UTC date');
+ assert.match(report,/const today=latestReportingDate\(systems\.filter\(system=>!system\.archived\)\.map\(system=>system\.id\)\),/,'the report defaults to the system\'s own calendar day, never tomorrow\'s UTC date');
 });
 
 test('the spreadsheet starts with exactly the header the launcher requires before it will attach a CSV',()=>{

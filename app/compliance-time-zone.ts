@@ -127,3 +127,6 @@ export function timeZoneLabel(timeZone:string,at=new Date()):string{
  if(!isValidTimeZone(timeZone))return timeZone;
  try{const offset=new Intl.DateTimeFormat('en-US',{timeZone,timeZoneName:'shortOffset'}).formatToParts(at).find(part=>part.type==='timeZoneName')?.value;return offset?`${timeZone.replaceAll('_',' ')} (${offset})`:timeZone.replaceAll('_',' ')}catch{return timeZone.replaceAll('_',' ')}
 }
+
+/** The latest reporting date that is not in the future for any of these systems: the earliest of their current calendar dates. */
+export function latestReportingDate(systemIds:readonly string[],now=new Date()):string{return (systemIds.length?systemIds:['']).map(id=>calendarDateIn(now,complianceTimeZoneFor(id||undefined))).sort()[0]}
