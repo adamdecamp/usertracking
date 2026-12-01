@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import {existingOrganizationName} from '../app/organization-name.ts';
+
+const read=(path:string)=>readFileSync(new URL(path,import.meta.url),'utf8');
+
+test('a typed storage organization keeps the spelling of an existing organization',()=>{
+ const existing=['GOV','LM','Army Cyber'];
+ assert.equal(existingOrganizationName('gov',existing),'GOV');
+ assert.equal(existingOrganizationName('  army cyber ',existing),'Army Cyber');
+ assert.equal(existingOrganizationName(' New Org ',existing),'New Org');
+ assert.equal(existingOrganizationName('',existing),'');
+});
+
+test('Add User and Edit User Information save the existing organization spelling',()=>{
+ const addUser=read('../app/components/AddUser.tsx'),userModal=read('../app/components/UserModal.tsx'),page=read('../app/page.tsx');
+ assert.match(addUser,/record:UserRecord=\{\.\.\.u,organization:existingOrganizationName\(u\.organization,organizations\),/);
+ assert.match(addUser,/list="add-user-organizations"/);
+ assert.match(userModal,/onEditInfo\(user,\{\.\.\.identityDraft,organization:existingOrganizationName\(identityDraft\.organization,organizations\),/);
+ assert.match(page,/<AddUser system=\{system\} organizations=\{orgs\} /);
+});
