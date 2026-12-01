@@ -44,6 +44,7 @@ tests/artifact-kind-classifier.test.ts
 tests/filename-utils.test.ts
 tests/filename-recognition-phase1-audit.test.ts
 tests/alias-organization-edit.test.ts
+tests/alias-binds-approved-user.test.ts
 tests/evidence-recognition-service.test.ts
 tests/contact-no-changes.test.ts
 tests/renamer-queue-service.test.ts
