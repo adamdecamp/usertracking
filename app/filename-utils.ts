@@ -160,6 +160,8 @@ export function artifactKindFromFilename(filename:string){
 }
 export function filenameMatchesKind(filename:string,kind:string){return artifactKindFromFilename(filename)===canonicalArtifactKind(kind)}
 export function disabledSaarFilename(filename:string){return filenameMatchesKind(filename,'SAAR')&&fileTokens(filename).has('DISABLED')}
+/** The General or Privileged label an existing SAAR filename carries, so a rename keeps it. Undefined when it shows neither or both. */
+export function saarLabelFromFilename(filename:string):{role:'GEN'|'PRIV';privilegedType?:string}|undefined{const markers=saarMarkers(filename);if(markers.general===!!markers.privilegedType)return;return markers.general?{role:'GEN'}:{role:'PRIV',privilegedType:markers.privilegedType}}
 
 const canonicalFilePart=(value:string,maxLength=80)=>clean(value,maxLength).replace(/[<>:"/\\|?*()]/g,' ').replace(/[^A-Za-z0-9'+.-]+/g,'_').replace(/^_+|_+$/g,'');
 export function organizationArtifactStorageFolder(kind:string,organization:string){const folder=artifactStorageFolder(kind),prefix=canonicalFilePart(organization);return folder&&prefix?`${prefix} ${folder}`:undefined}
