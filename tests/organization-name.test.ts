@@ -29,5 +29,6 @@ test('Add User stores evidence under the existing organization spelling',()=>{
 });
 
 test("Sync saves a reviewed new user's organization with an existing organization's spelling",()=>{
- assert.match(read('../app/page.tsx'),/newDiscoveries\.map\(item=>\(\{\.\.\.item\.record,organization:existingOrganizationName\(item\.record\.organization,pendingSync\.users\.map\(user=>user\.organization\)\)\}\)\)/);
+ assert.match(read('../app/page.tsx'),/newDiscoveries\.map\(item=>approvedNewUserRecord\(item\.record,pendingSync\.users\.map\(user=>user\.organization\)\)\)/);
+ assert.match(read('../app/sync-review-utils.ts'),/organization:existingOrganizationName\(line\(record\.organization,200\),existingOrganizations\)/);
 });

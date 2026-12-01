@@ -1,4 +1,4 @@
-import {errorDetail} from '../error-utils.ts';
+import {errorDetail,oneLineText} from '../error-utils.ts';
 import {canonicalArtifactKind,canonicalManualEvidenceFilename,disabledSaarFilename,preserveEvidenceExtension,saarLabelFromFilename} from '../filename-utils.ts';
 import type {Artifact,UserRecord} from '../domain/tracker-models.ts';
 
@@ -27,6 +27,18 @@ export async function relabelArtifactsForUserIdentity<TLocated extends{path:stri
  },error=>errorDetail(error,'The evidence file could not be relabeled.'));
  return{moves:result.completed,issues:result.failures.map(failure=>({artifact:failure.item,reason:failure.reason}))};
 }
+
+/**
+ * Audit wording for a Privileged User Type change. A change record's action is limited to 500 characters,
+ * so a long list of types is summarized by count; the types themselves stay on the user record.
+ */
+export function privilegedTypeChangeText(before:readonly string[],after:readonly string[]){
+ const full=`changed Privileged User Types from ${before.join(', ')||'none'} to ${after.join(', ')||'none'}`;
+ return full.length<=200?full:`changed Privileged User Types from ${before.length} to ${after.length} types`;
+}
+
+/** The change record's action, one line and within the 500 characters a saved record allows. */
+export function changeActionText(parts:readonly string[]){return oneLineText(parts.join('; '))}
 
 export function userInformationEvidenceWarning(issueCount:number,issueDetails:string){
  return`The user record was saved. ${issueCount} associated evidence file${issueCount===1?' was':'s were'} not relabeled and remain recorded at the prior filename or location: ${issueDetails}\n\nThe completed user-record change and this evidence exception were recorded in Administrative Change History. Run Reconciliation when you are ready to review the retained file locations.`;

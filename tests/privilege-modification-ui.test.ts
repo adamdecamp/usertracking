@@ -26,7 +26,7 @@ test('the User Record window closes once an update is stored, and stays open whe
 
 test('privilege modification records type changes rather than requiring a username suffix',()=>{
  assert.match(userModal,/draft\.privilegedTypes\.length>0&&draft\.privilegedTypes\.every\(validPrivilegedType\)/);
- assert.match(userModal,/changed Privileged User Types from/);
+ assert.match(userModal,/actionParts\.push\(privilegedTypeChangeText\(user\.privilegedTypes,draft\.privilegedTypes\)\)/);
  assert.doesNotMatch(userModal,/changed privileged usernames from/);
 });
 
