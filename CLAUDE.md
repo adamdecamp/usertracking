@@ -18,8 +18,7 @@ These are the same checks CI runs, in the same order:
 ./scripts/Test-ReleaseClean.ps1 -SourceOnly
 pnpm install --frozen-lockfile
 pnpm audit --audit-level low --ignore GHSA-fc5q-39xc-vjpf
-pnpm lint
-pnpm test
+./scripts/Test-BuildGate.ps1
 ./scripts/Test-NetworkShareChaos.ps1
 ./scripts/Test-NetworkPerformance.ps1
 pnpm build
@@ -29,8 +28,8 @@ pnpm exec playwright test
 ./scripts/Test-ReleaseClean.ps1
 ```
 
-- `pnpm lint` runs with `--max-warnings 0`, so any warning fails the build.
-- `pnpm build` runs `scripts/Test-BuildGate.ps1` first, as its prebuild step.
+- `Test-BuildGate.ps1` runs the type checks, lint (`--max-warnings 0`, so any warning fails the build), the regression suite, the fuzz tests, and the launcher storage tests.
+- `pnpm build` (as its prebuild step) and `build-portable.ps1` run the gate too. The gate records the exact source it passed (commit, uncommitted changes, and untracked files) in `node_modules/.cache`, so those runs skip it when nothing changed. Any change runs it again, and `-Force` always runs it.
 - `pnpm audit` ignores only GHSA-fc5q-39xc-vjpf, which has no patched picomatch release and is reachable only through build tooling. Don't add more ignores without the owner's approval. Fix or upgrade instead. pnpm 11 saves `--ignore` into `pnpm-workspace.yaml` as `auditConfig.ignoreGhsas`, so run `git restore pnpm-workspace.yaml` after a local audit and never commit that change.
 
 ## Release-clean rules (enforced by `scripts/Test-ReleaseClean.ps1`)
