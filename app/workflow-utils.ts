@@ -81,7 +81,7 @@ export function proposedNewUserArtifacts(filenames:string[],user:{last:string;fi
 /** An exception stays active through the end of its expiration date in the system's time zone. */
 export function activeComplianceException(exceptions:ComplianceException[]|undefined,artifact:string,asOf=new Date(),timeZone=fallbackTimeZone()){
  const today=localDayNumber(asOf,timeZone);
- return exceptions?.filter(item=>{const expires=dayNumberOfCalendarDate(item.expiresOn);return item.artifact===artifact&&!item.revokedAt&&expires!==undefined&&expires>=today}).sort((a,b)=>b.expiresOn.localeCompare(a.expiresOn))[0];
+ return exceptions?.filter(item=>{const expires=dayNumberOfCalendarDate(item.expiresOn);const created=Date.parse(item.createdAt),revoked=item.revokedAt?Date.parse(item.revokedAt):undefined;return item.artifact===artifact&&(Number.isNaN(created)||localDayNumber(new Date(created),timeZone)<=today)&&(revoked===undefined||!Number.isNaN(revoked)&&localDayNumber(new Date(revoked),timeZone)>today)&&expires!==undefined&&expires>=today}).sort((a,b)=>b.expiresOn.localeCompare(a.expiresOn))[0];
 }
 
 export function archiveRetentionDisposition(filename:string,asOf=new Date()):'Archive'|'Superseded'{
