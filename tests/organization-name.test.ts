@@ -20,3 +20,7 @@ test('Add User and Edit User Information save the existing organization spelling
  assert.match(userModal,/onEditInfo\(user,\{\.\.\.identityDraft,organization:existingOrganizationName\(identityDraft\.organization,organizations\),/);
  assert.match(page,/<AddUser system=\{system\} organizations=\{orgs\} /);
 });
+
+test("Sync saves a reviewed new user's organization with an existing organization's spelling",()=>{
+ assert.match(read('../app/page.tsx'),/newDiscoveries\.map\(item=>\(\{\.\.\.item\.record,organization:existingOrganizationName\(item\.record\.organization,pendingSync\.users\.map\(user=>user\.organization\)\)\}\)\)/);
+});
