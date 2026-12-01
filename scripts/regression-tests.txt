@@ -138,6 +138,7 @@ tests/color-schemes.test.ts
 tests/compliance-trend.test.ts
 tests/eslint-config.test.ts
 tests/add-user-input-errors.test.ts
+tests/privileged-usernames-ignore-case.test.ts
 tests/affiliated-organization-utils.test.ts
 tests/operator-workflow-ui.test.ts
 tests/privileged-type-utils.test.ts
