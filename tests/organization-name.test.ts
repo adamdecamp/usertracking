@@ -15,10 +15,17 @@ test('a typed storage organization keeps the spelling of an existing organizatio
 
 test('Add User and Edit User Information save the existing organization spelling',()=>{
  const addUser=read('../app/components/AddUser.tsx'),userModal=read('../app/components/UserModal.tsx'),page=read('../app/page.tsx');
- assert.match(addUser,/record:UserRecord=\{\.\.\.u,organization:existingOrganizationName\(u\.organization,organizations\),/);
+ assert.match(addUser,/user:UserRecord=\{\.\.\.u,organization:existingOrganizationName\(u\.organization,organizations\)\};/);
+ assert.match(addUser,/record:UserRecord=\{\.\.\.user,email:u\.email\.trim\(\),/);
  assert.match(addUser,/list="add-user-organizations"/);
  assert.match(userModal,/onEditInfo\(user,\{\.\.\.identityDraft,organization:existingOrganizationName\(identityDraft\.organization,organizations\),/);
  assert.match(page,/<AddUser system=\{system\} organizations=\{orgs\} /);
+});
+
+test('Add User stores evidence under the existing organization spelling',()=>{
+ const addUser=read('../app/components/AddUser.tsx');
+ assert.match(addUser,/storeEvidenceArtifact\(root,user,kind,uploads\[kind\],'Manual Add'\)/);
+ assert.doesNotMatch(addUser,/storeEvidenceArtifact\(root,u,/);
 });
 
 test("Sync saves a reviewed new user's organization with an existing organization's spelling",()=>{
