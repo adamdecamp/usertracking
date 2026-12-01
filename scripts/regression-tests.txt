@@ -112,6 +112,7 @@ tests/verify-storage-request.test.ts
 tests/walkthrough-followups.test.ts
 tests/rework-marker.test.ts
 tests/sync-speed.test.ts
+tests/exception-as-of.test.ts
 tests/progress-and-pdf-worker.test.ts
 tests/sync-batching-timings-split.test.ts
 tests/access-gate-interactive.test.ts
