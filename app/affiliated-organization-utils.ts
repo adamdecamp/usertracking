@@ -47,7 +47,9 @@ export function withSaarDesignationAffiliation(values:readonly string[],designat
 }
 
 export function userMatchesDirectoryQuery(user:{last:string;first:string;email:string;organization:string;affiliatedOrganizations:readonly string[];privilegedUsernames:readonly string[];privilegedTypes:readonly string[]},query:string){
- const normalized=query.trim().toLocaleLowerCase();
- if(!normalized)return true;
- return[ user.last,user.first,user.email,user.organization,...derivedAffiliatedOrganizations(user),...user.privilegedUsernames,...user.privilegedTypes].join(' ').toLocaleLowerCase().includes(normalized);
+ // Every word typed must appear somewhere, in any order, so "Vivian Shaw" and "Shaw, Vivian" both find Shaw, Vivian.
+ const terms=query.toLocaleLowerCase().split(/[\s,;]+/).filter(Boolean);
+ if(!terms.length)return true;
+ const text=[user.last,user.first,user.email,user.organization,...derivedAffiliatedOrganizations(user),...user.privilegedUsernames,...user.privilegedTypes].join(' ').toLocaleLowerCase();
+ return terms.every(term=>text.includes(term));
 }
