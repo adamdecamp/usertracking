@@ -143,6 +143,7 @@ tests/reconciliation-report.test.ts
 tests/sync-mode-utils.test.ts
 tests/sync-user-match-ui.test.ts
 tests/sync-privileged-type-input.test.ts
+tests/saar-relabel-keeps-label.test.ts
 tests/user-information-edit.test.ts
 tests/user-field-limits.test.ts
 tests/regression-test-list.test.ts
