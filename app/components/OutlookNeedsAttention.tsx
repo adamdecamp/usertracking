@@ -23,7 +23,8 @@ export function OutlookNeedsAttention({systemId,users,request,refreshKey}:{syste
   latest.current('outlook-held').then(response=>decodeJsonResponse(response,'Outlook Needs Attention',decodeOutlookHeldList)).then(value=>{if(active)setList(value)},caught=>{if(active)setError(failure(caught,'The Needs Attention list could not be read.'))});
   return()=>{active=false};
  },[refreshKey,systemId]);
- if(!list||!list.held.length)return error?<p className="restore-warning" role="alert">{error}</p>:null;
+ // Fixing or dismissing the last item empties the list; its result must still be shown (for example, to start Daily Sync).
+ if(!list||!list.held.length)return error?<p className="restore-warning" role="alert">{error}</p>:status?<p className="hint" role="status">{status}</p>:null;
  const systemUsers=users.filter(user=>user.systemId===systemId).sort((left,right)=>`${left.last} ${left.first}`.localeCompare(`${right.last} ${right.first}`));
  const send=async(id:string,body:string,done:(next:OutlookHeldList)=>string)=>{
   setBusy(id);setError('');setStatus('');
