@@ -15,6 +15,7 @@ tests/verify-storage-last-saved.test.ts
 tests/organization-duplicate-name.test.ts
 tests/organization-name.test.ts
 tests/guide-sync-scope-names.test.ts
+tests/outlook-held-last-status.test.ts
 tests/system-edit.test.ts
 tests/folder-choice-expiry.test.ts
 tests/future-evidence-date.test.ts
