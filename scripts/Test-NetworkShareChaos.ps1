@@ -1,14 +1,24 @@
 [CmdletBinding()]
 param(
-    [string[]]$Roots = @()
+    [string[]]$Roots = @(),
+    # Run the deterministic simulations even when the build gate already passed this exact source.
+    [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
 $projectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
 
-Write-Host "Running deterministic network-storage fault simulations (locks, resumable journals, interrupted transactions, long paths, and compatible Windows enumeration)..."
-& (Join-Path $PSScriptRoot "Test-PortableStorage.ps1")
-if ($LASTEXITCODE -ne 0) { throw "Deterministic network-storage fault simulations failed." }
+# The deterministic simulations are the launcher storage tests, which the build gate also runs. When the gate has already
+# passed this exact source, they are not run a second time; run them with -Force, or on any changed source, as before.
+. (Join-Path $PSScriptRoot "SourceFingerprint.ps1")
+if (-not $Force -and (Test-BuildGatePassed $projectRoot)) {
+    Write-Host "Deterministic network-storage fault simulations already passed in the build gate for this exact source; not running them again."
+}
+else {
+    Write-Host "Running deterministic network-storage fault simulations (locks, resumable journals, interrupted transactions, long paths, and compatible Windows enumeration)..."
+    & (Join-Path $PSScriptRoot "Test-PortableStorage.ps1")
+    if ($LASTEXITCODE -ne 0) { throw "Deterministic network-storage fault simulations failed." }
+}
 
 if ($Roots.Count -eq 0) {
     Write-Host "No external roots supplied. UNC, mapped-drive, and DFS live probes were skipped. Pass -Roots with approved disposable test shares to run them."
