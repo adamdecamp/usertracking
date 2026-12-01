@@ -6,12 +6,26 @@ export function approveRecognitionAlias(aliases:RecognitionAlias[],alias:Recogni
 }
 
 export type ReviewedAliasItem={decisionSource?:'automatic'|'alias'|'review';normalizedPattern?:string;candidates?:Array<{userId:string;last:string;first:string;organization:string}>;last:string;first:string;organization:string;kind:string;filename:string;targetFilename?:string};
-export function aliasesFromReviewedItems(aliases:RecognitionAlias[],items:ReviewedAliasItem[],context:{systemId:string;operator:string;atUtc:string;id:()=>string}){
+type AliasUser={id:string;systemId:string;last:string;first:string;organization:string};
+const sameText=(left:string,right:string)=>left.localeCompare(right,undefined,{sensitivity:'accent'})===0;
+
+/**
+ * The user an approved correction names: the one user in the system with exactly that name and organization, or else the
+ * matching candidate. Undefined when no one matches or two users share the name, because an alias's user renames every
+ * later file with its pattern, so it must never be a user the operator did not choose.
+ */
+export function approvedAliasUserId(item:Pick<ReviewedAliasItem,'last'|'first'|'organization'|'candidates'>,systemId:string,users:readonly AliasUser[]=[]){
+ const named=(value:{last:string;first:string;organization:string})=>sameText(value.last,item.last)&&sameText(value.first,item.first)&&sameText(value.organization,item.organization);
+ const inSystem=users.filter(user=>user.systemId===systemId&&named(user));
+ if(inSystem.length)return inSystem.length===1?inSystem[0].id:undefined;
+ return item.candidates?.find(named)?.userId;
+}
+
+export function aliasesFromReviewedItems(aliases:RecognitionAlias[],items:ReviewedAliasItem[],context:{systemId:string;operator:string;atUtc:string;id:()=>string;users?:readonly AliasUser[]}){
  let next=aliases,approved=0;
  for(const item of items){
   if(item.decisionSource==='automatic'||item.decisionSource==='alias'||!item.normalizedPattern)continue;
-  const candidate=item.candidates?.find(value=>value.last.localeCompare(item.last,undefined,{sensitivity:'accent'})===0&&value.first.localeCompare(item.first,undefined,{sensitivity:'accent'})===0&&value.organization.localeCompare(item.organization,undefined,{sensitivity:'accent'})===0)??item.candidates?.[0];
-  next=approveRecognitionAlias(next,{id:context.id(),systemId:context.systemId,normalizedPattern:item.normalizedPattern,organization:item.organization,userId:candidate?.userId,artifactKind:item.kind,operator:context.operator,createdAtUtc:context.atUtc,originalFilename:item.filename,affectedFilenames:item.targetFilename?[item.targetFilename]:[]});approved++;
+  next=approveRecognitionAlias(next,{id:context.id(),systemId:context.systemId,normalizedPattern:item.normalizedPattern,organization:item.organization,userId:approvedAliasUserId(item,context.systemId,context.users),artifactKind:item.kind,operator:context.operator,createdAtUtc:context.atUtc,originalFilename:item.filename,affectedFilenames:item.targetFilename?[item.targetFilename]:[]});approved++;
  }
  return{aliases:next,approved};
 }
