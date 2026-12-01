@@ -102,6 +102,7 @@ tests/legacy-workspace-recovery.test.ts
 tests/read-only-recovery.test.ts
 tests/outlook-start-failure.test.ts
 tests/outlook-intake.test.ts
+tests/outlook-held-user-by-organization.test.ts
 tests/notification-recipient-count.test.ts
 tests/organization-contacts.test.ts
 tests/contact-custom-position-spelling.test.ts
