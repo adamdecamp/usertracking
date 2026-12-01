@@ -236,8 +236,8 @@ export default function Guide(){
    <ul>
     <li><b>Daily Sync:</b> Fast routine processing for organization-root intake files, including REWORK files.</li>
     <li><b>Legacy Import:</b> Historical recovery for unmanaged or inconsistently named repositories.</li>
-    <li><b>Targeted Sync:</b> Processes one immediate organization folder.</li>
-    <li><b>Full System Sync:</b> Processes every organization in the selected system.</li>
+    <li><b>Sync Scope — One Organization:</b> Processes one immediate organization folder.</li>
+    <li><b>Sync Scope — Entire Information System:</b> Processes every organization in the selected system.</li>
     <li><b>Full Rescan:</b> Ignores cached validation and inspects all active in-scope evidence.</li>
     <li>Document-type subfolders cannot be selected as independent Sync scopes.</li>
    </ul>
