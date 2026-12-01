@@ -78,6 +78,23 @@ export function outlookHeldDraft(item:OutlookHeldItem,users:readonly DraftUser[]
  return{userId:user?.id??'',organization:known(item.organization)||known(item.code)||known(user?.organization??''),kind,date:isoDate(parseDate(item.filename)),role,privilegedType:role==='PRIV'&&user?.privilegedTypes.length===1?user.privilegedTypes[0]:''};
 }
 
+const sameOrganization=(left:string,right:string)=>left.trim().toUpperCase()===right.trim().toUpperCase();
+
+/**
+ * The users to offer for a held attachment: those in the chosen organization, or everyone when none is chosen.
+ * The selected user stays listed, so a user prefilled from the sender still shows when their organization differs.
+ */
+export function outlookHeldUserChoices<User extends {id:string;organization:string}>(users:readonly User[],organization:string,selectedId=''):User[]{
+ if(!organization.trim())return [...users];
+ return users.filter(user=>sameOrganization(user.organization,organization)||user.id===selectedId);
+}
+
+/** Choosing an organization keeps the selected user only when that user belongs to it. */
+export function outlookHeldOrganizationChange(draft:OutlookHeldDraft,organization:string,users:readonly {id:string;organization:string}[]):OutlookHeldDraft{
+ const user=users.find(item=>item.id===draft.userId),outside=!!user&&!!organization.trim()&&!sameOrganization(user.organization,organization);
+ return{...draft,organization,userId:outside?'':draft.userId};
+}
+
 /** The standard evidence filename for a completed draft, or why it cannot be built yet. */
 export function outlookHeldFilename(draft:OutlookHeldDraft,users:readonly DraftUser[]):{filename:string}|{problem:string}{
  const user=users.find(candidate=>candidate.id===draft.userId);
