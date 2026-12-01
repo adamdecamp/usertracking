@@ -1,4 +1,5 @@
 import type {RecognitionAlias,UserRecord} from '../domain/tracker-models.ts';
+import {oneLineText} from '../error-utils.ts';
 
 export function approveRecognitionAlias(aliases:RecognitionAlias[],alias:RecognitionAlias){
  return[...aliases.filter(item=>item.id!==alias.id&&!(item.systemId===alias.systemId&&item.normalizedPattern===alias.normalizedPattern&&item.organization.toUpperCase()===alias.organization.toUpperCase()&&!item.revokedAtUtc)),alias];
@@ -13,6 +14,15 @@ export function aliasesFromReviewedItems(aliases:RecognitionAlias[],items:Review
   next=approveRecognitionAlias(next,{id:context.id(),systemId:context.systemId,normalizedPattern:item.normalizedPattern,organization:item.organization,userId:candidate?.userId,artifactKind:item.kind,operator:context.operator,createdAtUtc:context.atUtc,originalFilename:item.filename,affectedFilenames:item.targetFilename?[item.targetFilename]:[]});approved++;
  }
  return{aliases:next,approved};
+}
+
+/**
+ * The organization to save when an alias's Organization box is left, or undefined when nothing should be
+ * saved: a blank entry, or one that matches the saved organization. Kept to one line and 200 characters.
+ */
+export function aliasOrganizationEdit(current:string,typed:string):string|undefined{
+ const value=oneLineText(typed).slice(0,200).trim();
+ return value&&value!==current?value:undefined;
 }
 
 export function editRecognitionAlias(aliases:RecognitionAlias[],id:string,change:Pick<RecognitionAlias,'organization'|'artifactKind'|'userId'>){
