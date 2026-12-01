@@ -1,4 +1,17 @@
+import {requiresDigitalSignature} from './evidence-signature.ts';
+
 export type NotificationState='Missing'|'Due Within 30 Days'|'Overdue';
+
+/**
+ * Says plainly which requested documents must carry a digital signature. User Agreements and 8140 Cert Memos without
+ * one are refused, so the notice states it rather than leaving it to the general signing advice. Empty for none.
+ */
+export function signedDocumentsNotice(requirements:Iterable<string>){
+ const signed=[...new Set(requirements)].filter(kind=>requiresDigitalSignature(kind));
+ if(!signed.length)return '';
+ const names=signed.length<3?signed.join(' and '):`${signed.slice(0,-1).join(', ')}, and ${signed.at(-1)}`;
+ return signed.length===1?`The ${names} must be digitally signed. A copy without a digital signature cannot be accepted.`:`The ${names} must be digitally signed. Copies without a digital signature cannot be accepted.`;
+}
 
 export const dodCyberTrainingUrl='https://www.cyber.mil/cyber-awareness-challenge';
 export const privilegedUserTrainingUrl='https://www.cdse.edu/Training/eLearning/DS-IA112/';
@@ -57,7 +70,8 @@ export function notificationBody(state:NotificationState,requirement:string){
  const trainingInstruction=requirement==='DoD Cyber Cert'?`\n\nPlease complete the DoD Cyber Awareness Challenge at the official DoD Cyber Exchange website:\n${dodCyberTrainingUrl}`:requirement==='Privileged User Training Cert'?`\n\nPlease complete the CDSE Privileged User Cybersecurity Responsibilities training at the official CDSE website:\n${privilegedUserTrainingUrl}\n\nA free account is required to complete the training.`:requirement==='8140 Cert Memo'?`\n\n${qualificationMemoNotice}`:'';
  const trainingRequirement=['DoD Cyber Cert','Privileged User Training Cert','DTA Training'].includes(requirement),responseRequest=trainingRequirement?'Once complete, please send us a copy of your certificate using the filename format below.':requirement==='User Agreement'?'Please complete and return the User Agreement using the filename format below.':requirement==='SAAR'?'Please complete and return the SAAR using the filename format below.':requirement==='8140 Cert Memo'?'Use the filename format below when returning the completed memo.':`Please send us a current copy of your ${requirement} using the filename format below.`;
  const filenameInstruction=`\n\nUsing this format helps us associate the document with the correct account and accurately track its due date.\n\nIMPORTANT — REQUIRED FILE NAME\n\nFormat: ${filenameStandard.format}\nExample: ${filenameStandard.example}\n\nFiles that do not follow this naming standard may be returned for correction.`;
- return `Sir/Ma'am,\n\n${issue}\n\n${annualRevalidationNotice}${trainingInstruction}\n\n${digitalSignatureNotice}\n\n${responseRequest}${filenameInstruction}\n\nIf you have already submitted this document, please let us know so we can verify that it was received and properly recorded. Keeping this requirement current helps prevent an interruption to your system access.\n\nFor security, this message will never ask you to provide a password or other login credentials by email.\n\nThank you for your assistance.`;
+ const signed=signedDocumentsNotice([requirement]);
+ return `Sir/Ma'am,\n\n${issue}\n\n${annualRevalidationNotice}${trainingInstruction}\n\n${digitalSignatureNotice}${signed?`\n\n${signed}`:''}\n\n${responseRequest}${filenameInstruction}\n\nIf you have already submitted this document, please let us know so we can verify that it was received and properly recorded. Keeping this requirement current helps prevent an interruption to your system access.\n\nFor security, this message will never ask you to provide a password or other login credentials by email.\n\nThank you for your assistance.`;
 }
 
 export function individualNotificationBody(issues:readonly NotificationIssue[],attemptNumber=1){
@@ -72,7 +86,7 @@ export function individualNotificationBody(issues:readonly NotificationIssue[],a
  if(requirements.has('8140 Cert Memo'))instructions.push(qualificationMemoNotice);
  if(requirements.has('User Agreement'))instructions.push('Please complete and return the attached User Agreement.');
  const standards=unique.map(issue=>{const standard=notificationFilenameStandard(issue.requirement);return `${issue.requirement}\nFormat: ${standard.format}\nExample: ${standard.example}`}).join('\n\n');
- const supplemental=instructions.length?`\n\n${instructions.join('\n\n')}`:'';
+ const supplemental=instructions.length?`\n\n${instructions.join('\n\n')}`:'',signed=signedDocumentsNotice(unique.map(issue=>issue.requirement));
  const priorDrafts=attemptNumber-1,attemptStatement=priorDrafts===0?'Contact Attempt 1: This is our first documented outreach regarding these requirements.':`Contact Attempt ${attemptNumber}: Our records show that ${priorDrafts} previous Outlook draft${priorDrafts===1?' was':'s were'} prepared regarding these outstanding requirements.`;
- return `Sir/Ma'am,\n\nOur records show that the following account documents need your attention:\n\n${issueLines}\n\n${attemptStatement}\n\n${annualRevalidationNotice}${supplemental}\n\n${digitalSignatureNotice}\n\nPlease complete or provide the applicable documents using the filename standards below. Using these formats helps us associate each document with the correct account and accurately track its due date.\n\nIMPORTANT — REQUIRED FILE NAMES\n\n${standards}\n\nFiles that do not follow these naming standards may be returned for correction.\n\nIf you have already submitted any of these documents, please let us know so we can verify that they were received and properly recorded. Keeping these requirements current helps prevent an interruption to your system access.\n\nFor security, this message will never ask you to provide a password or other login credentials by email.\n\nThank you for your assistance.`;
+ return `Sir/Ma'am,\n\nOur records show that the following account documents need your attention:\n\n${issueLines}\n\n${attemptStatement}\n\n${annualRevalidationNotice}${supplemental}\n\n${digitalSignatureNotice}${signed?`\n\n${signed}`:''}\n\nPlease complete or provide the applicable documents using the filename standards below. Using these formats helps us associate each document with the correct account and accurately track its due date.\n\nIMPORTANT — REQUIRED FILE NAMES\n\n${standards}\n\nFiles that do not follow these naming standards may be returned for correction.\n\nIf you have already submitted any of these documents, please let us know so we can verify that they were received and properly recorded. Keeping these requirements current helps prevent an interruption to your system access.\n\nFor security, this message will never ask you to provide a password or other login credentials by email.\n\nThank you for your assistance.`;
 }
