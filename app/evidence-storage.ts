@@ -10,7 +10,7 @@ import {mapWithConcurrency} from './concurrency-utils';
 import {insideArchiveTree,organizationCleanupDirectory,organizationFromFolderPath,organizationStorageLocation,validOrganizationFolderName} from './document-renamer-utils';
 import {errorDetail,isMissingEvidenceError,oneLineText as oneLine} from './error-utils';
 import {acceptsEvidenceExtension,evidenceFileLimit,inspectEvidenceBytes,validateReadableOrStrictEncryptedEvidence} from './evidence-validation';
-import {artifactKinds,artifactStorageFolder,canonicalArtifactKind,canonicalManualEvidenceFilename,disabledSaarFilename,filenameMatchesKind,identityFromFilename,operatorMarkedIncomplete,organizationArtifactStorageFolder,parseDate,preserveEvidenceExtension} from './filename-utils';
+import {artifactKinds,artifactStorageFolder,canonicalArtifactKind,canonicalManualEvidenceFilename,disabledSaarFilename,filenameMatchesKind,identityFromFilename,operatorMarkedIncomplete,organizationArtifactStorageFolder,parseDate,preserveEvidenceExtension,saarLabelFromFilename} from './filename-utils';
 import {validManifestArtifactPath} from './manifest-validation';
 import {OperationTimeoutError,withOperationTimeout,withReadRetry} from './operation-timeout';
 import {PortableRequestTimeoutError,SessionLeaseLostError,portableArchiveAction} from './portable-request-utils';
@@ -109,7 +109,7 @@ export async function artifactEvidenceReference(root:StorageRoot,user:UserRecord
 export async function restoreDisabledSaarForReactivation(root:StorageRoot,user:UserRecord){
  const candidate=user.artifacts.filter(artifact=>canonicalArtifactKind(artifact.kind)==='SAAR'&&disabledSaarFilename(artifact.filename)&&!!parseDate(artifact.filename)).sort((left,right)=>parseDate(right.filename)!.getTime()-parseDate(left.filename)!.getTime())[0];
  if(!candidate)return{error:'No dated disabled SAAR is associated with this user record. Upload a newer active SAAR or retain the documented reactivation override.'};
- const role=user.roles.includes('Privileged')?'PRIV':'GEN',filename=canonicalManualEvidenceFilename({filename:candidate.filename,kind:'SAAR',last:user.last,first:user.first,organization:user.organization,role,privilegedType:user.privilegedTypes[0]});
+ const own=saarLabelFromFilename(candidate.filename),role=own?.role??(user.roles.includes('Privileged')?'PRIV':'GEN'),filename=canonicalManualEvidenceFilename({filename:candidate.filename,kind:'SAAR',last:user.last,first:user.first,organization:user.organization,role,privilegedType:own?own.privilegedType:user.privilegedTypes[0]});
  if(!filename)return{error:`${candidate.filename}: The archived disabled SAAR could not be converted to the active filename standard.`};
  try{
   const located=await artifactEvidenceReference(root,user,candidate),target=preserveEvidenceExtension(located.path,filename),path=await withStorageMutationTimeout(`Restoring disabled SAAR ${candidate.filename}`,()=>relocateUserEvidenceFile(root,located.path,located.ref,user,'SAAR',target));
