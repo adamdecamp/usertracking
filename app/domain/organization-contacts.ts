@@ -24,7 +24,7 @@ export function contactMethodProblem(method:ContactMethod):string|undefined{
 }
 
 /** Cleans one contact from the editor, or throws an operator-readable reason. */
-export function normalizeContact(input:OrganizationContact,organizations:readonly string[]):OrganizationContact{
+export function normalizeContact(input:OrganizationContact,organizations:readonly string[],positions:readonly string[]=standardContactPositions):OrganizationContact{
  const organization=organizations.find(value=>value.toUpperCase()===oneLine(input.organization).toUpperCase());
  if(!organization)throw new Error('Choose an organization in this information system.');
  const position=oneLine(input.position),name=oneLine(input.name);
@@ -35,11 +35,11 @@ export function normalizeContact(input:OrganizationContact,organizations:readonl
  if(!input.methods.length)throw new Error('Add an email address or phone number.');
  if(input.methods.length>contactLimits.methods)throw new Error(`A contact can have at most ${contactLimits.methods} email addresses and phone numbers.`);
  const methods=input.methods.map(method=>{const problem=contactMethodProblem(method);if(problem)throw new Error(problem);const value=method.value.trim();return{type:method.type,value:method.type==='Email'?value.toLowerCase():oneLine(value)}});
- return{id:input.id,organization,position:canonicalPosition(position),name,methods};
+ return{id:input.id,organization,position:canonicalPosition(position,positions),name,methods};
 }
 
-/** A typed position that matches a standard one (any case) is stored with the standard spelling. */
-export function canonicalPosition(position:string){return standardContactPositions.find(value=>value.toUpperCase()===position.toUpperCase())??position}
+/** A typed position that matches a standard or already-used one (any case) is stored with that spelling. */
+export function canonicalPosition(position:string,known:readonly string[]=standardContactPositions){const key=position.toUpperCase();return standardContactPositions.find(value=>value.toUpperCase()===key)??known.find(value=>value.toUpperCase()===key)??position}
 
 /** Standard positions first, then every custom position already used in this system. */
 export function contactPositionChoices(contacts:readonly OrganizationContact[]){

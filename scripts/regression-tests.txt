@@ -12,6 +12,7 @@ tests/snapshot-reporting-day.test.ts
 tests/exception-none-left-message.test.ts
 tests/storage-unchanged-message.test.ts
 tests/verify-storage-last-saved.test.ts
+tests/organization-create-once.test.ts
 tests/organization-duplicate-name.test.ts
 tests/organization-name.test.ts
 tests/guide-sync-scope-names.test.ts
@@ -91,6 +92,7 @@ tests/legacy-workspace-recovery.test.ts
 tests/read-only-recovery.test.ts
 tests/outlook-intake.test.ts
 tests/organization-contacts.test.ts
+tests/contact-custom-position-spelling.test.ts
 tests/all-users-email.test.ts
 tests/organization-report-email.test.ts
 tests/deferred-audit.test.ts
