@@ -45,6 +45,7 @@ tests/document-renamer-utils.test.ts
 tests/document-renamer-filename-fuzz.test.ts
 tests/document-renamer-preview.test.ts
 tests/error-utils.test.ts
+tests/notification-missing-email-note.test.ts
 tests/error-reporting.test.ts
 tests/log-off-unmapped.test.ts
 tests/manifest-validation.test.ts
