@@ -9,7 +9,7 @@ test('GitHub default CodeQL is not duplicated and the release workflow keeps pin
  assert.equal(existsSync(advancedCodeqlWorkflow),false,'GitHub default CodeQL setup must not be combined with an advanced CodeQL workflow');
  assert.match(workflow,/contents: read/);
  assert.match(workflow,/pnpm audit --audit-level low/);
- assert.match(workflow,/pnpm lint/);
+ assert.match(workflow,/run: \.\/scripts\/Test-BuildGate\.ps1/);
  assert.match(workflow,/pnpm exec playwright test/);
  assert.match(workflow,/actions\/checkout@[0-9a-f]{40}/);
  assert.match(workflow,/actions\/upload-artifact@[0-9a-f]{40}/);
@@ -37,7 +37,7 @@ test('no workflow step runs more than one tool command, so every gate can stop t
    const commands=body.filter(item=>tool.test(item));
    assert.ok(commands.length<=1,`${name} line ${index+1} runs ${commands.length} tool commands in one step: ${commands.join(' ; ')}`);
   });
-  for(const gate of ['pnpm audit --audit-level low --ignore GHSA-fc5q-39xc-vjpf','pnpm lint','pnpm test','pnpm build','pnpm exec playwright test','./scripts/Test-NetworkShareChaos.ps1','./scripts/Test-NetworkPerformance.ps1','./scripts/build-portable.ps1','./scripts/Test-ReleaseClean.ps1'])
+  for(const gate of ['pnpm audit --audit-level low --ignore GHSA-fc5q-39xc-vjpf','./scripts/Test-BuildGate.ps1','pnpm build','pnpm exec playwright test','./scripts/Test-NetworkShareChaos.ps1','./scripts/Test-NetworkPerformance.ps1','./scripts/build-portable.ps1','./scripts/Test-ReleaseClean.ps1'])
    assert.ok(lines.some(line=>line.trim()===`run: ${gate}`),`${name} runs "${gate}" as a step of its own`);
  }
 });
