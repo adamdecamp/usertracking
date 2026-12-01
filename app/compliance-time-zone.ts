@@ -130,3 +130,9 @@ export function timeZoneLabel(timeZone:string,at=new Date()):string{
 
 /** The latest reporting date that is not in the future for any of these systems: the earliest of their current calendar dates. */
 export function latestReportingDate(systemIds:readonly string[],now=new Date()):string{return (systemIds.length?systemIds:['']).map(id=>calendarDateIn(now,complianceTimeZoneFor(id||undefined))).sort()[0]}
+
+/** The longest a temporary compliance exception may run, counted from the day it is recorded. */
+export const exceptionMaximumYears=1;
+
+/** The same calendar day `years` later (YYYY-MM-DD); 29 February becomes 28 February in a year without it. */
+export function calendarDateYearsLater(date:string,years:number):string{const[year,month,day]=date.split('-').map(Number),target=year+years,lastDay=new Date(Date.UTC(target,month,0)).getUTCDate();return `${String(target).padStart(4,'0')}-${String(month).padStart(2,'0')}-${String(Math.min(day,lastDay)).padStart(2,'0')}`}
