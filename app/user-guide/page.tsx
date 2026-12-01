@@ -199,6 +199,7 @@ export default function Guide(){
     <li>Direct PDFs are compressed after validation.</li>
     <li>Valid one-PDF ZIPs are not zipped again.</li>
     <li>Encrypted PDFs are accepted only when the complete filename independently passes every required field.</li>
+    <li>A new User Agreement or 8140 Cert Memo must be digitally signed. An unsigned one is refused when it is uploaded and listed as rejected by Sync, with a request for a signed copy. Files already recorded before this rule stay accepted.</li>
     <li>Mixed ZIPs, encrypted ZIPs, multiple-document ZIPs, unsafe paths, oversized files, and non-PDF content are rejected.</li>
    </ul>
    <h3>Automatic Normalization</h3>

@@ -6,7 +6,8 @@ import {throwIfSyncCancelled} from '../sync-utils.ts';
 /** Evidence files the browser reads at once for its full content check. */
 export const evidenceRecheckConcurrency=3;
 export type EvidenceRecheck={file:File;encryptedPdf:boolean};
-export type EvidenceRechecker=(load:(signal:AbortSignal)=>Promise<File>,filename:string,path:string)=>Promise<EvidenceRecheck>;
+/** `requireSignature` applies the digital-signature rule for User Agreements and 8140 Cert Memos (new evidence only). */
+export type EvidenceRechecker=(load:(signal:AbortSignal)=>Promise<File>,filename:string,path:string,requireSignature?:boolean)=>Promise<EvidenceRecheck>;
 
 /** A counting semaphore; each step's timeout starts only after its slot is granted. */
 function slots(count:number){
@@ -25,7 +26,7 @@ function slots(count:number){
  */
 export function createEvidenceRechecker(rootName:string,signal?:AbortSignal,concurrency=evidenceRecheckConcurrency):EvidenceRechecker{
  const reads=slots(concurrency),parses=slots(pdfCheckParallelism());
- return async(load,filename,path)=>{
+ return async(load,filename,path,requireSignature=false)=>{
   await reads.acquire();
   try{
    throwIfSyncCancelled(signal);
@@ -33,7 +34,7 @@ export function createEvidenceRechecker(rootName:string,signal?:AbortSignal,conc
    const loaded=await withReadRetry(async operationSignal=>{const file=await load(operationSignal);return{file,bytes:new Uint8Array(await file.arrayBuffer())}},timing('read'));throwIfSyncCancelled(signal);
    await parses.acquire();
    let encryptedPdf:boolean;
-   try{encryptedPdf=await withReadRetry(async operationSignal=>{throwIfSyncCancelled(signal);const result=await validateEvidenceOffThread(loaded.bytes,filename,withoutReworkMarker(filename),path,rootName,operationSignal);throwIfSyncCancelled(operationSignal);return result},timing('validated'))}
+   try{encryptedPdf=await withReadRetry(async operationSignal=>{throwIfSyncCancelled(signal);const result=await validateEvidenceOffThread(loaded.bytes,filename,withoutReworkMarker(filename),path,rootName,operationSignal,requireSignature);throwIfSyncCancelled(operationSignal);return result},timing('validated'))}
    finally{parses.release()}
    throwIfSyncCancelled(signal);return{file:loaded.file,encryptedPdf};
   }finally{reads.release()}

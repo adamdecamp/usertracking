@@ -59,6 +59,7 @@ tests/saar-form-utils.test.ts
 tests/manual-saar-utils.test.ts
 tests/saar-ingest-utils.test.ts
 tests/manual-evidence-storage.test.ts
+tests/evidence-signature.test.ts
 tests/operation-timeout.test.ts
 tests/portable-request-utils.test.ts
 tests/snapshot-date-zone.test.ts
