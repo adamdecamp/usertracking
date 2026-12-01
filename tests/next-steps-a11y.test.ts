@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {userNextSteps} from '../app/application/user-next-steps.ts';
 import type {Artifact,UserRecord} from '../app/domain/tracker-models.ts';
 import {readPageSource} from './page-source.ts';
+import {calendarDateLabel} from '../app/compliance-time-zone.ts';
 
 // Synthetic records only; no operational data.
 const user=(id:string,last:string,artifacts:Artifact[],extra:Partial<UserRecord>={}):UserRecord=>({id,systemId:'s1',organization:'GOV',affiliatedOrganizations:[],last,first:'Test',middle:'',email:`${id}@example.test`,disabled:false,roles:['General'],privilegedUsernames:[],privilegedTypes:[],artifacts,...extra});
@@ -36,7 +37,7 @@ test('a missing Official Email, an exception, and a disabled user each get their
  const blocked=userNextSteps(user('f','Blocked',[],{email:''}),asOf);
  assert.ok(!blocked.steps.some(step=>step.includes('Prepare Outlook Draft')),'no draft is suggested without an address to send it to');
  const excused=userNextSteps(user('g','Excused',[file('Excused','SAAR','GEN_SAAR','01OCT2026'),file('Excused','User Agreement','User_Agreement','01OCT2026')],{exceptions:[{id:'x1',artifact:'DoD Cyber Cert',reason:'Course pending',approvedBy:'Approver',createdAt:'2026-11-01T00:00:00.000Z',createdBy:'Operator',expiresOn:'2026-12-31'}]}),asOf);
- assert.ok(excused.steps.includes('DoD Cyber Cert: missing. Ask the user to send it. An exception is approved through 2026-12-31.'));
+ assert.ok(excused.steps.includes(`DoD Cyber Cert: missing. Ask the user to send it. An exception is approved through ${calendarDateLabel('2026-12-31')}.`),'the exception date reads like every other date the operator sees');
  assert.deepEqual(userNextSteps(user('h','Gone',[],{disabled:true}),asOf),{summary:'This user is disabled.',steps:['No compliance action is needed unless the user is reactivated.']});
 });
 

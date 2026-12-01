@@ -84,6 +84,7 @@ tests/extraction-provenance.test.ts
 tests/network-performance.test.ts
 tests/performance-budget.test.ts
 tests/system-commit-service.test.ts
+tests/next-item-due.test.ts
 tests/runtime-contract-fuzz.test.ts
 tests/architecture-boundaries.test.ts
 tests/security-workflow.test.ts

@@ -48,3 +48,5 @@ export function evidenceDaysUntilDue(kind:string,evidenceDate:Date,asOf:Date,tim
  const days=daysToDue(kind,evidenceDate,asOf,timeZone);
  return days!==undefined&&days>=0&&days<=30?days:undefined;
 }
+/** Days until the requirement is due, at any distance (negative once overdue); undefined when it never expires. */
+export function evidenceDaysToDue(kind:string,evidenceDate:Date,asOf:Date,timeZone=fallbackTimeZone()){return daysToDue(kind,evidenceDate,asOf,timeZone)}
