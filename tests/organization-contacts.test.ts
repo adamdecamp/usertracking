@@ -56,7 +56,7 @@ test('contacts sort by organization, then standard position order, and edits are
 
 test('contacts are edited in Manage Organizations and saved through the audited system edit',()=>{
  const page=readFileSync(new URL('../app/page.tsx',import.meta.url),'utf8'),panel=readFileSync(new URL('../app/components/OrganizationContacts.tsx',import.meta.url),'utf8'),modal=readFileSync(new URL('../app/components/OrganizationsModal.tsx',import.meta.url),'utf8'),manifest=readFileSync(new URL('../app/application/manifest-service.ts',import.meta.url),'utf8');
- assert.match(page,/onContacts=\{organizationContacts=>updateInformationSystem\(\{\.\.\.system,organizationContacts\}\)\}/);
+ assert.match(page,/onContacts=\{async organizationContacts=>\{await updateInformationSystem\(\{\.\.\.system,organizationContacts\}\)\}\}/);
  assert.match(modal,/<OrganizationContacts organizations=\{organizations\} contacts=\{system\.organizationContacts\?\?\[\]\} onSave=\{onContacts\}\/>/);
  assert.match(page,/organizationContacts=next\.organizationContacts\?\?previous\.organizationContacts/);
  assert.match(panel,/<option value=\{otherPosition\}>Other…<\/option>/);
