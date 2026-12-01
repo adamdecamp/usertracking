@@ -6,12 +6,17 @@ const startsSession=(action:string)=>/^(?:READ-ONLY SESSION START|FULL ACCESS SE
 // Errors, log-offs, and session ends are not actions the operator took, and their wording (e.g. "User Administration", "evidence") would otherwise be miscounted.
 const notAnAction=(action:string)=>/^ERROR:|LOG OFF|SESSION END|APPLICATION SHUTDOWN/i.test(action);
 
+// Only the action's name, before its details, is classified: details such as "12 users" or "evidence files
+// excluded" would otherwise count an export as a user change. Exports and drafts are checked before user changes
+// so that "EXPORT FILTERED USER DIRECTORY CSV" counts as a report. The launcher's PortableLastLogon.cs matches this.
+const actionName=(action:string)=>action.split(':')[0];
+
 function classify(record:LastLogonRecord,action:string){
- record.actionCount++;
- if(/SYNC|CLEAN UP|RECONCILIATION/i.test(action))record.syncActions++;
- else if(/USER|PRIVILEGE|ACCOUNT|DISABLE|REENABLE/i.test(action))record.userChanges++;
- else if(/EVIDENCE|ARCHIVE|REWORK|COMPRESS|ORGANIZE|NORMALIZE/i.test(action))record.evidenceActions++;
- else if(/REPORT|SNAPSHOT|EXPORT|OUTLOOK|DRAFT|NOTIFICATION/i.test(action))record.reportActions++;
+ record.actionCount++;const name=actionName(action);
+ if(/SYNC|CLEAN UP|RECONCILIATION/i.test(name))record.syncActions++;
+ else if(/REPORT|SNAPSHOT|EXPORT|OUTLOOK|DRAFT|NOTIFICATION|EMAIL/i.test(name))record.reportActions++;
+ else if(/USER|PRIVILEGE|ACCOUNT|DISABLE|REENABLE/i.test(name))record.userChanges++;
+ else if(/EVIDENCE|ARCHIVE|REWORK|COMPRESS|ORGANIZE|NORMALIZE/i.test(name))record.evidenceActions++;
  else record.administrativeActions++;
 }
 

@@ -64,11 +64,20 @@ internal sealed partial class PortableStorage
         }
         if (String.IsNullOrWhiteSpace(state.LastLogonActor) || !String.Equals(state.LastLogonActor, CleanLine(entryActor, 500), StringComparison.OrdinalIgnoreCase) || action.StartsWith("ERROR:", StringComparison.OrdinalIgnoreCase) || action.IndexOf("LOG OFF", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("SESSION END", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("APPLICATION SHUTDOWN", StringComparison.OrdinalIgnoreCase) >= 0) return; // errors and log-offs are not operator actions
         state.LastLogonActionCount++;
-        if (action.IndexOf("SYNC", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("CLEAN UP", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("RECONCILIATION", StringComparison.OrdinalIgnoreCase) >= 0) state.LastLogonSyncActions++;
-        else if (action.IndexOf("USER", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("PRIVILEGE", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("ACCOUNT", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("DISABLE", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("REENABLE", StringComparison.OrdinalIgnoreCase) >= 0) state.LastLogonUserChanges++;
-        else if (action.IndexOf("EVIDENCE", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("ARCHIVE", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("REWORK", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("COMPRESS", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("ORGANIZE", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("NORMALIZE", StringComparison.OrdinalIgnoreCase) >= 0) state.LastLogonEvidenceActions++;
-        else if (action.IndexOf("REPORT", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("SNAPSHOT", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("EXPORT", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("OUTLOOK", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("DRAFT", StringComparison.OrdinalIgnoreCase) >= 0 || action.IndexOf("NOTIFICATION", StringComparison.OrdinalIgnoreCase) >= 0) state.LastLogonReportActions++;
+        // Only the action's name, before its details, is classified, and exports are checked before user
+        // changes, as in app/last-logon-utils.ts. Details such as "12 users" would otherwise miscount an export.
+        int colon = action.IndexOf(':');string name = colon >= 0 ? action.Substring(0, colon) : action;
+        if (NameContains(name, "SYNC", "CLEAN UP", "RECONCILIATION")) state.LastLogonSyncActions++;
+        else if (NameContains(name, "REPORT", "SNAPSHOT", "EXPORT", "OUTLOOK", "DRAFT", "NOTIFICATION", "EMAIL")) state.LastLogonReportActions++;
+        else if (NameContains(name, "USER", "PRIVILEGE", "ACCOUNT", "DISABLE", "REENABLE")) state.LastLogonUserChanges++;
+        else if (NameContains(name, "EVIDENCE", "ARCHIVE", "REWORK", "COMPRESS", "ORGANIZE", "NORMALIZE")) state.LastLogonEvidenceActions++;
         else state.LastLogonAdministrativeActions++;
+    }
+
+    private static bool NameContains(string name, params string[] words)
+    {
+        foreach (string word in words) if (name.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        return false;
     }
 
     private static Dictionary<string, object> LastLogonResult(AuditState state)
