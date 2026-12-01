@@ -88,3 +88,10 @@ test('Sync applies the rule to every file it checks except evidence already reco
  assert.match(recheck,/checkEvidenceOffThread\(loaded\.bytes,filename,withoutReworkMarker\(filename\),path,rootName,operationSignal,\{requireSignature,readSaarFields\}\)/);
  assert.match(storage,/organization:user\.organization,kind\},\{requireSignature:true\}\)/,'a stored upload must be signed');
 });
+
+test('the signature check reuses the PDF the content check already opened',()=>{
+ const validation=readFileSync(new URL('../app/evidence-validation.ts',import.meta.url),'utf8');
+ assert.match(validation,/opened=await PDFDocument\.load\(inspected\.pdfBytes\)/);
+ assert.match(validation,/await assertDigitalSignature\(inspected,filename,expected\?\.kind\?\?artifactKindFromFilename\(filename\),opened\);/);
+ assert.match(validation,/pdfHasSignedSignatureField\(opened\?\?await/,'a PDF is opened again only when the caller has none');
+});

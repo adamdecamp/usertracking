@@ -1,4 +1,5 @@
 import {unzipSync} from 'fflate';
+import type {PDFDocument} from 'pdf-lib';
 import {organizationFromFolderPath} from './document-renamer-utils.ts';
 import {errorDetail} from './error-utils.ts';
 import {artifactKindFromFilename,evidenceFilenamePassesStorageGate,filenameIdentityMatches,filenameMatchesKind,identityFromFilename} from './filename-utils.ts';
@@ -84,16 +85,19 @@ function encryptedFilenameOverrideAllowed(filename:string,path:string,rootName='
  return evidenceFilenamePassesStorageGate(filename,organization)&&(!expected||filenameIdentityMatches(filename,expected)&&organization.toUpperCase()===expected.organization.toUpperCase()&&filenameMatchesKind(filename,expected.kind));
 }
 
-/** True when the PDF carries a completed digital signature, found in its raw bytes (any PDF) or in a signature field (a PDF that opens). */
-async function pdfDigitallySigned(inspected:InspectedEvidence){
+/**
+ * True when the PDF carries a completed digital signature, found in its raw bytes (any PDF) or in a signature field (a PDF
+ * that opens). `opened` is the document the content check already loaded, so a large PDF is not parsed a second time.
+ */
+async function pdfDigitallySigned(inspected:InspectedEvidence,opened?:PDFDocument){
  if(rawPdfHasSignature(inspected.pdfBytes))return true;
  if(inspected.encryptedPdf)return false;
- try{const[{PDFDocument},{pdfHasSignedSignatureField}]=await Promise.all([import('pdf-lib'),import('./saar-form-utils.ts')]);return pdfHasSignedSignatureField(await PDFDocument.load(inspected.pdfBytes))}catch{return false}
+ try{const{pdfHasSignedSignatureField}=await import('./saar-form-utils.ts');return pdfHasSignedSignatureField(opened??await (await import('pdf-lib')).PDFDocument.load(inspected.pdfBytes))}catch{return false}
 }
 
 /** Rejects a User Agreement or 8140 Cert Memo that is not digitally signed. Other kinds pass unchanged. */
-export async function assertDigitalSignature(inspected:InspectedEvidence,filename:string,kind:string|undefined){
- if(!requiresDigitalSignature(kind)||await pdfDigitallySigned(inspected))return;
+export async function assertDigitalSignature(inspected:InspectedEvidence,filename:string,kind:string|undefined,opened?:PDFDocument){
+ if(!requiresDigitalSignature(kind)||await pdfDigitallySigned(inspected,opened))return;
  throw new Error(unsignedEvidenceMessage(filename,kind!));
 }
 
@@ -103,10 +107,10 @@ export async function assertDigitalSignature(inspected:InspectedEvidence,filenam
  * expected kind of an upload, or the kind its filename shows.
  */
 export async function validateReadableOrStrictEncryptedEvidence(inspected:InspectedEvidence,filename:string,path:string,rootName='',expected?:ExpectedEvidenceIdentity,options:{requireSignature?:boolean}={}){
- let encrypted=false;
- try{const{PDFDocument}=await import('pdf-lib');await PDFDocument.load(inspected.pdfBytes)}
+ let encrypted=false,opened:PDFDocument|undefined;
+ try{const{PDFDocument}=await import('pdf-lib');opened=await PDFDocument.load(inspected.pdfBytes)}
  catch(error){if(!inspected.encryptedPdf||!/encrypt/i.test(errorDetail(error,'PDF validation failed.')))throw error;encrypted=true}
  if(encrypted&&!encryptedFilenameOverrideAllowed(filename,path,rootName,expected))throw new Error('The encrypted PDF cannot be content-validated and its filename does not pass the complete Last_First_(ORG)_Artifact_DDMMMYYYY gate. Mark it REWORK for correction.');
- if(options.requireSignature)await assertDigitalSignature(inspected,filename,expected?.kind??artifactKindFromFilename(filename));
+ if(options.requireSignature)await assertDigitalSignature(inspected,filename,expected?.kind??artifactKindFromFilename(filename),opened);
  return encrypted;
 }

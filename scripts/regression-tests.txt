@@ -96,6 +96,7 @@ tests/next-item-due.test.ts
 tests/runtime-contract-fuzz.test.ts
 tests/architecture-boundaries.test.ts
 tests/security-workflow.test.ts
+tests/build-gate-once.test.ts
 tests/input-error-not-logged.test.ts
 tests/keyed-serial-queue.test.ts
 tests/lease-held-message.test.ts
