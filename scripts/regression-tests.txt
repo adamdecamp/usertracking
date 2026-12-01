@@ -128,6 +128,7 @@ tests/rework-marker.test.ts
 tests/sync-speed.test.ts
 tests/exception-as-of.test.ts
 tests/progress-and-pdf-worker.test.ts
+tests/sync-read-each-file-once.test.ts
 tests/sync-batching-timings-split.test.ts
 tests/unarchive-summary.test.ts
 tests/access-gate-interactive.test.ts

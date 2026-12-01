@@ -83,9 +83,9 @@ test('evidence already recorded for a user is recognized by filename or path',()
 test('Sync applies the rule to every file it checks except evidence already recorded',()=>{
  const page=readPageSource(),recheck=readFileSync(new URL('../app/application/evidence-recheck.ts',import.meta.url),'utf8'),storage=readFileSync(new URL('../app/evidence-storage.ts',import.meta.url),'utf8');
  assert.match(page,/const recordedEvidence=useMemo\(\(\)=>recordedEvidenceKeys\(users\),\[users\]\);/);
- assert.match(page,/recheck\(operationSignal=>portableFile\(ref,operationSignal\),cleanName,cleanPath,!isRecordedEvidence\(recordedEvidence,cleanName,cleanPath\)\)/);
+ assert.match(page,/recheck\(operationSignal=>portableFile\(ref,operationSignal\),cleanName,cleanPath,!isRecordedEvidence\(recordedEvidence,cleanName,cleanPath\),filenameMatchesKind\(withoutReworkMarker\(cleanName\),'SAAR'\)\)/);
  assert.match(page,/validateReadableOrStrictEncryptedEvidence\(inspected,withoutReworkMarker\(cleanName\),path,'',undefined,\{requireSignature:!isRecordedEvidence\(recordedEvidence,cleanName,path\)\}\)/);
- assert.match(recheck,/validateEvidenceOffThread\(loaded\.bytes,filename,withoutReworkMarker\(filename\),path,rootName,operationSignal,requireSignature\)/);
+ assert.match(recheck,/checkEvidenceOffThread\(loaded\.bytes,filename,withoutReworkMarker\(filename\),path,rootName,operationSignal,\{requireSignature,readSaarFields\}\)/);
  assert.match(storage,/organization:user\.organization,kind\},\{requireSignature:true\}\)/,'a stored upload must be signed');
 });
 

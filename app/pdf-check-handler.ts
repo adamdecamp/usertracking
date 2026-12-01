@@ -3,14 +3,36 @@ import type {SaarFormFields} from './saar-form-utils.ts';
 
 /** CPU-heavy PDF work that runs in a background worker so Sync does not freeze the page. */
 export type PdfCheckRequest=
- |{id:number;op:'validate-evidence';bytes:Uint8Array;filename:string;gateFilename:string;path:string;rootName:string;requireSignature?:boolean}
+ |{id:number;op:'check-evidence';bytes:Uint8Array;filename:string;gateFilename:string;path:string;rootName:string;requireSignature?:boolean;readSaarFields?:boolean}
  |{id:number;op:'saar-fields';bytes:Uint8Array};
 export type PdfCheckResponse={id:number;ok:true;value:unknown}|{id:number;ok:false;name:string;message:string};
 export type PdfCheckWork=PdfCheckRequest extends infer R?R extends {id:number}?Omit<R,'id'>:never:never;
 
+/**
+ * One evidence file's full content check, and what Sync needs from it later while its bytes are already in hand: the
+ * SHA-256 of the file and of the PDF inside it, and for a SAAR its form fields. `saarFields` is absent for an encrypted
+ * PDF or when the form cannot be read; Sync then reads the SAAR as before, which reports the problem.
+ */
+export type EvidenceCheck={encryptedPdf:boolean;containerSha256:string;pdfSha256:string;pdfName:string;saarFields?:SaarFormFields};
+
+/** Lowercase hex SHA-256, the same value as sha256Bytes in backup-utils, without loading that module into the worker. */
+export async function sha256Digest(value:Uint8Array){
+ const copy=new Uint8Array(value.byteLength);copy.set(value);
+ const digest=await globalThis.crypto.subtle.digest('SHA-256',copy.buffer);
+ return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+
 /** Runs one request in the current thread. The worker uses it, and so does the page when no worker can start. */
-export async function runPdfCheck(request:PdfCheckWork):Promise<boolean|SaarFormFields>{
- if(request.op==='validate-evidence')return validateReadableOrStrictEncryptedEvidence(inspectEvidenceBytes(request.filename,request.bytes),request.gateFilename,request.path,request.rootName,undefined,{requireSignature:!!request.requireSignature});
+export async function runPdfCheck(request:PdfCheckWork):Promise<EvidenceCheck|SaarFormFields>{
+ if(request.op==='check-evidence'){
+  const inspected=inspectEvidenceBytes(request.filename,request.bytes);
+  const encryptedPdf=await validateReadableOrStrictEncryptedEvidence(inspected,request.gateFilename,request.path,request.rootName,undefined,{requireSignature:!!request.requireSignature});
+  const[containerSha256,pdfSha256]=await Promise.all([sha256Digest(request.bytes),sha256Digest(inspected.pdfBytes)]);
+  let saarFields:SaarFormFields|undefined;
+  // A SAAR whose form cannot be read is still valid evidence; Sync reads it again later and reports why.
+  if(request.readSaarFields&&!encryptedPdf)try{saarFields=await (await import('./saar-form-utils.ts')).readSaarFormFields(inspected.pdfBytes)}catch{saarFields=undefined}
+  return{encryptedPdf,containerSha256,pdfSha256,pdfName:inspected.pdfName,...(saarFields?{saarFields}:{})};
+ }
  if(request.op==='saar-fields')return(await import('./saar-form-utils.ts')).readSaarFormFields(request.bytes);
  throw new Error('Unknown PDF check request.');
 }

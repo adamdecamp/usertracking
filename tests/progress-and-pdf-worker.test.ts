@@ -5,6 +5,7 @@ import {PDFDocument} from 'pdf-lib';
 import {createThrottledValue} from '../app/throttled-value.ts';
 import {pageProgressIntervalMs,liveProgressIntervalMs,urgentProcessingChange} from '../app/components/useProcessingStatus.ts';
 import {handlePdfCheckRequest,type PdfCheckRequest} from '../app/pdf-check-handler.ts';
+import {sha256Bytes} from '../app/backup-utils.ts';
 import type {ProcessingStatus} from '../app/components/ProcessingPanel.tsx';
 import {readPageSource} from './page-source.ts';
 
@@ -49,9 +50,11 @@ test('the page shows progress through the live panel, so per-file updates redraw
 
 test('a PDF check keeps its result and its error name when sent between threads',async()=>{
  const bytes=await syntheticPdf();
- const ok=await handlePdfCheckRequest({id:7,op:'validate-evidence',bytes,filename:'Doe_Jane_(GOV)_SAAR_01JAN2026.pdf',gateFilename:'Doe_Jane_(GOV)_SAAR_01JAN2026.pdf',path:'Organizations/GOV/Doe_Jane_(GOV)_SAAR_01JAN2026.pdf',rootName:'Synthetic'});
- assert.deepEqual(ok,{id:7,ok:true,value:false});
- const failed=await handlePdfCheckRequest({id:8,op:'validate-evidence',bytes:damaged,filename:'broken.pdf',gateFilename:'broken.pdf',path:'Organizations/GOV/broken.pdf',rootName:'Synthetic'});
+ const ok=await handlePdfCheckRequest({id:7,op:'check-evidence',bytes,filename:'Doe_Jane_(GOV)_SAAR_01JAN2026.pdf',gateFilename:'Doe_Jane_(GOV)_SAAR_01JAN2026.pdf',path:'Organizations/GOV/Doe_Jane_(GOV)_SAAR_01JAN2026.pdf',rootName:'Synthetic'});
+ assert.equal(ok.ok,true);const value=(ok as {value:{encryptedPdf:boolean;containerSha256:string;pdfSha256:string;pdfName:string}}).value;
+ assert.equal(value.encryptedPdf,false);assert.equal(value.pdfName,'Doe_Jane_(GOV)_SAAR_01JAN2026.pdf');
+ assert.equal(value.containerSha256,await sha256Bytes(bytes),'the worker hash matches the hash Sync computes when it reads a file');assert.equal(value.pdfSha256,value.containerSha256,'a loose PDF is its own container');
+ const failed=await handlePdfCheckRequest({id:8,op:'check-evidence',bytes:damaged,filename:'broken.pdf',gateFilename:'broken.pdf',path:'Organizations/GOV/broken.pdf',rootName:'Synthetic'});
  assert.equal(failed.id,8);assert.equal(failed.ok,false);
  const fields=await handlePdfCheckRequest({id:9,op:'saar-fields',bytes});
  assert.equal(fields.ok,true);assert.equal((fields as {value:{fillable:boolean}}).value.fillable,false);
@@ -80,11 +83,11 @@ test('PDF checks run in a small pool of background workers',async()=>{
   const client=await freshClient('pool-works');
   const bytes=await syntheticPdf(),limit=client.pdfCheckParallelism();
   assert.ok(limit>=1&&limit<=3);
-  const results=await Promise.all(Array.from({length:6},(_,index)=>client.validateEvidenceOffThread(bytes,`f${index}.pdf`,`f${index}.pdf`,`Organizations/GOV/f${index}.pdf`,'Synthetic')));
-  assert.deepEqual(results,[false,false,false,false,false,false]);
+  const results=await Promise.all(Array.from({length:6},(_,index)=>client.checkEvidenceOffThread(bytes,`f${index}.pdf`,`f${index}.pdf`,`Organizations/GOV/f${index}.pdf`,'Synthetic')));
+  assert.deepEqual(results.map(result=>result.encryptedPdf),[false,false,false,false,false,false]);
   assert.ok(stats.created<=limit,'no more workers than the limit are started');
   assert.ok(stats.mostBusy<=limit);
-  await assert.rejects(client.validateEvidenceOffThread(damaged,'broken.pdf','broken.pdf','Organizations/GOV/broken.pdf','Synthetic'));
+  await assert.rejects(client.checkEvidenceOffThread(damaged,'broken.pdf','broken.pdf','Organizations/GOV/broken.pdf','Synthetic'));
   client.disposePdfCheckWorkers();
  }finally{delete (globalThis as {Worker?:unknown}).Worker}
 });
@@ -93,10 +96,10 @@ test('a stopped check ends its worker, and later checks still work',async()=>{
  installFakeWorker('works');
  try{
   const client=await freshClient('pool-abort'),bytes=await syntheticPdf(),controller=new AbortController();
-  const stopped=client.validateEvidenceOffThread(bytes,'a.pdf','a.pdf','Organizations/GOV/a.pdf','Synthetic',controller.signal);
+  const stopped=client.checkEvidenceOffThread(bytes,'a.pdf','a.pdf','Organizations/GOV/a.pdf','Synthetic',controller.signal);
   await new Promise(resolve=>setTimeout(resolve,0));controller.abort();
   await assert.rejects(stopped,/stopped/i);
-  assert.equal(await client.validateEvidenceOffThread(bytes,'b.pdf','b.pdf','Organizations/GOV/b.pdf','Synthetic'),false);
+  assert.equal((await client.checkEvidenceOffThread(bytes,'b.pdf','b.pdf','Organizations/GOV/b.pdf','Synthetic')).encryptedPdf,false);
   client.disposePdfCheckWorkers();
  }finally{delete (globalThis as {Worker?:unknown}).Worker}
 });
@@ -105,10 +108,10 @@ test('when a worker cannot start, checks fall back to the page thread with the s
  installFakeWorker('fails');
  try{
   const client=await freshClient('pool-fails'),bytes=await syntheticPdf();
-  const results=await Promise.all([client.validateEvidenceOffThread(bytes,'a.pdf','a.pdf','Organizations/GOV/a.pdf','Synthetic'),client.readSaarFieldsOffThread(bytes)]);
-  assert.equal(results[0],false);assert.equal(results[1].fillable,false);
+  const results=await Promise.all([client.checkEvidenceOffThread(bytes,'a.pdf','a.pdf','Organizations/GOV/a.pdf','Synthetic'),client.readSaarFieldsOffThread(bytes)]);
+  assert.equal(results[0].encryptedPdf,false);assert.equal(results[1].fillable,false);
   assert.equal(client.pdfCheckParallelism(),1,'workers are turned off after a failed start');
-  await assert.rejects(client.validateEvidenceOffThread(damaged,'broken.pdf','broken.pdf','Organizations/GOV/broken.pdf','Synthetic'));
+  await assert.rejects(client.checkEvidenceOffThread(damaged,'broken.pdf','broken.pdf','Organizations/GOV/broken.pdf','Synthetic'));
  }finally{delete (globalThis as {Worker?:unknown}).Worker}
 });
 
@@ -121,5 +124,5 @@ test('the worker ships as its own same-origin script, which the launcher securit
  assert.doesNotMatch(pdfText,/\?worker&inline/);
  assert.match(saar,/readSaarFieldsOffThread\(bytes,signal\)/);
  assert.match(page,/const readSaarFormFields=async\(bytes:Uint8Array\)=>\(await import\('\.\/pdf-check-client'\)\)\.readSaarFieldsOffThread\(bytes\);/);
- assert.match(recheck,/validateEvidenceOffThread\(loaded\.bytes,filename,withoutReworkMarker\(filename\),path,rootName,operationSignal,requireSignature\)/);
+ assert.match(recheck,/checkEvidenceOffThread\(loaded\.bytes,filename,withoutReworkMarker\(filename\),path,rootName,operationSignal,\{requireSignature,readSaarFields\}\)/);
 });

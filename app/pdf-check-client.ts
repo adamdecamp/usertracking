@@ -1,4 +1,4 @@
-import {errorFromPdfCheck,runPdfCheck,type PdfCheckResponse,type PdfCheckWork} from './pdf-check-handler.ts';
+import {errorFromPdfCheck,runPdfCheck,type EvidenceCheck,type PdfCheckResponse,type PdfCheckWork} from './pdf-check-handler.ts';
 import type {SaarFormFields} from './saar-form-utils.ts';
 
 /**
@@ -74,9 +74,13 @@ async function run(work:PdfCheckWork,signal?:AbortSignal):Promise<unknown>{
  });
 }
 
-/** Full content check of one evidence file; true when it is an encrypted PDF accepted by its filename. With `requireSignature`, an unsigned User Agreement or 8140 Cert Memo is rejected. */
-export async function validateEvidenceOffThread(bytes:Uint8Array,filename:string,gateFilename:string,path:string,rootName:string,signal?:AbortSignal,requireSignature=false){
- return await run({op:'validate-evidence',bytes,filename,gateFilename,path,rootName,requireSignature},signal) as boolean;
+/**
+ * Full content check of one evidence file, with its hashes and, when `readSaarFields` is set, its SAAR form fields.
+ * `encryptedPdf` is true for an encrypted PDF accepted by its filename. With `requireSignature`, an unsigned User
+ * Agreement or 8140 Cert Memo is rejected.
+ */
+export async function checkEvidenceOffThread(bytes:Uint8Array,filename:string,gateFilename:string,path:string,rootName:string,signal?:AbortSignal,options:{requireSignature?:boolean;readSaarFields?:boolean}={}){
+ return await run({op:'check-evidence',bytes,filename,gateFilename,path,rootName,requireSignature:!!options.requireSignature,readSaarFields:!!options.readSaarFields},signal) as EvidenceCheck;
 }
 
 /** Reads the SAAR form fields that Sync and Add User need. */
