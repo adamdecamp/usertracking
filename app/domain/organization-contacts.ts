@@ -98,7 +98,8 @@ export function individualEmailCc(contacts:readonly OrganizationContact[],organi
 }
 
 const contactKey=(contact:OrganizationContact)=>`${contact.organization} ${contact.position} ${contact.name}`;
-const sameContact=(left:OrganizationContact,right:OrganizationContact)=>JSON.stringify([left.organization,left.position,left.name,left.methods])===JSON.stringify([right.organization,right.position,right.name,right.methods]);
+/** True when two contacts have the same organization, position, name, and email addresses and phone numbers. */
+export const sameContact=(left:OrganizationContact,right:OrganizationContact)=>JSON.stringify([left.organization,left.position,left.name,left.methods])===JSON.stringify([right.organization,right.position,right.name,right.methods]);
 
 /** Audit wording for contact edits: who was added, changed, or removed (contact details themselves are not logged). */
 export function describeOrganizationContactChanges(previous:readonly OrganizationContact[]=[],next:readonly OrganizationContact[]=[]){
