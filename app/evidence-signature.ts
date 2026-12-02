@@ -1,4 +1,4 @@
-import {canonicalArtifactKind} from './filename-utils.ts';
+import {artifactKindFromFilename,canonicalArtifactKind} from './filename-utils.ts';
 import {withoutReworkMarker} from './rework-marker.ts';
 
 /**
@@ -53,4 +53,14 @@ export function recordedEvidenceKeys(users:readonly RecordedUser[]):ReadonlySet<
 
 export function isRecordedEvidence(keys:ReadonlySet<string>,systemId:string,filename:string,path:string){
  return keys.has(nameKey(systemId,filename))||(!!path&&keys.has(pathKey(systemId,path)));
+}
+
+/**
+ * True when Sync must check this file's signature even though the launcher reports it unchanged. The launcher's
+ * index records only its own checks, so a file this page refused for a missing signature is listed as accepted
+ * and unchanged on the next Sync. Re-checking every unrecorded file of a signed type keeps it refused until a
+ * signed copy replaces it; once recorded, the file is skipped again.
+ */
+export function signatureCheckDue(keys:ReadonlySet<string>,systemId:string,filename:string,path:string){
+ return requiresDigitalSignature(artifactKindFromFilename(withoutReworkMarker(filename)))&&!isRecordedEvidence(keys,systemId,filename,path);
 }

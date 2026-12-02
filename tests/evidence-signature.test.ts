@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {PDFDocument,PDFHexString,PDFString} from 'pdf-lib';
-import {isRecordedEvidence,rawPdfHasSignature,recordedEvidenceKeys,requiresDigitalSignature} from '../app/evidence-signature.ts';
+import {isRecordedEvidence,rawPdfHasSignature,recordedEvidenceKeys,requiresDigitalSignature,signatureCheckDue} from '../app/evidence-signature.ts';
 import {assertDigitalSignature,inspectEvidenceBytes,validateReadableOrStrictEncryptedEvidence} from '../app/evidence-validation.ts';
 import {readPageSource} from './page-source.ts';
 
@@ -114,6 +114,21 @@ test('evidence recorded in one system does not excuse a file of the same name in
  assert.equal(isRecordedEvidence(keys,'system-a',filename,path),true);
  assert.equal(isRecordedEvidence(keys,'system-b',filename,path),false,'the same path in another system is new evidence there');
  assert.equal(isRecordedEvidence(keys,'system-b',filename,''),false,'the same filename in another system is new evidence there');
+});
+
+test('an unrecorded agreement or memo is checked again even when the launcher reports it unchanged',()=>{
+ const keys=recordedEvidenceKeys([{systemId:'system-a',artifacts:[{filename:agreement,path:pathFor(agreement)}]}]),newAgreement='Shaw_Vivian_(GOV)_User_Agreement_09FEB2026.pdf';
+ assert.equal(signatureCheckDue(keys,'system-a',newAgreement,pathFor(newAgreement)),true,'a refused unsigned agreement stays refused on the next Sync');
+ assert.equal(signatureCheckDue(keys,'system-a',`REWORK_${newAgreement}`,pathFor(`REWORK_${newAgreement}`)),true);
+ assert.equal(signatureCheckDue(keys,'system-a',memo,pathFor(memo)),true);
+ assert.equal(signatureCheckDue(keys,'system-a',agreement,pathFor(agreement)),false,'recorded evidence is skipped as before');
+ assert.equal(signatureCheckDue(keys,'system-a',cyber,pathFor(cyber)),false,'types without the rule are skipped as before');
+ const page=readPageSource();
+ assert.match(page,/skip=!!item\.unchanged&&!item\.encryptedPdf&&!signatureCheckDue\(recordedEvidence,dir\.systemId,cleanName,cleanPath\)/);
+ assert.match(page,/item\.accepted!==false&&!skip\?recheck\(/,'a file due a signature check is read again');
+ assert.match(page,/if\(skip\)unchanged\+\+;else validated\+\+;/);
+ assert.match(page,/if\(skip\|\|historicalSaar\)\{found\.push\(cleanName\);/,'only a skipped file is passed through unchecked');
+ assert.doesNotMatch(page,/item\.unchanged&&!item\.encryptedPdf\)\|\|historicalSaar/);
 });
 
 test('Sync applies the rule to every file it checks except evidence already recorded',()=>{
