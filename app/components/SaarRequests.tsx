@@ -4,7 +4,7 @@ import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
 import {readSaarFormStatus,type SaarFormRequest} from '../application/saar-form-setup';
 import {ingestedSaarCandidates,linkIngestedSaars,saarRequestUser} from '../application/saar-ingest-link';
 import {readReceivedSaar,startFromReceivedSaar,type ReceivedSaar} from '../application/saar-received';
-import {closeSaarRequest,completedSaarCopy,completedSaarHandoffName,saarCloseOutEvidence} from '../application/saar-closeout';
+import {closeSaarRequest,completedSaarCopy,completedSaarHandoffName,endedSaarRequestIds,removeEndedSaarCopies,saarCloseOutEvidence} from '../application/saar-closeout';
 import {readSaarCopy} from '../application/saar-routing';
 import {addReturnedSaars,maxReturnedSaarBatch,type ReturnedSaarOutcome} from '../application/saar-batch-returns';
 import {maxReceivedSaarBatch,readReceivedSaarBatch,startReceivedSaarBatch,type ReceivedSaarOutcome,type ReceivedSaarRow} from '../application/saar-batch-intake';
@@ -54,6 +54,13 @@ export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Dat
   return()=>{active=false};
  },[system.id,canWrite]);
  const requests=useMemo(()=>system.saarRequests??[],[system.saarRequests]);
+ // Copies of requests that are no longer open are removed when the list opens and whenever a request ends.
+ const lastRequests=useRef<{system:string;requests:readonly SaarRequest[]}>(undefined);
+ useEffect(()=>{
+  const send=latestSend.current,previous=lastRequests.current;lastRequests.current={system:system.id,requests};if(!send||!canWrite)return;
+  if(previous?.system===system.id&&!endedSaarRequestIds(previous.requests,requests).length)return;
+  void removeEndedSaarCopies(send);
+ },[system.id,canWrite,requests]);
  const[received,setReceived]=useState<ReceivedSaar&{filename:string}>(),receivedInput=useRef<HTMLInputElement>(null);
  const returnedInput=useRef<HTMLInputElement>(null),[returnedOutcomes,setReturnedOutcomes]=useState<ReturnedSaarOutcome[]>();
  // Many returned SAARs at once: each is matched to its person's open request by the email on the form.
