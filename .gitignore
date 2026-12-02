@@ -2,6 +2,7 @@
 /node_modules
 /vendor/*/node_modules/
 /.pnpm-store/
+/.ms-playwright/
 /.pnp
 .pnp.*
 .yarn/*

@@ -1,0 +1,18 @@
+# Text is stored with LF line endings in the repository, whatever each clone's core.autocrlf says.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF in working copies; the repository still stores LF.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binary assets are never converted or diffed as text.
+*.ico binary
+*.png binary
+*.jpg binary
+*.pdf binary
+*.exe binary
+*.zip binary
+
+# Vendored third-party packages and the lockfile are generated; collapse them in merge-request diffs.
+vendor/** linguist-vendored
+pnpm-lock.yaml -diff linguist-generated

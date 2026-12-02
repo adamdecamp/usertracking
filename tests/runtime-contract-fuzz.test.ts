@@ -13,7 +13,7 @@ const hash='a'.repeat(64);
 
 test('portable response contracts accept bounded valid payloads',()=>{
  assert.deepEqual(decodeLeaseAcquireResponse({acquired:true}),{acquired:true,holder:undefined});
- assert.deepEqual(decodeLeaseAcquireResponse({acquired:false,holder:{actor:'Adam DeCamp (NOS\\gy730f)',computer:'WORKSTATION-1',startedAtUtc:'2026-11-10T10:00:00.000Z'}}).holder?.computer,'WORKSTATION-1');
+ assert.deepEqual(decodeLeaseAcquireResponse({acquired:false,holder:{actor:'Jordan Synthetic (EXAMPLE\\op0001)',computer:'WORKSTATION-1',startedAtUtc:'2026-11-10T10:00:00.000Z'}}).holder?.computer,'WORKSTATION-1');
  assert.deepEqual(decodeLeaseRenewResponse({renewed:false}),{renewed:false});
  assert.equal(decodeWorkspaceStatusResponse({noChanges:true,stateHash:hash,databaseChangePending:false,pendingEvidenceCount:0,interruptedRecovery:false,evidenceWorkPending:false,saved:'2026-10-16T00:00:00Z',backup:'2026-10-16T00:00:00Z'}).noChanges,true);
  assert.deepEqual(decodeEvidenceFilenameResponse({filename:'A.pdf'}),{filename:'A.pdf'});
@@ -22,7 +22,7 @@ test('portable response contracts accept bounded valid payloads',()=>{
  assert.deepEqual(decodeOrganizationList(['Alpha','Bravo']),['Alpha','Bravo']);
  assert.deepEqual(decodeOrganizationResponse({organization:'Alpha'}),{organization:'Alpha'});
  assert.deepEqual(decodeOperationReceipt({operationId:'op-1'}),{operationId:'op-1'});
- assert.equal(decodeOperatorDirectoryResponse({operators:[{fullName:'Adam DeCamp',windowsUser:'NOS\\gy730f',firstSeenUtc:'2026-11-10T10:00:00.000Z',lastSeenUtc:'2026-11-10T11:00:00.000Z',auditEntries:3}],generatedAtUtc:'2026-11-10T12:00:00.000Z',auditEntries:3}).operators[0].windowsUser,'NOS\\gy730f');
+ assert.equal(decodeOperatorDirectoryResponse({operators:[{fullName:'Jordan Synthetic',windowsUser:'EXAMPLE\\op0001',firstSeenUtc:'2026-11-10T10:00:00.000Z',lastSeenUtc:'2026-11-10T11:00:00.000Z',auditEntries:3}],generatedAtUtc:'2026-11-10T12:00:00.000Z',auditEntries:3}).operators[0].windowsUser,'EXAMPLE\\op0001');
  assert.equal(decodeStorageOperationReceipt({completed:true,action:'state-commit',completedAtUtc:'2026-10-22T12:00:00.000Z',responseAvailable:true,response:'{"saved":true}'}).completed,true);
  assert.deepEqual(decodeWorkspacePublicationProgress({active:true,phase:'evidence-copy',processed:7,total:12,filename:'Example.pdf.zip',updatedAtUtc:'2026-10-22T12:00:00.000Z'}),{active:true,phase:'evidence-copy',processed:7,total:12,filename:'Example.pdf.zip',updatedAtUtc:'2026-10-22T12:00:00.000Z'});
  assert.deepEqual(decodeStorageOperationReceipt({completed:false,running:true,failed:false,action:'workspace-publish',startedAtUtc:'2026-10-22T12:00:00.000Z',message:'Publishing evidence.'}),{completed:false,running:true,failed:false,action:'workspace-publish',startedAtUtc:'2026-10-22T12:00:00.000Z',message:'Publishing evidence.'});
