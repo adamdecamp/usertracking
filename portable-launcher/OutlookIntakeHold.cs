@@ -106,9 +106,10 @@ internal sealed partial class PortableStorage
         return held.OrderByDescending(entry => Convert.ToString(entry["receivedUtc"]), StringComparer.Ordinal).ToList();
     }
 
-    private string OutlookHeldResponse(string systemId, Dictionary<string, object> extra)
+    // Listing organizations reads and validates the whole working database, so a caller that already has the list passes it.
+    private string OutlookHeldResponse(string systemId, Dictionary<string, object> extra, string[] knownOrganizations = null)
     {
-        string[] organizations = ((object[])json.DeserializeObject(ListOrganizations(systemId))).Select(value => Convert.ToString(value)).ToArray();
+        string[] organizations = knownOrganizations ?? ((object[])json.DeserializeObject(ListOrganizations(systemId))).Select(value => Convert.ToString(value)).ToArray();
         string[] fields = { "id", "reason", "detail", "filename", "code", "organization", "sender", "receivedUtc" };
         var held = ReadOutlookHeld(systemId).Select(entry => fields.ToDictionary(field => field, field => (object)Convert.ToString(entry[field]))).ToList();
         var response = new Dictionary<string, object> { { "held", held }, { "organizations", organizations } };
@@ -175,7 +176,7 @@ internal sealed partial class PortableStorage
             else AtomicWrite(destination, bytes);
             DeleteOutlookHold(directory, id);
             AppendAudit(systemId, "OUTLOOK INTAKE CORRECTED BY OPERATOR: " + CleanLine(filename, 180) + " from " + CleanLine(sender, 254) + " (" + heldReason + ")" + (forUser.Length > 0 ? "; accepted for " + forUser : "") + "; organization " + chosen + "; " + (alreadyWaiting ? "the same file was already waiting for Sync as " + corrected : "copied to organization intake as " + corrected + " for Sync review") + "; no user record changed");
-            return OutlookHeldResponse(systemId, new Dictionary<string, object> { { "assigned", new Dictionary<string, object> { { "filename", corrected }, { "organization", chosen }, { "sender", sender }, { "receivedUtc", Convert.ToString(held["receivedUtc"]) } } } });
+            return OutlookHeldResponse(systemId, new Dictionary<string, object> { { "assigned", new Dictionary<string, object> { { "filename", corrected }, { "organization", chosen }, { "sender", sender }, { "receivedUtc", Convert.ToString(held["receivedUtc"]) } } } }, organizations);
         }
     }
 }
