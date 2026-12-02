@@ -3,8 +3,9 @@
 import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
 import {readSaarFormStatus,type SaarFormRequest} from '../application/saar-form-setup';
 import {ingestedSaarCandidates,linkIngestedSaars} from '../application/saar-ingest-link';
+import {readReceivedSaar,startFromReceivedSaar,type ReceivedSaar} from '../application/saar-received';
 import {SaarRequestActions} from './SaarRequestActions';
-import {cancelSaarRequest,createSaarRequest,daysAtSaarStage,delegationEmailFor,newSaarRequestProblems,saarRequestLabel,saarRequestWaitingOn,type NewSaarRequest,type SaarDesignationCode,type SaarRequest} from '../domain/saar-requests';
+import {cancelSaarRequest,createSaarRequest,daysAtSaarStage,delegationEmailFor,newSaarRequestProblems,saarFollowUpDays,saarFollowUpDue,saarQueueSummary,saarRequestLabel,saarRequestWaitingOn,type NewSaarRequest,type SaarDesignationCode,type SaarRequest} from '../domain/saar-requests';
 import {saarStageLabels,type SaarFieldMap} from '../domain/saar-stages';
 import type {SystemRecord,UserRecord} from '../domain/tracker-models';
 
@@ -41,11 +42,12 @@ export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Dat
   return()=>{active=false};
  },[system.id,canWrite]);
  const requests=useMemo(()=>system.saarRequests??[],[system.saarRequests]);
+ const[received,setReceived]=useState<ReceivedSaar&{filename:string}>(),receivedInput=useRef<HTMLInputElement>(null);
  const[showEnded,setShowEnded]=useState(false),[draft,setDraft]=useState<NewSaarRequest>(),[privilegedText,setPrivilegedText]=useState(''),[cancelling,setCancelling]=useState<{id:string;reason:string}>(),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
  const active=useMemo(()=>users.filter(user=>user.systemId===system.id&&!user.disabled).sort((left,right)=>`${left.last}, ${left.first}`.localeCompare(`${right.last}, ${right.first}`)),[users,system.id]);
  const organizations=useMemo(()=>[...new Set([...users.filter(user=>user.systemId===system.id).map(user=>user.organization),...(system.organizationContacts??[]).map(contact=>contact.organization)].filter(Boolean))].sort((left,right)=>left.localeCompare(right)),[users,system]);
  const shown=requests.filter(request=>showEnded||request.status==='open').sort((left,right)=>Number(left.status!=='open')-Number(right.status!=='open')||Date.parse(left.stageSince)-Date.parse(right.stageSince));
- const today=now(),stageLabel=(stage:keyof typeof saarStageLabels)=>`Waiting on ${saarStageLabels[stage]}`;
+ const today=now(),queue=saarQueueSummary(requests,today,stage=>`Waiting on ${saarStageLabels[stage]}`),stageLabel=(stage:keyof typeof saarStageLabels)=>`Waiting on ${saarStageLabels[stage]}`;
  const candidate=draft&&{...draft,privilegedTypes:draft.accountType==='Privileged'?privilegedText.split(',').map(value=>value.trim()).filter(Boolean):[]},problems=candidate?newSaarRequestProblems(candidate):[];
  const setPerson=(change:Partial<NewSaarRequest['person']>)=>setDraft(current=>current&&{...current,person:{...current.person,...change}});
  const chooseUser=(id:string)=>{const user=active.find(item=>item.id===id);setDraft(current=>current&&(user?{...current,userId:user.id,person:{...current.person,last:user.last,first:user.first,middle:user.middle,organization:user.organization,email:user.email}}:{...current,userId:undefined}))};
@@ -57,14 +59,32 @@ export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Dat
   catch(caught){setError(failure(caught,'Ingested SAARs could not be linked.'))}
   finally{setBusy(false)}
  };
+ const pickReceived=(file:File|undefined)=>{if(receivedInput.current)receivedInput.current.value='';if(!file||!map)return;void(async()=>{
+  setBusy(true);setError('');setMessage('');
+  try{
+   const read=await readReceivedSaar(new Uint8Array(await file.arrayBuffer()),map,{users,systemId:system.id,organizations});
+   setReceived({...read,filename:file.name.slice(0,200)});setPrivilegedText('');
+   setDraft({...(read.userId?{userId:read.userId}:{}),person:read.person,accountType:'General',privilegedTypes:[],justification:'As stated in Block 13 of the received SAAR.'});
+  }catch(caught){setError(failure(caught,'The received SAAR could not be read.'))}
+  finally{setBusy(false)}
+ })()};
+ const closeDraft=()=>{setDraft(undefined);setReceived(undefined);setPrivilegedText('')};
  const linkedOnOpen=useRef(false);
  useEffect(()=>{if(map&&!linkedOnOpen.current){linkedOnOpen.current=true;void linkIngested(false)}});
  const save=async(next:SaarRequest[],audit:string,done:string)=>{setBusy(true);setError('');setMessage('');try{await onSave(next,audit);setMessage(done);return true}catch(caught){setError(failure(caught,'The SAAR requests could not be saved.'));return false}finally{setBusy(false)}};
  const start=async()=>{
   if(!candidate)return;
+  if(received){
+   if(!send||!map)return;
+   setBusy(true);setError('');setMessage('');
+   try{const result=await startFromReceivedSaar(send,candidate,received,map,requests,{id:newId(),now:today.toISOString(),actor,filename:received.filename});await onSave([...requests,result.request],result.audit);setMessage(result.message);closeDraft()}
+   catch(caught){setError(failure(caught,'The SAAR request could not be started.'))}
+   finally{setBusy(false)}
+   return;
+  }
   let request:SaarRequest;try{request=createSaarRequest(candidate,{id:newId(),now:today.toISOString(),actor})}catch(caught){setError(failure(caught,'The SAAR request is incomplete.'));return}
   const access=request.accountType==='Privileged'?`Privileged (${request.privilegedTypes.join(', ')})`:'General',creator=request.delegatedTo?`delegated to ${request.delegatedTo.organization} (${request.delegatedTo.email})`:'created by the system owner';
-  if(await save([...requests,request],`SAAR REQUEST STARTED: ${saarRequestLabel(request)}; ${request.person.designation}; ${access}; account ${creator}${request.userId?'':'; new person'}`,`The SAAR request for ${saarRequestLabel(request)} is started. It waits on the requester's signature.`)){setDraft(undefined);setPrivilegedText('')}
+  if(await save([...requests,request],`SAAR REQUEST STARTED: ${saarRequestLabel(request)}; ${request.person.designation}; ${access}; account ${creator}${request.userId?'':'; new person'}`,`The SAAR request for ${saarRequestLabel(request)} is started. It waits on the requester's signature.`))closeDraft();
  };
  const cancel=async()=>{
   const request=requests.find(item=>item.id===cancelling?.id);if(!request||!cancelling)return;
@@ -78,18 +98,20 @@ export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Dat
   {error&&<p className="restore-warning" role="alert">{error}</p>}
   <div className="directory-actions">
    {canWrite&&!draft&&<button type="button" className="primary" disabled={busy} onClick={()=>{setDraft(blank);setError('');setMessage('')}}>Start SAAR Request…</button>}
+   {canWrite&&send&&!draft&&<label className="button-like"><input ref={receivedInput} type="file" accept="application/pdf,.pdf" aria-label="Start from Received SAAR" disabled={busy||!map} hidden onChange={event=>pickReceived(event.target.files?.[0])}/>Start from Received SAAR…</label>}
    {canWrite&&send&&readEvidence&&<button type="button" disabled={busy||!map} onClick={()=>void linkIngested(true)}>Check Ingested SAARs</button>}
    <label><input type="checkbox" checked={showEnded} onChange={event=>setShowEnded(event.target.checked)}/> Show closed and cancelled</label>
   </div>
   {canWrite&&draft&&<form className="saar-request-start" aria-label="Start SAAR Request" onSubmit={event=>{event.preventDefault();void start()}}>
-   <h4>Start SAAR Request</h4>
+   <h4>{received?'Start from Received SAAR':'Start SAAR Request'}</h4>
+   {received&&<p className="hint">{received.filename}: signed {received.signedStages.map(stage=>saarStageLabels[stage]).join(', ')||'nothing mapped'}. {received.next==='complete'?'Every mapped signature is present.':`Next: ${saarStageLabels[received.next]}.`} Check what RAPTOR read from the form, choose the account type, and start the request.{received.formOrganization?` The form names the organization "${received.formOrganization}"; choose the matching organization.`:''}</p>}
    <div className="form-grid">
     <label><span>Existing User</span><select aria-label="Existing User" value={draft.userId??''} onChange={event=>chooseUser(event.target.value)}><option value="">New person</option>{active.map(user=><option key={user.id} value={user.id}>{user.last}, {user.first} ({user.organization})</option>)}</select></label>
     <label><span>Last Name</span><input value={draft.person.last} maxLength={100} onChange={event=>setPerson({last:event.target.value})}/></label>
     <label><span>First Name</span><input value={draft.person.first} maxLength={100} onChange={event=>setPerson({first:event.target.value})}/></label>
     <label><span>Middle</span><input value={draft.person.middle} maxLength={10} onChange={event=>setPerson({middle:event.target.value})}/></label>
     <label><span>Organization</span><select aria-label="Organization" value={draft.person.organization} onChange={event=>setPerson({organization:event.target.value})}><option value="">Choose…</option>{organizations.map(organization=><option key={organization} value={organization}>{organization}</option>)}</select></label>
-    <label><span>Official Email</span><input type="email" value={draft.person.email} maxLength={254} onChange={event=>setPerson({email:event.target.value})}/></label>
+    <label><span>Official Email</span><input type="email" value={draft.person.email} maxLength={254} readOnly={!!received} onChange={event=>setPerson({email:event.target.value})}/></label>
     <label><span>MIL / CIV / CTR</span><select aria-label="MIL / CIV / CTR" value={draft.person.designation} onChange={event=>setPerson({designation:event.target.value as SaarDesignationCode})}><option value="">Choose…</option>{designations.map(value=><option key={value} value={value}>{value}</option>)}</select></label>
     <label><span>Account Type</span><select aria-label="Account Type" value={draft.accountType} onChange={event=>setDraft({...draft,accountType:event.target.value as NewSaarRequest['accountType']})}><option>General</option><option>Privileged</option></select></label>
     {draft.accountType==='Privileged'&&<label><span>Privileged Types</span><input aria-label="Privileged Types" placeholder="Admin, CM" value={privilegedText} maxLength={2000} onChange={event=>setPrivilegedText(event.target.value)}/></label>}
@@ -99,14 +121,15 @@ export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Dat
    </div>
    <label className="wide"><span>Justification for Access</span><textarea aria-label="Justification for Access" value={draft.justification} maxLength={2000} rows={3} onChange={event=>setDraft({...draft,justification:event.target.value})}/></label>
    {problems.length>0&&<ul className="hint">{problems.map(problem=><li key={problem}>{problem}</li>)}</ul>}
-   <div className="directory-actions"><button type="submit" className="primary" disabled={busy||problems.length>0}>{busy?'Saving…':'Start Request'}</button><button type="button" disabled={busy} onClick={()=>setDraft(undefined)}>Cancel</button></div>
+   <div className="directory-actions"><button type="submit" className="primary" disabled={busy||problems.length>0}>{busy?'Saving…':'Start Request'}</button><button type="button" disabled={busy} onClick={closeDraft}>Cancel</button></div>
   </form>}
+  {queue.length>0&&<ul className="saar-queue" aria-label="SAAR requests by who they wait on">{queue.map(line=><li key={line.waitingOn}>{line.waitingOn}: {line.count} (oldest {line.oldestDays} day{line.oldestDays===1?'':'s'}){line.followUps>0&&<strong> · {line.followUps} due a follow-up</strong>}</li>)}</ul>}
   {!shown.length?<div className="empty">{requests.length?'No open SAAR requests.':'No SAAR requests yet.'}</div>:<table className="saar-request-table"><thead><tr><th scope="col">Person</th><th scope="col">Access</th><th scope="col">Status</th><th scope="col">Days</th><th scope="col">Started</th>{canWrite&&<th scope="col"><span className="sr-only">Actions</span></th>}</tr></thead><tbody>
    {shown.map(request=><Fragment key={request.id}><tr>
     <th scope="row">{saarRequestLabel(request)}<br/><small>{request.person.email} · {request.person.designation}{request.userId?'':' · new person'}</small></th>
     <td>{request.accountType}{request.privilegedTypes.length?` (${request.privilegedTypes.join(', ')})`:''}{request.delegatedTo&&<><br/><small>Account by {request.delegatedTo.organization}</small></>}</td>
     <td>{saarRequestWaitingOn(request,stageLabel)}{request.endReason&&<><br/><small>{request.endReason}</small></>}</td>
-    <td>{request.status==='open'?daysAtSaarStage(request,today):'—'}</td>
+    <td>{request.status==='open'?daysAtSaarStage(request,today):'—'}{saarFollowUpDue(request,today)&&<><br/><small className="saar-follow-up" title={`No reply for ${saarFollowUpDays} days or more since the last draft for this stage`}>Follow up</small></>}</td>
     <td>{new Date(request.created).toLocaleDateString()}<br/><small>{request.createdBy}</small></td>
     {canWrite&&<td>{request.status==='open'&&(cancelling?.id===request.id?<span className="directory-actions"><input aria-label={`Reason for cancelling ${saarRequestLabel(request)}`} placeholder="Reason" value={cancelling.reason} maxLength={500} onChange={event=>setCancelling({id:request.id,reason:event.target.value})}/><button type="button" disabled={busy||!cancelling.reason.trim()} onClick={()=>void cancel()}>Cancel Request</button><button type="button" disabled={busy} onClick={()=>setCancelling(undefined)}>Keep</button></span>:<button type="button" disabled={busy} onClick={()=>setCancelling({id:request.id,reason:''})}>Cancel…</button>)}</td>}
    </tr>{canWrite&&send&&request.status==='open'&&<tr className="saar-request-route"><td colSpan={6}><SaarRequestActions request={request} send={send} map={map} contacts={system.organizationContacts??[]} systemName={system.name} systemOrganization={system.organization} actor={actor} now={now} onChange={(next,audit)=>onSave(requests.map(item=>item.id===next.id?next:item),audit)}/></td></tr>}</Fragment>)}

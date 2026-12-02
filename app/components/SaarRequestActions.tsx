@@ -4,7 +4,7 @@ import {useRef,useState} from 'react';
 import type {SaarFormRequest} from '../application/saar-form-setup';
 import {openSaarDraft,readReturnedSaarCopy,readSaarCopy,storeSaarCopy,suggestedSaarRecipient,withReturnedSaarCopy,withSaarDraft} from '../application/saar-routing';
 import type {OrganizationContact} from '../domain/organization-contacts';
-import {saarRequestLabel,type SaarRequest} from '../domain/saar-requests';
+import {firstSaarDraftForStage,lastSaarDraftForStage,saarRequestLabel,type SaarRequest} from '../domain/saar-requests';
 import {saarStageKeys,saarStageLabels,type SaarFieldMap,type SaarStageKey} from '../domain/saar-stages';
 
 const failure=(caught:unknown,fallback:string)=>caught instanceof Error?caught.message:fallback;
@@ -30,13 +30,19 @@ export type SaarRequestActionsProps={
 export function SaarRequestActions({request,send,map,contacts,systemName,systemOrganization,actor,now,onChange}:SaarRequestActionsProps){
  const waiting:SaarStageKey=request.stage==='complete'?'accountCreated':request.stage;
  const[stage,setStage]=useState<SaarStageKey>(waiting),[to,setTo]=useState(()=>suggestedSaarRecipient(request,waiting,contacts,systemOrganization)),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
- const input=useRef<HTMLInputElement>(null),label=saarRequestLabel(request);
+ const[seenStage,setSeenStage]=useState(request.stage);
+ if(seenStage!==request.stage){setSeenStage(request.stage);setStage(waiting);setTo(suggestedSaarRecipient(request,waiting,contacts,systemOrganization))}
+ const input=useRef<HTMLInputElement>(null),label=saarRequestLabel(request),followUp=!!firstSaarDraftForStage(request,stage),last=lastSaarDraftForStage(request);
+ const handOff=stage==='accountCreated'&&request.stage==='accountCreated';
+ const draftLabel=stage==='accountCreated'
+  ?followUp?'Follow Up on Account Creation':request.delegatedTo?`Send to ${request.delegatedTo.organization} for Account Creation`:'Send for Account Creation'
+  :followUp?'Prepare Follow-up Draft':'Prepare Outlook Draft';
  const run=async(work:()=>Promise<string>)=>{setBusy(true);setError('');setMessage('');try{setMessage(await work())}catch(caught){setError(failure(caught,'The SAAR request could not be updated.'))}finally{setBusy(false)}};
  const draft=()=>run(async()=>{
   if(!map)throw new Error('Set up this system\'s DD 2875 form in System Tools > DD 2875 Form first.');
   const receipt=await openSaarDraft(send,request,stage,to,systemName,map[stage]),at=now().toISOString(),attached=request.copies.at(-1)?`copy ${request.copies.at(-1)!.filename}`:'the blank DD 2875';
-  await onChange(withSaarDraft(request,stage,to,at,actor),`SAAR DRAFT PREPARED: ${label}; ${saarStageLabels[stage]}; to ${to.trim().toLowerCase()}; attached ${attached}${receipt.operationId?`; operation ${receipt.operationId}`:''}`);
-  return`Outlook draft queued to ${to.trim()} with ${attached} attached. Review and send it from Outlook.`;
+  await onChange(withSaarDraft(request,stage,to,at,actor),`SAAR DRAFT PREPARED: ${label}; ${saarStageLabels[stage]}${followUp?'; follow-up':''}; to ${to.trim().toLowerCase()}; attached ${attached}${receipt.operationId?`; operation ${receipt.operationId}`:''}`);
+  return`${followUp?'Follow-up draft':'Outlook draft'} queued to ${to.trim()} with ${attached} attached. Review and send it from Outlook.`;
  });
  const addCopy=(file:File|undefined)=>{if(input.current)input.current.value='';if(!file)return;void run(async()=>{
   if(!map)throw new Error('Set up this system\'s DD 2875 form in System Tools > DD 2875 Form first.');
@@ -54,10 +60,12 @@ export function SaarRequestActions({request,send,map,contacts,systemName,systemO
  return <div className="saar-request-actions">
   {message&&<p className="hint" role="status">{message}</p>}
   {error&&<p className="restore-warning" role="alert">{error}</p>}
+  {handOff&&<p className="hint">Every approval is signed. {request.delegatedTo?`${request.delegatedTo.organization} creates the account and returns the completed SAAR.`:'Send it to whoever creates the account; they sign Part IV "Created By" and return it.'}</p>}
+  {last&&<p className="hint">Last draft for {saarStageLabels[last.stage]}: {new Date(last.at).toLocaleDateString()} to {last.to}.</p>}
   <div className="directory-actions">
    <label><span>Stage</span><select aria-label={`Stage to route for ${label}`} value={stage} disabled={busy} onChange={event=>{const next=event.target.value as SaarStageKey;setStage(next);setTo(suggestedSaarRecipient(request,next,contacts,systemOrganization))}}>{saarStageKeys.filter(key=>!map||!!map[key]).map(key=><option key={key} value={key}>{saarStageLabels[key]}</option>)}</select></label>
    <label><span>To</span><input type="email" aria-label={`Signer email for ${label}`} value={to} maxLength={254} disabled={busy} onChange={event=>setTo(event.target.value)}/></label>
-   <button type="button" disabled={busy||!to.trim()} onClick={()=>void draft()}>Prepare Outlook Draft</button>
+   <button type="button" className={handOff?'primary':undefined} disabled={busy||!to.trim()} onClick={()=>void draft()}>{draftLabel}</button>
    <label className="button-like"><input ref={input} type="file" accept="application/pdf,.pdf" aria-label={`Add Returned Copy for ${label}`} disabled={busy} hidden onChange={event=>addCopy(event.target.files?.[0])}/>{busy?'Working…':'Add Returned Copy…'}</label>
   </div>
   {(request.copies.length>0||request.drafts.length>0)&&<details><summary>History ({request.copies.length} cop{request.copies.length===1?'y':'ies'}, {request.drafts.length} draft{request.drafts.length===1?'':'s'})</summary><ul>
