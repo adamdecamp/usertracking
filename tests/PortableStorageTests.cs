@@ -201,6 +201,34 @@ internal static class PortableStorageTests
         Assert(read["sync"] == null && read["reconciliation"] == null, "Clearing a saved result must be idempotent.");
     }
 
+    private static void RunSaarFormSetting(PortableStorage storage, string sharedRoot)
+    {
+        Func<Action, bool> rejected = action => { try { action(); return false; } catch (InvalidDataException) { return true; } };
+        Func<object, Dictionary<string, object>> map = extra => { var value = new Dictionary<string, object> { { "requester", "11 USER SIGNATURE" }, { "supervisor", "18 SUPERVISOR SIGNATURE" }, { "isso", "21 IAO SIGNATURE" }, { "securityManager", "32 SECURITY MANAGER SIGNATURE" }, { "accountCreated", "CREATED BY SIGNATURE" } }; if (extra is KeyValuePair<string, object>) { var pair = (KeyValuePair<string, object>)extra; if (pair.Value == null) value.Remove(pair.Key); else value[pair.Key] = pair.Value; } return value; };
+        Assert(PortableStorage.ValidSaarFieldMap(map(null)).Count == 5 && PortableStorage.ValidSaarFieldMap(map(new KeyValuePair<string, object>("informationOwner", ""))).Count == 5, "A complete map is accepted, and an Information Owner stage left blank is dropped.");
+        Assert(rejected(() => PortableStorage.ValidSaarFieldMap(map(new KeyValuePair<string, object>("securityManager", null)))), "Every required stage needs a signature field.");
+        Assert(rejected(() => PortableStorage.ValidSaarFieldMap(map(new KeyValuePair<string, object>("approver", "X")))), "An unknown stage is rejected.");
+        Assert(rejected(() => PortableStorage.ValidSaarFieldMap(map(new KeyValuePair<string, object>("isso", "18 SUPERVISOR SIGNATURE")))), "One signature field cannot mark two stages.");
+        Assert(rejected(() => PortableStorage.ValidSaarFieldMap(map(new KeyValuePair<string, object>("isso", "IAO\r\nSIGNATURE")))) && rejected(() => PortableStorage.ValidSaarFieldMap(map(new KeyValuePair<string, object>("isso", new string('x', 301))))) && rejected(() => PortableStorage.ValidSaarFieldMap(null)), "Control characters, overlong names and a missing map are rejected.");
+        string pdfPath = Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormFilename), mapPath = Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormMapFilename);
+        Assert(storage.SaarFormSetting("mapping-key", "GET", null) == "{\"configured\":false}", "A system with no form reports that none is set up.");
+        byte[] pdf = PdfBytes();string hash;using (var sha = SHA256.Create()) hash = String.Concat(sha.ComputeHash(pdf).Select(value => value.ToString("x2", CultureInfo.InvariantCulture)));
+        Func<object, object, object, byte[]> body = (bytes, sha256, fields) => Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "pdf", bytes }, { "sha256", sha256 }, { "map", fields } }));
+        Assert(rejected(() => storage.SaarFormSetting("mapping-key", "POST", body(Convert.ToBase64String(pdf), new string('0', 64), map(null)))), "A form whose hash does not match is refused.");
+        Assert(rejected(() => storage.SaarFormSetting("mapping-key", "POST", body(Convert.ToBase64String(Encoding.ASCII.GetBytes("not a pdf")), hash, map(null)))) && rejected(() => storage.SaarFormSetting("mapping-key", "POST", body("***", hash, map(null)))) && rejected(() => storage.SaarFormSetting("mapping-key", "POST", Encoding.UTF8.GetBytes("{"))), "Non-PDF bytes, bad base64 and bad JSON are refused.");
+        Assert(rejected(() => storage.SaarFormSetting("mapping-key", "POST", body(Convert.ToBase64String(pdf), hash, map(new KeyValuePair<string, object>("requester", null))))) && !File.Exists(pdfPath) && !File.Exists(mapPath), "A refused form writes nothing.");
+        var status = (Dictionary<string, object>)Json.DeserializeObject(storage.SaarFormSetting("mapping-key", "POST", body(Convert.ToBase64String(pdf), hash, map(new KeyValuePair<string, object>("informationOwner", "")))));
+        Assert(Equals(status["configured"], true) && Convert.ToString(status["sha256"]) == hash && Convert.ToInt64(status["size"]) == pdf.Length && ((Dictionary<string, object>)status["map"]).Count == 5 && File.ReadAllBytes(pdfPath).SequenceEqual(pdf), "A valid form is stored in Template with its map and reported as set up.");
+        Assert(((Func<string, bool>)(audit => audit.Contains("DD 2875 FORM SET: Template") && audit.Contains("; SHA-256 " + hash)))(storage.ReadAuditLogs("mapping-key")), "Setting the form is audited with its hash.");
+        Assert(storage.SaarFormSetting("mapping-key", "GET", null).Contains("\"configured\":true"), "The stored form reads back as set up.");
+        File.AppendAllText(pdfPath, "% edited by hand\n");
+        status = (Dictionary<string, object>)Json.DeserializeObject(storage.SaarFormSetting("mapping-key", "GET", null));
+        Assert(Equals(status["configured"], false) && Convert.ToString(status["problem"]).Contains("changed after it was set up"), "A form changed after setup is no longer read with the old map.");
+        File.WriteAllText(mapPath, "not json");
+        Assert(Convert.ToString(((Dictionary<string, object>)Json.DeserializeObject(storage.SaarFormSetting("mapping-key", "GET", null)))["problem"]).Contains("unreadable"), "An unreadable map is reported, not trusted.");
+        File.Delete(pdfPath);File.Delete(mapPath);
+    }
+
     private static void RunIndividualEmailCc()
     {
         Func<Action, bool> rejected = action => { try { action(); return false; } catch (InvalidDataException) { return true; } };
@@ -948,6 +976,7 @@ internal static class PortableStorageTests
         string syncCheckpoint = Json.Serialize(new Dictionary<string, object> { { "version", 1 }, { "systemId", "mapping-key" }, { "runId", "11111111-1111-4111-8111-111111111111" }, { "mode", "Daily Sync" }, { "scope", "Entire System" }, { "stage", "Discovery" }, { "startedAtUtc", "2026-10-21T12:00:00.000Z" }, { "updatedAtUtc", "2026-10-21T12:01:00.000Z" }, { "processed", 10 }, { "total", 20 }, { "message", "Discovery in progress." }, { "recoverable", true } });
         Assert(storage.SaveSyncJob("mapping-key", Encoding.UTF8.GetBytes(syncCheckpoint)).Contains("\"saved\":true") && storage.ReadSyncJob("mapping-key").Contains("\"stage\":\"Discovery\""), "The DPAPI-protected Sync checkpoint should round-trip through strict validation.");storage.ClearSyncJob("mapping-key");Assert(storage.ReadSyncJob("mapping-key").Contains("\"checkpoint\":null"), "Clearing a completed Sync checkpoint should be idempotent.");
         RunLastResultsStore(storage, root);
+        RunSaarFormSetting(storage, root);
         Assert(!File.Exists(Path.Combine(root, "information-system-user-tracker.json")) && File.Exists(Path.Combine(root, "System", "information-system-user-tracker.json")) && !File.Exists(Path.Combine(root, "tracker-document-renamer-queue.json")) && File.Exists(Path.Combine(root, "System", "tracker-document-renamer-queue.json")) && !File.Exists(Path.Combine(root, "tracker-active-session.json")) && File.Exists(Path.Combine(root, "System", "tracker-active-session.json")), "Mapping should migrate legacy operational JSON files into System without losing them.");
         Assert(Directory.Exists(Path.Combine(root, "Organizations")), "Mapping should create the top-level Organizations folder.");
         string templateDirectory = Path.Combine(root, "Template"), agreementTemplate = Path.Combine(templateDirectory, "Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf"), placeholderQualificationMemo = Path.Combine(templateDirectory, "Last_First_(Org)_8140_Qualification_Memo_DDMMMYYYY.pdf"), olderQualificationMemo = Path.Combine(templateDirectory, "Last_First_(Org)_8140_Qualification_Memo_01JAN2026.pdf"), currentQualificationMemo = Path.Combine(templateDirectory, "Last_First_(ORG)_8140_Qualification_Memo_26AUG2026.pdf");
