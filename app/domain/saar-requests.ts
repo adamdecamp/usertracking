@@ -150,6 +150,18 @@ export function cancelSaarRequest(request:SaarRequest,context:{now:string;actor:
  return{...request,status:'cancelled',ended:context.now,endedBy:context.actor,endReason:reason};
 }
 
+/**
+ * Keeps a system's requests within the manifest limit by dropping the requests that ended longest ago; the audit log
+ * keeps how each ended. Refuses when open requests alone would exceed the limit, so nothing in progress is lost.
+ */
+export function withinSaarRequestLimit(requests:readonly SaarRequest[]):{requests:SaarRequest[];removed:number}{
+ const excess=requests.length-saarRequestLimit;if(excess<=0)return{requests:[...requests],removed:0};
+ const ended=requests.filter(request=>request.status!=='open').sort((left,right)=>Date.parse(left.ended??left.created)-Date.parse(right.ended??right.created));
+ if(ended.length<excess)throw new Error(`This system already has ${saarRequestLimit.toLocaleString('en-US')} open SAAR requests. Close or cancel some before starting more.`);
+ const removed=new Set(ended.slice(0,excess));
+ return{requests:requests.filter(request=>!removed.has(request)),removed:excess};
+}
+
 /** Whole days the request has waited on its current stage, for the tracker. */
 export function daysAtSaarStage(request:SaarRequest,now:Date):number{
  return Math.max(0,Math.floor((now.getTime()-Date.parse(request.stageSince))/86_400_000));
