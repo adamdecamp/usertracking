@@ -1,0 +1,98 @@
+import {sha256Bytes} from '../backup-utils.ts';
+import type {OrganizationContact} from '../domain/organization-contacts.ts';
+import {saarRequestLabel,type SaarRequest,type SaarRequestCopy} from '../domain/saar-requests.ts';
+import {nextSaarStage,saarStageLabels,signedSaarStages,type SaarFieldMap,type SaarStageKey} from '../domain/saar-stages.ts';
+import {decodeOperationReceipt} from '../infrastructure/portable-contracts.ts';
+import {decodeJsonResponse} from '../infrastructure/runtime-decoders.ts';
+import {readSaarFormFields,readSaarSignatureFields} from '../saar-form-utils.ts';
+import type {SaarFormRequest} from './saar-form-setup.ts';
+
+const lower=(value:string)=>value.trim().toLowerCase();
+const contactEmail=(contacts:readonly OrganizationContact[],organization:string,positions:readonly string[])=>{
+ for(const position of positions){const contact=contacts.find(item=>lower(item.organization)===lower(organization)&&item.position===position&&item.methods.some(method=>method.type==='Email'));if(contact)return contact.methods.find(method=>method.type==='Email')!.value}
+ return'';
+};
+
+/** Contact positions that usually sign each stage, checked in order, for the suggested recipient. */
+const stagePositions:Record<SaarStageKey,readonly string[]>={requester:[],supervisor:['Program Manager'],informationOwner:['Program Manager'],isso:['ISSM','ISSO'],securityManager:['CPSO/FSO/GSSO'],accountCreated:['System Administrator']};
+
+/**
+ * Who the Outlook draft for a stage is suggested to go to; the operator can change it. The requester signs first; a
+ * delegated organization signs Part IV at its return address; other stages use the person's organization contacts
+ * (the system owner's organization for Part IV).
+ */
+export function suggestedSaarRecipient(request:SaarRequest,stage:SaarStageKey,contacts:readonly OrganizationContact[],systemOrganization:string):string{
+ if(stage==='requester')return request.person.email;
+ if(stage==='accountCreated')return request.delegatedTo?.email??contactEmail(contacts,systemOrganization,stagePositions.accountCreated);
+ return contactEmail(contacts,request.person.organization,stagePositions[stage]);
+}
+
+/** The attachment name signers see for a stored copy: the person's name, the stage it is for, and the copy number. */
+export function saarCopyAttachmentName(request:SaarRequest,copy:SaarRequestCopy):string{
+ const part=(value:string)=>value.replace(/[^A-Za-z0-9 ()-]+/g,' ').replace(/\s+/g,' ').trim().replace(/ /g,'_').slice(0,40)||'X';
+ return `${part(request.person.last)}_${part(request.person.first)}_(${part(request.person.organization)})_SAAR_copy_${copy.filename}`;
+}
+
+export function saarDraftMessage(request:SaarRequest,stage:SaarStageKey,systemName:string,fieldName?:string){
+ const who=saarRequestLabel(request),label=saarStageLabels[stage];
+ const subject=`SAAR for ${who}: ${label} signature needed`.slice(0,200);
+ const lines=stage==='requester'
+  ?[`A SAAR (DD 2875) for ${systemName} access is attached for ${request.person.first} ${request.person.last}.`,'',`Please complete your part of the form, sign it digitally with your CAC${fieldName?` in the "${fieldName}" field`:''}, and reply with the signed PDF attached.`,'',`Requested access: ${request.accountType}${request.privilegedTypes.length?` (${request.privilegedTypes.join(', ')})`:''}.`]
+  :stage==='accountCreated'&&request.delegatedTo
+   ?[`The attached SAAR (DD 2875) for ${who} is ready for account creation on ${systemName}.`,'',`Please create the account, sign Part IV "Created By"${fieldName?` (the "${fieldName}" field)`:''}, and reply with the completed SAAR attached.`]
+   :[`The attached SAAR (DD 2875) for ${who} needs the ${label} signature for ${systemName} access.`,'',`Please review it, sign digitally with your CAC${fieldName?` in the "${fieldName}" field`:''}, and reply with the signed PDF attached.`];
+ return{subject,body:[...lines,'','Please do not change fields that are already signed.'].join('\n')};
+}
+
+/**
+ * Opens an Outlook draft for one stage. The first draft attaches the system's blank DD 2875; later drafts attach the
+ * latest stored copy, so each signer receives the earlier signatures. RAPTOR never sends the message.
+ */
+export async function openSaarDraft(send:SaarFormRequest,request:SaarRequest,stage:SaarStageKey,to:string,systemName:string,fieldName?:string){
+ if(!/^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(to.trim()))throw new Error('Enter the email address of the person who signs this stage.');
+ const latest=request.copies.at(-1),{subject,body}=saarDraftMessage(request,stage,systemName,fieldName);
+ const attachment=latest?{saarRequest:request.id,saarFile:latest.filename,saarAttachmentName:saarCopyAttachmentName(request,latest)}:{templateTypes:['saar-form']};
+ const response=await send('outlook-draft',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to:to.trim(),subject,body,...attachment})});
+ return decodeJsonResponse(response,'Outlook draft',decodeOperationReceipt);
+}
+
+/** Records a prepared draft on the request, keeping the newest 100. */
+export function withSaarDraft(request:SaarRequest,stage:SaarStageKey,to:string,at:string,by:string):SaarRequest{
+ return{...request,drafts:[...request.drafts,{stage,to:lower(to),at,by}].slice(-100)};
+}
+
+export type ReturnedSaarCopy={bytes:Uint8Array;signedFieldNames:string[];formFieldOrder:string[];email?:string};
+
+/** Reads a returned copy: which signature fields are signed and whose SAAR it is. Refuses a different form or person. */
+export async function readReturnedSaarCopy(bytes:Uint8Array,map:SaarFieldMap,request:SaarRequest):Promise<ReturnedSaarCopy>{
+ if(!bytes.length||bytes.length>25*1024*1024)throw new Error('Choose a signed SAAR PDF of up to 25 MB.');
+ const fields=await readSaarSignatureFields(bytes),names=fields.map(field=>field.name),missing=Object.values(map).filter((name):name is string=>!!name&&!names.includes(name));
+ if(missing.length)throw new Error(`This PDF is not this system's DD 2875: it has no signature field named ${missing.map(name=>`"${name}"`).join(', ')}.`);
+ const read=await readSaarFormFields(bytes).catch(()=>undefined),email=read?.email?.trim().toLowerCase();
+ if(email&&email!==lower(request.person.email))throw new Error(`This SAAR is for ${email}, not ${request.person.email}. Choose the copy for ${saarRequestLabel(request)}.`);
+ return{bytes,signedFieldNames:fields.filter(field=>field.signed).map(field=>field.name),formFieldOrder:names,...(email?{email}:{})};
+}
+
+/** Applies a stored copy to the request: records it and moves the request to the first unsigned stage. */
+export function withReturnedSaarCopy(request:SaarRequest,copy:{filename:string;sha256:string},read:ReturnedSaarCopy,map:SaarFieldMap,at:string,by:string):SaarRequest{
+ if(request.status!=='open')throw new Error('Only an open SAAR request takes returned copies.');
+ const signedStages=signedSaarStages(map,read.signedFieldNames,read.formFieldOrder),stage=nextSaarStage(map,read.signedFieldNames,read.formFieldOrder);
+ return{...request,copies:[...request.copies,{filename:copy.filename,sha256:copy.sha256,received:at,receivedBy:by,signedStages}],stage,stageSince:stage===request.stage?request.stageSince:at};
+}
+
+/** Reads a stored copy back and checks it is the copy the request recorded. */
+export async function readSaarCopy(send:SaarFormRequest,request:SaarRequest,filename:string):Promise<Uint8Array>{
+ const copy=request.copies.find(item=>item.filename===filename);if(!copy)throw new Error('That copy is not recorded on this SAAR request.');
+ const response=await send(`saar-file?request=${encodeURIComponent(request.id)}&file=${encodeURIComponent(filename)}`);
+ if(!response.ok)throw new Error((await response.text().catch(()=>'')).slice(0,300)||'The SAAR copy could not be read.');
+ const bytes=new Uint8Array(await response.arrayBuffer());
+ if(await sha256Bytes(bytes)!==copy.sha256)throw new Error(`Copy ${filename} no longer matches the SHA-256 recorded when it was added.`);
+ return bytes;
+}
+
+/** Stores the returned copy in System\SAAR In Progress\<request id>\ and returns where it went. */
+export async function storeSaarCopy(send:SaarFormRequest,request:SaarRequest,bytes:Uint8Array):Promise<{filename:string;sha256:string}>{
+ const sha256=await sha256Bytes(bytes),response=await send(`saar-copy?request=${encodeURIComponent(request.id)}&sha256=${sha256}`,{method:'POST',headers:{'Content-Type':'application/pdf'},body:bytes as BodyInit});
+ const stored=await decodeJsonResponse(response,'SAAR copy',value=>{const record=value as {filename?:unknown;sha256?:unknown};if(typeof record?.filename!=='string'||!/^[0-9]{2}\.pdf$/.test(record.filename)||record.sha256!==sha256)throw new Error('The launcher did not confirm the stored SAAR copy.');return{filename:record.filename,sha256}});
+ return stored;
+}

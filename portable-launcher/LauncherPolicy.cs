@@ -99,6 +99,7 @@ internal static class LauncherPolicy
             || String.Equals(action, "evidence-pdf-status", StringComparison.Ordinal)
             || String.Equals(action, "evidence-exists", StringComparison.Ordinal)
             || String.Equals(action, "saar-form", StringComparison.Ordinal)
+            || String.Equals(action, "saar-file", StringComparison.Ordinal)
             || String.Equals(action, "backups", StringComparison.Ordinal);
     }
 
@@ -119,6 +120,7 @@ internal static class LauncherPolicy
         if (action == "outlook-intake") return 2L * MiB;
         if (action == "outlook-sender" || action == "outlook-held") return 4L * KiB;
         if (action == "saar-form") return 40L * MiB;
+        if (action == "saar-copy") return 26L * MiB;
         if (action == "renamer-queue") return 20L * MiB;
         if (action == "restore-active") return 10L * MiB;
         if (action == "organize-batch" || action == "normalize-batch" || action == "evidence-batch") return 256L * KiB;
