@@ -68,6 +68,7 @@ tests/saar-requests.test.ts
 tests/saar-routing.test.ts
 tests/saar-ingest-link.test.ts
 tests/saar-received.test.ts
+tests/saar-closeout.test.ts
 tests/operation-timeout.test.ts
 tests/portable-request-utils.test.ts
 tests/snapshot-date-zone.test.ts

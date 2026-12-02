@@ -39,14 +39,14 @@ export function SaarFormSetup({systemId,request,canWrite}:{systemId:string;reque
  };
  const fieldNames=chosen?.analysis.fields.map(field=>field.name)??[],problems=chosen?saarFieldMapProblems(map,fieldNames):[];
  return <section className="saar-form-setup" aria-label="DD 2875 Form">
-  <p className="hint">RAPTOR fills this blank DD 2875 for each SAAR request and tracks each signature stage from the signature field chosen for it. Use the current official form. Signers still sign in their own PDF reader; RAPTOR never signs.</p>
+  <p className="hint">RAPTOR attaches this blank DD 2875 to the first draft of a SAAR request, checks that returned copies are this form, and tracks each signature stage from the signature field chosen for it. Use the current official form. Signers still sign in their own PDF reader; RAPTOR never signs.</p>
   {status?.configured&&<div className="audit-summary"><span><b>Set Up</b>Template\{status.filename}</span><span><b>{new Date(status.saved).toLocaleString()}</b>Saved</span><span><b>{status.sha256.slice(0,12)}…</b>SHA-256</span></div>}
   {status?.configured&&<ul className="saar-stage-map">{saarStageKeys.map(stage=><li key={stage}><b>{saarStageLabels[stage]}</b> <span>{status.map[stage]??'Not on this form'}</span></li>)}</ul>}
   {status&&!status.configured&&<p className={status.problem?'restore-warning':'hint'} role={status.problem?'alert':undefined}>{status.problem??'No DD 2875 form is set up for this system yet.'}</p>}
   {message&&<p className="hint" role="status">{message}</p>}
   {error&&<p className="restore-warning" role="alert">{error}</p>}
   {canWrite&&request&&<>
-   <div className="directory-actions"><label className="button-like"><input ref={input} type="file" accept="application/pdf,.pdf" aria-label="Choose Blank DD 2875" disabled={busy} onChange={event=>void choose(event.target.files?.[0])} hidden/>{busy&&!chosen?'Reading…':status?.configured?'Replace Blank DD 2875…':'Choose Blank DD 2875…'}</label></div>
+   <div className="directory-actions"><input ref={input} type="file" accept="application/pdf,.pdf" aria-label="Choose Blank DD 2875" disabled={busy} onChange={event=>void choose(event.target.files?.[0])} hidden/><button type="button" disabled={busy} onClick={()=>input.current?.click()}>{busy&&!chosen?'Reading…':status?.configured?'Replace Blank DD 2875…':'Choose Blank DD 2875…'}</button></div>
    {chosen&&<>
     <h4>Signature Fields in {chosen.name}</h4>
     <p className="hint">Choose the signature field each stage signs. Suggestions come from your form&apos;s field names; check each one against the form. Signing order follows the form, with Part IV last.</p>
