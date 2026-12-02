@@ -6,6 +6,7 @@ import {ingestedSaarCandidates,linkIngestedSaars,saarRequestUser} from '../appli
 import {readReceivedSaar,startFromReceivedSaar,type ReceivedSaar} from '../application/saar-received';
 import {closeSaarRequest,completedSaarCopy,completedSaarHandoffName,saarCloseOutEvidence} from '../application/saar-closeout';
 import {readSaarCopy} from '../application/saar-routing';
+import {addReturnedSaars,maxReturnedSaarBatch,type ReturnedSaarOutcome} from '../application/saar-batch-returns';
 import {readSaarFormFields} from '../saar-form-utils';
 import {SaarRequestActions} from './SaarRequestActions';
 import {cancelSaarRequest,createSaarRequest,daysAtSaarStage,delegationEmailFor,newSaarRequestProblems,saarFollowUpDays,saarFollowUpDue,saarQueueSummary,saarRequestLabel,saarRequestWaitingOn,type NewSaarRequest,type SaarDesignationCode,type SaarRequest} from '../domain/saar-requests';
@@ -48,6 +49,19 @@ export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Dat
  },[system.id,canWrite]);
  const requests=useMemo(()=>system.saarRequests??[],[system.saarRequests]);
  const[received,setReceived]=useState<ReceivedSaar&{filename:string}>(),receivedInput=useRef<HTMLInputElement>(null);
+ const returnedInput=useRef<HTMLInputElement>(null),[returnedOutcomes,setReturnedOutcomes]=useState<ReturnedSaarOutcome[]>();
+ // Many returned SAARs at once: each is matched to its person's open request by the email on the form.
+ const pickReturned=(list:FileList|null)=>{const files=[...(list??[])];if(returnedInput.current)returnedInput.current.value='';if(!files.length||!send||!map)return;void(async()=>{
+  setBusy(true);setError('');setMessage('');setReturnedOutcomes(undefined);
+  try{
+   if(files.length>maxReturnedSaarBatch)throw new Error(`Choose up to ${maxReturnedSaarBatch} SAARs at a time.`);
+   const read=await Promise.all(files.map(async file=>({name:file.name,bytes:new Uint8Array(await file.arrayBuffer())})));
+   const result=await addReturnedSaars(send,read,requests,map,{now:()=>now().toISOString(),actor,onApplied:(next,audit)=>onSave(next,audit)});
+   const added=result.outcomes.filter(item=>item.added).length;
+   setReturnedOutcomes(result.outcomes);setMessage(`Added ${added} of ${files.length} returned SAAR${files.length===1?'':'s'}.`);
+  }catch(caught){setError(failure(caught,'The returned SAARs could not be added.'))}
+  finally{setBusy(false)}
+ })()};
  const[showEnded,setShowEnded]=useState(false),[draft,setDraft]=useState<NewSaarRequest>(),[privilegedText,setPrivilegedText]=useState(''),[cancelling,setCancelling]=useState<{id:string;reason:string}>(),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
  const active=useMemo(()=>users.filter(user=>user.systemId===system.id&&!user.disabled).sort((left,right)=>`${left.last}, ${left.first}`.localeCompare(`${right.last}, ${right.first}`)),[users,system.id]);
  const organizations=useMemo(()=>[...new Set([...users.filter(user=>user.systemId===system.id).map(user=>user.organization),...(system.organizationContacts??[]).map(contact=>contact.organization)].filter(Boolean))].sort((left,right)=>left.localeCompare(right)),[users,system]);
@@ -113,9 +127,11 @@ export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Dat
   {canWrite&&send&&formProblem&&<p className="hint">{formProblem}</p>}
   {message&&<p className="hint" role="status">{message}</p>}
   {error&&<p className="restore-warning" role="alert">{error}</p>}
+  {returnedOutcomes&&<ul className="hint saar-batch-outcomes" aria-label="Returned SAARs">{returnedOutcomes.map((item,index)=><li key={`${index}:${item.file}`}>{item.added?'Added':'Not added'}: <b>{item.file}</b> {item.message}</li>)}</ul>}
   <div className="directory-actions">
    {canWrite&&!draft&&<button type="button" className="primary" disabled={busy} onClick={()=>{setDraft(blank);setError('');setMessage('')}}>Start SAAR Request…</button>}
    {canWrite&&send&&!draft&&<><input ref={receivedInput} type="file" accept="application/pdf,.pdf" aria-label="Start from Received SAAR" disabled={busy||!map} hidden onChange={event=>pickReceived(event.target.files?.[0])}/><button type="button" disabled={busy||!map} title={map?undefined:'Set up the DD 2875 form in System Tools first'} onClick={()=>receivedInput.current?.click()}>Start from Received SAAR…</button></>}
+   {canWrite&&send&&!draft&&<><input ref={returnedInput} type="file" accept="application/pdf,.pdf" multiple aria-label="Add Returned SAARs" disabled={busy||!map} hidden onChange={event=>pickReturned(event.target.files)}/><button type="button" disabled={busy||!map} title={map?'Choose one or more signed SAARs; each goes to the open request with its email':'Set up the DD 2875 form in System Tools first'} onClick={()=>returnedInput.current?.click()}>Add Returned SAARs…</button></>}
    {canWrite&&send&&readEvidence&&<button type="button" disabled={busy||!map} onClick={()=>void linkIngested(true)}>Check Ingested SAARs</button>}
    <label><input type="checkbox" checked={showEnded} onChange={event=>setShowEnded(event.target.checked)}/> Show closed and cancelled</label>
   </div>
