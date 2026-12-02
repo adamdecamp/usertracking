@@ -1,0 +1,80 @@
+import type {OrganizationContact} from '../domain/organization-contacts.ts';
+import {firstSaarDraftForStage,saarRequestLabel,type SaarRequest} from '../domain/saar-requests.ts';
+import {decodeOperationReceipt} from '../infrastructure/portable-contracts.ts';
+import {decodeJsonResponse} from '../infrastructure/runtime-decoders.ts';
+import type {SaarFormRequest} from './saar-form-setup.ts';
+import {saarCopyAttachmentName,suggestedSaarRecipient,withSaarDraft} from './saar-routing.ts';
+
+/** Most SAARs one account-creation draft attaches; the launcher refuses more. */
+export const maxSaarCopiesPerDraft=25;
+
+/** The SAARs that go to one account creator in one Outlook draft. */
+export type AccountCreationBatch={key:string;to:string;organization:string;delegated:boolean;requests:SaarRequest[]};
+
+const lower=(value:string)=>value.trim().toLowerCase();
+
+/**
+ * Groups every open request that has its approvals and has not yet been sent for account creation by who creates the
+ * account: a delegated organization's return address, or the system owner's System Administrator contact. Each group
+ * becomes one draft, split at 25 SAARs. A group with no known recipient has a blank To for the operator to fill in;
+ * requests already sent are followed up one at a time from their own rows.
+ */
+export function accountCreationBatches(requests:readonly SaarRequest[],contacts:readonly OrganizationContact[],systemOrganization:string):AccountCreationBatch[]{
+ const groups=new Map<string,{to:string;organization:string;delegated:boolean;requests:SaarRequest[]}>();
+ const ready=requests.filter(request=>request.status==='open'&&request.stage==='accountCreated'&&request.copies.length>0&&!firstSaarDraftForStage(request,'accountCreated'));
+ for(const request of [...ready].sort((left,right)=>Date.parse(left.stageSince)-Date.parse(right.stageSince))){
+  const to=lower(suggestedSaarRecipient(request,'accountCreated',contacts,systemOrganization));
+  const organization=request.delegatedTo?.organization??systemOrganization,key=to||`?${lower(organization)}`,group=groups.get(key)??{to,organization,delegated:!!request.delegatedTo,requests:[]};
+  group.requests.push(request);groups.set(key,group);
+ }
+ const batches:AccountCreationBatch[]=[];
+ for(const [key,group] of [...groups.entries()].sort(([,left],[,right])=>left.organization.localeCompare(right.organization)||left.to.localeCompare(right.to))){
+  for(let start=0;start<group.requests.length;start+=maxSaarCopiesPerDraft){
+   const part=Math.floor(start/maxSaarCopiesPerDraft);
+   batches.push({key:`${key}#${part}`,to:group.to,organization:group.organization,delegated:group.delegated,requests:group.requests.slice(start,start+maxSaarCopiesPerDraft)});
+  }
+ }
+ return batches;
+}
+
+/** The latest copy of each request under a distinct attachment name, so two people with the same name never replace each other. */
+export function accountCreationAttachments(requests:readonly SaarRequest[]):{request:string;file:string;name:string}[]{
+ const used=new Set<string>();
+ return requests.map(request=>{
+  const latest=request.copies.at(-1);if(!latest)throw new Error(`${saarRequestLabel(request)} has no stored SAAR copy to send.`);
+  const base=saarCopyAttachmentName(request,latest);let name=base;
+  for(let index=2;used.has(name.toLowerCase());index++)name=base.replace(/\.pdf$/i,`_${index}.pdf`);
+  used.add(name.toLowerCase());
+  return{request:request.id,file:latest.filename,name};
+ });
+}
+
+export function accountCreationDraftMessage(requests:readonly SaarRequest[],systemName:string,fieldName?:string){
+ const count=requests.length,people=`${count} ${count===1?'person':'people'}`;
+ const subject=`SAARs for account creation on ${systemName}: ${people}`.slice(0,200);
+ const lines=[
+  `The attached SAAR${count===1?'':'s'} (DD 2875) for ${people} ${count===1?'has':'have'} every approval and ${count===1?'is':'are'} ready for account creation on ${systemName}:`,'',
+  ...requests.map(request=>`- ${saarRequestLabel(request)}: ${request.person.email}, ${request.accountType}${request.privilegedTypes.length?` (${request.privilegedTypes.join(', ')})`:''}`),'',
+  `Please create each account, sign Part IV "Created By"${fieldName?` (the "${fieldName}" field)`:''} on each SAAR, and reply with the completed SAARs attached. They can come back together or one at a time.`,'',
+  'Please do not change fields that are already signed.',
+ ];
+ return{subject,body:lines.join('\n')};
+}
+
+/** Opens one Outlook draft to an account creator with every SAAR in the batch attached. RAPTOR never sends the message. */
+export async function openAccountCreationDraft(send:SaarFormRequest,requests:readonly SaarRequest[],to:string,systemName:string,fieldName?:string){
+ if(!/^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(to.trim()))throw new Error('Enter the email address of the person who creates these accounts.');
+ if(!requests.length||requests.length>maxSaarCopiesPerDraft)throw new Error(`A draft attaches 1 to ${maxSaarCopiesPerDraft} SAARs.`);
+ const{subject,body}=accountCreationDraftMessage(requests,systemName,fieldName),saarCopies=accountCreationAttachments(requests);
+ const response=await send('outlook-draft',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to:to.trim(),subject,body,saarCopies})});
+ return{receipt:await decodeJsonResponse(response,'Outlook draft',decodeOperationReceipt),attachments:saarCopies};
+}
+
+/** Records the draft on every request it carried, with one audit line for the batch. */
+export function withAccountCreationDraft(all:readonly SaarRequest[],sent:readonly SaarRequest[],to:string,context:{at:string;actor:string;organization:string;operationId?:string;attachments:readonly {request:string;file:string}[]}):{requests:SaarRequest[];audit:string}{
+ const ids=new Set(sent.map(request=>request.id)),address=lower(to);
+ const requests=all.map(request=>ids.has(request.id)?withSaarDraft(request,'accountCreated',address,context.at,context.actor):request);
+ // Audit lines are kept to 500 characters, so the people come last; each request also records the draft itself.
+ const copies=sent.map(request=>`${saarRequestLabel(request)} copy ${context.attachments.find(item=>item.request===request.id)?.file??'?'}`).join(', ');
+ return{requests,audit:`SAAR DRAFT PREPARED: Account Created; ${sent.length} SAAR${sent.length===1?'':'s'} for ${context.organization}; to ${address}${context.operationId?`; operation ${context.operationId}`:''}; attached ${copies}`};
+}

@@ -68,6 +68,58 @@ internal sealed partial class PortableStorage
         return StageOutlookAttachmentBytes(ReadSaarFile(systemId, requestId, filename), attachmentName);
     }
 
+    /// <summary>Most SAAR copies one Outlook draft attaches, and their combined size, so one draft per organization stays sendable.</summary>
+    internal const int OutlookSaarCopyLimit = 25;
+    internal const long OutlookSaarCopyBytesLimit = 50L * 1024 * 1024;
+
+    /// <summary>
+    /// The SAAR copies an Outlook draft attaches, as request ID, copy name and attachment name: one copy
+    /// (saarRequest, saarFile, saarAttachmentName) or a list (saarCopies of request, file, name), never both. Each is
+    /// checked before Outlook starts, and attachment names must differ so no copy replaces another in the draft.
+    /// </summary>
+    internal static string[][] OutlookSaarCopyReferences(Dictionary<string, object> request)
+    {
+        Func<Dictionary<string, object>, string, string> text = (item, key) => item.ContainsKey(key) ? Convert.ToString(item[key], CultureInfo.InvariantCulture) ?? "" : "";
+        bool single = text(request, "saarRequest").Length > 0 || text(request, "saarFile").Length > 0 || text(request, "saarAttachmentName").Length > 0;
+        var references = new List<string[]>();
+        if (request.ContainsKey("saarCopies"))
+        {
+            object[] list = request["saarCopies"] as object[];
+            if (single || list == null || list.Length == 0 || list.Length > OutlookSaarCopyLimit) throw new InvalidDataException("The SAAR copy list is invalid. A draft attaches 1 to " + OutlookSaarCopyLimit.ToString(CultureInfo.InvariantCulture) + " SAAR copies.");
+            foreach (object value in list)
+            {
+                var item = value as Dictionary<string, object>;
+                if (item == null) throw new InvalidDataException("The SAAR copy list is invalid.");
+                references.Add(new[] { text(item, "request"), text(item, "file"), text(item, "name") });
+            }
+        }
+        else if (single) references.Add(new[] { text(request, "saarRequest"), text(request, "saarFile"), text(request, "saarAttachmentName") });
+        foreach (string[] reference in references) ValidateSaarCopyReference(reference[0], reference[1], reference[2]);
+        if (references.Select(reference => reference[2]).Distinct(StringComparer.OrdinalIgnoreCase).Count() != references.Count) throw new InvalidDataException("Each SAAR copy in a draft needs its own attachment name.");
+        return references.ToArray();
+    }
+
+    /// <summary>Stages every SAAR copy for one draft, each checked against its SHA-256; removes what it staged if any copy fails or the total is too large.</summary>
+    public string[] StageOutlookSaarCopyAttachments(string systemId, string[][] references)
+    {
+        var staged = new List<string>();long total = 0;
+        try
+        {
+            foreach (string[] reference in references)
+            {
+                string path = StageOutlookSaarCopyAttachment(systemId, reference[0], reference[1], reference[2]);staged.Add(path);
+                total += new FileInfo(path).Length;
+                if (total > OutlookSaarCopyBytesLimit) throw new InvalidDataException("The SAAR copies for this draft exceed 50 MB together. Prepare fewer at a time.");
+            }
+            return staged.ToArray();
+        }
+        catch
+        {
+            foreach (string path in staged) { try { File.Delete(path);Directory.Delete(Path.GetDirectoryName(path), false); } catch { } }
+            throw;
+        }
+    }
+
     /// <summary>
     /// Reads the system's blank DD 2875 (no request) or one stored copy of a request, after checking it still matches the
     /// SHA-256 recorded when it was stored.
