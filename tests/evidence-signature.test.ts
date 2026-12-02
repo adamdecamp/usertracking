@@ -9,15 +9,26 @@ import {readPageSource} from './page-source.ts';
 const agreement='Shaw_Vivian_(GOV)_User_Agreement_08JAN2026.pdf',memo='Shaw_Vivian_(GOV)_8140_Cert_Memo_08JAN2026.pdf',cyber='Shaw_Vivian_(GOV)_DoD_Cyber_Cert_08JAN2026.pdf';
 const pathFor=(filename:string)=>`Organizations/GOV/${filename}`;
 
+const placeholderRanges='1111111111 2222222222 3333333333';
+
+/** Writes the real offsets of the signature's hex /Contents into its /ByteRange, as a signer does. Zero padding keeps every offset in place. */
+function frameSignature(bytes:Uint8Array){
+ const text=Buffer.from(bytes).toString('latin1'),start=text.indexOf('<00ff>'),end=start+'<00ff>'.length,pad=(value:number)=>String(value).padStart(10,'0');
+ const framed=text.replace(placeholderRanges,`${pad(start)} ${pad(end)} ${pad(text.length-end)}`);
+ assert.notEqual(framed,text,'the test PDF shows its signature dictionary');
+ return new Uint8Array(Buffer.from(framed,'latin1'));
+}
+
 /** A one-page PDF, optionally with a signature field that is signed or left empty. */
 async function makePdf(options:{signature?:'signed'|'empty';objectStreams?:boolean}={}){
  const pdf=await PDFDocument.create();pdf.addPage();
  if(options.signature){
   const form=pdf.getForm(),field:Record<string,unknown>={FT:'Sig',T:PDFString.of('Signature1'),Type:'Annot',Subtype:'Widget',Rect:[0,0,0,0]};
-  if(options.signature==='signed')field.V=pdf.context.register(pdf.context.obj({Type:'Sig',Filter:'Adobe.PPKLite',ByteRange:[0,100,300,50],Contents:PDFHexString.of('00ff')}));
+  if(options.signature==='signed')field.V=pdf.context.register(pdf.context.obj({Type:'Sig',Filter:'Adobe.PPKLite',ByteRange:[0,1111111111,2222222222,3333333333],Contents:PDFHexString.of('00ff')}));
   form.acroForm.addField(pdf.context.register(pdf.context.obj(field as never)));
  }
- return pdf.save({useObjectStreams:options.objectStreams??false});
+ const saved=await pdf.save({useObjectStreams:options.objectStreams??false});
+ return options.signature==='signed'&&!options.objectStreams?frameSignature(saved):saved;
 }
 
 /** Marks a saved PDF as encrypted, as an owner-password PDF is; pdf-lib then refuses to open it. */
@@ -41,6 +52,23 @@ test('a completed signature is found in the raw PDF; an empty field or a placeho
  assert.equal(rawPdfHasSignature(await makePdf()),false);
  assert.equal(rawPdfHasSignature(new TextEncoder().encode('%PDF-1.7 /ByteRange [0 /********** /********** /**********] /Contents <0000> %%EOF')),false,'a signature still being prepared has no numeric ranges');
  assert.equal(rawPdfHasSignature(new TextEncoder().encode('%PDF-1.7 /ByteRange [0 0 0 0] /Contents <00> %%EOF')),false);
+});
+
+test('a signature counts only when its ranges frame the hex /Contents string in this file',async()=>{
+ const signed=await makePdf({signature:'signed'}),text=Buffer.from(signed).toString('latin1'),pad=(value:number)=>String(value).padStart(10,'0');
+ const ranges=/\/ByteRange\s*\[\s*0\s+(\d{10})\s+(\d{10})\s+(\d{10})\s*\]/.exec(text);
+ assert.ok(ranges,'the signed test PDF shows its ranges');
+ const[firstLength,second,secondLength]=ranges.slice(1,4).map(Number),framed=`${ranges[1]} ${ranges[2]} ${ranges[3]}`;
+ // Each change keeps the file's length, so every other offset stays where it was.
+ const change=(from:string,to:string)=>{assert.equal(to.length,from.length);const changed=text.replace(from,to);assert.notEqual(changed,text);return new Uint8Array(Buffer.from(changed,'latin1'))};
+ assert.equal(rawPdfHasSignature(signed),true);
+ const appended=new Uint8Array(signed.length+40);appended.set(signed);appended.set(new TextEncoder().encode('\n% a later incremental update\n%%EOF\n'),signed.length);
+ assert.equal(rawPdfHasSignature(appended),true,'an incremental update after signing keeps the signature');
+ assert.equal(rawPdfHasSignature(change(framed,`${pad(100)} ${pad(300)} ${pad(50)}`)),false,'ranges copied from another file do not frame /Contents here');
+ assert.equal(rawPdfHasSignature(change(framed,`${pad(firstLength)} ${pad(second)} ${pad(secondLength+1)}`)),false,'the second range ends inside the file');
+ assert.equal(rawPdfHasSignature(change(framed,`${pad(firstLength+1)} ${pad(second)} ${pad(secondLength)}`)),false,'the gap is exactly the hex string');
+ assert.equal(rawPdfHasSignature(change(ranges[0],ranges[0].replace(/\[(\s*)0/,'[$11'))),false,'the first range starts at the beginning of the file');
+ assert.equal(rawPdfHasSignature(new TextEncoder().encode('%PDF-1.7 /ByteRange [0 10 300 50] /Contents <00ff> %%EOF')),false,'a pasted signature dictionary is not a signature');
 });
 
 test('Sync and uploads reject an unsigned User Agreement or 8140 Cert Memo',async()=>{
