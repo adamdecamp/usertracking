@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {PDFDocument,PDFHexString,PDFString} from 'pdf-lib';
 import {maxReceivedSaarBatch,readReceivedSaarBatch,startReceivedSaarBatch} from '../app/application/saar-batch-intake.ts';
-import {accountCreationAttachments,accountCreationBatches,accountCreationDraftMessage,maxSaarCopiesPerDraft,openAccountCreationDraft,withAccountCreationDraft} from '../app/application/saar-batch-send.ts';
+import {accountCreationAttachments,accountCreationBatches,accountCreationDraftMessage,accountCreationFollowUps,maxSaarCopiesPerDraft,openAccountCreationDraft,withAccountCreationDraft} from '../app/application/saar-batch-send.ts';
 import {createSaarRequest,type SaarRequest} from '../app/domain/saar-requests.ts';
 import type {OrganizationContact} from '../app/domain/organization-contacts.ts';
 import type {SaarFieldMap} from '../app/domain/saar-stages.ts';
@@ -121,6 +121,32 @@ test('SAAR Requests takes several received SAARs at once and offers one account-
  assert.match(list,/\{canWrite&&receivedBatch&&<SaarBatchIntake /);
  assert.match(list,/\{canWrite&&send&&map&&!receivedBatch&&<SaarAccountCreationDrafts /);
  const drafts=readFileSync(new URL('../app/components/SaarAccountCreationDrafts.tsx',import.meta.url),'utf8');
- assert.match(drafts,/openAccountCreationDraft\(send,batch\.requests,address,systemName,map\.accountCreated\)/);
+ assert.match(drafts,/openAccountCreationDraft\(send,batch\.requests,address,systemName,map\.accountCreated,followUp\)/);
+ assert.match(drafts,/accountCreationFollowUps\(requests,now\(\),systemOrganization\)/,'follow-ups are listed beside first sends');
  assert.match(drafts,/withAccountCreationDraft\(requests,batch\.requests,address,/);
+});
+
+test('requests sent for account creation with no reply are grouped into one follow-up per address they went to',async()=>{
+ const sent=(to:string,day:string)=>({drafts:[{stage:'accountCreated' as const,to,at:`2026-11-${day}T10:00:00.000Z`,by:actor}],stageSince:'2026-11-20T10:00:00.000Z'});
+ const partner={organization:'Partner Org',email:'admins@partner.example.test'};
+ const requests=[
+  ready('a','Rivera','Example Org',sent('sysadmin@owner.example.test','21')),
+  ready('b','Okafor','Partner Org',{delegatedTo:partner,...sent('admins@partner.example.test','22')}),
+  ready('c','Park','Partner Org',{delegatedTo:partner,...sent('admins@partner.example.test','21')}),
+  ready('d','Shaw','Example Org',sent('sysadmin@owner.example.test','30')),
+  ready('e','Lee','Example Org',{stageSince:'2026-11-20T10:00:00.000Z'}),
+ ];
+ const now=new Date('2026-12-02T10:00:00.000Z');
+ const followUps=accountCreationFollowUps(requests,now,'Owner Org');
+ assert.deepEqual(followUps.map(batch=>[batch.organization,batch.to,batch.requests.map(request=>request.id)]),[['Owner Org','sysadmin@owner.example.test',['a']],['Partner Org','admins@partner.example.test',['b','c']]],'a recent draft and a request never sent are not followed up');
+ const message=accountCreationDraftMessage(followUps[1].requests,'Lab System',undefined,true);
+ assert.equal(message.subject,'Follow-up: SAARs for account creation on Lab System: 2 people');
+ assert.match(message.body,/^This is a follow-up\. RAPTOR has no completed SAAR back yet for the requests below\./);
+ assert.match(message.body,/- Okafor, Ana \(Partner Org\): okafor@example\.test, General; first sent 2026-11-22/);
+ const{send,drafts}=launcher();
+ const{receipt,attachments}=await openAccountCreationDraft(send,followUps[1].requests,followUps[1].to,'Lab System',undefined,true);
+ assert.match(String(drafts[0].subject),/^Follow-up: /);
+ const result=withAccountCreationDraft(requests,followUps[1].requests,followUps[1].to,{at:now.toISOString(),actor,organization:'Partner Org',operationId:receipt.operationId,followUp:true,attachments});
+ assert.match(result.audit,/^SAAR DRAFT PREPARED: Account Created; follow-up; 2 SAARs for Partner Org; to admins@partner\.example\.test/);
+ assert.deepEqual(accountCreationFollowUps(result.requests,now,'Owner Org').map(batch=>batch.to),['sysadmin@owner.example.test'],'a follow-up resets the clock for the requests it carried');
 });
