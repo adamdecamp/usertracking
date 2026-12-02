@@ -15,11 +15,15 @@ export function isAnnualRevalidationRequirement(kind:string){
  return annualRevalidationKindSet.has(canonicalArtifactKind(kind));
 }
 
-/** The calendar due date (stored as UTC midnight) one year after the evidence date. */
+/**
+ * The calendar due date (stored as UTC midnight) one year after the evidence date. Evidence dated 29 February is due
+ * on 28 February of the next year, never 1 March, so the year is never longer than twelve months. A compliance
+ * exception's one-year end date follows the same rule (`calendarDateYearsLater`).
+ */
 export function requirementDueDate(kind:string,evidenceDate:Date){
  if(!isAnnualRevalidationRequirement(kind))return;
- const due=new Date(evidenceDate);
- due.setUTCFullYear(due.getUTCFullYear()+1);
+ const due=new Date(evidenceDate),day=due.getUTCDate(),year=due.getUTCFullYear()+1,lastDay=new Date(Date.UTC(year,due.getUTCMonth()+1,0)).getUTCDate();
+ due.setUTCDate(1);due.setUTCFullYear(year);due.setUTCDate(Math.min(day,lastDay));
  return due;
 }
 

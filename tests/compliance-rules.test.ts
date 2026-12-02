@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {annualRevalidationKinds,evidenceDaysOverdue,evidenceDaysUntilDue,evidenceStatusAt,isAnnualRevalidationRequirement,requirementDueDate} from '../app/compliance-rules.ts';
+import {calendarDateYearsLater} from '../app/compliance-time-zone.ts';
 
 test('defines every annual revalidation requirement explicitly, including 8140 memos',()=>{
  assert.deepEqual(annualRevalidationKinds,[
@@ -24,6 +25,17 @@ test('expires an 8140 certification memo one year after its evidence date',()=>{
  assert.equal(evidenceStatusAt('8140 Cert Memo',evidenceDate,new Date('2026-10-07T00:00:00.001Z'),'UTC'),'Overdue');
  assert.equal(evidenceDaysOverdue('8140 Cert Memo',evidenceDate,new Date('2026-10-07T00:00:00.001Z'),'UTC'),1);
  assert.equal(evidenceDaysUntilDue('8140 Cert Memo',evidenceDate,new Date('2026-09-07T00:00:00.000Z'),'UTC'),29);
+});
+
+test('evidence dated 29 February is due on 28 February of the next year, as an exception ends',()=>{
+ const leapDay=new Date('2028-02-29T00:00:00.000Z');
+ assert.equal(requirementDueDate('User Agreement',leapDay)?.toISOString(),'2029-02-28T00:00:00.000Z','never 1 March, which would allow more than twelve months');
+ assert.equal(evidenceStatusAt('User Agreement',leapDay,new Date('2029-02-28T12:00:00.000Z'),'UTC'),'Current');
+ assert.equal(evidenceStatusAt('User Agreement',leapDay,new Date('2029-03-01T00:00:00.001Z'),'UTC'),'Overdue');
+ assert.equal(evidenceDaysOverdue('User Agreement',leapDay,new Date('2029-03-01T12:00:00.000Z'),'UTC'),1);
+ assert.equal(requirementDueDate('DoD Cyber Cert',new Date('2027-02-28T00:00:00.000Z'))?.toISOString(),'2028-02-28T00:00:00.000Z','28 February stays 28 February into a leap year');
+ assert.equal(requirementDueDate('DoD Cyber Cert',new Date('2026-01-31T00:00:00.000Z'))?.toISOString(),'2027-01-31T00:00:00.000Z','other month-ends are unchanged');
+ assert.equal(calendarDateYearsLater('2028-02-29',1),'2029-02-28','matches the exception rule');
 });
 
 test('counts due dates in the system time zone rather than UTC',()=>{
