@@ -55,7 +55,8 @@ test('linking reads the filed SAAR, keeps a copy, records where it came from, an
  assert.match(sent[0],/^saar-copy\?request=req-new&sha256=/);
  assert.equal(result.request.userId,'u-1','a new person\'s request now names the user the SAAR created');
  assert.equal(result.request.stage,'complete');
- assert.deepEqual(result.request.copies.at(-1),{filename:'01.pdf',sha256:hash,received:'2026-12-03T00:00:00.000Z',receivedBy:actor,signedStages:['requester','securityManager','supervisor','isso','accountCreated'],evidence:'Rivera_Ana_(Example Org)_GEN_SAAR_02DEC2026.pdf'});
+ assert.deepEqual(result.request.copies.at(-1),{filename:'01.pdf',sha256:hash,received:'2026-12-03T00:00:00.000Z',receivedBy:actor,signedStages:['requester','securityManager','supervisor','isso','accountCreated'],evidence:'Rivera_Ana_(Example Org)_GEN_SAAR_02DEC2026.pdf',size:result.request.copies.at(-1)?.size});
+ assert.ok((result.request.copies.at(-1)?.size??0)>0,'the copy records how large it is');
  assert.match(result.audit,/^SAAR INGESTED LINKED: Rivera, Ana \(Example Org\); Rivera_Ana_.*stored as 01\.pdf; .*now ready to close out$/);
  assert.deepEqual(decodeSaarRequests([result.request]),[result.request],'the linked request still decodes');
  await assert.rejects(linkIngestedSaar(send,newPerson,{...candidate,artifact:{...candidate.artifact,sha256:'0'.repeat(64)}},map,readEvidence,started,actor),/no longer matches the SHA-256 recorded when it was filed/);

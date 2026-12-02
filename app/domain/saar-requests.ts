@@ -15,7 +15,9 @@ export type SaarRequestPerson={last:string;first:string;middle:string;organizati
 /** A copy of the form RAPTOR stored for the request: the pre-filled form, or a copy a signer returned. */
 export type SaarRequestCopy={filename:string;sha256:string;received:string;receivedBy:string;signedStages:SaarStageKey[];
  /** The filed evidence this copy was taken from, when Sync, Outlook intake or a manual add brought the SAAR in. */
- evidence?:string};
+ evidence?:string;
+ /** Bytes stored, so an account-creation draft can stay within mail size limits. Absent on copies stored before it was kept. */
+ size?:number};
 /** An Outlook draft RAPTOR opened to route the form to a signer. RAPTOR never sends it. */
 export type SaarRequestDraft={stage:SaarStageKey;to:string;at:string;by:string};
 /**
@@ -49,6 +51,8 @@ export type SaarRequest={
  closedArtifact?:string;
 };
 
+/** The launcher stores a SAAR copy of at most 25 MB. */
+export const saarCopyByteLimit=25*1024*1024;
 export const saarRequestLimit=2000,saarRequestCopyLimit=50,saarRequestDraftLimit=100,saarJustificationLimit=2000;
 const designations:readonly SaarDesignationCode[]=['MIL','CIV','CTR'],accountTypes:readonly SaarAccountType[]=['General','Privileged'],statuses:readonly SaarRequestStatus[]=['open','closed','cancelled'];
 
@@ -68,7 +72,8 @@ function decodePerson(value:unknown):SaarRequestPerson|undefined{
 function decodeCopy(value:unknown):SaarRequestCopy|undefined{
  if(!record(value)||!text(value.filename,180)||typeof value.sha256!=='string'||!/^[0-9a-f]{64}$/.test(value.sha256)||!instant(value.received)||!text(value.receivedBy,500)||!Array.isArray(value.signedStages)||value.signedStages.length>saarStageKeys.length||!value.signedStages.every(stage)||new Set(value.signedStages).size!==value.signedStages.length)return;
  if(value.evidence!==undefined&&!text(value.evidence,260))return;
- return{filename:value.filename,sha256:value.sha256,received:value.received,receivedBy:value.receivedBy,signedStages:[...value.signedStages] as SaarStageKey[],...(value.evidence!==undefined?{evidence:value.evidence}:{})};
+ if(value.size!==undefined&&(!Number.isSafeInteger(value.size)||(value.size as number)<1||(value.size as number)>saarCopyByteLimit))return;
+ return{filename:value.filename,sha256:value.sha256,received:value.received,receivedBy:value.receivedBy,signedStages:[...value.signedStages] as SaarStageKey[],...(value.evidence!==undefined?{evidence:value.evidence}:{}),...(value.size!==undefined?{size:value.size as number}:{})};
 }
 
 function decodeDraft(value:unknown):SaarRequestDraft|undefined{

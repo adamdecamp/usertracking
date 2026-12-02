@@ -58,7 +58,8 @@ test('starting from a received SAAR keeps it as the first copy and waits on the 
  const result=await startFromReceivedSaar(send,input,read,map,[],{id:'req-r',now:started,actor,filename:'Rivera SAAR.pdf'});
  assert.match(sent[0],/^saar-copy\?request=req-r&sha256=/);
  assert.equal(result.request.stage,'informationOwner');assert.equal(result.request.stageSince,started);
- assert.deepEqual(result.request.copies,[{filename:'01.pdf',sha256:hash,received:started,receivedBy:actor,signedStages:['requester','securityManager','supervisor']}]);
+ assert.deepEqual(result.request.copies,[{filename:'01.pdf',sha256:hash,received:started,receivedBy:actor,signedStages:['requester','securityManager','supervisor'],size:result.request.copies[0].size}]);
+ assert.ok((result.request.copies[0].size??0)>0,'the copy records how large it is');
  assert.match(result.audit,/^SAAR REQUEST STARTED FROM RECEIVED SAAR: Rivera, Ana \(Example Org\); CIV; General; account created by the system owner; new person; Rivera SAAR\.pdf stored as 01\.pdf; SHA-256 [0-9a-f]{64}; signed: Requester, Security Manager, Supervisor \/ Sponsor; now waiting on Information Owner \/ PM$/);
  assert.deepEqual(decodeSaarRequests([result.request]),[result.request]);
  await assert.rejects(startFromReceivedSaar(send,input,read,map,[result.request],{id:'req-2',now:started,actor,filename:'again.pdf'}),/already has an open SAAR request\. Add this PDF to that request with Add Returned Copy/);

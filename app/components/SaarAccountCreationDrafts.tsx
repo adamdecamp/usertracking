@@ -40,14 +40,14 @@ export function SaarAccountCreationDrafts({requests,send,map,contacts,systemName
   finally{setBusy('')}
  };
  const list=(items:AccountCreationBatch[],followUp:boolean)=><ul className="saar-account-creation-list" aria-label={followUp?'Account creation follow-ups':'Account creation drafts'}>{items.map(batch=>{const id=`${followUp?'f':'s'}:${batch.key}`;return <li key={id}>
-   <b>{batch.delegated?batch.organization:`${batch.organization||'System owner'} (system owner)`}</b>: {batch.requests.map(saarRequestLabel).join('; ')}
+   <b>{batch.delegated?batch.organization:`${batch.organization||'System owner'} (system owner)`}</b>: {batch.requests.map(saarRequestLabel).join('; ')}{batch.sizeKnown&&<span className="hint"> (about {Math.max(0.1,batch.bytes/1048576).toFixed(1)} MB)</span>}
    <span className="directory-actions"><label><span>To</span><input type="email" aria-label={`${followUp?'Follow-up':'Account creator'} email for ${batch.organization}`} placeholder="Who creates these accounts" value={to[id]??batch.to} maxLength={254} disabled={!!busy} onChange={event=>{const value=event.target.value;setTo(current=>({...current,[id]:value}))}}/></label><button type="button" className={followUp?undefined:'primary'} disabled={!!busy||!(to[id]??batch.to).trim()} onClick={()=>void prepare(batch,followUp)}>{busy===id?'Preparing…':`${followUp?'Prepare Follow-up':'Prepare Draft'} (${batch.requests.length} SAAR${batch.requests.length===1?'':'s'})`}</button></span>
   </li>})}</ul>;
  return <section className="saar-account-creation" aria-label="Send for Account Creation">
   <h4>Send for Account Creation</h4>
   {message&&<p className="hint" role="status">{message}</p>}
   {error&&<p className="restore-warning" role="alert">{error}</p>}
-  {batches.length>0&&<><p className="hint">These SAARs have every approval and have not been sent yet. Each organization gets one draft with all of its SAARs attached.</p>{list(batches,false)}</>}
+  {batches.length>0&&<><p className="hint">These SAARs have every approval and have not been sent yet. Each organization gets one draft with its SAARs attached, split at 25 SAARs or about 20 MB so the message stays sendable.</p>{list(batches,false)}</>}
   {followUps.length>0&&<><p className="hint">No completed SAAR has come back for these in {saarFollowUpDays} days or more. Each account creator gets one follow-up with every SAAR still outstanding there.</p>{list(followUps,true)}</>}
  </section>;
 }

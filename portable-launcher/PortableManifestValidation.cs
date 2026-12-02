@@ -127,7 +127,7 @@ internal sealed partial class PortableStorage
             {
                 Dictionary<string, object> copy = copyRaw as Dictionary<string, object>;
                 if (copy == null || !IsSha256(RequiredBoundedString(copy, "sha256", 64, false, "SAAR request copy"))) throw new InvalidDataException("A SAAR request copy is invalid.");
-                RequiredBoundedString(copy, "filename", 180, false, "SAAR request copy");SaarInstant(copy, "received");OptionalBoundedString(copy, "evidence", 260, "SAAR request copy");RequiredBoundedString(copy, "receivedBy", 500, false, "SAAR request copy");
+                RequiredBoundedString(copy, "filename", 180, false, "SAAR request copy");SaarInstant(copy, "received");OptionalBoundedString(copy, "evidence", 260, "SAAR request copy");if (copy.ContainsKey("size")) { long size;if (!(copy["size"] is int || copy["size"] is long) || (size = Convert.ToInt64(copy["size"], CultureInfo.InvariantCulture)) < 1 || size > 25L * 1024 * 1024) throw new InvalidDataException("A SAAR request copy has an invalid size."); }RequiredBoundedString(copy, "receivedBy", 500, false, "SAAR request copy");
                 ValidateStringArray(copy, "signedStages", SaarStageKeys.Length, 20, "SAAR request copy");
                 string[] signed = ObjectArray(copy["signedStages"]).Select(value => Convert.ToString(value, CultureInfo.InvariantCulture)).ToArray();
                 if (signed.Any(value => Array.IndexOf(SaarStageKeys, value) < 0) || signed.Distinct(StringComparer.Ordinal).Count() != signed.Length) throw new InvalidDataException("A SAAR request copy names an unknown or repeated stage.");
