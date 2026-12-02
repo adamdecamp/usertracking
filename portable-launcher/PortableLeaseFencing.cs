@@ -15,14 +15,38 @@ internal sealed partial class PortableStorage
 
     private void InitializeLeaseFence(string systemId, HeldLease held)
     {
-        string path = LeaseFencePath(systemId);long generation = 0;
+        string path = LeaseFencePath(systemId);
+        long generation = 0;
         if (File.Exists(path))
         {
-            Dictionary<string, object> current = ObjectDictionary(json.DeserializeObject(ReadText(path, LeaseFenceLimit)));
-            if (Convert.ToInt32(current["version"], CultureInfo.InvariantCulture) != LeaseFenceVersion || !Int64.TryParse(Convert.ToString(current["generation"], CultureInfo.InvariantCulture), NumberStyles.None, CultureInfo.InvariantCulture, out generation) || generation < 1 || generation == Int64.MaxValue) throw new InvalidDataException("The exclusive editor fencing record is invalid. Use Recovery Center before starting another Full Access session.");
+            Dictionary<string, object> current = ObjectDictionary(
+                json.DeserializeObject(ReadText(path, LeaseFenceLimit))
+            );
+            if (
+                Convert.ToInt32(current["version"], CultureInfo.InvariantCulture) != LeaseFenceVersion
+                || !Int64.TryParse(
+                    Convert.ToString(current["generation"], CultureInfo.InvariantCulture),
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out generation
+                )
+                || generation < 1
+                || generation == Int64.MaxValue
+            )
+                throw new InvalidDataException(
+                    "The exclusive editor fencing record is invalid. Use Recovery Center before starting another Full Access session."
+                );
         }
         held.Generation = generation + 1;
-        var next = new Dictionary<string, object> { { "version", LeaseFenceVersion }, { "generation", held.Generation }, { "sessionId", held.SessionId }, { "actor", actor }, { "computer", Environment.MachineName }, { "createdAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) } };
+        var next = new Dictionary<string, object>
+        {
+            { "version", LeaseFenceVersion },
+            { "generation", held.Generation },
+            { "sessionId", held.SessionId },
+            { "actor", actor },
+            { "computer", Environment.MachineName },
+            { "createdAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
+        };
         AtomicWrite(path, System.Text.Encoding.UTF8.GetBytes(json.Serialize(next)));
     }
 
@@ -30,14 +54,30 @@ internal sealed partial class PortableStorage
     {
         try
         {
-            string path = LeaseFencePath(systemId);if (!File.Exists(path)) return false;
-            Dictionary<string, object> current = ObjectDictionary(json.DeserializeObject(ReadText(path, LeaseFenceLimit)));
+            string path = LeaseFencePath(systemId);
+            if (!File.Exists(path))
+                return false;
+            Dictionary<string, object> current = ObjectDictionary(
+                json.DeserializeObject(ReadText(path, LeaseFenceLimit))
+            );
             long generation;
             return Convert.ToInt32(current["version"], CultureInfo.InvariantCulture) == LeaseFenceVersion
-                && Int64.TryParse(Convert.ToString(current["generation"], CultureInfo.InvariantCulture), NumberStyles.None, CultureInfo.InvariantCulture, out generation)
+                && Int64.TryParse(
+                    Convert.ToString(current["generation"], CultureInfo.InvariantCulture),
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out generation
+                )
                 && generation == held.Generation
-                && String.Equals(Convert.ToString(current["sessionId"], CultureInfo.InvariantCulture), held.SessionId, StringComparison.Ordinal);
+                && String.Equals(
+                    Convert.ToString(current["sessionId"], CultureInfo.InvariantCulture),
+                    held.SessionId,
+                    StringComparison.Ordinal
+                );
         }
-        catch { return false; }
+        catch
+        {
+            return false;
+        }
     }
 }

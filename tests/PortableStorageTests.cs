@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
-using System.Globalization;
 using System.Linq;
 using System.Net.Sockets;
 using System.Reflection;
@@ -15,24 +15,87 @@ internal static class PortableStorageTests
 {
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 100 * 1024 * 1024 };
 
-    private static void Assert(bool condition, string message) { if (!condition) throw new Exception(message); }
+    private static void Assert(bool condition, string message)
+    {
+        if (!condition)
+            throw new Exception(message);
+    }
 
     private static string LocalEvidenceFile(PortableStorage storage, string systemId, string relative)
     {
-        object[] arguments = { systemId, relative, null };string localRoot = storage.LocalWorkspacePath(systemId);
-        try { string result = Convert.ToString(typeof(PortableStorage).GetMethod("ResolveEvidencePath", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(storage, arguments));return String.Equals(Convert.ToString(arguments[2]), localRoot, StringComparison.OrdinalIgnoreCase) ? result : Path.Combine(localRoot, relative); }
-        catch (TargetInvocationException error) { if (error.InnerException is FileNotFoundException) return Path.Combine(localRoot, relative);throw; }
+        object[] arguments = { systemId, relative, null };
+        string localRoot = storage.LocalWorkspacePath(systemId);
+        try
+        {
+            string result = Convert.ToString(
+                typeof(PortableStorage)
+                    .GetMethod("ResolveEvidencePath", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(storage, arguments)
+            );
+            return String.Equals(Convert.ToString(arguments[2]), localRoot, StringComparison.OrdinalIgnoreCase)
+                ? result
+                : Path.Combine(localRoot, relative);
+        }
+        catch (TargetInvocationException error)
+        {
+            if (error.InnerException is FileNotFoundException)
+                return Path.Combine(localRoot, relative);
+            throw;
+        }
     }
 
-    private static string RawLauncherRequest(TrackerContext context, string method, string path, byte[] body, bool includeToken, bool validOrigin, long? declaredLength = null, string leaseSession = "e2e-session")
+    private static string RawLauncherRequest(
+        TrackerContext context,
+        string method,
+        string path,
+        byte[] body,
+        bool includeToken,
+        bool validOrigin,
+        long? declaredLength = null,
+        string leaseSession = "e2e-session"
+    )
     {
         using (var client = new TcpClient("127.0.0.1", context.E2EPort))
         using (NetworkStream stream = client.GetStream())
         {
-            byte[] requestBody = body ?? new byte[0];long length = declaredLength ?? requestBody.LongLength;
-            string headers = method + " " + path + " HTTP/1.1\r\nHost: localhost:" + context.E2EPort.ToString(CultureInfo.InvariantCulture) + "\r\nConnection: close\r\n" + ((method == "POST" || method == "DELETE") ? "Origin: " + (validOrigin ? "http://localhost:" + context.E2EPort.ToString(CultureInfo.InvariantCulture) : "https://invalid.example") + "\r\n" : "") + (includeToken ? "X-RAPTOR-Session-Token: " + context.E2ESessionToken + "\r\n" : "") + (leaseSession == null ? "" : "X-RAPTOR-Lease-Session: " + leaseSession + "\r\n") + "Content-Length: " + length.ToString(CultureInfo.InvariantCulture) + "\r\n\r\n";
-            byte[] headerBytes = Encoding.ASCII.GetBytes(headers);stream.Write(headerBytes, 0, headerBytes.Length);if (requestBody.Length > 0) stream.Write(requestBody, 0, requestBody.Length);stream.Flush();
-            using (var response = new MemoryStream()) { byte[] buffer = new byte[4096];int read;while ((read = stream.Read(buffer, 0, buffer.Length)) > 0) response.Write(buffer, 0, read);return Encoding.UTF8.GetString(response.ToArray()); }
+            byte[] requestBody = body ?? new byte[0];
+            long length = declaredLength ?? requestBody.LongLength;
+            string headers =
+                method
+                + " "
+                + path
+                + " HTTP/1.1\r\nHost: localhost:"
+                + context.E2EPort.ToString(CultureInfo.InvariantCulture)
+                + "\r\nConnection: close\r\n"
+                + (
+                    (method == "POST" || method == "DELETE")
+                        ? "Origin: "
+                            + (
+                                validOrigin
+                                    ? "http://localhost:" + context.E2EPort.ToString(CultureInfo.InvariantCulture)
+                                    : "https://invalid.example"
+                            )
+                            + "\r\n"
+                        : ""
+                )
+                + (includeToken ? "X-RAPTOR-Session-Token: " + context.E2ESessionToken + "\r\n" : "")
+                + (leaseSession == null ? "" : "X-RAPTOR-Lease-Session: " + leaseSession + "\r\n")
+                + "Content-Length: "
+                + length.ToString(CultureInfo.InvariantCulture)
+                + "\r\n\r\n";
+            byte[] headerBytes = Encoding.ASCII.GetBytes(headers);
+            stream.Write(headerBytes, 0, headerBytes.Length);
+            if (requestBody.Length > 0)
+                stream.Write(requestBody, 0, requestBody.Length);
+            stream.Flush();
+            using (var response = new MemoryStream())
+            {
+                byte[] buffer = new byte[4096];
+                int read;
+                while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                    response.Write(buffer, 0, read);
+                return Encoding.UTF8.GetString(response.ToArray());
+            }
         }
     }
 
@@ -41,80 +104,458 @@ internal static class PortableStorageTests
         using (var client = new TcpClient("127.0.0.1", context.E2EPort))
         using (NetworkStream stream = client.GetStream())
         {
-            client.ReceiveTimeout = 10000;client.SendTimeout = 10000;
-            byte[] request = Encoding.ASCII.GetBytes(headerBlock);stream.Write(request, 0, request.Length);stream.Flush();
-            using (var response = new MemoryStream()) { byte[] buffer = new byte[4096];int read;while ((read = stream.Read(buffer, 0, buffer.Length)) > 0) response.Write(buffer, 0, read);return Encoding.UTF8.GetString(response.ToArray()); }
+            client.ReceiveTimeout = 10000;
+            client.SendTimeout = 10000;
+            byte[] request = Encoding.ASCII.GetBytes(headerBlock);
+            stream.Write(request, 0, request.Length);
+            stream.Flush();
+            using (var response = new MemoryStream())
+            {
+                byte[] buffer = new byte[4096];
+                int read;
+                while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                    response.Write(buffer, 0, read);
+                return Encoding.UTF8.GetString(response.ToArray());
+            }
         }
     }
 
     private static void RunLauncherE2E(string parent)
     {
-        string root = Path.Combine(parent, "launcher-e2e");Directory.CreateDirectory(root);var context = new TrackerContext(root);
+        string root = Path.Combine(parent, "launcher-e2e");
+        Directory.CreateDirectory(root);
+        var context = new TrackerContext(root);
         try
         {
-            string authenticated = RawLauncherRequest(context, "GET", "/api/session-user", null, true, true);Assert(authenticated.StartsWith("HTTP/1.1 200", StringComparison.Ordinal) && authenticated.Contains("RAPTOR\\\\E2E") && authenticated.Contains("\"profileRequired\":true"), "The real launcher listener should authenticate, expose the verified Windows ID, and require a missing per-user full-name profile.");
-            Assert(RawLauncherRequest(context, "GET", "/api/session-user", null, false, true).StartsWith("HTTP/1.1 401", StringComparison.Ordinal), "The launcher must reject an API request without its ephemeral session token.");
-            Assert(RawLauncherRequest(context, "POST", "/api/activity", null, true, false).StartsWith("HTTP/1.1 403", StringComparison.Ordinal), "The launcher must reject a state-changing request from a foreign Origin.");
-            Assert(RawLauncherRequest(context, "POST", "/api/storage/e2e-system/manifest", Encoding.UTF8.GetBytes("{}"), true, true, null, "wrong-session").StartsWith("HTTP/1.1 403", StringComparison.Ordinal), "A mutation must reject a lease owned by another session before parsing its body.");
-            Assert(RawLauncherRequest(context, "GET", "/api/storage/e2e-system/scan?rules=e2e&full=1&legacy=1", null, true, true, null, null).StartsWith("HTTP/1.1 403", StringComparison.Ordinal), "A state-changing GET action must also require the exclusive lease.");
-            Assert(RawLauncherRequest(context, "POST", "/api/storage/e2e-system/audit", null, true, true, 8193).StartsWith("HTTP/1.1 413", StringComparison.Ordinal), "The launcher must reject an audit body above its endpoint-specific limit before reading it.");
-            string authority = "localhost:" + context.E2EPort.ToString(CultureInfo.InvariantCulture), origin = "http://" + authority, token = context.E2ESessionToken;
-            Assert(RawLauncherHeaders(context, "POST /api/activity HTTP/1.1\r\nHost: " + authority + "\r\nOrigin: " + origin + "\r\nX-RAPTOR-Session-Token: " + token + "\r\nTransfer-Encoding: chunked\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").StartsWith("HTTP/1.1 400", StringComparison.Ordinal), "Chunked request framing must be rejected at the trust boundary.");
-            Assert(RawLauncherHeaders(context, "POST /api/activity HTTP/1.1\r\nHost: " + authority + "\r\nOrigin: " + origin + "\r\nX-RAPTOR-Session-Token: " + token + "\r\nContent-Length: 0\r\nContent-Length: 1\r\nConnection: close\r\n\r\n").StartsWith("HTTP/1.1 400", StringComparison.Ordinal), "Conflicting Content-Length headers must be rejected.");
-            Assert(RawLauncherHeaders(context, "PATCH /api/activity HTTP/1.1\r\nHost: " + authority + "\r\nConnection: close\r\n\r\n").StartsWith("HTTP/1.1 405", StringComparison.Ordinal), "Unsupported HTTP methods must fail closed.");
+            string authenticated = RawLauncherRequest(context, "GET", "/api/session-user", null, true, true);
+            Assert(
+                authenticated.StartsWith("HTTP/1.1 200", StringComparison.Ordinal)
+                    && authenticated.Contains("RAPTOR\\\\E2E")
+                    && authenticated.Contains("\"profileRequired\":true"),
+                "The real launcher listener should authenticate, expose the verified Windows ID, and require a missing per-user full-name profile."
+            );
+            Assert(
+                RawLauncherRequest(context, "GET", "/api/session-user", null, false, true)
+                    .StartsWith("HTTP/1.1 401", StringComparison.Ordinal),
+                "The launcher must reject an API request without its ephemeral session token."
+            );
+            Assert(
+                RawLauncherRequest(context, "POST", "/api/activity", null, true, false)
+                    .StartsWith("HTTP/1.1 403", StringComparison.Ordinal),
+                "The launcher must reject a state-changing request from a foreign Origin."
+            );
+            Assert(
+                RawLauncherRequest(
+                        context,
+                        "POST",
+                        "/api/storage/e2e-system/manifest",
+                        Encoding.UTF8.GetBytes("{}"),
+                        true,
+                        true,
+                        null,
+                        "wrong-session"
+                    )
+                    .StartsWith("HTTP/1.1 403", StringComparison.Ordinal),
+                "A mutation must reject a lease owned by another session before parsing its body."
+            );
+            Assert(
+                RawLauncherRequest(
+                        context,
+                        "GET",
+                        "/api/storage/e2e-system/scan?rules=e2e&full=1&legacy=1",
+                        null,
+                        true,
+                        true,
+                        null,
+                        null
+                    )
+                    .StartsWith("HTTP/1.1 403", StringComparison.Ordinal),
+                "A state-changing GET action must also require the exclusive lease."
+            );
+            Assert(
+                RawLauncherRequest(context, "POST", "/api/storage/e2e-system/audit", null, true, true, 8193)
+                    .StartsWith("HTTP/1.1 413", StringComparison.Ordinal),
+                "The launcher must reject an audit body above its endpoint-specific limit before reading it."
+            );
+            string authority = "localhost:" + context.E2EPort.ToString(CultureInfo.InvariantCulture),
+                origin = "http://" + authority,
+                token = context.E2ESessionToken;
+            Assert(
+                RawLauncherHeaders(
+                        context,
+                        "POST /api/activity HTTP/1.1\r\nHost: "
+                            + authority
+                            + "\r\nOrigin: "
+                            + origin
+                            + "\r\nX-RAPTOR-Session-Token: "
+                            + token
+                            + "\r\nTransfer-Encoding: chunked\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .StartsWith("HTTP/1.1 400", StringComparison.Ordinal),
+                "Chunked request framing must be rejected at the trust boundary."
+            );
+            Assert(
+                RawLauncherHeaders(
+                        context,
+                        "POST /api/activity HTTP/1.1\r\nHost: "
+                            + authority
+                            + "\r\nOrigin: "
+                            + origin
+                            + "\r\nX-RAPTOR-Session-Token: "
+                            + token
+                            + "\r\nContent-Length: 0\r\nContent-Length: 1\r\nConnection: close\r\n\r\n"
+                    )
+                    .StartsWith("HTTP/1.1 400", StringComparison.Ordinal),
+                "Conflicting Content-Length headers must be rejected."
+            );
+            Assert(
+                RawLauncherHeaders(
+                        context,
+                        "PATCH /api/activity HTTP/1.1\r\nHost: " + authority + "\r\nConnection: close\r\n\r\n"
+                    )
+                    .StartsWith("HTTP/1.1 405", StringComparison.Ordinal),
+                "Unsupported HTTP methods must fail closed."
+            );
             for (int attempt = 0; attempt < 40; attempt++)
             {
-                string fuzzPath = "/api/unknown-" + attempt.ToString(CultureInfo.InvariantCulture) + "?value=" + new string('x', attempt % 17);
-                Assert(RawLauncherRequest(context, "GET", fuzzPath, null, false, true).StartsWith("HTTP/1.1 401", StringComparison.Ordinal), "Every randomized API path must authenticate before routing.");
+                string fuzzPath =
+                    "/api/unknown-"
+                    + attempt.ToString(CultureInfo.InvariantCulture)
+                    + "?value="
+                    + new string('x', attempt % 17);
+                Assert(
+                    RawLauncherRequest(context, "GET", fuzzPath, null, false, true)
+                        .StartsWith("HTTP/1.1 401", StringComparison.Ordinal),
+                    "Every randomized API path must authenticate before routing."
+                );
             }
-            string auditWrite = RawLauncherRequest(context, "POST", "/api/storage/e2e-system/audit", Encoding.UTF8.GetBytes("LAUNCHER E2E AUDIT"), true, true);Assert(auditWrite.StartsWith("HTTP/1.1 200", StringComparison.Ordinal), "The launcher should route an allowed bounded audit write through the storage layer. Response: " + auditWrite);string operators = RawLauncherRequest(context, "GET", "/api/storage/e2e-system/operators", null, true, true, null, null);Assert(operators.StartsWith("HTTP/1.1 200", StringComparison.Ordinal) && operators.Contains("RAPTOR\\\\E2E") && operators.Contains("\"fullName\":\"\""), "The authenticated operator directory should derive legacy Windows aliases from the verified audit chain without inventing a full name.");string lastLogon = RawLauncherRequest(context, "GET", "/api/storage/e2e-system/last-logon", null, true, true, null, null);Assert(lastLogon.StartsWith("HTTP/1.1 200", StringComparison.Ordinal) && lastLogon.Contains("\"available\":false"), "The authenticated read-only prior-logon endpoint should remain available before a first session start is recorded.");
-            string lastResultsRead = RawLauncherRequest(context, "GET", "/api/storage/e2e-system/last-results", null, true, true);Assert(lastResultsRead.StartsWith("HTTP/1.1 200", StringComparison.Ordinal) && lastResultsRead.Contains("\"sync\":null"), "Reading saved results through the real router must not require a kind. Response: " + lastResultsRead);
-            string lastResultsSave = RawLauncherRequest(context, "POST", "/api/storage/e2e-system/last-results", Encoding.UTF8.GetBytes("{\"version\":1,\"kind\":\"reconciliation\",\"systemId\":\"logical-id\",\"savedAtUtc\":\"2026-11-25T12:00:00.000Z\",\"savedBy\":\"E2E\",\"scanned\":1,\"issues\":[]}"), true, true);Assert(lastResultsSave.StartsWith("HTTP/1.1 200", StringComparison.Ordinal) && lastResultsSave.Contains("\"saved\":true"), "Saving a result through the real router must not require a kind query value. Response: " + lastResultsSave);
-            Assert(RawLauncherRequest(context, "DELETE", "/api/storage/e2e-system/last-results?kind=reconciliation", null, true, true).StartsWith("HTTP/1.1 200", StringComparison.Ordinal) && RawLauncherRequest(context, "GET", "/api/storage/e2e-system/last-results", null, true, true).Contains("\"reconciliation\":null"), "Clearing a saved result through the real router must remove it.");
+            string auditWrite = RawLauncherRequest(
+                context,
+                "POST",
+                "/api/storage/e2e-system/audit",
+                Encoding.UTF8.GetBytes("LAUNCHER E2E AUDIT"),
+                true,
+                true
+            );
+            Assert(
+                auditWrite.StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
+                "The launcher should route an allowed bounded audit write through the storage layer. Response: "
+                    + auditWrite
+            );
+            string operators = RawLauncherRequest(
+                context,
+                "GET",
+                "/api/storage/e2e-system/operators",
+                null,
+                true,
+                true,
+                null,
+                null
+            );
+            Assert(
+                operators.StartsWith("HTTP/1.1 200", StringComparison.Ordinal)
+                    && operators.Contains("RAPTOR\\\\E2E")
+                    && operators.Contains("\"fullName\":\"\""),
+                "The authenticated operator directory should derive legacy Windows aliases from the verified audit chain without inventing a full name."
+            );
+            string lastLogon = RawLauncherRequest(
+                context,
+                "GET",
+                "/api/storage/e2e-system/last-logon",
+                null,
+                true,
+                true,
+                null,
+                null
+            );
+            Assert(
+                lastLogon.StartsWith("HTTP/1.1 200", StringComparison.Ordinal)
+                    && lastLogon.Contains("\"available\":false"),
+                "The authenticated read-only prior-logon endpoint should remain available before a first session start is recorded."
+            );
+            string lastResultsRead = RawLauncherRequest(
+                context,
+                "GET",
+                "/api/storage/e2e-system/last-results",
+                null,
+                true,
+                true
+            );
+            Assert(
+                lastResultsRead.StartsWith("HTTP/1.1 200", StringComparison.Ordinal)
+                    && lastResultsRead.Contains("\"sync\":null"),
+                "Reading saved results through the real router must not require a kind. Response: " + lastResultsRead
+            );
+            string lastResultsSave = RawLauncherRequest(
+                context,
+                "POST",
+                "/api/storage/e2e-system/last-results",
+                Encoding.UTF8.GetBytes(
+                    "{\"version\":1,\"kind\":\"reconciliation\",\"systemId\":\"logical-id\",\"savedAtUtc\":\"2026-11-25T12:00:00.000Z\",\"savedBy\":\"E2E\",\"scanned\":1,\"issues\":[]}"
+                ),
+                true,
+                true
+            );
+            Assert(
+                lastResultsSave.StartsWith("HTTP/1.1 200", StringComparison.Ordinal)
+                    && lastResultsSave.Contains("\"saved\":true"),
+                "Saving a result through the real router must not require a kind query value. Response: "
+                    + lastResultsSave
+            );
+            Assert(
+                RawLauncherRequest(
+                        context,
+                        "DELETE",
+                        "/api/storage/e2e-system/last-results?kind=reconciliation",
+                        null,
+                        true,
+                        true
+                    )
+                    .StartsWith("HTTP/1.1 200", StringComparison.Ordinal)
+                    && RawLauncherRequest(context, "GET", "/api/storage/e2e-system/last-results", null, true, true)
+                        .Contains("\"reconciliation\":null"),
+                "Clearing a saved result through the real router must remove it."
+            );
             PortableStorage.FailAfterStageForTests = "scan-start";
-            string failed = RawLauncherRequest(context, "GET", "/api/storage/e2e-system/scan?rules=e2e&full=1&legacy=1", null, true, true);Assert(failed.StartsWith("HTTP/1.1 400", StringComparison.Ordinal) && failed.Contains("Injected interruption"), "The launcher E2E test should surface an injected storage failure without terminating the listener.");
-            Assert(RawLauncherRequest(context, "GET", "/api/storage/e2e-system/organizations", null, true, true).StartsWith("HTTP/1.1 200", StringComparison.Ordinal), "The launcher must remain usable after an injected storage failure.");foreach (string retired in new[] { "audit-verify", "workspace", "archive-locations?organization=GOV" }) Assert(RawLauncherRequest(context, "GET", "/api/storage/e2e-system/" + retired, null, true, true).StartsWith("HTTP/1.1 404", StringComparison.Ordinal), "The launcher must not answer the retired " + retired + " request.");
-            var scanEntered = new ManualResetEvent(false);var allowScan = new ManualResetEvent(false);var scanFinished = new ManualResetEvent(false);var releaseFinished = new ManualResetEvent(false);string blockedScanResponse = null, deferredReleaseResponse = null;int blockedEnumeration = 0;Thread blockedScan = null, deferredRelease = null;bool entered = false, releasedEarly = false;
+            string failed = RawLauncherRequest(
+                context,
+                "GET",
+                "/api/storage/e2e-system/scan?rules=e2e&full=1&legacy=1",
+                null,
+                true,
+                true
+            );
+            Assert(
+                failed.StartsWith("HTTP/1.1 400", StringComparison.Ordinal) && failed.Contains("Injected interruption"),
+                "The launcher E2E test should surface an injected storage failure without terminating the listener."
+            );
+            Assert(
+                RawLauncherRequest(context, "GET", "/api/storage/e2e-system/organizations", null, true, true)
+                    .StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
+                "The launcher must remain usable after an injected storage failure."
+            );
+            foreach (string retired in new[] { "audit-verify", "workspace", "archive-locations?organization=GOV" })
+                Assert(
+                    RawLauncherRequest(context, "GET", "/api/storage/e2e-system/" + retired, null, true, true)
+                        .StartsWith("HTTP/1.1 404", StringComparison.Ordinal),
+                    "The launcher must not answer the retired " + retired + " request."
+                );
+            var scanEntered = new ManualResetEvent(false);
+            var allowScan = new ManualResetEvent(false);
+            var scanFinished = new ManualResetEvent(false);
+            var releaseFinished = new ManualResetEvent(false);
+            string blockedScanResponse = null,
+                deferredReleaseResponse = null;
+            int blockedEnumeration = 0;
+            Thread blockedScan = null,
+                deferredRelease = null;
+            bool entered = false,
+                releasedEarly = false;
             try
             {
-                PortableStorage.DirectoryEnumerationForTests = delegate(string ignored) { if (Interlocked.CompareExchange(ref blockedEnumeration, 1, 0) == 0) { scanEntered.Set();allowScan.WaitOne(10000); } };
-                blockedScan = new Thread(new ThreadStart(delegate { try { blockedScanResponse = RawLauncherRequest(context, "GET", "/api/storage/e2e-system/scan?rules=lease-race&full=1&legacy=1", null, true, true); } catch (Exception error) { blockedScanResponse = error.ToString(); } finally { scanFinished.Set(); } }));blockedScan.Start();entered = scanEntered.WaitOne(5000);
+                PortableStorage.DirectoryEnumerationForTests = delegate(string ignored)
+                {
+                    if (Interlocked.CompareExchange(ref blockedEnumeration, 1, 0) == 0)
+                    {
+                        scanEntered.Set();
+                        allowScan.WaitOne(10000);
+                    }
+                };
+                blockedScan = new Thread(
+                    new ThreadStart(
+                        delegate
+                        {
+                            try
+                            {
+                                blockedScanResponse = RawLauncherRequest(
+                                    context,
+                                    "GET",
+                                    "/api/storage/e2e-system/scan?rules=lease-race&full=1&legacy=1",
+                                    null,
+                                    true,
+                                    true
+                                );
+                            }
+                            catch (Exception error)
+                            {
+                                blockedScanResponse = error.ToString();
+                            }
+                            finally
+                            {
+                                scanFinished.Set();
+                            }
+                        }
+                    )
+                );
+                blockedScan.Start();
+                entered = scanEntered.WaitOne(5000);
                 if (entered)
                 {
-                    deferredRelease = new Thread(new ThreadStart(delegate { try { deferredReleaseResponse = RawLauncherRequest(context, "POST", "/api/storage/e2e-system/lease-release?session=e2e-session", null, true, true); } catch (Exception error) { deferredReleaseResponse = error.ToString(); } finally { releaseFinished.Set(); } }));deferredRelease.Start();releasedEarly = releaseFinished.WaitOne(250);
+                    deferredRelease = new Thread(
+                        new ThreadStart(
+                            delegate
+                            {
+                                try
+                                {
+                                    deferredReleaseResponse = RawLauncherRequest(
+                                        context,
+                                        "POST",
+                                        "/api/storage/e2e-system/lease-release?session=e2e-session",
+                                        null,
+                                        true,
+                                        true
+                                    );
+                                }
+                                catch (Exception error)
+                                {
+                                    deferredReleaseResponse = error.ToString();
+                                }
+                                finally
+                                {
+                                    releaseFinished.Set();
+                                }
+                            }
+                        )
+                    );
+                    deferredRelease.Start();
+                    releasedEarly = releaseFinished.WaitOne(250);
                 }
             }
             finally
             {
-                allowScan.Set();if (blockedScan != null) blockedScan.Join(10000);if (deferredRelease != null) deferredRelease.Join(10000);PortableStorage.DirectoryEnumerationForTests = null;
+                allowScan.Set();
+                if (blockedScan != null)
+                    blockedScan.Join(10000);
+                if (deferredRelease != null)
+                    deferredRelease.Join(10000);
+                PortableStorage.DirectoryEnumerationForTests = null;
             }
             Assert(entered, "The lease-release concurrency test must hold an active serialized storage operation.");
-            Assert(!releasedEarly && scanFinished.WaitOne(0) && releaseFinished.WaitOne(0), "Lease release must remain deferred until the active per-system storage operation completes.");
-            Assert(blockedScanResponse != null && blockedScanResponse.StartsWith("HTTP/1.1 200", StringComparison.Ordinal), "The active storage operation should complete before deferred lease release. Response: " + blockedScanResponse);
-            Assert(deferredReleaseResponse != null && deferredReleaseResponse.StartsWith("HTTP/1.1 200", StringComparison.Ordinal), "Deferred lease release should complete after the active storage operation. Response: " + deferredReleaseResponse);
-            Assert(RawLauncherRequest(context, "POST", "/api/storage/e2e-system/manifest", Encoding.UTF8.GetBytes("{}"), true, true).StartsWith("HTTP/1.1 403", StringComparison.Ordinal), "A mutation must fail after the deferred release actually drops the lease.");
-            Assert(RawLauncherRequest(context, "POST", "/api/storage/e2e-system/lease-acquire?session=e2e-session", null, true, true).Contains("\"acquired\":true"), "The E2E session should reacquire its lease after the deferral test.");
-            Assert(RawLauncherRequest(context, "POST", "/api/session-downgrade", null, true, true).StartsWith("HTTP/1.1 200", StringComparison.Ordinal), "The authorization state model should allow an explicit downgrade to Read-Only.");
-            Assert(RawLauncherRequest(context, "GET", "/api/storage/e2e-system/manifest", null, true, true).StartsWith("HTTP/1.1 200", StringComparison.Ordinal), "Read-Only must retain allowed manifest lookup.");
-            Assert(RawLauncherRequest(context, "GET", "/api/storage/e2e-system/scan?rules=e2e&full=1&legacy=1", null, true, true).StartsWith("HTTP/1.1 403", StringComparison.Ordinal), "Read-Only must reject Sync after downgrade.");
-            Assert(RawLauncherRequest(context, "POST", "/api/storage/e2e-system/manifest", Encoding.UTF8.GetBytes("{}"), true, true).StartsWith("HTTP/1.1 403", StringComparison.Ordinal), "Read-Only must reject manifest mutation after downgrade.");
+            Assert(
+                !releasedEarly && scanFinished.WaitOne(0) && releaseFinished.WaitOne(0),
+                "Lease release must remain deferred until the active per-system storage operation completes."
+            );
+            Assert(
+                blockedScanResponse != null && blockedScanResponse.StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
+                "The active storage operation should complete before deferred lease release. Response: "
+                    + blockedScanResponse
+            );
+            Assert(
+                deferredReleaseResponse != null
+                    && deferredReleaseResponse.StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
+                "Deferred lease release should complete after the active storage operation. Response: "
+                    + deferredReleaseResponse
+            );
+            Assert(
+                RawLauncherRequest(
+                        context,
+                        "POST",
+                        "/api/storage/e2e-system/manifest",
+                        Encoding.UTF8.GetBytes("{}"),
+                        true,
+                        true
+                    )
+                    .StartsWith("HTTP/1.1 403", StringComparison.Ordinal),
+                "A mutation must fail after the deferred release actually drops the lease."
+            );
+            Assert(
+                RawLauncherRequest(
+                        context,
+                        "POST",
+                        "/api/storage/e2e-system/lease-acquire?session=e2e-session",
+                        null,
+                        true,
+                        true
+                    )
+                    .Contains("\"acquired\":true"),
+                "The E2E session should reacquire its lease after the deferral test."
+            );
+            Assert(
+                RawLauncherRequest(context, "POST", "/api/session-downgrade", null, true, true)
+                    .StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
+                "The authorization state model should allow an explicit downgrade to Read-Only."
+            );
+            Assert(
+                RawLauncherRequest(context, "GET", "/api/storage/e2e-system/manifest", null, true, true)
+                    .StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
+                "Read-Only must retain allowed manifest lookup."
+            );
+            Assert(
+                RawLauncherRequest(
+                        context,
+                        "GET",
+                        "/api/storage/e2e-system/scan?rules=e2e&full=1&legacy=1",
+                        null,
+                        true,
+                        true
+                    )
+                    .StartsWith("HTTP/1.1 403", StringComparison.Ordinal),
+                "Read-Only must reject Sync after downgrade."
+            );
+            Assert(
+                RawLauncherRequest(
+                        context,
+                        "POST",
+                        "/api/storage/e2e-system/manifest",
+                        Encoding.UTF8.GetBytes("{}"),
+                        true,
+                        true
+                    )
+                    .StartsWith("HTTP/1.1 403", StringComparison.Ordinal),
+                "Read-Only must reject manifest mutation after downgrade."
+            );
         }
-        finally { PortableStorage.FailAfterStageForTests = null;context.StopE2E(); }
+        finally
+        {
+            PortableStorage.FailAfterStageForTests = null;
+            context.StopE2E();
+        }
     }
 
     private static Dictionary<string, object> ItemNamed(object[] items, string name)
     {
-        Dictionary<string, object> result = items.Cast<Dictionary<string, object>>().FirstOrDefault(item => String.Equals(Convert.ToString(item["name"]), name, StringComparison.Ordinal));
-        Assert(result != null, "Expected scan item was not returned: " + name + ". Returned: " + String.Join(", ", items.Cast<Dictionary<string, object>>().Select(item => Convert.ToString(item["name"])).Take(20)));
+        Dictionary<string, object> result = items
+            .Cast<Dictionary<string, object>>()
+            .FirstOrDefault(item => String.Equals(Convert.ToString(item["name"]), name, StringComparison.Ordinal));
+        Assert(
+            result != null,
+            "Expected scan item was not returned: "
+                + name
+                + ". Returned: "
+                + String.Join(
+                    ", ",
+                    items.Cast<Dictionary<string, object>>().Select(item => Convert.ToString(item["name"])).Take(20)
+                )
+        );
         return result;
     }
 
-    private static byte[] PdfBytes() { return Encoding.ASCII.GetBytes("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"); }
+    private static byte[] PdfBytes()
+    {
+        return Encoding.ASCII.GetBytes("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
+    }
 
-    private static byte[] EncryptedPdfBytes() { return Encoding.ASCII.GetBytes("%PDF-1.4\n1 0 obj\n<< /Encrypt 2 0 R >>\nendobj\ntrailer\n<<>>\n%%EOF\n"); }
+    private static byte[] EncryptedPdfBytes()
+    {
+        return Encoding.ASCII.GetBytes("%PDF-1.4\n1 0 obj\n<< /Encrypt 2 0 R >>\nendobj\ntrailer\n<<>>\n%%EOF\n");
+    }
 
-    private static string Sha256(byte[] bytes) { using (var hash = SHA256.Create()) return BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant(); }
-    private static bool IsSha256(string value) { return !String.IsNullOrWhiteSpace(value) && value.Length == 64 && value.All(character => (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f') || (character >= 'A' && character <= 'F')); }
+    private static string Sha256(byte[] bytes)
+    {
+        using (var hash = SHA256.Create())
+            return BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+    }
+
+    private static bool IsSha256(string value)
+    {
+        return !String.IsNullOrWhiteSpace(value)
+            && value.Length == 64
+            && value.All(character =>
+                (character >= '0' && character <= '9')
+                || (character >= 'a' && character <= 'f')
+                || (character >= 'A' && character <= 'F')
+            );
+    }
 
     private static byte[] EvidenceZip(string entryName, byte[] contents)
     {
@@ -123,7 +564,8 @@ internal static class PortableStorageTests
             using (var archive = new ZipArchive(memory, ZipArchiveMode.Create, true))
             {
                 ZipArchiveEntry entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
-                using (Stream output = entry.Open()) output.Write(contents, 0, contents.Length);
+                using (Stream output = entry.Open())
+                    output.Write(contents, 0, contents.Length);
             }
             return memory.ToArray();
         }
@@ -131,9 +573,39 @@ internal static class PortableStorageTests
 
     private static string Database(string email)
     {
-        var system = new Dictionary<string, object> { { "id", "system-1" }, { "name", "Test System" }, { "type", "Administrative" }, { "organization", "GOV" }, { "archived", false } };
-        var user = new Dictionary<string, object> { { "id", "user-1" }, { "systemId", "system-1" }, { "organization", "GOV" }, { "last", "Shaw" }, { "first", "Vivian" }, { "middle", "" }, { "email", email }, { "disabled", false }, { "roles", new object[] { "General" } }, { "privilegedUsernames", new object[0] }, { "privilegedTypes", new object[0] }, { "artifacts", new object[0] }, { "changes", new object[0] } };
-        return Json.Serialize(new Dictionary<string, object> { { "version", 2 }, { "updated", DateTime.UtcNow.ToString("o") }, { "systems", new object[] { system } }, { "users", new object[] { user } } });
+        var system = new Dictionary<string, object>
+        {
+            { "id", "system-1" },
+            { "name", "Test System" },
+            { "type", "Administrative" },
+            { "organization", "GOV" },
+            { "archived", false },
+        };
+        var user = new Dictionary<string, object>
+        {
+            { "id", "user-1" },
+            { "systemId", "system-1" },
+            { "organization", "GOV" },
+            { "last", "Shaw" },
+            { "first", "Vivian" },
+            { "middle", "" },
+            { "email", email },
+            { "disabled", false },
+            { "roles", new object[] { "General" } },
+            { "privilegedUsernames", new object[0] },
+            { "privilegedTypes", new object[0] },
+            { "artifacts", new object[0] },
+            { "changes", new object[0] },
+        };
+        return Json.Serialize(
+            new Dictionary<string, object>
+            {
+                { "version", 2 },
+                { "updated", DateTime.UtcNow.ToString("o") },
+                { "systems", new object[] { system } },
+                { "users", new object[] { user } },
+            }
+        );
     }
 
     private static string DatabaseWithContacts(string email, object[] contacts)
@@ -161,189 +633,1047 @@ internal static class PortableStorageTests
     {
         Dictionary<string, object> database = (Dictionary<string, object>)Json.DeserializeObject(Database(email));
         Dictionary<string, object> user = (Dictionary<string, object>)((object[])database["users"])[0];
-        user["changes"] = new object[] { new Dictionary<string, object> { { "timestamp", "2026-01-01T00:00:00.000Z" }, { "actor", "DOMAIN\\legacy" }, { "action", "Legacy update" }, { "description", "Created before change-history arrays were persisted." } } };
+        user["changes"] = new object[]
+        {
+            new Dictionary<string, object>
+            {
+                { "timestamp", "2026-01-01T00:00:00.000Z" },
+                { "actor", "DOMAIN\\legacy" },
+                { "action", "Legacy update" },
+                { "description", "Created before change-history arrays were persisted." },
+            },
+        };
         return Json.Serialize(database);
     }
 
     private static string MultiOrganizationDatabase(string changedLmEmail = null)
     {
-        var system = new Dictionary<string, object> { { "id", "system-1" }, { "name", "Test System" }, { "type", "Administrative" }, { "organization", "GOV" }, { "archived", false } };
+        var system = new Dictionary<string, object>
+        {
+            { "id", "system-1" },
+            { "name", "Test System" },
+            { "type", "Administrative" },
+            { "organization", "GOV" },
+            { "archived", false },
+        };
         string[] organizations = { "GOV", "LM", "GOV", "NGC", "LM" };
-        object[] users = organizations.Select((organization, index) => (object)new Dictionary<string, object> { { "id", "ordered-user-" + index.ToString(CultureInfo.InvariantCulture) }, { "systemId", "system-1" }, { "organization", organization }, { "last", "Ordered" + index.ToString(CultureInfo.InvariantCulture) }, { "first", "User" }, { "middle", "" }, { "email", index == 1 && !String.IsNullOrWhiteSpace(changedLmEmail) ? changedLmEmail : "ordered" + index.ToString(CultureInfo.InvariantCulture) + "@example.mil" }, { "disabled", false }, { "roles", new object[] { "General" } }, { "privilegedUsernames", new object[0] }, { "privilegedTypes", new object[0] }, { "artifacts", new object[0] }, { "changes", new object[0] } }).ToArray();
-        return Json.Serialize(new Dictionary<string, object> { { "version", 2 }, { "updated", DateTime.UtcNow.ToString("o") }, { "systems", new object[] { system } }, { "users", users } });
+        object[] users = organizations
+            .Select(
+                (organization, index) =>
+                    (object)
+                        new Dictionary<string, object>
+                        {
+                            { "id", "ordered-user-" + index.ToString(CultureInfo.InvariantCulture) },
+                            { "systemId", "system-1" },
+                            { "organization", organization },
+                            { "last", "Ordered" + index.ToString(CultureInfo.InvariantCulture) },
+                            { "first", "User" },
+                            { "middle", "" },
+                            {
+                                "email",
+                                index == 1 && !String.IsNullOrWhiteSpace(changedLmEmail)
+                                    ? changedLmEmail
+                                    : "ordered" + index.ToString(CultureInfo.InvariantCulture) + "@example.mil"
+                            },
+                            { "disabled", false },
+                            { "roles", new object[] { "General" } },
+                            { "privilegedUsernames", new object[0] },
+                            { "privilegedTypes", new object[0] },
+                            { "artifacts", new object[0] },
+                            { "changes", new object[0] },
+                        }
+            )
+            .ToArray();
+        return Json.Serialize(
+            new Dictionary<string, object>
+            {
+                { "version", 2 },
+                { "updated", DateTime.UtcNow.ToString("o") },
+                { "systems", new object[] { system } },
+                { "users", users },
+            }
+        );
     }
 
     private static void RunLastResultsStore(PortableStorage storage, string sharedRoot)
     {
-        Func<Action, bool> rejected = action => { try { action(); return false; } catch (InvalidDataException) { return true; } };
+        Func<Action, bool> rejected = action =>
+        {
+            try
+            {
+                action();
+                return false;
+            }
+            catch (InvalidDataException)
+            {
+                return true;
+            }
+        };
         Func<object, byte[]> body = value => Encoding.UTF8.GetBytes(Json.Serialize(value));
-        Func<Dictionary<string, object>, string, object, Dictionary<string, object>> with = (source, key, value) => { var copy = new Dictionary<string, object>(source); if (value == null) copy.Remove(key); else copy[key] = value; return copy; };
-        string now = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture), workspaceSystem = Path.Combine(storage.LocalWorkspacePath("mapping-key"), "System");
-        var syncResult = new Dictionary<string, object> { { "version", 1 }, { "kind", "sync" }, { "systemId", "logical-system-id" }, { "savedAtUtc", now }, { "savedBy", "Synthetic Operator" }, { "baseStateHash", new string('a', 64) }, { "review", new Dictionary<string, object> { { "systemId", "logical-system-id" }, { "candidates", new object[0] } } } };
-        var reconciliationResult = new Dictionary<string, object> { { "version", 1 }, { "kind", "reconciliation" }, { "systemId", "logical-system-id" }, { "savedAtUtc", now }, { "savedBy", "Synthetic Operator" }, { "scanned", 12 }, { "issues", new object[] { new Dictionary<string, object> { { "id", "i1" }, { "category", "File Collision" }, { "severity", "High" }, { "summary", "Synthetic" }, { "detail", "Synthetic detail" } } } } };
-        Assert(storage.LastResults("mapping-key", "POST", body(syncResult), null).Contains("\"saved\":true") && storage.LastResults("mapping-key", "POST", body(reconciliationResult), null).Contains("\"saved\":true"), "A Sync review and a Reconciliation must save even though their logical system id differs from the mapped storage id.");
-        var read = (Dictionary<string, object>)Json.DeserializeObject(storage.LastResults("mapping-key", "GET", null, null));
-        Assert(read["sync"] is Dictionary<string, object> && Convert.ToString(((Dictionary<string, object>)read["sync"])["baseStateHash"]) == new string('a', 64) && read["reconciliation"] is Dictionary<string, object> && ((object[])((Dictionary<string, object>)read["reconciliation"])["issues"]).Length == 1, "Saved results must round-trip through the protected store.");
-        string syncFile = Path.Combine(workspaceSystem, "last-results-sync.json.dpapi"), syncText = File.ReadAllText(syncFile);
-        Assert(syncText.Contains("DPAPI-CurrentUser") && !syncText.Contains("logical-system-id") && !syncText.Contains("Synthetic Operator"), "Saved results must be encrypted for the current Windows user on disk.");
-        Assert(!Directory.EnumerateFiles(sharedRoot, "last-results-*", SearchOption.AllDirectories).Any(), "Saved results must never be written to the shared folder.");
-        Assert(rejected(() => storage.LastResults("mapping-key", "POST", body(with(syncResult, "kind", null)), null)), "A saved result without a supported kind must be rejected.");
-        Assert(rejected(() => storage.LastResults("mapping-key", "POST", body(with(syncResult, "kind", "outlook")), null)), "Only Sync and Reconciliation results may be saved.");
-        Assert(rejected(() => storage.LastResults("mapping-key", "POST", body(with(syncResult, "version", 2)), null)), "An unknown saved-result version must be rejected.");
-        Assert(rejected(() => storage.LastResults("mapping-key", "POST", body(with(syncResult, "baseStateHash", "not-a-hash")), null)), "A saved Sync review must carry a SHA-256 records fingerprint.");
-        Assert(rejected(() => storage.LastResults("mapping-key", "POST", body(with(reconciliationResult, "issues", "none")), null)), "A saved Reconciliation must carry an issue list.");
-        Assert(rejected(() => storage.LastResults("mapping-key", "POST", new byte[0], null)) && rejected(() => storage.LastResults("mapping-key", "PUT", null, null)) && rejected(() => storage.LastResults("mapping-key", "DELETE", null, "../manifest")), "Empty bodies, unsupported methods, and unknown kinds must be rejected.");
+        Func<Dictionary<string, object>, string, object, Dictionary<string, object>> with = (source, key, value) =>
+        {
+            var copy = new Dictionary<string, object>(source);
+            if (value == null)
+                copy.Remove(key);
+            else
+                copy[key] = value;
+            return copy;
+        };
+        string now = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+            workspaceSystem = Path.Combine(storage.LocalWorkspacePath("mapping-key"), "System");
+        var syncResult = new Dictionary<string, object>
+        {
+            { "version", 1 },
+            { "kind", "sync" },
+            { "systemId", "logical-system-id" },
+            { "savedAtUtc", now },
+            { "savedBy", "Synthetic Operator" },
+            { "baseStateHash", new string('a', 64) },
+            {
+                "review",
+                new Dictionary<string, object> { { "systemId", "logical-system-id" }, { "candidates", new object[0] } }
+            },
+        };
+        var reconciliationResult = new Dictionary<string, object>
+        {
+            { "version", 1 },
+            { "kind", "reconciliation" },
+            { "systemId", "logical-system-id" },
+            { "savedAtUtc", now },
+            { "savedBy", "Synthetic Operator" },
+            { "scanned", 12 },
+            {
+                "issues",
+                new object[]
+                {
+                    new Dictionary<string, object>
+                    {
+                        { "id", "i1" },
+                        { "category", "File Collision" },
+                        { "severity", "High" },
+                        { "summary", "Synthetic" },
+                        { "detail", "Synthetic detail" },
+                    },
+                }
+            },
+        };
+        Assert(
+            storage.LastResults("mapping-key", "POST", body(syncResult), null).Contains("\"saved\":true")
+                && storage
+                    .LastResults("mapping-key", "POST", body(reconciliationResult), null)
+                    .Contains("\"saved\":true"),
+            "A Sync review and a Reconciliation must save even though their logical system id differs from the mapped storage id."
+        );
+        var read =
+            (Dictionary<string, object>)Json.DeserializeObject(storage.LastResults("mapping-key", "GET", null, null));
+        Assert(
+            read["sync"] is Dictionary<string, object>
+                && Convert.ToString(((Dictionary<string, object>)read["sync"])["baseStateHash"]) == new string('a', 64)
+                && read["reconciliation"] is Dictionary<string, object>
+                && ((object[])((Dictionary<string, object>)read["reconciliation"])["issues"]).Length == 1,
+            "Saved results must round-trip through the protected store."
+        );
+        string syncFile = Path.Combine(workspaceSystem, "last-results-sync.json.dpapi"),
+            syncText = File.ReadAllText(syncFile);
+        Assert(
+            syncText.Contains("DPAPI-CurrentUser")
+                && !syncText.Contains("logical-system-id")
+                && !syncText.Contains("Synthetic Operator"),
+            "Saved results must be encrypted for the current Windows user on disk."
+        );
+        Assert(
+            !Directory.EnumerateFiles(sharedRoot, "last-results-*", SearchOption.AllDirectories).Any(),
+            "Saved results must never be written to the shared folder."
+        );
+        Assert(
+            rejected(() => storage.LastResults("mapping-key", "POST", body(with(syncResult, "kind", null)), null)),
+            "A saved result without a supported kind must be rejected."
+        );
+        Assert(
+            rejected(() => storage.LastResults("mapping-key", "POST", body(with(syncResult, "kind", "outlook")), null)),
+            "Only Sync and Reconciliation results may be saved."
+        );
+        Assert(
+            rejected(() => storage.LastResults("mapping-key", "POST", body(with(syncResult, "version", 2)), null)),
+            "An unknown saved-result version must be rejected."
+        );
+        Assert(
+            rejected(() =>
+                storage.LastResults("mapping-key", "POST", body(with(syncResult, "baseStateHash", "not-a-hash")), null)
+            ),
+            "A saved Sync review must carry a SHA-256 records fingerprint."
+        );
+        Assert(
+            rejected(() =>
+                storage.LastResults("mapping-key", "POST", body(with(reconciliationResult, "issues", "none")), null)
+            ),
+            "A saved Reconciliation must carry an issue list."
+        );
+        Assert(
+            rejected(() => storage.LastResults("mapping-key", "POST", new byte[0], null))
+                && rejected(() => storage.LastResults("mapping-key", "PUT", null, null))
+                && rejected(() => storage.LastResults("mapping-key", "DELETE", null, "../manifest")),
+            "Empty bodies, unsupported methods, and unknown kinds must be rejected."
+        );
         File.WriteAllText(syncFile, "{\"version\":1,\"protection\":\"tampered\"}");
-        read = (Dictionary<string, object>)Json.DeserializeObject(storage.LastResults("mapping-key", "GET", null, null));
-        Assert(read["sync"] == null && !File.Exists(syncFile) && read["reconciliation"] != null, "An unreadable saved result must be discarded without affecting the other result.");
-        storage.LastResults("mapping-key", "DELETE", null, "reconciliation");storage.LastResults("mapping-key", "DELETE", null, "reconciliation");
-        read = (Dictionary<string, object>)Json.DeserializeObject(storage.LastResults("mapping-key", "GET", null, null));
+        read =
+            (Dictionary<string, object>)Json.DeserializeObject(storage.LastResults("mapping-key", "GET", null, null));
+        Assert(
+            read["sync"] == null && !File.Exists(syncFile) && read["reconciliation"] != null,
+            "An unreadable saved result must be discarded without affecting the other result."
+        );
+        storage.LastResults("mapping-key", "DELETE", null, "reconciliation");
+        storage.LastResults("mapping-key", "DELETE", null, "reconciliation");
+        read =
+            (Dictionary<string, object>)Json.DeserializeObject(storage.LastResults("mapping-key", "GET", null, null));
         Assert(read["sync"] == null && read["reconciliation"] == null, "Clearing a saved result must be idempotent.");
     }
 
     private static void RunSaarFormSetting(PortableStorage storage, string sharedRoot)
     {
-        Func<Action, bool> rejected = action => { try { action(); return false; } catch (InvalidDataException) { return true; } };
-        Func<object, Dictionary<string, object>> map = extra => { var value = new Dictionary<string, object> { { "requester", "11 USER SIGNATURE" }, { "supervisor", "18 SUPERVISOR SIGNATURE" }, { "isso", "21 IAO SIGNATURE" }, { "securityManager", "32 SECURITY MANAGER SIGNATURE" }, { "accountCreated", "CREATED BY SIGNATURE" } }; if (extra is KeyValuePair<string, object>) { var pair = (KeyValuePair<string, object>)extra; if (pair.Value == null) value.Remove(pair.Key); else value[pair.Key] = pair.Value; } return value; };
-        Assert(PortableStorage.ValidSaarFieldMap(map(null)).Count == 5 && PortableStorage.ValidSaarFieldMap(map(new KeyValuePair<string, object>("informationOwner", ""))).Count == 5, "A complete map is accepted, and an Information Owner stage left blank is dropped.");
-        Assert(rejected(() => PortableStorage.ValidSaarFieldMap(map(new KeyValuePair<string, object>("securityManager", null)))), "Every required stage needs a signature field.");
-        Assert(rejected(() => PortableStorage.ValidSaarFieldMap(map(new KeyValuePair<string, object>("approver", "X")))), "An unknown stage is rejected.");
-        Assert(rejected(() => PortableStorage.ValidSaarFieldMap(map(new KeyValuePair<string, object>("isso", "18 SUPERVISOR SIGNATURE")))), "One signature field cannot mark two stages.");
-        Assert(rejected(() => PortableStorage.ValidSaarFieldMap(map(new KeyValuePair<string, object>("isso", "IAO\r\nSIGNATURE")))) && rejected(() => PortableStorage.ValidSaarFieldMap(map(new KeyValuePair<string, object>("isso", new string('x', 301))))) && rejected(() => PortableStorage.ValidSaarFieldMap(null)), "Control characters, overlong names and a missing map are rejected.");
-        string pdfPath = Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormFilename), mapPath = Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormMapFilename);
-        Assert(storage.SaarFormSetting("mapping-key", "GET", null) == "{\"configured\":false}", "A system with no form reports that none is set up.");
-        byte[] pdf = PdfBytes();string hash;using (var sha = SHA256.Create()) hash = String.Concat(sha.ComputeHash(pdf).Select(value => value.ToString("x2", CultureInfo.InvariantCulture)));
-        Func<object, object, object, byte[]> body = (bytes, sha256, fields) => Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "pdf", bytes }, { "sha256", sha256 }, { "map", fields } }));
-        Assert(rejected(() => storage.SaarFormSetting("mapping-key", "POST", body(Convert.ToBase64String(pdf), new string('0', 64), map(null)))), "A form whose hash does not match is refused.");
-        Assert(rejected(() => storage.SaarFormSetting("mapping-key", "POST", body(Convert.ToBase64String(Encoding.ASCII.GetBytes("not a pdf")), hash, map(null)))) && rejected(() => storage.SaarFormSetting("mapping-key", "POST", body("***", hash, map(null)))) && rejected(() => storage.SaarFormSetting("mapping-key", "POST", Encoding.UTF8.GetBytes("{"))), "Non-PDF bytes, bad base64 and bad JSON are refused.");
-        Assert(rejected(() => storage.SaarFormSetting("mapping-key", "POST", body(Convert.ToBase64String(pdf), hash, map(new KeyValuePair<string, object>("requester", null))))) && !File.Exists(pdfPath) && !File.Exists(mapPath), "A refused form writes nothing.");
-        var status = (Dictionary<string, object>)Json.DeserializeObject(storage.SaarFormSetting("mapping-key", "POST", body(Convert.ToBase64String(pdf), hash, map(new KeyValuePair<string, object>("informationOwner", "")))));
-        Assert(Equals(status["configured"], true) && Convert.ToString(status["sha256"]) == hash && Convert.ToInt64(status["size"]) == pdf.Length && ((Dictionary<string, object>)status["map"]).Count == 5 && File.ReadAllBytes(pdfPath).SequenceEqual(pdf), "A valid form is stored in Template with its map and reported as set up.");
-        Assert(((Func<string, bool>)(audit => audit.Contains("DD 2875 FORM SET: Template") && audit.Contains("; SHA-256 " + hash)))(storage.ReadAuditLogs("mapping-key")), "Setting the form is audited with its hash.");
-        Assert(storage.SaarFormSetting("mapping-key", "GET", null).Contains("\"configured\":true"), "The stored form reads back as set up.");
+        Func<Action, bool> rejected = action =>
+        {
+            try
+            {
+                action();
+                return false;
+            }
+            catch (InvalidDataException)
+            {
+                return true;
+            }
+        };
+        Func<object, Dictionary<string, object>> map = extra =>
+        {
+            var value = new Dictionary<string, object>
+            {
+                { "requester", "11 USER SIGNATURE" },
+                { "supervisor", "18 SUPERVISOR SIGNATURE" },
+                { "isso", "21 IAO SIGNATURE" },
+                { "securityManager", "32 SECURITY MANAGER SIGNATURE" },
+                { "accountCreated", "CREATED BY SIGNATURE" },
+            };
+            if (extra is KeyValuePair<string, object>)
+            {
+                var pair = (KeyValuePair<string, object>)extra;
+                if (pair.Value == null)
+                    value.Remove(pair.Key);
+                else
+                    value[pair.Key] = pair.Value;
+            }
+            return value;
+        };
+        Assert(
+            PortableStorage.ValidSaarFieldMap(map(null)).Count == 5
+                && PortableStorage
+                    .ValidSaarFieldMap(map(new KeyValuePair<string, object>("informationOwner", "")))
+                    .Count == 5,
+            "A complete map is accepted, and an Information Owner stage left blank is dropped."
+        );
+        Assert(
+            rejected(() =>
+                PortableStorage.ValidSaarFieldMap(map(new KeyValuePair<string, object>("securityManager", null)))
+            ),
+            "Every required stage needs a signature field."
+        );
+        Assert(
+            rejected(() => PortableStorage.ValidSaarFieldMap(map(new KeyValuePair<string, object>("approver", "X")))),
+            "An unknown stage is rejected."
+        );
+        Assert(
+            rejected(() =>
+                PortableStorage.ValidSaarFieldMap(
+                    map(new KeyValuePair<string, object>("isso", "18 SUPERVISOR SIGNATURE"))
+                )
+            ),
+            "One signature field cannot mark two stages."
+        );
+        Assert(
+            rejected(() =>
+                PortableStorage.ValidSaarFieldMap(map(new KeyValuePair<string, object>("isso", "IAO\r\nSIGNATURE")))
+            )
+                && rejected(() =>
+                    PortableStorage.ValidSaarFieldMap(
+                        map(new KeyValuePair<string, object>("isso", new string('x', 301)))
+                    )
+                )
+                && rejected(() => PortableStorage.ValidSaarFieldMap(null)),
+            "Control characters, overlong names and a missing map are rejected."
+        );
+        string pdfPath = Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormFilename),
+            mapPath = Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormMapFilename);
+        Assert(
+            storage.SaarFormSetting("mapping-key", "GET", null) == "{\"configured\":false}",
+            "A system with no form reports that none is set up."
+        );
+        byte[] pdf = PdfBytes();
+        string hash;
+        using (var sha = SHA256.Create())
+            hash = String.Concat(
+                sha.ComputeHash(pdf).Select(value => value.ToString("x2", CultureInfo.InvariantCulture))
+            );
+        Func<object, object, object, byte[]> body = (bytes, sha256, fields) =>
+            Encoding.UTF8.GetBytes(
+                Json.Serialize(
+                    new Dictionary<string, object>
+                    {
+                        { "pdf", bytes },
+                        { "sha256", sha256 },
+                        { "map", fields },
+                    }
+                )
+            );
+        Assert(
+            rejected(() =>
+                storage.SaarFormSetting(
+                    "mapping-key",
+                    "POST",
+                    body(Convert.ToBase64String(pdf), new string('0', 64), map(null))
+                )
+            ),
+            "A form whose hash does not match is refused."
+        );
+        Assert(
+            rejected(() =>
+                storage.SaarFormSetting(
+                    "mapping-key",
+                    "POST",
+                    body(Convert.ToBase64String(Encoding.ASCII.GetBytes("not a pdf")), hash, map(null))
+                )
+            )
+                && rejected(() => storage.SaarFormSetting("mapping-key", "POST", body("***", hash, map(null))))
+                && rejected(() => storage.SaarFormSetting("mapping-key", "POST", Encoding.UTF8.GetBytes("{"))),
+            "Non-PDF bytes, bad base64 and bad JSON are refused."
+        );
+        Assert(
+            rejected(() =>
+                storage.SaarFormSetting(
+                    "mapping-key",
+                    "POST",
+                    body(Convert.ToBase64String(pdf), hash, map(new KeyValuePair<string, object>("requester", null)))
+                )
+            )
+                && !File.Exists(pdfPath)
+                && !File.Exists(mapPath),
+            "A refused form writes nothing."
+        );
+        var status =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.SaarFormSetting(
+                        "mapping-key",
+                        "POST",
+                        body(
+                            Convert.ToBase64String(pdf),
+                            hash,
+                            map(new KeyValuePair<string, object>("informationOwner", ""))
+                        )
+                    )
+                );
+        Assert(
+            Equals(status["configured"], true)
+                && Convert.ToString(status["sha256"]) == hash
+                && Convert.ToInt64(status["size"]) == pdf.Length
+                && ((Dictionary<string, object>)status["map"]).Count == 5
+                && File.ReadAllBytes(pdfPath).SequenceEqual(pdf),
+            "A valid form is stored in Template with its map and reported as set up."
+        );
+        Assert(
+            (
+                (Func<string, bool>)(
+                    audit => audit.Contains("DD 2875 FORM SET: Template") && audit.Contains("; SHA-256 " + hash)
+                )
+            )(storage.ReadAuditLogs("mapping-key")),
+            "Setting the form is audited with its hash."
+        );
+        Assert(
+            storage.SaarFormSetting("mapping-key", "GET", null).Contains("\"configured\":true"),
+            "The stored form reads back as set up."
+        );
         File.AppendAllText(pdfPath, "% edited by hand\n");
-        status = (Dictionary<string, object>)Json.DeserializeObject(storage.SaarFormSetting("mapping-key", "GET", null));
-        Assert(Equals(status["configured"], false) && Convert.ToString(status["problem"]).Contains("changed after it was set up"), "A form changed after setup is no longer read with the old map.");
+        status =
+            (Dictionary<string, object>)Json.DeserializeObject(storage.SaarFormSetting("mapping-key", "GET", null));
+        Assert(
+            Equals(status["configured"], false)
+                && Convert.ToString(status["problem"]).Contains("changed after it was set up"),
+            "A form changed after setup is no longer read with the old map."
+        );
         File.WriteAllText(mapPath, "not json");
-        Assert(Convert.ToString(((Dictionary<string, object>)Json.DeserializeObject(storage.SaarFormSetting("mapping-key", "GET", null)))["problem"]).Contains("unreadable"), "An unreadable map is reported, not trusted.");
-        File.Delete(pdfPath);File.Delete(mapPath);
+        Assert(
+            Convert
+                .ToString(
+                    (
+                        (Dictionary<string, object>)
+                            Json.DeserializeObject(storage.SaarFormSetting("mapping-key", "GET", null))
+                    )["problem"]
+                )
+                .Contains("unreadable"),
+            "An unreadable map is reported, not trusted."
+        );
+        File.Delete(pdfPath);
+        File.Delete(mapPath);
     }
 
     private static void RunSaarRequestValidation()
     {
-        Func<Action, bool> rejected = action => { try { action(); return false; } catch (InvalidDataException) { return true; } };
-        Func<Dictionary<string, object>> open = () => new Dictionary<string, object> { { "id", "r1" }, { "created", "2026-12-01T15:00:00.000Z" }, { "createdBy", "Synthetic Operator" }, { "person", new Dictionary<string, object> { { "last", "Rivera" }, { "first", "Ana" }, { "middle", "" }, { "organization", "Example Org" }, { "email", "ana.rivera@example.test" }, { "designation", "CIV" } } }, { "accountType", "Privileged" }, { "privilegedTypes", new object[] { "Admin" } }, { "justification", "Needs admin access." }, { "stage", "requester" }, { "stageSince", "2026-12-01T15:00:00.000Z" }, { "copies", new object[0] }, { "drafts", new object[0] }, { "status", "open" } };
-        Func<object[], Dictionary<string, object>> system = requests => new Dictionary<string, object> { { "id", "s1" }, { "saarRequests", requests } };
-        Func<Dictionary<string, object>, string, object, Dictionary<string, object>> with = (source, key, value) => { var copied = new Dictionary<string, object>(source); if (value == null) copied.Remove(key); else copied[key] = value; return copied; };
-        Func<Action<Dictionary<string, object>>, bool> refuses = change => { var request = open();change(request);return rejected(() => PortableStorage.ValidateSystemSaarRequests(system(new object[] { request }))); };
-        var copy = new Dictionary<string, object> { { "filename", "r1-1.pdf" }, { "sha256", new string('a', 64) }, { "received", "2026-12-01T15:00:00.000Z" }, { "receivedBy", "Synthetic Operator" }, { "signedStages", new object[] { "requester" } } };
-        var draft = new Dictionary<string, object> { { "stage", "supervisor" }, { "to", "sponsor@example.test" }, { "at", "2026-12-01T15:00:00.000Z" }, { "by", "Synthetic Operator" } };
-        var closed = open();closed["id"] = "r2";closed["status"] = "closed";closed["stage"] = "complete";closed["ended"] = "2026-12-02T15:00:00.000Z";closed["endedBy"] = "Synthetic Operator";closed["closedArtifact"] = "Rivera_Ana_(Example Org)_PRIV_SAAR_02DEC2026.pdf";closed["copies"] = new object[] { copy };closed["drafts"] = new object[] { draft };
+        Func<Action, bool> rejected = action =>
+        {
+            try
+            {
+                action();
+                return false;
+            }
+            catch (InvalidDataException)
+            {
+                return true;
+            }
+        };
+        Func<Dictionary<string, object>> open = () =>
+            new Dictionary<string, object>
+            {
+                { "id", "r1" },
+                { "created", "2026-12-01T15:00:00.000Z" },
+                { "createdBy", "Synthetic Operator" },
+                {
+                    "person",
+                    new Dictionary<string, object>
+                    {
+                        { "last", "Rivera" },
+                        { "first", "Ana" },
+                        { "middle", "" },
+                        { "organization", "Example Org" },
+                        { "email", "ana.rivera@example.test" },
+                        { "designation", "CIV" },
+                    }
+                },
+                { "accountType", "Privileged" },
+                { "privilegedTypes", new object[] { "Admin" } },
+                { "justification", "Needs admin access." },
+                { "stage", "requester" },
+                { "stageSince", "2026-12-01T15:00:00.000Z" },
+                { "copies", new object[0] },
+                { "drafts", new object[0] },
+                { "status", "open" },
+            };
+        Func<object[], Dictionary<string, object>> system = requests => new Dictionary<string, object>
+        {
+            { "id", "s1" },
+            { "saarRequests", requests },
+        };
+        Func<Dictionary<string, object>, string, object, Dictionary<string, object>> with = (source, key, value) =>
+        {
+            var copied = new Dictionary<string, object>(source);
+            if (value == null)
+                copied.Remove(key);
+            else
+                copied[key] = value;
+            return copied;
+        };
+        Func<Action<Dictionary<string, object>>, bool> refuses = change =>
+        {
+            var request = open();
+            change(request);
+            return rejected(() => PortableStorage.ValidateSystemSaarRequests(system(new object[] { request })));
+        };
+        var copy = new Dictionary<string, object>
+        {
+            { "filename", "r1-1.pdf" },
+            { "sha256", new string('a', 64) },
+            { "received", "2026-12-01T15:00:00.000Z" },
+            { "receivedBy", "Synthetic Operator" },
+            { "signedStages", new object[] { "requester" } },
+        };
+        var draft = new Dictionary<string, object>
+        {
+            { "stage", "supervisor" },
+            { "to", "sponsor@example.test" },
+            { "at", "2026-12-01T15:00:00.000Z" },
+            { "by", "Synthetic Operator" },
+        };
+        var closed = open();
+        closed["id"] = "r2";
+        closed["status"] = "closed";
+        closed["stage"] = "complete";
+        closed["ended"] = "2026-12-02T15:00:00.000Z";
+        closed["endedBy"] = "Synthetic Operator";
+        closed["closedArtifact"] = "Rivera_Ana_(Example Org)_PRIV_SAAR_02DEC2026.pdf";
+        closed["copies"] = new object[] { copy };
+        closed["drafts"] = new object[] { draft };
         PortableStorage.ValidateSystemSaarRequests(new Dictionary<string, object> { { "id", "s1" } });
         PortableStorage.ValidateSystemSaarRequests(system(new object[] { open(), closed }));
-        Assert(rejected(() => PortableStorage.ValidateSystemSaarRequests(system(new object[] { open(), open() }))), "Request IDs must be unique.");
-        Assert(rejected(() => PortableStorage.ValidateSystemSaarRequests(system(Enumerable.Range(0, PortableStorage.SaarRequestLimit + 1).Select(index => { var request = open();request["id"] = "r" + index;return (object)request; }).ToArray()))), "At most 2,000 requests per system.");
-        Assert(refuses(request => request["stage"] = "approver") && refuses(request => request["status"] = "done") && refuses(request => request["accountType"] = "General"), "Stage, status and account type must be known, and a General request has no privileged types.");
-        Assert(refuses(request => ((Dictionary<string, object>)request["person"])["designation"] = "GOV") && refuses(request => ((Dictionary<string, object>)request["person"])["email"] = "nobody") && refuses(request => request.Remove("person")), "The person needs a supported designation and a valid email.");
-        Assert(refuses(request => request["justification"] = new string('x', 2001)) && refuses(request => request["justification"] = "  ") && refuses(request => request["created"] = "yesterday"), "Justification and times are bounded and checked.");
-        Assert(refuses(request => { request["ended"] = "2026-12-02T15:00:00.000Z";request["endedBy"] = "Synthetic Operator"; }) && refuses(request => request["closedArtifact"] = "x.pdf") && refuses(request => request["endReason"] = "x"), "An open request has no end, filed SAAR or reason.");
-        Assert(refuses(request => { request["status"] = "closed";request["ended"] = "2026-12-02T15:00:00.000Z";request["endedBy"] = "Synthetic Operator"; }), "A closed request names the SAAR it filed.");
-        Assert(refuses(request => request["copies"] = new object[] { with(copy, "sha256", null) }) && refuses(request => request["copies"] = new object[] { with(copy, "signedStages", new object[] { "requester", "requester" }) }), "A copy needs a SHA-256 and unrepeated known stages.");
-        Assert(refuses(request => request["drafts"] = new object[] { with(draft, "to", "nobody") }) && refuses(request => request["drafts"] = new object[] { with(draft, "stage", "complete") }), "A draft needs a valid address and a signing stage.");
-        Assert(rejected(() => PortableStorage.ValidateSystemSaarRequests(new Dictionary<string, object> { { "id", "s1" }, { "saarRequests", "none" } })), "saarRequests must be a list.");
-        Assert(refuses(request => request["copies"] = new object[] { with(copy, "evidence", new string('x', 261)) }), "A copy's evidence filename is bounded.");
-        var linkedCopy = open();linkedCopy["copies"] = new object[] { with(copy, "evidence", "Rivera_Ana_(Example Org)_GEN_SAAR_02DEC2026.pdf") };PortableStorage.ValidateSystemSaarRequests(system(new object[] { linkedCopy }));
-        var sizedCopy = open();sizedCopy["copies"] = new object[] { with(copy, "size", 1234567) };PortableStorage.ValidateSystemSaarRequests(system(new object[] { sizedCopy }));
-        Assert(refuses(request => request["copies"] = new object[] { with(copy, "size", 0) }) && refuses(request => request["copies"] = new object[] { with(copy, "size", "12") }) && refuses(request => request["copies"] = new object[] { with(copy, "size", 26 * 1024 * 1024) }), "A copy's size, when kept, is a whole number of bytes up to 25 MB.");
-        var delegated = open();delegated["delegatedTo"] = new Dictionary<string, object> { { "organization", "Partner Org" }, { "email", "accounts@partner.example.test" } };PortableStorage.ValidateSystemSaarRequests(system(new object[] { delegated }));
-        Assert(refuses(request => request["delegatedTo"] = new Dictionary<string, object> { { "organization", "Partner Org" }, { "email", "nobody" } }) && refuses(request => request["delegatedTo"] = new Dictionary<string, object> { { "organization", " " }, { "email", "accounts@partner.example.test" } }) && refuses(request => request["delegatedTo"] = "Partner Org"), "A delegated organization needs a name and a valid return address.");
+        Assert(
+            rejected(() => PortableStorage.ValidateSystemSaarRequests(system(new object[] { open(), open() }))),
+            "Request IDs must be unique."
+        );
+        Assert(
+            rejected(() =>
+                PortableStorage.ValidateSystemSaarRequests(
+                    system(
+                        Enumerable
+                            .Range(0, PortableStorage.SaarRequestLimit + 1)
+                            .Select(index =>
+                            {
+                                var request = open();
+                                request["id"] = "r" + index;
+                                return (object)request;
+                            })
+                            .ToArray()
+                    )
+                )
+            ),
+            "At most 2,000 requests per system."
+        );
+        Assert(
+            refuses(request => request["stage"] = "approver")
+                && refuses(request => request["status"] = "done")
+                && refuses(request => request["accountType"] = "General"),
+            "Stage, status and account type must be known, and a General request has no privileged types."
+        );
+        Assert(
+            refuses(request => ((Dictionary<string, object>)request["person"])["designation"] = "GOV")
+                && refuses(request => ((Dictionary<string, object>)request["person"])["email"] = "nobody")
+                && refuses(request => request.Remove("person")),
+            "The person needs a supported designation and a valid email."
+        );
+        Assert(
+            refuses(request => request["justification"] = new string('x', 2001))
+                && refuses(request => request["justification"] = "  ")
+                && refuses(request => request["created"] = "yesterday"),
+            "Justification and times are bounded and checked."
+        );
+        Assert(
+            refuses(request =>
+            {
+                request["ended"] = "2026-12-02T15:00:00.000Z";
+                request["endedBy"] = "Synthetic Operator";
+            })
+                && refuses(request => request["closedArtifact"] = "x.pdf")
+                && refuses(request => request["endReason"] = "x"),
+            "An open request has no end, filed SAAR or reason."
+        );
+        Assert(
+            refuses(request =>
+            {
+                request["status"] = "closed";
+                request["ended"] = "2026-12-02T15:00:00.000Z";
+                request["endedBy"] = "Synthetic Operator";
+            }),
+            "A closed request names the SAAR it filed."
+        );
+        Assert(
+            refuses(request => request["copies"] = new object[] { with(copy, "sha256", null) })
+                && refuses(request =>
+                    request["copies"] = new object[]
+                    {
+                        with(copy, "signedStages", new object[] { "requester", "requester" }),
+                    }
+                ),
+            "A copy needs a SHA-256 and unrepeated known stages."
+        );
+        Assert(
+            refuses(request => request["drafts"] = new object[] { with(draft, "to", "nobody") })
+                && refuses(request => request["drafts"] = new object[] { with(draft, "stage", "complete") }),
+            "A draft needs a valid address and a signing stage."
+        );
+        Assert(
+            rejected(() =>
+                PortableStorage.ValidateSystemSaarRequests(
+                    new Dictionary<string, object> { { "id", "s1" }, { "saarRequests", "none" } }
+                )
+            ),
+            "saarRequests must be a list."
+        );
+        Assert(
+            refuses(request => request["copies"] = new object[] { with(copy, "evidence", new string('x', 261)) }),
+            "A copy's evidence filename is bounded."
+        );
+        var linkedCopy = open();
+        linkedCopy["copies"] = new object[]
+        {
+            with(copy, "evidence", "Rivera_Ana_(Example Org)_GEN_SAAR_02DEC2026.pdf"),
+        };
+        PortableStorage.ValidateSystemSaarRequests(system(new object[] { linkedCopy }));
+        var sizedCopy = open();
+        sizedCopy["copies"] = new object[] { with(copy, "size", 1234567) };
+        PortableStorage.ValidateSystemSaarRequests(system(new object[] { sizedCopy }));
+        Assert(
+            refuses(request => request["copies"] = new object[] { with(copy, "size", 0) })
+                && refuses(request => request["copies"] = new object[] { with(copy, "size", "12") })
+                && refuses(request => request["copies"] = new object[] { with(copy, "size", 26 * 1024 * 1024) }),
+            "A copy's size, when kept, is a whole number of bytes up to 25 MB."
+        );
+        var delegated = open();
+        delegated["delegatedTo"] = new Dictionary<string, object>
+        {
+            { "organization", "Partner Org" },
+            { "email", "accounts@partner.example.test" },
+        };
+        PortableStorage.ValidateSystemSaarRequests(system(new object[] { delegated }));
+        Assert(
+            refuses(request =>
+                request["delegatedTo"] = new Dictionary<string, object>
+                {
+                    { "organization", "Partner Org" },
+                    { "email", "nobody" },
+                }
+            )
+                && refuses(request =>
+                    request["delegatedTo"] = new Dictionary<string, object>
+                    {
+                        { "organization", " " },
+                        { "email", "accounts@partner.example.test" },
+                    }
+                )
+                && refuses(request => request["delegatedTo"] = "Partner Org"),
+            "A delegated organization needs a name and a valid return address."
+        );
     }
 
     private static void RunSaarCopies(PortableStorage storage, string sharedRoot)
     {
-        Func<Action, bool> rejected = action => { try { action(); return false; } catch (InvalidDataException) { return true; } catch (FileNotFoundException) { return true; } };
-        Func<byte[], string> sha = bytes => { using (var algorithm = SHA256.Create()) return String.Concat(algorithm.ComputeHash(bytes).Select(value => value.ToString("x2", CultureInfo.InvariantCulture))); };
-        Assert(rejected(() => storage.ReadSaarFile("mapping-key", null, null)), "Without a form set up there is no blank DD 2875 to read.");
-        byte[] blank = PdfBytes();var map = new Dictionary<string, object> { { "requester", "12 User Signature" }, { "supervisor", "20 Sponsor Signature" }, { "isso", "22 ISSM Signature" }, { "securityManager", "14a Security Manager Signature" }, { "accountCreated", "Part IV Row 1 Created By" } };
-        storage.SaarFormSetting("mapping-key", "POST", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "pdf", Convert.ToBase64String(blank) }, { "sha256", sha(blank) }, { "map", map } })));
-        Assert(storage.ReadSaarFile("mapping-key", null, null).SequenceEqual(blank), "The blank DD 2875 reads back after setup.");
+        Func<Action, bool> rejected = action =>
+        {
+            try
+            {
+                action();
+                return false;
+            }
+            catch (InvalidDataException)
+            {
+                return true;
+            }
+            catch (FileNotFoundException)
+            {
+                return true;
+            }
+        };
+        Func<byte[], string> sha = bytes =>
+        {
+            using (var algorithm = SHA256.Create())
+                return String.Concat(
+                    algorithm.ComputeHash(bytes).Select(value => value.ToString("x2", CultureInfo.InvariantCulture))
+                );
+        };
+        Assert(
+            rejected(() => storage.ReadSaarFile("mapping-key", null, null)),
+            "Without a form set up there is no blank DD 2875 to read."
+        );
+        byte[] blank = PdfBytes();
+        var map = new Dictionary<string, object>
+        {
+            { "requester", "12 User Signature" },
+            { "supervisor", "20 Sponsor Signature" },
+            { "isso", "22 ISSM Signature" },
+            { "securityManager", "14a Security Manager Signature" },
+            { "accountCreated", "Part IV Row 1 Created By" },
+        };
+        storage.SaarFormSetting(
+            "mapping-key",
+            "POST",
+            Encoding.UTF8.GetBytes(
+                Json.Serialize(
+                    new Dictionary<string, object>
+                    {
+                        { "pdf", Convert.ToBase64String(blank) },
+                        { "sha256", sha(blank) },
+                        { "map", map },
+                    }
+                )
+            )
+        );
+        Assert(
+            storage.ReadSaarFile("mapping-key", null, null).SequenceEqual(blank),
+            "The blank DD 2875 reads back after setup."
+        );
         string staged = storage.StageOutlookTemplateAttachment("mapping-key", "saar-form");
-        Assert(Path.GetFileName(staged) == PortableStorage.SaarFormFilename && File.ReadAllBytes(staged).SequenceEqual(blank), "Outlook attaches the hash-checked blank DD 2875.");File.Delete(staged);Directory.Delete(Path.GetDirectoryName(staged));
-        byte[] first = Encoding.ASCII.GetBytes("%PDF-1.4\n% requester signed\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"), second = Encoding.ASCII.GetBytes("%PDF-1.4\n% sponsor signed\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
-        Assert(rejected(() => storage.StoreSaarCopy("mapping-key", "req-1", new string('0', 64), first)), "A copy whose hash does not match is refused.");
-        Assert(rejected(() => storage.StoreSaarCopy("mapping-key", "../req-1", sha(first), first)) && rejected(() => storage.StoreSaarCopy("mapping-key", "req 1", sha(first), first)), "A request ID that is not a plain ID is refused.");
-        Assert(rejected(() => storage.StoreSaarCopy("mapping-key", "req-1", sha(Encoding.ASCII.GetBytes("not a pdf")), Encoding.ASCII.GetBytes("not a pdf"))), "A copy that is not a PDF is refused.");
-        var stored = (Dictionary<string, object>)Json.DeserializeObject(storage.StoreSaarCopy("mapping-key", "req-1", sha(first), first));
-        var storedSecond = (Dictionary<string, object>)Json.DeserializeObject(storage.StoreSaarCopy("mapping-key", "req-1", sha(second), second));
+        Assert(
+            Path.GetFileName(staged) == PortableStorage.SaarFormFilename
+                && File.ReadAllBytes(staged).SequenceEqual(blank),
+            "Outlook attaches the hash-checked blank DD 2875."
+        );
+        File.Delete(staged);
+        Directory.Delete(Path.GetDirectoryName(staged));
+        byte[] first = Encoding.ASCII.GetBytes(
+                "%PDF-1.4\n% requester signed\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+            ),
+            second = Encoding.ASCII.GetBytes(
+                "%PDF-1.4\n% sponsor signed\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+            );
+        Assert(
+            rejected(() => storage.StoreSaarCopy("mapping-key", "req-1", new string('0', 64), first)),
+            "A copy whose hash does not match is refused."
+        );
+        Assert(
+            rejected(() => storage.StoreSaarCopy("mapping-key", "../req-1", sha(first), first))
+                && rejected(() => storage.StoreSaarCopy("mapping-key", "req 1", sha(first), first)),
+            "A request ID that is not a plain ID is refused."
+        );
+        Assert(
+            rejected(() =>
+                storage.StoreSaarCopy(
+                    "mapping-key",
+                    "req-1",
+                    sha(Encoding.ASCII.GetBytes("not a pdf")),
+                    Encoding.ASCII.GetBytes("not a pdf")
+                )
+            ),
+            "A copy that is not a PDF is refused."
+        );
+        var stored =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(storage.StoreSaarCopy("mapping-key", "req-1", sha(first), first));
+        var storedSecond =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(storage.StoreSaarCopy("mapping-key", "req-1", sha(second), second));
         string directory = Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName, "req-1");
-        Assert(Convert.ToString(stored["filename"]) == "01.pdf" && Convert.ToString(storedSecond["filename"]) == "02.pdf" && Convert.ToString(stored["sha256"]) == sha(first) && File.ReadAllBytes(Path.Combine(directory, "02.pdf")).SequenceEqual(second) && File.Exists(Path.Combine(directory, "01.pdf.sha256")), "Copies are numbered in order with SHA-256 sidecars under System\\SAAR In Progress.");
-        Assert(storage.ReadAuditLogs("mapping-key").Contains("SAAR COPY STORED: request req-1"), "Storing a copy is audited.");
-        Assert(storage.ReadSaarFile("mapping-key", "req-1", "01.pdf").SequenceEqual(first), "A stored copy reads back.");
-        Assert(rejected(() => storage.ReadSaarFile("mapping-key", "req-1", "..\\01.pdf")) && rejected(() => storage.ReadSaarFile("mapping-key", "req-1", "09.pdf")), "Only stored copy names are read.");
-        string attachment = storage.StageOutlookSaarCopyAttachment("mapping-key", "req-1", "02.pdf", "Rivera_Ana_(Example_Org)_SAAR_copy_02.pdf");
-        Assert(Path.GetFileName(attachment) == "Rivera_Ana_(Example_Org)_SAAR_copy_02.pdf" && File.ReadAllBytes(attachment).SequenceEqual(second), "Outlook attaches a stored copy under the name the operator chose.");File.Delete(attachment);Directory.Delete(Path.GetDirectoryName(attachment));
-        Assert(rejected(() => PortableStorage.ValidateSaarCopyReference("req-1", "02.pdf", "..\\x.pdf")) && rejected(() => PortableStorage.ValidateSaarCopyReference("req-1", "02.pdf", "copy.exe")) && rejected(() => PortableStorage.ValidateSaarCopyReference("req-1", "2.pdf", "copy.pdf")), "Attachment names and copy names are checked before Outlook starts.");
-        Func<string, string, string, Dictionary<string, object>> copyRef = (request, file, name) => new Dictionary<string, object> { { "request", request }, { "file", file }, { "name", name } };
-        string[][] batch = PortableStorage.OutlookSaarCopyReferences(new Dictionary<string, object> { { "saarCopies", new object[] { copyRef("req-1", "01.pdf", "Rivera_SAAR_copy_01.pdf"), copyRef("req-1", "02.pdf", "Rivera_SAAR_copy_02.pdf") } } });
+        Assert(
+            Convert.ToString(stored["filename"]) == "01.pdf"
+                && Convert.ToString(storedSecond["filename"]) == "02.pdf"
+                && Convert.ToString(stored["sha256"]) == sha(first)
+                && File.ReadAllBytes(Path.Combine(directory, "02.pdf")).SequenceEqual(second)
+                && File.Exists(Path.Combine(directory, "01.pdf.sha256")),
+            "Copies are numbered in order with SHA-256 sidecars under System\\SAAR In Progress."
+        );
+        Assert(
+            storage.ReadAuditLogs("mapping-key").Contains("SAAR COPY STORED: request req-1"),
+            "Storing a copy is audited."
+        );
+        Assert(
+            storage.ReadSaarFile("mapping-key", "req-1", "01.pdf").SequenceEqual(first),
+            "A stored copy reads back."
+        );
+        Assert(
+            rejected(() => storage.ReadSaarFile("mapping-key", "req-1", "..\\01.pdf"))
+                && rejected(() => storage.ReadSaarFile("mapping-key", "req-1", "09.pdf")),
+            "Only stored copy names are read."
+        );
+        string attachment = storage.StageOutlookSaarCopyAttachment(
+            "mapping-key",
+            "req-1",
+            "02.pdf",
+            "Rivera_Ana_(Example_Org)_SAAR_copy_02.pdf"
+        );
+        Assert(
+            Path.GetFileName(attachment) == "Rivera_Ana_(Example_Org)_SAAR_copy_02.pdf"
+                && File.ReadAllBytes(attachment).SequenceEqual(second),
+            "Outlook attaches a stored copy under the name the operator chose."
+        );
+        File.Delete(attachment);
+        Directory.Delete(Path.GetDirectoryName(attachment));
+        Assert(
+            rejected(() => PortableStorage.ValidateSaarCopyReference("req-1", "02.pdf", "..\\x.pdf"))
+                && rejected(() => PortableStorage.ValidateSaarCopyReference("req-1", "02.pdf", "copy.exe"))
+                && rejected(() => PortableStorage.ValidateSaarCopyReference("req-1", "2.pdf", "copy.pdf")),
+            "Attachment names and copy names are checked before Outlook starts."
+        );
+        Func<string, string, string, Dictionary<string, object>> copyRef = (request, file, name) =>
+            new Dictionary<string, object>
+            {
+                { "request", request },
+                { "file", file },
+                { "name", name },
+            };
+        string[][] batch = PortableStorage.OutlookSaarCopyReferences(
+            new Dictionary<string, object>
+            {
+                {
+                    "saarCopies",
+                    new object[]
+                    {
+                        copyRef("req-1", "01.pdf", "Rivera_SAAR_copy_01.pdf"),
+                        copyRef("req-1", "02.pdf", "Rivera_SAAR_copy_02.pdf"),
+                    }
+                },
+            }
+        );
         string[] stagedCopies = storage.StageOutlookSaarCopyAttachments("mapping-key", batch);
-        Assert(stagedCopies.Length == 2 && Path.GetFileName(stagedCopies[0]) == "Rivera_SAAR_copy_01.pdf" && File.ReadAllBytes(stagedCopies[1]).SequenceEqual(second), "One draft attaches several stored copies, each under its own name.");
-        foreach (string path in stagedCopies) { File.Delete(path);Directory.Delete(Path.GetDirectoryName(path)); }
-        Assert(PortableStorage.OutlookSaarCopyReferences(new Dictionary<string, object> { { "saarRequest", "req-1" }, { "saarFile", "02.pdf" }, { "saarAttachmentName", "copy.pdf" } }).Length == 1 && PortableStorage.OutlookSaarCopyReferences(new Dictionary<string, object> { { "to", "a@example.test" } }).Length == 0, "A single copy still works, and a draft without one attaches none.");
-        Assert(rejected(() => PortableStorage.OutlookSaarCopyReferences(new Dictionary<string, object> { { "saarCopies", new object[] { copyRef("req-1", "01.pdf", "same.pdf"), copyRef("req-2", "01.pdf", "SAME.pdf") } } })), "Two copies under one attachment name are refused.");
-        Assert(rejected(() => PortableStorage.OutlookSaarCopyReferences(new Dictionary<string, object> { { "saarCopies", Enumerable.Range(1, PortableStorage.OutlookSaarCopyLimit + 1).Select(index => (object)copyRef("req-1", "01.pdf", "copy" + index + ".pdf")).ToArray() } })) && rejected(() => PortableStorage.OutlookSaarCopyReferences(new Dictionary<string, object> { { "saarCopies", new object[0] } })), "A draft attaches 1 to 25 SAAR copies.");
-        Assert(rejected(() => PortableStorage.OutlookSaarCopyReferences(new Dictionary<string, object> { { "saarCopies", new object[] { copyRef("../req-1", "01.pdf", "a.pdf") } } })) && rejected(() => PortableStorage.OutlookSaarCopyReferences(new Dictionary<string, object> { { "saarRequest", "req-1" }, { "saarFile", "01.pdf" }, { "saarAttachmentName", "a.pdf" }, { "saarCopies", new object[] { copyRef("req-1", "02.pdf", "b.pdf") } } })) && rejected(() => PortableStorage.OutlookSaarCopyReferences(new Dictionary<string, object> { { "saarCopies", new object[] { "req-1" } } })), "Each listed copy is checked, and a single copy and a list are not mixed.");
-        string stagingRoot = Path.Combine(Path.GetTempPath(), "RAPTOR", "Outlook Attachments");int stagedBefore = Directory.Exists(stagingRoot) ? Directory.GetDirectories(stagingRoot).Length : 0;
-        Assert(rejected(() => storage.StageOutlookSaarCopyAttachments("mapping-key", new[] { new[] { "req-1", "01.pdf", "ok.pdf" }, new[] { "req-1", "09.pdf", "missing.pdf" } })) && (Directory.Exists(stagingRoot) ? Directory.GetDirectories(stagingRoot).Length : 0) == stagedBefore, "If one copy cannot be staged, the copies already staged are removed.");
-        string ended = Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName, "req-ended"), recent = Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName, "req-recent"), foreign = Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName, "req-foreign");
-        storage.StoreSaarCopy("mapping-key", "req-ended", sha(first), first);storage.StoreSaarCopy("mapping-key", "req-recent", sha(first), first);Directory.CreateDirectory(foreign);File.WriteAllText(Path.Combine(foreign, "notes.txt"), "kept");
-        DateTime old = DateTime.UtcNow.AddDays(-3);foreach (string folder in new[] { directory, ended, foreign }) { foreach (string file in Directory.GetFiles(folder)) File.SetLastWriteTimeUtc(file, old);Directory.SetLastWriteTimeUtc(folder, old); }
-        Assert(storage.RemoveSaarCopiesExcept("mapping-key", new HashSet<string>(new[] { "req-1" }), DateTime.UtcNow - PortableStorage.SaarCopyCleanupGrace) == 1 && !Directory.Exists(ended) && Directory.Exists(directory) && Directory.Exists(recent) && Directory.Exists(foreign), "Only the old copies of a request that is no longer open are removed; open, recent and unexpected folders stay.");
-        Assert(storage.ReadAuditLogs("mapping-key").Contains("SAAR COPIES REMOVED: 1 ended request no longer open; req-ended"), "Removing copies is audited.");
-        Assert(storage.RemoveEndedSaarCopies("mapping-key").Contains("\"removed\":0") && Directory.Exists(directory), "Without this system in the saved record nothing is removed.");
+        Assert(
+            stagedCopies.Length == 2
+                && Path.GetFileName(stagedCopies[0]) == "Rivera_SAAR_copy_01.pdf"
+                && File.ReadAllBytes(stagedCopies[1]).SequenceEqual(second),
+            "One draft attaches several stored copies, each under its own name."
+        );
+        foreach (string path in stagedCopies)
+        {
+            File.Delete(path);
+            Directory.Delete(Path.GetDirectoryName(path));
+        }
+        Assert(
+            PortableStorage
+                .OutlookSaarCopyReferences(
+                    new Dictionary<string, object>
+                    {
+                        { "saarRequest", "req-1" },
+                        { "saarFile", "02.pdf" },
+                        { "saarAttachmentName", "copy.pdf" },
+                    }
+                )
+                .Length == 1
+                && PortableStorage
+                    .OutlookSaarCopyReferences(new Dictionary<string, object> { { "to", "a@example.test" } })
+                    .Length == 0,
+            "A single copy still works, and a draft without one attaches none."
+        );
+        Assert(
+            rejected(() =>
+                PortableStorage.OutlookSaarCopyReferences(
+                    new Dictionary<string, object>
+                    {
+                        {
+                            "saarCopies",
+                            new object[]
+                            {
+                                copyRef("req-1", "01.pdf", "same.pdf"),
+                                copyRef("req-2", "01.pdf", "SAME.pdf"),
+                            }
+                        },
+                    }
+                )
+            ),
+            "Two copies under one attachment name are refused."
+        );
+        Assert(
+            rejected(() =>
+                PortableStorage.OutlookSaarCopyReferences(
+                    new Dictionary<string, object>
+                    {
+                        {
+                            "saarCopies",
+                            Enumerable
+                                .Range(1, PortableStorage.OutlookSaarCopyLimit + 1)
+                                .Select(index => (object)copyRef("req-1", "01.pdf", "copy" + index + ".pdf"))
+                                .ToArray()
+                        },
+                    }
+                )
+            )
+                && rejected(() =>
+                    PortableStorage.OutlookSaarCopyReferences(
+                        new Dictionary<string, object> { { "saarCopies", new object[0] } }
+                    )
+                ),
+            "A draft attaches 1 to 25 SAAR copies."
+        );
+        Assert(
+            rejected(() =>
+                PortableStorage.OutlookSaarCopyReferences(
+                    new Dictionary<string, object>
+                    {
+                        { "saarCopies", new object[] { copyRef("../req-1", "01.pdf", "a.pdf") } },
+                    }
+                )
+            )
+                && rejected(() =>
+                    PortableStorage.OutlookSaarCopyReferences(
+                        new Dictionary<string, object>
+                        {
+                            { "saarRequest", "req-1" },
+                            { "saarFile", "01.pdf" },
+                            { "saarAttachmentName", "a.pdf" },
+                            { "saarCopies", new object[] { copyRef("req-1", "02.pdf", "b.pdf") } },
+                        }
+                    )
+                )
+                && rejected(() =>
+                    PortableStorage.OutlookSaarCopyReferences(
+                        new Dictionary<string, object> { { "saarCopies", new object[] { "req-1" } } }
+                    )
+                ),
+            "Each listed copy is checked, and a single copy and a list are not mixed."
+        );
+        string stagingRoot = Path.Combine(Path.GetTempPath(), "RAPTOR", "Outlook Attachments");
+        int stagedBefore = Directory.Exists(stagingRoot) ? Directory.GetDirectories(stagingRoot).Length : 0;
+        Assert(
+            rejected(() =>
+                storage.StageOutlookSaarCopyAttachments(
+                    "mapping-key",
+                    new[] { new[] { "req-1", "01.pdf", "ok.pdf" }, new[] { "req-1", "09.pdf", "missing.pdf" } }
+                )
+            )
+                && (Directory.Exists(stagingRoot) ? Directory.GetDirectories(stagingRoot).Length : 0) == stagedBefore,
+            "If one copy cannot be staged, the copies already staged are removed."
+        );
+        string ended = Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName, "req-ended"),
+            recent = Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName, "req-recent"),
+            foreign = Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName, "req-foreign");
+        storage.StoreSaarCopy("mapping-key", "req-ended", sha(first), first);
+        storage.StoreSaarCopy("mapping-key", "req-recent", sha(first), first);
+        Directory.CreateDirectory(foreign);
+        File.WriteAllText(Path.Combine(foreign, "notes.txt"), "kept");
+        DateTime old = DateTime.UtcNow.AddDays(-3);
+        foreach (string folder in new[] { directory, ended, foreign })
+        {
+            foreach (string file in Directory.GetFiles(folder))
+                File.SetLastWriteTimeUtc(file, old);
+            Directory.SetLastWriteTimeUtc(folder, old);
+        }
+        Assert(
+            storage.RemoveSaarCopiesExcept(
+                "mapping-key",
+                new HashSet<string>(new[] { "req-1" }),
+                DateTime.UtcNow - PortableStorage.SaarCopyCleanupGrace
+            ) == 1
+                && !Directory.Exists(ended)
+                && Directory.Exists(directory)
+                && Directory.Exists(recent)
+                && Directory.Exists(foreign),
+            "Only the old copies of a request that is no longer open are removed; open, recent and unexpected folders stay."
+        );
+        Assert(
+            storage
+                .ReadAuditLogs("mapping-key")
+                .Contains("SAAR COPIES REMOVED: 1 ended request no longer open; req-ended"),
+            "Removing copies is audited."
+        );
+        Assert(
+            storage.RemoveEndedSaarCopies("mapping-key").Contains("\"removed\":0") && Directory.Exists(directory),
+            "Without this system in the saved record nothing is removed."
+        );
         File.AppendAllText(Path.Combine(directory, "01.pdf"), "% edited\n");
-        Assert(rejected(() => storage.ReadSaarFile("mapping-key", "req-1", "01.pdf")), "A copy edited after it was stored is not used.");
+        Assert(
+            rejected(() => storage.ReadSaarFile("mapping-key", "req-1", "01.pdf")),
+            "A copy edited after it was stored is not used."
+        );
         Directory.Delete(Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName), true);
-        File.Delete(Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormFilename));File.Delete(Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormMapFilename));
+        File.Delete(Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormFilename));
+        File.Delete(Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormMapFilename));
     }
 
     private static void RunIndividualEmailCc()
     {
-        Func<Action, bool> rejected = action => { try { action(); return false; } catch (InvalidDataException) { return true; } };
-        Assert(OutlookDraftFallback.NormalizeCc("", "user@example.test") == "" && OutlookDraftFallback.NormalizeCc("  ", "") == "", "An empty CC list is allowed and stays empty.");
-        Assert(OutlookDraftFallback.NormalizeCc("isso@example.test; ISSO@example.test;user@example.test; issm@example.test", "user@example.test") == "isso@example.test; issm@example.test", "CC must drop duplicates and the To address while keeping order.");
-        Assert(rejected(() => OutlookDraftFallback.NormalizeCc("isso@example.test", "")), "CC is allowed only on a draft with a To recipient, never on a BCC batch.");
-        Assert(rejected(() => OutlookDraftFallback.NormalizeCc("not-an-address", "user@example.test")) && rejected(() => OutlookDraftFallback.NormalizeCc("isso@example.test\r\nBcc: x@example.test", "user@example.test")), "Invalid or header-injecting CC addresses must be rejected.");
-        Assert(rejected(() => OutlookDraftFallback.NormalizeCc(String.Join(";", Enumerable.Range(1, 21).Select(index => "contact" + index + "@example.test")), "user@example.test")), "At most 20 CC addresses are allowed.");
-        string eml = Encoding.UTF8.GetString(OutlookDraftFallback.BuildEml("user@example.test", new string[0], "Subject", "<p>Body</p>", new string[0], "isso@example.test; issm@example.test"));
-        Assert(eml.Contains("\r\nTo: user@example.test\r\n") && eml.Contains("\r\nCc: isso@example.test, issm@example.test\r\n") && !eml.Contains("Bcc:"), "The fallback draft must carry the CC header. Result: " + eml.Substring(0, Math.Min(300, eml.Length)));
-        Assert(!Encoding.UTF8.GetString(OutlookDraftFallback.BuildEml("user@example.test", new string[0], "Subject", "<p>Body</p>", new string[0])).Contains("Cc:"), "A draft without CC must not carry a CC header.");
+        Func<Action, bool> rejected = action =>
+        {
+            try
+            {
+                action();
+                return false;
+            }
+            catch (InvalidDataException)
+            {
+                return true;
+            }
+        };
+        Assert(
+            OutlookDraftFallback.NormalizeCc("", "user@example.test") == ""
+                && OutlookDraftFallback.NormalizeCc("  ", "") == "",
+            "An empty CC list is allowed and stays empty."
+        );
+        Assert(
+            OutlookDraftFallback.NormalizeCc(
+                "isso@example.test; ISSO@example.test;user@example.test; issm@example.test",
+                "user@example.test"
+            ) == "isso@example.test; issm@example.test",
+            "CC must drop duplicates and the To address while keeping order."
+        );
+        Assert(
+            rejected(() => OutlookDraftFallback.NormalizeCc("isso@example.test", "")),
+            "CC is allowed only on a draft with a To recipient, never on a BCC batch."
+        );
+        Assert(
+            rejected(() => OutlookDraftFallback.NormalizeCc("not-an-address", "user@example.test"))
+                && rejected(() =>
+                    OutlookDraftFallback.NormalizeCc("isso@example.test\r\nBcc: x@example.test", "user@example.test")
+                ),
+            "Invalid or header-injecting CC addresses must be rejected."
+        );
+        Assert(
+            rejected(() =>
+                OutlookDraftFallback.NormalizeCc(
+                    String.Join(";", Enumerable.Range(1, 21).Select(index => "contact" + index + "@example.test")),
+                    "user@example.test"
+                )
+            ),
+            "At most 20 CC addresses are allowed."
+        );
+        string eml = Encoding.UTF8.GetString(
+            OutlookDraftFallback.BuildEml(
+                "user@example.test",
+                new string[0],
+                "Subject",
+                "<p>Body</p>",
+                new string[0],
+                "isso@example.test; issm@example.test"
+            )
+        );
+        Assert(
+            eml.Contains("\r\nTo: user@example.test\r\n")
+                && eml.Contains("\r\nCc: isso@example.test, issm@example.test\r\n")
+                && !eml.Contains("Bcc:"),
+            "The fallback draft must carry the CC header. Result: " + eml.Substring(0, Math.Min(300, eml.Length))
+        );
+        Assert(
+            !Encoding
+                .UTF8.GetString(
+                    OutlookDraftFallback.BuildEml(
+                        "user@example.test",
+                        new string[0],
+                        "Subject",
+                        "<p>Body</p>",
+                        new string[0]
+                    )
+                )
+                .Contains("Cc:"),
+            "A draft without CC must not carry a CC header."
+        );
     }
 
     private static void RunStorageEnumerationFuzz(string parent)
     {
         string fuzzRoot = Path.Combine(parent, "Storage Fuzz (Mapped), Unicode-\u00e9");
         Directory.CreateDirectory(fuzzRoot);
-        string[] organizations = { "GDMS", "NGC", "LM", "GOV", "Boeing", "Org With Spaces", "Org_(Mixed)", "Org-\u00e9" };
+        string[] organizations =
+        {
+            "GDMS",
+            "NGC",
+            "LM",
+            "GOV",
+            "Boeing",
+            "Org With Spaces",
+            "Org_(Mixed)",
+            "Org-\u00e9",
+        };
         string[] separators = { "_", "__", " ", "   ", ", " };
         var random = new Random(0x53a91f27);
         const int total = 800;
         for (int index = 0; index < total; index++)
         {
             string organization = organizations[index % organizations.Length];
-            string directory = Path.Combine(fuzzRoot, organization, "Layer " + (index % 4).ToString(), "Batch_" + (index % 31).ToString("00"));
+            string directory = Path.Combine(
+                fuzzRoot,
+                organization,
+                "Layer " + (index % 4).ToString(),
+                "Batch_" + (index % 31).ToString("00")
+            );
             Directory.CreateDirectory(directory);
             string separator = separators[index % separators.Length];
-            string stem = "Last" + index.ToString("0000") + separator + "First" + index.ToString("0000") + separator + "(" + organization + ")" + separator + (index % 2 == 0 ? "DoD Cyber Cert" : "GEN User Agreement") + separator + "26AUG2026";
+            string stem =
+                "Last"
+                + index.ToString("0000")
+                + separator
+                + "First"
+                + index.ToString("0000")
+                + separator
+                + "("
+                + organization
+                + ")"
+                + separator
+                + (index % 2 == 0 ? "DoD Cyber Cert" : "GEN User Agreement")
+                + separator
+                + "26AUG2026";
             switch (index % 4)
             {
                 case 0:
                     File.WriteAllBytes(Path.Combine(directory, stem + ".pdf"), PdfBytes());
                     break;
                 case 1:
-                    File.WriteAllBytes(Path.Combine(directory, stem + ".pdf.zip"), EvidenceZip(stem + ".pdf", PdfBytes()));
+                    File.WriteAllBytes(
+                        Path.Combine(directory, stem + ".pdf.zip"),
+                        EvidenceZip(stem + ".pdf", PdfBytes())
+                    );
                     break;
                 case 2:
-                    var invalid = new byte[32 + random.Next(224)];random.NextBytes(invalid);
+                    var invalid = new byte[32 + random.Next(224)];
+                    random.NextBytes(invalid);
                     File.WriteAllBytes(Path.Combine(directory, stem + ".pdf"), invalid);
                     break;
                 default:
@@ -362,27 +1692,82 @@ internal static class PortableStorageTests
                 PortableStorage.ForceNativeEnumerationForTests = true;
                 nativeItems = (object[])Json.DeserializeObject(fuzzStorage.Scan("fuzz-system", "fuzz-rules", true));
             }
-            finally { PortableStorage.ForceNativeEnumerationForTests = false; }
-            Assert(nativeItems.Length == total, "Native enumeration fuzz should return every generated file exactly once.");
-            int nativeAccepted = nativeItems.Cast<Dictionary<string, object>>().Count(item => Convert.ToBoolean(item["accepted"]));
-            string firstNativeError = String.Join(" | ", nativeItems.Cast<Dictionary<string, object>>().Where(item => !Convert.ToBoolean(item["accepted"])).Select(item => Convert.ToString(item["error"])).Where(message => !String.IsNullOrWhiteSpace(message)).Distinct().Take(3));
-            Assert(nativeAccepted == total / 2, "Native enumeration fuzz should accept only the valid PDF and PDF-in-ZIP cases; accepted " + nativeAccepted.ToString() + " of " + total.ToString() + ". Errors: " + firstNativeError);
+            finally
+            {
+                PortableStorage.ForceNativeEnumerationForTests = false;
+            }
+            Assert(
+                nativeItems.Length == total,
+                "Native enumeration fuzz should return every generated file exactly once."
+            );
+            int nativeAccepted = nativeItems
+                .Cast<Dictionary<string, object>>()
+                .Count(item => Convert.ToBoolean(item["accepted"]));
+            string firstNativeError = String.Join(
+                " | ",
+                nativeItems
+                    .Cast<Dictionary<string, object>>()
+                    .Where(item => !Convert.ToBoolean(item["accepted"]))
+                    .Select(item => Convert.ToString(item["error"]))
+                    .Where(message => !String.IsNullOrWhiteSpace(message))
+                    .Distinct()
+                    .Take(3)
+            );
+            Assert(
+                nativeAccepted == total / 2,
+                "Native enumeration fuzz should accept only the valid PDF and PDF-in-ZIP cases; accepted "
+                    + nativeAccepted.ToString()
+                    + " of "
+                    + total.ToString()
+                    + ". Errors: "
+                    + firstNativeError
+            );
 
             string localFuzzRoot = fuzzStorage.LocalWorkspacePath("fuzz-system");
-            foreach (string source in Directory.EnumerateFiles(fuzzRoot, "*", SearchOption.AllDirectories).Where(file => !file.StartsWith(Path.Combine(fuzzRoot, "System"), StringComparison.OrdinalIgnoreCase))) { string destination = Path.Combine(localFuzzRoot, source.Substring(fuzzRoot.Length + 1));Directory.CreateDirectory(Path.GetDirectoryName(destination));File.Copy(source, destination, true); }
+            foreach (
+                string source in Directory
+                    .EnumerateFiles(fuzzRoot, "*", SearchOption.AllDirectories)
+                    .Where(file =>
+                        !file.StartsWith(Path.Combine(fuzzRoot, "System"), StringComparison.OrdinalIgnoreCase)
+                    )
+            )
+            {
+                string destination = Path.Combine(localFuzzRoot, source.Substring(fuzzRoot.Length + 1));
+                Directory.CreateDirectory(Path.GetDirectoryName(destination));
+                File.Copy(source, destination, true);
+            }
             fuzzStorage.Scan("fuzz-system", "fuzz-rules", false);
-            object[] incrementalItems = (object[])Json.DeserializeObject(fuzzStorage.Scan("fuzz-system", "fuzz-rules", false));
-            Assert(incrementalItems.Length == total, "Incremental managed enumeration should return the same complete fuzz corpus.");
-            Assert(incrementalItems.Cast<Dictionary<string, object>>().Count(item => Convert.ToBoolean(item["unchanged"])) == total * 3 / 4, "Incremental Sync should reuse validation for every unchanged PDF or ZIP while leaving irrelevant extensions uncached.");
+            object[] incrementalItems = (object[])
+                Json.DeserializeObject(fuzzStorage.Scan("fuzz-system", "fuzz-rules", false));
+            Assert(
+                incrementalItems.Length == total,
+                "Incremental managed enumeration should return the same complete fuzz corpus."
+            );
+            Assert(
+                incrementalItems.Cast<Dictionary<string, object>>().Count(item => Convert.ToBoolean(item["unchanged"]))
+                    == total * 3 / 4,
+                "Incremental Sync should reuse validation for every unchanged PDF or ZIP while leaving irrelevant extensions uncached."
+            );
 
             object[] repeatedNativeItems;
             try
             {
                 PortableStorage.ForceNativeEnumerationForTests = true;
-                repeatedNativeItems = (object[])Json.DeserializeObject(fuzzStorage.Scan("fuzz-system", "fuzz-rules", false));
+                repeatedNativeItems = (object[])
+                    Json.DeserializeObject(fuzzStorage.Scan("fuzz-system", "fuzz-rules", false));
             }
-            finally { PortableStorage.ForceNativeEnumerationForTests = false; }
-            Assert(repeatedNativeItems.Length == total && repeatedNativeItems.Cast<Dictionary<string, object>>().Count(item => Convert.ToBoolean(item["accepted"])) == total / 2, "Repeated native enumeration should remain deterministic after the shared Sync index exists.");
+            finally
+            {
+                PortableStorage.ForceNativeEnumerationForTests = false;
+            }
+            Assert(
+                repeatedNativeItems.Length == total
+                    && repeatedNativeItems
+                        .Cast<Dictionary<string, object>>()
+                        .Count(item => Convert.ToBoolean(item["accepted"]))
+                        == total / 2,
+                "Repeated native enumeration should remain deterministic after the shared Sync index exists."
+            );
 
             object[] shellItems;
             try
@@ -390,603 +1775,3149 @@ internal static class PortableStorageTests
                 PortableStorage.ForceShellEnumerationForTests = true;
                 shellItems = (object[])Json.DeserializeObject(fuzzStorage.Scan("fuzz-system", "fuzz-rules", false));
             }
-            finally { PortableStorage.ForceShellEnumerationForTests = false; }
-            Assert(shellItems.Length == total, "Windows Explorer namespace enumeration should return every generated file exactly once; returned " + shellItems.Length.ToString() + " of " + total.ToString() + ".");
-            Assert(shellItems.Cast<Dictionary<string, object>>().Count(item => Convert.ToBoolean(item["accepted"])) == total / 2, "Windows Explorer namespace enumeration should preserve evidence validation results.");
-            Assert(shellItems.Cast<Dictionary<string, object>>().All(item => Convert.ToString(item["path"]).IndexOf("..", StringComparison.Ordinal) < 0), "Windows Explorer namespace enumeration must not return paths outside the mapped root.");
+            finally
+            {
+                PortableStorage.ForceShellEnumerationForTests = false;
+            }
+            Assert(
+                shellItems.Length == total,
+                "Windows Explorer namespace enumeration should return every generated file exactly once; returned "
+                    + shellItems.Length.ToString()
+                    + " of "
+                    + total.ToString()
+                    + "."
+            );
+            Assert(
+                shellItems.Cast<Dictionary<string, object>>().Count(item => Convert.ToBoolean(item["accepted"]))
+                    == total / 2,
+                "Windows Explorer namespace enumeration should preserve evidence validation results."
+            );
+            Assert(
+                shellItems
+                    .Cast<Dictionary<string, object>>()
+                    .All(item => Convert.ToString(item["path"]).IndexOf("..", StringComparison.Ordinal) < 0),
+                "Windows Explorer namespace enumeration must not return paths outside the mapped root."
+            );
         }
     }
 
     private static void RunLocalDatabaseScanBoundary(string parent)
     {
-        string root = Path.Combine(parent, "local-boundary-share"), cache = Path.Combine(parent, "local-boundary", "mappings.json");Directory.CreateDirectory(root);
+        string root = Path.Combine(parent, "local-boundary-share"),
+            cache = Path.Combine(parent, "local-boundary", "mappings.json");
+        Directory.CreateDirectory(root);
         using (var storage = new PortableStorage("DOMAIN\\local-boundary", cache))
         {
             storage.Map("local-boundary", root);
             var database = (Dictionary<string, object>)Json.DeserializeObject(Database("local@example.mil"));
-            var user = (Dictionary<string, object>)((object[])database["users"])[0];user["disabled"] = true;
-            string disabledName = "Shaw_Vivian_(GOV)_GEN_SAAR_DISABLED_24AUG2026.pdf.zip", archived = "Organizations/GOV/GOV SAAR Archive/" + disabledName;
-            user["artifacts"] = new object[] { new Dictionary<string, object> { { "kind", "SAAR" }, { "filename", disabledName }, { "path", archived } } };
-            storage.SaveSystemState("local-boundary", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "local database" } })));
-            Func<object, object> reverseKeys = null;reverseKeys = value => { var map = value as Dictionary<string, object>; if (map != null) { var reversed = new Dictionary<string, object>(); foreach (KeyValuePair<string, object> pair in map.Reverse()) reversed[pair.Key] = reverseKeys(pair.Value); return reversed; } var list = value as object[]; return list != null ? list.Select(reverseKeys).ToArray() : value; };
-            string localDatabasePath = Path.Combine(storage.LocalWorkspacePath("local-boundary"), "System", "information-system-user-tracker.local.json");DateTime localDatabaseWritten = File.GetLastWriteTimeUtc(localDatabasePath);string localDatabaseText = File.ReadAllText(localDatabasePath);
-            var reorderedSave = (Dictionary<string, object>)Json.DeserializeObject(storage.SaveSystemState("local-boundary", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", reverseKeys(database) }, { "csv", "local database" } }))));
-            Assert(Convert.ToBoolean(reorderedSave["unchanged"]) && File.GetLastWriteTimeUtc(localDatabasePath) == localDatabaseWritten && File.ReadAllText(localDatabasePath) == localDatabaseText, "Saving the same records with a different field order must not rewrite the local database.");
-            var changedDatabase = (Dictionary<string, object>)reverseKeys(database);((Dictionary<string, object>)((object[])changedDatabase["users"])[0])["email"] = "changed-local@example.mil";
-            var changedSave = (Dictionary<string, object>)Json.DeserializeObject(storage.SaveSystemState("local-boundary", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", changedDatabase }, { "csv", "local database" } }))));
-            Assert(!Convert.ToBoolean(changedSave["unchanged"]) && File.ReadAllText(localDatabasePath) != localDatabaseText, "A real record change must still be saved. Result: " + Json.Serialize(changedSave));
-            storage.SaveSystemState("local-boundary", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "local database" } })));
-            string local = storage.LocalWorkspacePath("local-boundary"), incoming = Path.Combine(local, "Organizations", "GOV"), localName = "Local_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf";File.WriteAllBytes(Path.Combine(incoming, localName), PdfBytes());
-            string sharedOnly = "Shared_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf", sharedDirectory = Path.Combine(root, "Organizations", "GOV", "GOV DoD Cyber Cert");Directory.CreateDirectory(sharedDirectory);File.WriteAllBytes(Path.Combine(sharedDirectory, sharedOnly), PdfBytes());
-            string manualOrganization = "MANUAL_ORG", manualOrganizationDirectory = Path.Combine(local, "Organizations", manualOrganization);Directory.CreateDirectory(manualOrganizationDirectory);Directory.CreateDirectory(Path.Combine(manualOrganizationDirectory, "Nested Organization"));Directory.CreateDirectory(Path.Combine(local, "Organizations", "SAAR"));
-            int networkEnumerations = 0;PortableStorage.DirectoryEnumerationForTests = delegate(string directory) { if (directory.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || String.Equals(directory, root, StringComparison.OrdinalIgnoreCase)) { networkEnumerations++;throw new IOException("Routine lookup attempted shared-folder enumeration."); } };
+            var user = (Dictionary<string, object>)((object[])database["users"])[0];
+            user["disabled"] = true;
+            string disabledName = "Shaw_Vivian_(GOV)_GEN_SAAR_DISABLED_24AUG2026.pdf.zip",
+                archived = "Organizations/GOV/GOV SAAR Archive/" + disabledName;
+            user["artifacts"] = new object[]
+            {
+                new Dictionary<string, object>
+                {
+                    { "kind", "SAAR" },
+                    { "filename", disabledName },
+                    { "path", archived },
+                },
+            };
+            storage.SaveSystemState(
+                "local-boundary",
+                Encoding.UTF8.GetBytes(
+                    Json.Serialize(
+                        new Dictionary<string, object> { { "database", database }, { "csv", "local database" } }
+                    )
+                )
+            );
+            Func<object, object> reverseKeys = null;
+            reverseKeys = value =>
+            {
+                var map = value as Dictionary<string, object>;
+                if (map != null)
+                {
+                    var reversed = new Dictionary<string, object>();
+                    foreach (KeyValuePair<string, object> pair in map.Reverse())
+                        reversed[pair.Key] = reverseKeys(pair.Value);
+                    return reversed;
+                }
+                var list = value as object[];
+                return list != null ? list.Select(reverseKeys).ToArray() : value;
+            };
+            string localDatabasePath = Path.Combine(
+                storage.LocalWorkspacePath("local-boundary"),
+                "System",
+                "information-system-user-tracker.local.json"
+            );
+            DateTime localDatabaseWritten = File.GetLastWriteTimeUtc(localDatabasePath);
+            string localDatabaseText = File.ReadAllText(localDatabasePath);
+            var reorderedSave =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.SaveSystemState(
+                            "local-boundary",
+                            Encoding.UTF8.GetBytes(
+                                Json.Serialize(
+                                    new Dictionary<string, object>
+                                    {
+                                        { "database", reverseKeys(database) },
+                                        { "csv", "local database" },
+                                    }
+                                )
+                            )
+                        )
+                    );
+            Assert(
+                Convert.ToBoolean(reorderedSave["unchanged"])
+                    && File.GetLastWriteTimeUtc(localDatabasePath) == localDatabaseWritten
+                    && File.ReadAllText(localDatabasePath) == localDatabaseText,
+                "Saving the same records with a different field order must not rewrite the local database."
+            );
+            var changedDatabase = (Dictionary<string, object>)reverseKeys(database);
+            ((Dictionary<string, object>)((object[])changedDatabase["users"])[0])["email"] =
+                "changed-local@example.mil";
+            var changedSave =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.SaveSystemState(
+                            "local-boundary",
+                            Encoding.UTF8.GetBytes(
+                                Json.Serialize(
+                                    new Dictionary<string, object>
+                                    {
+                                        { "database", changedDatabase },
+                                        { "csv", "local database" },
+                                    }
+                                )
+                            )
+                        )
+                    );
+            Assert(
+                !Convert.ToBoolean(changedSave["unchanged"])
+                    && File.ReadAllText(localDatabasePath) != localDatabaseText,
+                "A real record change must still be saved. Result: " + Json.Serialize(changedSave)
+            );
+            storage.SaveSystemState(
+                "local-boundary",
+                Encoding.UTF8.GetBytes(
+                    Json.Serialize(
+                        new Dictionary<string, object> { { "database", database }, { "csv", "local database" } }
+                    )
+                )
+            );
+            string local = storage.LocalWorkspacePath("local-boundary"),
+                incoming = Path.Combine(local, "Organizations", "GOV"),
+                localName = "Local_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf";
+            File.WriteAllBytes(Path.Combine(incoming, localName), PdfBytes());
+            string sharedOnly = "Shared_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf",
+                sharedDirectory = Path.Combine(root, "Organizations", "GOV", "GOV DoD Cyber Cert");
+            Directory.CreateDirectory(sharedDirectory);
+            File.WriteAllBytes(Path.Combine(sharedDirectory, sharedOnly), PdfBytes());
+            string manualOrganization = "MANUAL_ORG",
+                manualOrganizationDirectory = Path.Combine(local, "Organizations", manualOrganization);
+            Directory.CreateDirectory(manualOrganizationDirectory);
+            Directory.CreateDirectory(Path.Combine(manualOrganizationDirectory, "Nested Organization"));
+            Directory.CreateDirectory(Path.Combine(local, "Organizations", "SAAR"));
+            int networkEnumerations = 0;
+            PortableStorage.DirectoryEnumerationForTests = delegate(string directory)
+            {
+                if (
+                    directory.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                    || String.Equals(directory, root, StringComparison.OrdinalIgnoreCase)
+                )
+                {
+                    networkEnumerations++;
+                    throw new IOException("Routine lookup attempted shared-folder enumeration.");
+                }
+            };
             try
             {
-                string working = storage.ReadWorkingManifest("local-boundary");Assert(working.Contains("local@example.mil") && working.Contains(disabledName) && working.Contains("\"disabled\":true"), "Disabled state and archived evidence associations must come from the protected local JSON database.");
-                Assert(storage.ListOrganizations("local-boundary").Contains("GOV"), "Organization scope must load from local JSON and local workspace folders.");
-                string[] localOrganizations = (string[])Json.Deserialize(storage.ListOrganizations("local-boundary"), typeof(string[]));
-                Assert(localOrganizations.Contains(manualOrganization) && !localOrganizations.Contains("Nested Organization") && !localOrganizations.Contains("SAAR"), "A manually created local organization must be discovered even when absent from JSON; nested and reserved folders must remain excluded.");
-                Assert(Directory.Exists(Path.Combine(manualOrganizationDirectory, manualOrganization + " Complete")) && !Directory.Exists(Path.Combine(manualOrganizationDirectory, manualOrganization + " Rework")), "A discovered local organization must receive its Complete folder and no Rework folder.");
-                Assert(!storage.ReadWorkingManifest("local-boundary").Contains(manualOrganization), "Local organization discovery must not invent user records or rewrite the JSON database.");
+                string working = storage.ReadWorkingManifest("local-boundary");
+                Assert(
+                    working.Contains("local@example.mil")
+                        && working.Contains(disabledName)
+                        && working.Contains("\"disabled\":true"),
+                    "Disabled state and archived evidence associations must come from the protected local JSON database."
+                );
+                Assert(
+                    storage.ListOrganizations("local-boundary").Contains("GOV"),
+                    "Organization scope must load from local JSON and local workspace folders."
+                );
+                string[] localOrganizations = (string[])
+                    Json.Deserialize(storage.ListOrganizations("local-boundary"), typeof(string[]));
+                Assert(
+                    localOrganizations.Contains(manualOrganization)
+                        && !localOrganizations.Contains("Nested Organization")
+                        && !localOrganizations.Contains("SAAR"),
+                    "A manually created local organization must be discovered even when absent from JSON; nested and reserved folders must remain excluded."
+                );
+                Assert(
+                    Directory.Exists(Path.Combine(manualOrganizationDirectory, manualOrganization + " Complete"))
+                        && !Directory.Exists(Path.Combine(manualOrganizationDirectory, manualOrganization + " Rework")),
+                    "A discovered local organization must receive its Complete folder and no Rework folder."
+                );
+                Assert(
+                    !storage.ReadWorkingManifest("local-boundary").Contains(manualOrganization),
+                    "Local organization discovery must not invent user records or rewrite the JSON database."
+                );
                 // Organization folders follow the working database without re-reading it on every listing: a saved change that
                 // adds an organization lists it, and a deleted folder of a known organization is recreated.
                 var withNewOrganization = (Dictionary<string, object>)Json.DeserializeObject(Json.Serialize(database));
-                var addedUser = (Dictionary<string, object>)Json.DeserializeObject(Json.Serialize(((object[])withNewOrganization["users"])[0]));addedUser["id"] = "user-new-org";addedUser["organization"] = "NEWORG";addedUser["email"] = "neworg@example.mil";addedUser["disabled"] = false;addedUser["artifacts"] = new object[0];
-                withNewOrganization["users"] = ((object[])withNewOrganization["users"]).Concat(new object[] { addedUser }).ToArray();
-                storage.SaveSystemState("local-boundary", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", withNewOrganization }, { "csv", "local database" } })));
+                var addedUser =
+                    (Dictionary<string, object>)
+                        Json.DeserializeObject(Json.Serialize(((object[])withNewOrganization["users"])[0]));
+                addedUser["id"] = "user-new-org";
+                addedUser["organization"] = "NEWORG";
+                addedUser["email"] = "neworg@example.mil";
+                addedUser["disabled"] = false;
+                addedUser["artifacts"] = new object[0];
+                withNewOrganization["users"] = ((object[])withNewOrganization["users"])
+                    .Concat(new object[] { addedUser })
+                    .ToArray();
+                storage.SaveSystemState(
+                    "local-boundary",
+                    Encoding.UTF8.GetBytes(
+                        Json.Serialize(
+                            new Dictionary<string, object>
+                            {
+                                { "database", withNewOrganization },
+                                { "csv", "local database" },
+                            }
+                        )
+                    )
+                );
                 string newOrganizationDirectory = Path.Combine(local, "Organizations", "NEWORG");
-                Assert(((string[])Json.Deserialize(storage.ListOrganizations("local-boundary"), typeof(string[]))).Contains("NEWORG") && Directory.Exists(newOrganizationDirectory), "An organization added in a saved change must be listed with its folder.");
+                Assert(
+                    (
+                        (string[])Json.Deserialize(storage.ListOrganizations("local-boundary"), typeof(string[]))
+                    ).Contains("NEWORG") && Directory.Exists(newOrganizationDirectory),
+                    "An organization added in a saved change must be listed with its folder."
+                );
                 Directory.Delete(newOrganizationDirectory, true);
-                Assert(((string[])Json.Deserialize(storage.ListOrganizations("local-boundary"), typeof(string[]))).Contains("NEWORG") && Directory.Exists(Path.Combine(newOrganizationDirectory, "NEWORG Complete")), "A deleted folder of an organization in the unchanged database must be recreated.");
-                storage.SaveSystemState("local-boundary", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "local database" } })));
+                Assert(
+                    (
+                        (string[])Json.Deserialize(storage.ListOrganizations("local-boundary"), typeof(string[]))
+                    ).Contains("NEWORG") && Directory.Exists(Path.Combine(newOrganizationDirectory, "NEWORG Complete")),
+                    "A deleted folder of an organization in the unchanged database must be recreated."
+                );
+                storage.SaveSystemState(
+                    "local-boundary",
+                    Encoding.UTF8.GetBytes(
+                        Json.Serialize(
+                            new Dictionary<string, object> { { "database", database }, { "csv", "local database" } }
+                        )
+                    )
+                );
                 Directory.Delete(newOrganizationDirectory, true);
-                Assert(!storage.ListEvidenceLocations("local-boundary").Contains(sharedOnly), "Routine location lookup must not discover unrecorded shared evidence.");
+                Assert(
+                    !storage.ListEvidenceLocations("local-boundary").Contains(sharedOnly),
+                    "Routine location lookup must not discover unrecorded shared evidence."
+                );
                 storage.ListArchivedEvidenceLocations("local-boundary", "GOV");
                 foreach (bool legacy in new[] { false, true })
                 {
-                    var pipeline = (Dictionary<string, object>)Json.DeserializeObject(storage.RunSyncPipeline("local-boundary", "boundary-rules", false, "GOV", legacy));var scan = (Dictionary<string, object>)pipeline["scan"];
-                    Assert(Json.Serialize(scan).Contains(localName) && !Json.Serialize(scan).Contains(sharedOnly), "Neither Daily nor Legacy mode may scan shared folders without explicit Full Rescan.");
-                    string run = Convert.ToString(scan["runId"]);Assert(storage.CommitSyncJournal("local-boundary", run).Contains("\"committed\":true") && storage.CommitSyncJournal("local-boundary", run).Contains("\"committed\":true"), "Local-workspace journals must commit from their own cache and remain safely repeatable.");
-                    string committedJournal = Directory.EnumerateFiles(Path.GetDirectoryName(cache), "sync-" + run + ".jsonl", SearchOption.AllDirectories).SingleOrDefault();if (!String.IsNullOrWhiteSpace(committedJournal)) File.Delete(committedJournal);
-                    string missingJournalCommit = storage.CommitSyncJournal("local-boundary", run);Assert(missingJournalCommit.Contains("\"committed\":true") && missingJournalCommit.Contains("\"journalMissing\":true"), "A missing or pruned Sync journal must remain an idempotent success after the database commit instead of reviving stale file actions.");
+                    var pipeline =
+                        (Dictionary<string, object>)
+                            Json.DeserializeObject(
+                                storage.RunSyncPipeline("local-boundary", "boundary-rules", false, "GOV", legacy)
+                            );
+                    var scan = (Dictionary<string, object>)pipeline["scan"];
+                    Assert(
+                        Json.Serialize(scan).Contains(localName) && !Json.Serialize(scan).Contains(sharedOnly),
+                        "Neither Daily nor Legacy mode may scan shared folders without explicit Full Rescan."
+                    );
+                    string run = Convert.ToString(scan["runId"]);
+                    Assert(
+                        storage.CommitSyncJournal("local-boundary", run).Contains("\"committed\":true")
+                            && storage.CommitSyncJournal("local-boundary", run).Contains("\"committed\":true"),
+                        "Local-workspace journals must commit from their own cache and remain safely repeatable."
+                    );
+                    string committedJournal = Directory
+                        .EnumerateFiles(
+                            Path.GetDirectoryName(cache),
+                            "sync-" + run + ".jsonl",
+                            SearchOption.AllDirectories
+                        )
+                        .SingleOrDefault();
+                    if (!String.IsNullOrWhiteSpace(committedJournal))
+                        File.Delete(committedJournal);
+                    string missingJournalCommit = storage.CommitSyncJournal("local-boundary", run);
+                    Assert(
+                        missingJournalCommit.Contains("\"committed\":true")
+                            && missingJournalCommit.Contains("\"journalMissing\":true"),
+                        "A missing or pruned Sync journal must remain an idempotent success after the database commit instead of reviving stale file actions."
+                    );
                 }
-                Assert(networkEnumerations == 0, "Routine status, organization, location, Archive, pipeline, and commit operations must perform zero shared-folder enumerations.");
+                Assert(
+                    networkEnumerations == 0,
+                    "Routine status, organization, location, Archive, pipeline, and commit operations must perform zero shared-folder enumerations."
+                );
             }
-            finally { PortableStorage.DirectoryEnumerationForTests = null; }
-            Assert(storage.ScanWithJournal("local-boundary", "boundary-rules", true, "GOV", false).Contains(sharedOnly), "Explicit Full Rescan must still discover network evidence.");
-            Assert(storage.ReadWorkingManifest("local-boundary").Contains(disabledName), "Full discovery must preserve recorded disabled history in local JSON.");
+            finally
+            {
+                PortableStorage.DirectoryEnumerationForTests = null;
+            }
+            Assert(
+                storage.ScanWithJournal("local-boundary", "boundary-rules", true, "GOV", false).Contains(sharedOnly),
+                "Explicit Full Rescan must still discover network evidence."
+            );
+            Assert(
+                storage.ReadWorkingManifest("local-boundary").Contains(disabledName),
+                "Full discovery must preserve recorded disabled history in local JSON."
+            );
         }
     }
 
     private static void RunLegacyWorkspaceRecovery(string parent)
     {
-        string root = Path.Combine(parent, "legacy-workspace-recovery"), cache = Path.Combine(parent, "legacy-recovery-cache", "mappings.json");Directory.CreateDirectory(root);Directory.CreateDirectory(Path.GetDirectoryName(cache));
+        string root = Path.Combine(parent, "legacy-workspace-recovery"),
+            cache = Path.Combine(parent, "legacy-recovery-cache", "mappings.json");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(Path.GetDirectoryName(cache));
         var storage = new PortableStorage("DOMAIN\\recovery-operator", cache);
         try
         {
-            storage.Map("legacy-recovery", root);storage.SaveManifest("legacy-recovery", Database("shared-base@example.mil"));storage.FinalizeMappedBackups();storage.VerifyLatest("legacy-recovery", "system-1");
-            byte[] localCommit = Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", Json.DeserializeObject(Database("unsent-local@example.mil")) }, { "csv", "local" } }));storage.SaveSystemState("legacy-recovery", localCommit);
-            string workspace = storage.LocalWorkspacePath("legacy-recovery"), system = Path.Combine(workspace, "System");File.Delete(Path.Combine(system, "information-system-user-tracker.base.json"));File.Delete(Path.Combine(system, "information-system-user-tracker.base.json.sha256"));
-            storage.SaveManifest("legacy-recovery", Database("newer-shared@example.mil"));storage.FinalizeMappedBackups();bool blocked = false;try { storage.VerifyLatest("legacy-recovery", "system-1"); } catch (InvalidDataException error) { blocked = error.Message.IndexOf("predates safe cross-computer reconciliation", StringComparison.OrdinalIgnoreCase) >= 0; }
-            Assert(blocked, "A dirty legacy workspace without its three-way merge base must fail closed after the shared master changes.");
-            var status = (Dictionary<string, object>)Json.DeserializeObject(storage.LegacyWorkspaceRecoveryStatus("legacy-recovery", "system-1"));Assert(Convert.ToBoolean(status["required"]) && !Convert.ToBoolean(status["baseSnapshotAvailable"]) && !Convert.ToBoolean(status["sharedDataWillChange"]) && Convert.ToInt32(status["userCount"]) == 1, "Guided recovery status must explain the preserved local workspace without claiming shared mutations.");
-            byte[] exportRequest = Encoding.UTF8.GetBytes("{\"logicalSystemId\":\"system-1\"}"), resetRequest = Encoding.UTF8.GetBytes("{\"logicalSystemId\":\"system-1\",\"confirmation\":\"BACK UP AND RESET\"}");var review = (Dictionary<string, object>)Json.DeserializeObject(storage.ExportLegacyWorkspaceRecovery("legacy-recovery", exportRequest));string reviewPath = Convert.ToString(review["path"], CultureInfo.InvariantCulture);Assert(File.Exists(reviewPath) && File.Exists(reviewPath + ".sha256") && Convert.ToString(review["sha256"]).Length == 64, "Recovery export must create a protected SHA-256-verified review ZIP.");
-            string sharedBefore = storage.ReadManifest("legacy-recovery");var recovered = (Dictionary<string, object>)Json.DeserializeObject(storage.ResetLegacyWorkspaceRecovery("legacy-recovery", resetRequest));Assert(Convert.ToBoolean(recovered["recoveryCompleted"]) && Directory.Exists(Convert.ToString(recovered["archivedWorkspacePath"], CultureInfo.InvariantCulture)) && storage.ReadWorkingManifest("legacy-recovery").Contains("newer-shared@example.mil") && storage.ReadManifest("legacy-recovery") == sharedBefore, "Recovery must archive rather than delete the stale workspace, rebuild from the newest verified shared master, and leave shared records unchanged.");
-            string audit = storage.ReadAuditLogs("legacy-recovery");Assert(audit.Contains("LEGACY WORKSPACE RECOVERY EXPORT") && audit.Contains("LEGACY WORKSPACE RECOVERY COMPLETED"), "Review export and recovery completion must be recorded in the tamper-evident shared audit chain.");
+            storage.Map("legacy-recovery", root);
+            storage.SaveManifest("legacy-recovery", Database("shared-base@example.mil"));
+            storage.FinalizeMappedBackups();
+            storage.VerifyLatest("legacy-recovery", "system-1");
+            byte[] localCommit = Encoding.UTF8.GetBytes(
+                Json.Serialize(
+                    new Dictionary<string, object>
+                    {
+                        { "database", Json.DeserializeObject(Database("unsent-local@example.mil")) },
+                        { "csv", "local" },
+                    }
+                )
+            );
+            storage.SaveSystemState("legacy-recovery", localCommit);
+            string workspace = storage.LocalWorkspacePath("legacy-recovery"),
+                system = Path.Combine(workspace, "System");
+            File.Delete(Path.Combine(system, "information-system-user-tracker.base.json"));
+            File.Delete(Path.Combine(system, "information-system-user-tracker.base.json.sha256"));
+            storage.SaveManifest("legacy-recovery", Database("newer-shared@example.mil"));
+            storage.FinalizeMappedBackups();
+            bool blocked = false;
+            try
+            {
+                storage.VerifyLatest("legacy-recovery", "system-1");
+            }
+            catch (InvalidDataException error)
+            {
+                blocked =
+                    error.Message.IndexOf(
+                        "predates safe cross-computer reconciliation",
+                        StringComparison.OrdinalIgnoreCase
+                    ) >= 0;
+            }
+            Assert(
+                blocked,
+                "A dirty legacy workspace without its three-way merge base must fail closed after the shared master changes."
+            );
+            var status =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.LegacyWorkspaceRecoveryStatus("legacy-recovery", "system-1"));
+            Assert(
+                Convert.ToBoolean(status["required"])
+                    && !Convert.ToBoolean(status["baseSnapshotAvailable"])
+                    && !Convert.ToBoolean(status["sharedDataWillChange"])
+                    && Convert.ToInt32(status["userCount"]) == 1,
+                "Guided recovery status must explain the preserved local workspace without claiming shared mutations."
+            );
+            byte[] exportRequest = Encoding.UTF8.GetBytes("{\"logicalSystemId\":\"system-1\"}"),
+                resetRequest = Encoding.UTF8.GetBytes(
+                    "{\"logicalSystemId\":\"system-1\",\"confirmation\":\"BACK UP AND RESET\"}"
+                );
+            var review =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.ExportLegacyWorkspaceRecovery("legacy-recovery", exportRequest));
+            string reviewPath = Convert.ToString(review["path"], CultureInfo.InvariantCulture);
+            Assert(
+                File.Exists(reviewPath)
+                    && File.Exists(reviewPath + ".sha256")
+                    && Convert.ToString(review["sha256"]).Length == 64,
+                "Recovery export must create a protected SHA-256-verified review ZIP."
+            );
+            string sharedBefore = storage.ReadManifest("legacy-recovery");
+            var recovered =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.ResetLegacyWorkspaceRecovery("legacy-recovery", resetRequest));
+            Assert(
+                Convert.ToBoolean(recovered["recoveryCompleted"])
+                    && Directory.Exists(
+                        Convert.ToString(recovered["archivedWorkspacePath"], CultureInfo.InvariantCulture)
+                    )
+                    && storage.ReadWorkingManifest("legacy-recovery").Contains("newer-shared@example.mil")
+                    && storage.ReadManifest("legacy-recovery") == sharedBefore,
+                "Recovery must archive rather than delete the stale workspace, rebuild from the newest verified shared master, and leave shared records unchanged."
+            );
+            string audit = storage.ReadAuditLogs("legacy-recovery");
+            Assert(
+                audit.Contains("LEGACY WORKSPACE RECOVERY EXPORT")
+                    && audit.Contains("LEGACY WORKSPACE RECOVERY COMPLETED"),
+                "Review export and recovery completion must be recorded in the tamper-evident shared audit chain."
+            );
         }
-        finally { storage.Dispose(); }
+        finally
+        {
+            storage.Dispose();
+        }
     }
 
     private static byte[] TimestampedEvidenceZip(string entry, byte[] pdf, int day)
     {
         using (var memory = new MemoryStream())
         {
-            byte[] bytes = EvidenceZip(entry, pdf);memory.Write(bytes, 0, bytes.Length);memory.Position = 0;
-            using (var archive = new ZipArchive(memory, ZipArchiveMode.Update, true)) archive.Entries[0].LastWriteTime = new DateTimeOffset(2026, 9, day, 12, 0, 0, TimeSpan.Zero);
+            byte[] bytes = EvidenceZip(entry, pdf);
+            memory.Write(bytes, 0, bytes.Length);
+            memory.Position = 0;
+            using (var archive = new ZipArchive(memory, ZipArchiveMode.Update, true))
+                archive.Entries[0].LastWriteTime = new DateTimeOffset(2026, 9, day, 12, 0, 0, TimeSpan.Zero);
             return memory.ToArray();
         }
     }
 
     private static string PublicationCsv(string organization, string filename, string status = "Current")
     {
-        string[] cells = Enumerable.Repeat("", 17).ToArray();cells[3] = organization;cells[11] = status;cells[12] = filename;
+        string[] cells = Enumerable.Repeat("", 17).ToArray();
+        cells[3] = organization;
+        cells[11] = status;
+        cells[12] = filename;
         return String.Join(",", cells.Select(value => "\"" + value.Replace("\"", "\"\"") + "\""));
     }
 
     // R.A.P.T.O.R. keeps one information system. A workstation from before that may list several mapped folders.
     private static void RunSingleSystemMappingCache(string parent)
     {
-        string first = Path.Combine(parent, "single-system-first"), last = Path.Combine(parent, "single-system-last"), replacement = Path.Combine(parent, "single-system-replacement"), cache = Path.Combine(parent, "single-system-cache", "mappings.json");
-        foreach (string directory in new[] { first, last, replacement, Path.GetDirectoryName(cache) }) Directory.CreateDirectory(directory);
-        File.WriteAllText(cache, Json.Serialize(new Dictionary<string, object> { { "version", 2 }, { "lastSystemId", "last" }, { "mappings", new object[] { new Dictionary<string, object> { { "systemId", "first" }, { "path", first } }, new Dictionary<string, object> { { "systemId", "last" }, { "path", last } } } } }), Encoding.UTF8);
+        string first = Path.Combine(parent, "single-system-first"),
+            last = Path.Combine(parent, "single-system-last"),
+            replacement = Path.Combine(parent, "single-system-replacement"),
+            cache = Path.Combine(parent, "single-system-cache", "mappings.json");
+        foreach (string directory in new[] { first, last, replacement, Path.GetDirectoryName(cache) })
+            Directory.CreateDirectory(directory);
+        File.WriteAllText(
+            cache,
+            Json.Serialize(
+                new Dictionary<string, object>
+                {
+                    { "version", 2 },
+                    { "lastSystemId", "last" },
+                    {
+                        "mappings",
+                        new object[]
+                        {
+                            new Dictionary<string, object> { { "systemId", "first" }, { "path", first } },
+                            new Dictionary<string, object> { { "systemId", "last" }, { "path", last } },
+                        }
+                    },
+                }
+            ),
+            Encoding.UTF8
+        );
         using (var storage = new PortableStorage("DOMAIN\\single-system", cache))
         {
-            string reported = storage.CachedMappings(false), again = storage.CachedMappings(false), saved = File.ReadAllText(cache, Encoding.UTF8);
-            Assert(reported.Contains("\"droppedMappings\":[\"single-system-first\"]") && !again.Contains("droppedMappings"), "The dropped folder is reported to the operator exactly once.");
-            Assert(saved.Contains("\"lastSystemId\":\"last\"") && saved.Contains("single-system-last") && !saved.Contains("single-system-first"), "Only the last-used mapping is kept; the other shared folder is untouched.");
-            Assert(Directory.Exists(first) && !Directory.EnumerateFileSystemEntries(first).Any(), "The dropped folder itself is never changed.");
+            string reported = storage.CachedMappings(false),
+                again = storage.CachedMappings(false),
+                saved = File.ReadAllText(cache, Encoding.UTF8);
+            Assert(
+                reported.Contains("\"droppedMappings\":[\"single-system-first\"]")
+                    && !again.Contains("droppedMappings"),
+                "The dropped folder is reported to the operator exactly once."
+            );
+            Assert(
+                saved.Contains("\"lastSystemId\":\"last\"")
+                    && saved.Contains("single-system-last")
+                    && !saved.Contains("single-system-first"),
+                "Only the last-used mapping is kept; the other shared folder is untouched."
+            );
+            Assert(
+                Directory.Exists(first) && !Directory.EnumerateFileSystemEntries(first).Any(),
+                "The dropped folder itself is never changed."
+            );
             storage.Map("replacement", replacement);
             string remapped = File.ReadAllText(cache, Encoding.UTF8);
-            Assert(remapped.Contains("single-system-replacement") && !remapped.Contains("single-system-last") && remapped.Contains("\"lastSystemId\":\"replacement\""), "Mapping a folder replaces the one saved mapping.");
-            Assert(storage.InspectFolderManifest(last) == null && File.ReadAllText(cache, Encoding.UTF8) == remapped && storage.FolderPath("replacement") == Path.GetFullPath(replacement), "Inspecting a chosen folder never changes the saved or active mapping.");
+            Assert(
+                remapped.Contains("single-system-replacement")
+                    && !remapped.Contains("single-system-last")
+                    && remapped.Contains("\"lastSystemId\":\"replacement\""),
+                "Mapping a folder replaces the one saved mapping."
+            );
+            Assert(
+                storage.InspectFolderManifest(last) == null
+                    && File.ReadAllText(cache, Encoding.UTF8) == remapped
+                    && storage.FolderPath("replacement") == Path.GetFullPath(replacement),
+                "Inspecting a chosen folder never changes the saved or active mapping."
+            );
         }
     }
 
     private static void RunPublicationRecovery(string parent)
     {
-        string shared = Path.Combine(parent, "publication-recovery-share"), cache = Path.Combine(parent, "publication-recovery", "mappings.json");Directory.CreateDirectory(shared);
+        string shared = Path.Combine(parent, "publication-recovery-share"),
+            cache = Path.Combine(parent, "publication-recovery", "mappings.json");
+        Directory.CreateDirectory(shared);
         using (var storage = new PortableStorage("DOMAIN\\publication-recovery", cache))
         {
-            Assert(storage.MapForFullSession("publication-recovery", shared, "publication-recovery-session"), "Publication recovery tests require an isolated editor lease.");
-            var database = (Dictionary<string, object>)Json.DeserializeObject(Database("recovery@example.mil"));var user = (Dictionary<string, object>)((object[])database["users"])[0];
-            storage.PublishWorkspace("publication-recovery", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "initial" } })));
-            string workspace = storage.LocalWorkspacePath("publication-recovery"), incoming = Path.Combine(workspace, "Organizations", "GOV"), rework = Path.Combine(workspace, "Organizations", "GOV", "GOV Rework");
+            Assert(
+                storage.MapForFullSession("publication-recovery", shared, "publication-recovery-session"),
+                "Publication recovery tests require an isolated editor lease."
+            );
+            var database = (Dictionary<string, object>)Json.DeserializeObject(Database("recovery@example.mil"));
+            var user = (Dictionary<string, object>)((object[])database["users"])[0];
+            storage.PublishWorkspace(
+                "publication-recovery",
+                Encoding.UTF8.GetBytes(
+                    Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "initial" } })
+                )
+            );
+            string workspace = storage.LocalWorkspacePath("publication-recovery"),
+                incoming = Path.Combine(workspace, "Organizations", "GOV"),
+                rework = Path.Combine(workspace, "Organizations", "GOV", "GOV Rework");
 
-            string movedName = "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_16OCT2026.pdf.zip", movedRelative = "Organizations/GOV/GOV DoD Cyber Cert/" + movedName;byte[] movedBytes = EvidenceZip(movedName.Substring(0, movedName.Length - 4), PdfBytes());
-            storage.StoreEvidence("publication-recovery", "GOV", "DoD Cyber Cert", movedName, movedBytes);Directory.CreateDirectory(rework);File.Move(Path.Combine(incoming, movedName), Path.Combine(rework, movedName));
-            user["artifacts"] = new object[] { new Dictionary<string, object> { { "kind", "DoD Cyber Cert" }, { "filename", movedName }, { "path", movedRelative }, { "sha256", Sha256(movedBytes) } } };
-            var movedResult = (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("publication-recovery", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", PublicationCsv("GOV", movedName) } }))));
-            Assert(File.Exists(Path.Combine(shared, movedRelative.Replace('/', Path.DirectorySeparatorChar))) && ((object[])movedResult["completionErrors"]).Length == 0, "Publication must recover a hash-matching pending file moved between local workflow folders.");
-            database = (Dictionary<string, object>)movedResult["manifest"];user = (Dictionary<string, object>)((object[])database["users"])[0];
+            string movedName = "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_16OCT2026.pdf.zip",
+                movedRelative = "Organizations/GOV/GOV DoD Cyber Cert/" + movedName;
+            byte[] movedBytes = EvidenceZip(movedName.Substring(0, movedName.Length - 4), PdfBytes());
+            storage.StoreEvidence("publication-recovery", "GOV", "DoD Cyber Cert", movedName, movedBytes);
+            Directory.CreateDirectory(rework);
+            File.Move(Path.Combine(incoming, movedName), Path.Combine(rework, movedName));
+            user["artifacts"] = new object[]
+            {
+                new Dictionary<string, object>
+                {
+                    { "kind", "DoD Cyber Cert" },
+                    { "filename", movedName },
+                    { "path", movedRelative },
+                    { "sha256", Sha256(movedBytes) },
+                },
+            };
+            var movedResult =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.PublishWorkspace(
+                            "publication-recovery",
+                            Encoding.UTF8.GetBytes(
+                                Json.Serialize(
+                                    new Dictionary<string, object>
+                                    {
+                                        { "database", database },
+                                        { "csv", PublicationCsv("GOV", movedName) },
+                                    }
+                                )
+                            )
+                        )
+                    );
+            Assert(
+                File.Exists(Path.Combine(shared, movedRelative.Replace('/', Path.DirectorySeparatorChar)))
+                    && ((object[])movedResult["completionErrors"]).Length == 0,
+                "Publication must recover a hash-matching pending file moved between local workflow folders."
+            );
+            database = (Dictionary<string, object>)movedResult["manifest"];
+            user = (Dictionary<string, object>)((object[])database["users"])[0];
 
-            string sharedName = "Shaw_Vivian_(GOV)_User_Agreement_16OCT2026.pdf.zip", sharedRelative = "Organizations/GOV/GOV User Agreement/" + sharedName;byte[] sharedBytes = EvidenceZip(sharedName.Substring(0, sharedName.Length - 4), PdfBytes());
-            storage.StoreEvidence("publication-recovery", "GOV", "User Agreement", sharedName, sharedBytes);string sharedDestination = Path.Combine(shared, sharedRelative.Replace('/', Path.DirectorySeparatorChar));Directory.CreateDirectory(Path.GetDirectoryName(sharedDestination));File.WriteAllBytes(sharedDestination, sharedBytes);File.Delete(Path.Combine(incoming, sharedName));
-            user["artifacts"] = new object[] { new Dictionary<string, object> { { "kind", "User Agreement" }, { "filename", sharedName }, { "path", sharedRelative }, { "sha256", Sha256(sharedBytes) } } };
-            var sharedResult = (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("publication-recovery", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", PublicationCsv("GOV", sharedName) } }))));
-            var sharedArtifact = (Dictionary<string, object>)((object[])((Dictionary<string, object>)((object[])((Dictionary<string, object>)sharedResult["manifest"])["users"])[0])["artifacts"])[0];
-            Assert(Convert.ToString(sharedArtifact["path"]) == sharedRelative && Convert.ToString(sharedArtifact["sha256"]) == Sha256(sharedBytes), "A stale local entry must self-heal from an exact verified shared copy without re-uploading it.");
-            database = (Dictionary<string, object>)sharedResult["manifest"];user = (Dictionary<string, object>)((object[])database["users"])[0];user["artifacts"] = new object[0];
+            string sharedName = "Shaw_Vivian_(GOV)_User_Agreement_16OCT2026.pdf.zip",
+                sharedRelative = "Organizations/GOV/GOV User Agreement/" + sharedName;
+            byte[] sharedBytes = EvidenceZip(sharedName.Substring(0, sharedName.Length - 4), PdfBytes());
+            storage.StoreEvidence("publication-recovery", "GOV", "User Agreement", sharedName, sharedBytes);
+            string sharedDestination = Path.Combine(shared, sharedRelative.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(sharedDestination));
+            File.WriteAllBytes(sharedDestination, sharedBytes);
+            File.Delete(Path.Combine(incoming, sharedName));
+            user["artifacts"] = new object[]
+            {
+                new Dictionary<string, object>
+                {
+                    { "kind", "User Agreement" },
+                    { "filename", sharedName },
+                    { "path", sharedRelative },
+                    { "sha256", Sha256(sharedBytes) },
+                },
+            };
+            var sharedResult =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.PublishWorkspace(
+                            "publication-recovery",
+                            Encoding.UTF8.GetBytes(
+                                Json.Serialize(
+                                    new Dictionary<string, object>
+                                    {
+                                        { "database", database },
+                                        { "csv", PublicationCsv("GOV", sharedName) },
+                                    }
+                                )
+                            )
+                        )
+                    );
+            var sharedArtifact =
+                (Dictionary<string, object>)
+                    (
+                        (object[])
+                            (
+                                (Dictionary<string, object>)
+                                    ((object[])((Dictionary<string, object>)sharedResult["manifest"])["users"])[0]
+                            )["artifacts"]
+                    )[0];
+            Assert(
+                Convert.ToString(sharedArtifact["path"]) == sharedRelative
+                    && Convert.ToString(sharedArtifact["sha256"]) == Sha256(sharedBytes),
+                "A stale local entry must self-heal from an exact verified shared copy without re-uploading it."
+            );
+            database = (Dictionary<string, object>)sharedResult["manifest"];
+            user = (Dictionary<string, object>)((object[])database["users"])[0];
+            user["artifacts"] = new object[0];
 
-            string orphanName = "Unused_Record_(GOV)_GEN_SAAR_16OCT2026.pdf.zip";byte[] orphanBytes = EvidenceZip(orphanName.Substring(0, orphanName.Length - 4), PdfBytes());storage.StoreEvidence("publication-recovery", "GOV", "SAAR", orphanName, orphanBytes);File.Delete(Path.Combine(incoming, orphanName));
-            var orphanResult = (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("publication-recovery", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "initial" } }))));string orphanWarnings = String.Join(" | ", ((object[])orphanResult["completionErrors"]).Select(Convert.ToString));
-            Assert(orphanWarnings.Contains(orphanName) && orphanWarnings.Contains("stale unreferenced publication entry"), "An absent unreferenced pending item must be pruned with a filename-specific diagnostic instead of blocking publication.");
-            database = (Dictionary<string, object>)orphanResult["manifest"];user = (Dictionary<string, object>)((object[])database["users"])[0];
+            string orphanName = "Unused_Record_(GOV)_GEN_SAAR_16OCT2026.pdf.zip";
+            byte[] orphanBytes = EvidenceZip(orphanName.Substring(0, orphanName.Length - 4), PdfBytes());
+            storage.StoreEvidence("publication-recovery", "GOV", "SAAR", orphanName, orphanBytes);
+            File.Delete(Path.Combine(incoming, orphanName));
+            var orphanResult =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.PublishWorkspace(
+                            "publication-recovery",
+                            Encoding.UTF8.GetBytes(
+                                Json.Serialize(
+                                    new Dictionary<string, object> { { "database", database }, { "csv", "initial" } }
+                                )
+                            )
+                        )
+                    );
+            string orphanWarnings = String.Join(
+                " | ",
+                ((object[])orphanResult["completionErrors"]).Select(Convert.ToString)
+            );
+            Assert(
+                orphanWarnings.Contains(orphanName) && orphanWarnings.Contains("stale unreferenced publication entry"),
+                "An absent unreferenced pending item must be pruned with a filename-specific diagnostic instead of blocking publication."
+            );
+            database = (Dictionary<string, object>)orphanResult["manifest"];
+            user = (Dictionary<string, object>)((object[])database["users"])[0];
 
-            string missingName = "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_15OCT2026.pdf.zip", missingRelative = "Organizations/GOV/GOV DoD Cyber Cert/" + missingName;byte[] missingBytes = EvidenceZip(missingName.Substring(0, missingName.Length - 4), PdfBytes());storage.StoreEvidence("publication-recovery", "GOV", "DoD Cyber Cert", missingName, missingBytes);File.Delete(Path.Combine(incoming, missingName));
-            user["artifacts"] = new object[] { new Dictionary<string, object> { { "kind", "DoD Cyber Cert" }, { "filename", missingName }, { "path", missingRelative }, { "sha256", Sha256(missingBytes) } } };
-            var missingResult = (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("publication-recovery", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", PublicationCsv("GOV", missingName) } }))));storage.FinalizeMappedBackups();string missingWarnings = String.Join(" | ", ((object[])missingResult["completionErrors"]).Select(Convert.ToString));var missingUser = (Dictionary<string, object>)((object[])((Dictionary<string, object>)missingResult["manifest"])["users"])[0];
-            string backup = File.ReadAllText(Path.Combine(shared, "System", "backup", "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv"));
-            Assert(((object[])missingUser["artifacts"]).Length == 0 && missingWarnings.Contains(missingName) && missingWarnings.Contains("isolated as Missing") && missingWarnings.Contains("Organizations/GOV/") && backup.Contains("\"Missing\",\"\"") && !backup.Contains(missingName), "Genuinely absent referenced evidence must be isolated as Missing with its filename and expected local location while unrelated publication continues and the CSV remains consistent.");
+            string missingName = "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_15OCT2026.pdf.zip",
+                missingRelative = "Organizations/GOV/GOV DoD Cyber Cert/" + missingName;
+            byte[] missingBytes = EvidenceZip(missingName.Substring(0, missingName.Length - 4), PdfBytes());
+            storage.StoreEvidence("publication-recovery", "GOV", "DoD Cyber Cert", missingName, missingBytes);
+            File.Delete(Path.Combine(incoming, missingName));
+            user["artifacts"] = new object[]
+            {
+                new Dictionary<string, object>
+                {
+                    { "kind", "DoD Cyber Cert" },
+                    { "filename", missingName },
+                    { "path", missingRelative },
+                    { "sha256", Sha256(missingBytes) },
+                },
+            };
+            var missingResult =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.PublishWorkspace(
+                            "publication-recovery",
+                            Encoding.UTF8.GetBytes(
+                                Json.Serialize(
+                                    new Dictionary<string, object>
+                                    {
+                                        { "database", database },
+                                        { "csv", PublicationCsv("GOV", missingName) },
+                                    }
+                                )
+                            )
+                        )
+                    );
+            storage.FinalizeMappedBackups();
+            string missingWarnings = String.Join(
+                " | ",
+                ((object[])missingResult["completionErrors"]).Select(Convert.ToString)
+            );
+            var missingUser =
+                (Dictionary<string, object>)
+                    ((object[])((Dictionary<string, object>)missingResult["manifest"])["users"])[0];
+            string backup = File.ReadAllText(
+                Path.Combine(
+                    shared,
+                    "System",
+                    "backup",
+                    "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv"
+                )
+            );
+            Assert(
+                ((object[])missingUser["artifacts"]).Length == 0
+                    && missingWarnings.Contains(missingName)
+                    && missingWarnings.Contains("isolated as Missing")
+                    && missingWarnings.Contains("Organizations/GOV/")
+                    && backup.Contains("\"Missing\",\"\"")
+                    && !backup.Contains(missingName),
+                "Genuinely absent referenced evidence must be isolated as Missing with its filename and expected local location while unrelated publication continues and the CSV remains consistent."
+            );
             storage.ReleaseLease("publication-recovery", "publication-recovery-session");
         }
     }
 
     private static void RunPublicationCollisions(string parent)
     {
-        string shared = Path.Combine(parent, "publish-collisions"), cache = Path.Combine(parent, "pc", "mappings.json");Directory.CreateDirectory(shared);
+        string shared = Path.Combine(parent, "publish-collisions"),
+            cache = Path.Combine(parent, "pc", "mappings.json");
+        Directory.CreateDirectory(shared);
         using (var storage = new PortableStorage("DOMAIN\\publication", cache))
         {
-            Assert(storage.MapForFullSession("collisions", shared, "collision-session"), "Publication collision tests require an isolated editor lease.");
-            var database = (Dictionary<string, object>)Json.DeserializeObject(Database("collisions@example.mil"));var user = (Dictionary<string, object>)((object[])database["users"])[0];
-            storage.PublishWorkspace("collisions", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "initial" } })));
-            string filename = "Shaw_Vivian_(GOV)_GEN_SAAR_25SEP2026.pdf.zip", relative = "Organizations/GOV/GOV SAAR/" + filename, destination = Path.Combine(shared, relative.Replace('/', Path.DirectorySeparatorChar));
-            byte[] localZip = TimestampedEvidenceZip(filename.Substring(0, filename.Length - 4), PdfBytes(), 25), sharedZip = TimestampedEvidenceZip(filename.Substring(0, filename.Length - 4), PdfBytes(), 26);
-            Assert(Sha256(localZip) != Sha256(sharedZip), "The duplicate fixture must contain the same PDF in different ZIP containers.");
-            storage.StoreEvidence("collisions", "GOV", "SAAR", filename, localZip);Directory.CreateDirectory(Path.GetDirectoryName(destination));File.WriteAllBytes(destination, sharedZip);
-            user["artifacts"] = new object[] { new Dictionary<string, object> { { "kind", "SAAR" }, { "filename", filename }, { "path", relative }, { "sha256", Sha256(localZip) } } };
-            string csv = String.Join(",", Enumerable.Repeat("\"Unchanged, field\"", 12).Concat(new[] { "\"" + filename + "\"" }));
-            byte[] request = Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", csv } }));
-            int sharedEvidenceEnumerations = 0;PortableStorage.DirectoryEnumerationForTests = path => { if (path.StartsWith(Path.Combine(shared, "Organizations"), StringComparison.OrdinalIgnoreCase)) sharedEvidenceEnumerations++; };
+            Assert(
+                storage.MapForFullSession("collisions", shared, "collision-session"),
+                "Publication collision tests require an isolated editor lease."
+            );
+            var database = (Dictionary<string, object>)Json.DeserializeObject(Database("collisions@example.mil"));
+            var user = (Dictionary<string, object>)((object[])database["users"])[0];
+            storage.PublishWorkspace(
+                "collisions",
+                Encoding.UTF8.GetBytes(
+                    Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "initial" } })
+                )
+            );
+            string filename = "Shaw_Vivian_(GOV)_GEN_SAAR_25SEP2026.pdf.zip",
+                relative = "Organizations/GOV/GOV SAAR/" + filename,
+                destination = Path.Combine(shared, relative.Replace('/', Path.DirectorySeparatorChar));
+            byte[] localZip = TimestampedEvidenceZip(filename.Substring(0, filename.Length - 4), PdfBytes(), 25),
+                sharedZip = TimestampedEvidenceZip(filename.Substring(0, filename.Length - 4), PdfBytes(), 26);
+            Assert(
+                Sha256(localZip) != Sha256(sharedZip),
+                "The duplicate fixture must contain the same PDF in different ZIP containers."
+            );
+            storage.StoreEvidence("collisions", "GOV", "SAAR", filename, localZip);
+            Directory.CreateDirectory(Path.GetDirectoryName(destination));
+            File.WriteAllBytes(destination, sharedZip);
+            user["artifacts"] = new object[]
+            {
+                new Dictionary<string, object>
+                {
+                    { "kind", "SAAR" },
+                    { "filename", filename },
+                    { "path", relative },
+                    { "sha256", Sha256(localZip) },
+                },
+            };
+            string csv = String.Join(
+                ",",
+                Enumerable.Repeat("\"Unchanged, field\"", 12).Concat(new[] { "\"" + filename + "\"" })
+            );
+            byte[] request = Encoding.UTF8.GetBytes(
+                Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", csv } })
+            );
+            int sharedEvidenceEnumerations = 0;
+            PortableStorage.DirectoryEnumerationForTests = path =>
+            {
+                if (path.StartsWith(Path.Combine(shared, "Organizations"), StringComparison.OrdinalIgnoreCase))
+                    sharedEvidenceEnumerations++;
+            };
             try
             {
-                var duplicate = (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("collisions", request));
-                var savedArtifact = (Dictionary<string, object>)((object[])((Dictionary<string, object>)((object[])((Dictionary<string, object>)duplicate["manifest"])["users"])[0])["artifacts"])[0];
-                Assert(Convert.ToInt32(duplicate["reusedFiles"]) == 1 && Convert.ToString(savedArtifact["sha256"]) == Sha256(sharedZip) && File.ReadAllBytes(destination).SequenceEqual(sharedZip), "Identical PDF content must reuse the existing shared ZIP and record its container hash without replacing shared bytes.");
-                string workspace = storage.LocalWorkspacePath("collisions"), mapPath = Path.Combine(workspace, "System", "workspace-evidence.json");
-                string clearMap = Convert.ToString(typeof(PortableStorage).GetMethod("ReadProtectedLocalJson", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(storage, new object[] { mapPath, "workspace-evidence", 50L * 1024 * 1024 }));
-                Assert(clearMap.Contains(Sha256(localZip)) && clearMap.Contains(Sha256(sharedZip)), "Protected receipts must retain separate local and shared container hashes.");
-                string manifest = Path.Combine(shared, "System", "information-system-user-tracker.json"), duplicateManifestHash = Sha256(File.ReadAllBytes(manifest));storage.PublishWorkspace("collisions", request);
-                Assert(Sha256(File.ReadAllBytes(manifest)) == duplicateManifestHash && storage.ReadWorkingManifest("collisions").Contains(Sha256(sharedZip)), "Retrying stale browser state must retain the reused shared ZIP hash.");
+                var duplicate =
+                    (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("collisions", request));
+                var savedArtifact =
+                    (Dictionary<string, object>)
+                        (
+                            (object[])
+                                (
+                                    (Dictionary<string, object>)
+                                        ((object[])((Dictionary<string, object>)duplicate["manifest"])["users"])[0]
+                                )["artifacts"]
+                        )[0];
+                Assert(
+                    Convert.ToInt32(duplicate["reusedFiles"]) == 1
+                        && Convert.ToString(savedArtifact["sha256"]) == Sha256(sharedZip)
+                        && File.ReadAllBytes(destination).SequenceEqual(sharedZip),
+                    "Identical PDF content must reuse the existing shared ZIP and record its container hash without replacing shared bytes."
+                );
+                string workspace = storage.LocalWorkspacePath("collisions"),
+                    mapPath = Path.Combine(workspace, "System", "workspace-evidence.json");
+                string clearMap = Convert.ToString(
+                    typeof(PortableStorage)
+                        .GetMethod("ReadProtectedLocalJson", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .Invoke(storage, new object[] { mapPath, "workspace-evidence", 50L * 1024 * 1024 })
+                );
+                Assert(
+                    clearMap.Contains(Sha256(localZip)) && clearMap.Contains(Sha256(sharedZip)),
+                    "Protected receipts must retain separate local and shared container hashes."
+                );
+                string manifest = Path.Combine(shared, "System", "information-system-user-tracker.json"),
+                    duplicateManifestHash = Sha256(File.ReadAllBytes(manifest));
+                storage.PublishWorkspace("collisions", request);
+                Assert(
+                    Sha256(File.ReadAllBytes(manifest)) == duplicateManifestHash
+                        && storage.ReadWorkingManifest("collisions").Contains(Sha256(sharedZip)),
+                    "Retrying stale browser state must retain the reused shared ZIP hash."
+                );
 
-                string archiveName = "Chen_Henry_(GOV)_PRIV_DEV_SAAR_25SEP2026.pdf.zip";byte[] changedPdf = Encoding.ASCII.GetBytes("%PDF-1.4\n% distinct archived evidence\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"), archiveZip = TimestampedEvidenceZip(archiveName.Substring(0, archiveName.Length - 4), changedPdf, 25), existingArchiveZip = TimestampedEvidenceZip(archiveName.Substring(0, archiveName.Length - 4), PdfBytes(), 25);
+                string archiveName = "Chen_Henry_(GOV)_PRIV_DEV_SAAR_25SEP2026.pdf.zip";
+                byte[] changedPdf = Encoding.ASCII.GetBytes(
+                        "%PDF-1.4\n% distinct archived evidence\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+                    ),
+                    archiveZip = TimestampedEvidenceZip(
+                        archiveName.Substring(0, archiveName.Length - 4),
+                        changedPdf,
+                        25
+                    ),
+                    existingArchiveZip = TimestampedEvidenceZip(
+                        archiveName.Substring(0, archiveName.Length - 4),
+                        PdfBytes(),
+                        25
+                    );
                 storage.StoreEvidence("collisions", "GOV", "SAAR", archiveName, archiveZip);
-                string archive = Convert.ToString(((Dictionary<string, object>)Json.DeserializeObject(storage.ArchiveEvidence("collisions", "Organizations/GOV/GOV SAAR/" + archiveName)))["archived"]), archiveDestination = Path.Combine(shared, archive.Replace('/', Path.DirectorySeparatorChar));Directory.CreateDirectory(Path.GetDirectoryName(archiveDestination));File.WriteAllBytes(archiveDestination, existingArchiveZip);
-                user["artifacts"] = new object[] { new Dictionary<string, object> { { "kind", "SAAR" }, { "filename", archiveName }, { "path", archive }, { "sha256", Sha256(archiveZip) } } };
-                request = Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", csv.Replace(filename, archiveName) } }));
-                string conflictName = archiveName.Substring(0, archiveName.Length - 8) + "_CONFLICT_" + Sha256(changedPdf).Substring(0, 8).ToUpperInvariant() + ".pdf.zip", conflictDestination = Path.Combine(Path.GetDirectoryName(archiveDestination), conflictName);
-                PortableStorage.FailAfterStageForTests = "publication-evidence-copy";bool interruptedCopy = false;
-                try { storage.PublishWorkspace("collisions", request); } catch (IOException error) { interruptedCopy = error.Message.Contains("Injected interruption"); }
-                Assert(interruptedCopy && File.Exists(conflictDestination) && File.ReadAllBytes(archiveDestination).SequenceEqual(existingArchiveZip) && Sha256(File.ReadAllBytes(manifest)) == duplicateManifestHash && storage.ReadWorkingManifest("collisions").Contains(conflictName), "A distinct archive PDF must keep both versions and persist resolved local references before a failed transfer can affect the master JSON.");
+                string archive = Convert.ToString(
+                        (
+                            (Dictionary<string, object>)
+                                Json.DeserializeObject(
+                                    storage.ArchiveEvidence("collisions", "Organizations/GOV/GOV SAAR/" + archiveName)
+                                )
+                        )["archived"]
+                    ),
+                    archiveDestination = Path.Combine(shared, archive.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(archiveDestination));
+                File.WriteAllBytes(archiveDestination, existingArchiveZip);
+                user["artifacts"] = new object[]
+                {
+                    new Dictionary<string, object>
+                    {
+                        { "kind", "SAAR" },
+                        { "filename", archiveName },
+                        { "path", archive },
+                        { "sha256", Sha256(archiveZip) },
+                    },
+                };
+                request = Encoding.UTF8.GetBytes(
+                    Json.Serialize(
+                        new Dictionary<string, object>
+                        {
+                            { "database", database },
+                            { "csv", csv.Replace(filename, archiveName) },
+                        }
+                    )
+                );
+                string conflictName =
+                        archiveName.Substring(0, archiveName.Length - 8)
+                        + "_CONFLICT_"
+                        + Sha256(changedPdf).Substring(0, 8).ToUpperInvariant()
+                        + ".pdf.zip",
+                    conflictDestination = Path.Combine(Path.GetDirectoryName(archiveDestination), conflictName);
+                PortableStorage.FailAfterStageForTests = "publication-evidence-copy";
+                bool interruptedCopy = false;
+                try
+                {
+                    storage.PublishWorkspace("collisions", request);
+                }
+                catch (IOException error)
+                {
+                    interruptedCopy = error.Message.Contains("Injected interruption");
+                }
+                Assert(
+                    interruptedCopy
+                        && File.Exists(conflictDestination)
+                        && File.ReadAllBytes(archiveDestination).SequenceEqual(existingArchiveZip)
+                        && Sha256(File.ReadAllBytes(manifest)) == duplicateManifestHash
+                        && storage.ReadWorkingManifest("collisions").Contains(conflictName),
+                    "A distinct archive PDF must keep both versions and persist resolved local references before a failed transfer can affect the master JSON."
+                );
                 string publicationJournal = Path.Combine(workspace, "System", "workspace-publication.json");
-                string clearJournal = Convert.ToString(typeof(PortableStorage).GetMethod("ReadProtectedLocalJson", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(storage, new object[] { publicationJournal, "workspace-publication", 50L * 1024 * 1024 }));
-                Assert(clearJournal.Contains(conflictName) && clearJournal.Contains("sourceSha256"), "The recovery journal must record the resolved archive destination and local source hash.");
-                string publicationProgress = Path.Combine(workspace, "System", "workspace-publication-progress.jsonl");Assert(File.Exists(publicationProgress) && new FileInfo(publicationProgress).Length > 0, "Per-file publication progress must append to a bounded protected journal instead of rewriting the full recovery plan.");string liveProgress = storage.ReadWorkspacePublicationProgress("collisions");Assert(liveProgress.Contains("\"active\":true") && liveProgress.Contains("\"phase\":\"evidence-copy\"") && liveProgress.Contains("\"processed\":1") && liveProgress.Contains(conflictName), "Session Commit must expose its current stage, file movement count, and latest filename without waiting behind the publication root lock.");
-                PortableStorage.FailAfterStageForTests = "publication-manifest-committed";bool interruptedCompletion = false;
-                try { storage.PublishWorkspace("collisions", request); } catch (IOException error) { interruptedCompletion = error.Message.Contains("Injected interruption"); }
-                Assert(interruptedCompletion, "The retry fixture must interrupt after the shared master was committed.");
-                var recovered = (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("collisions", request));storage.FinalizeMappedBackups();
-                Assert(Convert.ToInt32(recovered["archivedConflicts"]) == 1 && File.ReadAllBytes(conflictDestination).SequenceEqual(archiveZip) && File.ReadAllBytes(archiveDestination).SequenceEqual(existingArchiveZip) && Directory.GetFiles(Path.GetDirectoryName(archiveDestination), "*_CONFLICT_*.zip").Length == 1 && storage.ReadWorkingManifest("collisions").Contains(conflictName), "Repeated interrupted publication must reuse the same deterministic conflict filename and preserve both archive versions.");
-                Assert(File.ReadAllText(Path.Combine(shared, "System", "backup", "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv")).Contains(conflictName), "CSV references must follow the resolved archived evidence filename.");
-                string recoveredHash = Sha256(File.ReadAllBytes(manifest));storage.PublishWorkspace("collisions", request);Assert(Sha256(File.ReadAllBytes(manifest)) == recoveredHash, "A completed archive conflict must reconcile stale browser references on later retries.");
-                ((Dictionary<string, object>)((object[])user["artifacts"])[0]).Remove("sha256");storage.PublishWorkspace("collisions", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", csv.Replace(filename, archiveName) } })));Assert(Sha256(File.ReadAllBytes(manifest)) == recoveredHash, "Legacy browser references without a stored hash must reuse the protected publication receipt on retry.");
-                Assert(!Directory.Exists(Path.Combine(workspace, "Organizations", "GOV", "GOV SAAR Archive")), "Archive collision resolution must not create local Archive folders.");
+                string clearJournal = Convert.ToString(
+                    typeof(PortableStorage)
+                        .GetMethod("ReadProtectedLocalJson", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .Invoke(
+                            storage,
+                            new object[] { publicationJournal, "workspace-publication", 50L * 1024 * 1024 }
+                        )
+                );
+                Assert(
+                    clearJournal.Contains(conflictName) && clearJournal.Contains("sourceSha256"),
+                    "The recovery journal must record the resolved archive destination and local source hash."
+                );
+                string publicationProgress = Path.Combine(workspace, "System", "workspace-publication-progress.jsonl");
+                Assert(
+                    File.Exists(publicationProgress) && new FileInfo(publicationProgress).Length > 0,
+                    "Per-file publication progress must append to a bounded protected journal instead of rewriting the full recovery plan."
+                );
+                string liveProgress = storage.ReadWorkspacePublicationProgress("collisions");
+                Assert(
+                    liveProgress.Contains("\"active\":true")
+                        && liveProgress.Contains("\"phase\":\"evidence-copy\"")
+                        && liveProgress.Contains("\"processed\":1")
+                        && liveProgress.Contains(conflictName),
+                    "Session Commit must expose its current stage, file movement count, and latest filename without waiting behind the publication root lock."
+                );
+                PortableStorage.FailAfterStageForTests = "publication-manifest-committed";
+                bool interruptedCompletion = false;
+                try
+                {
+                    storage.PublishWorkspace("collisions", request);
+                }
+                catch (IOException error)
+                {
+                    interruptedCompletion = error.Message.Contains("Injected interruption");
+                }
+                Assert(
+                    interruptedCompletion,
+                    "The retry fixture must interrupt after the shared master was committed."
+                );
+                var recovered =
+                    (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("collisions", request));
+                storage.FinalizeMappedBackups();
+                Assert(
+                    Convert.ToInt32(recovered["archivedConflicts"]) == 1
+                        && File.ReadAllBytes(conflictDestination).SequenceEqual(archiveZip)
+                        && File.ReadAllBytes(archiveDestination).SequenceEqual(existingArchiveZip)
+                        && Directory.GetFiles(Path.GetDirectoryName(archiveDestination), "*_CONFLICT_*.zip").Length == 1
+                        && storage.ReadWorkingManifest("collisions").Contains(conflictName),
+                    "Repeated interrupted publication must reuse the same deterministic conflict filename and preserve both archive versions."
+                );
+                Assert(
+                    File.ReadAllText(
+                            Path.Combine(
+                                shared,
+                                "System",
+                                "backup",
+                                "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv"
+                            )
+                        )
+                        .Contains(conflictName),
+                    "CSV references must follow the resolved archived evidence filename."
+                );
+                string recoveredHash = Sha256(File.ReadAllBytes(manifest));
+                storage.PublishWorkspace("collisions", request);
+                Assert(
+                    Sha256(File.ReadAllBytes(manifest)) == recoveredHash,
+                    "A completed archive conflict must reconcile stale browser references on later retries."
+                );
+                ((Dictionary<string, object>)((object[])user["artifacts"])[0]).Remove("sha256");
+                storage.PublishWorkspace(
+                    "collisions",
+                    Encoding.UTF8.GetBytes(
+                        Json.Serialize(
+                            new Dictionary<string, object>
+                            {
+                                { "database", database },
+                                { "csv", csv.Replace(filename, archiveName) },
+                            }
+                        )
+                    )
+                );
+                Assert(
+                    Sha256(File.ReadAllBytes(manifest)) == recoveredHash,
+                    "Legacy browser references without a stored hash must reuse the protected publication receipt on retry."
+                );
+                Assert(
+                    !Directory.Exists(Path.Combine(workspace, "Organizations", "GOV", "GOV SAAR Archive")),
+                    "Archive collision resolution must not create local Archive folders."
+                );
 
                 // Legacy local archive files have no routing-map entry.
-                string legacyName = "Legacy_User_(GOV)_GEN_SAAR_24SEP2026.pdf.zip", legacyRelative = "Organizations/GOV/GOV SAAR Archive/" + legacyName, legacyLocal = Path.Combine(workspace, legacyRelative.Replace('/', Path.DirectorySeparatorChar)), legacyShared = Path.Combine(shared, legacyRelative.Replace('/', Path.DirectorySeparatorChar));
-                Directory.CreateDirectory(Path.GetDirectoryName(legacyLocal));File.WriteAllBytes(legacyLocal, TimestampedEvidenceZip(legacyName.Substring(0, legacyName.Length - 4), changedPdf, 25));File.WriteAllBytes(legacyShared, TimestampedEvidenceZip(legacyName.Substring(0, legacyName.Length - 4), PdfBytes(), 25));
+                string legacyName = "Legacy_User_(GOV)_GEN_SAAR_24SEP2026.pdf.zip",
+                    legacyRelative = "Organizations/GOV/GOV SAAR Archive/" + legacyName,
+                    legacyLocal = Path.Combine(workspace, legacyRelative.Replace('/', Path.DirectorySeparatorChar)),
+                    legacyShared = Path.Combine(shared, legacyRelative.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(legacyLocal));
+                File.WriteAllBytes(
+                    legacyLocal,
+                    TimestampedEvidenceZip(legacyName.Substring(0, legacyName.Length - 4), changedPdf, 25)
+                );
+                File.WriteAllBytes(
+                    legacyShared,
+                    TimestampedEvidenceZip(legacyName.Substring(0, legacyName.Length - 4), PdfBytes(), 25)
+                );
                 File.Delete(Path.Combine(workspace, "System", "workspace-evidence-map.v2"));
-                var legacy = (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("collisions", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", recovered["manifest"] }, { "csv", csv } }))));Assert(Convert.ToInt32(legacy["archivedConflicts"]) == 1 && !File.Exists(legacyLocal), "Legacy local archives must use the same conflict-preserving publication rules.");
+                var legacy =
+                    (Dictionary<string, object>)
+                        Json.DeserializeObject(
+                            storage.PublishWorkspace(
+                                "collisions",
+                                Encoding.UTF8.GetBytes(
+                                    Json.Serialize(
+                                        new Dictionary<string, object>
+                                        {
+                                            { "database", recovered["manifest"] },
+                                            { "csv", csv },
+                                        }
+                                    )
+                                )
+                            )
+                        );
+                Assert(
+                    Convert.ToInt32(legacy["archivedConflicts"]) == 1 && !File.Exists(legacyLocal),
+                    "Legacy local archives must use the same conflict-preserving publication rules."
+                );
 
-                byte[] activeZip = TimestampedEvidenceZip(filename.Substring(0, filename.Length - 4), changedPdf, 25);storage.StoreEvidence("collisions", "GOV", "SAAR", filename, activeZip);
-                Dictionary<string, object> activeDatabase = (Dictionary<string, object>)legacy["manifest"], activeUser = (Dictionary<string, object>)((object[])activeDatabase["users"])[0];activeUser["artifacts"] = new object[] { new Dictionary<string, object> { { "kind", "SAAR" }, { "filename", filename }, { "path", relative }, { "sha256", Sha256(activeZip) } } };
-                string activeConflictName = filename.Substring(0, filename.Length - 8) + "_CONFLICT_" + Sha256(changedPdf).Substring(0, 8).ToUpperInvariant() + ".pdf.zip", activeConflictDestination = Path.Combine(Path.GetDirectoryName(destination), activeConflictName);
-                var activeConflict = (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("collisions", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", activeDatabase }, { "csv", csv } }))));
-                Assert(Convert.ToInt32(activeConflict["archivedConflicts"]) == 1 && File.ReadAllBytes(destination).SequenceEqual(sharedZip) && File.ReadAllBytes(activeConflictDestination).SequenceEqual(activeZip) && storage.ReadWorkingManifest("collisions").Contains(activeConflictName), "A different active file with the same destination name must preserve both copies, publish the local record under a deterministic review filename, and allow the session commit to finish.");
-                Assert(sharedEvidenceEnumerations == 0, "Publication collision checks must read exact shared destinations without enumerating network evidence folders.");
+                byte[] activeZip = TimestampedEvidenceZip(filename.Substring(0, filename.Length - 4), changedPdf, 25);
+                storage.StoreEvidence("collisions", "GOV", "SAAR", filename, activeZip);
+                Dictionary<string, object> activeDatabase = (Dictionary<string, object>)legacy["manifest"],
+                    activeUser = (Dictionary<string, object>)((object[])activeDatabase["users"])[0];
+                activeUser["artifacts"] = new object[]
+                {
+                    new Dictionary<string, object>
+                    {
+                        { "kind", "SAAR" },
+                        { "filename", filename },
+                        { "path", relative },
+                        { "sha256", Sha256(activeZip) },
+                    },
+                };
+                string activeConflictName =
+                        filename.Substring(0, filename.Length - 8)
+                        + "_CONFLICT_"
+                        + Sha256(changedPdf).Substring(0, 8).ToUpperInvariant()
+                        + ".pdf.zip",
+                    activeConflictDestination = Path.Combine(Path.GetDirectoryName(destination), activeConflictName);
+                var activeConflict =
+                    (Dictionary<string, object>)
+                        Json.DeserializeObject(
+                            storage.PublishWorkspace(
+                                "collisions",
+                                Encoding.UTF8.GetBytes(
+                                    Json.Serialize(
+                                        new Dictionary<string, object>
+                                        {
+                                            { "database", activeDatabase },
+                                            { "csv", csv },
+                                        }
+                                    )
+                                )
+                            )
+                        );
+                Assert(
+                    Convert.ToInt32(activeConflict["archivedConflicts"]) == 1
+                        && File.ReadAllBytes(destination).SequenceEqual(sharedZip)
+                        && File.ReadAllBytes(activeConflictDestination).SequenceEqual(activeZip)
+                        && storage.ReadWorkingManifest("collisions").Contains(activeConflictName),
+                    "A different active file with the same destination name must preserve both copies, publish the local record under a deterministic review filename, and allow the session commit to finish."
+                );
+                Assert(
+                    sharedEvidenceEnumerations == 0,
+                    "Publication collision checks must read exact shared destinations without enumerating network evidence folders."
+                );
             }
-            finally { PortableStorage.DirectoryEnumerationForTests = null;PortableStorage.FailAfterStageForTests = null;storage.ReleaseLease("collisions", "collision-session"); }
+            finally
+            {
+                PortableStorage.DirectoryEnumerationForTests = null;
+                PortableStorage.FailAfterStageForTests = null;
+                storage.ReleaseLease("collisions", "collision-session");
+            }
         }
     }
 
     private static OutlookIntakeMessage FakeOutlookMessage(string id, string sender, string filename, byte[] bytes)
     {
-        var message = new OutlookIntakeMessage { MessageId = id, Sender = sender, ReceivedUtc = new DateTime(2026, 11, 20, 15, 0, 0, DateTimeKind.Utc) };
-        if (filename != null) message.Attachments.Add(new OutlookIntakeAttachment { Filename = filename, SaveAs = path => File.WriteAllBytes(path, bytes) });
+        var message = new OutlookIntakeMessage
+        {
+            MessageId = id,
+            Sender = sender,
+            ReceivedUtc = new DateTime(2026, 11, 20, 15, 0, 0, DateTimeKind.Utc),
+        };
+        if (filename != null)
+            message.Attachments.Add(
+                new OutlookIntakeAttachment { Filename = filename, SaveAs = path => File.WriteAllBytes(path, bytes) }
+            );
         return message;
     }
 
     private static void RunOutlookIntake(string parent)
     {
-        Assert(PortableStorage.OutlookIntakeOrganizationCode("Shaw_Vivian_(GOV)_DTA_Training_26AUG2026.pdf") == "GOV" && PortableStorage.OutlookIntakeOrganizationCode("scan001.pdf") == null && PortableStorage.OutlookIntakeOrganizationCode("Shaw_(GOV)_DTA.pdf") == null && PortableStorage.OutlookIntakeOrganizationCode("Shaw_Vivian_(GOV)_DTA.docx") == null, "Outlook intake must read the organization only from a Last_First_(ORG) PDF filename.");
-        Assert(PortableStorage.OutlookIntakeAddress(" <Vivian.Shaw@Example.mil> ") == "vivian.shaw@example.mil" && PortableStorage.OutlookIntakeAddress("Vivian Shaw") == "" && PortableStorage.OutlookIntakeAddress("/O=EXCHANGE/OU=GROUP/CN=RECIPIENTS") == "", "Outlook intake must compare only real SMTP sender addresses.");
-        Assert(LauncherPolicy.StorageActionRequiresLease("outlook-intake", "POST") && !LauncherPolicy.StorageActionRequiresSerialization("outlook-intake") && LauncherPolicy.StorageActionRequiresLease("outlook-folder", "POST") && !LauncherPolicy.StorageActionRequiresSerialization("outlook-folder") && LauncherPolicy.RequestBodyLimit("/api/storage/system/outlook-intake", "POST") == 2L * 1024 * 1024, "Outlook intake must require Full Access, and neither checking Outlook nor choosing its folder may hold the storage queue open while Outlook is read or shows a dialog; the check takes the queue itself only to file its copies.");
-        string shared = Path.Combine(parent, "outlook-intake-share"), cache = Path.Combine(parent, "outlook-intake", "mappings.json");
+        Assert(
+            PortableStorage.OutlookIntakeOrganizationCode("Shaw_Vivian_(GOV)_DTA_Training_26AUG2026.pdf") == "GOV"
+                && PortableStorage.OutlookIntakeOrganizationCode("scan001.pdf") == null
+                && PortableStorage.OutlookIntakeOrganizationCode("Shaw_(GOV)_DTA.pdf") == null
+                && PortableStorage.OutlookIntakeOrganizationCode("Shaw_Vivian_(GOV)_DTA.docx") == null,
+            "Outlook intake must read the organization only from a Last_First_(ORG) PDF filename."
+        );
+        Assert(
+            PortableStorage.OutlookIntakeAddress(" <Vivian.Shaw@Example.mil> ") == "vivian.shaw@example.mil"
+                && PortableStorage.OutlookIntakeAddress("Vivian Shaw") == ""
+                && PortableStorage.OutlookIntakeAddress("/O=EXCHANGE/OU=GROUP/CN=RECIPIENTS") == "",
+            "Outlook intake must compare only real SMTP sender addresses."
+        );
+        Assert(
+            LauncherPolicy.StorageActionRequiresLease("outlook-intake", "POST")
+                && !LauncherPolicy.StorageActionRequiresSerialization("outlook-intake")
+                && LauncherPolicy.StorageActionRequiresLease("outlook-folder", "POST")
+                && !LauncherPolicy.StorageActionRequiresSerialization("outlook-folder")
+                && LauncherPolicy.RequestBodyLimit("/api/storage/system/outlook-intake", "POST") == 2L * 1024 * 1024,
+            "Outlook intake must require Full Access, and neither checking Outlook nor choosing its folder may hold the storage queue open while Outlook is read or shows a dialog; the check takes the queue itself only to file its copies."
+        );
+        string shared = Path.Combine(parent, "outlook-intake-share"),
+            cache = Path.Combine(parent, "outlook-intake", "mappings.json");
         Directory.CreateDirectory(shared);
         using (var storage = new PortableStorage("DOMAIN\\intake", cache))
         {
-            Assert(storage.MapForFullSession("intake", shared, "intake-session"), "The Outlook intake test requires its own isolated editor lease.");
+            Assert(
+                storage.MapForFullSession("intake", shared, "intake-session"),
+                "The Outlook intake test requires its own isolated editor lease."
+            );
             var database = (Dictionary<string, object>)Json.DeserializeObject(Database("vivian.shaw@example.mil"));
-            storage.PublishWorkspace("intake", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "initial" } })));
-            string workspace = storage.LocalWorkspacePath("intake");Directory.CreateDirectory(Path.Combine(workspace, "Organizations", "GOV"));
-            Assert(storage.ReadOutlookIntakeFolder("intake") == null, "A new computer must ask the operator to choose the Outlook folder.");
-            storage.SaveOutlookIntakeFolder("intake", "store-1", "entry-1", "RAPTOR Intake", "\\\\Group Mailbox\\Inbox\\RAPTOR Intake");string[] folder = storage.ReadOutlookIntakeFolder("intake");
-            Assert(folder != null && folder[0] == "store-1" && folder[1] == "entry-1" && folder[2] == "RAPTOR Intake" && folder[3] == "\\\\Group Mailbox\\Inbox\\RAPTOR Intake", "The chosen Outlook folder and its path must be remembered on this computer.");
-            var outlookSession = new FakeOutlookFolder("session", new FakeOutlookFolder("Group Mailbox", new FakeOutlookFolder("Inbox", new FakeOutlookFolder("RAPTOR Intake"))));
+            storage.PublishWorkspace(
+                "intake",
+                Encoding.UTF8.GetBytes(
+                    Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "initial" } })
+                )
+            );
+            string workspace = storage.LocalWorkspacePath("intake");
+            Directory.CreateDirectory(Path.Combine(workspace, "Organizations", "GOV"));
+            Assert(
+                storage.ReadOutlookIntakeFolder("intake") == null,
+                "A new computer must ask the operator to choose the Outlook folder."
+            );
+            storage.SaveOutlookIntakeFolder(
+                "intake",
+                "store-1",
+                "entry-1",
+                "RAPTOR Intake",
+                "\\\\Group Mailbox\\Inbox\\RAPTOR Intake"
+            );
+            string[] folder = storage.ReadOutlookIntakeFolder("intake");
+            Assert(
+                folder != null
+                    && folder[0] == "store-1"
+                    && folder[1] == "entry-1"
+                    && folder[2] == "RAPTOR Intake"
+                    && folder[3] == "\\\\Group Mailbox\\Inbox\\RAPTOR Intake",
+                "The chosen Outlook folder and its path must be remembered on this computer."
+            );
+            var outlookSession = new FakeOutlookFolder(
+                "session",
+                new FakeOutlookFolder(
+                    "Group Mailbox",
+                    new FakeOutlookFolder("Inbox", new FakeOutlookFolder("RAPTOR Intake"))
+                )
+            );
             var foundByPath = TrackerContext.OutlookFolderByPath(outlookSession, folder[3]) as FakeOutlookFolder;
-            Assert(foundByPath != null && foundByPath.Name == "RAPTOR Intake", "When Outlook no longer resolves the saved folder ID, the folder must still be found by its saved path.");
-            Assert(TrackerContext.OutlookFolderByPath(outlookSession, "\\\\Group Mailbox\\Inbox\\Renamed") == null && TrackerContext.OutlookFolderByPath(outlookSession, "") == null, "A folder path that no longer exists, or a folder saved before paths were kept, must ask the operator to choose the folder again.");
+            Assert(
+                foundByPath != null && foundByPath.Name == "RAPTOR Intake",
+                "When Outlook no longer resolves the saved folder ID, the folder must still be found by its saved path."
+            );
+            Assert(
+                TrackerContext.OutlookFolderByPath(outlookSession, "\\\\Group Mailbox\\Inbox\\Renamed") == null
+                    && TrackerContext.OutlookFolderByPath(outlookSession, "") == null,
+                "A folder path that no longer exists, or a folder saved before paths were kept, must ask the operator to choose the folder again."
+            );
             int dialogAttempts = 0;
-            object afterDialog = TrackerContext.OutlookWhenNoDialog(delegate { if (++dialogAttempts < 3) throw new System.Reflection.TargetInvocationException(new System.Runtime.InteropServices.COMException("Outlook can't do this because a dialog box is open. Please close it and try again.")); return "draft"; }, 5, 1);
-            Assert((string)afterDialog == "draft" && dialogAttempts == 3, "An Outlook draft must wait briefly for an open Outlook dialog and then continue.");
+            object afterDialog = TrackerContext.OutlookWhenNoDialog(
+                delegate
+                {
+                    if (++dialogAttempts < 3)
+                        throw new System.Reflection.TargetInvocationException(
+                            new System.Runtime.InteropServices.COMException(
+                                "Outlook can't do this because a dialog box is open. Please close it and try again."
+                            )
+                        );
+                    return "draft";
+                },
+                5,
+                1
+            );
+            Assert(
+                (string)afterDialog == "draft" && dialogAttempts == 3,
+                "An Outlook draft must wait briefly for an open Outlook dialog and then continue."
+            );
             int otherAttempts = 0;
-            try { TrackerContext.OutlookWhenNoDialog(delegate { otherAttempts++;throw new System.Runtime.InteropServices.COMException("The operation failed."); }, 5, 1);Assert(false, "Other Outlook errors must not be swallowed."); }
-            catch (System.Runtime.InteropServices.COMException) { Assert(otherAttempts == 1, "Only the open-dialog error may be retried."); }
-            try { TrackerContext.OutlookWhenNoDialog(delegate { throw new System.Runtime.InteropServices.COMException("Outlook can't do this because a dialog box is open."); }, 2, 1);Assert(false, "A dialog that stays open must eventually fail."); }
-            catch (Exception error) { Assert(TrackerContext.OutlookDialogOpen(error), "A dialog that stays open must be recognized so the operator sees the plain-language message."); }
+            try
+            {
+                TrackerContext.OutlookWhenNoDialog(
+                    delegate
+                    {
+                        otherAttempts++;
+                        throw new System.Runtime.InteropServices.COMException("The operation failed.");
+                    },
+                    5,
+                    1
+                );
+                Assert(false, "Other Outlook errors must not be swallowed.");
+            }
+            catch (System.Runtime.InteropServices.COMException)
+            {
+                Assert(otherAttempts == 1, "Only the open-dialog error may be retried.");
+            }
+            try
+            {
+                TrackerContext.OutlookWhenNoDialog(
+                    delegate
+                    {
+                        throw new System.Runtime.InteropServices.COMException(
+                            "Outlook can't do this because a dialog box is open."
+                        );
+                    },
+                    2,
+                    1
+                );
+                Assert(false, "A dialog that stays open must eventually fail.");
+            }
+            catch (Exception error)
+            {
+                Assert(
+                    TrackerContext.OutlookDialogOpen(error),
+                    "A dialog that stays open must be recognized so the operator sees the plain-language message."
+                );
+            }
             int startAttempts = 0;
-            object started = TrackerContext.OutlookInstance(delegate { if (++startAttempts < 3) throw new System.Runtime.InteropServices.COMException("Server execution failed", unchecked((int)0x80080005)); return "outlook"; }, 3, 1);
-            Assert((string)started == "outlook" && startAttempts == 3, "Starting Outlook must try again briefly while Outlook is still loading.");
+            object started = TrackerContext.OutlookInstance(
+                delegate
+                {
+                    if (++startAttempts < 3)
+                        throw new System.Runtime.InteropServices.COMException(
+                            "Server execution failed",
+                            unchecked((int)0x80080005)
+                        );
+                    return "outlook";
+                },
+                3,
+                1
+            );
+            Assert(
+                (string)started == "outlook" && startAttempts == 3,
+                "Starting Outlook must try again briefly while Outlook is still loading."
+            );
             int deniedAttempts = 0;
-            try { TrackerContext.OutlookInstance(delegate { deniedAttempts++;throw new System.Runtime.InteropServices.COMException("Access is denied.", unchecked((int)0x80070005)); }, 3, 1);Assert(false, "Other Outlook start errors must not be swallowed."); }
-            catch (System.Runtime.InteropServices.COMException) { Assert(deniedAttempts == 1, "Only the start failure may be retried."); }
-            try { TrackerContext.OutlookInstance(delegate { throw new System.Runtime.InteropServices.COMException("Server execution failed", unchecked((int)0x80080005)); }, 2, 1);Assert(false, "An Outlook that never starts must eventually fail."); }
-            catch (Exception error) { Assert(TrackerContext.OutlookStartFailed(error) && !TrackerContext.OutlookDialogOpen(error), "An Outlook that cannot be started must be recognized so the operator sees the start-failure message, not the security-settings one."); }
-            byte[] pdf = Encoding.ASCII.GetBytes("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"), notPdf = Encoding.ASCII.GetBytes("PK\u0003\u0004 not a pdf");Func<string, byte[]> pdfFor = tag => Encoding.ASCII.GetBytes("%PDF-1.4\n% " + tag + "\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");byte[] xyzPdf = pdfFor("xyz"), qqPdf = pdfFor("qq"), hiddenPdf = pdfFor("hidden");
+            try
+            {
+                TrackerContext.OutlookInstance(
+                    delegate
+                    {
+                        deniedAttempts++;
+                        throw new System.Runtime.InteropServices.COMException(
+                            "Access is denied.",
+                            unchecked((int)0x80070005)
+                        );
+                    },
+                    3,
+                    1
+                );
+                Assert(false, "Other Outlook start errors must not be swallowed.");
+            }
+            catch (System.Runtime.InteropServices.COMException)
+            {
+                Assert(deniedAttempts == 1, "Only the start failure may be retried.");
+            }
+            try
+            {
+                TrackerContext.OutlookInstance(
+                    delegate
+                    {
+                        throw new System.Runtime.InteropServices.COMException(
+                            "Server execution failed",
+                            unchecked((int)0x80080005)
+                        );
+                    },
+                    2,
+                    1
+                );
+                Assert(false, "An Outlook that never starts must eventually fail.");
+            }
+            catch (Exception error)
+            {
+                Assert(
+                    TrackerContext.OutlookStartFailed(error) && !TrackerContext.OutlookDialogOpen(error),
+                    "An Outlook that cannot be started must be recognized so the operator sees the start-failure message, not the security-settings one."
+                );
+            }
+            byte[] pdf = Encoding.ASCII.GetBytes("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"),
+                notPdf = Encoding.ASCII.GetBytes("PK\u0003\u0004 not a pdf");
+            Func<string, byte[]> pdfFor = tag =>
+                Encoding.ASCII.GetBytes("%PDF-1.4\n% " + tag + "\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
+            byte[] xyzPdf = pdfFor("xyz"),
+                qqPdf = pdfFor("qq"),
+                hiddenPdf = pdfFor("hidden");
             const string good = "Shaw_Vivian_(GOV)_DTA_Training_26AUG2026.pdf";
             var messages = new List<OutlookIntakeMessage>
             {
                 FakeOutlookMessage("<good@example.mil>", "<Vivian.Shaw@Example.mil>", good, pdf),
-                FakeOutlookMessage("<stranger@example.com>", "someone@example.com", "Shaw_Vivian_(GOV)_DTA_Training_27AUG2026.pdf", pdfFor("stranger")),
+                FakeOutlookMessage(
+                    "<stranger@example.com>",
+                    "someone@example.com",
+                    "Shaw_Vivian_(GOV)_DTA_Training_27AUG2026.pdf",
+                    pdfFor("stranger")
+                ),
                 FakeOutlookMessage("<badname@example.mil>", "vivian.shaw@example.mil", "scan001.pdf", pdfFor("scan")),
-                FakeOutlookMessage("<noorg@example.mil>", "vivian.shaw@example.mil", "Shaw_Vivian_(XYZ)_DTA_Training_26AUG2026.pdf", xyzPdf),
-                FakeOutlookMessage("<fake@example.mil>", "vivian.shaw@example.mil", "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_26AUG2026.pdf", notPdf),
+                FakeOutlookMessage(
+                    "<noorg@example.mil>",
+                    "vivian.shaw@example.mil",
+                    "Shaw_Vivian_(XYZ)_DTA_Training_26AUG2026.pdf",
+                    xyzPdf
+                ),
+                FakeOutlookMessage(
+                    "<fake@example.mil>",
+                    "vivian.shaw@example.mil",
+                    "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_26AUG2026.pdf",
+                    notPdf
+                ),
                 FakeOutlookMessage("<docx@example.mil>", "vivian.shaw@example.mil", "Shaw_Vivian_(GOV)_Form.docx", pdf),
                 FakeOutlookMessage("<hidden@example.mil>", "", "Shaw_Vivian_(GOV)_SAAR_26AUG2026.pdf", hiddenPdf),
             };
-            var first = (Dictionary<string, object>)Json.DeserializeObject(storage.ProcessOutlookIntake("intake", "RAPTOR Intake", messages, new[] { "Vivian.Shaw@example.mil", "", "not-an-address" }));
-            object[] saved = (object[])first["saved"], skipped = (object[])first["skipped"];
-            Func<object[], string, string> reasonFor = (entries, filename) => entries.Cast<Dictionary<string, object>>().Where(entry => Convert.ToString(entry["filename"]) == filename).Select(entry => entry.ContainsKey("reason") ? Convert.ToString(entry["reason"]) : "").FirstOrDefault() ?? "";
-            Assert(saved.Length == 1 && Convert.ToString(((Dictionary<string, object>)saved[0])["filename"]) == good && Convert.ToString(((Dictionary<string, object>)saved[0])["organization"]) == "GOV" && Convert.ToString(((Dictionary<string, object>)saved[0])["sender"]) == "vivian.shaw@example.mil", "An approved sender's correctly named PDF must be copied to its organization intake.");
-            Assert(File.Exists(Path.Combine(workspace, "Organizations", "GOV", good)) && File.ReadAllBytes(Path.Combine(workspace, "Organizations", "GOV", good)).SequenceEqual(pdf), "The intake copy must land at the organization root, where Daily Sync reviews new evidence.");
-            Assert(reasonFor(skipped, "Shaw_Vivian_(GOV)_DTA_Training_27AUG2026.pdf").Contains("not the Official Email") && reasonFor(skipped, "scan001.pdf").Contains("does not follow") && reasonFor(skipped, "Shaw_Vivian_(XYZ)_DTA_Training_26AUG2026.pdf").Contains("No organization folder") && reasonFor(skipped, "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_26AUG2026.pdf").Contains("not a PDF") && reasonFor(skipped, "Shaw_Vivian_(GOV)_SAAR_26AUG2026.pdf").Contains("did not reveal") && reasonFor(skipped, "Shaw_Vivian_(GOV)_Form.docx").Contains("DOCX file, not a PDF"), "Every skipped attachment must carry the reason it was not copied.");
-            Assert(Convert.ToInt32(first["scanned"]) == 7 && Convert.ToInt32(first["withoutPdf"]) == 1 && skipped.Length == 6 && skipped.Cast<Dictionary<string, object>>().All(entry => entry.ContainsKey("held")), "Every attachment an operator can resolve must be held in Needs Attention.");
+            var first =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.ProcessOutlookIntake(
+                            "intake",
+                            "RAPTOR Intake",
+                            messages,
+                            new[] { "Vivian.Shaw@example.mil", "", "not-an-address" }
+                        )
+                    );
+            object[] saved = (object[])first["saved"],
+                skipped = (object[])first["skipped"];
+            Func<object[], string, string> reasonFor = (entries, filename) =>
+                entries
+                    .Cast<Dictionary<string, object>>()
+                    .Where(entry => Convert.ToString(entry["filename"]) == filename)
+                    .Select(entry => entry.ContainsKey("reason") ? Convert.ToString(entry["reason"]) : "")
+                    .FirstOrDefault()
+                ?? "";
+            Assert(
+                saved.Length == 1
+                    && Convert.ToString(((Dictionary<string, object>)saved[0])["filename"]) == good
+                    && Convert.ToString(((Dictionary<string, object>)saved[0])["organization"]) == "GOV"
+                    && Convert.ToString(((Dictionary<string, object>)saved[0])["sender"]) == "vivian.shaw@example.mil",
+                "An approved sender's correctly named PDF must be copied to its organization intake."
+            );
+            Assert(
+                File.Exists(Path.Combine(workspace, "Organizations", "GOV", good))
+                    && File.ReadAllBytes(Path.Combine(workspace, "Organizations", "GOV", good)).SequenceEqual(pdf),
+                "The intake copy must land at the organization root, where Daily Sync reviews new evidence."
+            );
+            Assert(
+                reasonFor(skipped, "Shaw_Vivian_(GOV)_DTA_Training_27AUG2026.pdf").Contains("not the Official Email")
+                    && reasonFor(skipped, "scan001.pdf").Contains("does not follow")
+                    && reasonFor(skipped, "Shaw_Vivian_(XYZ)_DTA_Training_26AUG2026.pdf")
+                        .Contains("No organization folder")
+                    && reasonFor(skipped, "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_26AUG2026.pdf").Contains("not a PDF")
+                    && reasonFor(skipped, "Shaw_Vivian_(GOV)_SAAR_26AUG2026.pdf").Contains("did not reveal")
+                    && reasonFor(skipped, "Shaw_Vivian_(GOV)_Form.docx").Contains("DOCX file, not a PDF"),
+                "Every skipped attachment must carry the reason it was not copied."
+            );
+            Assert(
+                Convert.ToInt32(first["scanned"]) == 7
+                    && Convert.ToInt32(first["withoutPdf"]) == 1
+                    && skipped.Length == 6
+                    && skipped.Cast<Dictionary<string, object>>().All(entry => entry.ContainsKey("held")),
+                "Every attachment an operator can resolve must be held in Needs Attention."
+            );
             const string unmatched = "Shaw_Vivian_(XYZ)_DTA_Training_26AUG2026.pdf";
-            var heldList = (Dictionary<string, object>)Json.DeserializeObject(storage.OutlookIntakeHeld("intake", "GET", null));
+            var heldList =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.OutlookIntakeHeld("intake", "GET", null));
             object[] heldEntries = (object[])heldList["held"];
-            Func<string, Dictionary<string, object>> heldFor = filename => heldEntries.Cast<Dictionary<string, object>>().FirstOrDefault(entry => Convert.ToString(entry["filename"]) == filename);
-            Func<string, string> heldIdFor = filename => { var entry = heldFor(filename);return entry == null ? null : Convert.ToString(entry["id"]); };
-            Func<string, string> reasonOf = filename => { var entry = heldFor(filename);return entry == null ? null : Convert.ToString(entry["reason"]); };
+            Func<string, Dictionary<string, object>> heldFor = filename =>
+                heldEntries
+                    .Cast<Dictionary<string, object>>()
+                    .FirstOrDefault(entry => Convert.ToString(entry["filename"]) == filename);
+            Func<string, string> heldIdFor = filename =>
+            {
+                var entry = heldFor(filename);
+                return entry == null ? null : Convert.ToString(entry["id"]);
+            };
+            Func<string, string> reasonOf = filename =>
+            {
+                var entry = heldFor(filename);
+                return entry == null ? null : Convert.ToString(entry["reason"]);
+            };
             string heldId = heldIdFor(unmatched);
-            Assert(heldEntries.Length == 6 && reasonOf(unmatched) == "organization" && Convert.ToString(heldFor(unmatched)["code"]) == "XYZ" && reasonOf("scan001.pdf") == "filename" && reasonOf("Shaw_Vivian_(GOV)_DTA_Training_27AUG2026.pdf") == "sender" && reasonOf("Shaw_Vivian_(GOV)_SAAR_26AUG2026.pdf") == "sender" && reasonOf("Shaw_Vivian_(GOV)_DoD_Cyber_Cert_26AUG2026.pdf") == "invalid" && reasonOf("Shaw_Vivian_(GOV)_Form.docx") == "invalid" && ((object[])heldList["organizations"]).Cast<object>().Any(value => Convert.ToString(value) == "GOV"), "Each held attachment must say why it needs attention and offer this system's organizations.");
-            Assert(PortableStorage.OutlookIntakeCorrectedFilename(unmatched, "GOV") == "Shaw_Vivian_(GOV)_DTA_Training_26AUG2026.pdf" && PortableStorage.OutlookIntakeCorrectedFilename(unmatched, "Acme Corp") == "Shaw_Vivian_(Acme_Corp)_DTA_Training_26AUG2026.pdf" && PortableStorage.OutlookOrganizationMatches("acme_corp", "Acme Corp"), "Assigning an organization must correct the (ORG) in the filename the way the app writes organization names.");
-            Func<string, Type> refusal = requestJson => { try { storage.OutlookIntakeHeld("intake", "POST", Encoding.UTF8.GetBytes(requestJson)); return null; } catch (Exception error) { return error.GetType(); } };
-            Assert(refusal("{\"id\":\"" + heldId + "\",\"organization\":\"NOPE\"}") == typeof(InvalidDataException) && refusal("{\"id\":\"..\\\\..\\\\x\",\"organization\":\"GOV\"}") == typeof(InvalidDataException), "A held attachment may be assigned only to an existing organization by its exact hold id.");
-            Assert(!Directory.EnumerateFiles(Path.Combine(workspace, "Organizations"), "*", SearchOption.AllDirectories).Any(path => path.IndexOf("Cyber_Cert", StringComparison.OrdinalIgnoreCase) >= 0 || path.IndexOf("XYZ", StringComparison.OrdinalIgnoreCase) >= 0 || path.IndexOf("User_Agreement", StringComparison.OrdinalIgnoreCase) >= 0 || path.IndexOf("scan001", StringComparison.OrdinalIgnoreCase) >= 0), "Held attachments must never reach the evidence workspace before the operator corrects them.");
+            Assert(
+                heldEntries.Length == 6
+                    && reasonOf(unmatched) == "organization"
+                    && Convert.ToString(heldFor(unmatched)["code"]) == "XYZ"
+                    && reasonOf("scan001.pdf") == "filename"
+                    && reasonOf("Shaw_Vivian_(GOV)_DTA_Training_27AUG2026.pdf") == "sender"
+                    && reasonOf("Shaw_Vivian_(GOV)_SAAR_26AUG2026.pdf") == "sender"
+                    && reasonOf("Shaw_Vivian_(GOV)_DoD_Cyber_Cert_26AUG2026.pdf") == "invalid"
+                    && reasonOf("Shaw_Vivian_(GOV)_Form.docx") == "invalid"
+                    && ((object[])heldList["organizations"])
+                        .Cast<object>()
+                        .Any(value => Convert.ToString(value) == "GOV"),
+                "Each held attachment must say why it needs attention and offer this system's organizations."
+            );
+            Assert(
+                PortableStorage.OutlookIntakeCorrectedFilename(unmatched, "GOV")
+                    == "Shaw_Vivian_(GOV)_DTA_Training_26AUG2026.pdf"
+                    && PortableStorage.OutlookIntakeCorrectedFilename(unmatched, "Acme Corp")
+                        == "Shaw_Vivian_(Acme_Corp)_DTA_Training_26AUG2026.pdf"
+                    && PortableStorage.OutlookOrganizationMatches("acme_corp", "Acme Corp"),
+                "Assigning an organization must correct the (ORG) in the filename the way the app writes organization names."
+            );
+            Func<string, Type> refusal = requestJson =>
+            {
+                try
+                {
+                    storage.OutlookIntakeHeld("intake", "POST", Encoding.UTF8.GetBytes(requestJson));
+                    return null;
+                }
+                catch (Exception error)
+                {
+                    return error.GetType();
+                }
+            };
+            Assert(
+                refusal("{\"id\":\"" + heldId + "\",\"organization\":\"NOPE\"}") == typeof(InvalidDataException)
+                    && refusal("{\"id\":\"..\\\\..\\\\x\",\"organization\":\"GOV\"}") == typeof(InvalidDataException),
+                "A held attachment may be assigned only to an existing organization by its exact hold id."
+            );
+            Assert(
+                !Directory
+                    .EnumerateFiles(Path.Combine(workspace, "Organizations"), "*", SearchOption.AllDirectories)
+                    .Any(path =>
+                        path.IndexOf("Cyber_Cert", StringComparison.OrdinalIgnoreCase) >= 0
+                        || path.IndexOf("XYZ", StringComparison.OrdinalIgnoreCase) >= 0
+                        || path.IndexOf("User_Agreement", StringComparison.OrdinalIgnoreCase) >= 0
+                        || path.IndexOf("scan001", StringComparison.OrdinalIgnoreCase) >= 0
+                    ),
+                "Held attachments must never reach the evidence workspace before the operator corrects them."
+            );
             byte[] changedPdf = Encoding.ASCII.GetBytes("%PDF-1.7\nchanged\n%%EOF\n");
             messages.Add(FakeOutlookMessage("<resend@example.mil>", "vivian.shaw@example.mil", good, pdf));
             messages.Add(FakeOutlookMessage("<changed@example.mil>", "vivian.shaw@example.mil", good, changedPdf));
-            messages.Add(FakeOutlookMessage("<noorg-resend@example.mil>", "vivian.shaw@example.mil", unmatched, xyzPdf));
-            messages.Add(FakeOutlookMessage("<noorg-qq@example.mil>", "vivian.shaw@example.mil", "Shaw_Vivian_(QQ)_User_Agreement_26AUG2026.pdf", qqPdf));
-            messages.Add(FakeOutlookMessage("<noorg-zz@example.mil>", "vivian.shaw@example.mil", "Shaw_Vivian_(ZZ)_SAAR_26AUG2026.pdf", pdfFor("zz")));
-            var second = (Dictionary<string, object>)Json.DeserializeObject(storage.ProcessOutlookIntake("intake", "RAPTOR Intake", messages, new[] { "vivian.shaw@example.mil" }));
+            messages.Add(
+                FakeOutlookMessage("<noorg-resend@example.mil>", "vivian.shaw@example.mil", unmatched, xyzPdf)
+            );
+            messages.Add(
+                FakeOutlookMessage(
+                    "<noorg-qq@example.mil>",
+                    "vivian.shaw@example.mil",
+                    "Shaw_Vivian_(QQ)_User_Agreement_26AUG2026.pdf",
+                    qqPdf
+                )
+            );
+            messages.Add(
+                FakeOutlookMessage(
+                    "<noorg-zz@example.mil>",
+                    "vivian.shaw@example.mil",
+                    "Shaw_Vivian_(ZZ)_SAAR_26AUG2026.pdf",
+                    pdfFor("zz")
+                )
+            );
+            var second =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.ProcessOutlookIntake(
+                            "intake",
+                            "RAPTOR Intake",
+                            messages,
+                            new[] { "vivian.shaw@example.mil" }
+                        )
+                    );
             object[] secondSkipped = (object[])second["skipped"];
-            Assert(((object[])second["saved"]).Length == 0 && Convert.ToInt32(second["previouslyProcessed"]) == 7, "Messages fully handled or held on an earlier check must not be processed again.");
-            Assert(secondSkipped.Cast<Dictionary<string, object>>().Any(entry => entry.ContainsKey("duplicate") && !entry.ContainsKey("held") && Convert.ToString(entry["reason"]).Contains("Duplicate: this exact PDF is already waiting for Sync as " + good + " in GOV")) && secondSkipped.Cast<Dictionary<string, object>>().Any(entry => entry.ContainsKey("duplicate") && Convert.ToString(entry["reason"]).Contains("already in Needs Attention as " + unmatched)) && Convert.ToInt32(second["duplicates"]) == 2 && secondSkipped.Cast<Dictionary<string, object>>().Any(entry => Convert.ToString(entry["reason"]).Contains("different file with this name") && entry.ContainsKey("held")), "A resent or conflicting attachment must never overwrite evidence already waiting for Sync, and an exact resend is reported as a duplicate.");
-            heldEntries = (object[])((Dictionary<string, object>)Json.DeserializeObject(storage.OutlookIntakeHeld("intake", "GET", null)))["held"];
-            Assert(heldEntries.Length == 9 && heldIdFor(unmatched) == heldId && heldEntries.Cast<Dictionary<string, object>>().Count(entry => Convert.ToString(entry["reason"]) == "conflict" && Convert.ToString(entry["organization"]) == "GOV") == 1, "A resent copy of a held attachment must not be held twice, and a name conflict must be held with its organization.");
-            Func<string, Dictionary<string, object>> post = requestJson => (Dictionary<string, object>)Json.DeserializeObject(storage.OutlookIntakeHeld("intake", "POST", Encoding.UTF8.GetBytes(requestJson)));
+            Assert(
+                ((object[])second["saved"]).Length == 0 && Convert.ToInt32(second["previouslyProcessed"]) == 7,
+                "Messages fully handled or held on an earlier check must not be processed again."
+            );
+            Assert(
+                secondSkipped
+                    .Cast<Dictionary<string, object>>()
+                    .Any(entry =>
+                        entry.ContainsKey("duplicate")
+                        && !entry.ContainsKey("held")
+                        && Convert
+                            .ToString(entry["reason"])
+                            .Contains("Duplicate: this exact PDF is already waiting for Sync as " + good + " in GOV")
+                    )
+                    && secondSkipped
+                        .Cast<Dictionary<string, object>>()
+                        .Any(entry =>
+                            entry.ContainsKey("duplicate")
+                            && Convert.ToString(entry["reason"]).Contains("already in Needs Attention as " + unmatched)
+                        )
+                    && Convert.ToInt32(second["duplicates"]) == 2
+                    && secondSkipped
+                        .Cast<Dictionary<string, object>>()
+                        .Any(entry =>
+                            Convert.ToString(entry["reason"]).Contains("different file with this name")
+                            && entry.ContainsKey("held")
+                        ),
+                "A resent or conflicting attachment must never overwrite evidence already waiting for Sync, and an exact resend is reported as a duplicate."
+            );
+            heldEntries = (object[])
+                ((Dictionary<string, object>)Json.DeserializeObject(storage.OutlookIntakeHeld("intake", "GET", null)))[
+                    "held"
+                ];
+            Assert(
+                heldEntries.Length == 9
+                    && heldIdFor(unmatched) == heldId
+                    && heldEntries
+                        .Cast<Dictionary<string, object>>()
+                        .Count(entry =>
+                            Convert.ToString(entry["reason"]) == "conflict"
+                            && Convert.ToString(entry["organization"]) == "GOV"
+                        ) == 1,
+                "A resent copy of a held attachment must not be held twice, and a name conflict must be held with its organization."
+            );
+            Func<string, Dictionary<string, object>> post = requestJson =>
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.OutlookIntakeHeld("intake", "POST", Encoding.UTF8.GetBytes(requestJson))
+                    );
             File.WriteAllBytes(Path.Combine(workspace, "Organizations", "GOV", good), xyzPdf);
             var sameAssigned = post("{\"id\":\"" + heldId + "\",\"organization\":\"gov\"}");
-            Assert(Convert.ToString(((Dictionary<string, object>)sameAssigned["assigned"])["filename"]) == good && ((object[])sameAssigned["held"]).Length == 8 && File.ReadAllBytes(Path.Combine(workspace, "Organizations", "GOV", good)).SequenceEqual(xyzPdf), "Assigning a held attachment whose corrected file is already waiting must release the hold without a duplicate.");
+            Assert(
+                Convert.ToString(((Dictionary<string, object>)sameAssigned["assigned"])["filename"]) == good
+                    && ((object[])sameAssigned["held"]).Length == 8
+                    && File.ReadAllBytes(Path.Combine(workspace, "Organizations", "GOV", good)).SequenceEqual(xyzPdf),
+                "Assigning a held attachment whose corrected file is already waiting must release the hold without a duplicate."
+            );
             const string corrected = "Shaw_Vivian_(GOV)_User_Agreement_26AUG2026.pdf";
-            var assigned = post("{\"id\":\"" + heldIdFor("Shaw_Vivian_(QQ)_User_Agreement_26AUG2026.pdf") + "\",\"organization\":\"GOV\"}");
-            Assert(Convert.ToString(((Dictionary<string, object>)assigned["assigned"])["organization"]) == "GOV" && File.ReadAllBytes(Path.Combine(workspace, "Organizations", "GOV", corrected)).SequenceEqual(qqPdf) && ((object[])assigned["held"]).Length == 7, "Assigning an organization must copy the held PDF into that organization's intake with the corrected filename.");
-            var dismissed = post("{\"id\":\"" + heldIdFor("Shaw_Vivian_(ZZ)_SAAR_26AUG2026.pdf") + "\",\"dismiss\":true}");
-            Assert(((object[])dismissed["held"]).Length == 6 && !Directory.EnumerateFiles(Path.Combine(workspace, "Organizations"), "*SAAR*", SearchOption.AllDirectories).Any(), "Dismissing a held attachment must remove it without copying it to intake.");
-            string scanId = heldIdFor("scan001.pdf");const string scanFixed = "Shaw_Vivian_(GOV)_8140_Cert_Memo_26AUG2026.pdf";
-            Assert(refusal("{\"id\":\"" + scanId + "\",\"organization\":\"GOV\"}") == typeof(InvalidDataException) && refusal("{\"id\":\"" + scanId + "\",\"organization\":\"GOV\",\"filename\":\"Shaw_Vivian_(XYZ)_8140_Cert_Memo_26AUG2026.pdf\"}") == typeof(InvalidDataException) && refusal("{\"id\":\"" + scanId + "\",\"organization\":\"GOV\",\"filename\":\"..\\\\Shaw_Vivian_(GOV)_x.pdf\"}") == typeof(InvalidDataException), "A badly named attachment needs a corrected filename that is safe and uses the chosen organization.");
-            var renamed = post("{\"id\":\"" + scanId + "\",\"organization\":\"GOV\",\"filename\":\"" + scanFixed + "\",\"forUser\":\"Shaw, Vivian\"}");
-            Assert(Convert.ToString(((Dictionary<string, object>)renamed["assigned"])["filename"]) == scanFixed && File.ReadAllBytes(Path.Combine(workspace, "Organizations", "GOV", scanFixed)).SequenceEqual(pdfFor("scan")), "A corrected filename must be used for the intake copy.");
-            post("{\"id\":\"" + heldIdFor("Shaw_Vivian_(GOV)_DTA_Training_27AUG2026.pdf") + "\",\"organization\":\"GOV\",\"forUser\":\"Shaw, Vivian\"}");
-            string conflictId = heldEntries.Cast<Dictionary<string, object>>().Where(entry => Convert.ToString(entry["reason"]) == "conflict").Select(entry => Convert.ToString(entry["id"])).First();
-            Assert(refusal("{\"id\":\"" + conflictId + "\",\"organization\":\"GOV\"}") == typeof(InvalidOperationException), "Retrying a name conflict before Sync must not overwrite the waiting file.");
+            var assigned = post(
+                "{\"id\":\""
+                    + heldIdFor("Shaw_Vivian_(QQ)_User_Agreement_26AUG2026.pdf")
+                    + "\",\"organization\":\"GOV\"}"
+            );
+            Assert(
+                Convert.ToString(((Dictionary<string, object>)assigned["assigned"])["organization"]) == "GOV"
+                    && File.ReadAllBytes(Path.Combine(workspace, "Organizations", "GOV", corrected))
+                        .SequenceEqual(qqPdf)
+                    && ((object[])assigned["held"]).Length == 7,
+                "Assigning an organization must copy the held PDF into that organization's intake with the corrected filename."
+            );
+            var dismissed = post(
+                "{\"id\":\"" + heldIdFor("Shaw_Vivian_(ZZ)_SAAR_26AUG2026.pdf") + "\",\"dismiss\":true}"
+            );
+            Assert(
+                ((object[])dismissed["held"]).Length == 6
+                    && !Directory
+                        .EnumerateFiles(Path.Combine(workspace, "Organizations"), "*SAAR*", SearchOption.AllDirectories)
+                        .Any(),
+                "Dismissing a held attachment must remove it without copying it to intake."
+            );
+            string scanId = heldIdFor("scan001.pdf");
+            const string scanFixed = "Shaw_Vivian_(GOV)_8140_Cert_Memo_26AUG2026.pdf";
+            Assert(
+                refusal("{\"id\":\"" + scanId + "\",\"organization\":\"GOV\"}") == typeof(InvalidDataException)
+                    && refusal(
+                        "{\"id\":\""
+                            + scanId
+                            + "\",\"organization\":\"GOV\",\"filename\":\"Shaw_Vivian_(XYZ)_8140_Cert_Memo_26AUG2026.pdf\"}"
+                    ) == typeof(InvalidDataException)
+                    && refusal(
+                        "{\"id\":\""
+                            + scanId
+                            + "\",\"organization\":\"GOV\",\"filename\":\"..\\\\Shaw_Vivian_(GOV)_x.pdf\"}"
+                    ) == typeof(InvalidDataException),
+                "A badly named attachment needs a corrected filename that is safe and uses the chosen organization."
+            );
+            var renamed = post(
+                "{\"id\":\""
+                    + scanId
+                    + "\",\"organization\":\"GOV\",\"filename\":\""
+                    + scanFixed
+                    + "\",\"forUser\":\"Shaw, Vivian\"}"
+            );
+            Assert(
+                Convert.ToString(((Dictionary<string, object>)renamed["assigned"])["filename"]) == scanFixed
+                    && File.ReadAllBytes(Path.Combine(workspace, "Organizations", "GOV", scanFixed))
+                        .SequenceEqual(pdfFor("scan")),
+                "A corrected filename must be used for the intake copy."
+            );
+            post(
+                "{\"id\":\""
+                    + heldIdFor("Shaw_Vivian_(GOV)_DTA_Training_27AUG2026.pdf")
+                    + "\",\"organization\":\"GOV\",\"forUser\":\"Shaw, Vivian\"}"
+            );
+            string conflictId = heldEntries
+                .Cast<Dictionary<string, object>>()
+                .Where(entry => Convert.ToString(entry["reason"]) == "conflict")
+                .Select(entry => Convert.ToString(entry["id"]))
+                .First();
+            Assert(
+                refusal("{\"id\":\"" + conflictId + "\",\"organization\":\"GOV\"}")
+                    == typeof(InvalidOperationException),
+                "Retrying a name conflict before Sync must not overwrite the waiting file."
+            );
             File.Delete(Path.Combine(workspace, "Organizations", "GOV", good));
             post("{\"id\":\"" + conflictId + "\",\"organization\":\"GOV\"}");
-            Assert(File.ReadAllBytes(Path.Combine(workspace, "Organizations", "GOV", good)).SequenceEqual(changedPdf), "After Sync moves the waiting file, Retry must copy the held version.");
-            Assert(refusal("{\"id\":\"" + heldIdFor("Shaw_Vivian_(GOV)_DoD_Cyber_Cert_26AUG2026.pdf") + "\",\"organization\":\"GOV\"}") == typeof(InvalidOperationException), "A file that is not a usable PDF can only be dismissed.");
+            Assert(
+                File.ReadAllBytes(Path.Combine(workspace, "Organizations", "GOV", good)).SequenceEqual(changedPdf),
+                "After Sync moves the waiting file, Retry must copy the held version."
+            );
+            Assert(
+                refusal(
+                    "{\"id\":\""
+                        + heldIdFor("Shaw_Vivian_(GOV)_DoD_Cyber_Cert_26AUG2026.pdf")
+                        + "\",\"organization\":\"GOV\"}"
+                ) == typeof(InvalidOperationException),
+                "A file that is not a usable PDF can only be dismissed."
+            );
             var cleared = post("{\"dismissAll\":true,\"reason\":\"invalid\"}");
             object[] remaining = (object[])cleared["held"];
-            Assert(Convert.ToInt32(cleared["dismissedCount"]) == 2 && remaining.Length == 1 && Convert.ToString(((Dictionary<string, object>)remaining[0])["filename"]) == "Shaw_Vivian_(GOV)_SAAR_26AUG2026.pdf", "Dismiss All for one reason must leave the other held attachments.");
-            Assert(refusal("{\"id\":\"" + heldId + "\",\"organization\":\"GOV\"}") == typeof(FileNotFoundException), "A released hold cannot be reused.");
+            Assert(
+                Convert.ToInt32(cleared["dismissedCount"]) == 2
+                    && remaining.Length == 1
+                    && Convert.ToString(((Dictionary<string, object>)remaining[0])["filename"])
+                        == "Shaw_Vivian_(GOV)_SAAR_26AUG2026.pdf",
+                "Dismiss All for one reason must leave the other held attachments."
+            );
+            Assert(
+                refusal("{\"id\":\"" + heldId + "\",\"organization\":\"GOV\"}") == typeof(FileNotFoundException),
+                "A released hold cannot be reused."
+            );
             string heldAudit = storage.ReadAuditLogs("intake");
-            Assert(heldAudit.Contains("OUTLOOK INTAKE CORRECTED BY OPERATOR: Shaw_Vivian_(QQ)_User_Agreement_26AUG2026.pdf from vivian.shaw@example.mil (organization); organization GOV; copied to organization intake as " + corrected) && heldAudit.Contains("OUTLOOK INTAKE CORRECTED BY OPERATOR: scan001.pdf from vivian.shaw@example.mil (filename); accepted for Shaw, Vivian; organization GOV; copied to organization intake as " + scanFixed) && heldAudit.Contains("from someone@example.com (sender); accepted for Shaw, Vivian") && heldAudit.Contains("the same file was already waiting for Sync") && heldAudit.Contains("OUTLOOK INTAKE HELD ATTACHMENT DISMISSED: Shaw_Vivian_(ZZ)_SAAR_26AUG2026.pdf") && heldAudit.Contains("OUTLOOK INTAKE NEEDS ATTENTION CLEARED: 2 held attachments dismissed (invalid)"), "Every correction and dismissal must be audited.");
-            Assert(LauncherPolicy.StorageActionRequiresLease("outlook-held", "POST") && LauncherPolicy.StorageActionRequiresSerialization("outlook-held") && LauncherPolicy.RequestBodyLimit("/api/storage/system/outlook-held", "POST") == 4 * 1024, "Correcting held Outlook attachments must require Full Access and a small request.");
+            Assert(
+                heldAudit.Contains(
+                    "OUTLOOK INTAKE CORRECTED BY OPERATOR: Shaw_Vivian_(QQ)_User_Agreement_26AUG2026.pdf from vivian.shaw@example.mil (organization); organization GOV; copied to organization intake as "
+                        + corrected
+                )
+                    && heldAudit.Contains(
+                        "OUTLOOK INTAKE CORRECTED BY OPERATOR: scan001.pdf from vivian.shaw@example.mil (filename); accepted for Shaw, Vivian; organization GOV; copied to organization intake as "
+                            + scanFixed
+                    )
+                    && heldAudit.Contains("from someone@example.com (sender); accepted for Shaw, Vivian")
+                    && heldAudit.Contains("the same file was already waiting for Sync")
+                    && heldAudit.Contains(
+                        "OUTLOOK INTAKE HELD ATTACHMENT DISMISSED: Shaw_Vivian_(ZZ)_SAAR_26AUG2026.pdf"
+                    )
+                    && heldAudit.Contains(
+                        "OUTLOOK INTAKE NEEDS ATTENTION CLEARED: 2 held attachments dismissed (invalid)"
+                    ),
+                "Every correction and dismissal must be audited."
+            );
+            Assert(
+                LauncherPolicy.StorageActionRequiresLease("outlook-held", "POST")
+                    && LauncherPolicy.StorageActionRequiresSerialization("outlook-held")
+                    && LauncherPolicy.RequestBodyLimit("/api/storage/system/outlook-held", "POST") == 4 * 1024,
+                "Correcting held Outlook attachments must require Full Access and a small request."
+            );
             bool rejected = false;
-            try { storage.ProcessOutlookIntake("intake", "RAPTOR Intake", messages, new[] { "", "nobody" }); }
-            catch (InvalidDataException) { rejected = true; }
+            try
+            {
+                storage.ProcessOutlookIntake("intake", "RAPTOR Intake", messages, new[] { "", "nobody" });
+            }
+            catch (InvalidDataException)
+            {
+                rejected = true;
+            }
             Assert(rejected, "Outlook intake must refuse to run without at least one approved sender.");
-            Assert(storage.ReadAuditLogs("intake").Contains("OUTLOOK INTAKE: folder RAPTOR Intake; 7 messages read; 1 PDF attachments copied"), "Every Outlook intake run must be recorded in the audit chain.");
-            byte[] recordedPdf = Encoding.ASCII.GetBytes("%PDF-1.4\nrecorded plain\n%%EOF\n"), zippedPdf = Encoding.ASCII.GetBytes("%PDF-1.4\nrecorded zipped\n%%EOF\n"), freshPdf = Encoding.ASCII.GetBytes("%PDF-1.4\nnot recorded\n%%EOF\n");
+            Assert(
+                storage
+                    .ReadAuditLogs("intake")
+                    .Contains("OUTLOOK INTAKE: folder RAPTOR Intake; 7 messages read; 1 PDF attachments copied"),
+                "Every Outlook intake run must be recorded in the audit chain."
+            );
+            byte[] recordedPdf = Encoding.ASCII.GetBytes("%PDF-1.4\nrecorded plain\n%%EOF\n"),
+                zippedPdf = Encoding.ASCII.GetBytes("%PDF-1.4\nrecorded zipped\n%%EOF\n"),
+                freshPdf = Encoding.ASCII.GetBytes("%PDF-1.4\nnot recorded\n%%EOF\n");
             const string zipName = "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_01JAN2026.pdf.zip";
             byte[] recordedZip = TimestampedEvidenceZip(zipName.Substring(0, zipName.Length - 4), zippedPdf, 1);
-            Assert(storage.StoreEvidence("intake", "GOV", "DoD Cyber Cert", zipName, recordedZip) == zipName, "The zipped recorded-evidence fixture must be stored locally.");
-            var recordedDatabase = (Dictionary<string, object>)Json.DeserializeObject(Database("vivian.shaw@example.mil"));
-            ((Dictionary<string, object>)((object[])recordedDatabase["users"])[0])["artifacts"] = new object[] { new Dictionary<string, object> { { "kind", "DTA Training" }, { "filename", "Shaw_Vivian_(GOV)_DTA_Training_01JAN2026.pdf" }, { "sha256", Sha256(recordedPdf) } }, new Dictionary<string, object> { { "kind", "DoD Cyber Cert" }, { "filename", zipName }, { "sha256", Sha256(recordedZip) } } };
-            storage.SaveSystemState("intake", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", recordedDatabase }, { "csv", "recorded" } })));
+            Assert(
+                storage.StoreEvidence("intake", "GOV", "DoD Cyber Cert", zipName, recordedZip) == zipName,
+                "The zipped recorded-evidence fixture must be stored locally."
+            );
+            var recordedDatabase =
+                (Dictionary<string, object>)Json.DeserializeObject(Database("vivian.shaw@example.mil"));
+            ((Dictionary<string, object>)((object[])recordedDatabase["users"])[0])["artifacts"] = new object[]
+            {
+                new Dictionary<string, object>
+                {
+                    { "kind", "DTA Training" },
+                    { "filename", "Shaw_Vivian_(GOV)_DTA_Training_01JAN2026.pdf" },
+                    { "sha256", Sha256(recordedPdf) },
+                },
+                new Dictionary<string, object>
+                {
+                    { "kind", "DoD Cyber Cert" },
+                    { "filename", zipName },
+                    { "sha256", Sha256(recordedZip) },
+                },
+            };
+            storage.SaveSystemState(
+                "intake",
+                Encoding.UTF8.GetBytes(
+                    Json.Serialize(
+                        new Dictionary<string, object> { { "database", recordedDatabase }, { "csv", "recorded" } }
+                    )
+                )
+            );
             Func<string, List<OutlookIntakeMessage>> duplicates = suffix => new List<OutlookIntakeMessage>
             {
-                FakeOutlookMessage("<dup-plain" + suffix + "@example.com>", "someone.else@example.com", "renamed copy.pdf", recordedPdf),
-                FakeOutlookMessage("<dup-zip" + suffix + "@example.mil>", "vivian.shaw@example.mil", "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_02FEB2026.pdf", zippedPdf),
-                FakeOutlookMessage("<fresh" + suffix + "@example.mil>", "vivian.shaw@example.mil", "Shaw_Vivian_(GOV)_User_Agreement_03MAR2026.pdf", freshPdf),
+                FakeOutlookMessage(
+                    "<dup-plain" + suffix + "@example.com>",
+                    "someone.else@example.com",
+                    "renamed copy.pdf",
+                    recordedPdf
+                ),
+                FakeOutlookMessage(
+                    "<dup-zip" + suffix + "@example.mil>",
+                    "vivian.shaw@example.mil",
+                    "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_02FEB2026.pdf",
+                    zippedPdf
+                ),
+                FakeOutlookMessage(
+                    "<fresh" + suffix + "@example.mil>",
+                    "vivian.shaw@example.mil",
+                    "Shaw_Vivian_(GOV)_User_Agreement_03MAR2026.pdf",
+                    freshPdf
+                ),
             };
-            int heldBefore = ((object[])((Dictionary<string, object>)Json.DeserializeObject(storage.OutlookIntakeHeld("intake", "GET", null)))["held"]).Length;
-            var recordedRun = (Dictionary<string, object>)Json.DeserializeObject(storage.ProcessOutlookIntake("intake", "RAPTOR Intake", duplicates("-1"), new[] { "vivian.shaw@example.mil" }));
+            int heldBefore = (
+                (object[])
+                    (
+                        (Dictionary<string, object>)
+                            Json.DeserializeObject(storage.OutlookIntakeHeld("intake", "GET", null))
+                    )["held"]
+            ).Length;
+            var recordedRun =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.ProcessOutlookIntake(
+                            "intake",
+                            "RAPTOR Intake",
+                            duplicates("-1"),
+                            new[] { "vivian.shaw@example.mil" }
+                        )
+                    );
             object[] recordedSkipped = (object[])recordedRun["skipped"];
-            Assert(Convert.ToInt32(recordedRun["alreadyRecorded"]) == 2 && ((object[])recordedRun["saved"]).Length == 1 && reasonFor(recordedSkipped, "renamed copy.pdf").Contains("Already recorded for Shaw, Vivian (DTA Training)") && reasonFor(recordedSkipped, "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_02FEB2026.pdf").Contains("Already recorded for Shaw, Vivian (DoD Cyber Cert)"), "A PDF already recorded in the database, plain or zipped, must be skipped whoever sends it and however it is named.");
-            Assert(recordedSkipped.Cast<Dictionary<string, object>>().All(entry => entry.ContainsKey("recorded") && !entry.ContainsKey("held")) && ((object[])((Dictionary<string, object>)Json.DeserializeObject(storage.OutlookIntakeHeld("intake", "GET", null)))["held"]).Length == heldBefore, "An already-recorded copy must never be held for correction.");
-            Assert(!Directory.EnumerateFiles(Path.Combine(workspace, "Organizations", "GOV"), "*02FEB2026*").Any() && File.Exists(Path.Combine(workspace, "Organizations", "GOV", "Shaw_Vivian_(GOV)_User_Agreement_03MAR2026.pdf")), "Only the attachment that is not already recorded may reach organization intake.");
-            Assert(storage.ReadAuditLogs("intake").Contains("1 PDF attachments copied to organization intake for Sync review; 2 attachments skipped; 2 already recorded"), "The intake audit entry must count already-recorded copies.");
-            var cachedRun = (Dictionary<string, object>)Json.DeserializeObject(storage.ProcessOutlookIntake("intake", "RAPTOR Intake", duplicates("-2"), new[] { "vivian.shaw@example.mil" }));
-            Assert(Convert.ToInt32(cachedRun["alreadyRecorded"]) == 2 && ((object[])cachedRun["saved"]).Length == 0 && File.Exists(Path.Combine(storage.OutlookIntakeDirectory("intake"), "recorded-pdf-hashes.json")), "The zipped-PDF hash cache must keep recognizing recorded evidence on later checks.");
-            string recordedCachePath = Path.Combine(storage.OutlookIntakeDirectory("intake"), "recorded-pdf-hashes.json");
-            Assert(File.ReadAllText(recordedCachePath).Contains(Sha256(recordedZip)), "The zipped-PDF cache must be keyed by the recorded container hash, so later checks need no file access to use it.");
-            File.WriteAllText(recordedCachePath, "{\"C:\\\\old\\\\path.pdf.zip|10|20\":\"" + Sha256(zippedPdf) + "\"}", Encoding.UTF8);
+            Assert(
+                Convert.ToInt32(recordedRun["alreadyRecorded"]) == 2
+                    && ((object[])recordedRun["saved"]).Length == 1
+                    && reasonFor(recordedSkipped, "renamed copy.pdf")
+                        .Contains("Already recorded for Shaw, Vivian (DTA Training)")
+                    && reasonFor(recordedSkipped, "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_02FEB2026.pdf")
+                        .Contains("Already recorded for Shaw, Vivian (DoD Cyber Cert)"),
+                "A PDF already recorded in the database, plain or zipped, must be skipped whoever sends it and however it is named."
+            );
+            Assert(
+                recordedSkipped
+                    .Cast<Dictionary<string, object>>()
+                    .All(entry => entry.ContainsKey("recorded") && !entry.ContainsKey("held"))
+                    && (
+                        (object[])
+                            (
+                                (Dictionary<string, object>)
+                                    Json.DeserializeObject(storage.OutlookIntakeHeld("intake", "GET", null))
+                            )["held"]
+                    ).Length == heldBefore,
+                "An already-recorded copy must never be held for correction."
+            );
+            Assert(
+                !Directory.EnumerateFiles(Path.Combine(workspace, "Organizations", "GOV"), "*02FEB2026*").Any()
+                    && File.Exists(
+                        Path.Combine(
+                            workspace,
+                            "Organizations",
+                            "GOV",
+                            "Shaw_Vivian_(GOV)_User_Agreement_03MAR2026.pdf"
+                        )
+                    ),
+                "Only the attachment that is not already recorded may reach organization intake."
+            );
+            Assert(
+                storage
+                    .ReadAuditLogs("intake")
+                    .Contains(
+                        "1 PDF attachments copied to organization intake for Sync review; 2 attachments skipped; 2 already recorded"
+                    ),
+                "The intake audit entry must count already-recorded copies."
+            );
+            var cachedRun =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.ProcessOutlookIntake(
+                            "intake",
+                            "RAPTOR Intake",
+                            duplicates("-2"),
+                            new[] { "vivian.shaw@example.mil" }
+                        )
+                    );
+            Assert(
+                Convert.ToInt32(cachedRun["alreadyRecorded"]) == 2
+                    && ((object[])cachedRun["saved"]).Length == 0
+                    && File.Exists(Path.Combine(storage.OutlookIntakeDirectory("intake"), "recorded-pdf-hashes.json")),
+                "The zipped-PDF hash cache must keep recognizing recorded evidence on later checks."
+            );
+            string recordedCachePath = Path.Combine(
+                storage.OutlookIntakeDirectory("intake"),
+                "recorded-pdf-hashes.json"
+            );
+            Assert(
+                File.ReadAllText(recordedCachePath).Contains(Sha256(recordedZip)),
+                "The zipped-PDF cache must be keyed by the recorded container hash, so later checks need no file access to use it."
+            );
+            File.WriteAllText(
+                recordedCachePath,
+                "{\"C:\\\\old\\\\path.pdf.zip|10|20\":\"" + Sha256(zippedPdf) + "\"}",
+                Encoding.UTF8
+            );
             storage.OutlookRecordedHashBudget = TimeSpan.Zero;
-            var namedRun = (Dictionary<string, object>)Json.DeserializeObject(storage.ProcessOutlookIntake("intake", "RAPTOR Intake", new List<OutlookIntakeMessage> { FakeOutlookMessage("<dup-named@example.mil>", "vivian.shaw@example.mil", zipName.Substring(0, zipName.Length - 4), zippedPdf) }, new[] { "vivian.shaw@example.mil" }));
-            Assert(Convert.ToInt32(namedRun["alreadyRecorded"]) == 1 && ((object[])namedRun["saved"]).Length == 0, "With no time left for the full index, a re-sent file with the stored file's name must still be checked against that file and skipped.");
-            Assert(File.ReadAllText(recordedCachePath).Contains(Sha256(recordedZip)) && !File.ReadAllText(recordedCachePath).Contains("old"), "A zip checked by name must be cached, and old path-keyed cache entries dropped.");
+            var namedRun =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.ProcessOutlookIntake(
+                            "intake",
+                            "RAPTOR Intake",
+                            new List<OutlookIntakeMessage>
+                            {
+                                FakeOutlookMessage(
+                                    "<dup-named@example.mil>",
+                                    "vivian.shaw@example.mil",
+                                    zipName.Substring(0, zipName.Length - 4),
+                                    zippedPdf
+                                ),
+                            },
+                            new[] { "vivian.shaw@example.mil" }
+                        )
+                    );
+            Assert(
+                Convert.ToInt32(namedRun["alreadyRecorded"]) == 1 && ((object[])namedRun["saved"]).Length == 0,
+                "With no time left for the full index, a re-sent file with the stored file's name must still be checked against that file and skipped."
+            );
+            Assert(
+                File.ReadAllText(recordedCachePath).Contains(Sha256(recordedZip))
+                    && !File.ReadAllText(recordedCachePath).Contains("old"),
+                "A zip checked by name must be cached, and old path-keyed cache entries dropped."
+            );
             var budgetIndex = storage.OutlookRecordedEvidence("intake");
-            Assert(budgetIndex.Pending == 0 && budgetIndex.HashedThisCheck == 0 && budgetIndex.Hashes.ContainsKey(Sha256(zippedPdf)), "A cached zip must be recognized without reading it again.");
+            Assert(
+                budgetIndex.Pending == 0
+                    && budgetIndex.HashedThisCheck == 0
+                    && budgetIndex.Hashes.ContainsKey(Sha256(zippedPdf)),
+                "A cached zip must be recognized without reading it again."
+            );
             File.Delete(recordedCachePath);
             var unbudgeted = storage.OutlookRecordedEvidence("intake");
-            Assert(unbudgeted.Pending == 1 && unbudgeted.HashedThisCheck == 0 && !unbudgeted.Hashes.ContainsKey(Sha256(zippedPdf)), "With no time budget, the full index must not read any stored zip.");
+            Assert(
+                unbudgeted.Pending == 1
+                    && unbudgeted.HashedThisCheck == 0
+                    && !unbudgeted.Hashes.ContainsKey(Sha256(zippedPdf)),
+                "With no time budget, the full index must not read any stored zip."
+            );
             storage.OutlookRecordedHashBudget = TimeSpan.FromSeconds(30);
             var budgeted = storage.OutlookRecordedEvidence("intake");
-            Assert(budgeted.HashedThisCheck == 1 && budgeted.Hashes.ContainsKey(Sha256(zippedPdf)), "Within its time budget, the index must read uncached zips.");
-            string readingRoot = Path.Combine(parent, "outlook-reading");int saveCalls = 0;
-            var toStage = new List<OutlookIntakeMessage> { FakeOutlookMessage("<dup-plain-1@example.com>", "someone.else@example.com", "renamed copy.pdf", recordedPdf), FakeOutlookMessage("<stage-new@example.mil>", "vivian.shaw@example.mil", "Shaw_Vivian_(GOV)_User_Agreement_04APR2026.pdf", pdfFor("staged")) };
-            toStage[0].Attachments[0].SaveAs = path => { saveCalls++;File.WriteAllBytes(path, recordedPdf); };
-            toStage[1].Attachments.Add(new OutlookIntakeAttachment { Filename = "Shaw form.docx", SaveAs = path => { saveCalls++; } });
-            toStage[1].Attachments.Add(new OutlookIntakeAttachment { Filename = "broken.pdf", SaveAs = path => { throw new IOException("Outlook refused the attachment."); } });
-            List<OutlookIntakeMessage> stagedMessages = storage.StageOutlookIntakeMessages("intake", toStage, readingRoot, CancellationToken.None);
-            Assert(stagedMessages.Count == 2 && stagedMessages[0].Attachments.Count == 0 && saveCalls == 0, "A message filed on an earlier check must be counted without copying its attachments out of Outlook again.");
-            Assert(stagedMessages[1].Attachments.Count == 3 && stagedMessages[1].Attachments[0].SaveAs != null && stagedMessages[1].Attachments[1].SaveAs == null && stagedMessages[1].Attachments[2].SaveAs == null && Directory.EnumerateFiles(readingRoot).Count() == 1, "New PDFs must be copied to this computer before filing; other documents are kept by name only, and a PDF Outlook would not provide is left for a later check.");
-            var stagedRun = (Dictionary<string, object>)Json.DeserializeObject(storage.ProcessOutlookIntake("intake", "RAPTOR Intake", stagedMessages, new[] { "vivian.shaw@example.mil" }));
-            Assert(((object[])stagedRun["saved"]).Length == 1 && Convert.ToInt32(stagedRun["previouslyProcessed"]) == 1 && File.Exists(Path.Combine(workspace, "Organizations", "GOV", "Shaw_Vivian_(GOV)_User_Agreement_04APR2026.pdf")), "Filing staged copies must work exactly like filing directly from Outlook.");
+            Assert(
+                budgeted.HashedThisCheck == 1 && budgeted.Hashes.ContainsKey(Sha256(zippedPdf)),
+                "Within its time budget, the index must read uncached zips."
+            );
+            string readingRoot = Path.Combine(parent, "outlook-reading");
+            int saveCalls = 0;
+            var toStage = new List<OutlookIntakeMessage>
+            {
+                FakeOutlookMessage(
+                    "<dup-plain-1@example.com>",
+                    "someone.else@example.com",
+                    "renamed copy.pdf",
+                    recordedPdf
+                ),
+                FakeOutlookMessage(
+                    "<stage-new@example.mil>",
+                    "vivian.shaw@example.mil",
+                    "Shaw_Vivian_(GOV)_User_Agreement_04APR2026.pdf",
+                    pdfFor("staged")
+                ),
+            };
+            toStage[0].Attachments[0].SaveAs = path =>
+            {
+                saveCalls++;
+                File.WriteAllBytes(path, recordedPdf);
+            };
+            toStage[1]
+                .Attachments.Add(
+                    new OutlookIntakeAttachment
+                    {
+                        Filename = "Shaw form.docx",
+                        SaveAs = path =>
+                        {
+                            saveCalls++;
+                        },
+                    }
+                );
+            toStage[1]
+                .Attachments.Add(
+                    new OutlookIntakeAttachment
+                    {
+                        Filename = "broken.pdf",
+                        SaveAs = path =>
+                        {
+                            throw new IOException("Outlook refused the attachment.");
+                        },
+                    }
+                );
+            List<OutlookIntakeMessage> stagedMessages = storage.StageOutlookIntakeMessages(
+                "intake",
+                toStage,
+                readingRoot,
+                CancellationToken.None
+            );
+            Assert(
+                stagedMessages.Count == 2 && stagedMessages[0].Attachments.Count == 0 && saveCalls == 0,
+                "A message filed on an earlier check must be counted without copying its attachments out of Outlook again."
+            );
+            Assert(
+                stagedMessages[1].Attachments.Count == 3
+                    && stagedMessages[1].Attachments[0].SaveAs != null
+                    && stagedMessages[1].Attachments[1].SaveAs == null
+                    && stagedMessages[1].Attachments[2].SaveAs == null
+                    && Directory.EnumerateFiles(readingRoot).Count() == 1,
+                "New PDFs must be copied to this computer before filing; other documents are kept by name only, and a PDF Outlook would not provide is left for a later check."
+            );
+            var stagedRun =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.ProcessOutlookIntake(
+                            "intake",
+                            "RAPTOR Intake",
+                            stagedMessages,
+                            new[] { "vivian.shaw@example.mil" }
+                        )
+                    );
+            Assert(
+                ((object[])stagedRun["saved"]).Length == 1
+                    && Convert.ToInt32(stagedRun["previouslyProcessed"]) == 1
+                    && File.Exists(
+                        Path.Combine(
+                            workspace,
+                            "Organizations",
+                            "GOV",
+                            "Shaw_Vivian_(GOV)_User_Agreement_04APR2026.pdf"
+                        )
+                    ),
+                "Filing staged copies must work exactly like filing directly from Outlook."
+            );
             byte[] twinPdf = pdfFor("twin");
             var twins = new List<OutlookIntakeMessage>
             {
-                FakeOutlookMessage("<twin-1@example.mil>", "vivian.shaw@example.mil", "Shaw_Vivian_(GOV)_DTA_Training_05MAY2026.pdf", twinPdf),
-                FakeOutlookMessage("<twin-2@example.mil>", "vivian.shaw@example.mil", "Shaw_Vivian_(GOV)_DTA_Training_06MAY2026.pdf", twinPdf),
+                FakeOutlookMessage(
+                    "<twin-1@example.mil>",
+                    "vivian.shaw@example.mil",
+                    "Shaw_Vivian_(GOV)_DTA_Training_05MAY2026.pdf",
+                    twinPdf
+                ),
+                FakeOutlookMessage(
+                    "<twin-2@example.mil>",
+                    "vivian.shaw@example.mil",
+                    "Shaw_Vivian_(GOV)_DTA_Training_06MAY2026.pdf",
+                    twinPdf
+                ),
                 FakeOutlookMessage("<twin-3@example.com>", "stranger@example.com", "scan777.pdf", twinPdf),
-                FakeOutlookMessage("<waiting-copy@example.mil>", "vivian.shaw@example.mil", "Shaw_Vivian_(GOV)_User_Agreement_07JUL2026.pdf", freshPdf),
-                FakeOutlookMessage("<held-copy@example.mil>", "vivian.shaw@example.mil", "Shaw_Vivian_(GOV)_SAAR_09SEP2026.pdf", hiddenPdf),
+                FakeOutlookMessage(
+                    "<waiting-copy@example.mil>",
+                    "vivian.shaw@example.mil",
+                    "Shaw_Vivian_(GOV)_User_Agreement_07JUL2026.pdf",
+                    freshPdf
+                ),
+                FakeOutlookMessage(
+                    "<held-copy@example.mil>",
+                    "vivian.shaw@example.mil",
+                    "Shaw_Vivian_(GOV)_SAAR_09SEP2026.pdf",
+                    hiddenPdf
+                ),
             };
-            int heldBeforeTwins = ((object[])((Dictionary<string, object>)Json.DeserializeObject(storage.OutlookIntakeHeld("intake", "GET", null)))["held"]).Length;
-            var twinRun = (Dictionary<string, object>)Json.DeserializeObject(storage.ProcessOutlookIntake("intake", "RAPTOR Intake", twins, new[] { "vivian.shaw@example.mil" }));
+            int heldBeforeTwins = (
+                (object[])
+                    (
+                        (Dictionary<string, object>)
+                            Json.DeserializeObject(storage.OutlookIntakeHeld("intake", "GET", null))
+                    )["held"]
+            ).Length;
+            var twinRun =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.ProcessOutlookIntake(
+                            "intake",
+                            "RAPTOR Intake",
+                            twins,
+                            new[] { "vivian.shaw@example.mil" }
+                        )
+                    );
             object[] twinSkipped = (object[])twinRun["skipped"];
-            Assert(((object[])twinRun["saved"]).Length == 1 && Convert.ToInt32(twinRun["duplicates"]) == 4 && twinSkipped.Cast<Dictionary<string, object>>().All(entry => entry.ContainsKey("duplicate") && !entry.ContainsKey("held")), "Only the first copy of a PDF may be copied; every later copy in the same check, waiting for Sync, or held in Needs Attention is a duplicate.");
-            Assert(reasonFor(twinSkipped, "Shaw_Vivian_(GOV)_DTA_Training_06MAY2026.pdf").Contains("copied earlier in this check as Shaw_Vivian_(GOV)_DTA_Training_05MAY2026.pdf in GOV") && reasonFor(twinSkipped, "scan777.pdf").Contains("copied earlier in this check") && reasonFor(twinSkipped, "Shaw_Vivian_(GOV)_User_Agreement_07JUL2026.pdf").Contains("already waiting for Sync as Shaw_Vivian_(GOV)_User_Agreement_03MAR2026.pdf in GOV") && reasonFor(twinSkipped, "Shaw_Vivian_(GOV)_SAAR_09SEP2026.pdf").Contains("already in Needs Attention as Shaw_Vivian_(GOV)_SAAR_26AUG2026.pdf"), "Each duplicate must say where the same PDF already is, whatever name it was sent under.");
-            Assert(!File.Exists(Path.Combine(workspace, "Organizations", "GOV", "Shaw_Vivian_(GOV)_DTA_Training_06MAY2026.pdf")) && !File.Exists(Path.Combine(workspace, "Organizations", "GOV", "Shaw_Vivian_(GOV)_User_Agreement_07JUL2026.pdf")) && ((object[])((Dictionary<string, object>)Json.DeserializeObject(storage.OutlookIntakeHeld("intake", "GET", null)))["held"]).Length == heldBeforeTwins, "A duplicate must not be copied to intake or held for correction.");
-            Assert(storage.ReadAuditLogs("intake").Contains("1 PDF attachments copied to organization intake for Sync review; 4 attachments skipped; 0 already recorded; 4 duplicates of PDFs already waiting"), "The intake audit entry must count duplicates.");
-            var cancelled = new CancellationTokenSource();cancelled.Cancel();bool stopped = false;
-            try { storage.StageOutlookIntakeMessages("intake", new List<OutlookIntakeMessage> { FakeOutlookMessage("<late@example.mil>", "vivian.shaw@example.mil", "late.pdf", freshPdf) }, Path.Combine(parent, "outlook-reading-late"), cancelled.Token); }
-            catch (OperationCanceledException) { stopped = true; }
-            Assert(stopped && !Directory.EnumerateFiles(Path.Combine(parent, "outlook-reading-late")).Any(), "A check that has timed out must stop reading Outlook before copying anything more.");
-            Assert(PortableStorage.ValidOutlookSendFrom(" Compliance@Example.mil ") == "compliance@example.mil" && PortableStorage.ValidOutlookSendFrom("") == null, "The Send From mailbox must be stored as one plain lower-case address.");
-            foreach (string invalid in new[] { "Compliance <compliance@example.mil>", "compliance", "a@b.mil;c@d.mil" }) { bool refused = false;try { PortableStorage.ValidOutlookSendFrom(invalid); } catch (InvalidDataException) { refused = true; }Assert(refused, "The Send From mailbox must reject " + invalid + "."); }
-            Assert(LauncherPolicy.StorageActionRequiresLease("outlook-sender", "POST") && LauncherPolicy.RequestBodyLimit("/api/storage/system/outlook-sender", "POST") == 4 * 1024, "Changing the Send From mailbox must require Full Access and a small request.");
-            Assert(storage.OutlookSendFromSetting("intake", "GET", null) == "{\"address\":\"\"}" && storage.ReadOutlookSendFrom() == null, "A computer without a Send From mailbox must use the operator's default Outlook account.");
-            Assert(storage.OutlookSendFromSetting("intake", "POST", Encoding.UTF8.GetBytes("{\"address\":\"Compliance@Example.mil\"}")) == "{\"address\":\"compliance@example.mil\"}" && storage.ReadOutlookSendFrom() == "compliance@example.mil", "The Send From mailbox must be saved on this computer.");
-            Assert(storage.ReadAuditLogs("intake").Contains("OUTLOOK SEND FROM CHANGED ON THIS COMPUTER: from default Outlook account to compliance@example.mil"), "Changing the Send From mailbox must be audited.");
-            bool badSender = false;try { storage.OutlookSendFromSetting("intake", "POST", Encoding.UTF8.GetBytes("{\"address\":\"not an address\"}")); } catch (InvalidDataException) { badSender = true; }
-            Assert(badSender && storage.ReadOutlookSendFrom() == "compliance@example.mil", "An invalid Send From entry must leave the saved mailbox unchanged.");
-            Assert(storage.OutlookSendFromSetting("intake", "POST", Encoding.UTF8.GetBytes("{\"address\":\"\"}")) == "{\"address\":\"\"}" && storage.ReadOutlookSendFrom() == null, "Clearing the Send From mailbox must return drafts to the default Outlook account.");
+            Assert(
+                ((object[])twinRun["saved"]).Length == 1
+                    && Convert.ToInt32(twinRun["duplicates"]) == 4
+                    && twinSkipped
+                        .Cast<Dictionary<string, object>>()
+                        .All(entry => entry.ContainsKey("duplicate") && !entry.ContainsKey("held")),
+                "Only the first copy of a PDF may be copied; every later copy in the same check, waiting for Sync, or held in Needs Attention is a duplicate."
+            );
+            Assert(
+                reasonFor(twinSkipped, "Shaw_Vivian_(GOV)_DTA_Training_06MAY2026.pdf")
+                    .Contains("copied earlier in this check as Shaw_Vivian_(GOV)_DTA_Training_05MAY2026.pdf in GOV")
+                    && reasonFor(twinSkipped, "scan777.pdf").Contains("copied earlier in this check")
+                    && reasonFor(twinSkipped, "Shaw_Vivian_(GOV)_User_Agreement_07JUL2026.pdf")
+                        .Contains("already waiting for Sync as Shaw_Vivian_(GOV)_User_Agreement_03MAR2026.pdf in GOV")
+                    && reasonFor(twinSkipped, "Shaw_Vivian_(GOV)_SAAR_09SEP2026.pdf")
+                        .Contains("already in Needs Attention as Shaw_Vivian_(GOV)_SAAR_26AUG2026.pdf"),
+                "Each duplicate must say where the same PDF already is, whatever name it was sent under."
+            );
+            Assert(
+                !File.Exists(
+                    Path.Combine(workspace, "Organizations", "GOV", "Shaw_Vivian_(GOV)_DTA_Training_06MAY2026.pdf")
+                )
+                    && !File.Exists(
+                        Path.Combine(
+                            workspace,
+                            "Organizations",
+                            "GOV",
+                            "Shaw_Vivian_(GOV)_User_Agreement_07JUL2026.pdf"
+                        )
+                    )
+                    && (
+                        (object[])
+                            (
+                                (Dictionary<string, object>)
+                                    Json.DeserializeObject(storage.OutlookIntakeHeld("intake", "GET", null))
+                            )["held"]
+                    ).Length == heldBeforeTwins,
+                "A duplicate must not be copied to intake or held for correction."
+            );
+            Assert(
+                storage
+                    .ReadAuditLogs("intake")
+                    .Contains(
+                        "1 PDF attachments copied to organization intake for Sync review; 4 attachments skipped; 0 already recorded; 4 duplicates of PDFs already waiting"
+                    ),
+                "The intake audit entry must count duplicates."
+            );
+            var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+            bool stopped = false;
+            try
+            {
+                storage.StageOutlookIntakeMessages(
+                    "intake",
+                    new List<OutlookIntakeMessage>
+                    {
+                        FakeOutlookMessage("<late@example.mil>", "vivian.shaw@example.mil", "late.pdf", freshPdf),
+                    },
+                    Path.Combine(parent, "outlook-reading-late"),
+                    cancelled.Token
+                );
+            }
+            catch (OperationCanceledException)
+            {
+                stopped = true;
+            }
+            Assert(
+                stopped && !Directory.EnumerateFiles(Path.Combine(parent, "outlook-reading-late")).Any(),
+                "A check that has timed out must stop reading Outlook before copying anything more."
+            );
+            Assert(
+                PortableStorage.ValidOutlookSendFrom(" Compliance@Example.mil ") == "compliance@example.mil"
+                    && PortableStorage.ValidOutlookSendFrom("") == null,
+                "The Send From mailbox must be stored as one plain lower-case address."
+            );
+            foreach (string invalid in new[] { "Compliance <compliance@example.mil>", "compliance", "a@b.mil;c@d.mil" })
+            {
+                bool refused = false;
+                try
+                {
+                    PortableStorage.ValidOutlookSendFrom(invalid);
+                }
+                catch (InvalidDataException)
+                {
+                    refused = true;
+                }
+                Assert(refused, "The Send From mailbox must reject " + invalid + ".");
+            }
+            Assert(
+                LauncherPolicy.StorageActionRequiresLease("outlook-sender", "POST")
+                    && LauncherPolicy.RequestBodyLimit("/api/storage/system/outlook-sender", "POST") == 4 * 1024,
+                "Changing the Send From mailbox must require Full Access and a small request."
+            );
+            Assert(
+                storage.OutlookSendFromSetting("intake", "GET", null) == "{\"address\":\"\"}"
+                    && storage.ReadOutlookSendFrom() == null,
+                "A computer without a Send From mailbox must use the operator's default Outlook account."
+            );
+            Assert(
+                storage.OutlookSendFromSetting(
+                    "intake",
+                    "POST",
+                    Encoding.UTF8.GetBytes("{\"address\":\"Compliance@Example.mil\"}")
+                ) == "{\"address\":\"compliance@example.mil\"}"
+                    && storage.ReadOutlookSendFrom() == "compliance@example.mil",
+                "The Send From mailbox must be saved on this computer."
+            );
+            Assert(
+                storage
+                    .ReadAuditLogs("intake")
+                    .Contains(
+                        "OUTLOOK SEND FROM CHANGED ON THIS COMPUTER: from default Outlook account to compliance@example.mil"
+                    ),
+                "Changing the Send From mailbox must be audited."
+            );
+            bool badSender = false;
+            try
+            {
+                storage.OutlookSendFromSetting(
+                    "intake",
+                    "POST",
+                    Encoding.UTF8.GetBytes("{\"address\":\"not an address\"}")
+                );
+            }
+            catch (InvalidDataException)
+            {
+                badSender = true;
+            }
+            Assert(
+                badSender && storage.ReadOutlookSendFrom() == "compliance@example.mil",
+                "An invalid Send From entry must leave the saved mailbox unchanged."
+            );
+            Assert(
+                storage.OutlookSendFromSetting("intake", "POST", Encoding.UTF8.GetBytes("{\"address\":\"\"}"))
+                    == "{\"address\":\"\"}"
+                    && storage.ReadOutlookSendFrom() == null,
+                "Clearing the Send From mailbox must return drafts to the default Outlook account."
+            );
         }
     }
 
     private static void RunLocalWorkflowLayout(string parent)
     {
-        string shared = Path.Combine(parent, "workflow-layout-share"), cache = Path.Combine(parent, "workflow-layout", "mappings.json"), retainedPath = "", cachedPath = "";byte[] cachedBytes = null;
+        string shared = Path.Combine(parent, "workflow-layout-share"),
+            cache = Path.Combine(parent, "workflow-layout", "mappings.json"),
+            retainedPath = "",
+            cachedPath = "";
+        byte[] cachedBytes = null;
         Directory.CreateDirectory(shared);
         using (var storage = new PortableStorage("DOMAIN\\layout", cache))
         {
-            Assert(storage.MapForFullSession("layout", shared, "layout-session"), "The local workflow test requires its own isolated editor lease.");
+            Assert(
+                storage.MapForFullSession("layout", shared, "layout-session"),
+                "The local workflow test requires its own isolated editor lease."
+            );
             var database = (Dictionary<string, object>)Json.DeserializeObject(Database("layout@example.mil"));
-            byte[] initial = Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "initial" } }));var initialized = (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("layout", initial));
-            Assert(!Convert.ToBoolean(initialized["evidenceFastPath"]) && !Convert.ToBoolean(initialized["noChanges"]), "The first publication must retain one-time legacy evidence recovery instead of taking the routine fast path.");
-            byte[] initialStatusRequest = Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "stateHash", initialized["stateHash"] } }));var initialStatus = (Dictionary<string, object>)Json.DeserializeObject(storage.WorkspaceStatus("layout", initialStatusRequest));
-            Assert(Convert.ToBoolean(initialStatus["noChanges"]) && !Convert.ToBoolean(initialStatus["databaseChangePending"]) && Convert.ToInt32(initialStatus["pendingEvidenceCount"]) == 0 && !Convert.ToBoolean(initialStatus["interruptedRecovery"]) && !Convert.ToBoolean(initialStatus["evidenceWorkPending"]), "The local workspace status must answer a clean Session Commit from persisted constant-time metadata.");
-            var noChanges = (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("layout", initial));
-            Assert(Convert.ToBoolean(noChanges["evidenceFastPath"]) && Convert.ToBoolean(noChanges["noChanges"]) && IsSha256(Convert.ToString(noChanges["stateHash"], CultureInfo.InvariantCulture)) && Convert.ToInt32(noChanges["publishedFiles"]) == 0 && Convert.ToInt32(noChanges["compressedForPublication"]) == 0, "A Session Commit with no database or evidence changes must return its verified state hash without evidence work or rewrites.");
-            var databaseOnlyUser = (Dictionary<string, object>)((object[])database["users"])[0];databaseOnlyUser["email"] = "database-only@example.mil";byte[] databaseOnlyRequest = Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "database-only" } }));
-            bool databaseMetadataInterrupted = false;PortableStorage.FailAfterStageForTests = "local-workspace-database-before-state";
-            try { storage.SaveSystemState("layout", databaseOnlyRequest); }
-            catch (IOException) { databaseMetadataInterrupted = true; }
-            finally { PortableStorage.FailAfterStageForTests = null; }
-            var interruptedDatabaseStatus = (Dictionary<string, object>)Json.DeserializeObject(storage.WorkspaceStatus("layout", initialStatusRequest));Assert(databaseMetadataInterrupted && !Convert.ToBoolean(interruptedDatabaseStatus["metadataCurrent"]) && Convert.ToBoolean(interruptedDatabaseStatus["databaseChangePending"]) && !Convert.ToBoolean(interruptedDatabaseStatus["noChanges"]), "An interruption between the protected database and state metadata must remain dirty and force conservative recovery.");storage.SaveSystemState("layout", databaseOnlyRequest);
-            var databaseOnly = (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("layout", databaseOnlyRequest));
-            Assert(Convert.ToBoolean(databaseOnly["evidenceFastPath"]) && !Convert.ToBoolean(databaseOnly["noChanges"]) && IsSha256(Convert.ToString(databaseOnly["stateHash"], CultureInfo.InvariantCulture)) && Convert.ToInt32(databaseOnly["publishedFiles"]) == 0 && Convert.ToInt32(databaseOnly["compressedForPublication"]) == 0 && storage.ReadManifest("layout").Contains("database-only@example.mil"), "A JSON-only change must return its committed state hash and publish the database without scanning, compressing, hashing, or verifying evidence.");
-            string workspace = storage.LocalWorkspacePath("layout"), incoming = Path.Combine(workspace, "Organizations", "GOV");
-            string reviewMarker = Path.Combine(workspace, "System", "workspace-review-required.flag");File.WriteAllText(reviewMarker, "before-review");MethodInfo beginReview = typeof(PortableStorage).GetMethod("BeginLocalWorkspaceReview", BindingFlags.Instance | BindingFlags.NonPublic), completeReview = typeof(PortableStorage).GetMethod("CompleteLocalWorkspaceReview", BindingFlags.Instance | BindingFlags.NonPublic);object staleReview = beginReview.Invoke(storage, new object[] { "layout", workspace });File.WriteAllText(reviewMarker, "changed-during-review");completeReview.Invoke(storage, new[] { staleReview });Assert(File.Exists(reviewMarker), "Completing an older workspace review must not erase a newer local-folder change marker.");object currentReview = beginReview.Invoke(storage, new object[] { "layout", workspace });completeReview.Invoke(storage, new[] { currentReview });Assert(!File.Exists(reviewMarker), "A successful current workspace review must clear its persistent marker and in-memory exposure.");var reviewedStatus = (Dictionary<string, object>)Json.DeserializeObject(storage.WorkspaceStatus("layout", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "stateHash", databaseOnly["stateHash"] } }))));Assert(Convert.ToBoolean(reviewedStatus["noChanges"]), "Clearing a successful review must restore the constant-time clean status instead of rescanning the exposed workspace forever.");
-            string zipName = "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip";byte[] zipBytes = EvidenceZip(zipName.Substring(0, zipName.Length - 4), PdfBytes());bool evidenceMetadataInterrupted = false;PortableStorage.FailAfterStageForTests = "local-evidence-map-before-count";
-            try { storage.StoreEvidence("layout", "GOV", "DoD Cyber Cert", zipName, zipBytes); }
-            catch (IOException) { evidenceMetadataInterrupted = true; }
-            finally { PortableStorage.FailAfterStageForTests = null; }
-            byte[] interruptedEvidenceStatusRequest = Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "stateHash", databaseOnly["stateHash"] } }));var interruptedEvidenceStatus = (Dictionary<string, object>)Json.DeserializeObject(storage.WorkspaceStatus("layout", interruptedEvidenceStatusRequest));
-            Assert(evidenceMetadataInterrupted && !Convert.ToBoolean(interruptedEvidenceStatus["metadataCurrent"]) && Convert.ToBoolean(interruptedEvidenceStatus["evidenceWorkPending"]) && !Convert.ToBoolean(interruptedEvidenceStatus["noChanges"]), "An interruption between the evidence map and pending-count update must invalidate constant-time metadata and force conservative recovery.");storage.StoreEvidence("layout", "GOV", "DoD Cyber Cert", zipName, zipBytes);
-            byte[] pendingStatusRequest = Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "stateHash", databaseOnly["stateHash"] } }));var pendingStatus = (Dictionary<string, object>)Json.DeserializeObject(storage.WorkspaceStatus("layout", pendingStatusRequest));
-            Assert(!Convert.ToBoolean(pendingStatus["noChanges"]) && !Convert.ToBoolean(pendingStatus["databaseChangePending"]) && Convert.ToInt32(pendingStatus["pendingEvidenceCount"]) == 1 && Convert.ToBoolean(pendingStatus["evidenceWorkPending"]), "Persisted evidence metadata must expose pending local publication work without enumerating workspace folders.");
-            string transactionDirectory = Path.Combine(workspace, "System", "Storage Transactions"), transactionMarker = Path.Combine(transactionDirectory, "pending.flag");Directory.CreateDirectory(transactionDirectory);File.WriteAllText(transactionMarker, "1");var interruptedStatus = (Dictionary<string, object>)Json.DeserializeObject(storage.WorkspaceStatus("layout", pendingStatusRequest));File.Delete(transactionMarker);
-            Assert(Convert.ToBoolean(interruptedStatus["interruptedRecovery"]) && Convert.ToBoolean(interruptedStatus["evidenceWorkPending"]), "The local workspace status must surface an interrupted file transaction from its constant-time marker.");
+            byte[] initial = Encoding.UTF8.GetBytes(
+                Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "initial" } })
+            );
+            var initialized =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("layout", initial));
+            Assert(
+                !Convert.ToBoolean(initialized["evidenceFastPath"]) && !Convert.ToBoolean(initialized["noChanges"]),
+                "The first publication must retain one-time legacy evidence recovery instead of taking the routine fast path."
+            );
+            byte[] initialStatusRequest = Encoding.UTF8.GetBytes(
+                Json.Serialize(new Dictionary<string, object> { { "stateHash", initialized["stateHash"] } })
+            );
+            var initialStatus =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.WorkspaceStatus("layout", initialStatusRequest));
+            Assert(
+                Convert.ToBoolean(initialStatus["noChanges"])
+                    && !Convert.ToBoolean(initialStatus["databaseChangePending"])
+                    && Convert.ToInt32(initialStatus["pendingEvidenceCount"]) == 0
+                    && !Convert.ToBoolean(initialStatus["interruptedRecovery"])
+                    && !Convert.ToBoolean(initialStatus["evidenceWorkPending"]),
+                "The local workspace status must answer a clean Session Commit from persisted constant-time metadata."
+            );
+            var noChanges =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("layout", initial));
+            Assert(
+                Convert.ToBoolean(noChanges["evidenceFastPath"])
+                    && Convert.ToBoolean(noChanges["noChanges"])
+                    && IsSha256(Convert.ToString(noChanges["stateHash"], CultureInfo.InvariantCulture))
+                    && Convert.ToInt32(noChanges["publishedFiles"]) == 0
+                    && Convert.ToInt32(noChanges["compressedForPublication"]) == 0,
+                "A Session Commit with no database or evidence changes must return its verified state hash without evidence work or rewrites."
+            );
+            var databaseOnlyUser = (Dictionary<string, object>)((object[])database["users"])[0];
+            databaseOnlyUser["email"] = "database-only@example.mil";
+            byte[] databaseOnlyRequest = Encoding.UTF8.GetBytes(
+                Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "database-only" } })
+            );
+            bool databaseMetadataInterrupted = false;
+            PortableStorage.FailAfterStageForTests = "local-workspace-database-before-state";
+            try
+            {
+                storage.SaveSystemState("layout", databaseOnlyRequest);
+            }
+            catch (IOException)
+            {
+                databaseMetadataInterrupted = true;
+            }
+            finally
+            {
+                PortableStorage.FailAfterStageForTests = null;
+            }
+            var interruptedDatabaseStatus =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.WorkspaceStatus("layout", initialStatusRequest));
+            Assert(
+                databaseMetadataInterrupted
+                    && !Convert.ToBoolean(interruptedDatabaseStatus["metadataCurrent"])
+                    && Convert.ToBoolean(interruptedDatabaseStatus["databaseChangePending"])
+                    && !Convert.ToBoolean(interruptedDatabaseStatus["noChanges"]),
+                "An interruption between the protected database and state metadata must remain dirty and force conservative recovery."
+            );
+            storage.SaveSystemState("layout", databaseOnlyRequest);
+            var databaseOnly =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.PublishWorkspace("layout", databaseOnlyRequest));
+            Assert(
+                Convert.ToBoolean(databaseOnly["evidenceFastPath"])
+                    && !Convert.ToBoolean(databaseOnly["noChanges"])
+                    && IsSha256(Convert.ToString(databaseOnly["stateHash"], CultureInfo.InvariantCulture))
+                    && Convert.ToInt32(databaseOnly["publishedFiles"]) == 0
+                    && Convert.ToInt32(databaseOnly["compressedForPublication"]) == 0
+                    && storage.ReadManifest("layout").Contains("database-only@example.mil"),
+                "A JSON-only change must return its committed state hash and publish the database without scanning, compressing, hashing, or verifying evidence."
+            );
+            string workspace = storage.LocalWorkspacePath("layout"),
+                incoming = Path.Combine(workspace, "Organizations", "GOV");
+            string reviewMarker = Path.Combine(workspace, "System", "workspace-review-required.flag");
+            File.WriteAllText(reviewMarker, "before-review");
+            MethodInfo beginReview = typeof(PortableStorage).GetMethod(
+                    "BeginLocalWorkspaceReview",
+                    BindingFlags.Instance | BindingFlags.NonPublic
+                ),
+                completeReview = typeof(PortableStorage).GetMethod(
+                    "CompleteLocalWorkspaceReview",
+                    BindingFlags.Instance | BindingFlags.NonPublic
+                );
+            object staleReview = beginReview.Invoke(storage, new object[] { "layout", workspace });
+            File.WriteAllText(reviewMarker, "changed-during-review");
+            completeReview.Invoke(storage, new[] { staleReview });
+            Assert(
+                File.Exists(reviewMarker),
+                "Completing an older workspace review must not erase a newer local-folder change marker."
+            );
+            object currentReview = beginReview.Invoke(storage, new object[] { "layout", workspace });
+            completeReview.Invoke(storage, new[] { currentReview });
+            Assert(
+                !File.Exists(reviewMarker),
+                "A successful current workspace review must clear its persistent marker and in-memory exposure."
+            );
+            var reviewedStatus =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.WorkspaceStatus(
+                            "layout",
+                            Encoding.UTF8.GetBytes(
+                                Json.Serialize(
+                                    new Dictionary<string, object> { { "stateHash", databaseOnly["stateHash"] } }
+                                )
+                            )
+                        )
+                    );
+            Assert(
+                Convert.ToBoolean(reviewedStatus["noChanges"]),
+                "Clearing a successful review must restore the constant-time clean status instead of rescanning the exposed workspace forever."
+            );
+            string zipName = "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip";
+            byte[] zipBytes = EvidenceZip(zipName.Substring(0, zipName.Length - 4), PdfBytes());
+            bool evidenceMetadataInterrupted = false;
+            PortableStorage.FailAfterStageForTests = "local-evidence-map-before-count";
+            try
+            {
+                storage.StoreEvidence("layout", "GOV", "DoD Cyber Cert", zipName, zipBytes);
+            }
+            catch (IOException)
+            {
+                evidenceMetadataInterrupted = true;
+            }
+            finally
+            {
+                PortableStorage.FailAfterStageForTests = null;
+            }
+            byte[] interruptedEvidenceStatusRequest = Encoding.UTF8.GetBytes(
+                Json.Serialize(new Dictionary<string, object> { { "stateHash", databaseOnly["stateHash"] } })
+            );
+            var interruptedEvidenceStatus =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.WorkspaceStatus("layout", interruptedEvidenceStatusRequest));
+            Assert(
+                evidenceMetadataInterrupted
+                    && !Convert.ToBoolean(interruptedEvidenceStatus["metadataCurrent"])
+                    && Convert.ToBoolean(interruptedEvidenceStatus["evidenceWorkPending"])
+                    && !Convert.ToBoolean(interruptedEvidenceStatus["noChanges"]),
+                "An interruption between the evidence map and pending-count update must invalidate constant-time metadata and force conservative recovery."
+            );
+            storage.StoreEvidence("layout", "GOV", "DoD Cyber Cert", zipName, zipBytes);
+            byte[] pendingStatusRequest = Encoding.UTF8.GetBytes(
+                Json.Serialize(new Dictionary<string, object> { { "stateHash", databaseOnly["stateHash"] } })
+            );
+            var pendingStatus =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.WorkspaceStatus("layout", pendingStatusRequest));
+            Assert(
+                !Convert.ToBoolean(pendingStatus["noChanges"])
+                    && !Convert.ToBoolean(pendingStatus["databaseChangePending"])
+                    && Convert.ToInt32(pendingStatus["pendingEvidenceCount"]) == 1
+                    && Convert.ToBoolean(pendingStatus["evidenceWorkPending"]),
+                "Persisted evidence metadata must expose pending local publication work without enumerating workspace folders."
+            );
+            string transactionDirectory = Path.Combine(workspace, "System", "Storage Transactions"),
+                transactionMarker = Path.Combine(transactionDirectory, "pending.flag");
+            Directory.CreateDirectory(transactionDirectory);
+            File.WriteAllText(transactionMarker, "1");
+            var interruptedStatus =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.WorkspaceStatus("layout", pendingStatusRequest));
+            File.Delete(transactionMarker);
+            Assert(
+                Convert.ToBoolean(interruptedStatus["interruptedRecovery"])
+                    && Convert.ToBoolean(interruptedStatus["evidenceWorkPending"]),
+                "The local workspace status must surface an interrupted file transaction from its constant-time marker."
+            );
             string zipPath = "Organizations/GOV/GOV DoD Cyber Cert/" + zipName;
-            var renamed = (Dictionary<string, object>)Json.DeserializeObject(storage.RelabelUserEvidence("layout", zipPath, "EDITORG", "DoD Cyber Cert", "Shaw_Vivian_(EDITORG)_DoD_Cyber_Cert_24AUG2026.pdf.zip"));
-            Assert(File.Exists(LocalEvidenceFile(storage, "layout", Convert.ToString(renamed["path"]))) && !Directory.Exists(Path.Combine(workspace, "Organizations", "EDITORG", "EDITORG DoD Cyber Cert")), "Identity edits must stage at the organization root without creating a local document-type folder.");
-            string pdfUploadName = "Shaw_Vivian_(GOV)_User_Agreement_24AUG2026.pdf.zip";var pdfUpload = (Dictionary<string, object>)Json.DeserializeObject(storage.StoreEvidencePdf("layout", "GOV", "User Agreement", pdfUploadName, PdfBytes()));
-            Assert(File.Exists(Path.Combine(incoming, pdfUploadName)) && storage.VerifyStoredEvidencePdf("layout", "GOV", "User Agreement", pdfUploadName, Sha256(PdfBytes())).Contains("\"stored\":true") && Convert.ToString(pdfUpload["path"]).StartsWith("Organizations/GOV/GOV User Agreement/", StringComparison.Ordinal), "Manual PDF inputs must be accepted, verified, and zipped at the local organization root without creating document-type folders.");
-            string originalSaar = "Shaw_Vivian_(GOV)_GEN_SAAR_24AUG2026.pdf", correctedSaar = "Shaw_Vivian_(GOV)_GEN_SAAR_25AUG2026.pdf";File.WriteAllBytes(Path.Combine(incoming, originalSaar), PdfBytes());
-            var organized = (Dictionary<string, object>)Json.DeserializeObject(storage.OrganizeEvidence("layout", "Organizations/GOV/" + originalSaar, "SAAR"));
-            var normalized = (Dictionary<string, object>)Json.DeserializeObject(storage.NormalizeEvidenceFilename("layout", Convert.ToString(organized["organized"]), correctedSaar));
-            var compressed = (Dictionary<string, object>)Json.DeserializeObject(storage.CompressEvidence("layout", Convert.ToString(normalized["renamed"])));
-            Assert(storage.CompressEvidence("layout", Convert.ToString(normalized["renamed"])).Contains("\"alreadyCompleted\":true"), "Compression through a staged logical path must remain repeatable.");
-            var archived = (Dictionary<string, object>)Json.DeserializeObject(storage.ArchiveEvidence("layout", Convert.ToString(compressed["compressed"])));retainedPath = Convert.ToString(archived["archived"]);
-            string pendingUpload = Path.Combine(workspace, "Organizations", "GOV", "GOV Complete", "Pending Upload");int retainedBeforeRetry = Directory.EnumerateFiles(pendingUpload).Count();var repeatedArchive = (Dictionary<string, object>)Json.DeserializeObject(storage.ArchiveEvidence("layout", Convert.ToString(compressed["compressed"])));int retainedAfterRetry = Directory.EnumerateFiles(pendingUpload).Count();
-            Assert(Convert.ToBoolean(repeatedArchive["alreadyCompleted"]) && Convert.ToString(repeatedArchive["archived"]) == retainedPath && retainedBeforeRetry == retainedAfterRetry, "Retrying a completed local archive through its stale source path must resolve the pending upload without creating a second copy.");
-            Assert(File.Exists(LocalEvidenceFile(storage, "layout", retainedPath)) && !Directory.Exists(Path.Combine(workspace, "Organizations", "GOV", "GOV SAAR Archive")), "Local archival must stage the ZIP in Pending Upload while tracking its shared archive destination in protected JSON.");
-            string archiveOnlyPdf = "Archive_Only_(GOV)_GEN_SAAR_01JAN2025.pdf";File.WriteAllBytes(Path.Combine(incoming, archiveOnlyPdf), PdfBytes());
-            var archiveOnly = (Dictionary<string, object>)Json.DeserializeObject(storage.ArchiveEvidence("layout", "Organizations/GOV/" + archiveOnlyPdf));
-            string duplicateCommittedIntake = Path.Combine(incoming, archiveOnlyPdf + ".zip");File.WriteAllBytes(duplicateCommittedIntake, EvidenceZip(archiveOnlyPdf, PdfBytes()));
-            string autoPdf = "Shaw_Vivian_(GOV)_GEN_SAAR_26AUG2026.pdf";File.WriteAllBytes(Path.Combine(incoming, autoPdf), PdfBytes());
-            var autoOrganized = (Dictionary<string, object>)Json.DeserializeObject(storage.OrganizeEvidence("layout", "Organizations/GOV/" + autoPdf, "SAAR"));
-            Assert(Convert.ToString(autoOrganized["organized"]).StartsWith("Organizations/GOV/GOV SAAR/", StringComparison.Ordinal), "Organization must return its tracked shared destination without making that directory locally.");
-            string looseAssociatedPdf = "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_25AUG2026.pdf", looseAssociatedPath = Path.Combine(workspace, "Organizations", "GOV", looseAssociatedPdf), looseAssociatedDestination = "Organizations/GOV/GOV DoD Cyber Cert/" + looseAssociatedPdf;File.WriteAllBytes(looseAssociatedPath, PdfBytes());
-            string directZipName = "Shaw_Vivian_(GOV)_Priv_User_Training_25AUG2026.pdf.zip", directZipPath = Path.Combine(incoming, directZipName), directZipDestination = "Organizations/GOV/GOV Privileged User Training/" + directZipName;byte[] directZipBytes = EvidenceZip(directZipName.Substring(0, directZipName.Length - 4), PdfBytes());File.WriteAllBytes(directZipPath, directZipBytes);string directLoosePdf = directZipPath.Substring(0, directZipPath.Length - 4);File.WriteAllBytes(directLoosePdf, PdfBytes());
-            var user = (Dictionary<string, object>)((object[])database["users"])[0];user["artifacts"] = new object[] { new Dictionary<string, object> { { "kind", "SAAR" }, { "filename", autoPdf }, { "sha256", Sha256(PdfBytes()) } }, new Dictionary<string, object> { { "kind", "DoD Cyber Cert" }, { "filename", looseAssociatedPdf }, { "path", looseAssociatedDestination }, { "sha256", Sha256(PdfBytes()) } }, new Dictionary<string, object> { { "kind", "Privileged User Training" }, { "filename", directZipName }, { "path", directZipDestination }, { "sha256", Sha256(directZipBytes) } } };
-             MethodInfo canonicalPublication = typeof(PortableStorage).GetMethod("CanonicalPublicationRelative", BindingFlags.Static | BindingFlags.NonPublic);string staleActiveDestination = "Organizations/GOV/Legacy Upload/" + directZipName, reroutedActiveDestination = Convert.ToString(canonicalPublication.Invoke(null, new object[] { database, staleActiveDestination, directZipName }));
-             Assert(reroutedActiveDestination == directZipDestination, "Publication must route an associated active artifact to its canonical document-type folder even when a stale routing map names another organization subfolder.");
-             string retainedArchiveDestination = "Organizations/GOV/GOV Archive/2026-08-25/" + directZipName;Assert(Convert.ToString(canonicalPublication.Invoke(null, new object[] { database, retainedArchiveDestination, directZipName })) == retainedArchiveDestination, "Publication must preserve an intentional Archive destination instead of promoting historical evidence back to an active folder.");
-            string orphanPdf = Path.Combine(workspace, "Organizations", "GOV", "Gendell_Mark_(GOV)_PRIV_ADM_SAAR_06SEP2023.pdf");File.WriteAllBytes(orphanPdf, PdfBytes());
-            string csv = String.Join(",", Enumerable.Repeat("\"Unchanged, field\"", 12).Concat(new[] { "\"" + autoPdf + "\"", "\"No\"" }));
-            byte[] publication = Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", csv } }));
-            var result = (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("layout", publication));storage.FinalizeMappedBackups();
-            Assert(Convert.ToInt32(result["compressedForPublication"]) == 3 && Convert.ToInt32(result["deferredLocalPdfs"]) == 0, "Publication must recover and ZIP associated PDFs from stale logical paths plus locally staged PDFs without walking unrelated local files; Daily Sync remains responsible for unassociated loose evidence.");
-            var savedUser = (Dictionary<string, object>)((object[])((Dictionary<string, object>)result["manifest"])["users"])[0];var artifact = (Dictionary<string, object>)((object[])savedUser["artifacts"])[0];cachedPath = Convert.ToString(artifact["path"]);
-            Assert(Convert.ToString(artifact["filename"]) == autoPdf + ".zip" && File.Exists(Path.Combine(shared, cachedPath.Replace('/', Path.DirectorySeparatorChar))) && File.Exists(Path.Combine(shared, retainedPath.Replace('/', Path.DirectorySeparatorChar))), "Shared publication must contain verified ZIPs in the authoritative document-type and SAAR Archive destinations.");
-            var savedCyber = (Dictionary<string, object>)((object[])savedUser["artifacts"])[1];Assert(Convert.ToString(savedCyber["filename"]) == looseAssociatedPdf + ".zip" && File.Exists(Path.Combine(shared, Convert.ToString(savedCyber["path"]).Replace('/', Path.DirectorySeparatorChar))), "A locally associated loose PDF with a stale canonical path must be recovered, compressed, and published instead of blocking the session commit.");
-            var savedTraining = (Dictionary<string, object>)((object[])savedUser["artifacts"])[2];Assert(Convert.ToString(savedTraining["filename"]) == directZipName && File.Exists(Path.Combine(shared, Convert.ToString(savedTraining["path"]).Replace('/', Path.DirectorySeparatorChar))) && !File.Exists(directZipPath) && !File.Exists(Path.Combine(shared, "Organizations", "GOV", directZipName)), "A pre-zipped database artifact at the organization root must be registered, published directly to its canonical shared document-type folder, and moved to Complete during Session Commit.");
-            Assert(File.Exists(Path.Combine(shared, (Convert.ToString(archiveOnly["archived"]) + ".zip").Replace('/', Path.DirectorySeparatorChar))), "A retained PDF must be zipped before its explicit archive destination is published, even without an active user association.");
-            Assert(!File.Exists(duplicateCommittedIntake), "An evidence-equivalent intake copy must be moved out of the organization root after the verified item commits to Complete.");
-            Assert(!File.Exists(directLoosePdf) && !Directory.EnumerateFiles(Path.Combine(workspace, "Organizations", "GOV", "GOV Complete"), "*.pdf").Any(), "The unzipped PDF beside a committed .pdf.zip must be removed from the organization root, not kept in Complete.");
-            Assert(File.Exists(orphanPdf) && !File.Exists(Path.Combine(shared, "Organizations", "GOV", Path.GetFileName(orphanPdf))) && !File.Exists(Path.Combine(incoming, autoPdf)), "An unfinished unassociated PDF must stay local, while each successfully compressed associated PDF is removed.");
-            string publishedEvidence = Path.Combine(workspace, "Organizations", "GOV", "GOV Complete");Assert(Directory.Exists(publishedEvidence) && Directory.EnumerateFiles(publishedEvidence).Any() && (!Directory.Exists(pendingUpload) || !Directory.EnumerateFileSystemEntries(pendingUpload).Any()) && !Directory.Exists(Path.Combine(workspace, "Organizations", "GOV", "GOV Complete", "Retained Evidence")) && !Directory.Exists(Path.Combine(publishedEvidence, "Published Evidence")), "A successful Session Commit must drain Pending Upload directly into Complete and remove legacy publication folders.");
-            Assert(Directory.EnumerateFiles(incoming).Select(Path.GetFileName).SequenceEqual(new[] { Path.GetFileName(orphanPdf) }), "A successful Session Commit must move every published GOV item out of the organization intake root while preserving unrelated loose evidence for review.");
-             var completedStatus = (Dictionary<string, object>)Json.DeserializeObject(storage.WorkspaceStatus("layout", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "stateHash", result["stateHash"] } }))));Assert(Convert.ToInt32(completedStatus["pendingEvidenceCount"]) == 0, "A successful Session Commit must persist the post-finalization evidence count after moving every published local copy to Complete.");
-            string originals = Path.Combine(workspace, "Organizations", "GOV", "GOV Complete", "Original PDFs");int originalCount = Directory.Exists(originals) ? Directory.EnumerateFiles(originals).Count() : 0;Assert(originalCount == 0, "Successfully compressed source PDFs must not be retained in local Complete.");
-            Assert(File.ReadAllText(Path.Combine(shared, "System", "backup", "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv")).Contains("\"" + autoPdf + ".zip\"") && File.ReadAllText(Path.Combine(shared, "System", "backup", "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv")).StartsWith("\"Unchanged, field\"", StringComparison.Ordinal), "The CSV backup must update only its Filename field after automatic publication compression.");
-            string unindexedZipName = "Unindexed_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip", unindexedZipPath = Path.Combine(incoming, unindexedZipName), evidenceRecoveryMarker = Path.Combine(workspace, "System", "workspace-evidence-map.v2");File.WriteAllBytes(unindexedZipPath, EvidenceZip(unindexedZipName.Substring(0, unindexedZipName.Length - 4), PdfBytes()));File.Delete(evidenceRecoveryMarker);
-            var guardedRecovery = (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("layout", publication));string guardedWarnings = String.Join(" | ", ((object[])guardedRecovery["completionErrors"]).Select(Convert.ToString));
-            Assert(File.Exists(unindexedZipPath) && !File.Exists(Path.Combine(shared, "Organizations", "GOV", unindexedZipName)) && guardedWarnings.Contains("not associated with a user artifact"), "One-time legacy recovery must keep an unassociated ZIP local for Sync review instead of publishing it at the shared organization root.");File.Delete(unindexedZipPath);
-            string sharedCurrent = Path.Combine(shared, cachedPath.Replace('/', Path.DirectorySeparatorChar));byte[] originalSharedZip = File.ReadAllBytes(sharedCurrent), changedSharedZip = EvidenceZip(autoPdf, Encoding.ASCII.GetBytes("%PDF-1.4\n% changed evidence\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"));
-            File.WriteAllBytes(sharedCurrent, changedSharedZip);Assert(storage.ReadRelativeFile("layout", cachedPath).SequenceEqual(changedSharedZip), "A published Complete copy must not hide later changes to authoritative shared evidence.");File.WriteAllBytes(sharedCurrent, originalSharedZip);
-            byte[] repackagedDuplicate = TimestampedEvidenceZip(directZipName.Substring(0, directZipName.Length - 4), PdfBytes(), 26);Assert(Sha256(repackagedDuplicate) != Sha256(directZipBytes), "The duplicate-publication test requires differently packaged ZIP containers.");File.WriteAllBytes(directZipPath, repackagedDuplicate);storage.PublishWorkspace("layout", publication);Assert((Directory.Exists(originals) ? Directory.EnumerateFiles(originals).Count() : 0) == originalCount, "Retrying an older PDF request must reuse its prepared ZIP without retaining an original PDF.");Assert(!File.Exists(directZipPath), "Retrying Session Commit must verify and drain a duplicate organization-root ZIP even when an older Complete receipt already exists and the duplicate ZIP packaging differs.");
+            var renamed =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.RelabelUserEvidence(
+                            "layout",
+                            zipPath,
+                            "EDITORG",
+                            "DoD Cyber Cert",
+                            "Shaw_Vivian_(EDITORG)_DoD_Cyber_Cert_24AUG2026.pdf.zip"
+                        )
+                    );
+            Assert(
+                File.Exists(LocalEvidenceFile(storage, "layout", Convert.ToString(renamed["path"])))
+                    && !Directory.Exists(Path.Combine(workspace, "Organizations", "EDITORG", "EDITORG DoD Cyber Cert")),
+                "Identity edits must stage at the organization root without creating a local document-type folder."
+            );
+            string pdfUploadName = "Shaw_Vivian_(GOV)_User_Agreement_24AUG2026.pdf.zip";
+            var pdfUpload =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.StoreEvidencePdf("layout", "GOV", "User Agreement", pdfUploadName, PdfBytes())
+                    );
+            Assert(
+                File.Exists(Path.Combine(incoming, pdfUploadName))
+                    && storage
+                        .VerifyStoredEvidencePdf("layout", "GOV", "User Agreement", pdfUploadName, Sha256(PdfBytes()))
+                        .Contains("\"stored\":true")
+                    && Convert
+                        .ToString(pdfUpload["path"])
+                        .StartsWith("Organizations/GOV/GOV User Agreement/", StringComparison.Ordinal),
+                "Manual PDF inputs must be accepted, verified, and zipped at the local organization root without creating document-type folders."
+            );
+            string originalSaar = "Shaw_Vivian_(GOV)_GEN_SAAR_24AUG2026.pdf",
+                correctedSaar = "Shaw_Vivian_(GOV)_GEN_SAAR_25AUG2026.pdf";
+            File.WriteAllBytes(Path.Combine(incoming, originalSaar), PdfBytes());
+            var organized =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.OrganizeEvidence("layout", "Organizations/GOV/" + originalSaar, "SAAR")
+                    );
+            var normalized =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.NormalizeEvidenceFilename(
+                            "layout",
+                            Convert.ToString(organized["organized"]),
+                            correctedSaar
+                        )
+                    );
+            var compressed =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.CompressEvidence("layout", Convert.ToString(normalized["renamed"])));
+            Assert(
+                storage
+                    .CompressEvidence("layout", Convert.ToString(normalized["renamed"]))
+                    .Contains("\"alreadyCompleted\":true"),
+                "Compression through a staged logical path must remain repeatable."
+            );
+            var archived =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.ArchiveEvidence("layout", Convert.ToString(compressed["compressed"]))
+                    );
+            retainedPath = Convert.ToString(archived["archived"]);
+            string pendingUpload = Path.Combine(workspace, "Organizations", "GOV", "GOV Complete", "Pending Upload");
+            int retainedBeforeRetry = Directory.EnumerateFiles(pendingUpload).Count();
+            var repeatedArchive =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.ArchiveEvidence("layout", Convert.ToString(compressed["compressed"]))
+                    );
+            int retainedAfterRetry = Directory.EnumerateFiles(pendingUpload).Count();
+            Assert(
+                Convert.ToBoolean(repeatedArchive["alreadyCompleted"])
+                    && Convert.ToString(repeatedArchive["archived"]) == retainedPath
+                    && retainedBeforeRetry == retainedAfterRetry,
+                "Retrying a completed local archive through its stale source path must resolve the pending upload without creating a second copy."
+            );
+            Assert(
+                File.Exists(LocalEvidenceFile(storage, "layout", retainedPath))
+                    && !Directory.Exists(Path.Combine(workspace, "Organizations", "GOV", "GOV SAAR Archive")),
+                "Local archival must stage the ZIP in Pending Upload while tracking its shared archive destination in protected JSON."
+            );
+            string archiveOnlyPdf = "Archive_Only_(GOV)_GEN_SAAR_01JAN2025.pdf";
+            File.WriteAllBytes(Path.Combine(incoming, archiveOnlyPdf), PdfBytes());
+            var archiveOnly =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.ArchiveEvidence("layout", "Organizations/GOV/" + archiveOnlyPdf));
+            string duplicateCommittedIntake = Path.Combine(incoming, archiveOnlyPdf + ".zip");
+            File.WriteAllBytes(duplicateCommittedIntake, EvidenceZip(archiveOnlyPdf, PdfBytes()));
+            string autoPdf = "Shaw_Vivian_(GOV)_GEN_SAAR_26AUG2026.pdf";
+            File.WriteAllBytes(Path.Combine(incoming, autoPdf), PdfBytes());
+            var autoOrganized =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.OrganizeEvidence("layout", "Organizations/GOV/" + autoPdf, "SAAR"));
+            Assert(
+                Convert
+                    .ToString(autoOrganized["organized"])
+                    .StartsWith("Organizations/GOV/GOV SAAR/", StringComparison.Ordinal),
+                "Organization must return its tracked shared destination without making that directory locally."
+            );
+            string looseAssociatedPdf = "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_25AUG2026.pdf",
+                looseAssociatedPath = Path.Combine(workspace, "Organizations", "GOV", looseAssociatedPdf),
+                looseAssociatedDestination = "Organizations/GOV/GOV DoD Cyber Cert/" + looseAssociatedPdf;
+            File.WriteAllBytes(looseAssociatedPath, PdfBytes());
+            string directZipName = "Shaw_Vivian_(GOV)_Priv_User_Training_25AUG2026.pdf.zip",
+                directZipPath = Path.Combine(incoming, directZipName),
+                directZipDestination = "Organizations/GOV/GOV Privileged User Training/" + directZipName;
+            byte[] directZipBytes = EvidenceZip(directZipName.Substring(0, directZipName.Length - 4), PdfBytes());
+            File.WriteAllBytes(directZipPath, directZipBytes);
+            string directLoosePdf = directZipPath.Substring(0, directZipPath.Length - 4);
+            File.WriteAllBytes(directLoosePdf, PdfBytes());
+            var user = (Dictionary<string, object>)((object[])database["users"])[0];
+            user["artifacts"] = new object[]
+            {
+                new Dictionary<string, object>
+                {
+                    { "kind", "SAAR" },
+                    { "filename", autoPdf },
+                    { "sha256", Sha256(PdfBytes()) },
+                },
+                new Dictionary<string, object>
+                {
+                    { "kind", "DoD Cyber Cert" },
+                    { "filename", looseAssociatedPdf },
+                    { "path", looseAssociatedDestination },
+                    { "sha256", Sha256(PdfBytes()) },
+                },
+                new Dictionary<string, object>
+                {
+                    { "kind", "Privileged User Training" },
+                    { "filename", directZipName },
+                    { "path", directZipDestination },
+                    { "sha256", Sha256(directZipBytes) },
+                },
+            };
+            MethodInfo canonicalPublication = typeof(PortableStorage).GetMethod(
+                "CanonicalPublicationRelative",
+                BindingFlags.Static | BindingFlags.NonPublic
+            );
+            string staleActiveDestination = "Organizations/GOV/Legacy Upload/" + directZipName,
+                reroutedActiveDestination = Convert.ToString(
+                    canonicalPublication.Invoke(null, new object[] { database, staleActiveDestination, directZipName })
+                );
+            Assert(
+                reroutedActiveDestination == directZipDestination,
+                "Publication must route an associated active artifact to its canonical document-type folder even when a stale routing map names another organization subfolder."
+            );
+            string retainedArchiveDestination = "Organizations/GOV/GOV Archive/2026-08-25/" + directZipName;
+            Assert(
+                Convert.ToString(
+                    canonicalPublication.Invoke(
+                        null,
+                        new object[] { database, retainedArchiveDestination, directZipName }
+                    )
+                ) == retainedArchiveDestination,
+                "Publication must preserve an intentional Archive destination instead of promoting historical evidence back to an active folder."
+            );
+            string orphanPdf = Path.Combine(
+                workspace,
+                "Organizations",
+                "GOV",
+                "Gendell_Mark_(GOV)_PRIV_ADM_SAAR_06SEP2023.pdf"
+            );
+            File.WriteAllBytes(orphanPdf, PdfBytes());
+            string csv = String.Join(
+                ",",
+                Enumerable.Repeat("\"Unchanged, field\"", 12).Concat(new[] { "\"" + autoPdf + "\"", "\"No\"" })
+            );
+            byte[] publication = Encoding.UTF8.GetBytes(
+                Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", csv } })
+            );
+            var result =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("layout", publication));
+            storage.FinalizeMappedBackups();
+            Assert(
+                Convert.ToInt32(result["compressedForPublication"]) == 3
+                    && Convert.ToInt32(result["deferredLocalPdfs"]) == 0,
+                "Publication must recover and ZIP associated PDFs from stale logical paths plus locally staged PDFs without walking unrelated local files; Daily Sync remains responsible for unassociated loose evidence."
+            );
+            var savedUser =
+                (Dictionary<string, object>)((object[])((Dictionary<string, object>)result["manifest"])["users"])[0];
+            var artifact = (Dictionary<string, object>)((object[])savedUser["artifacts"])[0];
+            cachedPath = Convert.ToString(artifact["path"]);
+            Assert(
+                Convert.ToString(artifact["filename"]) == autoPdf + ".zip"
+                    && File.Exists(Path.Combine(shared, cachedPath.Replace('/', Path.DirectorySeparatorChar)))
+                    && File.Exists(Path.Combine(shared, retainedPath.Replace('/', Path.DirectorySeparatorChar))),
+                "Shared publication must contain verified ZIPs in the authoritative document-type and SAAR Archive destinations."
+            );
+            var savedCyber = (Dictionary<string, object>)((object[])savedUser["artifacts"])[1];
+            Assert(
+                Convert.ToString(savedCyber["filename"]) == looseAssociatedPdf + ".zip"
+                    && File.Exists(
+                        Path.Combine(
+                            shared,
+                            Convert.ToString(savedCyber["path"]).Replace('/', Path.DirectorySeparatorChar)
+                        )
+                    ),
+                "A locally associated loose PDF with a stale canonical path must be recovered, compressed, and published instead of blocking the session commit."
+            );
+            var savedTraining = (Dictionary<string, object>)((object[])savedUser["artifacts"])[2];
+            Assert(
+                Convert.ToString(savedTraining["filename"]) == directZipName
+                    && File.Exists(
+                        Path.Combine(
+                            shared,
+                            Convert.ToString(savedTraining["path"]).Replace('/', Path.DirectorySeparatorChar)
+                        )
+                    )
+                    && !File.Exists(directZipPath)
+                    && !File.Exists(Path.Combine(shared, "Organizations", "GOV", directZipName)),
+                "A pre-zipped database artifact at the organization root must be registered, published directly to its canonical shared document-type folder, and moved to Complete during Session Commit."
+            );
+            Assert(
+                File.Exists(
+                    Path.Combine(
+                        shared,
+                        (Convert.ToString(archiveOnly["archived"]) + ".zip").Replace('/', Path.DirectorySeparatorChar)
+                    )
+                ),
+                "A retained PDF must be zipped before its explicit archive destination is published, even without an active user association."
+            );
+            Assert(
+                !File.Exists(duplicateCommittedIntake),
+                "An evidence-equivalent intake copy must be moved out of the organization root after the verified item commits to Complete."
+            );
+            Assert(
+                !File.Exists(directLoosePdf)
+                    && !Directory
+                        .EnumerateFiles(Path.Combine(workspace, "Organizations", "GOV", "GOV Complete"), "*.pdf")
+                        .Any(),
+                "The unzipped PDF beside a committed .pdf.zip must be removed from the organization root, not kept in Complete."
+            );
+            Assert(
+                File.Exists(orphanPdf)
+                    && !File.Exists(Path.Combine(shared, "Organizations", "GOV", Path.GetFileName(orphanPdf)))
+                    && !File.Exists(Path.Combine(incoming, autoPdf)),
+                "An unfinished unassociated PDF must stay local, while each successfully compressed associated PDF is removed."
+            );
+            string publishedEvidence = Path.Combine(workspace, "Organizations", "GOV", "GOV Complete");
+            Assert(
+                Directory.Exists(publishedEvidence)
+                    && Directory.EnumerateFiles(publishedEvidence).Any()
+                    && (!Directory.Exists(pendingUpload) || !Directory.EnumerateFileSystemEntries(pendingUpload).Any())
+                    && !Directory.Exists(
+                        Path.Combine(workspace, "Organizations", "GOV", "GOV Complete", "Retained Evidence")
+                    )
+                    && !Directory.Exists(Path.Combine(publishedEvidence, "Published Evidence")),
+                "A successful Session Commit must drain Pending Upload directly into Complete and remove legacy publication folders."
+            );
+            Assert(
+                Directory
+                    .EnumerateFiles(incoming)
+                    .Select(Path.GetFileName)
+                    .SequenceEqual(new[] { Path.GetFileName(orphanPdf) }),
+                "A successful Session Commit must move every published GOV item out of the organization intake root while preserving unrelated loose evidence for review."
+            );
+            var completedStatus =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.WorkspaceStatus(
+                            "layout",
+                            Encoding.UTF8.GetBytes(
+                                Json.Serialize(new Dictionary<string, object> { { "stateHash", result["stateHash"] } })
+                            )
+                        )
+                    );
+            Assert(
+                Convert.ToInt32(completedStatus["pendingEvidenceCount"]) == 0,
+                "A successful Session Commit must persist the post-finalization evidence count after moving every published local copy to Complete."
+            );
+            string originals = Path.Combine(workspace, "Organizations", "GOV", "GOV Complete", "Original PDFs");
+            int originalCount = Directory.Exists(originals) ? Directory.EnumerateFiles(originals).Count() : 0;
+            Assert(originalCount == 0, "Successfully compressed source PDFs must not be retained in local Complete.");
+            Assert(
+                File.ReadAllText(
+                        Path.Combine(
+                            shared,
+                            "System",
+                            "backup",
+                            "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv"
+                        )
+                    )
+                    .Contains("\"" + autoPdf + ".zip\"")
+                    && File.ReadAllText(
+                            Path.Combine(
+                                shared,
+                                "System",
+                                "backup",
+                                "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv"
+                            )
+                        )
+                        .StartsWith("\"Unchanged, field\"", StringComparison.Ordinal),
+                "The CSV backup must update only its Filename field after automatic publication compression."
+            );
+            string unindexedZipName = "Unindexed_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip",
+                unindexedZipPath = Path.Combine(incoming, unindexedZipName),
+                evidenceRecoveryMarker = Path.Combine(workspace, "System", "workspace-evidence-map.v2");
+            File.WriteAllBytes(
+                unindexedZipPath,
+                EvidenceZip(unindexedZipName.Substring(0, unindexedZipName.Length - 4), PdfBytes())
+            );
+            File.Delete(evidenceRecoveryMarker);
+            var guardedRecovery =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("layout", publication));
+            string guardedWarnings = String.Join(
+                " | ",
+                ((object[])guardedRecovery["completionErrors"]).Select(Convert.ToString)
+            );
+            Assert(
+                File.Exists(unindexedZipPath)
+                    && !File.Exists(Path.Combine(shared, "Organizations", "GOV", unindexedZipName))
+                    && guardedWarnings.Contains("not associated with a user artifact"),
+                "One-time legacy recovery must keep an unassociated ZIP local for Sync review instead of publishing it at the shared organization root."
+            );
+            File.Delete(unindexedZipPath);
+            string sharedCurrent = Path.Combine(shared, cachedPath.Replace('/', Path.DirectorySeparatorChar));
+            byte[] originalSharedZip = File.ReadAllBytes(sharedCurrent),
+                changedSharedZip = EvidenceZip(
+                    autoPdf,
+                    Encoding.ASCII.GetBytes(
+                        "%PDF-1.4\n% changed evidence\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+                    )
+                );
+            File.WriteAllBytes(sharedCurrent, changedSharedZip);
+            Assert(
+                storage.ReadRelativeFile("layout", cachedPath).SequenceEqual(changedSharedZip),
+                "A published Complete copy must not hide later changes to authoritative shared evidence."
+            );
+            File.WriteAllBytes(sharedCurrent, originalSharedZip);
+            byte[] repackagedDuplicate = TimestampedEvidenceZip(
+                directZipName.Substring(0, directZipName.Length - 4),
+                PdfBytes(),
+                26
+            );
+            Assert(
+                Sha256(repackagedDuplicate) != Sha256(directZipBytes),
+                "The duplicate-publication test requires differently packaged ZIP containers."
+            );
+            File.WriteAllBytes(directZipPath, repackagedDuplicate);
+            storage.PublishWorkspace("layout", publication);
+            Assert(
+                (Directory.Exists(originals) ? Directory.EnumerateFiles(originals).Count() : 0) == originalCount,
+                "Retrying an older PDF request must reuse its prepared ZIP without retaining an original PDF."
+            );
+            Assert(
+                !File.Exists(directZipPath),
+                "Retrying Session Commit must verify and drain a duplicate organization-root ZIP even when an older Complete receipt already exists and the duplicate ZIP packaging differs."
+            );
             foreach (string orgDirectory in Directory.EnumerateDirectories(Path.Combine(workspace, "Organizations")))
             {
-                string organization = Path.GetFileName(orgDirectory);string[] folders = Directory.EnumerateDirectories(orgDirectory).Select(Path.GetFileName).OrderBy(value => value).ToArray();
-                Assert(folders.SequenceEqual(new[] { organization + " Complete" }), "Upload, organization, normalization, compression, identity edit, archival, and publication must leave only Complete at each local organization root.");
-                Assert(!Directory.EnumerateDirectories(orgDirectory, "*", SearchOption.AllDirectories).Any(path => Path.GetFileName(path).EndsWith(" SAAR Archive", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(path).EndsWith(" DoD Cyber Cert", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(path).EndsWith(" SAAR", StringComparison.OrdinalIgnoreCase)), "No document-type or SAAR Archive folder may be created anywhere in the local organization tree.");
+                string organization = Path.GetFileName(orgDirectory);
+                string[] folders = Directory
+                    .EnumerateDirectories(orgDirectory)
+                    .Select(Path.GetFileName)
+                    .OrderBy(value => value)
+                    .ToArray();
+                Assert(
+                    folders.SequenceEqual(new[] { organization + " Complete" }),
+                    "Upload, organization, normalization, compression, identity edit, archival, and publication must leave only Complete at each local organization root."
+                );
+                Assert(
+                    !Directory
+                        .EnumerateDirectories(orgDirectory, "*", SearchOption.AllDirectories)
+                        .Any(path =>
+                            Path.GetFileName(path).EndsWith(" SAAR Archive", StringComparison.OrdinalIgnoreCase)
+                            || Path.GetFileName(path).EndsWith(" DoD Cyber Cert", StringComparison.OrdinalIgnoreCase)
+                            || Path.GetFileName(path).EndsWith(" SAAR", StringComparison.OrdinalIgnoreCase)
+                        ),
+                    "No document-type or SAAR Archive folder may be created anywhere in the local organization tree."
+                );
                 string organizationPending = Path.Combine(orgDirectory, organization + " Complete", "Pending Upload");
-                Assert(Directory.EnumerateFiles(orgDirectory).All(path => String.Equals(Path.GetFileName(path), Path.GetFileName(orphanPdf), StringComparison.OrdinalIgnoreCase)) && (!Directory.Exists(organizationPending) || !Directory.EnumerateFileSystemEntries(organizationPending).Any()), "A successful Session Commit must drain every published organization-root file and Pending Upload item while preserving unrelated loose evidence.");
+                Assert(
+                    Directory
+                        .EnumerateFiles(orgDirectory)
+                        .All(path =>
+                            String.Equals(
+                                Path.GetFileName(path),
+                                Path.GetFileName(orphanPdf),
+                                StringComparison.OrdinalIgnoreCase
+                            )
+                        )
+                        && (
+                            !Directory.Exists(organizationPending)
+                            || !Directory.EnumerateFileSystemEntries(organizationPending).Any()
+                        ),
+                    "A successful Session Commit must drain every published organization-root file and Pending Upload item while preserving unrelated loose evidence."
+                );
             }
-            string retryName = "Shaw_Vivian_(GOV)_GEN_SAAR_27AUG2026.pdf";File.WriteAllBytes(Path.Combine(incoming, retryName), PdfBytes());
-            var retryOrganized = (Dictionary<string, object>)Json.DeserializeObject(storage.OrganizeEvidence("layout", "Organizations/GOV/" + retryName, "SAAR"));
-            user["artifacts"] = new object[] { new Dictionary<string, object> { { "kind", "SAAR" }, { "filename", retryName }, { "path", retryOrganized["organized"] }, { "sha256", Sha256(PdfBytes()) } } };
-            byte[] retryRequest = Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", csv.Replace(autoPdf, retryName) } }));
-            string retryDestination = Path.Combine(shared, (Convert.ToString(retryOrganized["organized"]) + ".zip").Replace('/', Path.DirectorySeparatorChar));Directory.CreateDirectory(Path.GetDirectoryName(retryDestination));File.WriteAllBytes(retryDestination, new byte[] { 9, 8, 7 });
-            string retryConflictName = retryName.Substring(0, retryName.Length - 4) + "_CONFLICT_" + Sha256(PdfBytes()).Substring(0, 8).ToUpperInvariant() + ".pdf.zip", retryConflictDestination = Path.Combine(Path.GetDirectoryName(retryDestination), retryConflictName);
-            var collisionPublication = (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("layout", retryRequest));
-            Assert(Convert.ToInt32(collisionPublication["archivedConflicts"]) == 1 && File.ReadAllBytes(retryDestination).SequenceEqual(new byte[] { 9, 8, 7 }) && File.Exists(retryConflictDestination) && storage.ReadWorkingManifest("layout").Contains(retryConflictName), "Publication after compression must preserve a conflicting shared copy and publish the verified local evidence under a deterministic review filename.");
-            int originalsAfterPublication = Directory.Exists(originals) ? Directory.EnumerateFiles(originals).Count() : 0;Assert(!File.Exists(Path.Combine(incoming, retryName)) && originalsAfterPublication == originalCount, "A collision-preserving upload must still drain its verified local PDF into Complete without retaining an extra original.");
-            string collisionManifestHash = Sha256(File.ReadAllBytes(Path.Combine(shared, "System", "information-system-user-tracker.json")));storage.PublishWorkspace("layout", retryRequest);Assert(Sha256(File.ReadAllBytes(Path.Combine(shared, "System", "information-system-user-tracker.json"))) == collisionManifestHash && Directory.GetFiles(Path.GetDirectoryName(retryDestination), "*_CONFLICT_*.zip").Count(path => String.Equals(Path.GetFileName(path), retryConflictName, StringComparison.OrdinalIgnoreCase)) == 1, "Retry must reuse the protected collision receipt without creating another conflict copy.");
-            cachedBytes = storage.ReadRelativeFile("layout", cachedPath);string mapText = File.ReadAllText(Path.Combine(workspace, "System", "workspace-evidence.json"));Assert(mapText.Contains("DPAPI-CurrentUser") && !mapText.Contains(autoPdf), "The local evidence routing map must be protected by Windows DPAPI.");
-            string batchFirst = "Batch_One_(GOV)_GEN_SAAR_02SEP2026.pdf", batchSecond = "Batch_Two_(GOV)_GEN_SAAR_03SEP2026.pdf";File.WriteAllBytes(Path.Combine(incoming, batchFirst), PdfBytes());File.WriteAllBytes(Path.Combine(incoming, batchSecond), PdfBytes());
-            Func<object[], byte[]> batchBody = items => Encoding.UTF8.GetBytes(Json.Serialize(items));Func<string, string, string, Dictionary<string, object>> batchItem = (path, key, value) => new Dictionary<string, object> { { "path", path }, { key, value } };
-            object[] organizedBatch = (object[])Json.DeserializeObject(storage.OrganizeEvidenceBatch("layout", batchBody(new object[] { batchItem("Organizations/GOV/" + batchFirst, "folder", "SAAR"), batchItem("Organizations/GOV/Missing_File_(GOV)_GEN_SAAR_04SEP2026.pdf", "folder", "SAAR"), batchItem("Organizations/GOV/" + batchSecond, "folder", "SAAR") }), () => true));
-            var batchFirstResult = (Dictionary<string, object>)organizedBatch[0];var batchMissingResult = (Dictionary<string, object>)organizedBatch[1];var batchSecondResult = (Dictionary<string, object>)organizedBatch[2];string batchFirstOrganized = Convert.ToBoolean(batchFirstResult["ok"]) ? Convert.ToString(((Dictionary<string, object>)batchFirstResult["result"])["organized"]) : "";
-            Assert(organizedBatch.Length == 3 && batchFirstOrganized.StartsWith("Organizations/GOV/GOV SAAR/", StringComparison.Ordinal) && !Convert.ToBoolean(batchMissingResult["ok"]) && !String.IsNullOrWhiteSpace(Convert.ToString(batchMissingResult["error"])) && Convert.ToBoolean(batchSecondResult["ok"]) && Convert.ToString(((Dictionary<string, object>)batchSecondResult["result"])["organized"]) == "Organizations/GOV/GOV SAAR/" + batchSecond, "A batched organization must move every file in order and report a missing file as that file's own error without stopping the rest.");
-            object[] renamedBatch = (object[])Json.DeserializeObject(storage.NormalizeEvidenceFilenameBatch("layout", batchBody(new object[] { batchItem(batchFirstOrganized, "filename", "Batch_One_(GOV)_GEN_SAAR_05SEP2026.pdf") }), () => true));
-            Assert(renamedBatch.Length == 1 && Convert.ToBoolean(((Dictionary<string, object>)renamedBatch[0])["ok"]) && Convert.ToString(((Dictionary<string, object>)((Dictionary<string, object>)renamedBatch[0])["result"])["renamed"]).EndsWith("/Batch_One_(GOV)_GEN_SAAR_05SEP2026.pdf", StringComparison.Ordinal), "A batched rename must return the same per-file result as a single rename.");
-            string batchLeaseFile = "Batch_Three_(GOV)_GEN_SAAR_06SEP2026.pdf";File.WriteAllBytes(Path.Combine(incoming, batchLeaseFile), PdfBytes());TimeSpan savedRecheck = PortableStorage.BatchLeaseRecheckInterval;object[] leaseLostBatch;
-            try { PortableStorage.BatchLeaseRecheckInterval = TimeSpan.Zero;leaseLostBatch = (object[])Json.DeserializeObject(storage.OrganizeEvidenceBatch("layout", batchBody(new object[] { batchItem("Organizations/GOV/" + batchLeaseFile, "folder", "SAAR") }), () => false)); } finally { PortableStorage.BatchLeaseRecheckInterval = savedRecheck; }
-            Assert(leaseLostBatch.Length == 1 && Convert.ToBoolean(((Dictionary<string, object>)leaseLostBatch[0])["leaseLost"]) && File.Exists(Path.Combine(incoming, batchLeaseFile)), "Once the exclusive lease is lost, a batch must leave the remaining files untouched and say why.");File.Delete(Path.Combine(incoming, batchLeaseFile));
-            string actionBatchFile = "Batch_Four_(GOV)_GEN_SAAR_07SEP2026.pdf";File.WriteAllBytes(Path.Combine(incoming, actionBatchFile), PdfBytes());
-            object[] actionBatch = (object[])Json.DeserializeObject(storage.EvidenceActionBatch("layout", batchBody(new object[] { new Dictionary<string, object> { { "action", "compress" }, { "path", "Organizations/GOV/" + actionBatchFile } }, new Dictionary<string, object> { { "action", "delete" }, { "path", "Organizations/GOV/" + actionBatchFile } }, new Dictionary<string, object> { { "action", "rework" }, { "path", "Organizations/GOV/Missing_File_(GOV)_GEN_SAAR_08SEP2026.pdf" } } }), () => true));
-            var actionCompressed = (Dictionary<string, object>)actionBatch[0];var actionUnsupported = (Dictionary<string, object>)actionBatch[1];var actionMissing = (Dictionary<string, object>)actionBatch[2];
-            Assert(actionBatch.Length == 3 && Convert.ToBoolean(actionCompressed["ok"]) && Convert.ToString(((Dictionary<string, object>)actionCompressed["result"])["compressed"]).EndsWith(actionBatchFile + ".zip", StringComparison.Ordinal) && !Convert.ToBoolean(actionUnsupported["ok"]) && Convert.ToString(actionUnsupported["error"]).Contains("not supported") && !Convert.ToBoolean(actionMissing["ok"]), "An evidence action batch must run allowlisted single-file actions in order, reject any other action, and keep each file's own error.");
-            bool rejectedOversizedBatch = false;try { storage.OrganizeEvidenceBatch("layout", batchBody(Enumerable.Range(0, PortableStorage.EvidenceMoveBatchLimit + 1).Select(index => (object)batchItem("Organizations/GOV/file" + index + ".pdf", "folder", "SAAR")).ToArray()), () => true); } catch (InvalidDataException) { rejectedOversizedBatch = true; }
-            Assert(rejectedOversizedBatch && LauncherPolicy.RequestBodyLimit("/api/storage/system/organize-batch", "POST") == 256L * 1024 && LauncherPolicy.RequestBodyLimit("/api/storage/system/normalize-batch", "POST") == 256L * 1024 && LauncherPolicy.StorageActionRequiresLease("organize-batch", "POST") && LauncherPolicy.StorageActionRequiresSerialization("normalize-batch") && !LauncherPolicy.ReadOnlyStorageActionAllowed("organize-batch", "POST"), "Evidence batches must be bounded, lease-protected, serialized, and blocked in Read-Only access.");
+            string retryName = "Shaw_Vivian_(GOV)_GEN_SAAR_27AUG2026.pdf";
+            File.WriteAllBytes(Path.Combine(incoming, retryName), PdfBytes());
+            var retryOrganized =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.OrganizeEvidence("layout", "Organizations/GOV/" + retryName, "SAAR")
+                    );
+            user["artifacts"] = new object[]
+            {
+                new Dictionary<string, object>
+                {
+                    { "kind", "SAAR" },
+                    { "filename", retryName },
+                    { "path", retryOrganized["organized"] },
+                    { "sha256", Sha256(PdfBytes()) },
+                },
+            };
+            byte[] retryRequest = Encoding.UTF8.GetBytes(
+                Json.Serialize(
+                    new Dictionary<string, object>
+                    {
+                        { "database", database },
+                        { "csv", csv.Replace(autoPdf, retryName) },
+                    }
+                )
+            );
+            string retryDestination = Path.Combine(
+                shared,
+                (Convert.ToString(retryOrganized["organized"]) + ".zip").Replace('/', Path.DirectorySeparatorChar)
+            );
+            Directory.CreateDirectory(Path.GetDirectoryName(retryDestination));
+            File.WriteAllBytes(retryDestination, new byte[] { 9, 8, 7 });
+            string retryConflictName =
+                    retryName.Substring(0, retryName.Length - 4)
+                    + "_CONFLICT_"
+                    + Sha256(PdfBytes()).Substring(0, 8).ToUpperInvariant()
+                    + ".pdf.zip",
+                retryConflictDestination = Path.Combine(Path.GetDirectoryName(retryDestination), retryConflictName);
+            var collisionPublication =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("layout", retryRequest));
+            Assert(
+                Convert.ToInt32(collisionPublication["archivedConflicts"]) == 1
+                    && File.ReadAllBytes(retryDestination).SequenceEqual(new byte[] { 9, 8, 7 })
+                    && File.Exists(retryConflictDestination)
+                    && storage.ReadWorkingManifest("layout").Contains(retryConflictName),
+                "Publication after compression must preserve a conflicting shared copy and publish the verified local evidence under a deterministic review filename."
+            );
+            int originalsAfterPublication = Directory.Exists(originals)
+                ? Directory.EnumerateFiles(originals).Count()
+                : 0;
+            Assert(
+                !File.Exists(Path.Combine(incoming, retryName)) && originalsAfterPublication == originalCount,
+                "A collision-preserving upload must still drain its verified local PDF into Complete without retaining an extra original."
+            );
+            string collisionManifestHash = Sha256(
+                File.ReadAllBytes(Path.Combine(shared, "System", "information-system-user-tracker.json"))
+            );
+            storage.PublishWorkspace("layout", retryRequest);
+            Assert(
+                Sha256(File.ReadAllBytes(Path.Combine(shared, "System", "information-system-user-tracker.json")))
+                    == collisionManifestHash
+                    && Directory
+                        .GetFiles(Path.GetDirectoryName(retryDestination), "*_CONFLICT_*.zip")
+                        .Count(path =>
+                            String.Equals(Path.GetFileName(path), retryConflictName, StringComparison.OrdinalIgnoreCase)
+                        ) == 1,
+                "Retry must reuse the protected collision receipt without creating another conflict copy."
+            );
+            cachedBytes = storage.ReadRelativeFile("layout", cachedPath);
+            string mapText = File.ReadAllText(Path.Combine(workspace, "System", "workspace-evidence.json"));
+            Assert(
+                mapText.Contains("DPAPI-CurrentUser") && !mapText.Contains(autoPdf),
+                "The local evidence routing map must be protected by Windows DPAPI."
+            );
+            string batchFirst = "Batch_One_(GOV)_GEN_SAAR_02SEP2026.pdf",
+                batchSecond = "Batch_Two_(GOV)_GEN_SAAR_03SEP2026.pdf";
+            File.WriteAllBytes(Path.Combine(incoming, batchFirst), PdfBytes());
+            File.WriteAllBytes(Path.Combine(incoming, batchSecond), PdfBytes());
+            Func<object[], byte[]> batchBody = items => Encoding.UTF8.GetBytes(Json.Serialize(items));
+            Func<string, string, string, Dictionary<string, object>> batchItem = (path, key, value) =>
+                new Dictionary<string, object> { { "path", path }, { key, value } };
+            object[] organizedBatch = (object[])
+                Json.DeserializeObject(
+                    storage.OrganizeEvidenceBatch(
+                        "layout",
+                        batchBody(
+                            new object[]
+                            {
+                                batchItem("Organizations/GOV/" + batchFirst, "folder", "SAAR"),
+                                batchItem(
+                                    "Organizations/GOV/Missing_File_(GOV)_GEN_SAAR_04SEP2026.pdf",
+                                    "folder",
+                                    "SAAR"
+                                ),
+                                batchItem("Organizations/GOV/" + batchSecond, "folder", "SAAR"),
+                            }
+                        ),
+                        () => true
+                    )
+                );
+            var batchFirstResult = (Dictionary<string, object>)organizedBatch[0];
+            var batchMissingResult = (Dictionary<string, object>)organizedBatch[1];
+            var batchSecondResult = (Dictionary<string, object>)organizedBatch[2];
+            string batchFirstOrganized = Convert.ToBoolean(batchFirstResult["ok"])
+                ? Convert.ToString(((Dictionary<string, object>)batchFirstResult["result"])["organized"])
+                : "";
+            Assert(
+                organizedBatch.Length == 3
+                    && batchFirstOrganized.StartsWith("Organizations/GOV/GOV SAAR/", StringComparison.Ordinal)
+                    && !Convert.ToBoolean(batchMissingResult["ok"])
+                    && !String.IsNullOrWhiteSpace(Convert.ToString(batchMissingResult["error"]))
+                    && Convert.ToBoolean(batchSecondResult["ok"])
+                    && Convert.ToString(((Dictionary<string, object>)batchSecondResult["result"])["organized"])
+                        == "Organizations/GOV/GOV SAAR/" + batchSecond,
+                "A batched organization must move every file in order and report a missing file as that file's own error without stopping the rest."
+            );
+            object[] renamedBatch = (object[])
+                Json.DeserializeObject(
+                    storage.NormalizeEvidenceFilenameBatch(
+                        "layout",
+                        batchBody(
+                            new object[]
+                            {
+                                batchItem(batchFirstOrganized, "filename", "Batch_One_(GOV)_GEN_SAAR_05SEP2026.pdf"),
+                            }
+                        ),
+                        () => true
+                    )
+                );
+            Assert(
+                renamedBatch.Length == 1
+                    && Convert.ToBoolean(((Dictionary<string, object>)renamedBatch[0])["ok"])
+                    && Convert
+                        .ToString(
+                            ((Dictionary<string, object>)((Dictionary<string, object>)renamedBatch[0])["result"])[
+                                "renamed"
+                            ]
+                        )
+                        .EndsWith("/Batch_One_(GOV)_GEN_SAAR_05SEP2026.pdf", StringComparison.Ordinal),
+                "A batched rename must return the same per-file result as a single rename."
+            );
+            string batchLeaseFile = "Batch_Three_(GOV)_GEN_SAAR_06SEP2026.pdf";
+            File.WriteAllBytes(Path.Combine(incoming, batchLeaseFile), PdfBytes());
+            TimeSpan savedRecheck = PortableStorage.BatchLeaseRecheckInterval;
+            object[] leaseLostBatch;
+            try
+            {
+                PortableStorage.BatchLeaseRecheckInterval = TimeSpan.Zero;
+                leaseLostBatch = (object[])
+                    Json.DeserializeObject(
+                        storage.OrganizeEvidenceBatch(
+                            "layout",
+                            batchBody(
+                                new object[] { batchItem("Organizations/GOV/" + batchLeaseFile, "folder", "SAAR") }
+                            ),
+                            () => false
+                        )
+                    );
+            }
+            finally
+            {
+                PortableStorage.BatchLeaseRecheckInterval = savedRecheck;
+            }
+            Assert(
+                leaseLostBatch.Length == 1
+                    && Convert.ToBoolean(((Dictionary<string, object>)leaseLostBatch[0])["leaseLost"])
+                    && File.Exists(Path.Combine(incoming, batchLeaseFile)),
+                "Once the exclusive lease is lost, a batch must leave the remaining files untouched and say why."
+            );
+            File.Delete(Path.Combine(incoming, batchLeaseFile));
+            string actionBatchFile = "Batch_Four_(GOV)_GEN_SAAR_07SEP2026.pdf";
+            File.WriteAllBytes(Path.Combine(incoming, actionBatchFile), PdfBytes());
+            object[] actionBatch = (object[])
+                Json.DeserializeObject(
+                    storage.EvidenceActionBatch(
+                        "layout",
+                        batchBody(
+                            new object[]
+                            {
+                                new Dictionary<string, object>
+                                {
+                                    { "action", "compress" },
+                                    { "path", "Organizations/GOV/" + actionBatchFile },
+                                },
+                                new Dictionary<string, object>
+                                {
+                                    { "action", "delete" },
+                                    { "path", "Organizations/GOV/" + actionBatchFile },
+                                },
+                                new Dictionary<string, object>
+                                {
+                                    { "action", "rework" },
+                                    { "path", "Organizations/GOV/Missing_File_(GOV)_GEN_SAAR_08SEP2026.pdf" },
+                                },
+                            }
+                        ),
+                        () => true
+                    )
+                );
+            var actionCompressed = (Dictionary<string, object>)actionBatch[0];
+            var actionUnsupported = (Dictionary<string, object>)actionBatch[1];
+            var actionMissing = (Dictionary<string, object>)actionBatch[2];
+            Assert(
+                actionBatch.Length == 3
+                    && Convert.ToBoolean(actionCompressed["ok"])
+                    && Convert
+                        .ToString(((Dictionary<string, object>)actionCompressed["result"])["compressed"])
+                        .EndsWith(actionBatchFile + ".zip", StringComparison.Ordinal)
+                    && !Convert.ToBoolean(actionUnsupported["ok"])
+                    && Convert.ToString(actionUnsupported["error"]).Contains("not supported")
+                    && !Convert.ToBoolean(actionMissing["ok"]),
+                "An evidence action batch must run allowlisted single-file actions in order, reject any other action, and keep each file's own error."
+            );
+            bool rejectedOversizedBatch = false;
+            try
+            {
+                storage.OrganizeEvidenceBatch(
+                    "layout",
+                    batchBody(
+                        Enumerable
+                            .Range(0, PortableStorage.EvidenceMoveBatchLimit + 1)
+                            .Select(index =>
+                                (object)batchItem("Organizations/GOV/file" + index + ".pdf", "folder", "SAAR")
+                            )
+                            .ToArray()
+                    ),
+                    () => true
+                );
+            }
+            catch (InvalidDataException)
+            {
+                rejectedOversizedBatch = true;
+            }
+            Assert(
+                rejectedOversizedBatch
+                    && LauncherPolicy.RequestBodyLimit("/api/storage/system/organize-batch", "POST") == 256L * 1024
+                    && LauncherPolicy.RequestBodyLimit("/api/storage/system/normalize-batch", "POST") == 256L * 1024
+                    && LauncherPolicy.StorageActionRequiresLease("organize-batch", "POST")
+                    && LauncherPolicy.StorageActionRequiresSerialization("normalize-batch")
+                    && !LauncherPolicy.ReadOnlyStorageActionAllowed("organize-batch", "POST"),
+                "Evidence batches must be bounded, lease-protected, serialized, and blocked in Read-Only access."
+            );
             storage.ReleaseLease("layout", "layout-session");
-            string remapA = Path.Combine(parent, "workspace-watcher-remap-a"), remapB = Path.Combine(parent, "workspace-watcher-remap-b");Directory.CreateDirectory(remapA);Directory.CreateDirectory(remapB);
-            Assert(storage.MapForFullSession("workspace-watcher-remap", remapA, "workspace-watcher-remap-session"), "The workspace-watcher remap test must acquire its first isolated mapping.");string oldRemapWorkspace = storage.LocalWorkspacePath("workspace-watcher-remap");storage.ReleaseLease("workspace-watcher-remap", "workspace-watcher-remap-session");
-            Assert(storage.MapForFullSession("workspace-watcher-remap", remapB, "workspace-watcher-remap-session"), "The workspace-watcher remap test must acquire its replacement mapping.");string currentRemapWorkspace = storage.LocalWorkspacePath("workspace-watcher-remap");FieldInfo watcherRootsField = typeof(PortableStorage).GetField("workspaceStatusWatcherRoots", BindingFlags.Instance | BindingFlags.NonPublic);var watcherRoots = (Dictionary<string, string>)watcherRootsField.GetValue(storage);Assert(!String.Equals(oldRemapWorkspace, currentRemapWorkspace, StringComparison.OrdinalIgnoreCase) && String.Equals(watcherRoots["workspace-watcher-remap"], currentRemapWorkspace, StringComparison.OrdinalIgnoreCase), "Remapping a system must dispose its old local watcher and bind review tracking to the replacement workspace.");MethodInfo markWorkspaceChanged = typeof(PortableStorage).GetMethod("MarkLocalWorkspaceChanged", BindingFlags.Instance | BindingFlags.NonPublic);markWorkspaceChanged.Invoke(storage, new object[] { "workspace-watcher-remap", oldRemapWorkspace });Assert(!File.Exists(Path.Combine(oldRemapWorkspace, "System", "workspace-review-required.flag")), "A callback from the disposed watcher must not mark the prior workspace after remapping.");storage.ReleaseLease("workspace-watcher-remap", "workspace-watcher-remap-session");
+            string remapA = Path.Combine(parent, "workspace-watcher-remap-a"),
+                remapB = Path.Combine(parent, "workspace-watcher-remap-b");
+            Directory.CreateDirectory(remapA);
+            Directory.CreateDirectory(remapB);
+            Assert(
+                storage.MapForFullSession("workspace-watcher-remap", remapA, "workspace-watcher-remap-session"),
+                "The workspace-watcher remap test must acquire its first isolated mapping."
+            );
+            string oldRemapWorkspace = storage.LocalWorkspacePath("workspace-watcher-remap");
+            storage.ReleaseLease("workspace-watcher-remap", "workspace-watcher-remap-session");
+            Assert(
+                storage.MapForFullSession("workspace-watcher-remap", remapB, "workspace-watcher-remap-session"),
+                "The workspace-watcher remap test must acquire its replacement mapping."
+            );
+            string currentRemapWorkspace = storage.LocalWorkspacePath("workspace-watcher-remap");
+            FieldInfo watcherRootsField = typeof(PortableStorage).GetField(
+                "workspaceStatusWatcherRoots",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            );
+            var watcherRoots = (Dictionary<string, string>)watcherRootsField.GetValue(storage);
+            Assert(
+                !String.Equals(oldRemapWorkspace, currentRemapWorkspace, StringComparison.OrdinalIgnoreCase)
+                    && String.Equals(
+                        watcherRoots["workspace-watcher-remap"],
+                        currentRemapWorkspace,
+                        StringComparison.OrdinalIgnoreCase
+                    ),
+                "Remapping a system must dispose its old local watcher and bind review tracking to the replacement workspace."
+            );
+            MethodInfo markWorkspaceChanged = typeof(PortableStorage).GetMethod(
+                "MarkLocalWorkspaceChanged",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            );
+            markWorkspaceChanged.Invoke(storage, new object[] { "workspace-watcher-remap", oldRemapWorkspace });
+            Assert(
+                !File.Exists(Path.Combine(oldRemapWorkspace, "System", "workspace-review-required.flag")),
+                "A callback from the disposed watcher must not mark the prior workspace after remapping."
+            );
+            storage.ReleaseLease("workspace-watcher-remap", "workspace-watcher-remap-session");
         }
         using (var reopened = new PortableStorage("DOMAIN\\layout", cache))
         {
-            reopened.MapReadOnly("layout", shared);Assert(reopened.ReadRelativeFile("layout", cachedPath).SequenceEqual(cachedBytes) && reopened.ReadRelativeFile("layout", retainedPath).Length > 0, "Staged and published evidence associations must remain readable after a launcher restart.");
+            reopened.MapReadOnly("layout", shared);
+            Assert(
+                reopened.ReadRelativeFile("layout", cachedPath).SequenceEqual(cachedBytes)
+                    && reopened.ReadRelativeFile("layout", retainedPath).Length > 0,
+                "Staged and published evidence associations must remain readable after a launcher restart."
+            );
         }
     }
 
     public static int Main(string[] args)
     {
-        try { return RunTests(args); }
-        catch (Exception error) { Console.Error.WriteLine(error);return 1; }
+        try
+        {
+            return RunTests(args);
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(error);
+            return 1;
+        }
     }
 
     private static int RunTests(string[] args)
     {
-        if (args.Length != 1) throw new ArgumentException("A test directory is required.");
-        using (var auditTestKey = new RSACryptoServiceProvider(2048)) { auditTestKey.PersistKeyInCsp = false;PortableStorage.AuditSigningKeyOverrideForTests = auditTestKey.ExportCspBlob(true); }
-        MethodInfo optionalQueryValue = typeof(TrackerContext).GetMethod("OptionalQueryValue", BindingFlags.NonPublic | BindingFlags.Static);
+        if (args.Length != 1)
+            throw new ArgumentException("A test directory is required.");
+        using (var auditTestKey = new RSACryptoServiceProvider(2048))
+        {
+            auditTestKey.PersistKeyInCsp = false;
+            PortableStorage.AuditSigningKeyOverrideForTests = auditTestKey.ExportCspBlob(true);
+        }
+        MethodInfo optionalQueryValue = typeof(TrackerContext).GetMethod(
+            "OptionalQueryValue",
+            BindingFlags.NonPublic | BindingFlags.Static
+        );
         Assert(optionalQueryValue != null, "The launcher must expose its optional archive request-value parser.");
-        Assert(Convert.ToString(optionalQueryValue.Invoke(null, new object[] { "/api/storage/system/archive?path=file.pdf&filename=", "filename" })) == "", "An explicitly empty optional archive filename should use the source filename.");
-        Assert(optionalQueryValue.Invoke(null, new object[] { "/api/storage/system/archive?path=file.pdf", "filename" }) == null, "A missing optional archive filename must not reject an otherwise valid archive request.");
-        Assert(TrackerContext.ReadOnlyStorageActionAllowed("manifest", "GET") && TrackerContext.ReadOnlyStorageActionAllowed("operation-status", "GET") && TrackerContext.ReadOnlyStorageActionAllowed("file", "GET") && !TrackerContext.ReadOnlyStorageActionAllowed("file-location", "POST") && !TrackerContext.ReadOnlyStorageActionAllowed("performance", "GET") && !TrackerContext.ReadOnlyStorageActionAllowed("diagnostics", "GET") && TrackerContext.ReadOnlyStorageActionAllowed("audit-batch", "POST") && TrackerContext.ReadOnlyStorageActionAllowed("last-logon", "GET") && TrackerContext.ReadOnlyStorageActionAllowed("error-report", "POST") && TrackerContext.ReadOnlyStorageActionAllowed("backups", "GET") && TrackerContext.ReadOnlyStorageActionAllowed("restore-drill", "POST") && !TrackerContext.ReadOnlyStorageActionAllowed("restore", "POST") && !TrackerContext.ReadOnlyStorageActionAllowed("manifest", "POST") && !TrackerContext.ReadOnlyStorageActionAllowed("scan", "GET") && !TrackerContext.ReadOnlyStorageActionAllowed("evidence", "POST"), "Read-Only launcher enforcement should allow status lookup, prior-session review, verified backup inspection, non-destructive restore drills, operation reconciliation, sanitized diagnostics, local performance diagnostics, session/error logging, and auditing while rejecting restoration, File Explorer exposure, and every database, evidence, or Sync mutation.");
-        Assert(!LauncherPolicy.StorageActionUsesOperationReceipt("select") && !LauncherPolicy.StorageActionUsesOperationReceipt("select-readonly") && LauncherPolicy.StorageActionUsesOperationReceipt("workspace-publish"), "First mapping must not depend on or replay a system-scoped operation receipt.");
-        string[] mutationActions = { "manifest", "csv", "state-commit", "workspace-publish", "sync-pipeline", "scan", "archive", "rework", "compress", "organize", "evidence", "evidence-pdf", "report", "restore", "restore-active" };
-        foreach (string action in mutationActions) Assert(!TrackerContext.ReadOnlyStorageActionAllowed(action, action == "scan" ? "GET" : "POST") && TrackerContext.StorageActionRequiresLease(action, action == "scan" ? "GET" : "POST"), "Mutation policy drifted for " + action + ".");
-        Assert(TrackerContext.StorageActionDisplayName("workspace-publish?ignored=1") == "workspace publish", "Busy-storage diagnostics should name the active operation without exposing query values.");
-        Assert(!TrackerContext.ShutdownShouldExit("operator-logoff", TimeSpan.FromSeconds(30), true, false, false, false), "An active storage operation must receive its bounded graceful-shutdown window.");
-        Assert(!TrackerContext.ShutdownShouldExit("operator-logoff", TimeSpan.FromHours(8), true, false, false, false), "An active background publication must never be terminated by the shutdown clock.");
-        Assert(TrackerContext.ShutdownShouldExit("operator-logoff", TimeSpan.FromSeconds(1), false, true, true, true), "A fully finalized operator logoff should exit immediately after the browser confirms readiness.");
-        Assert(TrackerContext.ShutdownShouldExit("operator-exit", TimeSpan.FromSeconds(2), false, true, true, false), "Tray Exit should close promptly after pending backups finish without waiting for a browser callback.");
-        Assert(!TrackerContext.ShutdownShouldExit("idle", TimeSpan.FromHours(8), true, false, false, false) && TrackerContext.ShutdownShouldExit("idle", TimeSpan.FromMinutes(3), false, true, true, false), "Idle shutdown must preserve active work and exit only after finalization completes.");
-        Assert(TrackerContext.RequestBodyLimit("/api/operator-profile", "POST") == 4L * 1024 && TrackerContext.RequestBodyLimit("/api/storage/system/audit", "POST") == 8L * 1024 && TrackerContext.RequestBodyLimit("/api/storage/system/audit-batch", "POST") == 5L * 1024 * 1024 && TrackerContext.RequestBodyLimit("/api/storage/system/workspace-status", "POST") == 4L * 1024 && TrackerContext.RequestBodyLimit("/api/storage/system/workspace-recovery-reset", "POST") == 4L * 1024 && TrackerContext.RequestBodyLimit("/api/storage/system/evidence?ignored=1", "POST") == 110L * 1024 * 1024 && TrackerContext.RequestBodyLimit("/api/storage/system/scan", "POST") == 0 && TrackerContext.RequestBodyLimit("/api/storage/system/evidence", "GET") == 0, "Every launcher endpoint should have an explicit least-privilege request-body limit, independent of its query string.");
-        Assert(PortableStorage.ValidApplicationVersion(PortableStorage.CurrentApplicationVersion) && PortableStorage.CompareApplicationVersions("1.3.17", "1.3.16") > 0, "The launcher must enforce a deterministic semantic client-version policy before allowing an older editor to overwrite a newer database.");
+        Assert(
+            Convert.ToString(
+                optionalQueryValue.Invoke(
+                    null,
+                    new object[] { "/api/storage/system/archive?path=file.pdf&filename=", "filename" }
+                )
+            ) == "",
+            "An explicitly empty optional archive filename should use the source filename."
+        );
+        Assert(
+            optionalQueryValue.Invoke(null, new object[] { "/api/storage/system/archive?path=file.pdf", "filename" })
+                == null,
+            "A missing optional archive filename must not reject an otherwise valid archive request."
+        );
+        Assert(
+            TrackerContext.ReadOnlyStorageActionAllowed("manifest", "GET")
+                && TrackerContext.ReadOnlyStorageActionAllowed("operation-status", "GET")
+                && TrackerContext.ReadOnlyStorageActionAllowed("file", "GET")
+                && !TrackerContext.ReadOnlyStorageActionAllowed("file-location", "POST")
+                && !TrackerContext.ReadOnlyStorageActionAllowed("performance", "GET")
+                && !TrackerContext.ReadOnlyStorageActionAllowed("diagnostics", "GET")
+                && TrackerContext.ReadOnlyStorageActionAllowed("audit-batch", "POST")
+                && TrackerContext.ReadOnlyStorageActionAllowed("last-logon", "GET")
+                && TrackerContext.ReadOnlyStorageActionAllowed("error-report", "POST")
+                && TrackerContext.ReadOnlyStorageActionAllowed("backups", "GET")
+                && TrackerContext.ReadOnlyStorageActionAllowed("restore-drill", "POST")
+                && !TrackerContext.ReadOnlyStorageActionAllowed("restore", "POST")
+                && !TrackerContext.ReadOnlyStorageActionAllowed("manifest", "POST")
+                && !TrackerContext.ReadOnlyStorageActionAllowed("scan", "GET")
+                && !TrackerContext.ReadOnlyStorageActionAllowed("evidence", "POST"),
+            "Read-Only launcher enforcement should allow status lookup, prior-session review, verified backup inspection, non-destructive restore drills, operation reconciliation, sanitized diagnostics, local performance diagnostics, session/error logging, and auditing while rejecting restoration, File Explorer exposure, and every database, evidence, or Sync mutation."
+        );
+        Assert(
+            !LauncherPolicy.StorageActionUsesOperationReceipt("select")
+                && !LauncherPolicy.StorageActionUsesOperationReceipt("select-readonly")
+                && LauncherPolicy.StorageActionUsesOperationReceipt("workspace-publish"),
+            "First mapping must not depend on or replay a system-scoped operation receipt."
+        );
+        string[] mutationActions =
+        {
+            "manifest",
+            "csv",
+            "state-commit",
+            "workspace-publish",
+            "sync-pipeline",
+            "scan",
+            "archive",
+            "rework",
+            "compress",
+            "organize",
+            "evidence",
+            "evidence-pdf",
+            "report",
+            "restore",
+            "restore-active",
+        };
+        foreach (string action in mutationActions)
+            Assert(
+                !TrackerContext.ReadOnlyStorageActionAllowed(action, action == "scan" ? "GET" : "POST")
+                    && TrackerContext.StorageActionRequiresLease(action, action == "scan" ? "GET" : "POST"),
+                "Mutation policy drifted for " + action + "."
+            );
+        Assert(
+            TrackerContext.StorageActionDisplayName("workspace-publish?ignored=1") == "workspace publish",
+            "Busy-storage diagnostics should name the active operation without exposing query values."
+        );
+        Assert(
+            !TrackerContext.ShutdownShouldExit("operator-logoff", TimeSpan.FromSeconds(30), true, false, false, false),
+            "An active storage operation must receive its bounded graceful-shutdown window."
+        );
+        Assert(
+            !TrackerContext.ShutdownShouldExit("operator-logoff", TimeSpan.FromHours(8), true, false, false, false),
+            "An active background publication must never be terminated by the shutdown clock."
+        );
+        Assert(
+            TrackerContext.ShutdownShouldExit("operator-logoff", TimeSpan.FromSeconds(1), false, true, true, true),
+            "A fully finalized operator logoff should exit immediately after the browser confirms readiness."
+        );
+        Assert(
+            TrackerContext.ShutdownShouldExit("operator-exit", TimeSpan.FromSeconds(2), false, true, true, false),
+            "Tray Exit should close promptly after pending backups finish without waiting for a browser callback."
+        );
+        Assert(
+            !TrackerContext.ShutdownShouldExit("idle", TimeSpan.FromHours(8), true, false, false, false)
+                && TrackerContext.ShutdownShouldExit("idle", TimeSpan.FromMinutes(3), false, true, true, false),
+            "Idle shutdown must preserve active work and exit only after finalization completes."
+        );
+        Assert(
+            TrackerContext.RequestBodyLimit("/api/operator-profile", "POST") == 4L * 1024
+                && TrackerContext.RequestBodyLimit("/api/storage/system/audit", "POST") == 8L * 1024
+                && TrackerContext.RequestBodyLimit("/api/storage/system/audit-batch", "POST") == 5L * 1024 * 1024
+                && TrackerContext.RequestBodyLimit("/api/storage/system/workspace-status", "POST") == 4L * 1024
+                && TrackerContext.RequestBodyLimit("/api/storage/system/workspace-recovery-reset", "POST") == 4L * 1024
+                && TrackerContext.RequestBodyLimit("/api/storage/system/evidence?ignored=1", "POST")
+                    == 110L * 1024 * 1024
+                && TrackerContext.RequestBodyLimit("/api/storage/system/scan", "POST") == 0
+                && TrackerContext.RequestBodyLimit("/api/storage/system/evidence", "GET") == 0,
+            "Every launcher endpoint should have an explicit least-privilege request-body limit, independent of its query string."
+        );
+        Assert(
+            PortableStorage.ValidApplicationVersion(PortableStorage.CurrentApplicationVersion)
+                && PortableStorage.CompareApplicationVersions("1.3.17", "1.3.16") > 0,
+            "The launcher must enforce a deterministic semantic client-version policy before allowing an older editor to overwrite a newer database."
+        );
         string root = Path.GetFullPath(args[0]);
         Directory.CreateDirectory(root);
-        string cleanInstallCache = Path.Combine(root, "clean-install-cache", "mappings.json"), cleanInstallShare = Path.Combine(root, "clean-install-share");Directory.CreateDirectory(cleanInstallShare);Directory.CreateDirectory(Path.GetDirectoryName(cleanInstallCache));
+        string cleanInstallCache = Path.Combine(root, "clean-install-cache", "mappings.json"),
+            cleanInstallShare = Path.Combine(root, "clean-install-share");
+        Directory.CreateDirectory(cleanInstallShare);
+        Directory.CreateDirectory(Path.GetDirectoryName(cleanInstallCache));
         using (var cleanInstallStorage = new PortableStorage("DOMAIN\\clean-install", cleanInstallCache))
         {
-            string cleanReplayResponse;Assert(!cleanInstallStorage.TryReplayOperation("clean-install", "11111111-1111-4111-8111-111111111111", "select", Sha256(Encoding.UTF8.GetBytes("clean-install")), out cleanReplayResponse), "A first folder mapping must not require an existing local operation-receipt directory.");
-            Assert(cleanInstallStorage.MapForFullSession("clean-install", cleanInstallShare, "clean-install-session") && cleanInstallStorage.FolderName("clean-install") == "clean-install-share", "A clean installation with no local workspace or mapping cache must bootstrap its first Full Access mapping.");
-            cleanInstallStorage.ReleaseLease("clean-install", "clean-install-session");cleanInstallStorage.ForgetMapping("clean-install");
+            string cleanReplayResponse;
+            Assert(
+                !cleanInstallStorage.TryReplayOperation(
+                    "clean-install",
+                    "11111111-1111-4111-8111-111111111111",
+                    "select",
+                    Sha256(Encoding.UTF8.GetBytes("clean-install")),
+                    out cleanReplayResponse
+                ),
+                "A first folder mapping must not require an existing local operation-receipt directory."
+            );
+            Assert(
+                cleanInstallStorage.MapForFullSession("clean-install", cleanInstallShare, "clean-install-session")
+                    && cleanInstallStorage.FolderName("clean-install") == "clean-install-share",
+                "A clean installation with no local workspace or mapping cache must bootstrap its first Full Access mapping."
+            );
+            cleanInstallStorage.ReleaseLease("clean-install", "clean-install-session");
+            cleanInstallStorage.ForgetMapping("clean-install");
         }
-        string reparseRoot = Path.Combine(root, "reparse-path-test"), reparseChild = Path.Combine(reparseRoot, "junction"), reparseTarget = Path.Combine(reparseChild, "evidence.pdf");Directory.CreateDirectory(reparseChild);File.WriteAllBytes(reparseTarget, PdfBytes());bool reparseRejected = false;
-        try { PortableStorage.ReparseTagOverrideForTests = path => String.Equals(path, reparseChild, StringComparison.OrdinalIgnoreCase) ? (uint?)0xA000000C : null;PortableStorage.EnsureReparseSafePath(reparseRoot, reparseTarget); }
-        catch (UnauthorizedAccessException) { reparseRejected = true; }
-        finally { PortableStorage.ReparseTagOverrideForTests = null; }
-        Assert(reparseRejected, "Direct path operations must reject a symbolic-link or junction component even when lexical containment passes.");
-        try { PortableStorage.ReparseTagOverrideForTests = path => String.Equals(path, reparseChild, StringComparison.OrdinalIgnoreCase) ? (uint?)0x9000001A : null;PortableStorage.EnsureReparseSafePath(reparseRoot, reparseTarget); }
-        finally { PortableStorage.ReparseTagOverrideForTests = null; }
+        string reparseRoot = Path.Combine(root, "reparse-path-test"),
+            reparseChild = Path.Combine(reparseRoot, "junction"),
+            reparseTarget = Path.Combine(reparseChild, "evidence.pdf");
+        Directory.CreateDirectory(reparseChild);
+        File.WriteAllBytes(reparseTarget, PdfBytes());
+        bool reparseRejected = false;
+        try
+        {
+            PortableStorage.ReparseTagOverrideForTests = path =>
+                String.Equals(path, reparseChild, StringComparison.OrdinalIgnoreCase) ? (uint?)0xA000000C : null;
+            PortableStorage.EnsureReparseSafePath(reparseRoot, reparseTarget);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            reparseRejected = true;
+        }
+        finally
+        {
+            PortableStorage.ReparseTagOverrideForTests = null;
+        }
+        Assert(
+            reparseRejected,
+            "Direct path operations must reject a symbolic-link or junction component even when lexical containment passes."
+        );
+        try
+        {
+            PortableStorage.ReparseTagOverrideForTests = path =>
+                String.Equals(path, reparseChild, StringComparison.OrdinalIgnoreCase) ? (uint?)0x9000001A : null;
+            PortableStorage.EnsureReparseSafePath(reparseRoot, reparseTarget);
+        }
+        finally
+        {
+            PortableStorage.ReparseTagOverrideForTests = null;
+        }
         RunStorageEnumerationFuzz(Path.GetDirectoryName(root));
         RunLocalDatabaseScanBoundary(Path.GetDirectoryName(root));
         RunLegacyWorkspaceRecovery(Path.GetDirectoryName(root));
@@ -995,168 +4926,1001 @@ internal static class PortableStorageTests
         RunPublicationRecovery(Path.GetDirectoryName(root));
         RunSingleSystemMappingCache(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
-        string compatibilityRoot = Path.Combine(root, "write-compatibility"), compatibilityCache = Path.Combine(root, "write-compatibility-mappings.json");
+        string compatibilityRoot = Path.Combine(root, "write-compatibility"),
+            compatibilityCache = Path.Combine(root, "write-compatibility-mappings.json");
         Directory.CreateDirectory(compatibilityRoot);
         using (var compatibilityStorage = new PortableStorage("DOMAIN\\compatibility-operator", compatibilityCache))
         {
-            Assert(compatibilityStorage.MapForFullSession("compatibility-key", compatibilityRoot, "compatibility-session"), "Full Access mapping should acquire its exclusive lease before initializing the selected folder, including on filesystems that require compatible buffered I/O.");
-            var compatibilityDatabase = (Dictionary<string, object>)Json.DeserializeObject(Database("compatibility@example.mil"));((Dictionary<string, object>)((object[])compatibilityDatabase["systems"])[0])["organization"] = "SYSTEM-METADATA-ONLY";
-            byte[] compatibilityState = Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", compatibilityDatabase }, { "csv", "header\nvalue" } }));
+            Assert(
+                compatibilityStorage.MapForFullSession("compatibility-key", compatibilityRoot, "compatibility-session"),
+                "Full Access mapping should acquire its exclusive lease before initializing the selected folder, including on filesystems that require compatible buffered I/O."
+            );
+            var compatibilityDatabase =
+                (Dictionary<string, object>)Json.DeserializeObject(Database("compatibility@example.mil"));
+            ((Dictionary<string, object>)((object[])compatibilityDatabase["systems"])[0])["organization"] =
+                "SYSTEM-METADATA-ONLY";
+            byte[] compatibilityState = Encoding.UTF8.GetBytes(
+                Json.Serialize(
+                    new Dictionary<string, object> { { "database", compatibilityDatabase }, { "csv", "header\nvalue" } }
+                )
+            );
             compatibilityStorage.PublishWorkspace("compatibility-key", compatibilityState);
-            string protectedWorkspace = compatibilityStorage.LocalWorkspacePath("compatibility-key"), protectedDatabasePath = Path.Combine(protectedWorkspace, "System", "information-system-user-tracker.local.json"), protectedDatabaseText = File.ReadAllText(protectedDatabasePath, Encoding.UTF8);
-            Assert(protectedDatabaseText.Contains("DPAPI-CurrentUser") && !protectedDatabaseText.Contains("compatibility@example.mil"), "The local working database must be protected with Windows DPAPI and must not expose user data as plaintext.");
-            Assert(Directory.Exists(Path.Combine(protectedWorkspace, "Organizations", "GOV")) && !Directory.Exists(Path.Combine(protectedWorkspace, "Organizations", "SYSTEM-METADATA-ONLY")) && !Directory.Exists(Path.Combine(compatibilityRoot, "Organizations", "SYSTEM-METADATA-ONLY")), "The information-system Organization field must not create a local or shared organization folder; only actual user organizations or operator-created folders do.");
-            Assert(!File.Exists(Path.Combine(protectedWorkspace, "System", "workspace-publication.json")), "A successful publication must remove its protected recovery journal.");
-            var invalidEnvelope = (Dictionary<string, object>)Json.DeserializeObject(Encoding.UTF8.GetString(compatibilityState));
+            string protectedWorkspace = compatibilityStorage.LocalWorkspacePath("compatibility-key"),
+                protectedDatabasePath = Path.Combine(
+                    protectedWorkspace,
+                    "System",
+                    "information-system-user-tracker.local.json"
+                ),
+                protectedDatabaseText = File.ReadAllText(protectedDatabasePath, Encoding.UTF8);
+            Assert(
+                protectedDatabaseText.Contains("DPAPI-CurrentUser")
+                    && !protectedDatabaseText.Contains("compatibility@example.mil"),
+                "The local working database must be protected with Windows DPAPI and must not expose user data as plaintext."
+            );
+            Assert(
+                Directory.Exists(Path.Combine(protectedWorkspace, "Organizations", "GOV"))
+                    && !Directory.Exists(Path.Combine(protectedWorkspace, "Organizations", "SYSTEM-METADATA-ONLY"))
+                    && !Directory.Exists(Path.Combine(compatibilityRoot, "Organizations", "SYSTEM-METADATA-ONLY")),
+                "The information-system Organization field must not create a local or shared organization folder; only actual user organizations or operator-created folders do."
+            );
+            Assert(
+                !File.Exists(Path.Combine(protectedWorkspace, "System", "workspace-publication.json")),
+                "A successful publication must remove its protected recovery journal."
+            );
+            var invalidEnvelope =
+                (Dictionary<string, object>)Json.DeserializeObject(Encoding.UTF8.GetString(compatibilityState));
             var invalidDatabase = (Dictionary<string, object>)invalidEnvelope["database"];
             var invalidUsers = (object[])invalidDatabase["users"];
             ((Dictionary<string, object>)invalidUsers[0])["roles"] = new object[] { "Administrator" };
             bool invalidSchemaRejected = false;
-            try { compatibilityStorage.SaveSystemState("compatibility-key", Encoding.UTF8.GetBytes(Json.Serialize(invalidEnvelope))); }
-            catch (InvalidDataException) { invalidSchemaRejected = true; }
-            Assert(invalidSchemaRejected, "The storage boundary must reject an unsupported user role before changing the protected local database.");
-            var unsafePathEnvelope = (Dictionary<string, object>)Json.DeserializeObject(Encoding.UTF8.GetString(compatibilityState));
-            var unsafePathUser = (Dictionary<string, object>)((object[])((Dictionary<string, object>)unsafePathEnvelope["database"])["users"])[0];
-            unsafePathUser["artifacts"] = new object[] { new Dictionary<string, object> { { "kind", "SAAR" }, { "filename", "Shaw_Vivian_(GOV)_GEN_SAAR_24AUG2026.pdf.zip" }, { "path", "../outside.pdf.zip" }, { "source", "Sync" } } };
+            try
+            {
+                compatibilityStorage.SaveSystemState(
+                    "compatibility-key",
+                    Encoding.UTF8.GetBytes(Json.Serialize(invalidEnvelope))
+                );
+            }
+            catch (InvalidDataException)
+            {
+                invalidSchemaRejected = true;
+            }
+            Assert(
+                invalidSchemaRejected,
+                "The storage boundary must reject an unsupported user role before changing the protected local database."
+            );
+            var unsafePathEnvelope =
+                (Dictionary<string, object>)Json.DeserializeObject(Encoding.UTF8.GetString(compatibilityState));
+            var unsafePathUser =
+                (Dictionary<string, object>)
+                    ((object[])((Dictionary<string, object>)unsafePathEnvelope["database"])["users"])[0];
+            unsafePathUser["artifacts"] = new object[]
+            {
+                new Dictionary<string, object>
+                {
+                    { "kind", "SAAR" },
+                    { "filename", "Shaw_Vivian_(GOV)_GEN_SAAR_24AUG2026.pdf.zip" },
+                    { "path", "../outside.pdf.zip" },
+                    { "source", "Sync" },
+                },
+            };
             bool unsafePathRejected = false;
-            try { compatibilityStorage.SaveSystemState("compatibility-key", Encoding.UTF8.GetBytes(Json.Serialize(unsafePathEnvelope))); }
-            catch (InvalidDataException) { unsafePathRejected = true; }
-            Assert(unsafePathRejected, "The storage boundary must reject artifact traversal paths before changing the protected local database.");
-            string publishedName = "Published_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip", publishedExpectedRelative = "Organizations/GOV/GOV DoD Cyber Cert/" + publishedName;byte[] publishedBytes = EvidenceZip(publishedName.Substring(0, publishedName.Length - 4), PdfBytes());compatibilityStorage.StoreEvidence("compatibility-key", "GOV", "DoD Cyber Cert", publishedName, publishedBytes);Dictionary<string, object> compatibilityUser = (Dictionary<string, object>)((object[])compatibilityDatabase["users"])[0];compatibilityUser["artifacts"] = new object[] { new Dictionary<string, object> { { "kind", "DoD Cyber Cert" }, { "filename", publishedName }, { "path", publishedExpectedRelative }, { "sha256", Sha256(publishedBytes) } } };compatibilityState = Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", compatibilityDatabase }, { "csv", PublicationCsv("GOV", publishedName) } }));compatibilityStorage.PublishWorkspace("compatibility-key", compatibilityState);Dictionary<string, object> publishedScan = (Dictionary<string, object>)Json.DeserializeObject(compatibilityStorage.ScanWithJournal("compatibility-key", "publication-rules", true, "GOV", true));Dictionary<string, object> publishedItem = ((object[])publishedScan["items"]).Cast<Dictionary<string, object>>().Single(item => String.Equals(Convert.ToString(item["name"]), publishedName, StringComparison.Ordinal));string publishedRelative = Convert.ToString(publishedItem["path"], CultureInfo.InvariantCulture), publicationCatalog = Path.Combine(compatibilityRoot, "System", "Publication Receipts", "published-evidence.json"), publicationShardDirectory = Path.Combine(compatibilityRoot, "System", "Publication Receipts", "Organization Shards");Assert(publishedItem.ContainsKey("externalSharedAddition") && !Convert.ToBoolean(publishedItem["externalSharedAddition"], CultureInfo.InvariantCulture) && File.Exists(publicationCatalog) && File.ReadAllText(publicationCatalog).Contains("organization-sharded-v1") && Directory.EnumerateFiles(publicationShardDirectory, "published-*.json").Count() == 1, "Evidence copied and verified by local-workspace publication should retain an organization-sharded receipt and must not be flagged as a direct shared-drive addition.");
-            string publicationShard = Directory.EnumerateFiles(publicationShardDirectory, "published-*.json").Single();File.AppendAllText(publicationShard, "tampered");string recoveredName = "Published_User_(GOV)_User_Agreement_24AUG2026.pdf.zip", recoveredRelative = "Organizations/GOV/GOV User Agreement/" + recoveredName;byte[] recoveredBytes = EvidenceZip(recoveredName.Substring(0, recoveredName.Length - 4), PdfBytes());compatibilityStorage.StoreEvidence("compatibility-key", "GOV", "User Agreement", recoveredName, recoveredBytes);compatibilityUser["artifacts"] = ((object[])compatibilityUser["artifacts"]).Concat(new object[] { new Dictionary<string, object> { { "kind", "User Agreement" }, { "filename", recoveredName }, { "path", recoveredRelative }, { "sha256", Sha256(recoveredBytes) } } }).ToArray();compatibilityState = Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", compatibilityDatabase }, { "csv", PublicationCsv("GOV", recoveredName) } }));Dictionary<string, object> repairedPublication = (Dictionary<string, object>)Json.DeserializeObject(compatibilityStorage.PublishWorkspace("compatibility-key", compatibilityState));string repairWarnings = String.Join(" | ", ((object[])repairedPublication["completionErrors"]).Select(Convert.ToString));Dictionary<string, object> repairedCatalog = (Dictionary<string, object>)Json.DeserializeObject(File.ReadAllText(publicationCatalog, Encoding.UTF8)), repairedReference = (Dictionary<string, object>)((object[])repairedCatalog["shards"])[0];string repairedShard = Path.Combine(publicationShardDirectory, Convert.ToString(repairedReference["file"], CultureInfo.InvariantCulture));Assert(repairWarnings.Contains("Recovered the GOV publication-receipt cache") && String.Equals(Sha256(File.ReadAllBytes(repairedShard)), Convert.ToString(repairedReference["sha256"], CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase) && File.ReadAllText(repairedShard, Encoding.UTF8).Contains(publishedName) && File.ReadAllText(repairedShard, Encoding.UTF8).Contains(recoveredName), "A corrupt organization publication-receipt shard must be rebuilt from verified database references and the current staged publication without blocking Session Commit.");
-            string openedLocation = compatibilityStorage.EvidenceLocation("compatibility-key", publishedRelative), openedWorkspace = compatibilityStorage.LocalWorkspacePath("compatibility-key");Assert(File.Exists(openedLocation) && (openedLocation.StartsWith(compatibilityRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || openedLocation.StartsWith(openedWorkspace + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)), "Opening an evidence location should resolve the verified current file beneath the mapped or protected local root without reading it into the browser.");bool unsafeLocationRejected = false;try { compatibilityStorage.EvidenceLocation("compatibility-key", "../outside.pdf"); } catch (Exception error) { unsafeLocationRejected = error is UnauthorizedAccessException || error is InvalidDataException; }Assert(unsafeLocationRejected, "Opening an evidence location must reject traversal outside the mapped system folder.");
+            try
+            {
+                compatibilityStorage.SaveSystemState(
+                    "compatibility-key",
+                    Encoding.UTF8.GetBytes(Json.Serialize(unsafePathEnvelope))
+                );
+            }
+            catch (InvalidDataException)
+            {
+                unsafePathRejected = true;
+            }
+            Assert(
+                unsafePathRejected,
+                "The storage boundary must reject artifact traversal paths before changing the protected local database."
+            );
+            string publishedName = "Published_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip",
+                publishedExpectedRelative = "Organizations/GOV/GOV DoD Cyber Cert/" + publishedName;
+            byte[] publishedBytes = EvidenceZip(publishedName.Substring(0, publishedName.Length - 4), PdfBytes());
+            compatibilityStorage.StoreEvidence(
+                "compatibility-key",
+                "GOV",
+                "DoD Cyber Cert",
+                publishedName,
+                publishedBytes
+            );
+            Dictionary<string, object> compatibilityUser =
+                (Dictionary<string, object>)((object[])compatibilityDatabase["users"])[0];
+            compatibilityUser["artifacts"] = new object[]
+            {
+                new Dictionary<string, object>
+                {
+                    { "kind", "DoD Cyber Cert" },
+                    { "filename", publishedName },
+                    { "path", publishedExpectedRelative },
+                    { "sha256", Sha256(publishedBytes) },
+                },
+            };
+            compatibilityState = Encoding.UTF8.GetBytes(
+                Json.Serialize(
+                    new Dictionary<string, object>
+                    {
+                        { "database", compatibilityDatabase },
+                        { "csv", PublicationCsv("GOV", publishedName) },
+                    }
+                )
+            );
+            compatibilityStorage.PublishWorkspace("compatibility-key", compatibilityState);
+            Dictionary<string, object> publishedScan =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        compatibilityStorage.ScanWithJournal(
+                            "compatibility-key",
+                            "publication-rules",
+                            true,
+                            "GOV",
+                            true
+                        )
+                    );
+            Dictionary<string, object> publishedItem = ((object[])publishedScan["items"])
+                .Cast<Dictionary<string, object>>()
+                .Single(item => String.Equals(Convert.ToString(item["name"]), publishedName, StringComparison.Ordinal));
+            string publishedRelative = Convert.ToString(publishedItem["path"], CultureInfo.InvariantCulture),
+                publicationCatalog = Path.Combine(
+                    compatibilityRoot,
+                    "System",
+                    "Publication Receipts",
+                    "published-evidence.json"
+                ),
+                publicationShardDirectory = Path.Combine(
+                    compatibilityRoot,
+                    "System",
+                    "Publication Receipts",
+                    "Organization Shards"
+                );
+            Assert(
+                publishedItem.ContainsKey("externalSharedAddition")
+                    && !Convert.ToBoolean(publishedItem["externalSharedAddition"], CultureInfo.InvariantCulture)
+                    && File.Exists(publicationCatalog)
+                    && File.ReadAllText(publicationCatalog).Contains("organization-sharded-v1")
+                    && Directory.EnumerateFiles(publicationShardDirectory, "published-*.json").Count() == 1,
+                "Evidence copied and verified by local-workspace publication should retain an organization-sharded receipt and must not be flagged as a direct shared-drive addition."
+            );
+            string publicationShard = Directory.EnumerateFiles(publicationShardDirectory, "published-*.json").Single();
+            File.AppendAllText(publicationShard, "tampered");
+            string recoveredName = "Published_User_(GOV)_User_Agreement_24AUG2026.pdf.zip",
+                recoveredRelative = "Organizations/GOV/GOV User Agreement/" + recoveredName;
+            byte[] recoveredBytes = EvidenceZip(recoveredName.Substring(0, recoveredName.Length - 4), PdfBytes());
+            compatibilityStorage.StoreEvidence(
+                "compatibility-key",
+                "GOV",
+                "User Agreement",
+                recoveredName,
+                recoveredBytes
+            );
+            compatibilityUser["artifacts"] = ((object[])compatibilityUser["artifacts"])
+                .Concat(
+                    new object[]
+                    {
+                        new Dictionary<string, object>
+                        {
+                            { "kind", "User Agreement" },
+                            { "filename", recoveredName },
+                            { "path", recoveredRelative },
+                            { "sha256", Sha256(recoveredBytes) },
+                        },
+                    }
+                )
+                .ToArray();
+            compatibilityState = Encoding.UTF8.GetBytes(
+                Json.Serialize(
+                    new Dictionary<string, object>
+                    {
+                        { "database", compatibilityDatabase },
+                        { "csv", PublicationCsv("GOV", recoveredName) },
+                    }
+                )
+            );
+            Dictionary<string, object> repairedPublication =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        compatibilityStorage.PublishWorkspace("compatibility-key", compatibilityState)
+                    );
+            string repairWarnings = String.Join(
+                " | ",
+                ((object[])repairedPublication["completionErrors"]).Select(Convert.ToString)
+            );
+            Dictionary<string, object> repairedCatalog =
+                    (Dictionary<string, object>)
+                        Json.DeserializeObject(File.ReadAllText(publicationCatalog, Encoding.UTF8)),
+                repairedReference = (Dictionary<string, object>)((object[])repairedCatalog["shards"])[0];
+            string repairedShard = Path.Combine(
+                publicationShardDirectory,
+                Convert.ToString(repairedReference["file"], CultureInfo.InvariantCulture)
+            );
+            Assert(
+                repairWarnings.Contains("Recovered the GOV publication-receipt cache")
+                    && String.Equals(
+                        Sha256(File.ReadAllBytes(repairedShard)),
+                        Convert.ToString(repairedReference["sha256"], CultureInfo.InvariantCulture),
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                    && File.ReadAllText(repairedShard, Encoding.UTF8).Contains(publishedName)
+                    && File.ReadAllText(repairedShard, Encoding.UTF8).Contains(recoveredName),
+                "A corrupt organization publication-receipt shard must be rebuilt from verified database references and the current staged publication without blocking Session Commit."
+            );
+            string openedLocation = compatibilityStorage.EvidenceLocation("compatibility-key", publishedRelative),
+                openedWorkspace = compatibilityStorage.LocalWorkspacePath("compatibility-key");
+            Assert(
+                File.Exists(openedLocation)
+                    && (
+                        openedLocation.StartsWith(
+                            compatibilityRoot + Path.DirectorySeparatorChar,
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                        || openedLocation.StartsWith(
+                            openedWorkspace + Path.DirectorySeparatorChar,
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                    ),
+                "Opening an evidence location should resolve the verified current file beneath the mapped or protected local root without reading it into the browser."
+            );
+            bool unsafeLocationRejected = false;
+            try
+            {
+                compatibilityStorage.EvidenceLocation("compatibility-key", "../outside.pdf");
+            }
+            catch (Exception error)
+            {
+                unsafeLocationRejected = error is UnauthorizedAccessException || error is InvalidDataException;
+            }
+            Assert(
+                unsafeLocationRejected,
+                "Opening an evidence location must reject traversal outside the mapped system folder."
+            );
             compatibilityStorage.FinalizeMappedBackups();
-            string compatibilityManifest = Path.Combine(compatibilityRoot, "System", "information-system-user-tracker.json"), compatibilityCsv = Path.Combine(compatibilityRoot, "System", "backup", "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv"), compatibilityLocalManifest = Path.Combine(protectedWorkspace, "System", "information-system-user-tracker.local.json");DateTime manifestWrite = File.GetLastWriteTimeUtc(compatibilityManifest), csvWrite = File.GetLastWriteTimeUtc(compatibilityCsv);string localManifestHash = Sha256(File.ReadAllBytes(compatibilityLocalManifest)), unchangedCommit = compatibilityStorage.SaveSystemState("compatibility-key", compatibilityState);
-            Assert(unchangedCommit.Contains("\"unchanged\":true") && unchangedCommit.Contains("\"sharedCommitPending\":false") && File.GetLastWriteTimeUtc(compatibilityManifest) == manifestWrite && File.GetLastWriteTimeUtc(compatibilityCsv) == csvWrite && Sha256(File.ReadAllBytes(compatibilityLocalManifest)) == localManifestHash, "An unchanged database commit should not rewrite the protected local database, shared manifest, snapshot, or daily CSV backup.");
+            string compatibilityManifest = Path.Combine(
+                    compatibilityRoot,
+                    "System",
+                    "information-system-user-tracker.json"
+                ),
+                compatibilityCsv = Path.Combine(
+                    compatibilityRoot,
+                    "System",
+                    "backup",
+                    "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv"
+                ),
+                compatibilityLocalManifest = Path.Combine(
+                    protectedWorkspace,
+                    "System",
+                    "information-system-user-tracker.local.json"
+                );
+            DateTime manifestWrite = File.GetLastWriteTimeUtc(compatibilityManifest),
+                csvWrite = File.GetLastWriteTimeUtc(compatibilityCsv);
+            string localManifestHash = Sha256(File.ReadAllBytes(compatibilityLocalManifest)),
+                unchangedCommit = compatibilityStorage.SaveSystemState("compatibility-key", compatibilityState);
+            Assert(
+                unchangedCommit.Contains("\"unchanged\":true")
+                    && unchangedCommit.Contains("\"sharedCommitPending\":false")
+                    && File.GetLastWriteTimeUtc(compatibilityManifest) == manifestWrite
+                    && File.GetLastWriteTimeUtc(compatibilityCsv) == csvWrite
+                    && Sha256(File.ReadAllBytes(compatibilityLocalManifest)) == localManifestHash,
+                "An unchanged database commit should not rewrite the protected local database, shared manifest, snapshot, or daily CSV backup."
+            );
             compatibilityStorage.AppendAudit("compatibility-key", "COMPATIBILITY WRITE TEST");
             compatibilityStorage.ReleaseLease("compatibility-key", "compatibility-session");
         }
-        Assert(File.Exists(Path.Combine(compatibilityRoot, "System", "information-system-user-tracker.json")) && File.Exists(Path.Combine(compatibilityRoot, "System", "information-system-user-tracker.json.sha256")) && !File.Exists(Path.Combine(compatibilityRoot, "information-system-user-tracker.json")) && File.Exists(Path.Combine(compatibilityRoot, "System", "backup", "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv")) && Directory.EnumerateFiles(Path.Combine(compatibilityRoot, "System", "Audit Logs"), "audit-*.jsonl").Any(), "Compatible buffered I/O should preserve the manifest, live checksum, backup, and audit writes beneath the System support folder.");
-        string readOnlyRoot = Path.Combine(root, "read-only-mapping"), readOnlySystem = Path.Combine(readOnlyRoot, "System"), readOnlyCache = Path.Combine(root, "read-only-mappings.json");Directory.CreateDirectory(readOnlySystem);File.WriteAllText(Path.Combine(readOnlySystem, "information-system-user-tracker.json"), Database("reader@example.mil"), Encoding.UTF8);
+        Assert(
+            File.Exists(Path.Combine(compatibilityRoot, "System", "information-system-user-tracker.json"))
+                && File.Exists(Path.Combine(compatibilityRoot, "System", "information-system-user-tracker.json.sha256"))
+                && !File.Exists(Path.Combine(compatibilityRoot, "information-system-user-tracker.json"))
+                && File.Exists(
+                    Path.Combine(
+                        compatibilityRoot,
+                        "System",
+                        "backup",
+                        "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv"
+                    )
+                )
+                && Directory
+                    .EnumerateFiles(Path.Combine(compatibilityRoot, "System", "Audit Logs"), "audit-*.jsonl")
+                    .Any(),
+            "Compatible buffered I/O should preserve the manifest, live checksum, backup, and audit writes beneath the System support folder."
+        );
+        string readOnlyRoot = Path.Combine(root, "read-only-mapping"),
+            readOnlySystem = Path.Combine(readOnlyRoot, "System"),
+            readOnlyCache = Path.Combine(root, "read-only-mappings.json");
+        Directory.CreateDirectory(readOnlySystem);
+        File.WriteAllText(
+            Path.Combine(readOnlySystem, "information-system-user-tracker.json"),
+            Database("reader@example.mil"),
+            Encoding.UTF8
+        );
         using (var readOnlyStorage = new PortableStorage("DOMAIN\\reader", readOnlyCache))
         {
             readOnlyStorage.MapReadOnly("read-only-key", readOnlyRoot);
-            Assert(readOnlyStorage.ReadManifest("read-only-key").Contains("reader@example.mil"), "Read-Only mapping should expose the existing validated manifest.");
+            Assert(
+                readOnlyStorage.ReadManifest("read-only-key").Contains("reader@example.mil"),
+                "Read-Only mapping should expose the existing validated manifest."
+            );
         }
-        Assert(!Directory.Exists(Path.Combine(readOnlyRoot, "Organizations")) && !Directory.Exists(Path.Combine(readOnlyRoot, "Template")) && !Directory.Exists(Path.Combine(readOnlyRoot, "System", "backup")) && !File.Exists(Path.Combine(readOnlySystem, "information-system-user-tracker.json.sha256")), "Read-Only mapping must not initialize, migrate, repair, checksum, or reorganize the selected shared folder.");
+        Assert(
+            !Directory.Exists(Path.Combine(readOnlyRoot, "Organizations"))
+                && !Directory.Exists(Path.Combine(readOnlyRoot, "Template"))
+                && !Directory.Exists(Path.Combine(readOnlyRoot, "System", "backup"))
+                && !File.Exists(Path.Combine(readOnlySystem, "information-system-user-tracker.json.sha256")),
+            "Read-Only mapping must not initialize, migrate, repair, checksum, or reorganize the selected shared folder."
+        );
         string legacyCache = Path.Combine(root, "legacy-folder-mappings.json");
-        File.WriteAllText(legacyCache, "{\"version\":1,\"lastSystemId\":\"legacy\",\"mappings\":[{\"systemId\":\"legacy\",\"path\":\"" + compatibilityRoot.Replace("\\", "\\\\") + "\"}]}", Encoding.UTF8);
-        using (var legacyStorage = new PortableStorage("DOMAIN\\operator", legacyCache)) Assert(!legacyStorage.CachedMappings().Contains("legacy"), "Version-1 development mapping caches should be ignored so a clean update cannot restore stale test systems.");
-        string localCacheRoot = Path.Combine(Path.GetDirectoryName(root), Path.GetFileName(root) + "-local-cache"), mappingCache = Path.Combine(localCacheRoot, "local-folder-mappings.json"), performanceCacheRoot = Path.Combine(localCacheRoot, "performance-cache");
-        string legacyAuditDirectory = Path.Combine(root, "Audit Logs");Directory.CreateDirectory(legacyAuditDirectory);File.WriteAllText(Path.Combine(legacyAuditDirectory, "audit-2020-01-01.txt"), "legacy audit record", Encoding.UTF8);
-        string legacyErrorDirectory = Path.Combine(root, "Error Reports");Directory.CreateDirectory(legacyErrorDirectory);File.WriteAllText(Path.Combine(legacyErrorDirectory, "legacy-error.txt"), "legacy error record", Encoding.UTF8);
-        File.WriteAllText(Path.Combine(root, "information-system-user-tracker.json"), Database("legacy-layout@example.mil"), Encoding.UTF8);
-        File.WriteAllText(Path.Combine(root, "tracker-document-renamer-queue.json"), "{\"version\":1,\"items\":[]}", Encoding.UTF8);
+        File.WriteAllText(
+            legacyCache,
+            "{\"version\":1,\"lastSystemId\":\"legacy\",\"mappings\":[{\"systemId\":\"legacy\",\"path\":\""
+                + compatibilityRoot.Replace("\\", "\\\\")
+                + "\"}]}",
+            Encoding.UTF8
+        );
+        using (var legacyStorage = new PortableStorage("DOMAIN\\operator", legacyCache))
+            Assert(
+                !legacyStorage.CachedMappings().Contains("legacy"),
+                "Version-1 development mapping caches should be ignored so a clean update cannot restore stale test systems."
+            );
+        string localCacheRoot = Path.Combine(Path.GetDirectoryName(root), Path.GetFileName(root) + "-local-cache"),
+            mappingCache = Path.Combine(localCacheRoot, "local-folder-mappings.json"),
+            performanceCacheRoot = Path.Combine(localCacheRoot, "performance-cache");
+        string legacyAuditDirectory = Path.Combine(root, "Audit Logs");
+        Directory.CreateDirectory(legacyAuditDirectory);
+        File.WriteAllText(
+            Path.Combine(legacyAuditDirectory, "audit-2020-01-01.txt"),
+            "legacy audit record",
+            Encoding.UTF8
+        );
+        string legacyErrorDirectory = Path.Combine(root, "Error Reports");
+        Directory.CreateDirectory(legacyErrorDirectory);
+        File.WriteAllText(Path.Combine(legacyErrorDirectory, "legacy-error.txt"), "legacy error record", Encoding.UTF8);
+        File.WriteAllText(
+            Path.Combine(root, "information-system-user-tracker.json"),
+            Database("legacy-layout@example.mil"),
+            Encoding.UTF8
+        );
+        File.WriteAllText(
+            Path.Combine(root, "tracker-document-renamer-queue.json"),
+            "{\"version\":1,\"items\":[]}",
+            Encoding.UTF8
+        );
         File.WriteAllText(Path.Combine(root, "tracker-active-session.json"), "{\"active\":true}", Encoding.UTF8);
         var storage = new PortableStorage("DOMAIN\\operator", mappingCache);
         storage.Map("mapping-key", root);
-        string syncCheckpoint = Json.Serialize(new Dictionary<string, object> { { "version", 1 }, { "systemId", "mapping-key" }, { "runId", "11111111-1111-4111-8111-111111111111" }, { "mode", "Daily Sync" }, { "scope", "Entire System" }, { "stage", "Discovery" }, { "startedAtUtc", "2026-10-21T12:00:00.000Z" }, { "updatedAtUtc", "2026-10-21T12:01:00.000Z" }, { "processed", 10 }, { "total", 20 }, { "message", "Discovery in progress." }, { "recoverable", true } });
-        Assert(storage.SaveSyncJob("mapping-key", Encoding.UTF8.GetBytes(syncCheckpoint)).Contains("\"saved\":true") && storage.ReadSyncJob("mapping-key").Contains("\"stage\":\"Discovery\""), "The DPAPI-protected Sync checkpoint should round-trip through strict validation.");storage.ClearSyncJob("mapping-key");Assert(storage.ReadSyncJob("mapping-key").Contains("\"checkpoint\":null"), "Clearing a completed Sync checkpoint should be idempotent.");
+        string syncCheckpoint = Json.Serialize(
+            new Dictionary<string, object>
+            {
+                { "version", 1 },
+                { "systemId", "mapping-key" },
+                { "runId", "11111111-1111-4111-8111-111111111111" },
+                { "mode", "Daily Sync" },
+                { "scope", "Entire System" },
+                { "stage", "Discovery" },
+                { "startedAtUtc", "2026-10-21T12:00:00.000Z" },
+                { "updatedAtUtc", "2026-10-21T12:01:00.000Z" },
+                { "processed", 10 },
+                { "total", 20 },
+                { "message", "Discovery in progress." },
+                { "recoverable", true },
+            }
+        );
+        Assert(
+            storage.SaveSyncJob("mapping-key", Encoding.UTF8.GetBytes(syncCheckpoint)).Contains("\"saved\":true")
+                && storage.ReadSyncJob("mapping-key").Contains("\"stage\":\"Discovery\""),
+            "The DPAPI-protected Sync checkpoint should round-trip through strict validation."
+        );
+        storage.ClearSyncJob("mapping-key");
+        Assert(
+            storage.ReadSyncJob("mapping-key").Contains("\"checkpoint\":null"),
+            "Clearing a completed Sync checkpoint should be idempotent."
+        );
         RunLastResultsStore(storage, root);
         RunSaarFormSetting(storage, root);
         RunSaarCopies(storage, root);
-        Assert(!File.Exists(Path.Combine(root, "information-system-user-tracker.json")) && File.Exists(Path.Combine(root, "System", "information-system-user-tracker.json")) && !File.Exists(Path.Combine(root, "tracker-document-renamer-queue.json")) && File.Exists(Path.Combine(root, "System", "tracker-document-renamer-queue.json")) && !File.Exists(Path.Combine(root, "tracker-active-session.json")) && File.Exists(Path.Combine(root, "System", "tracker-active-session.json")), "Mapping should migrate legacy operational JSON files into System without losing them.");
-        Assert(Directory.Exists(Path.Combine(root, "Organizations")), "Mapping should create the top-level Organizations folder.");
-        string templateDirectory = Path.Combine(root, "Template"), agreementTemplate = Path.Combine(templateDirectory, "Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf"), placeholderQualificationMemo = Path.Combine(templateDirectory, "Last_First_(Org)_8140_Qualification_Memo_DDMMMYYYY.pdf"), olderQualificationMemo = Path.Combine(templateDirectory, "Last_First_(Org)_8140_Qualification_Memo_01JAN2026.pdf"), currentQualificationMemo = Path.Combine(templateDirectory, "Last_First_(ORG)_8140_Qualification_Memo_26AUG2026.pdf");
+        Assert(
+            !File.Exists(Path.Combine(root, "information-system-user-tracker.json"))
+                && File.Exists(Path.Combine(root, "System", "information-system-user-tracker.json"))
+                && !File.Exists(Path.Combine(root, "tracker-document-renamer-queue.json"))
+                && File.Exists(Path.Combine(root, "System", "tracker-document-renamer-queue.json"))
+                && !File.Exists(Path.Combine(root, "tracker-active-session.json"))
+                && File.Exists(Path.Combine(root, "System", "tracker-active-session.json")),
+            "Mapping should migrate legacy operational JSON files into System without losing them."
+        );
+        Assert(
+            Directory.Exists(Path.Combine(root, "Organizations")),
+            "Mapping should create the top-level Organizations folder."
+        );
+        string templateDirectory = Path.Combine(root, "Template"),
+            agreementTemplate = Path.Combine(templateDirectory, "Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf"),
+            placeholderQualificationMemo = Path.Combine(
+                templateDirectory,
+                "Last_First_(Org)_8140_Qualification_Memo_DDMMMYYYY.pdf"
+            ),
+            olderQualificationMemo = Path.Combine(
+                templateDirectory,
+                "Last_First_(Org)_8140_Qualification_Memo_01JAN2026.pdf"
+            ),
+            currentQualificationMemo = Path.Combine(
+                templateDirectory,
+                "Last_First_(ORG)_8140_Qualification_Memo_26AUG2026.pdf"
+            );
         Assert(Directory.Exists(templateDirectory), "Mapping should create the top-level Template folder.");
         File.WriteAllBytes(Path.Combine(templateDirectory, "Ignore_Me.pdf"), PdfBytes());
-        bool missingAgreementTemplate = false;try { storage.ResolveUserAgreementTemplate("mapping-key"); } catch (FileNotFoundException) { missingAgreementTemplate = true; }
-        Assert(missingAgreementTemplate, "Unrelated Template-folder files must not be selected as the User Agreement attachment.");
+        bool missingAgreementTemplate = false;
+        try
+        {
+            storage.ResolveUserAgreementTemplate("mapping-key");
+        }
+        catch (FileNotFoundException)
+        {
+            missingAgreementTemplate = true;
+        }
+        Assert(
+            missingAgreementTemplate,
+            "Unrelated Template-folder files must not be selected as the User Agreement attachment."
+        );
         File.WriteAllBytes(agreementTemplate, PdfBytes());
-        Assert(String.Equals(storage.ResolveUserAgreementTemplate("mapping-key"), agreementTemplate, StringComparison.OrdinalIgnoreCase), "Only the exact User Agreement template filename should resolve for Outlook attachment.");
-        File.WriteAllBytes(Path.Combine(templateDirectory, "8140_Qualification_Memo 06OCT2026.pdf"), PdfBytes());bool missingQualificationMemo = false;try { storage.Resolve8140QualificationMemoTemplate("mapping-key"); } catch (FileNotFoundException) { missingQualificationMemo = true; }
-        Assert(missingQualificationMemo, "Unrelated and superseded Template-folder filenames must not be selected as the 8140 Qualification Memo attachment.");
+        Assert(
+            String.Equals(
+                storage.ResolveUserAgreementTemplate("mapping-key"),
+                agreementTemplate,
+                StringComparison.OrdinalIgnoreCase
+            ),
+            "Only the exact User Agreement template filename should resolve for Outlook attachment."
+        );
+        File.WriteAllBytes(Path.Combine(templateDirectory, "8140_Qualification_Memo 06OCT2026.pdf"), PdfBytes());
+        bool missingQualificationMemo = false;
+        try
+        {
+            storage.Resolve8140QualificationMemoTemplate("mapping-key");
+        }
+        catch (FileNotFoundException)
+        {
+            missingQualificationMemo = true;
+        }
+        Assert(
+            missingQualificationMemo,
+            "Unrelated and superseded Template-folder filenames must not be selected as the 8140 Qualification Memo attachment."
+        );
         File.WriteAllBytes(placeholderQualificationMemo, PdfBytes());
-        Assert(String.Equals(storage.Resolve8140QualificationMemoTemplate("mapping-key"), placeholderQualificationMemo, StringComparison.OrdinalIgnoreCase), "The displayed literal 8140 template placeholder filename should remain a usable fallback.");
-        File.WriteAllBytes(olderQualificationMemo, PdfBytes());File.WriteAllBytes(currentQualificationMemo, PdfBytes());
-        Assert(String.Equals(storage.Resolve8140QualificationMemoTemplate("mapping-key"), currentQualificationMemo, StringComparison.OrdinalIgnoreCase), "The newest dated 8140 Qualification Memo template should resolve across accepted date separators and take precedence over the literal placeholder.");
-        string stagedQualificationMemo = storage.StageOutlookTemplateAttachment("mapping-key", "8140-qualification-memo");
-        Assert(File.Exists(stagedQualificationMemo) && !stagedQualificationMemo.StartsWith(root, StringComparison.OrdinalIgnoreCase) && String.Equals(Path.GetFileName(stagedQualificationMemo), Path.GetFileName(currentQualificationMemo), StringComparison.OrdinalIgnoreCase) && File.ReadAllBytes(stagedQualificationMemo).SequenceEqual(File.ReadAllBytes(currentQualificationMemo)), "Outlook template attachments should be copied to a verified local temporary path while preserving the visible filename.");
-        string stagedQualificationDirectory = Path.GetDirectoryName(stagedQualificationMemo);File.Delete(stagedQualificationMemo);Directory.Delete(stagedQualificationDirectory, false);
-        string invalidQualificationMemo = Path.Combine(templateDirectory, "Last_First_(Org)_8140_Qualification_Memo-27AUG2026.pdf");File.WriteAllText(invalidQualificationMemo, "not a pdf", Encoding.UTF8);bool rejectedInvalidQualificationMemo = false;
-        try { storage.Resolve8140QualificationMemoTemplate("mapping-key"); } catch (InvalidDataException error) { rejectedInvalidQualificationMemo = error.Message.IndexOf("PDF", StringComparison.OrdinalIgnoreCase) >= 0; }
-        Assert(rejectedInvalidQualificationMemo, "A newer but unreadable 8140 template must fail with actionable PDF validation detail instead of silently attaching an older memo.");File.Delete(invalidQualificationMemo);
-        Assert(storage.CreateOrganization("mapping-key", "GOV").Contains("\"organization\":\"GOV\"") && storage.ListOrganizations("mapping-key").Contains("GOV"), "The launcher should create and list organization folders beneath Organizations.");
-        string localOrganizationDirectory = Path.Combine(storage.LocalWorkspacePath("mapping-key"), "Organizations", "GOV");
-        Assert(Directory.Exists(Path.Combine(localOrganizationDirectory, "GOV Complete")) && !Directory.Exists(Path.Combine(localOrganizationDirectory, "GOV Rework")), "Creating an organization should create its local organization-prefixed Complete folder and no Rework folder.");
-        Assert(!Directory.Exists(Path.Combine(root, "Organizations", "GOV", "GOV Complete")), "The Complete folder must exist only in the protected local workspace and must never be created on the shared drive.");
-        string recoveryName = "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip", recoveryArchive = Path.Combine(root, "Organizations", "GOV", "GOV Archive", "2026-09-10"), recoverySource = Path.Combine(recoveryArchive, recoveryName);Directory.CreateDirectory(recoveryArchive);File.WriteAllBytes(recoverySource, EvidenceZip(recoveryName.Substring(0, recoveryName.Length - 4), PdfBytes()));
-        string recoveryRequest = Json.Serialize(new Dictionary<string, object> { { "items", new object[] { new Dictionary<string, object> { { "userId", "user-1" }, { "organization", "GOV" }, { "kind", "DoD Cyber Cert" }, { "filename", recoveryName }, { "path", "Organizations/GOV/GOV DoD Cyber Cert/" + recoveryName } } } } });
-        var recoveryResponse = (Dictionary<string, object>)Json.DeserializeObject(storage.RestoreActiveEvidence("mapping-key", Encoding.UTF8.GetBytes(recoveryRequest)));object[] recoveredEvidence = (object[])recoveryResponse["restored"];
-        Assert(recoveredEvidence.Length == 1 && !File.Exists(recoverySource) && File.Exists(Path.Combine(root, "Organizations", "GOV", "GOV DoD Cyber Cert", recoveryName)), "Evidence still associated with an active user should be restored from Archive to its organization-prefixed canonical document-type folder.");
-        bool rejectedReservedOrganization = false;try { storage.CreateOrganization("mapping-key", "SAAR"); } catch (InvalidDataException) { rejectedReservedOrganization = true; }
-        Assert(rejectedReservedOrganization && !Directory.Exists(Path.Combine(root, "Organizations", "SAAR")), "Document-type folders must not be accepted as organizations.");
-        bool rejectedDeviceOrganization = false;try { storage.CreateOrganization("mapping-key", "CON"); } catch (InvalidDataException) { rejectedDeviceOrganization = true; }
+        Assert(
+            String.Equals(
+                storage.Resolve8140QualificationMemoTemplate("mapping-key"),
+                placeholderQualificationMemo,
+                StringComparison.OrdinalIgnoreCase
+            ),
+            "The displayed literal 8140 template placeholder filename should remain a usable fallback."
+        );
+        File.WriteAllBytes(olderQualificationMemo, PdfBytes());
+        File.WriteAllBytes(currentQualificationMemo, PdfBytes());
+        Assert(
+            String.Equals(
+                storage.Resolve8140QualificationMemoTemplate("mapping-key"),
+                currentQualificationMemo,
+                StringComparison.OrdinalIgnoreCase
+            ),
+            "The newest dated 8140 Qualification Memo template should resolve across accepted date separators and take precedence over the literal placeholder."
+        );
+        string stagedQualificationMemo = storage.StageOutlookTemplateAttachment(
+            "mapping-key",
+            "8140-qualification-memo"
+        );
+        Assert(
+            File.Exists(stagedQualificationMemo)
+                && !stagedQualificationMemo.StartsWith(root, StringComparison.OrdinalIgnoreCase)
+                && String.Equals(
+                    Path.GetFileName(stagedQualificationMemo),
+                    Path.GetFileName(currentQualificationMemo),
+                    StringComparison.OrdinalIgnoreCase
+                )
+                && File.ReadAllBytes(stagedQualificationMemo)
+                    .SequenceEqual(File.ReadAllBytes(currentQualificationMemo)),
+            "Outlook template attachments should be copied to a verified local temporary path while preserving the visible filename."
+        );
+        string stagedQualificationDirectory = Path.GetDirectoryName(stagedQualificationMemo);
+        File.Delete(stagedQualificationMemo);
+        Directory.Delete(stagedQualificationDirectory, false);
+        string invalidQualificationMemo = Path.Combine(
+            templateDirectory,
+            "Last_First_(Org)_8140_Qualification_Memo-27AUG2026.pdf"
+        );
+        File.WriteAllText(invalidQualificationMemo, "not a pdf", Encoding.UTF8);
+        bool rejectedInvalidQualificationMemo = false;
+        try
+        {
+            storage.Resolve8140QualificationMemoTemplate("mapping-key");
+        }
+        catch (InvalidDataException error)
+        {
+            rejectedInvalidQualificationMemo = error.Message.IndexOf("PDF", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+        Assert(
+            rejectedInvalidQualificationMemo,
+            "A newer but unreadable 8140 template must fail with actionable PDF validation detail instead of silently attaching an older memo."
+        );
+        File.Delete(invalidQualificationMemo);
+        Assert(
+            storage.CreateOrganization("mapping-key", "GOV").Contains("\"organization\":\"GOV\"")
+                && storage.ListOrganizations("mapping-key").Contains("GOV"),
+            "The launcher should create and list organization folders beneath Organizations."
+        );
+        string localOrganizationDirectory = Path.Combine(
+            storage.LocalWorkspacePath("mapping-key"),
+            "Organizations",
+            "GOV"
+        );
+        Assert(
+            Directory.Exists(Path.Combine(localOrganizationDirectory, "GOV Complete"))
+                && !Directory.Exists(Path.Combine(localOrganizationDirectory, "GOV Rework")),
+            "Creating an organization should create its local organization-prefixed Complete folder and no Rework folder."
+        );
+        Assert(
+            !Directory.Exists(Path.Combine(root, "Organizations", "GOV", "GOV Complete")),
+            "The Complete folder must exist only in the protected local workspace and must never be created on the shared drive."
+        );
+        string recoveryName = "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip",
+            recoveryArchive = Path.Combine(root, "Organizations", "GOV", "GOV Archive", "2026-09-10"),
+            recoverySource = Path.Combine(recoveryArchive, recoveryName);
+        Directory.CreateDirectory(recoveryArchive);
+        File.WriteAllBytes(recoverySource, EvidenceZip(recoveryName.Substring(0, recoveryName.Length - 4), PdfBytes()));
+        string recoveryRequest = Json.Serialize(
+            new Dictionary<string, object>
+            {
+                {
+                    "items",
+                    new object[]
+                    {
+                        new Dictionary<string, object>
+                        {
+                            { "userId", "user-1" },
+                            { "organization", "GOV" },
+                            { "kind", "DoD Cyber Cert" },
+                            { "filename", recoveryName },
+                            { "path", "Organizations/GOV/GOV DoD Cyber Cert/" + recoveryName },
+                        },
+                    }
+                },
+            }
+        );
+        var recoveryResponse =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.RestoreActiveEvidence("mapping-key", Encoding.UTF8.GetBytes(recoveryRequest))
+                );
+        object[] recoveredEvidence = (object[])recoveryResponse["restored"];
+        Assert(
+            recoveredEvidence.Length == 1
+                && !File.Exists(recoverySource)
+                && File.Exists(Path.Combine(root, "Organizations", "GOV", "GOV DoD Cyber Cert", recoveryName)),
+            "Evidence still associated with an active user should be restored from Archive to its organization-prefixed canonical document-type folder."
+        );
+        bool rejectedReservedOrganization = false;
+        try
+        {
+            storage.CreateOrganization("mapping-key", "SAAR");
+        }
+        catch (InvalidDataException)
+        {
+            rejectedReservedOrganization = true;
+        }
+        Assert(
+            rejectedReservedOrganization && !Directory.Exists(Path.Combine(root, "Organizations", "SAAR")),
+            "Document-type folders must not be accepted as organizations."
+        );
+        bool rejectedDeviceOrganization = false;
+        try
+        {
+            storage.CreateOrganization("mapping-key", "CON");
+        }
+        catch (InvalidDataException)
+        {
+            rejectedDeviceOrganization = true;
+        }
         Assert(rejectedDeviceOrganization, "Reserved Windows device names must not be accepted as organizations.");
-        Assert(!Directory.Exists(legacyAuditDirectory) && File.Exists(Path.Combine(root, "System", "Audit Logs", "audit-2020-01-01.txt")), "Mapping should migrate legacy support folders beneath the top-level System folder without losing their contents.");
-        Assert(!Directory.Exists(legacyErrorDirectory) && File.Exists(Path.Combine(root, "System", "Error Reports", "legacy-error.txt")), "Mapping should migrate legacy error reports beneath the top-level System folder without losing them.");
-        Assert(!Directory.EnumerateFiles(root, ".isut-map-probe-*", SearchOption.TopDirectoryOnly).Any(), "A successful mapping compatibility probe should remove its temporary file.");
+        Assert(
+            !Directory.Exists(legacyAuditDirectory)
+                && File.Exists(Path.Combine(root, "System", "Audit Logs", "audit-2020-01-01.txt")),
+            "Mapping should migrate legacy support folders beneath the top-level System folder without losing their contents."
+        );
+        Assert(
+            !Directory.Exists(legacyErrorDirectory)
+                && File.Exists(Path.Combine(root, "System", "Error Reports", "legacy-error.txt")),
+            "Mapping should migrate legacy error reports beneath the top-level System folder without losing them."
+        );
+        Assert(
+            !Directory.EnumerateFiles(root, ".isut-map-probe-*", SearchOption.TopDirectoryOnly).Any(),
+            "A successful mapping compatibility probe should remove its temporary file."
+        );
         var competingStorage = new PortableStorage("DOMAIN\\second-operator", mappingCache);
         competingStorage.Map("mapping-key", root);
 
         storage.SaveManifest("mapping-key", DatabaseWithLegacyChangeArrays("first@example.mil"));
         string repairedLegacyHistory = storage.ReadManifest("mapping-key");
-        Assert(repairedLegacyHistory.Contains("\"files\":[]") && repairedLegacyHistory.Contains("\"rolesBefore\":[]") && repairedLegacyHistory.Contains("\"rolesAfter\":[]"), "Storage verification must repair historical change entries that predate the non-identity array fields instead of blocking Sync.");
+        Assert(
+            repairedLegacyHistory.Contains("\"files\":[]")
+                && repairedLegacyHistory.Contains("\"rolesBefore\":[]")
+                && repairedLegacyHistory.Contains("\"rolesAfter\":[]"),
+            "Storage verification must repair historical change entries that predate the non-identity array fields instead of blocking Sync."
+        );
         storage.SaveManifest("mapping-key", DatabaseWithTimeZone("first@example.mil", "America/Denver"));
-        string zonedManifest = storage.ReadManifest("mapping-key"), zonedCatalog = File.ReadAllText(Path.Combine(root, "System", "information-system-user-tracker.json"), Encoding.UTF8);
-        Assert(zonedManifest.Contains("\"timeZone\":\"America/Denver\"") && zonedManifest.Contains("\"version\":11") && zonedCatalog.Contains("\"version\":7"), "A system time zone must survive the sharded catalog round trip as manifest v9 in catalog v7.");
+        string zonedManifest = storage.ReadManifest("mapping-key"),
+            zonedCatalog = File.ReadAllText(
+                Path.Combine(root, "System", "information-system-user-tracker.json"),
+                Encoding.UTF8
+            );
+        Assert(
+            zonedManifest.Contains("\"timeZone\":\"America/Denver\"")
+                && zonedManifest.Contains("\"version\":11")
+                && zonedCatalog.Contains("\"version\":7"),
+            "A system time zone must survive the sharded catalog round trip as manifest v9 in catalog v7."
+        );
         // A shared catalog in a newer format than this release reads is refused for both reading and saving, and nothing on the share changes.
-        string catalogPath = Path.Combine(root, "System", "information-system-user-tracker.json"), catalogChecksumPath = catalogPath + ".sha256";
-        byte[] v7Catalog = File.ReadAllBytes(catalogPath), v7Checksum = File.ReadAllBytes(catalogChecksumPath);
-        byte[] newerCatalog = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(v7Catalog).Replace("\"version\":7", "\"version\":8"));
+        string catalogPath = Path.Combine(root, "System", "information-system-user-tracker.json"),
+            catalogChecksumPath = catalogPath + ".sha256";
+        byte[] v7Catalog = File.ReadAllBytes(catalogPath),
+            v7Checksum = File.ReadAllBytes(catalogChecksumPath);
+        byte[] newerCatalog = Encoding.UTF8.GetBytes(
+            Encoding.UTF8.GetString(v7Catalog).Replace("\"version\":7", "\"version\":8")
+        );
         File.WriteAllBytes(catalogPath, newerCatalog);
-        using (var sha = System.Security.Cryptography.SHA256.Create()) File.WriteAllText(catalogChecksumPath, BitConverter.ToString(sha.ComputeHash(newerCatalog)).Replace("-", "").ToLowerInvariant() + "  information-system-user-tracker.json", Encoding.ASCII);
-        string newerRefusal = null;try { storage.ReadManifest("mapping-key"); } catch (InvalidDataException error) { newerRefusal = error.Message; }
-        bool newerWriteRefused = false;try { storage.SaveManifest("mapping-key", DatabaseWithTimeZone("first@example.mil", "America/Denver")); } catch (InvalidDataException) { newerWriteRefused = true; }
-        Assert(newerRefusal == "The sharded database catalog uses an unsupported version." && newerWriteRefused && File.ReadAllBytes(catalogPath).SequenceEqual(newerCatalog), "A shared database in a newer format must be refused, never opened and overwritten.");
-        Assert(!storage.CachedMappings(false).Contains("\"storageId\":\"mapping-key\""), "Startup does not offer a folder it cannot read.");
-        File.WriteAllBytes(catalogPath, v7Catalog);File.WriteAllBytes(catalogChecksumPath, v7Checksum);
-        Assert(storage.ReadManifest("mapping-key").Contains("\"timeZone\":\"America/Denver\""), "Restoring the current catalog must make the system readable again.");
-        bool rejectedTimeZone = false;try { storage.SaveManifest("mapping-key", DatabaseWithTimeZone("first@example.mil", "Denver time; DROP")); } catch (InvalidDataException) { rejectedTimeZone = true; }
-        Assert(rejectedTimeZone && storage.ReadManifest("mapping-key").Contains("\"timeZone\":\"America/Denver\""), "A malformed system time zone must be rejected without replacing the verified database.");
-        var contact = new Dictionary<string, object> { { "id", "c1" }, { "organization", "GOV" }, { "position", "ISSM" }, { "name", "Jordan Lee" }, { "methods", new object[] { new Dictionary<string, object> { { "type", "Email" }, { "value", "jordan.lee@example.mil" } }, new Dictionary<string, object> { { "type", "Phone" }, { "value", "(555) 555-0100 x12" } } } } };
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+            File.WriteAllText(
+                catalogChecksumPath,
+                BitConverter.ToString(sha.ComputeHash(newerCatalog)).Replace("-", "").ToLowerInvariant()
+                    + "  information-system-user-tracker.json",
+                Encoding.ASCII
+            );
+        string newerRefusal = null;
+        try
+        {
+            storage.ReadManifest("mapping-key");
+        }
+        catch (InvalidDataException error)
+        {
+            newerRefusal = error.Message;
+        }
+        bool newerWriteRefused = false;
+        try
+        {
+            storage.SaveManifest("mapping-key", DatabaseWithTimeZone("first@example.mil", "America/Denver"));
+        }
+        catch (InvalidDataException)
+        {
+            newerWriteRefused = true;
+        }
+        Assert(
+            newerRefusal == "The sharded database catalog uses an unsupported version."
+                && newerWriteRefused
+                && File.ReadAllBytes(catalogPath).SequenceEqual(newerCatalog),
+            "A shared database in a newer format must be refused, never opened and overwritten."
+        );
+        Assert(
+            !storage.CachedMappings(false).Contains("\"storageId\":\"mapping-key\""),
+            "Startup does not offer a folder it cannot read."
+        );
+        File.WriteAllBytes(catalogPath, v7Catalog);
+        File.WriteAllBytes(catalogChecksumPath, v7Checksum);
+        Assert(
+            storage.ReadManifest("mapping-key").Contains("\"timeZone\":\"America/Denver\""),
+            "Restoring the current catalog must make the system readable again."
+        );
+        bool rejectedTimeZone = false;
+        try
+        {
+            storage.SaveManifest("mapping-key", DatabaseWithTimeZone("first@example.mil", "Denver time; DROP"));
+        }
+        catch (InvalidDataException)
+        {
+            rejectedTimeZone = true;
+        }
+        Assert(
+            rejectedTimeZone && storage.ReadManifest("mapping-key").Contains("\"timeZone\":\"America/Denver\""),
+            "A malformed system time zone must be rejected without replacing the verified database."
+        );
+        var contact = new Dictionary<string, object>
+        {
+            { "id", "c1" },
+            { "organization", "GOV" },
+            { "position", "ISSM" },
+            { "name", "Jordan Lee" },
+            {
+                "methods",
+                new object[]
+                {
+                    new Dictionary<string, object> { { "type", "Email" }, { "value", "jordan.lee@example.mil" } },
+                    new Dictionary<string, object> { { "type", "Phone" }, { "value", "(555) 555-0100 x12" } },
+                }
+            },
+        };
         storage.SaveManifest("mapping-key", DatabaseWithContacts("first@example.mil", new object[] { contact }));
-        Assert(storage.ReadManifest("mapping-key").Contains("\"name\":\"Jordan Lee\"") && storage.ReadManifest("mapping-key").Contains("\"position\":\"ISSM\""), "Organization contacts must survive the sharded catalog round trip as manifest v8.");
-        Func<string, object, Dictionary<string, object>> changedContact = (key, value) => { var copy = new Dictionary<string, object>(contact);copy[key] = value;return copy; };
-        foreach (object bad in new object[] { new object[] { changedContact("methods", new object[0]) }, new object[] { changedContact("methods", new object[] { new Dictionary<string, object> { { "type", "Fax" }, { "value", "555" } } }) }, new object[] { changedContact("methods", new object[] { new Dictionary<string, object> { { "type", "Email" }, { "value", "not an email" } } }) }, new object[] { contact, contact }, new object[] { changedContact("name", "") } })
-        { bool rejectedContact = false;try { storage.SaveManifest("mapping-key", DatabaseWithContacts("first@example.mil", (object[])bad)); } catch (InvalidDataException) { rejectedContact = true; }Assert(rejectedContact && storage.ReadManifest("mapping-key").Contains("\"name\":\"Jordan Lee\""), "An invalid organization contact must be rejected without replacing the verified database."); }
+        Assert(
+            storage.ReadManifest("mapping-key").Contains("\"name\":\"Jordan Lee\"")
+                && storage.ReadManifest("mapping-key").Contains("\"position\":\"ISSM\""),
+            "Organization contacts must survive the sharded catalog round trip as manifest v8."
+        );
+        Func<string, object, Dictionary<string, object>> changedContact = (key, value) =>
+        {
+            var copy = new Dictionary<string, object>(contact);
+            copy[key] = value;
+            return copy;
+        };
+        foreach (
+            object bad in new object[]
+            {
+                new object[] { changedContact("methods", new object[0]) },
+                new object[]
+                {
+                    changedContact(
+                        "methods",
+                        new object[]
+                        {
+                            new Dictionary<string, object> { { "type", "Fax" }, { "value", "555" } },
+                        }
+                    ),
+                },
+                new object[]
+                {
+                    changedContact(
+                        "methods",
+                        new object[]
+                        {
+                            new Dictionary<string, object> { { "type", "Email" }, { "value", "not an email" } },
+                        }
+                    ),
+                },
+                new object[] { contact, contact },
+                new object[] { changedContact("name", "") },
+            }
+        )
+        {
+            bool rejectedContact = false;
+            try
+            {
+                storage.SaveManifest("mapping-key", DatabaseWithContacts("first@example.mil", (object[])bad));
+            }
+            catch (InvalidDataException)
+            {
+                rejectedContact = true;
+            }
+            Assert(
+                rejectedContact && storage.ReadManifest("mapping-key").Contains("\"name\":\"Jordan Lee\""),
+                "An invalid organization contact must be rejected without replacing the verified database."
+            );
+        }
         // Manifest v9: file moves queued by record changes for the next Session Commit (synthetic data only).
-        var queuedMove = new Dictionary<string, object> { { "id", "m1" }, { "work", "archive-file" }, { "userId", "u9" }, { "userLabel", "Prior, Owner" }, { "requestedAt", "2026-11-25T12:00:00.000Z" }, { "requestedBy", "Operator" }, { "file", new Dictionary<string, object> { { "kind", "SAAR" }, { "filename", "Prior_Owner_(GOV)_GEN_SAAR_01OCT2026.pdf.zip" }, { "path", "Organizations/GOV/GOV SAAR/Prior_Owner_(GOV)_GEN_SAAR_01OCT2026.pdf.zip" } } } };
+        var queuedMove = new Dictionary<string, object>
+        {
+            { "id", "m1" },
+            { "work", "archive-file" },
+            { "userId", "u9" },
+            { "userLabel", "Prior, Owner" },
+            { "requestedAt", "2026-11-25T12:00:00.000Z" },
+            { "requestedBy", "Operator" },
+            {
+                "file",
+                new Dictionary<string, object>
+                {
+                    { "kind", "SAAR" },
+                    { "filename", "Prior_Owner_(GOV)_GEN_SAAR_01OCT2026.pdf.zip" },
+                    { "path", "Organizations/GOV/GOV SAAR/Prior_Owner_(GOV)_GEN_SAAR_01OCT2026.pdf.zip" },
+                }
+            },
+        };
         storage.SaveManifest("mapping-key", DatabaseWithPendingMoves("first@example.mil", new object[] { queuedMove }));
-        Assert(storage.ReadManifest("mapping-key").Contains("\"work\":\"archive-file\"") && storage.ReadManifest("mapping-key").Contains("\"userLabel\":\"Prior, Owner\""), "Pending evidence moves must survive the sharded catalog round trip as manifest v9.");
-        Func<string, object, Dictionary<string, object>> changedMove = (key, value) => { var copy = new Dictionary<string, object>(queuedMove);if (value == null) copy.Remove(key);else copy[key] = value;return copy; };
-        foreach (object bad in new object[] { new object[] { changedMove("work", "shred") }, new object[] { changedMove("file", null) }, new object[] { changedMove("file", new Dictionary<string, object> { { "kind", "SAAR" }, { "filename", "x.pdf.zip" }, { "path", "../outside.pdf.zip" } }) }, new object[] { changedMove("requestedAt", "not a date") }, new object[] { queuedMove, queuedMove } })
-        { bool rejectedMove = false;try { storage.SaveManifest("mapping-key", DatabaseWithPendingMoves("first@example.mil", (object[])bad)); } catch (InvalidDataException) { rejectedMove = true; }Assert(rejectedMove && storage.ReadManifest("mapping-key").Contains("\"userLabel\":\"Prior, Owner\""), "An invalid pending evidence move must be rejected without replacing the verified database."); }
+        Assert(
+            storage.ReadManifest("mapping-key").Contains("\"work\":\"archive-file\"")
+                && storage.ReadManifest("mapping-key").Contains("\"userLabel\":\"Prior, Owner\""),
+            "Pending evidence moves must survive the sharded catalog round trip as manifest v9."
+        );
+        Func<string, object, Dictionary<string, object>> changedMove = (key, value) =>
+        {
+            var copy = new Dictionary<string, object>(queuedMove);
+            if (value == null)
+                copy.Remove(key);
+            else
+                copy[key] = value;
+            return copy;
+        };
+        foreach (
+            object bad in new object[]
+            {
+                new object[] { changedMove("work", "shred") },
+                new object[] { changedMove("file", null) },
+                new object[]
+                {
+                    changedMove(
+                        "file",
+                        new Dictionary<string, object>
+                        {
+                            { "kind", "SAAR" },
+                            { "filename", "x.pdf.zip" },
+                            { "path", "../outside.pdf.zip" },
+                        }
+                    ),
+                },
+                new object[] { changedMove("requestedAt", "not a date") },
+                new object[] { queuedMove, queuedMove },
+            }
+        )
+        {
+            bool rejectedMove = false;
+            try
+            {
+                storage.SaveManifest("mapping-key", DatabaseWithPendingMoves("first@example.mil", (object[])bad));
+            }
+            catch (InvalidDataException)
+            {
+                rejectedMove = true;
+            }
+            Assert(
+                rejectedMove && storage.ReadManifest("mapping-key").Contains("\"userLabel\":\"Prior, Owner\""),
+                "An invalid pending evidence move must be rejected without replacing the verified database."
+            );
+        }
         storage.SaveManifest("mapping-key", Database("first@example.mil"));
         string protectedLocalMappings = storage.CachedMappings(false, true);
-        Assert(protectedLocalMappings.Contains("\"source\":\"local-cache\"") && protectedLocalMappings.Contains("first@example.mil") && Directory.EnumerateFiles(performanceCacheRoot, "verified-manifest.cache", SearchOption.AllDirectories).Any(), "A verified manifest save should refresh the Windows-user-protected local read cache without requiring shared-folder initialization.");
+        Assert(
+            protectedLocalMappings.Contains("\"source\":\"local-cache\"")
+                && protectedLocalMappings.Contains("first@example.mil")
+                && Directory
+                    .EnumerateFiles(performanceCacheRoot, "verified-manifest.cache", SearchOption.AllDirectories)
+                    .Any(),
+            "A verified manifest save should refresh the Windows-user-protected local read cache without requiring shared-folder initialization."
+        );
         string manifestPathForLockTest = Path.Combine(root, "System", "information-system-user-tracker.json");
-        string manifestChecksumPath = manifestPathForLockTest + ".sha256", manifestHash = Sha256(File.ReadAllBytes(manifestPathForLockTest));
-        string manifestCatalog = File.ReadAllText(manifestPathForLockTest, Encoding.UTF8), databaseShardDirectory = Path.Combine(root, "System", "Database Shards");
-        Assert(manifestCatalog.Contains("\"storageFormat\":\"organization-sharded-v1\"") && manifestCatalog.Contains("\"userShards\"") && !manifestCatalog.Contains("first@example.mil") && Directory.EnumerateFiles(databaseShardDirectory, "org-*.json", SearchOption.AllDirectories).Any(path => File.ReadAllText(path, Encoding.UTF8).Contains("first@example.mil")), "The authoritative database should use a compact catalog and organization-scoped record shards while preserving the logical read contract.");
+        string manifestChecksumPath = manifestPathForLockTest + ".sha256",
+            manifestHash = Sha256(File.ReadAllBytes(manifestPathForLockTest));
+        string manifestCatalog = File.ReadAllText(manifestPathForLockTest, Encoding.UTF8),
+            databaseShardDirectory = Path.Combine(root, "System", "Database Shards");
+        Assert(
+            manifestCatalog.Contains("\"storageFormat\":\"organization-sharded-v1\"")
+                && manifestCatalog.Contains("\"userShards\"")
+                && !manifestCatalog.Contains("first@example.mil")
+                && Directory
+                    .EnumerateFiles(databaseShardDirectory, "org-*.json", SearchOption.AllDirectories)
+                    .Any(path => File.ReadAllText(path, Encoding.UTF8).Contains("first@example.mil")),
+            "The authoritative database should use a compact catalog and organization-scoped record shards while preserving the logical read contract."
+        );
         storage.SaveManifest("mapping-key", MultiOrganizationDatabase());
-        Dictionary<string, object> orderedDatabase = (Dictionary<string, object>)Json.DeserializeObject(storage.ReadManifest("mapping-key"));object[] orderedUsers = (object[])orderedDatabase["users"];
-        Assert(String.Join(",", orderedUsers.Cast<Dictionary<string, object>>().Select(user => Convert.ToString(user["email"], CultureInfo.InvariantCulture))) == "ordered0@example.mil,ordered1@example.mil,ordered2@example.mil,ordered3@example.mil,ordered4@example.mil" && Directory.EnumerateFiles(databaseShardDirectory, "org-*.json", SearchOption.AllDirectories).Count() >= 3, "Organization sharding must preserve the original logical user order across interleaved organizations.");
-        Dictionary<string, object> firstMultiCatalog = (Dictionary<string, object>)Json.DeserializeObject(File.ReadAllText(manifestPathForLockTest, Encoding.UTF8));var firstShardPaths = ((object[])firstMultiCatalog["userShards"]).Cast<Dictionary<string, object>>().ToDictionary(reference => Convert.ToString(reference["organization"], CultureInfo.InvariantCulture), reference => Convert.ToString(reference["file"], CultureInfo.InvariantCulture), StringComparer.OrdinalIgnoreCase);
-        storage.SaveManifest("mapping-key", MultiOrganizationDatabase("ordered1-updated@example.mil"));Dictionary<string, object> secondMultiCatalog = (Dictionary<string, object>)Json.DeserializeObject(File.ReadAllText(manifestPathForLockTest, Encoding.UTF8));var secondShardPaths = ((object[])secondMultiCatalog["userShards"]).Cast<Dictionary<string, object>>().ToDictionary(reference => Convert.ToString(reference["organization"], CultureInfo.InvariantCulture), reference => Convert.ToString(reference["file"], CultureInfo.InvariantCulture), StringComparer.OrdinalIgnoreCase);
-        Assert(firstShardPaths["GOV"] == secondShardPaths["GOV"] && firstShardPaths["NGC"] == secondShardPaths["NGC"] && firstShardPaths["LM"] != secondShardPaths["LM"] && Directory.EnumerateFiles(databaseShardDirectory, "org-*.json", SearchOption.TopDirectoryOnly).Count() >= 3 && Directory.EnumerateFiles(databaseShardDirectory, "org-*.json", SearchOption.TopDirectoryOnly).Count() <= 6, "A record change in one organization should transfer only that content-addressed organization shard, reuse the others, and retain only the bounded previous-catalog shards for recovery.");
-        string catalogRecovery = storage.ReadCatalogRecoveryStatus("mapping-key");Assert(catalogRecovery.Contains("\"available\":true") && catalogRecovery.Contains("\"previous\"") && Directory.EnumerateFiles(Path.Combine(root, "System", "Database Catalogs"), "catalog-*.json", SearchOption.TopDirectoryOnly).Count(path => !String.Equals(Path.GetFileName(path), "catalog-heads.json", StringComparison.OrdinalIgnoreCase)) == 2, "A committed database update must retain verified current and previous catalog heads without unbounded catalog copies.");
+        Dictionary<string, object> orderedDatabase =
+            (Dictionary<string, object>)Json.DeserializeObject(storage.ReadManifest("mapping-key"));
+        object[] orderedUsers = (object[])orderedDatabase["users"];
+        Assert(
+            String.Join(
+                ",",
+                orderedUsers
+                    .Cast<Dictionary<string, object>>()
+                    .Select(user => Convert.ToString(user["email"], CultureInfo.InvariantCulture))
+            )
+                == "ordered0@example.mil,ordered1@example.mil,ordered2@example.mil,ordered3@example.mil,ordered4@example.mil"
+                && Directory.EnumerateFiles(databaseShardDirectory, "org-*.json", SearchOption.AllDirectories).Count()
+                    >= 3,
+            "Organization sharding must preserve the original logical user order across interleaved organizations."
+        );
+        Dictionary<string, object> firstMultiCatalog =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(File.ReadAllText(manifestPathForLockTest, Encoding.UTF8));
+        var firstShardPaths = ((object[])firstMultiCatalog["userShards"])
+            .Cast<Dictionary<string, object>>()
+            .ToDictionary(
+                reference => Convert.ToString(reference["organization"], CultureInfo.InvariantCulture),
+                reference => Convert.ToString(reference["file"], CultureInfo.InvariantCulture),
+                StringComparer.OrdinalIgnoreCase
+            );
+        storage.SaveManifest("mapping-key", MultiOrganizationDatabase("ordered1-updated@example.mil"));
+        Dictionary<string, object> secondMultiCatalog =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(File.ReadAllText(manifestPathForLockTest, Encoding.UTF8));
+        var secondShardPaths = ((object[])secondMultiCatalog["userShards"])
+            .Cast<Dictionary<string, object>>()
+            .ToDictionary(
+                reference => Convert.ToString(reference["organization"], CultureInfo.InvariantCulture),
+                reference => Convert.ToString(reference["file"], CultureInfo.InvariantCulture),
+                StringComparer.OrdinalIgnoreCase
+            );
+        Assert(
+            firstShardPaths["GOV"] == secondShardPaths["GOV"]
+                && firstShardPaths["NGC"] == secondShardPaths["NGC"]
+                && firstShardPaths["LM"] != secondShardPaths["LM"]
+                && Directory.EnumerateFiles(databaseShardDirectory, "org-*.json", SearchOption.TopDirectoryOnly).Count()
+                    >= 3
+                && Directory.EnumerateFiles(databaseShardDirectory, "org-*.json", SearchOption.TopDirectoryOnly).Count()
+                    <= 6,
+            "A record change in one organization should transfer only that content-addressed organization shard, reuse the others, and retain only the bounded previous-catalog shards for recovery."
+        );
+        string catalogRecovery = storage.ReadCatalogRecoveryStatus("mapping-key");
+        Assert(
+            catalogRecovery.Contains("\"available\":true")
+                && catalogRecovery.Contains("\"previous\"")
+                && Directory
+                    .EnumerateFiles(
+                        Path.Combine(root, "System", "Database Catalogs"),
+                        "catalog-*.json",
+                        SearchOption.TopDirectoryOnly
+                    )
+                    .Count(path =>
+                        !String.Equals(Path.GetFileName(path), "catalog-heads.json", StringComparison.OrdinalIgnoreCase)
+                    ) == 2,
+            "A committed database update must retain verified current and previous catalog heads without unbounded catalog copies."
+        );
         storage.SaveManifest("mapping-key", Database("first@example.mil"));
         manifestHash = Sha256(File.ReadAllBytes(manifestPathForLockTest));
-        Assert(File.Exists(manifestChecksumPath) && File.ReadAllText(manifestChecksumPath, Encoding.ASCII).Trim() == manifestHash + "  information-system-user-tracker.json", "Every live database save should create a matching SHA-256 sidecar.");
-        bool manifestChecksumInterruptionObserved = false;try { PortableStorage.FailAfterStageForTests = "manifest-write-before-checksum";storage.SaveManifest("mapping-key", Database("interrupted@example.mil")); } catch (IOException) { manifestChecksumInterruptionObserved = true; } finally { PortableStorage.FailAfterStageForTests = null; }
-        Assert(manifestChecksumInterruptionObserved, "The manifest integrity recovery test must interrupt after the database write and before its checksum write.");storage.Map("mapping-key", root);manifestHash = Sha256(File.ReadAllBytes(manifestPathForLockTest));Assert(File.ReadAllText(manifestChecksumPath, Encoding.ASCII).Trim() == manifestHash + "  information-system-user-tracker.json" && !Directory.EnumerateFiles(Path.Combine(root, "System", "Storage Transactions"), "transaction-*.json").Any(), "Mapping should recover an interrupted database save by rebuilding the checksum for the verified transaction destination.");
-        var manifestBlocker = new FileStream(manifestPathForLockTest, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-        var releaseManifestBlocker = new Thread(new ThreadStart(delegate { Thread.Sleep(100); manifestBlocker.Dispose(); }));
+        Assert(
+            File.Exists(manifestChecksumPath)
+                && File.ReadAllText(manifestChecksumPath, Encoding.ASCII).Trim()
+                    == manifestHash + "  information-system-user-tracker.json",
+            "Every live database save should create a matching SHA-256 sidecar."
+        );
+        bool manifestChecksumInterruptionObserved = false;
+        try
+        {
+            PortableStorage.FailAfterStageForTests = "manifest-write-before-checksum";
+            storage.SaveManifest("mapping-key", Database("interrupted@example.mil"));
+        }
+        catch (IOException)
+        {
+            manifestChecksumInterruptionObserved = true;
+        }
+        finally
+        {
+            PortableStorage.FailAfterStageForTests = null;
+        }
+        Assert(
+            manifestChecksumInterruptionObserved,
+            "The manifest integrity recovery test must interrupt after the database write and before its checksum write."
+        );
+        storage.Map("mapping-key", root);
+        manifestHash = Sha256(File.ReadAllBytes(manifestPathForLockTest));
+        Assert(
+            File.ReadAllText(manifestChecksumPath, Encoding.ASCII).Trim()
+                == manifestHash + "  information-system-user-tracker.json"
+                && !Directory
+                    .EnumerateFiles(Path.Combine(root, "System", "Storage Transactions"), "transaction-*.json")
+                    .Any(),
+            "Mapping should recover an interrupted database save by rebuilding the checksum for the verified transaction destination."
+        );
+        var manifestBlocker = new FileStream(
+            manifestPathForLockTest,
+            FileMode.Open,
+            FileAccess.ReadWrite,
+            FileShare.None
+        );
+        var releaseManifestBlocker = new Thread(
+            new ThreadStart(
+                delegate
+                {
+                    Thread.Sleep(100);
+                    manifestBlocker.Dispose();
+                }
+            )
+        );
         releaseManifestBlocker.Start();
         storage.SaveManifest("mapping-key", Database("first@example.mil"));
         releaseManifestBlocker.Join();
-        Assert(storage.ReadManifest("mapping-key").Contains("first@example.mil") && !Directory.EnumerateFiles(root, ".isut-*", SearchOption.TopDirectoryOnly).Any(), "A brief SMB-style replacement lock should be retried without changing or stranding the sharded manifest.");
+        Assert(
+            storage.ReadManifest("mapping-key").Contains("first@example.mil")
+                && !Directory.EnumerateFiles(root, ".isut-*", SearchOption.TopDirectoryOnly).Any(),
+            "A brief SMB-style replacement lock should be retried without changing or stranding the sharded manifest."
+        );
         string cachedFile = File.ReadAllText(mappingCache, Encoding.UTF8);
-        Assert(cachedFile.Contains("\"version\":2") && cachedFile.Contains("mapping-key") && cachedFile.Contains(root.Replace("\\", "\\\\")) && !cachedFile.Contains("first@example.mil"), "The local cache should contain only current-version mapping metadata, not operational user records.");
+        Assert(
+            cachedFile.Contains("\"version\":2")
+                && cachedFile.Contains("mapping-key")
+                && cachedFile.Contains(root.Replace("\\", "\\\\"))
+                && !cachedFile.Contains("first@example.mil"),
+            "The local cache should contain only current-version mapping metadata, not operational user records."
+        );
         var restoredStorage = new PortableStorage("DOMAIN\\operator", mappingCache);
         string restoredMappings = restoredStorage.CachedMappings();
-        Assert(restoredMappings.Contains("\"storageId\":\"mapping-key\"") && restoredMappings.Contains("\"systemId\":\"system-1\"") && restoredMappings.Contains("first@example.mil"), "A new launcher should reload the current manifest through its cached folder mapping.");
+        Assert(
+            restoredMappings.Contains("\"storageId\":\"mapping-key\"")
+                && restoredMappings.Contains("\"systemId\":\"system-1\"")
+                && restoredMappings.Contains("first@example.mil"),
+            "A new launcher should reload the current manifest through its cached folder mapping."
+        );
         restoredStorage.Dispose();
         storage.SaveCsv("mapping-key", Encoding.UTF8.GetBytes("header\nvalue"));
         storage.FinalizeMappedBackups();
@@ -1164,479 +5928,2492 @@ internal static class PortableStorageTests
         object[] firstItems = (object[])Json.DeserializeObject(firstList);
         Assert(firstItems.Length == 1, "The first database save should create one snapshot.");
         string firstFilename = Convert.ToString(((Dictionary<string, object>)firstItems[0])["filename"]);
-        Assert(firstFilename.EndsWith(".json.gz", StringComparison.OrdinalIgnoreCase) && Convert.ToBoolean(((Dictionary<string, object>)firstItems[0])["valid"]), "The first compressed snapshot should verify.");
+        Assert(
+            firstFilename.EndsWith(".json.gz", StringComparison.OrdinalIgnoreCase)
+                && Convert.ToBoolean(((Dictionary<string, object>)firstItems[0])["valid"]),
+            "The first compressed snapshot should verify."
+        );
         string drill = storage.RestoreDrill("mapping-key", "system-1", firstFilename);
-        Assert(drill.Contains("\"healthy\":true") && drill.Contains("\"nonDestructive\":true") && drill.Contains("\"userCount\":1") && storage.ReadManifest("mapping-key").Contains("first@example.mil"), "The restore drill should verify and reconstruct a snapshot without changing the live manifest.");
+        Assert(
+            drill.Contains("\"healthy\":true")
+                && drill.Contains("\"nonDestructive\":true")
+                && drill.Contains("\"userCount\":1")
+                && storage.ReadManifest("mapping-key").Contains("first@example.mil"),
+            "The restore drill should verify and reconstruct a snapshot without changing the live manifest."
+        );
         byte[] queueBytes = Encoding.UTF8.GetBytes("{\"version\":1,\"items\":[]}");
         storage.SaveRenamerQueue("mapping-key", queueBytes);
-        Assert(storage.ReadRenamerQueue("mapping-key").Contains("\"version\":1") && File.Exists(Path.Combine(root, "System", "tracker-document-renamer-queue.json")) && !File.Exists(Path.Combine(root, "tracker-document-renamer-queue.json")) && !storage.Scan("mapping-key", "legacy", true).Contains("tracker-document-renamer-queue.json"), "The resumable renamer queue should round-trip beneath System and remain excluded from evidence scans.");
+        Assert(
+            storage.ReadRenamerQueue("mapping-key").Contains("\"version\":1")
+                && File.Exists(Path.Combine(root, "System", "tracker-document-renamer-queue.json"))
+                && !File.Exists(Path.Combine(root, "tracker-document-renamer-queue.json"))
+                && !storage.Scan("mapping-key", "legacy", true).Contains("tracker-document-renamer-queue.json"),
+            "The resumable renamer queue should round-trip beneath System and remain excluded from evidence scans."
+        );
         storage.ClearRenamerQueue("mapping-key");
-        Assert(storage.ReadRenamerQueue("mapping-key") == "null", "Clearing the resumable renamer queue should be idempotent.");
+        Assert(
+            storage.ReadRenamerQueue("mapping-key") == "null",
+            "Clearing the resumable renamer queue should be idempotent."
+        );
 
         storage.SaveManifest("mapping-key", Database("second@example.mil"));
         storage.FinalizeMappedBackups();
         object[] secondItems = (object[])Json.DeserializeObject(storage.ListBackups("mapping-key", "system-1"));
         Assert(secondItems.Length == 2, "A distinct database state should create a second snapshot.");
         string restored = storage.Restore("mapping-key", "system-1", firstFilename);
-        Assert(restored.Contains("first@example.mil") && !restored.Contains("second@example.mil") && File.ReadAllText(manifestChecksumPath, Encoding.ASCII).Trim() == Sha256(File.ReadAllBytes(manifestPathForLockTest)) + "  information-system-user-tracker.json", "Restore should replace the manifest with the selected snapshot and its matching live checksum.");
+        Assert(
+            restored.Contains("first@example.mil")
+                && !restored.Contains("second@example.mil")
+                && File.ReadAllText(manifestChecksumPath, Encoding.ASCII).Trim()
+                    == Sha256(File.ReadAllBytes(manifestPathForLockTest)) + "  information-system-user-tracker.json",
+            "Restore should replace the manifest with the selected snapshot and its matching live checksum."
+        );
 
         byte[] storedEvidenceBytes = EvidenceZip("Shaw_Vivian_SAAR_24AUG2026.pdf", PdfBytes());
-        string evidence = storage.StoreEvidence("mapping-key", "GOV", "SAAR", "Shaw_Vivian_SAAR_24AUG2026.pdf.zip", storedEvidenceBytes);
+        string evidence = storage.StoreEvidence(
+            "mapping-key",
+            "GOV",
+            "SAAR",
+            "Shaw_Vivian_SAAR_24AUG2026.pdf.zip",
+            storedEvidenceBytes
+        );
         Assert(evidence.EndsWith(".zip", StringComparison.OrdinalIgnoreCase), "Evidence should retain a ZIP filename.");
-        string evidenceReceipt = storage.VerifyStoredEvidence("mapping-key", "GOV", "SAAR", evidence, Sha256(storedEvidenceBytes));
-        Assert(evidenceReceipt.Contains("\"stored\":true") && evidenceReceipt.Contains("Organizations/GOV/GOV SAAR/") && evidenceReceipt.Contains(Sha256(storedEvidenceBytes)), "A completed manual evidence write should expose an exact organization-prefixed path and SHA-256 receipt for late-response reconciliation.");
-        Assert(storage.VerifyStoredEvidence("mapping-key", "GOV", "SAAR", evidence, new string('0', 64)).Contains("\"stored\":false"), "A receipt must not accept different content at the same evidence path.");
-        string evidenceRelativePath = Path.Combine("Organizations", "GOV", "GOV SAAR", evidence).Replace(Path.DirectorySeparatorChar, '/');
-        var evidenceExists = (Dictionary<string, object>)Json.DeserializeObject(storage.EvidenceExists("mapping-key", evidenceRelativePath));
-        Assert(Convert.ToBoolean(evidenceExists["exists"], CultureInfo.InvariantCulture) && Convert.ToInt64(evidenceExists["size"], CultureInfo.InvariantCulture) == storedEvidenceBytes.LongLength, "Metadata-only evidence verification should resolve staged aliases without reading the file payload.");
-        var evidenceMissing = (Dictionary<string, object>)Json.DeserializeObject(storage.EvidenceExists("mapping-key", "Organizations/GOV/GOV Archive/2000-01-01/missing.pdf.zip"));
-        Assert(!Convert.ToBoolean(evidenceMissing["exists"], CultureInfo.InvariantCulture), "Metadata-only evidence verification should report a previously moved or absent Archive file without throwing.");
+        string evidenceReceipt = storage.VerifyStoredEvidence(
+            "mapping-key",
+            "GOV",
+            "SAAR",
+            evidence,
+            Sha256(storedEvidenceBytes)
+        );
+        Assert(
+            evidenceReceipt.Contains("\"stored\":true")
+                && evidenceReceipt.Contains("Organizations/GOV/GOV SAAR/")
+                && evidenceReceipt.Contains(Sha256(storedEvidenceBytes)),
+            "A completed manual evidence write should expose an exact organization-prefixed path and SHA-256 receipt for late-response reconciliation."
+        );
+        Assert(
+            storage
+                .VerifyStoredEvidence("mapping-key", "GOV", "SAAR", evidence, new string('0', 64))
+                .Contains("\"stored\":false"),
+            "A receipt must not accept different content at the same evidence path."
+        );
+        string evidenceRelativePath = Path.Combine("Organizations", "GOV", "GOV SAAR", evidence)
+            .Replace(Path.DirectorySeparatorChar, '/');
+        var evidenceExists =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(storage.EvidenceExists("mapping-key", evidenceRelativePath));
+        Assert(
+            Convert.ToBoolean(evidenceExists["exists"], CultureInfo.InvariantCulture)
+                && Convert.ToInt64(evidenceExists["size"], CultureInfo.InvariantCulture)
+                    == storedEvidenceBytes.LongLength,
+            "Metadata-only evidence verification should resolve staged aliases without reading the file payload."
+        );
+        var evidenceMissing =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.EvidenceExists("mapping-key", "Organizations/GOV/GOV Archive/2000-01-01/missing.pdf.zip")
+                );
+        Assert(
+            !Convert.ToBoolean(evidenceMissing["exists"], CultureInfo.InvariantCulture),
+            "Metadata-only evidence verification should report a previously moved or absent Archive file without throwing."
+        );
         string localEvidenceRoot = storage.LocalWorkspacePath("mapping-key");
-        string identityEditSourceName = "Oldname_Alex_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip", identityEditTargetName = "Newname_Alex_(EDITORG)_DoD_Cyber_Cert_24AUG2026.pdf.zip";
-        byte[] identityEditBytes = EvidenceZip("Oldname_Alex_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf", PdfBytes());storage.StoreEvidence("mapping-key", "GOV", "DoD Cyber Cert", identityEditSourceName, identityEditBytes);
-        string identityEditSourceRelative = Path.Combine("Organizations", "GOV", "GOV DoD Cyber Cert", identityEditSourceName), identityEditTargetRelative = Path.Combine("Organizations", "EDITORG", "EDITORG DoD Cyber Cert", identityEditTargetName);
-        string identityEditSourcePhysical = Path.Combine(localEvidenceRoot, "Organizations", "GOV", identityEditSourceName), identityEditTargetPhysical = Path.Combine(localEvidenceRoot, "Organizations", "EDITORG", identityEditTargetName);
-        var identityEditResponse = (Dictionary<string, object>)Json.DeserializeObject(storage.RelabelUserEvidence("mapping-key", identityEditSourceRelative, "EDITORG", "DoD Cyber Cert", identityEditTargetName));
-        Assert(!File.Exists(identityEditSourcePhysical) && File.Exists(identityEditTargetPhysical) && identityEditBytes.SequenceEqual(File.ReadAllBytes(identityEditTargetPhysical)) && Convert.ToString(identityEditResponse["path"]).Replace('\\','/') == identityEditTargetRelative.Replace('\\','/'), "Editing a user identity should transactionally preserve and move active evidence into the new organization and canonical filename.");
-        Assert(!Directory.EnumerateFiles(Path.Combine(localEvidenceRoot, "System", "Storage Transactions"), "transaction-*.json").Any(), "A completed local-workspace relabel must close its short-path recovery journal.");
-        string staleSourceName = "Stale_Avery_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip", staleMovedName = "Manually_Moved_Cyber_Record.pdf.zip", staleTargetName = "Current_Avery_(EDITORG)_DoD_Cyber_Cert_24AUG2026.pdf.zip";byte[] staleBytes = EvidenceZip("Stale_Avery_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf", PdfBytes());storage.StoreEvidence("mapping-key", "GOV", "DoD Cyber Cert", staleSourceName, staleBytes);
-        string staleRelative = Path.Combine("Organizations", "GOV", "GOV DoD Cyber Cert", staleSourceName), stalePhysical = Path.Combine(localEvidenceRoot, "Organizations", "GOV", staleSourceName), movedPhysical = Path.Combine(localEvidenceRoot, "Organizations", "GOV", staleMovedName), staleTargetPhysical = Path.Combine(localEvidenceRoot, "Organizations", "EDITORG", staleTargetName);File.Move(stalePhysical, movedPhysical);
-        var staleRelabel = (Dictionary<string, object>)Json.DeserializeObject(storage.RelabelUserEvidence("mapping-key", staleRelative, "EDITORG", "DoD Cyber Cert", staleTargetName, Sha256(staleBytes)));
-        Assert(!File.Exists(movedPhysical) && File.Exists(staleTargetPhysical) && staleBytes.SequenceEqual(File.ReadAllBytes(staleTargetPhysical)) && Convert.ToString(staleRelabel["filename"]) == staleTargetName, "A user-information edit should recover a moved stale evidence reference by its verified SHA-256 value before relabeling it.");
-        string identityEditCollisionName = "Collision_User_(EDITORG)_DoD_Cyber_Cert_24AUG2026.pdf.zip", identityEditCollisionRelative = Path.Combine("Organizations", "EDITORG", "EDITORG DoD Cyber Cert", identityEditCollisionName);storage.StoreEvidence("mapping-key", "EDITORG", "DoD Cyber Cert", identityEditCollisionName, EvidenceZip("Collision_User_(EDITORG)_DoD_Cyber_Cert_24AUG2026.pdf", PdfBytes()));
-        var identityEditCollision = (Dictionary<string, object>)Json.DeserializeObject(storage.RelabelUserEvidence("mapping-key", identityEditTargetRelative, "EDITORG", "DoD Cyber Cert", identityEditCollisionName));
-        Assert(Convert.ToBoolean(identityEditCollision["collision"]) && File.Exists(LocalEvidenceFile(storage, "mapping-key", identityEditTargetRelative)) && File.Exists(LocalEvidenceFile(storage, "mapping-key", identityEditCollisionRelative)), "A user-information edit collision must preserve both files and stop before overwriting evidence.");
-        string archivedEditName = "Oldarchive_Alex_(GOV)_DoD_Cyber_Cert_24AUG2025.pdf.zip", archivedEditTargetName = "Newarchive_Alex_(EDITORG)_DoD_Cyber_Cert_24AUG2025.pdf.zip", archivedEditRelative = Path.Combine("Organizations", "GOV", "GOV Archive", "2026-01-15", archivedEditName), archivedEditPhysical = Path.Combine(root, archivedEditRelative), archivedEditTargetRelative = Path.Combine("Organizations", "EDITORG", "EDITORG Archive", "2026-01-15", archivedEditTargetName), archivedEditTargetPhysical = Path.Combine(root, archivedEditTargetRelative);Directory.CreateDirectory(Path.GetDirectoryName(archivedEditPhysical));File.WriteAllBytes(archivedEditPhysical, EvidenceZip(archivedEditName.Substring(0, archivedEditName.Length - 4), PdfBytes()));
-        var archivedEdit = (Dictionary<string, object>)Json.DeserializeObject(storage.RelabelUserEvidence("mapping-key", archivedEditRelative, "EDITORG", "DoD Cyber Cert", archivedEditTargetName));
-        Assert(!File.Exists(archivedEditPhysical) && File.Exists(archivedEditTargetPhysical) && Convert.ToString(archivedEdit["path"]).Replace('\\','/') == archivedEditTargetRelative.Replace('\\','/'), "Editing user information should relabel Archive evidence while preserving its Archive bucket and user association.");
-        string reworkEditName = "Oldrework_Alex_(GOV)_User_Agreement_24AUG2026.pdf.zip", reworkEditTargetName = "Newrework_Alex_(EDITORG)_User_Agreement_24AUG2026.pdf.zip", reworkEditRelative = Path.Combine("Organizations", "GOV", "GOV Rework", reworkEditName), reworkEditPhysical = Path.Combine(root, reworkEditRelative), reworkEditTargetRelative = Path.Combine("Organizations", "EDITORG", "EDITORG Rework", reworkEditTargetName), reworkEditTargetPhysical = Path.Combine(root, reworkEditTargetRelative);Directory.CreateDirectory(Path.GetDirectoryName(reworkEditPhysical));File.WriteAllBytes(reworkEditPhysical, EvidenceZip(reworkEditName.Substring(0, reworkEditName.Length - 4), PdfBytes()));
-        var reworkEdit = (Dictionary<string, object>)Json.DeserializeObject(storage.RelabelUserEvidence("mapping-key", reworkEditRelative, "EDITORG", "User Agreement", reworkEditTargetName));
-        var missingRelabel = (Dictionary<string, object>)Json.DeserializeObject(storage.RelabelUserEvidence("mapping-key", Path.Combine("Organizations", "GOV", "GOV DoD Cyber Cert", "Gone_Person_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip"), "EDITORG", "DoD Cyber Cert", "Gone_Person_(EDITORG)_DoD_Cyber_Cert_24AUG2026.pdf.zip", new string('a', 64)));
-        Assert(missingRelabel.ContainsKey("missing") && Convert.ToBoolean(missingRelabel["missing"]) && !File.Exists(Path.Combine(localEvidenceRoot, "Organizations", "EDITORG", "Gone_Person_(EDITORG)_DoD_Cyber_Cert_24AUG2026.pdf.zip")), "Evidence missing from its recorded path must be reported as a result for Reconciliation, not as a launcher error on every save.");
-        Assert(!File.Exists(reworkEditPhysical) && File.Exists(reworkEditTargetPhysical) && Convert.ToString(reworkEdit["path"]).Replace('\\','/') == reworkEditTargetRelative.Replace('\\','/'), "Editing user information should relabel Rework evidence while preserving its Rework status and user association.");
-        string localGovIncoming = Path.Combine(localEvidenceRoot, "Organizations", "GOV");File.WriteAllText(Path.Combine(localGovIncoming, "operator-notes.txt"), "This non-evidence file must not require metadata validation.", Encoding.UTF8);
-        string encryptedEvidenceName = "Encrypted_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf", encryptedEvidencePath = Path.Combine(localGovIncoming, encryptedEvidenceName);File.WriteAllBytes(encryptedEvidencePath, EncryptedPdfBytes());
-        var dailyScanEnvelope = (Dictionary<string, object>)Json.DeserializeObject(storage.ScanWithJournal("mapping-key", "rules-1", false, null, false));string scan = Json.Serialize((object[])dailyScanEnvelope["items"]);
-        Assert(scan.Contains("Shaw_Vivian_SAAR_24AUG2026.pdf.zip") && scan.Contains(encryptedEvidenceName) && scan.Contains("\"accepted\":true") && scan.Contains("\"unchanged\":false"), "Daily Sync should validate new local organization-root or Rework evidence without rescanning manually stored canonical evidence. Result: " + scan);
-        Dictionary<string, object> encryptedEvidenceItem = ((object[])Json.DeserializeObject(scan)).Cast<Dictionary<string, object>>().First(item => Convert.ToString(item["name"]) == encryptedEvidenceName);
-        Assert(Convert.ToBoolean(encryptedEvidenceItem["accepted"]) && Convert.ToBoolean(encryptedEvidenceItem["encryptedPdf"]), "The launcher should structurally validate and explicitly identify an encrypted PDF in one pass.");
-        string excludedArchiveDirectory = Path.Combine(root, "Organizations", "GOV", "GOV Archive");Directory.CreateDirectory(excludedArchiveDirectory);File.WriteAllBytes(Path.Combine(excludedArchiveDirectory, "Archived_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip"), EvidenceZip("Archived_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf", PdfBytes()));
-        var locationPayload = (Dictionary<string, object>)Json.DeserializeObject(storage.ListEvidenceLocations("mapping-key"));object[] locationItems = (object[])locationPayload["items"];
-        var archivedLocationPayload = (Dictionary<string, object>)Json.DeserializeObject(storage.ListArchivedEvidenceLocations("mapping-key", "GOV"));object[] archivedLocationItems = (object[])archivedLocationPayload["items"];
-        Assert(archivedLocationItems.Length == 0, "Routine Archive locations must not enumerate shared archives to reconstruct disabled-user associations.");
-        Assert(locationItems.Cast<Dictionary<string, object>>().Any(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip" && Convert.ToInt64(item["size"]) > 0 && Convert.ToInt64(item["lastModifiedUnixMs"]) > 0), "Metadata-only location refresh should return evidence paths, sizes, and modified times without content validation.");
-        Assert(!locationItems.Cast<Dictionary<string, object>>().Any(item => Convert.ToString(item["name"]) == "operator-notes.txt"), "Metadata-only location refresh should omit non-evidence files.");
-        Assert(Convert.ToInt32(locationPayload["skippedZips"]) >= 1, "Metadata-only location refresh should report skipped ZIP files and excluded archive trees for Document Renamer transparency.");
-        storage.CreateOrganization("mapping-key", "NGC");string ngcTargetName = "Target_User_(NGC)_DoD_Cyber_Cert_24AUG2026.pdf", sharedNgcDirectory = Path.Combine(root, "Organizations", "NGC"), ngcTargetPath = Path.Combine(sharedNgcDirectory, ngcTargetName);Directory.CreateDirectory(sharedNgcDirectory);File.WriteAllBytes(ngcTargetPath, PdfBytes());
-        string fullScanSaarName = "Fullscan_User_(GOV)_GEN_SAAR_24AUG2026.pdf", fullScanSaarPath = Path.Combine(root, "Organizations", "GOV", fullScanSaarName);File.WriteAllBytes(fullScanSaarPath, PdfBytes());
-        var fullScopeScan = (Dictionary<string, object>)Json.DeserializeObject(storage.ScanWithJournal("mapping-key", "scope-parity-rules", true, null));object[] fullScopeItems = (object[])fullScopeScan["items"];
-        var targetedScopeScan = (Dictionary<string, object>)Json.DeserializeObject(storage.ScanWithJournal("mapping-key", "scope-parity-rules", true, "GOV"));object[] targetedScopeItems = (object[])targetedScopeScan["items"];
-        Assert(fullScopeItems.Cast<Dictionary<string, object>>().Any(item => Convert.ToString(item["name"]) == fullScanSaarName && Convert.ToBoolean(item["accepted"])) && targetedScopeItems.Cast<Dictionary<string, object>>().Any(item => Convert.ToString(item["name"]) == fullScanSaarName && Convert.ToBoolean(item["accepted"])), "Full-system and targeted organization scans must both discover a valid loose SAAR placed at the top level of Organizations/GOV on their first pass.");
-        Assert(!PortableStorage.ReparseTagMayEscapeMappedTree(0x9000001A) && PortableStorage.ReparseTagMayEscapeMappedTree(0xA000000C) && PortableStorage.ReparseTagMayEscapeMappedTree(0xA0000003), "Cloud placeholder reparse tags must remain scannable while symbolic-link and mount-point name surrogates remain blocked.");
-        var govScopedScan = (Dictionary<string, object>)Json.DeserializeObject(storage.ScanWithJournal("mapping-key", "targeted-rules", false, "GOV", false));object[] govScopedItems = (object[])govScopedScan["items"];
-        Assert(govScopedItems.Cast<Dictionary<string, object>>().Any(item => Convert.ToString(item["name"]) == encryptedEvidenceName) && !govScopedItems.Cast<Dictionary<string, object>>().Any(item => Convert.ToString(item["name"]) == ngcTargetName), "An organization-targeted Daily Sync should enumerate only the selected local organization root and Rework folder.");
-        var ngcScopedLocations = (Dictionary<string, object>)Json.DeserializeObject(storage.ListEvidenceLocations("mapping-key", "NGC", true));object[] ngcLocationItems = (object[])ngcScopedLocations["items"];
-        Assert(ngcLocationItems.Length == 1 && Convert.ToString(((Dictionary<string, object>)ngcLocationItems[0])["name"]) == ngcTargetName, "An organization-targeted location refresh should not enumerate a sibling organization.");
-        bool rejectedUnsafeScope = false;try { storage.ScanWithJournal("mapping-key", "targeted-rules", false, "NGC/DoD Cyber Cert"); } catch (InvalidDataException) { rejectedUnsafeScope = true; }
-        Assert(rejectedUnsafeScope, "Targeted Sync must reject document-type subfolders and arbitrary paths as organization scope values.");
-        Dictionary<string, object> ignoredNonEvidence = ((object[])Json.DeserializeObject(scan)).Cast<Dictionary<string, object>>().First(item => Convert.ToString(item["name"]) == "operator-notes.txt");
-        Assert(Convert.ToInt64(ignoredNonEvidence["size"]) == 0 && !Convert.ToBoolean(ignoredNonEvidence["accepted"]), "Sync should classify irrelevant extensions without requesting provider metadata for them.");
+        string identityEditSourceName = "Oldname_Alex_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip",
+            identityEditTargetName = "Newname_Alex_(EDITORG)_DoD_Cyber_Cert_24AUG2026.pdf.zip";
+        byte[] identityEditBytes = EvidenceZip("Oldname_Alex_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf", PdfBytes());
+        storage.StoreEvidence("mapping-key", "GOV", "DoD Cyber Cert", identityEditSourceName, identityEditBytes);
+        string identityEditSourceRelative = Path.Combine(
+                "Organizations",
+                "GOV",
+                "GOV DoD Cyber Cert",
+                identityEditSourceName
+            ),
+            identityEditTargetRelative = Path.Combine(
+                "Organizations",
+                "EDITORG",
+                "EDITORG DoD Cyber Cert",
+                identityEditTargetName
+            );
+        string identityEditSourcePhysical = Path.Combine(
+                localEvidenceRoot,
+                "Organizations",
+                "GOV",
+                identityEditSourceName
+            ),
+            identityEditTargetPhysical = Path.Combine(
+                localEvidenceRoot,
+                "Organizations",
+                "EDITORG",
+                identityEditTargetName
+            );
+        var identityEditResponse =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.RelabelUserEvidence(
+                        "mapping-key",
+                        identityEditSourceRelative,
+                        "EDITORG",
+                        "DoD Cyber Cert",
+                        identityEditTargetName
+                    )
+                );
+        Assert(
+            !File.Exists(identityEditSourcePhysical)
+                && File.Exists(identityEditTargetPhysical)
+                && identityEditBytes.SequenceEqual(File.ReadAllBytes(identityEditTargetPhysical))
+                && Convert.ToString(identityEditResponse["path"]).Replace('\\', '/')
+                    == identityEditTargetRelative.Replace('\\', '/'),
+            "Editing a user identity should transactionally preserve and move active evidence into the new organization and canonical filename."
+        );
+        Assert(
+            !Directory
+                .EnumerateFiles(Path.Combine(localEvidenceRoot, "System", "Storage Transactions"), "transaction-*.json")
+                .Any(),
+            "A completed local-workspace relabel must close its short-path recovery journal."
+        );
+        string staleSourceName = "Stale_Avery_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip",
+            staleMovedName = "Manually_Moved_Cyber_Record.pdf.zip",
+            staleTargetName = "Current_Avery_(EDITORG)_DoD_Cyber_Cert_24AUG2026.pdf.zip";
+        byte[] staleBytes = EvidenceZip("Stale_Avery_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf", PdfBytes());
+        storage.StoreEvidence("mapping-key", "GOV", "DoD Cyber Cert", staleSourceName, staleBytes);
+        string staleRelative = Path.Combine("Organizations", "GOV", "GOV DoD Cyber Cert", staleSourceName),
+            stalePhysical = Path.Combine(localEvidenceRoot, "Organizations", "GOV", staleSourceName),
+            movedPhysical = Path.Combine(localEvidenceRoot, "Organizations", "GOV", staleMovedName),
+            staleTargetPhysical = Path.Combine(localEvidenceRoot, "Organizations", "EDITORG", staleTargetName);
+        File.Move(stalePhysical, movedPhysical);
+        var staleRelabel =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.RelabelUserEvidence(
+                        "mapping-key",
+                        staleRelative,
+                        "EDITORG",
+                        "DoD Cyber Cert",
+                        staleTargetName,
+                        Sha256(staleBytes)
+                    )
+                );
+        Assert(
+            !File.Exists(movedPhysical)
+                && File.Exists(staleTargetPhysical)
+                && staleBytes.SequenceEqual(File.ReadAllBytes(staleTargetPhysical))
+                && Convert.ToString(staleRelabel["filename"]) == staleTargetName,
+            "A user-information edit should recover a moved stale evidence reference by its verified SHA-256 value before relabeling it."
+        );
+        string identityEditCollisionName = "Collision_User_(EDITORG)_DoD_Cyber_Cert_24AUG2026.pdf.zip",
+            identityEditCollisionRelative = Path.Combine(
+                "Organizations",
+                "EDITORG",
+                "EDITORG DoD Cyber Cert",
+                identityEditCollisionName
+            );
+        storage.StoreEvidence(
+            "mapping-key",
+            "EDITORG",
+            "DoD Cyber Cert",
+            identityEditCollisionName,
+            EvidenceZip("Collision_User_(EDITORG)_DoD_Cyber_Cert_24AUG2026.pdf", PdfBytes())
+        );
+        var identityEditCollision =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.RelabelUserEvidence(
+                        "mapping-key",
+                        identityEditTargetRelative,
+                        "EDITORG",
+                        "DoD Cyber Cert",
+                        identityEditCollisionName
+                    )
+                );
+        Assert(
+            Convert.ToBoolean(identityEditCollision["collision"])
+                && File.Exists(LocalEvidenceFile(storage, "mapping-key", identityEditTargetRelative))
+                && File.Exists(LocalEvidenceFile(storage, "mapping-key", identityEditCollisionRelative)),
+            "A user-information edit collision must preserve both files and stop before overwriting evidence."
+        );
+        string archivedEditName = "Oldarchive_Alex_(GOV)_DoD_Cyber_Cert_24AUG2025.pdf.zip",
+            archivedEditTargetName = "Newarchive_Alex_(EDITORG)_DoD_Cyber_Cert_24AUG2025.pdf.zip",
+            archivedEditRelative = Path.Combine("Organizations", "GOV", "GOV Archive", "2026-01-15", archivedEditName),
+            archivedEditPhysical = Path.Combine(root, archivedEditRelative),
+            archivedEditTargetRelative = Path.Combine(
+                "Organizations",
+                "EDITORG",
+                "EDITORG Archive",
+                "2026-01-15",
+                archivedEditTargetName
+            ),
+            archivedEditTargetPhysical = Path.Combine(root, archivedEditTargetRelative);
+        Directory.CreateDirectory(Path.GetDirectoryName(archivedEditPhysical));
+        File.WriteAllBytes(
+            archivedEditPhysical,
+            EvidenceZip(archivedEditName.Substring(0, archivedEditName.Length - 4), PdfBytes())
+        );
+        var archivedEdit =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.RelabelUserEvidence(
+                        "mapping-key",
+                        archivedEditRelative,
+                        "EDITORG",
+                        "DoD Cyber Cert",
+                        archivedEditTargetName
+                    )
+                );
+        Assert(
+            !File.Exists(archivedEditPhysical)
+                && File.Exists(archivedEditTargetPhysical)
+                && Convert.ToString(archivedEdit["path"]).Replace('\\', '/')
+                    == archivedEditTargetRelative.Replace('\\', '/'),
+            "Editing user information should relabel Archive evidence while preserving its Archive bucket and user association."
+        );
+        string reworkEditName = "Oldrework_Alex_(GOV)_User_Agreement_24AUG2026.pdf.zip",
+            reworkEditTargetName = "Newrework_Alex_(EDITORG)_User_Agreement_24AUG2026.pdf.zip",
+            reworkEditRelative = Path.Combine("Organizations", "GOV", "GOV Rework", reworkEditName),
+            reworkEditPhysical = Path.Combine(root, reworkEditRelative),
+            reworkEditTargetRelative = Path.Combine("Organizations", "EDITORG", "EDITORG Rework", reworkEditTargetName),
+            reworkEditTargetPhysical = Path.Combine(root, reworkEditTargetRelative);
+        Directory.CreateDirectory(Path.GetDirectoryName(reworkEditPhysical));
+        File.WriteAllBytes(
+            reworkEditPhysical,
+            EvidenceZip(reworkEditName.Substring(0, reworkEditName.Length - 4), PdfBytes())
+        );
+        var reworkEdit =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.RelabelUserEvidence(
+                        "mapping-key",
+                        reworkEditRelative,
+                        "EDITORG",
+                        "User Agreement",
+                        reworkEditTargetName
+                    )
+                );
+        var missingRelabel =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.RelabelUserEvidence(
+                        "mapping-key",
+                        Path.Combine(
+                            "Organizations",
+                            "GOV",
+                            "GOV DoD Cyber Cert",
+                            "Gone_Person_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip"
+                        ),
+                        "EDITORG",
+                        "DoD Cyber Cert",
+                        "Gone_Person_(EDITORG)_DoD_Cyber_Cert_24AUG2026.pdf.zip",
+                        new string('a', 64)
+                    )
+                );
+        Assert(
+            missingRelabel.ContainsKey("missing")
+                && Convert.ToBoolean(missingRelabel["missing"])
+                && !File.Exists(
+                    Path.Combine(
+                        localEvidenceRoot,
+                        "Organizations",
+                        "EDITORG",
+                        "Gone_Person_(EDITORG)_DoD_Cyber_Cert_24AUG2026.pdf.zip"
+                    )
+                ),
+            "Evidence missing from its recorded path must be reported as a result for Reconciliation, not as a launcher error on every save."
+        );
+        Assert(
+            !File.Exists(reworkEditPhysical)
+                && File.Exists(reworkEditTargetPhysical)
+                && Convert.ToString(reworkEdit["path"]).Replace('\\', '/')
+                    == reworkEditTargetRelative.Replace('\\', '/'),
+            "Editing user information should relabel Rework evidence while preserving its Rework status and user association."
+        );
+        string localGovIncoming = Path.Combine(localEvidenceRoot, "Organizations", "GOV");
+        File.WriteAllText(
+            Path.Combine(localGovIncoming, "operator-notes.txt"),
+            "This non-evidence file must not require metadata validation.",
+            Encoding.UTF8
+        );
+        string encryptedEvidenceName = "Encrypted_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf",
+            encryptedEvidencePath = Path.Combine(localGovIncoming, encryptedEvidenceName);
+        File.WriteAllBytes(encryptedEvidencePath, EncryptedPdfBytes());
+        var dailyScanEnvelope =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(storage.ScanWithJournal("mapping-key", "rules-1", false, null, false));
+        string scan = Json.Serialize((object[])dailyScanEnvelope["items"]);
+        Assert(
+            scan.Contains("Shaw_Vivian_SAAR_24AUG2026.pdf.zip")
+                && scan.Contains(encryptedEvidenceName)
+                && scan.Contains("\"accepted\":true")
+                && scan.Contains("\"unchanged\":false"),
+            "Daily Sync should validate new local organization-root or Rework evidence without rescanning manually stored canonical evidence. Result: "
+                + scan
+        );
+        Dictionary<string, object> encryptedEvidenceItem = ((object[])Json.DeserializeObject(scan))
+            .Cast<Dictionary<string, object>>()
+            .First(item => Convert.ToString(item["name"]) == encryptedEvidenceName);
+        Assert(
+            Convert.ToBoolean(encryptedEvidenceItem["accepted"])
+                && Convert.ToBoolean(encryptedEvidenceItem["encryptedPdf"]),
+            "The launcher should structurally validate and explicitly identify an encrypted PDF in one pass."
+        );
+        string excludedArchiveDirectory = Path.Combine(root, "Organizations", "GOV", "GOV Archive");
+        Directory.CreateDirectory(excludedArchiveDirectory);
+        File.WriteAllBytes(
+            Path.Combine(excludedArchiveDirectory, "Archived_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip"),
+            EvidenceZip("Archived_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf", PdfBytes())
+        );
+        var locationPayload =
+            (Dictionary<string, object>)Json.DeserializeObject(storage.ListEvidenceLocations("mapping-key"));
+        object[] locationItems = (object[])locationPayload["items"];
+        var archivedLocationPayload =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(storage.ListArchivedEvidenceLocations("mapping-key", "GOV"));
+        object[] archivedLocationItems = (object[])archivedLocationPayload["items"];
+        Assert(
+            archivedLocationItems.Length == 0,
+            "Routine Archive locations must not enumerate shared archives to reconstruct disabled-user associations."
+        );
+        Assert(
+            locationItems
+                .Cast<Dictionary<string, object>>()
+                .Any(item =>
+                    Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip"
+                    && Convert.ToInt64(item["size"]) > 0
+                    && Convert.ToInt64(item["lastModifiedUnixMs"]) > 0
+                ),
+            "Metadata-only location refresh should return evidence paths, sizes, and modified times without content validation."
+        );
+        Assert(
+            !locationItems
+                .Cast<Dictionary<string, object>>()
+                .Any(item => Convert.ToString(item["name"]) == "operator-notes.txt"),
+            "Metadata-only location refresh should omit non-evidence files."
+        );
+        Assert(
+            Convert.ToInt32(locationPayload["skippedZips"]) >= 1,
+            "Metadata-only location refresh should report skipped ZIP files and excluded archive trees for Document Renamer transparency."
+        );
+        storage.CreateOrganization("mapping-key", "NGC");
+        string ngcTargetName = "Target_User_(NGC)_DoD_Cyber_Cert_24AUG2026.pdf",
+            sharedNgcDirectory = Path.Combine(root, "Organizations", "NGC"),
+            ngcTargetPath = Path.Combine(sharedNgcDirectory, ngcTargetName);
+        Directory.CreateDirectory(sharedNgcDirectory);
+        File.WriteAllBytes(ngcTargetPath, PdfBytes());
+        string fullScanSaarName = "Fullscan_User_(GOV)_GEN_SAAR_24AUG2026.pdf",
+            fullScanSaarPath = Path.Combine(root, "Organizations", "GOV", fullScanSaarName);
+        File.WriteAllBytes(fullScanSaarPath, PdfBytes());
+        var fullScopeScan =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(storage.ScanWithJournal("mapping-key", "scope-parity-rules", true, null));
+        object[] fullScopeItems = (object[])fullScopeScan["items"];
+        var targetedScopeScan =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(storage.ScanWithJournal("mapping-key", "scope-parity-rules", true, "GOV"));
+        object[] targetedScopeItems = (object[])targetedScopeScan["items"];
+        Assert(
+            fullScopeItems
+                .Cast<Dictionary<string, object>>()
+                .Any(item => Convert.ToString(item["name"]) == fullScanSaarName && Convert.ToBoolean(item["accepted"]))
+                && targetedScopeItems
+                    .Cast<Dictionary<string, object>>()
+                    .Any(item =>
+                        Convert.ToString(item["name"]) == fullScanSaarName && Convert.ToBoolean(item["accepted"])
+                    ),
+            "Full-system and targeted organization scans must both discover a valid loose SAAR placed at the top level of Organizations/GOV on their first pass."
+        );
+        Assert(
+            !PortableStorage.ReparseTagMayEscapeMappedTree(0x9000001A)
+                && PortableStorage.ReparseTagMayEscapeMappedTree(0xA000000C)
+                && PortableStorage.ReparseTagMayEscapeMappedTree(0xA0000003),
+            "Cloud placeholder reparse tags must remain scannable while symbolic-link and mount-point name surrogates remain blocked."
+        );
+        var govScopedScan =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(storage.ScanWithJournal("mapping-key", "targeted-rules", false, "GOV", false));
+        object[] govScopedItems = (object[])govScopedScan["items"];
+        Assert(
+            govScopedItems
+                .Cast<Dictionary<string, object>>()
+                .Any(item => Convert.ToString(item["name"]) == encryptedEvidenceName)
+                && !govScopedItems
+                    .Cast<Dictionary<string, object>>()
+                    .Any(item => Convert.ToString(item["name"]) == ngcTargetName),
+            "An organization-targeted Daily Sync should enumerate only the selected local organization root and Rework folder."
+        );
+        var ngcScopedLocations =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(storage.ListEvidenceLocations("mapping-key", "NGC", true));
+        object[] ngcLocationItems = (object[])ngcScopedLocations["items"];
+        Assert(
+            ngcLocationItems.Length == 1
+                && Convert.ToString(((Dictionary<string, object>)ngcLocationItems[0])["name"]) == ngcTargetName,
+            "An organization-targeted location refresh should not enumerate a sibling organization."
+        );
+        bool rejectedUnsafeScope = false;
+        try
+        {
+            storage.ScanWithJournal("mapping-key", "targeted-rules", false, "NGC/DoD Cyber Cert");
+        }
+        catch (InvalidDataException)
+        {
+            rejectedUnsafeScope = true;
+        }
+        Assert(
+            rejectedUnsafeScope,
+            "Targeted Sync must reject document-type subfolders and arbitrary paths as organization scope values."
+        );
+        Dictionary<string, object> ignoredNonEvidence = ((object[])Json.DeserializeObject(scan))
+            .Cast<Dictionary<string, object>>()
+            .First(item => Convert.ToString(item["name"]) == "operator-notes.txt");
+        Assert(
+            Convert.ToInt64(ignoredNonEvidence["size"]) == 0 && !Convert.ToBoolean(ignoredNonEvidence["accepted"]),
+            "Sync should classify irrelevant extensions without requesting provider metadata for them."
+        );
         try
         {
             PortableStorage.ForceNativeEnumerationForTests = true;
-            var nativeScanEnvelope = (Dictionary<string, object>)Json.DeserializeObject(storage.ScanWithJournal("mapping-key", "rules-native", false, null, false));object[] nativeScanItems = (object[])nativeScanEnvelope["items"];
-            Assert(nativeScanItems.Cast<Dictionary<string, object>>().Any(item => Convert.ToString(item["name"]) == encryptedEvidenceName && Convert.ToBoolean(item["accepted"])), "The native Windows fallback should enumerate and validate local organization-root or Rework evidence files.");
-            Assert(nativeScanItems.Cast<Dictionary<string, object>>().Any(item => Convert.ToString(item["name"]) == "operator-notes.txt" && !Convert.ToBoolean(item["accepted"])), "The native Windows fallback should enumerate non-evidence files for review without accepting them.");
+            var nativeScanEnvelope =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.ScanWithJournal("mapping-key", "rules-native", false, null, false));
+            object[] nativeScanItems = (object[])nativeScanEnvelope["items"];
+            Assert(
+                nativeScanItems
+                    .Cast<Dictionary<string, object>>()
+                    .Any(item =>
+                        Convert.ToString(item["name"]) == encryptedEvidenceName && Convert.ToBoolean(item["accepted"])
+                    ),
+                "The native Windows fallback should enumerate and validate local organization-root or Rework evidence files."
+            );
+            Assert(
+                nativeScanItems
+                    .Cast<Dictionary<string, object>>()
+                    .Any(item =>
+                        Convert.ToString(item["name"]) == "operator-notes.txt" && !Convert.ToBoolean(item["accepted"])
+                    ),
+                "The native Windows fallback should enumerate non-evidence files for review without accepting them."
+            );
         }
-        finally { PortableStorage.ForceNativeEnumerationForTests = false; }
+        finally
+        {
+            PortableStorage.ForceNativeEnumerationForTests = false;
+        }
         string sharedSyncIndexDirectory = Path.Combine(root, "System", "Sync Index");
-        Assert(Directory.Exists(sharedSyncIndexDirectory) && Directory.EnumerateFiles(sharedSyncIndexDirectory, "index-*.json", SearchOption.TopDirectoryOnly).Any() && Directory.EnumerateFiles(sharedSyncIndexDirectory, "index-*.json.sha256", SearchOption.TopDirectoryOnly).Any() && !File.Exists(Path.Combine(root, "tracker-sync-index.json")), "A successful scan should store checksum-protected organization-sharded Sync indexes beneath System.");
-        Assert(Directory.EnumerateFiles(performanceCacheRoot, "index-*.json", SearchOption.AllDirectories).Any(), "A successful scan should mirror verified Sync-index shards into the per-Windows-user local performance cache.");
-        string evidencePath = LocalEvidenceFile(storage, "mapping-key", Path.Combine("Organizations", "GOV", "GOV SAAR", evidence)), sharedEvidencePath = Path.Combine(root, "Organizations", "GOV", "GOV SAAR", evidence);Directory.CreateDirectory(Path.GetDirectoryName(sharedEvidencePath));File.WriteAllBytes(sharedEvidencePath, storedEvidenceBytes);File.WriteAllBytes(evidencePath, storedEvidenceBytes);
+        Assert(
+            Directory.Exists(sharedSyncIndexDirectory)
+                && Directory
+                    .EnumerateFiles(sharedSyncIndexDirectory, "index-*.json", SearchOption.TopDirectoryOnly)
+                    .Any()
+                && Directory
+                    .EnumerateFiles(sharedSyncIndexDirectory, "index-*.json.sha256", SearchOption.TopDirectoryOnly)
+                    .Any()
+                && !File.Exists(Path.Combine(root, "tracker-sync-index.json")),
+            "A successful scan should store checksum-protected organization-sharded Sync indexes beneath System."
+        );
+        Assert(
+            Directory.EnumerateFiles(performanceCacheRoot, "index-*.json", SearchOption.AllDirectories).Any(),
+            "A successful scan should mirror verified Sync-index shards into the per-Windows-user local performance cache."
+        );
+        string evidencePath = LocalEvidenceFile(
+                storage,
+                "mapping-key",
+                Path.Combine("Organizations", "GOV", "GOV SAAR", evidence)
+            ),
+            sharedEvidencePath = Path.Combine(root, "Organizations", "GOV", "GOV SAAR", evidence);
+        Directory.CreateDirectory(Path.GetDirectoryName(sharedEvidencePath));
+        File.WriteAllBytes(sharedEvidencePath, storedEvidenceBytes);
+        File.WriteAllBytes(evidencePath, storedEvidenceBytes);
         storage.Scan("mapping-key", "rules-1", false);
         object[] cachedScanItems = (object[])Json.DeserializeObject(storage.Scan("mapping-key", "rules-1", false));
-        Dictionary<string, object> cachedEvidenceItem = cachedScanItems.Cast<Dictionary<string, object>>().First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip");
-        Assert(Convert.ToBoolean(cachedEvidenceItem["unchanged"]), "A later scan should skip unchanged evidence content validation.");
+        Dictionary<string, object> cachedEvidenceItem = cachedScanItems
+            .Cast<Dictionary<string, object>>()
+            .First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip");
+        Assert(
+            Convert.ToBoolean(cachedEvidenceItem["unchanged"]),
+            "A later scan should skip unchanged evidence content validation."
+        );
         File.SetLastWriteTimeUtc(evidencePath, File.GetLastWriteTimeUtc(evidencePath).AddSeconds(2));
         object[] changedScanItems = (object[])Json.DeserializeObject(storage.Scan("mapping-key", "rules-1", false));
-        Dictionary<string, object> changedEvidenceItem = changedScanItems.Cast<Dictionary<string, object>>().First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip");
-        Assert(!Convert.ToBoolean(changedEvidenceItem["unchanged"]), "A changed modification timestamp should force evidence revalidation.");
-        var crossComputerStorage = new PortableStorage("DOMAIN\\other-computer", mappingCache);crossComputerStorage.Map("mapping-key", root);
-        object[] crossComputerItems = (object[])Json.DeserializeObject(crossComputerStorage.Scan("mapping-key", "rules-1", false));
-        Dictionary<string, object> crossComputerEvidence = crossComputerItems.Cast<Dictionary<string, object>>().First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip");
-        Assert(Convert.ToBoolean(crossComputerEvidence["unchanged"]), "The local Sync index should accelerate another launcher using the same protected workspace.");crossComputerStorage.Dispose();
+        Dictionary<string, object> changedEvidenceItem = changedScanItems
+            .Cast<Dictionary<string, object>>()
+            .First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip");
+        Assert(
+            !Convert.ToBoolean(changedEvidenceItem["unchanged"]),
+            "A changed modification timestamp should force evidence revalidation."
+        );
+        var crossComputerStorage = new PortableStorage("DOMAIN\\other-computer", mappingCache);
+        crossComputerStorage.Map("mapping-key", root);
+        object[] crossComputerItems = (object[])
+            Json.DeserializeObject(crossComputerStorage.Scan("mapping-key", "rules-1", false));
+        Dictionary<string, object> crossComputerEvidence = crossComputerItems
+            .Cast<Dictionary<string, object>>()
+            .First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip");
+        Assert(
+            Convert.ToBoolean(crossComputerEvidence["unchanged"]),
+            "The local Sync index should accelerate another launcher using the same protected workspace."
+        );
+        crossComputerStorage.Dispose();
         using (var evidenceBlocker = new FileStream(evidencePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-        using (var sharedEvidenceBlocker = new FileStream(sharedEvidencePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        using (
+            var sharedEvidenceBlocker = new FileStream(
+                sharedEvidencePath,
+                FileMode.Open,
+                FileAccess.ReadWrite,
+                FileShare.None
+            )
+        )
         {
-            Dictionary<string, object> cachedWhileLocked = ((object[])Json.DeserializeObject(storage.Scan("mapping-key", "rules-1", false))).Cast<Dictionary<string, object>>().First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip");
-            Assert(Convert.ToBoolean(cachedWhileLocked["accepted"]) && Convert.ToBoolean(cachedWhileLocked["unchanged"]), "An unchanged cached file should not be reopened during incremental Sync.");
-            Dictionary<string, object> forcedWhileLocked = ((object[])Json.DeserializeObject(storage.Scan("mapping-key", "rules-1", true))).Cast<Dictionary<string, object>>().First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip");
-            Assert(!Convert.ToBoolean(forcedWhileLocked["accepted"]) && !Convert.ToBoolean(forcedWhileLocked["unchanged"]), "Full Rescan should reopen evidence and report a transient exclusive file lock.");
+            Dictionary<string, object> cachedWhileLocked = (
+                (object[])Json.DeserializeObject(storage.Scan("mapping-key", "rules-1", false))
+            )
+                .Cast<Dictionary<string, object>>()
+                .First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip");
+            Assert(
+                Convert.ToBoolean(cachedWhileLocked["accepted"]) && Convert.ToBoolean(cachedWhileLocked["unchanged"]),
+                "An unchanged cached file should not be reopened during incremental Sync."
+            );
+            Dictionary<string, object> forcedWhileLocked = (
+                (object[])Json.DeserializeObject(storage.Scan("mapping-key", "rules-1", true))
+            )
+                .Cast<Dictionary<string, object>>()
+                .First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip");
+            Assert(
+                !Convert.ToBoolean(forcedWhileLocked["accepted"]) && !Convert.ToBoolean(forcedWhileLocked["unchanged"]),
+                "Full Rescan should reopen evidence and report a transient exclusive file lock."
+            );
         }
         File.SetLastWriteTimeUtc(evidencePath, File.GetLastWriteTimeUtc(evidencePath).AddSeconds(2));
-        Dictionary<string, object> recoveredAfterLock = ((object[])Json.DeserializeObject(storage.Scan("mapping-key", "rules-1", false))).Cast<Dictionary<string, object>>().First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip");
-        Assert(Convert.ToBoolean(recoveredAfterLock["accepted"]) && !Convert.ToBoolean(recoveredAfterLock["unchanged"]), "A transient read failure must not be cached after the file becomes available.");
+        Dictionary<string, object> recoveredAfterLock = (
+            (object[])Json.DeserializeObject(storage.Scan("mapping-key", "rules-1", false))
+        )
+            .Cast<Dictionary<string, object>>()
+            .First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip");
+        Assert(
+            Convert.ToBoolean(recoveredAfterLock["accepted"]) && !Convert.ToBoolean(recoveredAfterLock["unchanged"]),
+            "A transient read failure must not be cached after the file becomes available."
+        );
         object[] fullScanItems = (object[])Json.DeserializeObject(storage.Scan("mapping-key", "rules-1", true));
-        Assert(!Convert.ToBoolean(fullScanItems.Cast<Dictionary<string, object>>().First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip")["unchanged"]), "Full Rescan should ignore the shared Sync index.");
+        Assert(
+            !Convert.ToBoolean(
+                fullScanItems
+                    .Cast<Dictionary<string, object>>()
+                    .First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip")["unchanged"]
+            ),
+            "Full Rescan should ignore the shared Sync index."
+        );
         object[] changedRuleItems = (object[])Json.DeserializeObject(storage.Scan("mapping-key", "rules-2", false));
-        Assert(!Convert.ToBoolean(changedRuleItems.Cast<Dictionary<string, object>>().First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip")["unchanged"]), "A rule-set change should invalidate the shared Sync index.");
-        foreach (string checksumPath in Directory.EnumerateFiles(Path.Combine(localEvidenceRoot, "System", "Sync Index"), "index-*.json.sha256", SearchOption.TopDirectoryOnly)) File.WriteAllText(checksumPath, new string('0', 64) + "  " + Path.GetFileNameWithoutExtension(checksumPath) + "\n", Encoding.ASCII);
+        Assert(
+            !Convert.ToBoolean(
+                changedRuleItems
+                    .Cast<Dictionary<string, object>>()
+                    .First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip")["unchanged"]
+            ),
+            "A rule-set change should invalidate the shared Sync index."
+        );
+        foreach (
+            string checksumPath in Directory.EnumerateFiles(
+                Path.Combine(localEvidenceRoot, "System", "Sync Index"),
+                "index-*.json.sha256",
+                SearchOption.TopDirectoryOnly
+            )
+        )
+            File.WriteAllText(
+                checksumPath,
+                new string('0', 64) + "  " + Path.GetFileNameWithoutExtension(checksumPath) + "\n",
+                Encoding.ASCII
+            );
         object[] damagedIndexItems = (object[])Json.DeserializeObject(storage.Scan("mapping-key", "rules-2", false));
-        Assert(!Convert.ToBoolean(damagedIndexItems.Cast<Dictionary<string, object>>().First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip")["unchanged"]), "A damaged Sync-index checksum should fall back to full validation.");
-        Assert(!cachedScanItems.Cast<Dictionary<string, object>>().Any(item => Convert.ToString(item["path"]).IndexOf("Sync Index", StringComparison.OrdinalIgnoreCase) >= 0), "Sync-index shards must be excluded from evidence results. Paths: " + String.Join(" | ", cachedScanItems.Cast<Dictionary<string, object>>().Select(item => Convert.ToString(item["path"])).Where(path => path.IndexOf("Sync Index", StringComparison.OrdinalIgnoreCase) >= 0).Take(10)));
-        string alternateDateEvidence = storage.StoreEvidence("mapping-key", "GOV", "User Agreement", "Shaw_Vivian_GEN_User_Agreement_20260826.pdf.zip", EvidenceZip("Shaw_Vivian_GEN_User_Agreement_20260826.pdf", PdfBytes()));
-        string alternateDateRelative = Path.Combine("Organizations", "GOV", "GOV User Agreement", alternateDateEvidence), alternateDatePath = LocalEvidenceFile(storage, "mapping-key", alternateDateRelative), normalizedDateName = "Shaw_Vivian_(GOV)_GEN_User_Agreement_26AUG2026.pdf.zip";byte[] alternateDateBytes = File.ReadAllBytes(alternateDatePath);
-        var normalizedDateResponse = (Dictionary<string, object>)Json.DeserializeObject(storage.NormalizeEvidenceFilename("mapping-key", alternateDateRelative, normalizedDateName));
-        string normalizedDatePath = LocalEvidenceFile(storage, "mapping-key", Path.Combine("Organizations", "GOV", "GOV User Agreement", normalizedDateName));
-        Assert(!File.Exists(alternateDatePath) && File.Exists(normalizedDatePath) && alternateDateBytes.SequenceEqual(File.ReadAllBytes(normalizedDatePath)) && Convert.ToString(normalizedDateResponse["renamed"]).EndsWith(normalizedDateName), "Filename normalization should apply the folder organization and standard date without changing any file bytes.");
+        Assert(
+            !Convert.ToBoolean(
+                damagedIndexItems
+                    .Cast<Dictionary<string, object>>()
+                    .First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip")["unchanged"]
+            ),
+            "A damaged Sync-index checksum should fall back to full validation."
+        );
+        Assert(
+            !cachedScanItems
+                .Cast<Dictionary<string, object>>()
+                .Any(item =>
+                    Convert.ToString(item["path"]).IndexOf("Sync Index", StringComparison.OrdinalIgnoreCase) >= 0
+                ),
+            "Sync-index shards must be excluded from evidence results. Paths: "
+                + String.Join(
+                    " | ",
+                    cachedScanItems
+                        .Cast<Dictionary<string, object>>()
+                        .Select(item => Convert.ToString(item["path"]))
+                        .Where(path => path.IndexOf("Sync Index", StringComparison.OrdinalIgnoreCase) >= 0)
+                        .Take(10)
+                )
+        );
+        string alternateDateEvidence = storage.StoreEvidence(
+            "mapping-key",
+            "GOV",
+            "User Agreement",
+            "Shaw_Vivian_GEN_User_Agreement_20260826.pdf.zip",
+            EvidenceZip("Shaw_Vivian_GEN_User_Agreement_20260826.pdf", PdfBytes())
+        );
+        string alternateDateRelative = Path.Combine(
+                "Organizations",
+                "GOV",
+                "GOV User Agreement",
+                alternateDateEvidence
+            ),
+            alternateDatePath = LocalEvidenceFile(storage, "mapping-key", alternateDateRelative),
+            normalizedDateName = "Shaw_Vivian_(GOV)_GEN_User_Agreement_26AUG2026.pdf.zip";
+        byte[] alternateDateBytes = File.ReadAllBytes(alternateDatePath);
+        var normalizedDateResponse =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.NormalizeEvidenceFilename("mapping-key", alternateDateRelative, normalizedDateName)
+                );
+        string normalizedDatePath = LocalEvidenceFile(
+            storage,
+            "mapping-key",
+            Path.Combine("Organizations", "GOV", "GOV User Agreement", normalizedDateName)
+        );
+        Assert(
+            !File.Exists(alternateDatePath)
+                && File.Exists(normalizedDatePath)
+                && alternateDateBytes.SequenceEqual(File.ReadAllBytes(normalizedDatePath))
+                && Convert.ToString(normalizedDateResponse["renamed"]).EndsWith(normalizedDateName),
+            "Filename normalization should apply the folder organization and standard date without changing any file bytes."
+        );
         storage.StoreEvidence("mapping-key", "GOV", "User Agreement", alternateDateEvidence, alternateDateBytes);
-        var collisionResponse = (Dictionary<string, object>)Json.DeserializeObject(storage.NormalizeEvidenceFilename("mapping-key", alternateDateRelative, normalizedDateName));
-        Assert(Convert.ToBoolean(collisionResponse["collision"]) && File.Exists(alternateDatePath) && File.Exists(normalizedDatePath), "A normalization collision should preserve both files and return it for duplicate review instead of aborting Sync.");
-        string conflictArchiveName = "Shaw_Vivian_(GOV)_GEN_User_Agreement_26AUG2026_CONFLICT_ABCDEF12.pdf.zip", conflictArchiveResult = storage.ArchiveEvidence("mapping-key", alternateDateRelative, conflictArchiveName), conflictArchiveRelative = Convert.ToString(((Dictionary<string, object>)Json.DeserializeObject(conflictArchiveResult))["archived"]);
-        Assert(Path.GetFileName(conflictArchiveRelative).IndexOf("CONFLICT_ABCDEF12", StringComparison.OrdinalIgnoreCase) >= 0 && File.Exists(LocalEvidenceFile(storage, "mapping-key", conflictArchiveRelative)), "A non-authoritative same-name conflict should retain its traceable conflict identifier in the organization Archive even when the path must be shortened safely: " + conflictArchiveRelative);
+        var collisionResponse =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.NormalizeEvidenceFilename("mapping-key", alternateDateRelative, normalizedDateName)
+                );
+        Assert(
+            Convert.ToBoolean(collisionResponse["collision"])
+                && File.Exists(alternateDatePath)
+                && File.Exists(normalizedDatePath),
+            "A normalization collision should preserve both files and return it for duplicate review instead of aborting Sync."
+        );
+        string conflictArchiveName = "Shaw_Vivian_(GOV)_GEN_User_Agreement_26AUG2026_CONFLICT_ABCDEF12.pdf.zip",
+            conflictArchiveResult = storage.ArchiveEvidence("mapping-key", alternateDateRelative, conflictArchiveName),
+            conflictArchiveRelative = Convert.ToString(
+                ((Dictionary<string, object>)Json.DeserializeObject(conflictArchiveResult))["archived"]
+            );
+        Assert(
+            Path.GetFileName(conflictArchiveRelative).IndexOf("CONFLICT_ABCDEF12", StringComparison.OrdinalIgnoreCase)
+                >= 0
+                && File.Exists(LocalEvidenceFile(storage, "mapping-key", conflictArchiveRelative)),
+            "A non-authoritative same-name conflict should retain its traceable conflict identifier in the organization Archive even when the path must be shortened safely: "
+                + conflictArchiveRelative
+        );
         bool rejectedArchiveExtension = false;
-        try { storage.ArchiveEvidence("mapping-key", Path.Combine("Organizations", "GOV", "GOV User Agreement", normalizedDateName), "unsafe-conflict.exe"); } catch (InvalidDataException) { rejectedArchiveExtension = true; }
-        Assert(rejectedArchiveExtension && File.Exists(normalizedDatePath), "A requested collision archive name must preserve the PDF or ZIP evidence extension and leave the source unchanged when rejected.");
-        string reworkCollisionDirectory = Path.Combine(root, "Organizations", "GOV");Directory.CreateDirectory(reworkCollisionDirectory);string reworkCollisionName = "REWORK_Shaw_Vivian_(GOV)_GEN_User_Agreement_27AUG2026.pdf.zip", reworkCollisionPath = Path.Combine(reworkCollisionDirectory, reworkCollisionName), reworkCollisionRelative = Path.Combine("Organizations", "GOV", reworkCollisionName);File.WriteAllBytes(reworkCollisionPath, EvidenceZip(reworkCollisionName.Substring(0, reworkCollisionName.Length - 4), PdfBytes()));bool ordinaryReworkArchiveRejected = false;
-        try { storage.ArchiveEvidence("mapping-key", reworkCollisionRelative); } catch (InvalidDataException) { ordinaryReworkArchiveRejected = true; }
-        Assert(ordinaryReworkArchiveRejected && File.Exists(reworkCollisionPath), "Ordinary archive requests must not archive a REWORK-marked file.");
-        var reworkCollisionArchive = (Dictionary<string, object>)Json.DeserializeObject(storage.ArchiveEvidence("mapping-key", reworkCollisionRelative, null, true));string reworkCollisionArchivedRelative = Convert.ToString(reworkCollisionArchive["archived"]);
-        Assert(!File.Exists(reworkCollisionPath) && reworkCollisionArchivedRelative.StartsWith("Organizations/GOV/GOV Archive/", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(root, reworkCollisionArchivedRelative.Replace('/', Path.DirectorySeparatorChar))), "Operator-approved collision cleanup should transactionally archive a verified REWORK-marked loser.");
-        string protectedSupportDirectory = Path.Combine(root, "System", "Reports");Directory.CreateDirectory(protectedSupportDirectory);string protectedSupportName = "support.pdf", protectedSupportPath = Path.Combine(protectedSupportDirectory, protectedSupportName);File.WriteAllBytes(protectedSupportPath, PdfBytes());bool protectedSupportRejected = false;
-        try { storage.ArchiveEvidence("mapping-key", Path.Combine("System", "Reports", protectedSupportName), null, true); } catch (InvalidDataException) { protectedSupportRejected = true; }
-        Assert(protectedSupportRejected && File.Exists(protectedSupportPath), "The collision-cleanup exception must remain limited to organization Rework evidence and reject protected System files.");
+        try
+        {
+            storage.ArchiveEvidence(
+                "mapping-key",
+                Path.Combine("Organizations", "GOV", "GOV User Agreement", normalizedDateName),
+                "unsafe-conflict.exe"
+            );
+        }
+        catch (InvalidDataException)
+        {
+            rejectedArchiveExtension = true;
+        }
+        Assert(
+            rejectedArchiveExtension && File.Exists(normalizedDatePath),
+            "A requested collision archive name must preserve the PDF or ZIP evidence extension and leave the source unchanged when rejected."
+        );
+        string reworkCollisionDirectory = Path.Combine(root, "Organizations", "GOV");
+        Directory.CreateDirectory(reworkCollisionDirectory);
+        string reworkCollisionName = "REWORK_Shaw_Vivian_(GOV)_GEN_User_Agreement_27AUG2026.pdf.zip",
+            reworkCollisionPath = Path.Combine(reworkCollisionDirectory, reworkCollisionName),
+            reworkCollisionRelative = Path.Combine("Organizations", "GOV", reworkCollisionName);
+        File.WriteAllBytes(
+            reworkCollisionPath,
+            EvidenceZip(reworkCollisionName.Substring(0, reworkCollisionName.Length - 4), PdfBytes())
+        );
+        bool ordinaryReworkArchiveRejected = false;
+        try
+        {
+            storage.ArchiveEvidence("mapping-key", reworkCollisionRelative);
+        }
+        catch (InvalidDataException)
+        {
+            ordinaryReworkArchiveRejected = true;
+        }
+        Assert(
+            ordinaryReworkArchiveRejected && File.Exists(reworkCollisionPath),
+            "Ordinary archive requests must not archive a REWORK-marked file."
+        );
+        var reworkCollisionArchive =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(storage.ArchiveEvidence("mapping-key", reworkCollisionRelative, null, true));
+        string reworkCollisionArchivedRelative = Convert.ToString(reworkCollisionArchive["archived"]);
+        Assert(
+            !File.Exists(reworkCollisionPath)
+                && reworkCollisionArchivedRelative.StartsWith(
+                    "Organizations/GOV/GOV Archive/",
+                    StringComparison.OrdinalIgnoreCase
+                )
+                && File.Exists(
+                    Path.Combine(root, reworkCollisionArchivedRelative.Replace('/', Path.DirectorySeparatorChar))
+                ),
+            "Operator-approved collision cleanup should transactionally archive a verified REWORK-marked loser."
+        );
+        string protectedSupportDirectory = Path.Combine(root, "System", "Reports");
+        Directory.CreateDirectory(protectedSupportDirectory);
+        string protectedSupportName = "support.pdf",
+            protectedSupportPath = Path.Combine(protectedSupportDirectory, protectedSupportName);
+        File.WriteAllBytes(protectedSupportPath, PdfBytes());
+        bool protectedSupportRejected = false;
+        try
+        {
+            storage.ArchiveEvidence("mapping-key", Path.Combine("System", "Reports", protectedSupportName), null, true);
+        }
+        catch (InvalidDataException)
+        {
+            protectedSupportRejected = true;
+        }
+        Assert(
+            protectedSupportRejected && File.Exists(protectedSupportPath),
+            "The collision-cleanup exception must remain limited to organization Rework evidence and reject protected System files."
+        );
         bool rejectedUnsafeRename = false;
-        try { storage.NormalizeEvidenceFilename("mapping-key", Path.Combine("Organizations", "GOV", "GOV User Agreement", normalizedDateName), "..\\escape.zip"); } catch (InvalidDataException) { rejectedUnsafeRename = true; }
+        try
+        {
+            storage.NormalizeEvidenceFilename(
+                "mapping-key",
+                Path.Combine("Organizations", "GOV", "GOV User Agreement", normalizedDateName),
+                "..\\escape.zip"
+            );
+        }
+        catch (InvalidDataException)
+        {
+            rejectedUnsafeRename = true;
+        }
         Assert(rejectedUnsafeRename, "Date normalization should reject an unsafe target filename.");
-        string olderEvidence = storage.StoreEvidence("mapping-key", "GOV", "SAAR", "Shaw_Vivian_SAAR_24AUG2025.pdf.zip", EvidenceZip("Shaw_Vivian_SAAR_24AUG2025.pdf", PdfBytes()));
-        string olderRelative = Path.Combine("Organizations", "GOV", "GOV SAAR", olderEvidence), archiveResult = storage.ArchiveEvidence("mapping-key", olderRelative);
+        string olderEvidence = storage.StoreEvidence(
+            "mapping-key",
+            "GOV",
+            "SAAR",
+            "Shaw_Vivian_SAAR_24AUG2025.pdf.zip",
+            EvidenceZip("Shaw_Vivian_SAAR_24AUG2025.pdf", PdfBytes())
+        );
+        string olderRelative = Path.Combine("Organizations", "GOV", "GOV SAAR", olderEvidence),
+            archiveResult = storage.ArchiveEvidence("mapping-key", olderRelative);
         var archiveResponse = (Dictionary<string, object>)Json.DeserializeObject(archiveResult);
-        string archivedRelative = Convert.ToString(archiveResponse["archived"]), archivedPath = LocalEvidenceFile(storage, "mapping-key", archivedRelative), olderPhysical = Path.Combine(localEvidenceRoot, "Organizations", "GOV", olderEvidence);
-        Assert(!File.Exists(olderPhysical) && File.Exists(archivedPath) && archivedRelative.StartsWith("Organizations/GOV/GOV SAAR Archive/", StringComparison.OrdinalIgnoreCase), "Approved SAAR cleanup should move the local access-request record into the permanent organization SAAR Archive without deleting it.");
+        string archivedRelative = Convert.ToString(archiveResponse["archived"]),
+            archivedPath = LocalEvidenceFile(storage, "mapping-key", archivedRelative),
+            olderPhysical = Path.Combine(localEvidenceRoot, "Organizations", "GOV", olderEvidence);
+        Assert(
+            !File.Exists(olderPhysical)
+                && File.Exists(archivedPath)
+                && archivedRelative.StartsWith(
+                    "Organizations/GOV/GOV SAAR Archive/",
+                    StringComparison.OrdinalIgnoreCase
+                ),
+            "Approved SAAR cleanup should move the local access-request record into the permanent organization SAAR Archive without deleting it."
+        );
         string nestedOrganizationDirectory = Path.Combine(root, "GDMS", "General", "Brown_Jacob");
         Directory.CreateDirectory(nestedOrganizationDirectory);
-        string nestedArchiveName = "Brown_Jacob_(GDMS)_GEN_User_Agreement_24AUG2025.pdf.zip", nestedArchivePath = Path.Combine(nestedOrganizationDirectory, nestedArchiveName);
-        File.WriteAllBytes(nestedArchivePath, EvidenceZip("Brown_Jacob_(GDMS)_GEN_User_Agreement_24AUG2025.pdf", PdfBytes()));
-        var nestedArchiveResponse = (Dictionary<string, object>)Json.DeserializeObject(storage.ArchiveEvidence("mapping-key", Path.Combine("GDMS", "General", "Brown_Jacob", nestedArchiveName)));
+        string nestedArchiveName = "Brown_Jacob_(GDMS)_GEN_User_Agreement_24AUG2025.pdf.zip",
+            nestedArchivePath = Path.Combine(nestedOrganizationDirectory, nestedArchiveName);
+        File.WriteAllBytes(
+            nestedArchivePath,
+            EvidenceZip("Brown_Jacob_(GDMS)_GEN_User_Agreement_24AUG2025.pdf", PdfBytes())
+        );
+        var nestedArchiveResponse =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.ArchiveEvidence(
+                        "mapping-key",
+                        Path.Combine("GDMS", "General", "Brown_Jacob", nestedArchiveName)
+                    )
+                );
         string nestedArchivedRelative = Convert.ToString(nestedArchiveResponse["archived"]);
-        Assert(nestedArchivedRelative.StartsWith("GDMS/GDMS Archive/", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(root, nestedArchivedRelative.Replace('/', Path.DirectorySeparatorChar))), "A nested organization should receive its own organization-named Archive folder.");
-        string retainedEvidenceName = "Brown_Jacob_(GDMS)_PRIV_Training_Cert_24AUG2019.pdf.zip", retainedEvidencePath = Path.Combine(nestedOrganizationDirectory, retainedEvidenceName);
-        File.WriteAllBytes(retainedEvidencePath, EvidenceZip("Brown_Jacob_(GDMS)_PRIV_Training_Cert_24AUG2019.pdf", PdfBytes()));
-        var retainedArchiveResponse = (Dictionary<string, object>)Json.DeserializeObject(storage.ArchiveEvidence("mapping-key", Path.Combine("GDMS", "General", "Brown_Jacob", retainedEvidenceName)));
+        Assert(
+            nestedArchivedRelative.StartsWith("GDMS/GDMS Archive/", StringComparison.OrdinalIgnoreCase)
+                && File.Exists(Path.Combine(root, nestedArchivedRelative.Replace('/', Path.DirectorySeparatorChar))),
+            "A nested organization should receive its own organization-named Archive folder."
+        );
+        string retainedEvidenceName = "Brown_Jacob_(GDMS)_PRIV_Training_Cert_24AUG2019.pdf.zip",
+            retainedEvidencePath = Path.Combine(nestedOrganizationDirectory, retainedEvidenceName);
+        File.WriteAllBytes(
+            retainedEvidencePath,
+            EvidenceZip("Brown_Jacob_(GDMS)_PRIV_Training_Cert_24AUG2019.pdf", PdfBytes())
+        );
+        var retainedArchiveResponse =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.ArchiveEvidence(
+                        "mapping-key",
+                        Path.Combine("GDMS", "General", "Brown_Jacob", retainedEvidenceName)
+                    )
+                );
         string retainedArchivedRelative = Convert.ToString(retainedArchiveResponse["archived"]);
-        Assert(retainedArchivedRelative.StartsWith("GDMS/GDMS Archive/Superseded/", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(root, retainedArchivedRelative.Replace('/', Path.DirectorySeparatorChar))), "Archived training evidence older than five years should be retained in the organization's Superseded folder.");
-        string looseRelative = Path.Combine("Organizations", "GOV", "GOV User Agreement", "Shaw_Vivian_GEN_User_Agreement_24AUG2026.pdf"), loosePath = Path.Combine(localEvidenceRoot, looseRelative);
-        Directory.CreateDirectory(Path.GetDirectoryName(loosePath));File.WriteAllBytes(loosePath, PdfBytes());
-        var compressionResponse = (Dictionary<string, object>)Json.DeserializeObject(storage.CompressEvidence("mapping-key", looseRelative));
-        string compressedRelative = Convert.ToString(compressionResponse["compressed"]), compressedPath = LocalEvidenceFile(storage, "mapping-key", compressedRelative);
-        Assert(!File.Exists(loosePath) && File.Exists(compressedPath) && Convert.ToBoolean(compressionResponse["sourceRemoved"]) && !Convert.ToBoolean(compressionResponse["sourcePreserved"]), "Validated local compression should create and verify the ZIP before deleting its source PDF.");
+        Assert(
+            retainedArchivedRelative.StartsWith("GDMS/GDMS Archive/Superseded/", StringComparison.OrdinalIgnoreCase)
+                && File.Exists(Path.Combine(root, retainedArchivedRelative.Replace('/', Path.DirectorySeparatorChar))),
+            "Archived training evidence older than five years should be retained in the organization's Superseded folder."
+        );
+        string looseRelative = Path.Combine(
+                "Organizations",
+                "GOV",
+                "GOV User Agreement",
+                "Shaw_Vivian_GEN_User_Agreement_24AUG2026.pdf"
+            ),
+            loosePath = Path.Combine(localEvidenceRoot, looseRelative);
+        Directory.CreateDirectory(Path.GetDirectoryName(loosePath));
+        File.WriteAllBytes(loosePath, PdfBytes());
+        var compressionResponse =
+            (Dictionary<string, object>)Json.DeserializeObject(storage.CompressEvidence("mapping-key", looseRelative));
+        string compressedRelative = Convert.ToString(compressionResponse["compressed"]),
+            compressedPath = LocalEvidenceFile(storage, "mapping-key", compressedRelative);
+        Assert(
+            !File.Exists(loosePath)
+                && File.Exists(compressedPath)
+                && Convert.ToBoolean(compressionResponse["sourceRemoved"])
+                && !Convert.ToBoolean(compressionResponse["sourcePreserved"]),
+            "Validated local compression should create and verify the ZIP before deleting its source PDF."
+        );
         string repeatedCompression = storage.CompressEvidence("mapping-key", looseRelative);
-        Assert(repeatedCompression.Contains("\"alreadyCompleted\":true") && repeatedCompression.Contains("Shaw_Vivian_GEN_User_Agreement_24AUG2026.pdf.zip"), "A repeated cleanup request should recognize the validated ZIP instead of reporting its removed PDF as missing.");
+        Assert(
+            repeatedCompression.Contains("\"alreadyCompleted\":true")
+                && repeatedCompression.Contains("Shaw_Vivian_GEN_User_Agreement_24AUG2026.pdf.zip"),
+            "A repeated cleanup request should recognize the validated ZIP instead of reporting its removed PDF as missing."
+        );
         using (var compressedStream = File.OpenRead(compressedPath))
         using (var compressedArchive = new ZipArchive(compressedStream, ZipArchiveMode.Read))
-            Assert(compressedArchive.Entries.Count == 1 && compressedArchive.Entries[0].FullName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase), "Cleanup compression should create a ZIP containing exactly one PDF.");
-        Assert(storage.ListEvidenceLocations("mapping-key").Contains("Shaw_Vivian_GEN_User_Agreement_24AUG2026.pdf.zip"), "The compressed local evidence should remain available to metadata refresh and publication without requiring a shared-drive rescan.");
-        string exactCoexistRelative = Path.Combine("Organizations", "GOV", "GOV DoD Cyber Cert", "Exact_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf"), exactCoexistPath = Path.Combine(localEvidenceRoot, exactCoexistRelative), exactZipPath = exactCoexistPath + ".zip", completeOriginalDirectory = Path.Combine(localEvidenceRoot, "Organizations", "GOV", "GOV Complete", "Original PDFs");int completeOriginalCount = Directory.Exists(completeOriginalDirectory) ? Directory.EnumerateFiles(completeOriginalDirectory, "*.pdf", SearchOption.TopDirectoryOnly).Count() : 0;
-        Directory.CreateDirectory(Path.GetDirectoryName(exactCoexistPath));File.WriteAllBytes(exactCoexistPath, PdfBytes());File.WriteAllBytes(exactZipPath, EvidenceZip(Path.GetFileName(exactCoexistPath), PdfBytes()));
+            Assert(
+                compressedArchive.Entries.Count == 1
+                    && compressedArchive.Entries[0].FullName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase),
+                "Cleanup compression should create a ZIP containing exactly one PDF."
+            );
+        Assert(
+            storage.ListEvidenceLocations("mapping-key").Contains("Shaw_Vivian_GEN_User_Agreement_24AUG2026.pdf.zip"),
+            "The compressed local evidence should remain available to metadata refresh and publication without requiring a shared-drive rescan."
+        );
+        string exactCoexistRelative = Path.Combine(
+                "Organizations",
+                "GOV",
+                "GOV DoD Cyber Cert",
+                "Exact_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf"
+            ),
+            exactCoexistPath = Path.Combine(localEvidenceRoot, exactCoexistRelative),
+            exactZipPath = exactCoexistPath + ".zip",
+            completeOriginalDirectory = Path.Combine(
+                localEvidenceRoot,
+                "Organizations",
+                "GOV",
+                "GOV Complete",
+                "Original PDFs"
+            );
+        int completeOriginalCount = Directory.Exists(completeOriginalDirectory)
+            ? Directory.EnumerateFiles(completeOriginalDirectory, "*.pdf", SearchOption.TopDirectoryOnly).Count()
+            : 0;
+        Directory.CreateDirectory(Path.GetDirectoryName(exactCoexistPath));
+        File.WriteAllBytes(exactCoexistPath, PdfBytes());
+        File.WriteAllBytes(exactZipPath, EvidenceZip(Path.GetFileName(exactCoexistPath), PdfBytes()));
         string exactCoexistResult = storage.CompressEvidence("mapping-key", exactCoexistRelative);
-        Assert(exactCoexistResult.Contains("\"alreadyCompleted\":true") && exactCoexistResult.Contains("\"sourceRemoved\":true") && !File.Exists(exactCoexistPath) && File.Exists(exactZipPath) && (Directory.Exists(completeOriginalDirectory) ? Directory.EnumerateFiles(completeOriginalDirectory, "*.pdf", SearchOption.TopDirectoryOnly).Count() : 0) == completeOriginalCount, "A matching loose PDF and existing verified ZIP should complete idempotently while deleting the redundant source PDF.");
-        string conflictRelative = Path.Combine("Organizations", "GOV", "GOV DoD Cyber Cert", "Conflict_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf"), conflictPath = Path.Combine(localEvidenceRoot, conflictRelative), conflictZipPath = conflictPath + ".zip";
-        byte[] alternatePdf = Encoding.ASCII.GetBytes("%PDF-1.4\n% alternate evidence\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");File.WriteAllBytes(conflictPath, PdfBytes());File.WriteAllBytes(conflictZipPath, EvidenceZip(Path.GetFileName(conflictPath), alternatePdf));bool compressionCollisionObserved = false;
-        try { storage.CompressEvidence("mapping-key", conflictRelative); } catch (IOException error) { compressionCollisionObserved = error.Message.Contains("collision review"); }
-        Assert(compressionCollisionObserved && File.Exists(conflictPath) && File.Exists(conflictZipPath), "Different PDFs sharing one compression destination must both remain intact for collision review.");
-        MethodInfo beginCollisionTransaction = typeof(PortableStorage).GetMethod("BeginTransaction", BindingFlags.Instance | BindingFlags.NonPublic);string collisionTransaction = Convert.ToString(beginCollisionTransaction.Invoke(storage, new object[] { localEvidenceRoot, "compression-delete-source", conflictPath, conflictZipPath, Sha256(PdfBytes()), "" }));
-        storage.LocalWorkspaceInfo("mapping-key");Assert(File.Exists(conflictPath) && File.Exists(conflictZipPath) && !File.Exists(collisionTransaction), "Recovering an interrupted compression collision must preserve both files, clear the stale transaction, and allow later work to continue so Sync can flag the pair for review.");
+        Assert(
+            exactCoexistResult.Contains("\"alreadyCompleted\":true")
+                && exactCoexistResult.Contains("\"sourceRemoved\":true")
+                && !File.Exists(exactCoexistPath)
+                && File.Exists(exactZipPath)
+                && (
+                    Directory.Exists(completeOriginalDirectory)
+                        ? Directory
+                            .EnumerateFiles(completeOriginalDirectory, "*.pdf", SearchOption.TopDirectoryOnly)
+                            .Count()
+                        : 0
+                ) == completeOriginalCount,
+            "A matching loose PDF and existing verified ZIP should complete idempotently while deleting the redundant source PDF."
+        );
+        string conflictRelative = Path.Combine(
+                "Organizations",
+                "GOV",
+                "GOV DoD Cyber Cert",
+                "Conflict_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf"
+            ),
+            conflictPath = Path.Combine(localEvidenceRoot, conflictRelative),
+            conflictZipPath = conflictPath + ".zip";
+        byte[] alternatePdf = Encoding.ASCII.GetBytes(
+            "%PDF-1.4\n% alternate evidence\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+        );
+        File.WriteAllBytes(conflictPath, PdfBytes());
+        File.WriteAllBytes(conflictZipPath, EvidenceZip(Path.GetFileName(conflictPath), alternatePdf));
+        bool compressionCollisionObserved = false;
+        try
+        {
+            storage.CompressEvidence("mapping-key", conflictRelative);
+        }
+        catch (IOException error)
+        {
+            compressionCollisionObserved = error.Message.Contains("collision review");
+        }
+        Assert(
+            compressionCollisionObserved && File.Exists(conflictPath) && File.Exists(conflictZipPath),
+            "Different PDFs sharing one compression destination must both remain intact for collision review."
+        );
+        MethodInfo beginCollisionTransaction = typeof(PortableStorage).GetMethod(
+            "BeginTransaction",
+            BindingFlags.Instance | BindingFlags.NonPublic
+        );
+        string collisionTransaction = Convert.ToString(
+            beginCollisionTransaction.Invoke(
+                storage,
+                new object[]
+                {
+                    localEvidenceRoot,
+                    "compression-delete-source",
+                    conflictPath,
+                    conflictZipPath,
+                    Sha256(PdfBytes()),
+                    "",
+                }
+            )
+        );
+        storage.LocalWorkspaceInfo("mapping-key");
+        Assert(
+            File.Exists(conflictPath) && File.Exists(conflictZipPath) && !File.Exists(collisionTransaction),
+            "Recovering an interrupted compression collision must preserve both files, clear the stale transaction, and allow later work to continue so Sync can flag the pair for review."
+        );
         string longCompressionDirectory = Path.Combine(localEvidenceRoot, "Organizations", "GOV", "GOV User Agreement");
         Directory.CreateDirectory(longCompressionDirectory);
-        string longCompressionPrefix = "Shaw_Vivian_GEN_User_Agreement_", longCompressionSuffix = "_24AUG2026.pdf";
-        int longCompressionFill = Math.Max(1, 235 - longCompressionDirectory.Length - 1 - longCompressionPrefix.Length - longCompressionSuffix.Length);
-        string longCompressionName = longCompressionPrefix + new string('X', longCompressionFill) + longCompressionSuffix, longCompressionPath = Path.Combine(longCompressionDirectory, longCompressionName), longCompressionRelative = Path.Combine("Organizations", "GOV", "GOV User Agreement", longCompressionName);
-        Assert(longCompressionPath.Length >= 230 && longCompressionPath.Length < 248, "The long-path compression regression fixture should approach the legacy Windows limit without exceeding the source-file limit.");
+        string longCompressionPrefix = "Shaw_Vivian_GEN_User_Agreement_",
+            longCompressionSuffix = "_24AUG2026.pdf";
+        int longCompressionFill = Math.Max(
+            1,
+            235 - longCompressionDirectory.Length - 1 - longCompressionPrefix.Length - longCompressionSuffix.Length
+        );
+        string longCompressionName =
+                longCompressionPrefix + new string('X', longCompressionFill) + longCompressionSuffix,
+            longCompressionPath = Path.Combine(longCompressionDirectory, longCompressionName),
+            longCompressionRelative = Path.Combine("Organizations", "GOV", "GOV User Agreement", longCompressionName);
+        Assert(
+            longCompressionPath.Length >= 230 && longCompressionPath.Length < 248,
+            "The long-path compression regression fixture should approach the legacy Windows limit without exceeding the source-file limit."
+        );
         File.WriteAllBytes(longCompressionPath, PdfBytes());
-        var longCompressionResponse = (Dictionary<string, object>)Json.DeserializeObject(storage.CompressEvidence("mapping-key", longCompressionRelative));
-        string longCompressedRelative = Convert.ToString(longCompressionResponse["compressed"]), longCompressedPath = LocalEvidenceFile(storage, "mapping-key", longCompressedRelative);
-        Assert(!File.Exists(longCompressionPath) && File.Exists(longCompressedPath), "Local compression should use a short temporary name and delete the source only after ZIP verification without exceeding the Windows path limit.");
+        var longCompressionResponse =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(storage.CompressEvidence("mapping-key", longCompressionRelative));
+        string longCompressedRelative = Convert.ToString(longCompressionResponse["compressed"]),
+            longCompressedPath = LocalEvidenceFile(storage, "mapping-key", longCompressedRelative);
+        Assert(
+            !File.Exists(longCompressionPath) && File.Exists(longCompressedPath),
+            "Local compression should use a short temporary name and delete the source only after ZIP verification without exceeding the Windows path limit."
+        );
 
-        string longEvidenceDirectory = Path.Combine(localEvidenceRoot, "Organizations", "GOV"), longEvidencePrefix = "Shaw_Vivian_GEN_User_Agreement_", longEvidenceSuffix = "_24AUG2026.pdf.zip";
-        int longEvidenceFill = Math.Max(1, 235 - longEvidenceDirectory.Length - 1 - longEvidencePrefix.Length - longEvidenceSuffix.Length);
-        string longEvidenceName = longEvidencePrefix + new string('Y', longEvidenceFill) + longEvidenceSuffix, longEvidencePdfName = longEvidenceName.Substring(0, longEvidenceName.Length - 4);
-        string storedLongEvidence = storage.StoreEvidence("mapping-key", "GOV", "User Agreement", longEvidenceName, EvidenceZip(longEvidencePdfName, PdfBytes())), storedLongEvidencePath = Path.Combine(longEvidenceDirectory, storedLongEvidence);
-        Assert(storedLongEvidencePath.Length >= 230 && File.Exists(storedLongEvidencePath), "Atomic evidence storage should use short temporary and rollback names near the Windows path limit.");
-        string manualStagingRoot = Convert.ToString(typeof(PortableStorage).GetMethod("LocalPerformanceCacheDirectory", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(storage, new object[] { root, "Manual Evidence Staging" }));
-        Assert(Path.Combine(manualStagingRoot, new string('a', 32), longEvidenceName).Length >= 260, "The PDF upload regression must exceed MAX_PATH if staging repeats the full evidence filename.");
-        var longPdfUpload = (Dictionary<string, object>)Json.DeserializeObject(storage.StoreEvidencePdf("mapping-key", "GOV", "User Agreement", longEvidenceName, PdfBytes()));
-        using (var longPdfZip = ZipFile.OpenRead(storedLongEvidencePath)) Assert(longPdfZip.Entries.Count == 1 && longPdfZip.Entries[0].FullName == longEvidencePdfName && Convert.ToString(longPdfUpload["filename"]) == longEvidenceName && storage.VerifyStoredEvidencePdf("mapping-key", "GOV", "User Agreement", longEvidenceName, Sha256(PdfBytes())).Contains("\"stored\":true"), "PDF upload must use short staging names while preserving the full canonical PDF name inside the verified ZIP.");
+        string longEvidenceDirectory = Path.Combine(localEvidenceRoot, "Organizations", "GOV"),
+            longEvidencePrefix = "Shaw_Vivian_GEN_User_Agreement_",
+            longEvidenceSuffix = "_24AUG2026.pdf.zip";
+        int longEvidenceFill = Math.Max(
+            1,
+            235 - longEvidenceDirectory.Length - 1 - longEvidencePrefix.Length - longEvidenceSuffix.Length
+        );
+        string longEvidenceName = longEvidencePrefix + new string('Y', longEvidenceFill) + longEvidenceSuffix,
+            longEvidencePdfName = longEvidenceName.Substring(0, longEvidenceName.Length - 4);
+        string storedLongEvidence = storage.StoreEvidence(
+                "mapping-key",
+                "GOV",
+                "User Agreement",
+                longEvidenceName,
+                EvidenceZip(longEvidencePdfName, PdfBytes())
+            ),
+            storedLongEvidencePath = Path.Combine(longEvidenceDirectory, storedLongEvidence);
+        Assert(
+            storedLongEvidencePath.Length >= 230 && File.Exists(storedLongEvidencePath),
+            "Atomic evidence storage should use short temporary and rollback names near the Windows path limit."
+        );
+        string manualStagingRoot = Convert.ToString(
+            typeof(PortableStorage)
+                .GetMethod("LocalPerformanceCacheDirectory", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(storage, new object[] { root, "Manual Evidence Staging" })
+        );
+        Assert(
+            Path.Combine(manualStagingRoot, new string('a', 32), longEvidenceName).Length >= 260,
+            "The PDF upload regression must exceed MAX_PATH if staging repeats the full evidence filename."
+        );
+        var longPdfUpload =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.StoreEvidencePdf("mapping-key", "GOV", "User Agreement", longEvidenceName, PdfBytes())
+                );
+        using (var longPdfZip = ZipFile.OpenRead(storedLongEvidencePath))
+            Assert(
+                longPdfZip.Entries.Count == 1
+                    && longPdfZip.Entries[0].FullName == longEvidencePdfName
+                    && Convert.ToString(longPdfUpload["filename"]) == longEvidenceName
+                    && storage
+                        .VerifyStoredEvidencePdf(
+                            "mapping-key",
+                            "GOV",
+                            "User Agreement",
+                            longEvidenceName,
+                            Sha256(PdfBytes())
+                        )
+                        .Contains("\"stored\":true"),
+                "PDF upload must use short staging names while preserving the full canonical PDF name inside the verified ZIP."
+            );
         File.WriteAllText(Path.Combine(root, "Shaw_Vivian_DOD_Cyber_24AUG2026.txt"), "not evidence");
-        File.WriteAllBytes(Path.Combine(root, "Shaw_Vivian_DOD_Cyber_24AUG2026.pdf"), Encoding.ASCII.GetBytes("not a pdf"));
+        File.WriteAllBytes(
+            Path.Combine(root, "Shaw_Vivian_DOD_Cyber_24AUG2026.pdf"),
+            Encoding.ASCII.GetBytes("not a pdf")
+        );
         scan = storage.Scan("mapping-key", "legacy", true);
         object[] scannedItems = (object[])Json.DeserializeObject(scan);
         Dictionary<string, object> textItem = ItemNamed(scannedItems, "Shaw_Vivian_DOD_Cyber_24AUG2026.txt");
         Dictionary<string, object> fakePdfItem = ItemNamed(scannedItems, "Shaw_Vivian_DOD_Cyber_24AUG2026.pdf");
-        Assert(!Convert.ToBoolean(textItem["accepted"]) && Convert.ToString(textItem["error"]).Contains("Only PDF evidence"), "Directory scan should reject non-PDF evidence.");
+        Assert(
+            !Convert.ToBoolean(textItem["accepted"])
+                && Convert.ToString(textItem["error"]).Contains("Only PDF evidence"),
+            "Directory scan should reject non-PDF evidence."
+        );
         Assert(!Convert.ToBoolean(fakePdfItem["accepted"]), "Directory scan should reject a renamed non-PDF file.");
-        string correctionRelative = "Shaw_Vivian_GEN_SAAR_24AUG2026.pdf", correctionPath = Path.Combine(root, correctionRelative);
+        string correctionRelative = "Shaw_Vivian_GEN_SAAR_24AUG2026.pdf",
+            correctionPath = Path.Combine(root, correctionRelative);
         File.WriteAllBytes(correctionPath, Encoding.ASCII.GetBytes("correction required"));
-        var reworkResponse = (Dictionary<string, object>)Json.DeserializeObject(storage.MoveEvidenceToRework("mapping-key", correctionRelative));
-        string reworkedRelative = Convert.ToString(reworkResponse["reworked"]), reworkedPath = Path.Combine(root, reworkedRelative.Replace('/', Path.DirectorySeparatorChar));
+        var reworkResponse =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(storage.MoveEvidenceToRework("mapping-key", correctionRelative));
+        string reworkedRelative = Convert.ToString(reworkResponse["reworked"]),
+            reworkedPath = Path.Combine(root, reworkedRelative.Replace('/', Path.DirectorySeparatorChar));
         string rootOrganization = new DirectoryInfo(root).Name;
-        Assert(!File.Exists(correctionPath) && File.Exists(reworkedPath) && reworkedRelative == "REWORK_Shaw_Vivian_GEN_SAAR_24AUG2026.pdf" && !Directory.Exists(Path.Combine(root, rootOrganization + " Rework")), "A correction PDF at the organization root should stay there with a REWORK_ filename, without a Rework folder, even when its PDF bytes are invalid.");
+        Assert(
+            !File.Exists(correctionPath)
+                && File.Exists(reworkedPath)
+                && reworkedRelative == "REWORK_Shaw_Vivian_GEN_SAAR_24AUG2026.pdf"
+                && !Directory.Exists(Path.Combine(root, rootOrganization + " Rework")),
+            "A correction PDF at the organization root should stay there with a REWORK_ filename, without a Rework folder, even when its PDF bytes are invalid."
+        );
         object[] correctionScanItems = (object[])Json.DeserializeObject(storage.Scan("mapping-key", "legacy", true));
-        Dictionary<string, object> rejectedCorrection = ItemNamed(correctionScanItems, "REWORK_Shaw_Vivian_GEN_SAAR_24AUG2026.pdf");
-        Assert(!Convert.ToBoolean(rejectedCorrection["accepted"]), "Sync should inspect REWORK corrections and keep unreadable corrections marked with a validation failure.");
-        Assert(storage.MoveEvidenceToRework("mapping-key", "REWORK_Shaw_Vivian_GEN_SAAR_24AUG2026.pdf").Contains("REWORK_Shaw_Vivian_GEN_SAAR_24AUG2026.pdf") && File.Exists(reworkedPath) && !Directory.EnumerateFiles(root, "REWORK_REWORK_*").Any(), "Marking an already-marked file REWORK must not add a second marker.");
+        Dictionary<string, object> rejectedCorrection = ItemNamed(
+            correctionScanItems,
+            "REWORK_Shaw_Vivian_GEN_SAAR_24AUG2026.pdf"
+        );
+        Assert(
+            !Convert.ToBoolean(rejectedCorrection["accepted"]),
+            "Sync should inspect REWORK corrections and keep unreadable corrections marked with a validation failure."
+        );
+        Assert(
+            storage
+                .MoveEvidenceToRework("mapping-key", "REWORK_Shaw_Vivian_GEN_SAAR_24AUG2026.pdf")
+                .Contains("REWORK_Shaw_Vivian_GEN_SAAR_24AUG2026.pdf")
+                && File.Exists(reworkedPath)
+                && !Directory.EnumerateFiles(root, "REWORK_REWORK_*").Any(),
+            "Marking an already-marked file REWORK must not add a second marker."
+        );
         string nestedReworkDirectory = Path.Combine(root, "NGC", "Privileged", "Miller_Ava");
         Directory.CreateDirectory(nestedReworkDirectory);
-        string nestedReworkName = "Miller_Ava_(NGC)_GEN_SAAR_24AUG2026.pdf", nestedReworkPath = Path.Combine(nestedReworkDirectory, nestedReworkName);
+        string nestedReworkName = "Miller_Ava_(NGC)_GEN_SAAR_24AUG2026.pdf",
+            nestedReworkPath = Path.Combine(nestedReworkDirectory, nestedReworkName);
         File.WriteAllBytes(nestedReworkPath, Encoding.ASCII.GetBytes("correction required"));
-        var nestedReworkResponse = (Dictionary<string, object>)Json.DeserializeObject(storage.MoveEvidenceToRework("mapping-key", Path.Combine("NGC", "Privileged", "Miller_Ava", nestedReworkName)));
+        var nestedReworkResponse =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.MoveEvidenceToRework(
+                        "mapping-key",
+                        Path.Combine("NGC", "Privileged", "Miller_Ava", nestedReworkName)
+                    )
+                );
         string nestedReworkedRelative = Convert.ToString(nestedReworkResponse["reworked"]);
-        Assert(nestedReworkedRelative == "NGC/REWORK_" + nestedReworkName && File.Exists(Path.Combine(root, nestedReworkedRelative.Replace('/', Path.DirectorySeparatorChar))) && !Directory.Exists(Path.Combine(root, "NGC", "NGC Rework")), "A correction in a nested folder should move to its organization folder with a REWORK_ filename.");
-        string localNgcRework = Path.Combine(localEvidenceRoot, "Organizations", "NGC");Directory.CreateDirectory(localNgcRework);
-        string promotableCorrectionName = "REWORK_Miller_Ava_(NGC)_User_Agreement_24AUG2026.pdf", promotableCorrectionPath = Path.Combine(localNgcRework, promotableCorrectionName);
+        Assert(
+            nestedReworkedRelative == "NGC/REWORK_" + nestedReworkName
+                && File.Exists(Path.Combine(root, nestedReworkedRelative.Replace('/', Path.DirectorySeparatorChar)))
+                && !Directory.Exists(Path.Combine(root, "NGC", "NGC Rework")),
+            "A correction in a nested folder should move to its organization folder with a REWORK_ filename."
+        );
+        string localNgcRework = Path.Combine(localEvidenceRoot, "Organizations", "NGC");
+        Directory.CreateDirectory(localNgcRework);
+        string promotableCorrectionName = "REWORK_Miller_Ava_(NGC)_User_Agreement_24AUG2026.pdf",
+            promotableCorrectionPath = Path.Combine(localNgcRework, promotableCorrectionName);
         File.WriteAllBytes(promotableCorrectionPath, PdfBytes());
-        object[] promotableScanItems = (object[])((Dictionary<string, object>)Json.DeserializeObject(storage.ScanWithJournal("mapping-key", "rework-mode-rules", false, null, false)))["items"];
+        object[] promotableScanItems = (object[])
+            (
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.ScanWithJournal("mapping-key", "rework-mode-rules", false, null, false)
+                    )
+            )["items"];
         Dictionary<string, object> promotableCorrection = ItemNamed(promotableScanItems, promotableCorrectionName);
-        Assert(Convert.ToBoolean(promotableCorrection["accepted"]) && Convert.ToString(promotableCorrection["path"]) == "Organizations/NGC/" + promotableCorrectionName, "Daily Sync should validate a readable REWORK-marked PDF in the local organization folder.");
-        object[] repeatedDailyReworkScanItems = (object[])((Dictionary<string, object>)Json.DeserializeObject(storage.ScanWithJournal("mapping-key", "rework-mode-rules", false, null, false)))["items"];
-        Dictionary<string, object> repeatedDailyReworkCorrection = ItemNamed(repeatedDailyReworkScanItems, promotableCorrectionName);
-        Assert(Convert.ToBoolean(repeatedDailyReworkCorrection["unchanged"]), "Daily Sync should reuse validated unchanged Rework evidence for fast routine operation.");
-        object[] fullDailyReworkScanItems = (object[])((Dictionary<string, object>)Json.DeserializeObject(storage.ScanWithJournal("mapping-key", "rework-mode-rules-v2", false, null, false)))["items"];
-        Dictionary<string, object> fullyRevalidatedReworkCorrection = ItemNamed(fullDailyReworkScanItems, promotableCorrectionName);
-        Assert(!Convert.ToBoolean(fullyRevalidatedReworkCorrection["unchanged"]), "A local rule-set change must revalidate unchanged Rework evidence for recovery.");
-        var unmarkedResponse = (Dictionary<string, object>)Json.DeserializeObject(storage.NormalizeEvidenceFilename("mapping-key", Convert.ToString(fullyRevalidatedReworkCorrection["path"]), "Miller_Ava_(NGC)_User_Agreement_24AUG2026.pdf"));
-        var promotionResponse = (Dictionary<string, object>)Json.DeserializeObject(storage.OrganizeEvidence("mapping-key", Convert.ToString(unmarkedResponse["renamed"]), "User Agreement"));
-        string promotedRelative = Convert.ToString(promotionResponse["organized"]), promotedPath = LocalEvidenceFile(storage, "mapping-key", promotedRelative);
-        Assert(promotedRelative == "Organizations/NGC/NGC User Agreement/Miller_Ava_(NGC)_User_Agreement_24AUG2026.pdf" && File.Exists(promotedPath) && !File.Exists(promotableCorrectionPath), "A validated REWORK correction should lose its marker and file into its organization-prefixed canonical document-type folder with its source removed only after verification.");
-        string invalidZipName = "Miller Ava (NGC) GEN SAAR 20260826.zip", invalidZipRelative = Path.Combine("NGC", "Privileged", "Miller_Ava", invalidZipName), invalidZipPath = Path.Combine(root, invalidZipRelative), embeddedPdfName = "Miller_Ava_(NGC)_GEN_SAAR_20260826.pdf";
+        Assert(
+            Convert.ToBoolean(promotableCorrection["accepted"])
+                && Convert.ToString(promotableCorrection["path"]) == "Organizations/NGC/" + promotableCorrectionName,
+            "Daily Sync should validate a readable REWORK-marked PDF in the local organization folder."
+        );
+        object[] repeatedDailyReworkScanItems = (object[])
+            (
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.ScanWithJournal("mapping-key", "rework-mode-rules", false, null, false)
+                    )
+            )["items"];
+        Dictionary<string, object> repeatedDailyReworkCorrection = ItemNamed(
+            repeatedDailyReworkScanItems,
+            promotableCorrectionName
+        );
+        Assert(
+            Convert.ToBoolean(repeatedDailyReworkCorrection["unchanged"]),
+            "Daily Sync should reuse validated unchanged Rework evidence for fast routine operation."
+        );
+        object[] fullDailyReworkScanItems = (object[])
+            (
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.ScanWithJournal("mapping-key", "rework-mode-rules-v2", false, null, false)
+                    )
+            )["items"];
+        Dictionary<string, object> fullyRevalidatedReworkCorrection = ItemNamed(
+            fullDailyReworkScanItems,
+            promotableCorrectionName
+        );
+        Assert(
+            !Convert.ToBoolean(fullyRevalidatedReworkCorrection["unchanged"]),
+            "A local rule-set change must revalidate unchanged Rework evidence for recovery."
+        );
+        var unmarkedResponse =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.NormalizeEvidenceFilename(
+                        "mapping-key",
+                        Convert.ToString(fullyRevalidatedReworkCorrection["path"]),
+                        "Miller_Ava_(NGC)_User_Agreement_24AUG2026.pdf"
+                    )
+                );
+        var promotionResponse =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.OrganizeEvidence(
+                        "mapping-key",
+                        Convert.ToString(unmarkedResponse["renamed"]),
+                        "User Agreement"
+                    )
+                );
+        string promotedRelative = Convert.ToString(promotionResponse["organized"]),
+            promotedPath = LocalEvidenceFile(storage, "mapping-key", promotedRelative);
+        Assert(
+            promotedRelative == "Organizations/NGC/NGC User Agreement/Miller_Ava_(NGC)_User_Agreement_24AUG2026.pdf"
+                && File.Exists(promotedPath)
+                && !File.Exists(promotableCorrectionPath),
+            "A validated REWORK correction should lose its marker and file into its organization-prefixed canonical document-type folder with its source removed only after verification."
+        );
+        string invalidZipName = "Miller Ava (NGC) GEN SAAR 20260826.zip",
+            invalidZipRelative = Path.Combine("NGC", "Privileged", "Miller_Ava", invalidZipName),
+            invalidZipPath = Path.Combine(root, invalidZipRelative),
+            embeddedPdfName = "Miller_Ava_(NGC)_GEN_SAAR_20260826.pdf";
         File.WriteAllBytes(invalidZipPath, EvidenceZip(embeddedPdfName, PdfBytes()));
-        var extractedReworkResponse = (Dictionary<string, object>)Json.DeserializeObject(storage.MoveEvidenceToRework("mapping-key", invalidZipRelative));
-        string extractedReworkRelative = Convert.ToString(extractedReworkResponse["reworked"]), extractedReworkPath = Path.Combine(root, extractedReworkRelative.Replace('/', Path.DirectorySeparatorChar));
-        Assert(Convert.ToBoolean(extractedReworkResponse["extracted"]) && File.Exists(invalidZipPath) && File.Exists(extractedReworkPath) && extractedReworkPath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase), "An invalidly named one-PDF ZIP should be extracted to a loose REWORK_ PDF in the organization folder while preserving the source ZIP.");
-        Assert(extractedReworkRelative == "NGC/REWORK_Miller_Ava_(NGC)_GEN_SAAR_20260826.pdf", "The extracted correction must carry the REWORK_ marker in its organization folder. Result: " + extractedReworkRelative);
-        Assert(File.ReadAllBytes(extractedReworkPath).SequenceEqual(PdfBytes()), "The Rework extraction must preserve the embedded PDF bytes exactly.");
-        string interruptedZipName = "Miller Ava (NGC) User Agreement 20260827.zip", interruptedZipRelative = Path.Combine("NGC", "Privileged", "Miller_Ava", interruptedZipName), interruptedZipPath = Path.Combine(root, interruptedZipRelative), interruptedPdfName = "Miller_Ava_(NGC)_User_Agreement_20260827.pdf", interruptedPdfPath = Path.Combine(root, "NGC", "REWORK_" + interruptedPdfName);File.WriteAllBytes(interruptedZipPath, EvidenceZip(interruptedPdfName, PdfBytes()));bool reworkInterruptionObserved = false;
-        try { PortableStorage.FailAfterStageForTests = "rework-extract-move";storage.MoveEvidenceToRework("mapping-key", interruptedZipRelative); } catch (IOException) { reworkInterruptionObserved = true; } finally { PortableStorage.FailAfterStageForTests = null; }
-        Assert(reworkInterruptionObserved && File.Exists(interruptedZipPath) && File.Exists(interruptedPdfPath), "An interrupted ZIP extraction should retain the source while preserving the verified destination for transaction recovery.");
+        var extractedReworkResponse =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(storage.MoveEvidenceToRework("mapping-key", invalidZipRelative));
+        string extractedReworkRelative = Convert.ToString(extractedReworkResponse["reworked"]),
+            extractedReworkPath = Path.Combine(root, extractedReworkRelative.Replace('/', Path.DirectorySeparatorChar));
+        Assert(
+            Convert.ToBoolean(extractedReworkResponse["extracted"])
+                && File.Exists(invalidZipPath)
+                && File.Exists(extractedReworkPath)
+                && extractedReworkPath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase),
+            "An invalidly named one-PDF ZIP should be extracted to a loose REWORK_ PDF in the organization folder while preserving the source ZIP."
+        );
+        Assert(
+            extractedReworkRelative == "NGC/REWORK_Miller_Ava_(NGC)_GEN_SAAR_20260826.pdf",
+            "The extracted correction must carry the REWORK_ marker in its organization folder. Result: "
+                + extractedReworkRelative
+        );
+        Assert(
+            File.ReadAllBytes(extractedReworkPath).SequenceEqual(PdfBytes()),
+            "The Rework extraction must preserve the embedded PDF bytes exactly."
+        );
+        string interruptedZipName = "Miller Ava (NGC) User Agreement 20260827.zip",
+            interruptedZipRelative = Path.Combine("NGC", "Privileged", "Miller_Ava", interruptedZipName),
+            interruptedZipPath = Path.Combine(root, interruptedZipRelative),
+            interruptedPdfName = "Miller_Ava_(NGC)_User_Agreement_20260827.pdf",
+            interruptedPdfPath = Path.Combine(root, "NGC", "REWORK_" + interruptedPdfName);
+        File.WriteAllBytes(interruptedZipPath, EvidenceZip(interruptedPdfName, PdfBytes()));
+        bool reworkInterruptionObserved = false;
+        try
+        {
+            PortableStorage.FailAfterStageForTests = "rework-extract-move";
+            storage.MoveEvidenceToRework("mapping-key", interruptedZipRelative);
+        }
+        catch (IOException)
+        {
+            reworkInterruptionObserved = true;
+        }
+        finally
+        {
+            PortableStorage.FailAfterStageForTests = null;
+        }
+        Assert(
+            reworkInterruptionObserved && File.Exists(interruptedZipPath) && File.Exists(interruptedPdfPath),
+            "An interrupted ZIP extraction should retain the source while preserving the verified destination for transaction recovery."
+        );
         storage.Scan("mapping-key", "legacy", true);
-        Assert(File.Exists(interruptedZipPath) && File.Exists(interruptedPdfPath) && File.ReadAllBytes(interruptedPdfPath).SequenceEqual(PdfBytes()), "Transaction recovery should verify the extracted PDF while retaining the interrupted source ZIP.");
-        string bulkUnarchiveDirectory = Path.Combine(root, "Bulk Unarchive"), nestedBulkUnarchiveDirectory = Path.Combine(bulkUnarchiveDirectory, "Nested");Directory.CreateDirectory(nestedBulkUnarchiveDirectory);
-        string bulkZipOne = Path.Combine(bulkUnarchiveDirectory, "Shaw_Vivian_(GOV)_GEN_SAAR_24AUG2026.pdf.zip"), bulkZipTwo = Path.Combine(nestedBulkUnarchiveDirectory, "Miller_Ava_(NGC)_User_Agreement_24AUG2026.pdf.zip");File.WriteAllBytes(bulkZipOne, EvidenceZip("Shaw_Vivian_(GOV)_GEN_SAAR_24AUG2026.pdf", PdfBytes()));File.WriteAllBytes(bulkZipTwo, EvidenceZip("Miller_Ava_(NGC)_User_Agreement_24AUG2026.pdf", PdfBytes()));
-        var unarchiveList = (Dictionary<string, object>)Json.DeserializeObject(storage.ListUnarchiveCandidates("mapping-key", new[] { bulkUnarchiveDirectory }, true));object[] unarchiveItems = (object[])unarchiveList["items"];
-        Assert(unarchiveItems.Length == 2, "Bulk Unarchive should discover ZIP evidence recursively beneath the selected mapped-system folder.");
-        string bulkRelativeOne = Path.Combine("Bulk Unarchive", Path.GetFileName(bulkZipOne));var unarchiveResponse = (Dictionary<string, object>)Json.DeserializeObject(storage.UnarchiveEvidence("mapping-key", bulkRelativeOne));string unarchivedRelative = Convert.ToString(unarchiveResponse["unarchived"]), unarchivedPath = Path.Combine(root, unarchivedRelative.Replace('/', Path.DirectorySeparatorChar));
-        Assert(File.Exists(bulkZipOne) && File.Exists(unarchivedPath) && File.ReadAllBytes(unarchivedPath).SequenceEqual(PdfBytes()) && !Convert.ToBoolean(unarchiveResponse["sourceRemoved"]), "Unarchive should preserve its source ZIP after the extracted PDF is validated and SHA-256 verified.");
-        string reworkDirectory = Path.Combine(root, "NGC"), archiveDate = DateTime.UtcNow.Date.AddYears(-2).AddDays(-1).ToString("ddMMMyyyy", CultureInfo.InvariantCulture).ToUpperInvariant(), graceDate = DateTime.UtcNow.Date.AddYears(-1).AddDays(-60).ToString("ddMMMyyyy", CultureInfo.InvariantCulture).ToUpperInvariant(), supersededDate = DateTime.UtcNow.Date.AddYears(-6).ToString("ddMMMyyyy", CultureInfo.InvariantCulture).ToUpperInvariant(), currentDate = DateTime.UtcNow.Date.AddMonths(-6).ToString("ddMMMyyyy", CultureInfo.InvariantCulture).ToUpperInvariant(), oldSaarDate = DateTime.UtcNow.Date.AddYears(-8).ToString("ddMMMyyyy", CultureInfo.InvariantCulture).ToUpperInvariant();
-        string oldReworkName = "REWORK_Miller_Ava_(WRONG)_DoD_Cyber_Cert_" + archiveDate + ".pdf", graceReworkName = "REWORK_Miller_Ava_(WRONG)_User_Agreement_" + graceDate + ".pdf", supersededReworkName = "REWORK_Miller_Ava_(WRONG)_User_Agreement_" + supersededDate + ".pdf.zip", currentReworkName = "REWORK_Miller_Ava_(WRONG)_DoD_Cyber_Cert_" + currentDate + ".pdf", oldSaarReworkName = "REWORK_Miller_Ava_(WRONG)_PRIV_DTA_SAAR_" + oldSaarDate + ".pdf", oldYearOnlyName = "REWORK_Miller_Ava_(WRONG)_DoD_Cyber_Cert_" + DateTime.UtcNow.Date.AddYears(-2).Year.ToString(CultureInfo.InvariantCulture) + ".pdf", currentYearOnlyName = "REWORK_Miller_Ava_(WRONG)_DoD_Cyber_Cert_" + DateTime.UtcNow.Date.AddYears(-1).Year.ToString(CultureInfo.InvariantCulture) + ".pdf", disabledSaarName = "Miller_Ava_(NGC)_GEN_SAAR_DISABLED_" + currentDate + ".pdf", activeExpiredName = "Miller_Ava_(NGC)_User_Agreement_" + archiveDate + ".pdf", expired8570Name = "Miller_Ava_(NGC)_8570_Memo_" + archiveDate + ".pdf", grace8570Name = "Miller_Ava_(NGC)_8570_Memo_" + graceDate + ".pdf", misplacedDate = DateTime.UtcNow.Date.AddYears(-4).ToString("ddMMMyyyy", CultureInfo.InvariantCulture).ToUpperInvariant(), misplacedAgreementName = "Miller_Ava_(NGC)_User_Agreement_" + misplacedDate + ".pdf", misplacedDisabledSaarName = "Miller_Ava_(NGC)_GEN_SAAR_DISABLED_" + oldSaarDate + ".pdf";
-        File.WriteAllBytes(Path.Combine(reworkDirectory, oldReworkName), Encoding.ASCII.GetBytes("old filename correction"));
-        File.WriteAllBytes(Path.Combine(reworkDirectory, graceReworkName), Encoding.ASCII.GetBytes("evidence inside overdue grace period"));
-        File.WriteAllBytes(Path.Combine(reworkDirectory, supersededReworkName), EvidenceZip(supersededReworkName.Substring(0, supersededReworkName.Length - 4), PdfBytes()));
-        File.WriteAllBytes(Path.Combine(reworkDirectory, currentReworkName), Encoding.ASCII.GetBytes("current correction"));
-        File.WriteAllBytes(Path.Combine(reworkDirectory, oldSaarReworkName), Encoding.ASCII.GetBytes("non-expiring SAAR correction"));
-        string renamableReworkName = "REWORK_Jones Maria (WRONG) DoD Cyber Cert " + currentDate + ".pdf", canonicalReworkName = "Jones_Maria_(NGC)_DoD_Cyber_Cert_" + currentDate + ".pdf", renamableReworkRelative = Path.Combine("NGC", renamableReworkName);
+        Assert(
+            File.Exists(interruptedZipPath)
+                && File.Exists(interruptedPdfPath)
+                && File.ReadAllBytes(interruptedPdfPath).SequenceEqual(PdfBytes()),
+            "Transaction recovery should verify the extracted PDF while retaining the interrupted source ZIP."
+        );
+        string bulkUnarchiveDirectory = Path.Combine(root, "Bulk Unarchive"),
+            nestedBulkUnarchiveDirectory = Path.Combine(bulkUnarchiveDirectory, "Nested");
+        Directory.CreateDirectory(nestedBulkUnarchiveDirectory);
+        string bulkZipOne = Path.Combine(bulkUnarchiveDirectory, "Shaw_Vivian_(GOV)_GEN_SAAR_24AUG2026.pdf.zip"),
+            bulkZipTwo = Path.Combine(
+                nestedBulkUnarchiveDirectory,
+                "Miller_Ava_(NGC)_User_Agreement_24AUG2026.pdf.zip"
+            );
+        File.WriteAllBytes(bulkZipOne, EvidenceZip("Shaw_Vivian_(GOV)_GEN_SAAR_24AUG2026.pdf", PdfBytes()));
+        File.WriteAllBytes(bulkZipTwo, EvidenceZip("Miller_Ava_(NGC)_User_Agreement_24AUG2026.pdf", PdfBytes()));
+        var unarchiveList =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.ListUnarchiveCandidates("mapping-key", new[] { bulkUnarchiveDirectory }, true)
+                );
+        object[] unarchiveItems = (object[])unarchiveList["items"];
+        Assert(
+            unarchiveItems.Length == 2,
+            "Bulk Unarchive should discover ZIP evidence recursively beneath the selected mapped-system folder."
+        );
+        string bulkRelativeOne = Path.Combine("Bulk Unarchive", Path.GetFileName(bulkZipOne));
+        var unarchiveResponse =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(storage.UnarchiveEvidence("mapping-key", bulkRelativeOne));
+        string unarchivedRelative = Convert.ToString(unarchiveResponse["unarchived"]),
+            unarchivedPath = Path.Combine(root, unarchivedRelative.Replace('/', Path.DirectorySeparatorChar));
+        Assert(
+            File.Exists(bulkZipOne)
+                && File.Exists(unarchivedPath)
+                && File.ReadAllBytes(unarchivedPath).SequenceEqual(PdfBytes())
+                && !Convert.ToBoolean(unarchiveResponse["sourceRemoved"]),
+            "Unarchive should preserve its source ZIP after the extracted PDF is validated and SHA-256 verified."
+        );
+        string reworkDirectory = Path.Combine(root, "NGC"),
+            archiveDate = DateTime
+                .UtcNow.Date.AddYears(-2)
+                .AddDays(-1)
+                .ToString("ddMMMyyyy", CultureInfo.InvariantCulture)
+                .ToUpperInvariant(),
+            graceDate = DateTime
+                .UtcNow.Date.AddYears(-1)
+                .AddDays(-60)
+                .ToString("ddMMMyyyy", CultureInfo.InvariantCulture)
+                .ToUpperInvariant(),
+            supersededDate = DateTime
+                .UtcNow.Date.AddYears(-6)
+                .ToString("ddMMMyyyy", CultureInfo.InvariantCulture)
+                .ToUpperInvariant(),
+            currentDate = DateTime
+                .UtcNow.Date.AddMonths(-6)
+                .ToString("ddMMMyyyy", CultureInfo.InvariantCulture)
+                .ToUpperInvariant(),
+            oldSaarDate = DateTime
+                .UtcNow.Date.AddYears(-8)
+                .ToString("ddMMMyyyy", CultureInfo.InvariantCulture)
+                .ToUpperInvariant();
+        string oldReworkName = "REWORK_Miller_Ava_(WRONG)_DoD_Cyber_Cert_" + archiveDate + ".pdf",
+            graceReworkName = "REWORK_Miller_Ava_(WRONG)_User_Agreement_" + graceDate + ".pdf",
+            supersededReworkName = "REWORK_Miller_Ava_(WRONG)_User_Agreement_" + supersededDate + ".pdf.zip",
+            currentReworkName = "REWORK_Miller_Ava_(WRONG)_DoD_Cyber_Cert_" + currentDate + ".pdf",
+            oldSaarReworkName = "REWORK_Miller_Ava_(WRONG)_PRIV_DTA_SAAR_" + oldSaarDate + ".pdf",
+            oldYearOnlyName =
+                "REWORK_Miller_Ava_(WRONG)_DoD_Cyber_Cert_"
+                + DateTime.UtcNow.Date.AddYears(-2).Year.ToString(CultureInfo.InvariantCulture)
+                + ".pdf",
+            currentYearOnlyName =
+                "REWORK_Miller_Ava_(WRONG)_DoD_Cyber_Cert_"
+                + DateTime.UtcNow.Date.AddYears(-1).Year.ToString(CultureInfo.InvariantCulture)
+                + ".pdf",
+            disabledSaarName = "Miller_Ava_(NGC)_GEN_SAAR_DISABLED_" + currentDate + ".pdf",
+            activeExpiredName = "Miller_Ava_(NGC)_User_Agreement_" + archiveDate + ".pdf",
+            expired8570Name = "Miller_Ava_(NGC)_8570_Memo_" + archiveDate + ".pdf",
+            grace8570Name = "Miller_Ava_(NGC)_8570_Memo_" + graceDate + ".pdf",
+            misplacedDate = DateTime
+                .UtcNow.Date.AddYears(-4)
+                .ToString("ddMMMyyyy", CultureInfo.InvariantCulture)
+                .ToUpperInvariant(),
+            misplacedAgreementName = "Miller_Ava_(NGC)_User_Agreement_" + misplacedDate + ".pdf",
+            misplacedDisabledSaarName = "Miller_Ava_(NGC)_GEN_SAAR_DISABLED_" + oldSaarDate + ".pdf";
+        File.WriteAllBytes(
+            Path.Combine(reworkDirectory, oldReworkName),
+            Encoding.ASCII.GetBytes("old filename correction")
+        );
+        File.WriteAllBytes(
+            Path.Combine(reworkDirectory, graceReworkName),
+            Encoding.ASCII.GetBytes("evidence inside overdue grace period")
+        );
+        File.WriteAllBytes(
+            Path.Combine(reworkDirectory, supersededReworkName),
+            EvidenceZip(supersededReworkName.Substring(0, supersededReworkName.Length - 4), PdfBytes())
+        );
+        File.WriteAllBytes(
+            Path.Combine(reworkDirectory, currentReworkName),
+            Encoding.ASCII.GetBytes("current correction")
+        );
+        File.WriteAllBytes(
+            Path.Combine(reworkDirectory, oldSaarReworkName),
+            Encoding.ASCII.GetBytes("non-expiring SAAR correction")
+        );
+        string renamableReworkName = "REWORK_Jones Maria (WRONG) DoD Cyber Cert " + currentDate + ".pdf",
+            canonicalReworkName = "Jones_Maria_(NGC)_DoD_Cyber_Cert_" + currentDate + ".pdf",
+            renamableReworkRelative = Path.Combine("NGC", renamableReworkName);
         File.WriteAllBytes(Path.Combine(reworkDirectory, renamableReworkName), PdfBytes());
-        var normalizedReworkResponse = (Dictionary<string, object>)Json.DeserializeObject(storage.NormalizeEvidenceFilename("mapping-key", renamableReworkRelative, canonicalReworkName));
-        string normalizedReworkRelative = Convert.ToString(normalizedReworkResponse["renamed"]), normalizedReworkPath = Path.Combine(root, normalizedReworkRelative.Replace('/', Path.DirectorySeparatorChar));
-        Assert(!File.Exists(Path.Combine(reworkDirectory, renamableReworkName)) && File.Exists(normalizedReworkPath), "Document Renamer should normalize a REWORK-marked loose PDF to its unmarked canonical name without changing its contents.");
-        var organizedReworkResponse = (Dictionary<string, object>)Json.DeserializeObject(storage.OrganizeEvidence("mapping-key", normalizedReworkRelative, "DoD Cyber Cert"));
+        var normalizedReworkResponse =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.NormalizeEvidenceFilename("mapping-key", renamableReworkRelative, canonicalReworkName)
+                );
+        string normalizedReworkRelative = Convert.ToString(normalizedReworkResponse["renamed"]),
+            normalizedReworkPath = Path.Combine(
+                root,
+                normalizedReworkRelative.Replace('/', Path.DirectorySeparatorChar)
+            );
+        Assert(
+            !File.Exists(Path.Combine(reworkDirectory, renamableReworkName)) && File.Exists(normalizedReworkPath),
+            "Document Renamer should normalize a REWORK-marked loose PDF to its unmarked canonical name without changing its contents."
+        );
+        var organizedReworkResponse =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.OrganizeEvidence("mapping-key", normalizedReworkRelative, "DoD Cyber Cert")
+                );
         string organizedReworkRelative = Convert.ToString(organizedReworkResponse["organized"]);
-        Assert(organizedReworkRelative.StartsWith("NGC/NGC DoD Cyber Cert/", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(root, organizedReworkRelative.Replace('/', Path.DirectorySeparatorChar))) && !File.Exists(normalizedReworkPath), "A normalized REWORK PDF should file into the organization's prefixed document-type folder after strict validation.");
-        File.WriteAllBytes(Path.Combine(reworkDirectory, oldYearOnlyName), Encoding.ASCII.GetBytes("old year-only correction"));
-        File.WriteAllBytes(Path.Combine(reworkDirectory, currentYearOnlyName), Encoding.ASCII.GetBytes("current year-only correction"));
-        File.WriteAllBytes(Path.Combine(nestedReworkDirectory, disabledSaarName), Encoding.ASCII.GetBytes("disabled access request"));
-        File.WriteAllBytes(Path.Combine(nestedReworkDirectory, activeExpiredName), Encoding.ASCII.GetBytes("expired active agreement"));
-        File.WriteAllBytes(Path.Combine(nestedReworkDirectory, expired8570Name), Encoding.ASCII.GetBytes("expired legacy certification memo"));
-        string legacy8570Folder = Path.Combine(root, "NGC", "8140 Certification Memo");Directory.CreateDirectory(legacy8570Folder);File.WriteAllBytes(Path.Combine(legacy8570Folder, grace8570Name), PdfBytes());
-        string existingSupersededDirectory = Path.Combine(root, "NGC", "NGC Archive", "Superseded");Directory.CreateDirectory(existingSupersededDirectory);
-        File.WriteAllBytes(Path.Combine(existingSupersededDirectory, misplacedAgreementName), Encoding.ASCII.GetBytes("incorrectly superseded agreement"));
-        File.WriteAllBytes(Path.Combine(existingSupersededDirectory, misplacedDisabledSaarName), Encoding.ASCII.GetBytes("incorrectly superseded SAAR"));
-        string looseArchiveDirectory = Path.Combine(root, "NGC", "NGC Archive", DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)), looseArchivePdf = "Miller_Ava_(NGC)_User_Agreement_24AUG2025.pdf";Directory.CreateDirectory(looseArchiveDirectory);File.WriteAllBytes(Path.Combine(looseArchiveDirectory, looseArchivePdf), PdfBytes());
-        string permanentSaarDirectory = Path.Combine(root, "NGC", "NGC SAAR Archive"), loosePermanentSaar = "Miller_Ava_(NGC)_GEN_SAAR_24AUG2020.pdf", unrelatedPermanentArchiveFile = "Miller_Ava_(NGC)_User_Agreement_24AUG2020.pdf";Directory.CreateDirectory(permanentSaarDirectory);File.WriteAllBytes(Path.Combine(permanentSaarDirectory, loosePermanentSaar), PdfBytes());File.WriteAllBytes(Path.Combine(permanentSaarDirectory, unrelatedPermanentArchiveFile), PdfBytes());
-        string rejectedExtension = Path.Combine(nestedReworkDirectory, "Miller_Ava_(NGC)_unsupported.docx");File.WriteAllText(rejectedExtension, "unsupported evidence format", Encoding.UTF8);
-        string incompleteEvidence = Path.Combine(nestedReworkDirectory, "Miller_Ava_(NGC)_User_Agreement_INCOMPLETE.pdf");File.WriteAllBytes(incompleteEvidence, PdfBytes());
-        var retentionResponse = (Dictionary<string, object>)Json.DeserializeObject(storage.ProcessReworkRetention("mapping-key"));object[] retentionMoves = (object[])retentionResponse["moved"];
+        Assert(
+            organizedReworkRelative.StartsWith("NGC/NGC DoD Cyber Cert/", StringComparison.OrdinalIgnoreCase)
+                && File.Exists(Path.Combine(root, organizedReworkRelative.Replace('/', Path.DirectorySeparatorChar)))
+                && !File.Exists(normalizedReworkPath),
+            "A normalized REWORK PDF should file into the organization's prefixed document-type folder after strict validation."
+        );
+        File.WriteAllBytes(
+            Path.Combine(reworkDirectory, oldYearOnlyName),
+            Encoding.ASCII.GetBytes("old year-only correction")
+        );
+        File.WriteAllBytes(
+            Path.Combine(reworkDirectory, currentYearOnlyName),
+            Encoding.ASCII.GetBytes("current year-only correction")
+        );
+        File.WriteAllBytes(
+            Path.Combine(nestedReworkDirectory, disabledSaarName),
+            Encoding.ASCII.GetBytes("disabled access request")
+        );
+        File.WriteAllBytes(
+            Path.Combine(nestedReworkDirectory, activeExpiredName),
+            Encoding.ASCII.GetBytes("expired active agreement")
+        );
+        File.WriteAllBytes(
+            Path.Combine(nestedReworkDirectory, expired8570Name),
+            Encoding.ASCII.GetBytes("expired legacy certification memo")
+        );
+        string legacy8570Folder = Path.Combine(root, "NGC", "8140 Certification Memo");
+        Directory.CreateDirectory(legacy8570Folder);
+        File.WriteAllBytes(Path.Combine(legacy8570Folder, grace8570Name), PdfBytes());
+        string existingSupersededDirectory = Path.Combine(root, "NGC", "NGC Archive", "Superseded");
+        Directory.CreateDirectory(existingSupersededDirectory);
+        File.WriteAllBytes(
+            Path.Combine(existingSupersededDirectory, misplacedAgreementName),
+            Encoding.ASCII.GetBytes("incorrectly superseded agreement")
+        );
+        File.WriteAllBytes(
+            Path.Combine(existingSupersededDirectory, misplacedDisabledSaarName),
+            Encoding.ASCII.GetBytes("incorrectly superseded SAAR")
+        );
+        string looseArchiveDirectory = Path.Combine(
+                root,
+                "NGC",
+                "NGC Archive",
+                DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            ),
+            looseArchivePdf = "Miller_Ava_(NGC)_User_Agreement_24AUG2025.pdf";
+        Directory.CreateDirectory(looseArchiveDirectory);
+        File.WriteAllBytes(Path.Combine(looseArchiveDirectory, looseArchivePdf), PdfBytes());
+        string permanentSaarDirectory = Path.Combine(root, "NGC", "NGC SAAR Archive"),
+            loosePermanentSaar = "Miller_Ava_(NGC)_GEN_SAAR_24AUG2020.pdf",
+            unrelatedPermanentArchiveFile = "Miller_Ava_(NGC)_User_Agreement_24AUG2020.pdf";
+        Directory.CreateDirectory(permanentSaarDirectory);
+        File.WriteAllBytes(Path.Combine(permanentSaarDirectory, loosePermanentSaar), PdfBytes());
+        File.WriteAllBytes(Path.Combine(permanentSaarDirectory, unrelatedPermanentArchiveFile), PdfBytes());
+        string rejectedExtension = Path.Combine(nestedReworkDirectory, "Miller_Ava_(NGC)_unsupported.docx");
+        File.WriteAllText(rejectedExtension, "unsupported evidence format", Encoding.UTF8);
+        string incompleteEvidence = Path.Combine(
+            nestedReworkDirectory,
+            "Miller_Ava_(NGC)_User_Agreement_INCOMPLETE.pdf"
+        );
+        File.WriteAllBytes(incompleteEvidence, PdfBytes());
+        var retentionResponse =
+            (Dictionary<string, object>)Json.DeserializeObject(storage.ProcessReworkRetention("mapping-key"));
+        object[] retentionMoves = (object[])retentionResponse["moved"];
         object[] retentionCompressed = (object[])retentionResponse["compressed"];
-        object[] retentionDeleted = (object[])retentionResponse["deleted"], retentionPreserved = (object[])retentionResponse["preserved"];
-        Assert(retentionMoves.Length >= 4, "Archive preflight should move disabled SAARs, repair misplaced archives, and reject unsupported active files without removing evidence solely because it is overdue.");
-        Assert(retentionMoves.Cast<Dictionary<string, object>>().Any(item => Convert.ToString(item["bucket"]) == "Unaccepted File Format"), "An unsupported active file should be renamed with REWORK_ in its organization folder and explicitly classified as an unaccepted format.");
-        Assert(File.Exists(Path.Combine(root, "NGC", "REWORK_Miller_Ava_(NGC)_unsupported.docx")) && !File.Exists(rejectedExtension) && !Directory.Exists(Path.Combine(root, "NGC", "NGC Rework")), "An unsupported file moves to its organization folder as REWORK_ without creating a Rework folder.");
-        Assert(retentionCompressed.Length == 0 && File.Exists(Path.Combine(looseArchiveDirectory, looseArchivePdf)) && !File.Exists(Path.Combine(looseArchiveDirectory, looseArchivePdf + ".zip")) && File.Exists(Path.Combine(permanentSaarDirectory, loosePermanentSaar)) && !File.Exists(Path.Combine(permanentSaarDirectory, loosePermanentSaar + ".zip")), "Shared-drive Archive and SAAR Archive PDFs should be preserved without automatic network compression.");
-        Assert(retentionDeleted.Length == 0 && retentionPreserved.Length == 1 && File.Exists(incompleteEvidence) && Convert.ToString(((Dictionary<string, object>)retentionPreserved[0])["sha256"]).Length == 64 && Convert.ToBoolean(((Dictionary<string, object>)retentionPreserved[0])["auditRecorded"]), "Operator-marked Incomplete evidence should be preserved and recorded immediately with its SHA-256 audit evidence.");
-        Assert(File.Exists(Path.Combine(reworkDirectory, oldReworkName)), "Overdue Rework evidence should remain available for correction instead of being archived by age alone.");
-        Assert(File.Exists(Path.Combine(reworkDirectory, supersededReworkName.Substring(0, supersededReworkName.Length - 4))), "Even very old Rework evidence should remain present after ZIP extraction until an explicit archive, duplicate-cleanup, disable, or delete action occurs.");
-        Assert(File.Exists(Path.Combine(reworkDirectory, oldYearOnlyName)), "A year-only filename is incomplete and must stay in Rework instead of driving an Archive decision.");
-        Assert(File.Exists(Path.Combine(root, "NGC", "NGC SAAR Archive", disabledSaarName)), "A SAAR with a standalone DISABLED filename marker should move to the permanent organization SAAR Archive before evidence validation.");
-        Assert(File.Exists(Path.Combine(root, "NGC", "NGC SAAR Archive", misplacedDisabledSaarName)) && !File.Exists(Path.Combine(existingSupersededDirectory, misplacedDisabledSaarName)), "A SAAR previously placed in Superseded should be recovered into the permanent organization SAAR Archive.");
-        Assert(File.Exists(Path.Combine(root, "NGC", "NGC Archive", DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), misplacedAgreementName)) && !File.Exists(Path.Combine(existingSupersededDirectory, misplacedAgreementName)), "Evidence less than five years old should be repaired out of Superseded into the dated organization Archive.");
-        Assert(File.Exists(Path.Combine(nestedReworkDirectory, activeExpiredName)), "Overdue evidence in an active or Rework folder should remain present and be reported Overdue indefinitely.");
-        Assert(File.Exists(Path.Combine(nestedReworkDirectory, expired8570Name)), "Legacy 8570 evidence should remain present when overdue instead of being archived by age alone.");
-        Assert(File.Exists(Path.Combine(legacy8570Folder, grace8570Name)), "An overdue legacy 8570 file in the 8140 Certification Memo folder should remain active until explicitly replaced or archived.");
-        Assert(File.Exists(Path.Combine(reworkDirectory, currentReworkName)) && File.Exists(Path.Combine(reworkDirectory, graceReworkName)) && File.Exists(Path.Combine(reworkDirectory, oldYearOnlyName)) && File.Exists(Path.Combine(reworkDirectory, currentYearOnlyName)) && File.Exists(Path.Combine(reworkDirectory, oldSaarReworkName)), "Current, overdue, incomplete year-only, and SAAR evidence must remain available for validation or correction regardless of age.");
-        storage.ProcessReworkRetention("mapping-key", "legacy", false);storage.Scan("mapping-key", "legacy", false);
-        var incrementalRetention = (Dictionary<string, object>)Json.DeserializeObject(storage.ProcessReworkRetention("mapping-key", "legacy", false));
-        Assert(!Convert.ToBoolean(incrementalRetention["dailyFullSweep"]) && Convert.ToInt32(incrementalRetention["unchangedSkipped"]) > 0, "After the UTC-daily retention sweep, later Sync preflight runs should skip unchanged indexed evidence while continuing to inspect Rework.");
-        string organizedSourceRelative = Path.Combine("Organizations", "GOV", "GOV SAAR", evidence), organizedResponseText = storage.OrganizeEvidence("mapping-key", organizedSourceRelative, "SAAR");var organizedResponse = (Dictionary<string, object>)Json.DeserializeObject(organizedResponseText);string organizedRelative = Convert.ToString(organizedResponse["organized"]);
-        Assert(organizedRelative.StartsWith("Organizations/GOV/GOV SAAR/", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(root, organizedRelative.Replace('/', Path.DirectorySeparatorChar))), "Accepted active evidence should remain in its organization-prefixed canonical document-type folder with content integrity preserved.");
+        object[] retentionDeleted = (object[])retentionResponse["deleted"],
+            retentionPreserved = (object[])retentionResponse["preserved"];
+        Assert(
+            retentionMoves.Length >= 4,
+            "Archive preflight should move disabled SAARs, repair misplaced archives, and reject unsupported active files without removing evidence solely because it is overdue."
+        );
+        Assert(
+            retentionMoves
+                .Cast<Dictionary<string, object>>()
+                .Any(item => Convert.ToString(item["bucket"]) == "Unaccepted File Format"),
+            "An unsupported active file should be renamed with REWORK_ in its organization folder and explicitly classified as an unaccepted format."
+        );
+        Assert(
+            File.Exists(Path.Combine(root, "NGC", "REWORK_Miller_Ava_(NGC)_unsupported.docx"))
+                && !File.Exists(rejectedExtension)
+                && !Directory.Exists(Path.Combine(root, "NGC", "NGC Rework")),
+            "An unsupported file moves to its organization folder as REWORK_ without creating a Rework folder."
+        );
+        Assert(
+            retentionCompressed.Length == 0
+                && File.Exists(Path.Combine(looseArchiveDirectory, looseArchivePdf))
+                && !File.Exists(Path.Combine(looseArchiveDirectory, looseArchivePdf + ".zip"))
+                && File.Exists(Path.Combine(permanentSaarDirectory, loosePermanentSaar))
+                && !File.Exists(Path.Combine(permanentSaarDirectory, loosePermanentSaar + ".zip")),
+            "Shared-drive Archive and SAAR Archive PDFs should be preserved without automatic network compression."
+        );
+        Assert(
+            retentionDeleted.Length == 0
+                && retentionPreserved.Length == 1
+                && File.Exists(incompleteEvidence)
+                && Convert.ToString(((Dictionary<string, object>)retentionPreserved[0])["sha256"]).Length == 64
+                && Convert.ToBoolean(((Dictionary<string, object>)retentionPreserved[0])["auditRecorded"]),
+            "Operator-marked Incomplete evidence should be preserved and recorded immediately with its SHA-256 audit evidence."
+        );
+        Assert(
+            File.Exists(Path.Combine(reworkDirectory, oldReworkName)),
+            "Overdue Rework evidence should remain available for correction instead of being archived by age alone."
+        );
+        Assert(
+            File.Exists(
+                Path.Combine(reworkDirectory, supersededReworkName.Substring(0, supersededReworkName.Length - 4))
+            ),
+            "Even very old Rework evidence should remain present after ZIP extraction until an explicit archive, duplicate-cleanup, disable, or delete action occurs."
+        );
+        Assert(
+            File.Exists(Path.Combine(reworkDirectory, oldYearOnlyName)),
+            "A year-only filename is incomplete and must stay in Rework instead of driving an Archive decision."
+        );
+        Assert(
+            File.Exists(Path.Combine(root, "NGC", "NGC SAAR Archive", disabledSaarName)),
+            "A SAAR with a standalone DISABLED filename marker should move to the permanent organization SAAR Archive before evidence validation."
+        );
+        Assert(
+            File.Exists(Path.Combine(root, "NGC", "NGC SAAR Archive", misplacedDisabledSaarName))
+                && !File.Exists(Path.Combine(existingSupersededDirectory, misplacedDisabledSaarName)),
+            "A SAAR previously placed in Superseded should be recovered into the permanent organization SAAR Archive."
+        );
+        Assert(
+            File.Exists(
+                Path.Combine(
+                    root,
+                    "NGC",
+                    "NGC Archive",
+                    DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    misplacedAgreementName
+                )
+            ) && !File.Exists(Path.Combine(existingSupersededDirectory, misplacedAgreementName)),
+            "Evidence less than five years old should be repaired out of Superseded into the dated organization Archive."
+        );
+        Assert(
+            File.Exists(Path.Combine(nestedReworkDirectory, activeExpiredName)),
+            "Overdue evidence in an active or Rework folder should remain present and be reported Overdue indefinitely."
+        );
+        Assert(
+            File.Exists(Path.Combine(nestedReworkDirectory, expired8570Name)),
+            "Legacy 8570 evidence should remain present when overdue instead of being archived by age alone."
+        );
+        Assert(
+            File.Exists(Path.Combine(legacy8570Folder, grace8570Name)),
+            "An overdue legacy 8570 file in the 8140 Certification Memo folder should remain active until explicitly replaced or archived."
+        );
+        Assert(
+            File.Exists(Path.Combine(reworkDirectory, currentReworkName))
+                && File.Exists(Path.Combine(reworkDirectory, graceReworkName))
+                && File.Exists(Path.Combine(reworkDirectory, oldYearOnlyName))
+                && File.Exists(Path.Combine(reworkDirectory, currentYearOnlyName))
+                && File.Exists(Path.Combine(reworkDirectory, oldSaarReworkName)),
+            "Current, overdue, incomplete year-only, and SAAR evidence must remain available for validation or correction regardless of age."
+        );
+        storage.ProcessReworkRetention("mapping-key", "legacy", false);
+        storage.Scan("mapping-key", "legacy", false);
+        var incrementalRetention =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(storage.ProcessReworkRetention("mapping-key", "legacy", false));
+        Assert(
+            !Convert.ToBoolean(incrementalRetention["dailyFullSweep"])
+                && Convert.ToInt32(incrementalRetention["unchangedSkipped"]) > 0,
+            "After the UTC-daily retention sweep, later Sync preflight runs should skip unchanged indexed evidence while continuing to inspect Rework."
+        );
+        string organizedSourceRelative = Path.Combine("Organizations", "GOV", "GOV SAAR", evidence),
+            organizedResponseText = storage.OrganizeEvidence("mapping-key", organizedSourceRelative, "SAAR");
+        var organizedResponse = (Dictionary<string, object>)Json.DeserializeObject(organizedResponseText);
+        string organizedRelative = Convert.ToString(organizedResponse["organized"]);
+        Assert(
+            organizedRelative.StartsWith("Organizations/GOV/GOV SAAR/", StringComparison.OrdinalIgnoreCase)
+                && File.Exists(Path.Combine(root, organizedRelative.Replace('/', Path.DirectorySeparatorChar))),
+            "Accepted active evidence should remain in its organization-prefixed canonical document-type folder with content integrity preserved."
+        );
         string postCleanupScan = storage.Scan("mapping-key", "legacy", true);
-        Assert(!postCleanupScan.Contains(nestedArchiveName) && postCleanupScan.Contains(nestedReworkName), "Organization Archive folders must remain excluded while Rework corrections remain visible to later Sync validation.");
-        Assert(!postCleanupScan.Contains(loosePermanentSaar) && !postCleanupScan.Contains(unrelatedPermanentArchiveFile), "Sync must exclude permanent SAAR Archive files from account-state discovery.");
+        Assert(
+            !postCleanupScan.Contains(nestedArchiveName) && postCleanupScan.Contains(nestedReworkName),
+            "Organization Archive folders must remain excluded while Rework corrections remain visible to later Sync validation."
+        );
+        Assert(
+            !postCleanupScan.Contains(loosePermanentSaar) && !postCleanupScan.Contains(unrelatedPermanentArchiveFile),
+            "Sync must exclude permanent SAAR Archive files from account-state discovery."
+        );
         bool rejectedInvalidCompression = false;
-        try { storage.CompressEvidence("mapping-key", "Shaw_Vivian_DOD_Cyber_24AUG2026.pdf"); } catch (InvalidOperationException) { rejectedInvalidCompression = true; }
-        Assert(rejectedInvalidCompression && File.Exists(Path.Combine(root, "Shaw_Vivian_DOD_Cyber_24AUG2026.pdf")) && !File.Exists(Path.Combine(root, "Shaw_Vivian_DOD_Cyber_24AUG2026.pdf.zip")), "Shared-drive loose-PDF compression should be rejected while preserving the original network file.");
-        bool rejectedFakeZip = false, rejectedNonPdfEntry = false;
-        try { storage.StoreEvidence("mapping-key", "GOV", "DoD Cyber Cert", "fake.zip", new byte[] { 1, 2, 3 }); } catch (InvalidDataException) { rejectedFakeZip = true; }
-        try { storage.StoreEvidence("mapping-key", "GOV", "DoD Cyber Cert", "text.zip", EvidenceZip("evidence.txt", Encoding.UTF8.GetBytes("text"))); } catch (InvalidDataException) { rejectedNonPdfEntry = true; }
+        try
+        {
+            storage.CompressEvidence("mapping-key", "Shaw_Vivian_DOD_Cyber_24AUG2026.pdf");
+        }
+        catch (InvalidOperationException)
+        {
+            rejectedInvalidCompression = true;
+        }
+        Assert(
+            rejectedInvalidCompression
+                && File.Exists(Path.Combine(root, "Shaw_Vivian_DOD_Cyber_24AUG2026.pdf"))
+                && !File.Exists(Path.Combine(root, "Shaw_Vivian_DOD_Cyber_24AUG2026.pdf.zip")),
+            "Shared-drive loose-PDF compression should be rejected while preserving the original network file."
+        );
+        bool rejectedFakeZip = false,
+            rejectedNonPdfEntry = false;
+        try
+        {
+            storage.StoreEvidence("mapping-key", "GOV", "DoD Cyber Cert", "fake.zip", new byte[] { 1, 2, 3 });
+        }
+        catch (InvalidDataException)
+        {
+            rejectedFakeZip = true;
+        }
+        try
+        {
+            storage.StoreEvidence(
+                "mapping-key",
+                "GOV",
+                "DoD Cyber Cert",
+                "text.zip",
+                EvidenceZip("evidence.txt", Encoding.UTF8.GetBytes("text"))
+            );
+        }
+        catch (InvalidDataException)
+        {
+            rejectedNonPdfEntry = true;
+        }
         Assert(rejectedFakeZip, "Launcher storage should reject bytes that are not a ZIP.");
         Assert(rejectedNonPdfEntry, "Launcher storage should reject a ZIP containing a non-PDF file.");
         string reportResult = storage.StoreReport("mapping-key", "Compliance-Snapshot_TEST.pdf", PdfBytes());
-        Assert(reportResult.Contains("\"sha256\"") && File.Exists(Path.Combine(root, "System", "Reports", "Compliance-Snapshot_TEST.pdf")) && File.Exists(Path.Combine(root, "System", "Reports", "Compliance-Snapshot_TEST.pdf.sha256")), "Compliance reports should be stored with a matching SHA-256 file.");
-        string reportHash = Sha256(PdfBytes()), stagedReport = storage.StageOutlookReportAttachment("mapping-key", "Compliance-Snapshot_TEST.pdf", reportHash);
-        Assert(Path.GetFileName(stagedReport) == "Compliance-Snapshot_TEST.pdf" && !stagedReport.StartsWith(root, StringComparison.OrdinalIgnoreCase) && File.ReadAllBytes(stagedReport).SequenceEqual(PdfBytes()), "A stored Compliance Snapshot should be staged as an exact local copy for an Outlook draft.");
-        File.Delete(stagedReport);Directory.Delete(Path.GetDirectoryName(stagedReport));
-        bool rejectedChangedReport = false, rejectedMissingReport = false, rejectedOutsideReports = false, rejectedBadChecksum = false;
-        try { storage.StageOutlookReportAttachment("mapping-key", "Compliance-Snapshot_TEST.pdf", new string('a', 64)); } catch (InvalidDataException) { rejectedChangedReport = true; }
-        try { storage.StageOutlookReportAttachment("mapping-key", "Compliance-Snapshot_GONE.pdf", reportHash); } catch (FileNotFoundException) { rejectedMissingReport = true; }
-        try { storage.StageOutlookReportAttachment("mapping-key", "..\\Compliance-Snapshot_TEST.pdf", reportHash); } catch (InvalidDataException) { rejectedOutsideReports = true; }
-        try { PortableStorage.ValidateOutlookReportReference("Compliance-Snapshot_TEST.pdf", "not-a-hash"); } catch (InvalidDataException) { rejectedBadChecksum = true; }
-        Assert(rejectedChangedReport && rejectedMissingReport && rejectedOutsideReports && rejectedBadChecksum, "Outlook report attachments should require the exact stored Reports-folder file named by its checksum.");
-        string errorReportResult = storage.StoreErrorReport("mapping-key", "ERR-TEST.txt", "R.A.P.T.O.R. Error Entry\r\nDetails: simulated failure");
-        string secondErrorReportResult = storage.StoreErrorReport("mapping-key", "ERR-SECOND.txt", "R.A.P.T.O.R. Error Entry\r\nDetails: second simulated failure");
-        string dailyErrorName = "error-report-" + DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".txt", dailyErrorPath = Path.Combine(root, "System", "Error Reports", dailyErrorName), dailyErrorText = File.ReadAllText(dailyErrorPath, Encoding.UTF8);
-        Assert(errorReportResult.Contains("System/Error Reports/" + dailyErrorName) && secondErrorReportResult.Contains("System/Error Reports/" + dailyErrorName) && dailyErrorText.Contains("simulated failure") && dailyErrorText.Contains("second simulated failure") && Directory.EnumerateFiles(Path.Combine(root, "System", "Error Reports"), "error-report-*.txt").Count() == 1, "Plain-text error entries should append to one UTC-daily Notepad file beneath System/Error Reports.");
+        Assert(
+            reportResult.Contains("\"sha256\"")
+                && File.Exists(Path.Combine(root, "System", "Reports", "Compliance-Snapshot_TEST.pdf"))
+                && File.Exists(Path.Combine(root, "System", "Reports", "Compliance-Snapshot_TEST.pdf.sha256")),
+            "Compliance reports should be stored with a matching SHA-256 file."
+        );
+        string reportHash = Sha256(PdfBytes()),
+            stagedReport = storage.StageOutlookReportAttachment(
+                "mapping-key",
+                "Compliance-Snapshot_TEST.pdf",
+                reportHash
+            );
+        Assert(
+            Path.GetFileName(stagedReport) == "Compliance-Snapshot_TEST.pdf"
+                && !stagedReport.StartsWith(root, StringComparison.OrdinalIgnoreCase)
+                && File.ReadAllBytes(stagedReport).SequenceEqual(PdfBytes()),
+            "A stored Compliance Snapshot should be staged as an exact local copy for an Outlook draft."
+        );
+        File.Delete(stagedReport);
+        Directory.Delete(Path.GetDirectoryName(stagedReport));
+        bool rejectedChangedReport = false,
+            rejectedMissingReport = false,
+            rejectedOutsideReports = false,
+            rejectedBadChecksum = false;
+        try
+        {
+            storage.StageOutlookReportAttachment("mapping-key", "Compliance-Snapshot_TEST.pdf", new string('a', 64));
+        }
+        catch (InvalidDataException)
+        {
+            rejectedChangedReport = true;
+        }
+        try
+        {
+            storage.StageOutlookReportAttachment("mapping-key", "Compliance-Snapshot_GONE.pdf", reportHash);
+        }
+        catch (FileNotFoundException)
+        {
+            rejectedMissingReport = true;
+        }
+        try
+        {
+            storage.StageOutlookReportAttachment("mapping-key", "..\\Compliance-Snapshot_TEST.pdf", reportHash);
+        }
+        catch (InvalidDataException)
+        {
+            rejectedOutsideReports = true;
+        }
+        try
+        {
+            PortableStorage.ValidateOutlookReportReference("Compliance-Snapshot_TEST.pdf", "not-a-hash");
+        }
+        catch (InvalidDataException)
+        {
+            rejectedBadChecksum = true;
+        }
+        Assert(
+            rejectedChangedReport && rejectedMissingReport && rejectedOutsideReports && rejectedBadChecksum,
+            "Outlook report attachments should require the exact stored Reports-folder file named by its checksum."
+        );
+        string errorReportResult = storage.StoreErrorReport(
+            "mapping-key",
+            "ERR-TEST.txt",
+            "R.A.P.T.O.R. Error Entry\r\nDetails: simulated failure"
+        );
+        string secondErrorReportResult = storage.StoreErrorReport(
+            "mapping-key",
+            "ERR-SECOND.txt",
+            "R.A.P.T.O.R. Error Entry\r\nDetails: second simulated failure"
+        );
+        string dailyErrorName =
+                "error-report-" + DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".txt",
+            dailyErrorPath = Path.Combine(root, "System", "Error Reports", dailyErrorName),
+            dailyErrorText = File.ReadAllText(dailyErrorPath, Encoding.UTF8);
+        Assert(
+            errorReportResult.Contains("System/Error Reports/" + dailyErrorName)
+                && secondErrorReportResult.Contains("System/Error Reports/" + dailyErrorName)
+                && dailyErrorText.Contains("simulated failure")
+                && dailyErrorText.Contains("second simulated failure")
+                && Directory.EnumerateFiles(Path.Combine(root, "System", "Error Reports"), "error-report-*.txt").Count()
+                    == 1,
+            "Plain-text error entries should append to one UTC-daily Notepad file beneath System/Error Reports."
+        );
 
-        string journalFirst = storage.ScanWithJournal("mapping-key", "journal-rules", true);var journalFirstObject = (Dictionary<string, object>)Json.DeserializeObject(journalFirst);string journalRun = Convert.ToString(journalFirstObject["runId"]);object[] journalFirstItems = (object[])journalFirstObject["items"];
-        Assert(journalFirstItems.Cast<Dictionary<string, object>>().Any(item => item.ContainsKey("externalSharedAddition") && Convert.ToBoolean(item["externalSharedAddition"], CultureInfo.InvariantCulture)), "A full shared-folder scan should flag evidence that has no matching local-workspace publication receipt.");
-        journalFirst = storage.ScanWithJournal("mapping-key", "journal-rules", false);journalRun = Convert.ToString(((Dictionary<string, object>)Json.DeserializeObject(journalFirst))["runId"]);
-        string journalResumed = storage.ScanWithJournal("mapping-key", "journal-rules", false);var journalResumedObject = (Dictionary<string, object>)Json.DeserializeObject(journalResumed);
-        Assert(journalRun == Convert.ToString(journalResumedObject["runId"]) && Convert.ToInt32(journalResumedObject["resumedFiles"]) > 0, "An uncommitted Sync journal should resume completed file validation after restart or reconnect.");
-        storage.CommitSyncJournal("mapping-key", journalRun);Assert(storage.CommitSyncJournal("mapping-key", journalRun).Contains("\"committed\":true"), "Sync journal commit should be safely repeatable.");
-        string incrementalScan = storage.ScanWithJournal("mapping-key", "journal-rules", false);var incrementalScanObject = (Dictionary<string, object>)Json.DeserializeObject(incrementalScan);string incrementalRun = Convert.ToString(incrementalScanObject["runId"]);object[] incrementalItems = (object[])incrementalScanObject["items"];
-        var unchangedPaths = new HashSet<string>(incrementalItems.Cast<Dictionary<string, object>>().Where(item => item.ContainsKey("unchanged") && Convert.ToBoolean(item["unchanged"])).Select(item => Convert.ToString(item["path"])), StringComparer.OrdinalIgnoreCase);var incrementalJournalPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);string incrementalJournalPath = Directory.EnumerateFiles(performanceCacheRoot, "sync-" + incrementalRun + ".jsonl", SearchOption.AllDirectories).SingleOrDefault();Assert(!String.IsNullOrWhiteSpace(incrementalJournalPath), "The incremental Sync journal should be retained in the isolated local performance cache.");
-        foreach (string line in File.ReadLines(incrementalJournalPath, Encoding.UTF8)) { var entry = (Dictionary<string, object>)Json.DeserializeObject(line);if (entry.ContainsKey("type") && Convert.ToString(entry["type"]) == "file" && entry.ContainsKey("path")) incrementalJournalPaths.Add(Convert.ToString(entry["path"])); }
-        Assert(unchangedPaths.Count > 0 && !unchangedPaths.Overlaps(incrementalJournalPaths), "Unchanged indexed evidence should be returned from the fast metadata pass without two durable journal writes per file.");
-        Assert(incrementalJournalPath.IndexOf(Path.Combine("performance-cache", ""), StringComparison.OrdinalIgnoreCase) >= 0 && !File.Exists(Path.Combine(root, "System", "Sync Journals", "sync-" + incrementalRun + ".jsonl")), "Resumable Sync journals should remain in the per-Windows-user local performance cache instead of adding per-file writes to the shared drive.");storage.CommitSyncJournal("mapping-key", incrementalRun);
-        string interruptedRelative = Path.Combine("GOV", "Transaction_User_(GOV)_User_Agreement_24AUG2026.pdf"), interruptedPath = Path.Combine(root, interruptedRelative), interruptedTarget = "Transaction_User_(GOV)_User_Agreement_25AUG2026.pdf";Directory.CreateDirectory(Path.GetDirectoryName(interruptedPath));File.WriteAllBytes(interruptedPath, PdfBytes());
-        bool interruptionObserved = false;try { PortableStorage.FailAfterStageForTests = "rename-move";storage.NormalizeEvidenceFilename("mapping-key", interruptedRelative, interruptedTarget); } catch (IOException) { interruptionObserved = true; } finally { PortableStorage.FailAfterStageForTests = null; }
-        Assert(interruptionObserved, "The transaction recovery test must simulate a crash after a completed move.");storage.Map("mapping-key", root);Assert(!File.Exists(interruptedPath) && File.Exists(Path.Combine(Path.GetDirectoryName(interruptedPath), interruptedTarget)) && !Directory.EnumerateFiles(Path.Combine(root, "System", "Storage Transactions"), "transaction-*.json").Any(), "Mapping after an interrupted rename should reconcile the durable transaction without duplicating or losing the file.");
-        string pendingRelative = Path.Combine("GOV", "Pending_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf"), pendingPath = Path.Combine(localEvidenceRoot, pendingRelative);Directory.CreateDirectory(Path.GetDirectoryName(pendingPath));File.WriteAllBytes(pendingPath, PdfBytes());bool pendingInterrupted = false;try { PortableStorage.FailAfterStageForTests = "scan-file-pending";storage.ScanWithJournal("mapping-key", "pending-rules", false); } catch (IOException) { pendingInterrupted = true; } finally { PortableStorage.FailAfterStageForTests = null; }
-        Assert(pendingInterrupted && storage.ScanWithJournal("mapping-key", "pending-rules", false).Contains("Pending_User"), "A crash after a pending Sync journal entry should resume and validate that file on the next run.");
-        string auditDirectory = Path.Combine(root, "System", "Audit Logs");storage.AppendAuditBatch("mapping-key", new[] { "FULL ACCESS SESSION START: prior operator opened the system", "VERIFIED SYNC: processed evidence", "EDIT USER RECORD: corrected email", "ERROR: System folder mapping failed.; details use User Administration to continue", "EXPORT CSV: filtered directory", "EXPORT ORGANIZATION STATUS SNAPSHOT: organization GOV; 12 users including 1 disabled", "FULL ACCESS OPERATOR LOG OFF: no pending database, evidence, or recovery changes" });string lastLogon = storage.ReadLastLogon("mapping-key");Assert(lastLogon.Contains("\"available\":true") && lastLogon.Contains("DOMAIN\\\\operator") && lastLogon.Contains("\"accessMode\":\"Full Access\"") && lastLogon.Contains("\"actionCount\":4") && lastLogon.Contains("\"syncActions\":1") && lastLogon.Contains("\"userChanges\":1") && lastLogon.Contains("\"reportActions\":2"), "The protected audit checkpoint should expose the newest prior Windows user, logon mode, and a bounded summary of that user's recorded actions.");int auditBaseline = Directory.Exists(auditDirectory) ? Directory.EnumerateFiles(auditDirectory, "audit-*.jsonl").SelectMany(path => File.ReadLines(path, Encoding.UTF8)).Count() : 0;
+        string journalFirst = storage.ScanWithJournal("mapping-key", "journal-rules", true);
+        var journalFirstObject = (Dictionary<string, object>)Json.DeserializeObject(journalFirst);
+        string journalRun = Convert.ToString(journalFirstObject["runId"]);
+        object[] journalFirstItems = (object[])journalFirstObject["items"];
+        Assert(
+            journalFirstItems
+                .Cast<Dictionary<string, object>>()
+                .Any(item =>
+                    item.ContainsKey("externalSharedAddition")
+                    && Convert.ToBoolean(item["externalSharedAddition"], CultureInfo.InvariantCulture)
+                ),
+            "A full shared-folder scan should flag evidence that has no matching local-workspace publication receipt."
+        );
+        journalFirst = storage.ScanWithJournal("mapping-key", "journal-rules", false);
+        journalRun = Convert.ToString(((Dictionary<string, object>)Json.DeserializeObject(journalFirst))["runId"]);
+        string journalResumed = storage.ScanWithJournal("mapping-key", "journal-rules", false);
+        var journalResumedObject = (Dictionary<string, object>)Json.DeserializeObject(journalResumed);
+        Assert(
+            journalRun == Convert.ToString(journalResumedObject["runId"])
+                && Convert.ToInt32(journalResumedObject["resumedFiles"]) > 0,
+            "An uncommitted Sync journal should resume completed file validation after restart or reconnect."
+        );
+        storage.CommitSyncJournal("mapping-key", journalRun);
+        Assert(
+            storage.CommitSyncJournal("mapping-key", journalRun).Contains("\"committed\":true"),
+            "Sync journal commit should be safely repeatable."
+        );
+        string incrementalScan = storage.ScanWithJournal("mapping-key", "journal-rules", false);
+        var incrementalScanObject = (Dictionary<string, object>)Json.DeserializeObject(incrementalScan);
+        string incrementalRun = Convert.ToString(incrementalScanObject["runId"]);
+        object[] incrementalItems = (object[])incrementalScanObject["items"];
+        var unchangedPaths = new HashSet<string>(
+            incrementalItems
+                .Cast<Dictionary<string, object>>()
+                .Where(item => item.ContainsKey("unchanged") && Convert.ToBoolean(item["unchanged"]))
+                .Select(item => Convert.ToString(item["path"])),
+            StringComparer.OrdinalIgnoreCase
+        );
+        var incrementalJournalPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string incrementalJournalPath = Directory
+            .EnumerateFiles(performanceCacheRoot, "sync-" + incrementalRun + ".jsonl", SearchOption.AllDirectories)
+            .SingleOrDefault();
+        Assert(
+            !String.IsNullOrWhiteSpace(incrementalJournalPath),
+            "The incremental Sync journal should be retained in the isolated local performance cache."
+        );
+        foreach (string line in File.ReadLines(incrementalJournalPath, Encoding.UTF8))
+        {
+            var entry = (Dictionary<string, object>)Json.DeserializeObject(line);
+            if (entry.ContainsKey("type") && Convert.ToString(entry["type"]) == "file" && entry.ContainsKey("path"))
+                incrementalJournalPaths.Add(Convert.ToString(entry["path"]));
+        }
+        Assert(
+            unchangedPaths.Count > 0 && !unchangedPaths.Overlaps(incrementalJournalPaths),
+            "Unchanged indexed evidence should be returned from the fast metadata pass without two durable journal writes per file."
+        );
+        Assert(
+            incrementalJournalPath.IndexOf(Path.Combine("performance-cache", ""), StringComparison.OrdinalIgnoreCase)
+                >= 0
+                && !File.Exists(Path.Combine(root, "System", "Sync Journals", "sync-" + incrementalRun + ".jsonl")),
+            "Resumable Sync journals should remain in the per-Windows-user local performance cache instead of adding per-file writes to the shared drive."
+        );
+        storage.CommitSyncJournal("mapping-key", incrementalRun);
+        string interruptedRelative = Path.Combine("GOV", "Transaction_User_(GOV)_User_Agreement_24AUG2026.pdf"),
+            interruptedPath = Path.Combine(root, interruptedRelative),
+            interruptedTarget = "Transaction_User_(GOV)_User_Agreement_25AUG2026.pdf";
+        Directory.CreateDirectory(Path.GetDirectoryName(interruptedPath));
+        File.WriteAllBytes(interruptedPath, PdfBytes());
+        bool interruptionObserved = false;
+        try
+        {
+            PortableStorage.FailAfterStageForTests = "rename-move";
+            storage.NormalizeEvidenceFilename("mapping-key", interruptedRelative, interruptedTarget);
+        }
+        catch (IOException)
+        {
+            interruptionObserved = true;
+        }
+        finally
+        {
+            PortableStorage.FailAfterStageForTests = null;
+        }
+        Assert(interruptionObserved, "The transaction recovery test must simulate a crash after a completed move.");
+        storage.Map("mapping-key", root);
+        Assert(
+            !File.Exists(interruptedPath)
+                && File.Exists(Path.Combine(Path.GetDirectoryName(interruptedPath), interruptedTarget))
+                && !Directory
+                    .EnumerateFiles(Path.Combine(root, "System", "Storage Transactions"), "transaction-*.json")
+                    .Any(),
+            "Mapping after an interrupted rename should reconcile the durable transaction without duplicating or losing the file."
+        );
+        string pendingRelative = Path.Combine("GOV", "Pending_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf"),
+            pendingPath = Path.Combine(localEvidenceRoot, pendingRelative);
+        Directory.CreateDirectory(Path.GetDirectoryName(pendingPath));
+        File.WriteAllBytes(pendingPath, PdfBytes());
+        bool pendingInterrupted = false;
+        try
+        {
+            PortableStorage.FailAfterStageForTests = "scan-file-pending";
+            storage.ScanWithJournal("mapping-key", "pending-rules", false);
+        }
+        catch (IOException)
+        {
+            pendingInterrupted = true;
+        }
+        finally
+        {
+            PortableStorage.FailAfterStageForTests = null;
+        }
+        Assert(
+            pendingInterrupted
+                && storage.ScanWithJournal("mapping-key", "pending-rules", false).Contains("Pending_User"),
+            "A crash after a pending Sync journal entry should resume and validate that file on the next run."
+        );
+        string auditDirectory = Path.Combine(root, "System", "Audit Logs");
+        storage.AppendAuditBatch(
+            "mapping-key",
+            new[]
+            {
+                "FULL ACCESS SESSION START: prior operator opened the system",
+                "VERIFIED SYNC: processed evidence",
+                "EDIT USER RECORD: corrected email",
+                "ERROR: System folder mapping failed.; details use User Administration to continue",
+                "EXPORT CSV: filtered directory",
+                "EXPORT ORGANIZATION STATUS SNAPSHOT: organization GOV; 12 users including 1 disabled",
+                "FULL ACCESS OPERATOR LOG OFF: no pending database, evidence, or recovery changes",
+            }
+        );
+        string lastLogon = storage.ReadLastLogon("mapping-key");
+        Assert(
+            lastLogon.Contains("\"available\":true")
+                && lastLogon.Contains("DOMAIN\\\\operator")
+                && lastLogon.Contains("\"accessMode\":\"Full Access\"")
+                && lastLogon.Contains("\"actionCount\":4")
+                && lastLogon.Contains("\"syncActions\":1")
+                && lastLogon.Contains("\"userChanges\":1")
+                && lastLogon.Contains("\"reportActions\":2"),
+            "The protected audit checkpoint should expose the newest prior Windows user, logon mode, and a bounded summary of that user's recorded actions."
+        );
+        int auditBaseline = Directory.Exists(auditDirectory)
+            ? Directory
+                .EnumerateFiles(auditDirectory, "audit-*.jsonl")
+                .SelectMany(path => File.ReadLines(path, Encoding.UTF8))
+                .Count()
+            : 0;
         storage.AppendAudit("mapping-key", "TEST ACTION");
         storage.AppendAudit("mapping-key", "SECOND ACTION");
         storage.AppendAuditBatch("mapping-key", new[] { "BATCH ACTION ONE", "BATCH ACTION TWO", "BATCH ACTION THREE" });
-        string auditPath = Directory.EnumerateFiles(auditDirectory, "audit-*.jsonl").SingleOrDefault();Assert(!String.IsNullOrWhiteSpace(auditPath), "The shared audit chain should contain exactly one current-day log.");
+        string auditPath = Directory.EnumerateFiles(auditDirectory, "audit-*.jsonl").SingleOrDefault();
+        Assert(
+            !String.IsNullOrWhiteSpace(auditPath),
+            "The shared audit chain should contain exactly one current-day log."
+        );
         var auditBlocker = new FileStream(auditPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-        var releaseAuditBlocker = new Thread(new ThreadStart(delegate { Thread.Sleep(100); auditBlocker.Dispose(); }));
+        var releaseAuditBlocker = new Thread(
+            new ThreadStart(
+                delegate
+                {
+                    Thread.Sleep(100);
+                    auditBlocker.Dispose();
+                }
+            )
+        );
         releaseAuditBlocker.Start();
         storage.AppendAudit("mapping-key", "ACTION AFTER TRANSIENT FILE LOCK");
         releaseAuditBlocker.Join();
         string[] auditLines = File.ReadAllLines(auditPath, Encoding.UTF8);
-        Assert(auditLines.Length == auditBaseline + 6, "Audit batching and a later append should preserve every explicit audit action after a brief shared-folder file lock clears without logging a deletion for preserved Incomplete evidence. Actual entries: " + auditLines.Length.ToString(CultureInfo.InvariantCulture));
+        Assert(
+            auditLines.Length == auditBaseline + 6,
+            "Audit batching and a later append should preserve every explicit audit action after a brief shared-folder file lock clears without logging a deletion for preserved Incomplete evidence. Actual entries: "
+                + auditLines.Length.ToString(CultureInfo.InvariantCulture)
+        );
         var firstAudit = (Dictionary<string, object>)Json.DeserializeObject(auditLines[0]);
         var secondAudit = (Dictionary<string, object>)Json.DeserializeObject(auditLines[1]);
         DateTimeOffset auditInstant;
-        Assert(Convert.ToString(firstAudit["timestampUtc"]).EndsWith("Z") && DateTimeOffset.TryParse(Convert.ToString(firstAudit["timestampUtc"]), out auditInstant) && auditInstant.Offset == TimeSpan.Zero, "Audit timestamps should be unambiguous UTC ISO 8601 values.");
-        Assert(Convert.ToInt64(firstAudit["sequence"]) == 1 && Convert.ToInt64(secondAudit["sequence"]) == 2, "Audit entries should use a continuous sequence.");
-        Assert(Convert.ToString(secondAudit["previousHash"]) == Convert.ToString(firstAudit["entryHash"]), "Each audit entry should reference the previous entry hash.");
+        Assert(
+            Convert.ToString(firstAudit["timestampUtc"]).EndsWith("Z")
+                && DateTimeOffset.TryParse(Convert.ToString(firstAudit["timestampUtc"]), out auditInstant)
+                && auditInstant.Offset == TimeSpan.Zero,
+            "Audit timestamps should be unambiguous UTC ISO 8601 values."
+        );
+        Assert(
+            Convert.ToInt64(firstAudit["sequence"]) == 1 && Convert.ToInt64(secondAudit["sequence"]) == 2,
+            "Audit entries should use a continuous sequence."
+        );
+        Assert(
+            Convert.ToString(secondAudit["previousHash"]) == Convert.ToString(firstAudit["entryHash"]),
+            "Each audit entry should reference the previous entry hash."
+        );
         string auditVerification = storage.VerifyAuditLogs("mapping-key");
-        Assert(auditVerification.Contains("\"healthy\":true") && auditVerification.Contains("\"entries\":" + auditLines.Length.ToString(CultureInfo.InvariantCulture)) && auditVerification.Contains("\"anchorAlgorithm\":\"RSA-SHA256\""), "The intact batched audit hash chain and cryptographic audit head should verify.");
-        string auditAnchorPath = Path.Combine(auditDirectory, "head-anchors.jsonl");Assert(File.Exists(auditAnchorPath) && File.ReadAllText(auditAnchorPath, Encoding.UTF8).Contains("\"publicKeyId\"") && File.ReadAllText(auditAnchorPath, Encoding.UTF8).Contains("\"signature\""), "Every committed audit head should have a shared RSA-SHA256 signature anchor.");byte[] intactAuditAnchors = File.ReadAllBytes(auditAnchorPath);string tamperedAnchorText = Encoding.UTF8.GetString(intactAuditAnchors).Replace("\"actor\":\"DOMAIN\\\\operator\"", "\"actor\":\"DOMAIN\\\\tampered\"");File.WriteAllText(auditAnchorPath, tamperedAnchorText, new UTF8Encoding(false));bool rejectedTamperedAnchor = false;try { storage.VerifyAuditLogs("mapping-key"); } catch (InvalidDataException) { rejectedTamperedAnchor = true; }Assert(rejectedTamperedAnchor, "Changing a signed audit-head anchor must fail verification.");File.WriteAllBytes(auditAnchorPath, intactAuditAnchors);Assert(storage.VerifyAuditLogs("mapping-key").Contains("\"healthy\":true"), "Restoring the intact signed audit-anchor chain should restore verification.");
-        Assert(Directory.EnumerateFiles(performanceCacheRoot, "verified-audit-head.cache", SearchOption.AllDirectories).Any(), "A successful audit verification should save a Windows-user-protected incremental checkpoint outside the shared folder.");
+        Assert(
+            auditVerification.Contains("\"healthy\":true")
+                && auditVerification.Contains("\"entries\":" + auditLines.Length.ToString(CultureInfo.InvariantCulture))
+                && auditVerification.Contains("\"anchorAlgorithm\":\"RSA-SHA256\""),
+            "The intact batched audit hash chain and cryptographic audit head should verify."
+        );
+        string auditAnchorPath = Path.Combine(auditDirectory, "head-anchors.jsonl");
+        Assert(
+            File.Exists(auditAnchorPath)
+                && File.ReadAllText(auditAnchorPath, Encoding.UTF8).Contains("\"publicKeyId\"")
+                && File.ReadAllText(auditAnchorPath, Encoding.UTF8).Contains("\"signature\""),
+            "Every committed audit head should have a shared RSA-SHA256 signature anchor."
+        );
+        byte[] intactAuditAnchors = File.ReadAllBytes(auditAnchorPath);
+        string tamperedAnchorText = Encoding
+            .UTF8.GetString(intactAuditAnchors)
+            .Replace("\"actor\":\"DOMAIN\\\\operator\"", "\"actor\":\"DOMAIN\\\\tampered\"");
+        File.WriteAllText(auditAnchorPath, tamperedAnchorText, new UTF8Encoding(false));
+        bool rejectedTamperedAnchor = false;
+        try
+        {
+            storage.VerifyAuditLogs("mapping-key");
+        }
+        catch (InvalidDataException)
+        {
+            rejectedTamperedAnchor = true;
+        }
+        Assert(rejectedTamperedAnchor, "Changing a signed audit-head anchor must fail verification.");
+        File.WriteAllBytes(auditAnchorPath, intactAuditAnchors);
+        Assert(
+            storage.VerifyAuditLogs("mapping-key").Contains("\"healthy\":true"),
+            "Restoring the intact signed audit-anchor chain should restore verification."
+        );
+        Assert(
+            Directory
+                .EnumerateFiles(performanceCacheRoot, "verified-audit-head.cache", SearchOption.AllDirectories)
+                .Any(),
+            "A successful audit verification should save a Windows-user-protected incremental checkpoint outside the shared folder."
+        );
         // Within one run the anchor log is verified incrementally: many actions in a row still work, an anchor changed in
         // place is still refused, and putting it back restores normal work and a full verification.
-        for (int index = 0; index < 25; index++) storage.AppendAudit("mapping-key", "INCREMENTAL ANCHOR ACTION " + index.ToString(CultureInfo.InvariantCulture));
-        byte[] anchorBytes = File.ReadAllBytes(auditAnchorPath);int lastAnchorStart = Array.LastIndexOf(anchorBytes, (byte)'\n', anchorBytes.Length - 2) + 1;
-        string lastAnchor = Encoding.UTF8.GetString(anchorBytes, lastAnchorStart, anchorBytes.Length - lastAnchorStart);int stampAt = lastAnchor.IndexOf("\"timestampUtc\":\"", StringComparison.Ordinal);
+        for (int index = 0; index < 25; index++)
+            storage.AppendAudit(
+                "mapping-key",
+                "INCREMENTAL ANCHOR ACTION " + index.ToString(CultureInfo.InvariantCulture)
+            );
+        byte[] anchorBytes = File.ReadAllBytes(auditAnchorPath);
+        int lastAnchorStart = Array.LastIndexOf(anchorBytes, (byte)'\n', anchorBytes.Length - 2) + 1;
+        string lastAnchor = Encoding.UTF8.GetString(anchorBytes, lastAnchorStart, anchorBytes.Length - lastAnchorStart);
+        int stampAt = lastAnchor.IndexOf("\"timestampUtc\":\"", StringComparison.Ordinal);
         Assert(stampAt >= 0, "The newest anchor should carry a timestamp.");
-        byte[] changedAnchors = (byte[])anchorBytes.Clone();int digit = lastAnchorStart + Encoding.UTF8.GetByteCount(lastAnchor.Substring(0, stampAt + 16 + 3));changedAnchors[digit] = (byte)(changedAnchors[digit] == (byte)'9' ? (byte)'8' : (byte)(changedAnchors[digit] + 1));
+        byte[] changedAnchors = (byte[])anchorBytes.Clone();
+        int digit = lastAnchorStart + Encoding.UTF8.GetByteCount(lastAnchor.Substring(0, stampAt + 16 + 3));
+        changedAnchors[digit] = (byte)(
+            changedAnchors[digit] == (byte)'9' ? (byte)'8' : (byte)(changedAnchors[digit] + 1)
+        );
         File.WriteAllBytes(auditAnchorPath, changedAnchors);
-        bool refusedChangedAnchor = false;try { storage.AppendAudit("mapping-key", "ACTION AFTER ANCHOR CHANGE"); } catch (InvalidDataException) { refusedChangedAnchor = true; }
-        Assert(refusedChangedAnchor, "An anchor changed in place must be refused even after earlier actions verified the log in this run.");
+        bool refusedChangedAnchor = false;
+        try
+        {
+            storage.AppendAudit("mapping-key", "ACTION AFTER ANCHOR CHANGE");
+        }
+        catch (InvalidDataException)
+        {
+            refusedChangedAnchor = true;
+        }
+        Assert(
+            refusedChangedAnchor,
+            "An anchor changed in place must be refused even after earlier actions verified the log in this run."
+        );
         File.WriteAllBytes(auditAnchorPath, anchorBytes);
         storage.AppendAudit("mapping-key", "ACTION AFTER ANCHOR RESTORED");
-        Assert(storage.VerifyAuditLogs("mapping-key").Contains("\"healthy\":true"), "With the anchor log restored, actions continue and a full verification passes.");
+        Assert(
+            storage.VerifyAuditLogs("mapping-key").Contains("\"healthy\":true"),
+            "With the anchor log restored, actions continue and a full verification passes."
+        );
         string auditView = storage.ReadAuditLogs("mapping-key");
-        Assert(auditView.Contains("\"recent\"") && auditView.IndexOf("SECOND ACTION", StringComparison.Ordinal) < auditView.IndexOf("TEST ACTION", StringComparison.Ordinal), "The read-only audit view should return verified entries newest first.");
-        Assert(Directory.EnumerateFiles(performanceCacheRoot, "verified-manifest.cache", SearchOption.AllDirectories).Any(), "A verified Full Access read should keep the protected local database read cache.");
-        string retiredSharedLogs = Path.Combine(performanceCacheRoot, "retiredsharedkey000000000", "Performance"), retiredWorkspaceLogs = Path.Combine(performanceCacheRoot, "retiredworkspacekey000000", "Performance"), keptJournals = Path.Combine(performanceCacheRoot, "retiredworkspacekey000000", "Sync Journals");
-        foreach (string directory in new[] { retiredSharedLogs, retiredWorkspaceLogs, keptJournals }) { Directory.CreateDirectory(directory);File.WriteAllText(Path.Combine(directory, "performance-2026-11-01.jsonl"), "{}"); }
-        using (var cleanupStorage = new PortableStorage("DOMAIN\\operator", mappingCache)) { cleanupStorage.MapReadOnly("retired-performance-cleanup", root); }
-        Assert(!Directory.Exists(retiredSharedLogs) && !Directory.Exists(retiredWorkspaceLogs) && File.Exists(Path.Combine(keptJournals, "performance-2026-11-01.jsonl")), "Mapping must delete every retired Performance timing-log folder in the local cache while keeping the cache's other folders.");
+        Assert(
+            auditView.Contains("\"recent\"")
+                && auditView.IndexOf("SECOND ACTION", StringComparison.Ordinal)
+                    < auditView.IndexOf("TEST ACTION", StringComparison.Ordinal),
+            "The read-only audit view should return verified entries newest first."
+        );
+        Assert(
+            Directory
+                .EnumerateFiles(performanceCacheRoot, "verified-manifest.cache", SearchOption.AllDirectories)
+                .Any(),
+            "A verified Full Access read should keep the protected local database read cache."
+        );
+        string retiredSharedLogs = Path.Combine(performanceCacheRoot, "retiredsharedkey000000000", "Performance"),
+            retiredWorkspaceLogs = Path.Combine(performanceCacheRoot, "retiredworkspacekey000000", "Performance"),
+            keptJournals = Path.Combine(performanceCacheRoot, "retiredworkspacekey000000", "Sync Journals");
+        foreach (string directory in new[] { retiredSharedLogs, retiredWorkspaceLogs, keptJournals })
+        {
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, "performance-2026-11-01.jsonl"), "{}");
+        }
+        using (var cleanupStorage = new PortableStorage("DOMAIN\\operator", mappingCache))
+        {
+            cleanupStorage.MapReadOnly("retired-performance-cleanup", root);
+        }
+        Assert(
+            !Directory.Exists(retiredSharedLogs)
+                && !Directory.Exists(retiredWorkspaceLogs)
+                && File.Exists(Path.Combine(keptJournals, "performance-2026-11-01.jsonl")),
+            "Mapping must delete every retired Performance timing-log folder in the local cache while keeping the cache's other folders."
+        );
 
         Assert(storage.AcquireLease("mapping-key", "session-1"), "The first lease should be acquired.");
-        string leaseHolder = competingStorage.LeaseHolder("mapping-key");Assert(leaseHolder.Contains("DOMAIN\\\\operator") && leaseHolder.Contains(Environment.MachineName) && leaseHolder.Contains("startedAtUtc") && !leaseHolder.Contains("session-1"), "A blocked launcher should see the verified operator, workstation, and start time without receiving the lease session token.");
-        string leaseFencePath = Path.Combine(root, "System", "exclusive-editor-fence.json"), firstFence = File.ReadAllText(leaseFencePath, Encoding.UTF8);Assert(firstFence.Contains("\"generation\":1") && firstFence.Contains("\"sessionId\":\"session-1\""), "The first exclusive editor must establish a durable generation-one fencing token.");
-        Assert(!TrackerContext.StorageActionRequiresSerialization("lease-acquire") && !TrackerContext.StorageActionRequiresSerialization("lease-renew") && TrackerContext.StorageActionRequiresSerialization("lease-release") && !TrackerContext.StorageActionRequiresSerialization("workspace-status") && !TrackerContext.StorageActionRequiresSerialization("workspace-progress") && !TrackerContext.StorageActionRequiresSerialization("operation-status") && !TrackerContext.StorageActionRequiresSerialization("outlook-draft") && TrackerContext.StorageActionRequiresSerialization("scan"), "Lease acquisition, renewal, operation reconciliation, constant-time local commit status and progress, Outlook-draft, local performance-report, and sanitized diagnostic operations must remain available while a long storage operation is running, while lease release must wait behind that operation.");
-        string receiptId = "22222222-2222-4222-8222-222222222222";storage.SaveOperationReceipt("mapping-key", receiptId, "state-commit", "{\"saved\":true}");string operationReceipt = storage.ReadOperationReceipt("mapping-key", receiptId);Assert(operationReceipt.Contains("\"completed\":true") && operationReceipt.Contains("\\\"saved\\\":true"), "A completed mutation must leave a protected local receipt so a dropped browser response can be reconciled without repeating the write.");
-        string exactReceiptId = "44444444-4444-4444-8444-444444444444", exactRequestHash = Sha256(Encoding.UTF8.GetBytes("exact-request")), replayed;storage.SaveOperationReceipt("mapping-key", exactReceiptId, "state-commit", exactRequestHash, "{\"saved\":true}");Assert(storage.TryReplayOperation("mapping-key", exactReceiptId, "state-commit", exactRequestHash, out replayed) && replayed == "{\"saved\":true}", "A repeated operation identity with the exact request fingerprint must replay the stored response without repeating the mutation.");bool rejectedOperationReuse = false;try { storage.TryReplayOperation("mapping-key", exactReceiptId, "state-commit", Sha256(Encoding.UTF8.GetBytes("different-request")), out replayed); } catch (InvalidDataException) { rejectedOperationReuse = true; }Assert(rejectedOperationReuse, "An operation identity reused with different request bytes must be rejected.");
-        string recoveryRequestHash = Sha256(Encoding.UTF8.GetBytes("recovery-request")), recoveryOperationId = "55555555-5555-4555-8555-555555555555", recoveryRun = storage.BeginRecoveryOperation("mapping-key", recoveryOperationId, "workspace-publish", recoveryRequestHash, "GOV");string runningReceipt = storage.ReadOperationReceipt("mapping-key", recoveryOperationId);Assert(runningReceipt.Contains("\"completed\":false") && runningReceipt.Contains("\"running\":true") && runningReceipt.Contains("\"action\":\"workspace-publish\""), "Operation status must expose an in-progress Session Commit without waiting for its root storage lock, so a dropped browser connection can reconnect to the background publication.");storage.FailRecoveryOperation("mapping-key", recoveryRun, "workspace-publish", recoveryOperationId, recoveryRequestHash, "GOV", new IOException("Injected publication failure"));storage.FailRecoveryOperation("mapping-key", recoveryRun, "workspace-publish", recoveryOperationId, recoveryRequestHash, "GOV", new IOException("Injected publication retry failure"));string recoveryCenter = storage.ReadRecoveryCenter("mapping-key");Assert(recoveryCenter.Contains("\"state\":\"failed\"") && recoveryCenter.Contains("\"organization\":\"GOV\"") && recoveryCenter.Contains("\"pendingRetries\":1") && recoveryCenter.Contains("\"attempts\":2"), "A failed durable operation must remain visible in the protected, organization-scoped recovery queue and retain its retry count.");storage.DeferRecoveryRetry("mapping-key", recoveryRequestHash);Assert(storage.ReadRecoveryCenter("mapping-key").Contains("\"state\":\"deferred\""), "An operator must be able to defer a failed recovery item without deleting it.");
-        Assert(storage.ReadOperationReceipt("mapping-key", "33333333-3333-4333-8333-333333333333").Contains("\"completed\":false"), "An unknown operation identity must report that no completion receipt exists.");
-        string outlookHtml = TrackerContext.OutlookHtmlBody("Sir/Ma'am,\nhttps://www.cyber.mil/cyber-awareness-challenge\nhttps://www.cdse.edu/Training/eLearning/DS-IA112/\n\nIMPORTANT — REQUIRED FILE NAME\n\nFormat: Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf\nExample: Brown_Jacob_(LM)_User_Agreement_26AUG2026.pdf\n\nFiles that do not follow this naming standard may be returned for correction.\n\nIf you have already submitted this document, please let us know. <Review>");
-        Assert(outlookHtml.Contains("background-color:#fff200") && outlookHtml.Contains("Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf") && outlookHtml.Contains("href=\"https://www.cyber.mil/cyber-awareness-challenge\"") && outlookHtml.Contains("href=\"https://www.cdse.edu/Training/eLearning/DS-IA112/\"") && outlookHtml.Contains("</span><br><br>If you have already submitted this document") && outlookHtml.Contains("&lt;Review&gt;") && !outlookHtml.Contains("<Review>"), "Outlook drafts should safely render clickable allowlisted training links, highlight only the filename instructions, and HTML-escape the remaining message.");
-        string signedOutlookHtml = TrackerContext.OutlookHtmlWithSignature(outlookHtml, "<html><body><p>Configured Operator Signature</p></body></html>");
-        Assert(signedOutlookHtml.Contains("Configured Operator Signature") && signedOutlookHtml.IndexOf("Configured Operator Signature", StringComparison.Ordinal) < signedOutlookHtml.IndexOf("</body>", StringComparison.OrdinalIgnoreCase), "Outlook drafts should retain the operator's configured signature inside the message body.");
-        string emlAttachment = Path.Combine(root, "fallback-template.pdf");File.WriteAllBytes(emlAttachment, PdfBytes());string eml = Encoding.UTF8.GetString(OutlookDraftFallback.BuildEml("recipient@example.test", new string[0], "Required Evidence", outlookHtml, new[] { emlAttachment }));Assert(eml.Contains("To: recipient@example.test") && eml.Contains("Subject: Required Evidence") && eml.Contains("Content-Disposition: attachment") && eml.Contains("fallback-template.pdf"), "The no-install launcher should create a bounded EML draft with the requested attachment when classic Outlook is unavailable.");string multiEml = Encoding.UTF8.GetString(OutlookDraftFallback.BuildEml("isso@example.test; issm@example.test", new string[0], "Compliance Snapshot", outlookHtml, new string[0]));Assert(multiEml.Contains("To: isso@example.test, issm@example.test"), "An organization draft with several contacts should list every To address in the EML fallback.");bool rejectedEmlHeader = false, rejectedMissingAttachment = false;try { OutlookDraftFallback.BuildEml("recipient@example.test", new string[0], "Injected\r\nBcc: attacker@example.test", outlookHtml, new string[0]); } catch (InvalidDataException) { rejectedEmlHeader = true; }try { OutlookDraftFallback.BuildEml("recipient@example.test", new string[0], "Required Evidence", outlookHtml, new[] { Path.Combine(root, "missing.pdf") }); } catch (FileNotFoundException) { rejectedMissingAttachment = true; }Assert(rejectedEmlHeader && rejectedMissingAttachment, "The EML fallback must reject header injection and missing attachments rather than opening a malformed draft.");
+        string leaseHolder = competingStorage.LeaseHolder("mapping-key");
+        Assert(
+            leaseHolder.Contains("DOMAIN\\\\operator")
+                && leaseHolder.Contains(Environment.MachineName)
+                && leaseHolder.Contains("startedAtUtc")
+                && !leaseHolder.Contains("session-1"),
+            "A blocked launcher should see the verified operator, workstation, and start time without receiving the lease session token."
+        );
+        string leaseFencePath = Path.Combine(root, "System", "exclusive-editor-fence.json"),
+            firstFence = File.ReadAllText(leaseFencePath, Encoding.UTF8);
+        Assert(
+            firstFence.Contains("\"generation\":1") && firstFence.Contains("\"sessionId\":\"session-1\""),
+            "The first exclusive editor must establish a durable generation-one fencing token."
+        );
+        Assert(
+            !TrackerContext.StorageActionRequiresSerialization("lease-acquire")
+                && !TrackerContext.StorageActionRequiresSerialization("lease-renew")
+                && TrackerContext.StorageActionRequiresSerialization("lease-release")
+                && !TrackerContext.StorageActionRequiresSerialization("workspace-status")
+                && !TrackerContext.StorageActionRequiresSerialization("workspace-progress")
+                && !TrackerContext.StorageActionRequiresSerialization("operation-status")
+                && !TrackerContext.StorageActionRequiresSerialization("outlook-draft")
+                && TrackerContext.StorageActionRequiresSerialization("scan"),
+            "Lease acquisition, renewal, operation reconciliation, constant-time local commit status and progress, Outlook-draft, local performance-report, and sanitized diagnostic operations must remain available while a long storage operation is running, while lease release must wait behind that operation."
+        );
+        string receiptId = "22222222-2222-4222-8222-222222222222";
+        storage.SaveOperationReceipt("mapping-key", receiptId, "state-commit", "{\"saved\":true}");
+        string operationReceipt = storage.ReadOperationReceipt("mapping-key", receiptId);
+        Assert(
+            operationReceipt.Contains("\"completed\":true") && operationReceipt.Contains("\\\"saved\\\":true"),
+            "A completed mutation must leave a protected local receipt so a dropped browser response can be reconciled without repeating the write."
+        );
+        string exactReceiptId = "44444444-4444-4444-8444-444444444444",
+            exactRequestHash = Sha256(Encoding.UTF8.GetBytes("exact-request")),
+            replayed;
+        storage.SaveOperationReceipt(
+            "mapping-key",
+            exactReceiptId,
+            "state-commit",
+            exactRequestHash,
+            "{\"saved\":true}"
+        );
+        Assert(
+            storage.TryReplayOperation("mapping-key", exactReceiptId, "state-commit", exactRequestHash, out replayed)
+                && replayed == "{\"saved\":true}",
+            "A repeated operation identity with the exact request fingerprint must replay the stored response without repeating the mutation."
+        );
+        bool rejectedOperationReuse = false;
+        try
+        {
+            storage.TryReplayOperation(
+                "mapping-key",
+                exactReceiptId,
+                "state-commit",
+                Sha256(Encoding.UTF8.GetBytes("different-request")),
+                out replayed
+            );
+        }
+        catch (InvalidDataException)
+        {
+            rejectedOperationReuse = true;
+        }
+        Assert(rejectedOperationReuse, "An operation identity reused with different request bytes must be rejected.");
+        string recoveryRequestHash = Sha256(Encoding.UTF8.GetBytes("recovery-request")),
+            recoveryOperationId = "55555555-5555-4555-8555-555555555555",
+            recoveryRun = storage.BeginRecoveryOperation(
+                "mapping-key",
+                recoveryOperationId,
+                "workspace-publish",
+                recoveryRequestHash,
+                "GOV"
+            );
+        string runningReceipt = storage.ReadOperationReceipt("mapping-key", recoveryOperationId);
+        Assert(
+            runningReceipt.Contains("\"completed\":false")
+                && runningReceipt.Contains("\"running\":true")
+                && runningReceipt.Contains("\"action\":\"workspace-publish\""),
+            "Operation status must expose an in-progress Session Commit without waiting for its root storage lock, so a dropped browser connection can reconnect to the background publication."
+        );
+        storage.FailRecoveryOperation(
+            "mapping-key",
+            recoveryRun,
+            "workspace-publish",
+            recoveryOperationId,
+            recoveryRequestHash,
+            "GOV",
+            new IOException("Injected publication failure")
+        );
+        storage.FailRecoveryOperation(
+            "mapping-key",
+            recoveryRun,
+            "workspace-publish",
+            recoveryOperationId,
+            recoveryRequestHash,
+            "GOV",
+            new IOException("Injected publication retry failure")
+        );
+        string recoveryCenter = storage.ReadRecoveryCenter("mapping-key");
+        Assert(
+            recoveryCenter.Contains("\"state\":\"failed\"")
+                && recoveryCenter.Contains("\"organization\":\"GOV\"")
+                && recoveryCenter.Contains("\"pendingRetries\":1")
+                && recoveryCenter.Contains("\"attempts\":2"),
+            "A failed durable operation must remain visible in the protected, organization-scoped recovery queue and retain its retry count."
+        );
+        storage.DeferRecoveryRetry("mapping-key", recoveryRequestHash);
+        Assert(
+            storage.ReadRecoveryCenter("mapping-key").Contains("\"state\":\"deferred\""),
+            "An operator must be able to defer a failed recovery item without deleting it."
+        );
+        Assert(
+            storage
+                .ReadOperationReceipt("mapping-key", "33333333-3333-4333-8333-333333333333")
+                .Contains("\"completed\":false"),
+            "An unknown operation identity must report that no completion receipt exists."
+        );
+        string outlookHtml = TrackerContext.OutlookHtmlBody(
+            "Sir/Ma'am,\nhttps://www.cyber.mil/cyber-awareness-challenge\nhttps://www.cdse.edu/Training/eLearning/DS-IA112/\n\nIMPORTANT — REQUIRED FILE NAME\n\nFormat: Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf\nExample: Brown_Jacob_(LM)_User_Agreement_26AUG2026.pdf\n\nFiles that do not follow this naming standard may be returned for correction.\n\nIf you have already submitted this document, please let us know. <Review>"
+        );
+        Assert(
+            outlookHtml.Contains("background-color:#fff200")
+                && outlookHtml.Contains("Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf")
+                && outlookHtml.Contains("href=\"https://www.cyber.mil/cyber-awareness-challenge\"")
+                && outlookHtml.Contains("href=\"https://www.cdse.edu/Training/eLearning/DS-IA112/\"")
+                && outlookHtml.Contains("</span><br><br>If you have already submitted this document")
+                && outlookHtml.Contains("&lt;Review&gt;")
+                && !outlookHtml.Contains("<Review>"),
+            "Outlook drafts should safely render clickable allowlisted training links, highlight only the filename instructions, and HTML-escape the remaining message."
+        );
+        string signedOutlookHtml = TrackerContext.OutlookHtmlWithSignature(
+            outlookHtml,
+            "<html><body><p>Configured Operator Signature</p></body></html>"
+        );
+        Assert(
+            signedOutlookHtml.Contains("Configured Operator Signature")
+                && signedOutlookHtml.IndexOf("Configured Operator Signature", StringComparison.Ordinal)
+                    < signedOutlookHtml.IndexOf("</body>", StringComparison.OrdinalIgnoreCase),
+            "Outlook drafts should retain the operator's configured signature inside the message body."
+        );
+        string emlAttachment = Path.Combine(root, "fallback-template.pdf");
+        File.WriteAllBytes(emlAttachment, PdfBytes());
+        string eml = Encoding.UTF8.GetString(
+            OutlookDraftFallback.BuildEml(
+                "recipient@example.test",
+                new string[0],
+                "Required Evidence",
+                outlookHtml,
+                new[] { emlAttachment }
+            )
+        );
+        Assert(
+            eml.Contains("To: recipient@example.test")
+                && eml.Contains("Subject: Required Evidence")
+                && eml.Contains("Content-Disposition: attachment")
+                && eml.Contains("fallback-template.pdf"),
+            "The no-install launcher should create a bounded EML draft with the requested attachment when classic Outlook is unavailable."
+        );
+        string multiEml = Encoding.UTF8.GetString(
+            OutlookDraftFallback.BuildEml(
+                "isso@example.test; issm@example.test",
+                new string[0],
+                "Compliance Snapshot",
+                outlookHtml,
+                new string[0]
+            )
+        );
+        Assert(
+            multiEml.Contains("To: isso@example.test, issm@example.test"),
+            "An organization draft with several contacts should list every To address in the EML fallback."
+        );
+        bool rejectedEmlHeader = false,
+            rejectedMissingAttachment = false;
+        try
+        {
+            OutlookDraftFallback.BuildEml(
+                "recipient@example.test",
+                new string[0],
+                "Injected\r\nBcc: attacker@example.test",
+                outlookHtml,
+                new string[0]
+            );
+        }
+        catch (InvalidDataException)
+        {
+            rejectedEmlHeader = true;
+        }
+        try
+        {
+            OutlookDraftFallback.BuildEml(
+                "recipient@example.test",
+                new string[0],
+                "Required Evidence",
+                outlookHtml,
+                new[] { Path.Combine(root, "missing.pdf") }
+            );
+        }
+        catch (FileNotFoundException)
+        {
+            rejectedMissingAttachment = true;
+        }
+        Assert(
+            rejectedEmlHeader && rejectedMissingAttachment,
+            "The EML fallback must reject header injection and missing attachments rather than opening a malformed draft."
+        );
         RunIndividualEmailCc();
         RunSaarRequestValidation();
-        object storageRootGate = typeof(PortableStorage).GetMethod("RootLock", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(storage, new object[] { "mapping-key" });
-        var rootGateHeld = new ManualResetEvent(false);var releaseRootGate = new ManualResetEvent(false);
-        var rootGateThread = new Thread(new ThreadStart(delegate { lock (storageRootGate) { rootGateHeld.Set();releaseRootGate.WaitOne(); } }));rootGateThread.Start();rootGateHeld.WaitOne();
-        bool renewed = false;var renewDone = new ManualResetEvent(false);var renewThread = new Thread(new ThreadStart(delegate { renewed = storage.RenewLease("mapping-key", "session-1");renewDone.Set(); }));renewThread.Start();bool renewedWhileRootHeld = renewDone.WaitOne(1000);releaseRootGate.Set();rootGateThread.Join();renewThread.Join();
+        object storageRootGate = typeof(PortableStorage)
+            .GetMethod("RootLock", BindingFlags.NonPublic | BindingFlags.Instance)
+            .Invoke(storage, new object[] { "mapping-key" });
+        var rootGateHeld = new ManualResetEvent(false);
+        var releaseRootGate = new ManualResetEvent(false);
+        var rootGateThread = new Thread(
+            new ThreadStart(
+                delegate
+                {
+                    lock (storageRootGate)
+                    {
+                        rootGateHeld.Set();
+                        releaseRootGate.WaitOne();
+                    }
+                }
+            )
+        );
+        rootGateThread.Start();
+        rootGateHeld.WaitOne();
+        bool renewed = false;
+        var renewDone = new ManualResetEvent(false);
+        var renewThread = new Thread(
+            new ThreadStart(
+                delegate
+                {
+                    renewed = storage.RenewLease("mapping-key", "session-1");
+                    renewDone.Set();
+                }
+            )
+        );
+        renewThread.Start();
+        bool renewedWhileRootHeld = renewDone.WaitOne(1000);
+        releaseRootGate.Set();
+        rootGateThread.Join();
+        renewThread.Join();
         Assert(renewedWhileRootHeld && renewed, "Lease renewal must not wait behind a long root storage operation.");
         Assert(!storage.AcquireLease("mapping-key", "session-2"), "A concurrent lease should be rejected.");
-        Assert(!competingStorage.AcquireLease("mapping-key", "session-2"), "A second launcher should be blocked by the exclusive file lock.");
+        Assert(
+            !competingStorage.AcquireLease("mapping-key", "session-2"),
+            "A second launcher should be blocked by the exclusive file lock."
+        );
         storage.ReleaseLease("mapping-key", "session-1");
-        Assert(competingStorage.AcquireLease("mapping-key", "session-2"), "A released exclusive lock should be available to another launcher.");
-        string secondFence = File.ReadAllText(leaseFencePath, Encoding.UTF8);Assert(secondFence.Contains("\"generation\":2") && secondFence.Contains("\"sessionId\":\"session-2\"") && !storage.OwnsLease("mapping-key", "session-1"), "A newer editor must advance the fencing generation and invalidate the stale session even if stale in-memory state remains.");
+        Assert(
+            competingStorage.AcquireLease("mapping-key", "session-2"),
+            "A released exclusive lock should be available to another launcher."
+        );
+        string secondFence = File.ReadAllText(leaseFencePath, Encoding.UTF8);
+        Assert(
+            secondFence.Contains("\"generation\":2")
+                && secondFence.Contains("\"sessionId\":\"session-2\"")
+                && !storage.OwnsLease("mapping-key", "session-1"),
+            "A newer editor must advance the fencing generation and invalidate the stale session even if stale in-memory state remains."
+        );
         competingStorage.ReleaseLease("mapping-key", "session-2");
-        Assert(storage.AcquireLease("mapping-key", "session-3"), "The original launcher should be able to reacquire the lock.");
+        Assert(
+            storage.AcquireLease("mapping-key", "session-3"),
+            "The original launcher should be able to reacquire the lock."
+        );
         storage.ExpireLeases(TimeSpan.Zero);
-        Assert(competingStorage.AcquireLease("mapping-key", "session-4"), "An expired exclusive lock should be recoverable without deleting its lock file.");
+        Assert(
+            competingStorage.AcquireLease("mapping-key", "session-4"),
+            "An expired exclusive lock should be recoverable without deleting its lock file."
+        );
         competingStorage.ReleaseLease("mapping-key", "session-4");
 
-        MethodInfo mergeWorkspace = typeof(PortableStorage).GetMethod("MergeLocalWorkspaceDatabase", BindingFlags.Instance | BindingFlags.NonPublic);
-        Dictionary<string, object> mergeBase = (Dictionary<string, object>)Json.DeserializeObject(Database("base@example.mil")), mergeLocal = (Dictionary<string, object>)Json.DeserializeObject(Database("local@example.mil")), mergeShared = (Dictionary<string, object>)Json.DeserializeObject(Database("base@example.mil"));
+        MethodInfo mergeWorkspace = typeof(PortableStorage).GetMethod(
+            "MergeLocalWorkspaceDatabase",
+            BindingFlags.Instance | BindingFlags.NonPublic
+        );
+        Dictionary<string, object> mergeBase =
+                (Dictionary<string, object>)Json.DeserializeObject(Database("base@example.mil")),
+            mergeLocal = (Dictionary<string, object>)Json.DeserializeObject(Database("local@example.mil")),
+            mergeShared = (Dictionary<string, object>)Json.DeserializeObject(Database("base@example.mil"));
         ((Dictionary<string, object>)((object[])mergeShared["systems"])[0])["name"] = "Shared System Name";
-        Dictionary<string, object> mergedWorkspace = (Dictionary<string, object>)mergeWorkspace.Invoke(storage, new object[] { mergeBase, mergeLocal, mergeShared }), mergedSystem = (Dictionary<string, object>)((object[])mergedWorkspace["systems"])[0], mergedUser = (Dictionary<string, object>)((object[])mergedWorkspace["users"])[0];
-        Assert(Convert.ToString(mergedSystem["name"]) == "Shared System Name" && Convert.ToString(mergedUser["email"]) == "local@example.mil", "Sequential Full Access editors must preserve non-conflicting local and shared record changes when rebasing onto the latest master.");
-        Dictionary<string, object> conflictBase = (Dictionary<string, object>)Json.DeserializeObject(Database("base@example.mil")), conflictLocal = (Dictionary<string, object>)Json.DeserializeObject(Database("local@example.mil")), conflictShared = (Dictionary<string, object>)Json.DeserializeObject(Database("shared@example.mil"));bool mergeConflictRejected = false;
-        try { mergeWorkspace.Invoke(storage, new object[] { conflictBase, conflictLocal, conflictShared }); } catch (TargetInvocationException error) { mergeConflictRejected = error.InnerException is InvalidDataException; }
-        Assert(mergeConflictRejected, "Two editors changing the same record differently must fail closed for operator reconciliation instead of silently overwriting either record.");
-        Func<string, bool, Dictionary<string, object>> historyEntry = (day, compliant) => new Dictionary<string, object> { { "on", day }, { "compliant", compliant } };
-        Dictionary<string, object> historyBase = (Dictionary<string, object>)Json.DeserializeObject(Database("base@example.mil")), historyLocal = (Dictionary<string, object>)Json.DeserializeObject(Database("base@example.mil")), historyShared = (Dictionary<string, object>)Json.DeserializeObject(Database("shared@example.mil"));
-        ((Dictionary<string, object>)((object[])historyLocal["users"])[0])["complianceLog"] = new object[] { historyEntry("2026-11-01", false), historyEntry("2026-11-20", true) };((Dictionary<string, object>)((object[])historyShared["users"])[0])["complianceLog"] = new object[] { historyEntry("2026-11-10", true), historyEntry("2026-11-20", false) };
-        Dictionary<string, object> historyMergedUser = (Dictionary<string, object>)((object[])((Dictionary<string, object>)mergeWorkspace.Invoke(storage, new object[] { historyBase, historyLocal, historyShared }))["users"])[0];object[] historyMergedLog = (object[])historyMergedUser["complianceLog"];
-        Assert(Convert.ToString(historyMergedUser["email"]) == "shared@example.mil" && historyMergedLog.Length == 3 && String.Join(",", historyMergedLog.Select(item => Convert.ToString(((Dictionary<string, object>)item)["on"]) + "=" + Convert.ToString(((Dictionary<string, object>)item)["compliant"]))) == "2026-11-01=False,2026-11-10=True,2026-11-20=False", "Compliance history recorded on two computers must never be a merge conflict: the record edit is kept, both histories are combined in date order, and the shared master wins a shared day.");
-        Func<object[], bool> historyRejected = log => { try { PortableStorage.ValidateUserComplianceLog(new Dictionary<string, object> { { "complianceLog", log } });return false; } catch (InvalidDataException) { return true; } };
-        Assert(!historyRejected(new object[] { historyEntry("2026-11-01", false), historyEntry("2026-11-20", true) }) && historyRejected(new object[] { historyEntry("2026-11-20", true), historyEntry("2026-11-01", false) }) && historyRejected(new object[] { historyEntry("2026-02-30", true) }) && historyRejected(new object[] { new Dictionary<string, object> { { "on", "2026-11-01" }, { "compliant", "yes" } } }) && historyRejected(new object[] { new Dictionary<string, object> { { "on", "2026-11-01" }, { "compliant", true }, { "note", "x" } } }) && historyRejected(Enumerable.Range(0, PortableStorage.ComplianceLogLimit + 1).Select(index => (object)historyEntry(new DateTime(2020, 1, 1).AddDays(index).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), index % 2 == 0)).ToArray()), "A user's compliance history must hold only real, strictly increasing days with a true or false state, within its size limit.");
+        Dictionary<string, object> mergedWorkspace =
+                (Dictionary<string, object>)
+                    mergeWorkspace.Invoke(storage, new object[] { mergeBase, mergeLocal, mergeShared }),
+            mergedSystem = (Dictionary<string, object>)((object[])mergedWorkspace["systems"])[0],
+            mergedUser = (Dictionary<string, object>)((object[])mergedWorkspace["users"])[0];
+        Assert(
+            Convert.ToString(mergedSystem["name"]) == "Shared System Name"
+                && Convert.ToString(mergedUser["email"]) == "local@example.mil",
+            "Sequential Full Access editors must preserve non-conflicting local and shared record changes when rebasing onto the latest master."
+        );
+        Dictionary<string, object> conflictBase =
+                (Dictionary<string, object>)Json.DeserializeObject(Database("base@example.mil")),
+            conflictLocal = (Dictionary<string, object>)Json.DeserializeObject(Database("local@example.mil")),
+            conflictShared = (Dictionary<string, object>)Json.DeserializeObject(Database("shared@example.mil"));
+        bool mergeConflictRejected = false;
+        try
+        {
+            mergeWorkspace.Invoke(storage, new object[] { conflictBase, conflictLocal, conflictShared });
+        }
+        catch (TargetInvocationException error)
+        {
+            mergeConflictRejected = error.InnerException is InvalidDataException;
+        }
+        Assert(
+            mergeConflictRejected,
+            "Two editors changing the same record differently must fail closed for operator reconciliation instead of silently overwriting either record."
+        );
+        Func<string, bool, Dictionary<string, object>> historyEntry = (day, compliant) =>
+            new Dictionary<string, object> { { "on", day }, { "compliant", compliant } };
+        Dictionary<string, object> historyBase =
+                (Dictionary<string, object>)Json.DeserializeObject(Database("base@example.mil")),
+            historyLocal = (Dictionary<string, object>)Json.DeserializeObject(Database("base@example.mil")),
+            historyShared = (Dictionary<string, object>)Json.DeserializeObject(Database("shared@example.mil"));
+        ((Dictionary<string, object>)((object[])historyLocal["users"])[0])["complianceLog"] = new object[]
+        {
+            historyEntry("2026-11-01", false),
+            historyEntry("2026-11-20", true),
+        };
+        ((Dictionary<string, object>)((object[])historyShared["users"])[0])["complianceLog"] = new object[]
+        {
+            historyEntry("2026-11-10", true),
+            historyEntry("2026-11-20", false),
+        };
+        Dictionary<string, object> historyMergedUser =
+            (Dictionary<string, object>)
+                (
+                    (object[])
+                        (
+                            (Dictionary<string, object>)
+                                mergeWorkspace.Invoke(
+                                    storage,
+                                    new object[] { historyBase, historyLocal, historyShared }
+                                )
+                        )["users"]
+                )[0];
+        object[] historyMergedLog = (object[])historyMergedUser["complianceLog"];
+        Assert(
+            Convert.ToString(historyMergedUser["email"]) == "shared@example.mil"
+                && historyMergedLog.Length == 3
+                && String.Join(
+                    ",",
+                    historyMergedLog.Select(item =>
+                        Convert.ToString(((Dictionary<string, object>)item)["on"])
+                        + "="
+                        + Convert.ToString(((Dictionary<string, object>)item)["compliant"])
+                    )
+                ) == "2026-11-01=False,2026-11-10=True,2026-11-20=False",
+            "Compliance history recorded on two computers must never be a merge conflict: the record edit is kept, both histories are combined in date order, and the shared master wins a shared day."
+        );
+        Func<object[], bool> historyRejected = log =>
+        {
+            try
+            {
+                PortableStorage.ValidateUserComplianceLog(new Dictionary<string, object> { { "complianceLog", log } });
+                return false;
+            }
+            catch (InvalidDataException)
+            {
+                return true;
+            }
+        };
+        Assert(
+            !historyRejected(new object[] { historyEntry("2026-11-01", false), historyEntry("2026-11-20", true) })
+                && historyRejected(new object[] { historyEntry("2026-11-20", true), historyEntry("2026-11-01", false) })
+                && historyRejected(new object[] { historyEntry("2026-02-30", true) })
+                && historyRejected(
+                    new object[]
+                    {
+                        new Dictionary<string, object> { { "on", "2026-11-01" }, { "compliant", "yes" } },
+                    }
+                )
+                && historyRejected(
+                    new object[]
+                    {
+                        new Dictionary<string, object>
+                        {
+                            { "on", "2026-11-01" },
+                            { "compliant", true },
+                            { "note", "x" },
+                        },
+                    }
+                )
+                && historyRejected(
+                    Enumerable
+                        .Range(0, PortableStorage.ComplianceLogLimit + 1)
+                        .Select(index =>
+                            (object)historyEntry(
+                                new DateTime(2020, 1, 1)
+                                    .AddDays(index)
+                                    .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                                index % 2 == 0
+                            )
+                        )
+                        .ToArray()
+                ),
+            "A user's compliance history must hold only real, strictly increasing days with a true or false state, within its size limit."
+        );
 
         File.Delete(manifestChecksumPath);
         string verification = storage.VerifyLatest("mapping-key", "system-1");
-        Assert(verification.Contains("\"healthy\":true") && verification.Contains("\"checksumInitialized\":true") && verification.Contains("\"manifest\":") && File.Exists(manifestChecksumPath), "Startup verification should establish a legacy live-database checksum only when the verified backup matches and return the already verified logical database without a second shared read.");
-        string backupDirectoryForRecovery = Path.Combine(root, "System", "backup"), validBackupForRecovery = Directory.EnumerateFiles(backupDirectoryForRecovery, "user-tracker-*.json.gz").OrderByDescending(path => Path.GetFileName(path), StringComparer.Ordinal).First(), interruptedBackup = Path.Combine(backupDirectoryForRecovery, "user-tracker-9999-12-31T23-59-59-9999999Z.json.gz");File.Copy(validBackupForRecovery, interruptedBackup, true);
+        Assert(
+            verification.Contains("\"healthy\":true")
+                && verification.Contains("\"checksumInitialized\":true")
+                && verification.Contains("\"manifest\":")
+                && File.Exists(manifestChecksumPath),
+            "Startup verification should establish a legacy live-database checksum only when the verified backup matches and return the already verified logical database without a second shared read."
+        );
+        string backupDirectoryForRecovery = Path.Combine(root, "System", "backup"),
+            validBackupForRecovery = Directory
+                .EnumerateFiles(backupDirectoryForRecovery, "user-tracker-*.json.gz")
+                .OrderByDescending(path => Path.GetFileName(path), StringComparer.Ordinal)
+                .First(),
+            interruptedBackup = Path.Combine(
+                backupDirectoryForRecovery,
+                "user-tracker-9999-12-31T23-59-59-9999999Z.json.gz"
+            );
+        File.Copy(validBackupForRecovery, interruptedBackup, true);
         string recoveredVerification = storage.VerifyLatest("mapping-key", "system-1");
-        Assert(recoveredVerification.Contains("\"healthy\":true") && recoveredVerification.Contains("\"skippedBackupCount\":1") && recoveredVerification.Contains("newest valid verified backup"), "An interrupted newest backup without a SHA-256 sidecar must be skipped in favor of the newest valid verified backup instead of locking the operator out.");File.Delete(interruptedBackup);
-        string startupVerification = storage.VerifyLatest("mapping-key", "system-1", true);Assert(startupVerification.Contains("\"healthy\":true") && startupVerification.Contains("\"auditVerification\":\"verified-checkpoint\"") && storage.VerifyLatest("mapping-key", "system-1").Contains("\"auditVerification\":\"full-chain\""), "Startup should reuse the recently fully verified, Windows-user-protected audit checkpoint while explicit verification still checks the whole chain.");
-        byte[] intactAuditBytes = File.ReadAllBytes(auditPath);File.AppendAllText(auditPath, "tampered\n");bool startupRejectedTamperedAudit = false;try { storage.VerifyLatest("mapping-key", "system-1", true); } catch (InvalidDataException) { startupRejectedTamperedAudit = true; }Assert(startupRejectedTamperedAudit, "A changed audit file no longer matches the checkpoint, so startup must verify the whole chain and reject the tampering.");File.WriteAllBytes(auditPath, intactAuditBytes);Assert(storage.VerifyLatest("mapping-key", "system-1", true).Contains("\"auditVerification\":\"full-chain\""), "After an audit file changes, startup must keep verifying the whole chain until a new checkpoint is recorded.");
-        byte[] verifiedManifestBytes = File.ReadAllBytes(manifestPathForLockTest), verifiedChecksumBytes = File.ReadAllBytes(manifestChecksumPath);File.AppendAllText(manifestPathForLockTest, "tampered");bool rejectedTamperedManifest = false;
-        try { storage.ReadManifest("mapping-key"); } catch (InvalidDataException) { rejectedTamperedManifest = true; }
-        Assert(rejectedTamperedManifest, "A live database changed without a matching checksum must be rejected before it is read.");File.WriteAllBytes(manifestPathForLockTest, verifiedManifestBytes);File.WriteAllBytes(manifestChecksumPath, verifiedChecksumBytes);
-        Dictionary<string, object> currentCatalog = (Dictionary<string, object>)Json.DeserializeObject(File.ReadAllText(manifestPathForLockTest, Encoding.UTF8));Dictionary<string, object> currentShardReference = (Dictionary<string, object>)((object[])currentCatalog["userShards"])[0];string currentShardPath = Path.Combine(root, "System", Convert.ToString(currentShardReference["file"], CultureInfo.InvariantCulture).Replace('/', Path.DirectorySeparatorChar));byte[] currentShardBytes = File.ReadAllBytes(currentShardPath);File.AppendAllText(currentShardPath, "tampered");bool rejectedTamperedShard = false;
-        try { storage.VerifyLatest("mapping-key", "system-1"); } catch (InvalidDataException) { rejectedTamperedShard = true; }
-        Assert(rejectedTamperedShard, "A modified organization shard must fail full storage verification even when the protected local read cache is fresh.");File.WriteAllBytes(currentShardPath, currentShardBytes);
+        Assert(
+            recoveredVerification.Contains("\"healthy\":true")
+                && recoveredVerification.Contains("\"skippedBackupCount\":1")
+                && recoveredVerification.Contains("newest valid verified backup"),
+            "An interrupted newest backup without a SHA-256 sidecar must be skipped in favor of the newest valid verified backup instead of locking the operator out."
+        );
+        File.Delete(interruptedBackup);
+        string startupVerification = storage.VerifyLatest("mapping-key", "system-1", true);
+        Assert(
+            startupVerification.Contains("\"healthy\":true")
+                && startupVerification.Contains("\"auditVerification\":\"verified-checkpoint\"")
+                && storage.VerifyLatest("mapping-key", "system-1").Contains("\"auditVerification\":\"full-chain\""),
+            "Startup should reuse the recently fully verified, Windows-user-protected audit checkpoint while explicit verification still checks the whole chain."
+        );
+        byte[] intactAuditBytes = File.ReadAllBytes(auditPath);
+        File.AppendAllText(auditPath, "tampered\n");
+        bool startupRejectedTamperedAudit = false;
+        try
+        {
+            storage.VerifyLatest("mapping-key", "system-1", true);
+        }
+        catch (InvalidDataException)
+        {
+            startupRejectedTamperedAudit = true;
+        }
+        Assert(
+            startupRejectedTamperedAudit,
+            "A changed audit file no longer matches the checkpoint, so startup must verify the whole chain and reject the tampering."
+        );
+        File.WriteAllBytes(auditPath, intactAuditBytes);
+        Assert(
+            storage.VerifyLatest("mapping-key", "system-1", true).Contains("\"auditVerification\":\"full-chain\""),
+            "After an audit file changes, startup must keep verifying the whole chain until a new checkpoint is recorded."
+        );
+        byte[] verifiedManifestBytes = File.ReadAllBytes(manifestPathForLockTest),
+            verifiedChecksumBytes = File.ReadAllBytes(manifestChecksumPath);
+        File.AppendAllText(manifestPathForLockTest, "tampered");
+        bool rejectedTamperedManifest = false;
+        try
+        {
+            storage.ReadManifest("mapping-key");
+        }
+        catch (InvalidDataException)
+        {
+            rejectedTamperedManifest = true;
+        }
+        Assert(
+            rejectedTamperedManifest,
+            "A live database changed without a matching checksum must be rejected before it is read."
+        );
+        File.WriteAllBytes(manifestPathForLockTest, verifiedManifestBytes);
+        File.WriteAllBytes(manifestChecksumPath, verifiedChecksumBytes);
+        Dictionary<string, object> currentCatalog =
+            (Dictionary<string, object>)
+                Json.DeserializeObject(File.ReadAllText(manifestPathForLockTest, Encoding.UTF8));
+        Dictionary<string, object> currentShardReference =
+            (Dictionary<string, object>)((object[])currentCatalog["userShards"])[0];
+        string currentShardPath = Path.Combine(
+            root,
+            "System",
+            Convert
+                .ToString(currentShardReference["file"], CultureInfo.InvariantCulture)
+                .Replace('/', Path.DirectorySeparatorChar)
+        );
+        byte[] currentShardBytes = File.ReadAllBytes(currentShardPath);
+        File.AppendAllText(currentShardPath, "tampered");
+        bool rejectedTamperedShard = false;
+        try
+        {
+            storage.VerifyLatest("mapping-key", "system-1");
+        }
+        catch (InvalidDataException)
+        {
+            rejectedTamperedShard = true;
+        }
+        Assert(
+            rejectedTamperedShard,
+            "A modified organization shard must fail full storage verification even when the protected local read cache is fresh."
+        );
+        File.WriteAllBytes(currentShardPath, currentShardBytes);
         object[] items = (object[])Json.DeserializeObject(storage.ListBackups("mapping-key", "system-1"));
         string latest = Convert.ToString(((Dictionary<string, object>)items[0])["filename"]);
         File.AppendAllText(Path.Combine(root, "System", "backup", latest), "tampered");
         object[] tampered = (object[])Json.DeserializeObject(storage.ListBackups("mapping-key", "system-1"));
-        Assert(!Convert.ToBoolean(((Dictionary<string, object>)tampered[0])["valid"]), "A modified snapshot should fail integrity verification.");
+        Assert(
+            !Convert.ToBoolean(((Dictionary<string, object>)tampered[0])["valid"]),
+            "A modified snapshot should fail integrity verification."
+        );
         storage.FinalizeMappedBackups();
-        Assert(storage.VerifyLatest("mapping-key", "system-1").Contains("\"healthy\":true"), "Finalization should create a new valid snapshot when the latest is damaged.");
+        Assert(
+            storage.VerifyLatest("mapping-key", "system-1").Contains("\"healthy\":true"),
+            "Finalization should create a new valid snapshot when the latest is damaged."
+        );
 
         firstAudit["action"] = "ALTERED ACTION";
         auditLines[0] = Json.Serialize(firstAudit);
         File.WriteAllLines(auditPath, auditLines, new UTF8Encoding(false));
-        bool rejectedTamperedAudit = false, rejectedAppendAfterTamper = false;
-        try { storage.VerifyAuditLogs("mapping-key"); } catch (InvalidDataException) { rejectedTamperedAudit = true; }
-        try { storage.AppendAudit("mapping-key", "SHOULD NOT APPEND"); } catch (InvalidDataException) { rejectedAppendAfterTamper = true; }
+        bool rejectedTamperedAudit = false,
+            rejectedAppendAfterTamper = false;
+        try
+        {
+            storage.VerifyAuditLogs("mapping-key");
+        }
+        catch (InvalidDataException)
+        {
+            rejectedTamperedAudit = true;
+        }
+        try
+        {
+            storage.AppendAudit("mapping-key", "SHOULD NOT APPEND");
+        }
+        catch (InvalidDataException)
+        {
+            rejectedAppendAfterTamper = true;
+        }
         Assert(rejectedTamperedAudit, "Changing an earlier audit action should break verification.");
         Assert(rejectedAppendAfterTamper, "The launcher should refuse to extend a tampered audit chain.");
         storage.Dispose();
@@ -1650,7 +8427,12 @@ internal static class PortableStorageTests
 
 public sealed class FakeOutlookFolder
 {
-    public FakeOutlookFolder(string name, params FakeOutlookFolder[] children) { Name = name;Folders = new FakeOutlookFolders(children); }
+    public FakeOutlookFolder(string name, params FakeOutlookFolder[] children)
+    {
+        Name = name;
+        Folders = new FakeOutlookFolders(children);
+    }
+
     public string Name { get; private set; }
     public FakeOutlookFolders Folders { get; private set; }
 }
@@ -1658,11 +8440,19 @@ public sealed class FakeOutlookFolder
 public sealed class FakeOutlookFolders
 {
     private readonly FakeOutlookFolder[] children;
-    public FakeOutlookFolders(FakeOutlookFolder[] children) { this.children = children; }
+
+    public FakeOutlookFolders(FakeOutlookFolder[] children)
+    {
+        this.children = children;
+    }
+
     public FakeOutlookFolder Item(object name)
     {
         FakeOutlookFolder match = children.FirstOrDefault(child => child.Name == Convert.ToString(name));
-        if (match == null) throw new System.Runtime.InteropServices.COMException("The attempted operation failed. An object could not be found.");
+        if (match == null)
+            throw new System.Runtime.InteropServices.COMException(
+                "The attempted operation failed. An object could not be found."
+            );
         return match;
     }
 }

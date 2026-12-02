@@ -1,0 +1,18 @@
+# Generated, vendored or binary content Prettier must not touch.
+vendor/
+node_modules/
+pnpm-lock.yaml
+dist/
+.next/
+.vinext/
+.wrangler/
+release/
+artifacts/
+test-results/
+playwright-report/
+public/
+portable-launcher/wwwroot/
+portable-launcher/embedded/
+tests/fixtures/
+*.md
+pnpm-workspace.yaml

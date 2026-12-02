@@ -36,16 +36,29 @@ internal static class LauncherPolicy
             // owns the per-system queue. Release is different: it must enter that
             // queue so the Windows exclusive lock cannot be dropped while an
             // already-authorized file mutation is still running.
-            && (!action.StartsWith("lease-", StringComparison.Ordinal)
-                || String.Equals(action, "lease-release", StringComparison.Ordinal));
+            && (
+                !action.StartsWith("lease-", StringComparison.Ordinal)
+                || String.Equals(action, "lease-release", StringComparison.Ordinal)
+            );
     }
 
     internal static bool StorageActionRequiresLease(string action, string method)
     {
         action = action ?? "";
-        if (action.StartsWith("lease-", StringComparison.Ordinal)) return false;
-        if (String.Equals(action, "select", StringComparison.Ordinal) || String.Equals(action, "select-readonly", StringComparison.Ordinal) || String.Equals(action, "select-confirm", StringComparison.Ordinal)) return false;
-        if (String.Equals(action, "error-report", StringComparison.Ordinal) || String.Equals(action, "audit", StringComparison.Ordinal) || String.Equals(action, "audit-batch", StringComparison.Ordinal)) return false;
+        if (action.StartsWith("lease-", StringComparison.Ordinal))
+            return false;
+        if (
+            String.Equals(action, "select", StringComparison.Ordinal)
+            || String.Equals(action, "select-readonly", StringComparison.Ordinal)
+            || String.Equals(action, "select-confirm", StringComparison.Ordinal)
+        )
+            return false;
+        if (
+            String.Equals(action, "error-report", StringComparison.Ordinal)
+            || String.Equals(action, "audit", StringComparison.Ordinal)
+            || String.Equals(action, "audit-batch", StringComparison.Ordinal)
+        )
+            return false;
         return !ReadOnlyStorageActionAllowed(action, method);
     }
 
@@ -63,25 +76,57 @@ internal static class LauncherPolicy
 
     internal static int StorageQueueWaitMilliseconds(string action, string method)
     {
-        if (!StorageActionRequiresSerialization(action)) return 0;
+        if (!StorageActionRequiresSerialization(action))
+            return 0;
         // Session Commit can legitimately follow a long Sync or evidence operation.
         // The browser already gives workspace-publish a four-hour transport window,
         // so a two-minute queue deadline made Commit fail before publication began
         // on slow shared drives. Keep ordinary mutations bounded, but let the durable,
         // journaled publication wait for the operation ahead of it to finish.
-        if (String.Equals(action, "workspace-publish", StringComparison.Ordinal)) return 4 * 60 * 60 * 1000;
-        if (String.Equals(action, "audit-batch", StringComparison.Ordinal)) return 10 * 60 * 1000;
-        return String.Equals(method, "GET", StringComparison.Ordinal) || String.Equals(method, "HEAD", StringComparison.Ordinal) ? 30000 : 120000;
+        if (String.Equals(action, "workspace-publish", StringComparison.Ordinal))
+            return 4 * 60 * 60 * 1000;
+        if (String.Equals(action, "audit-batch", StringComparison.Ordinal))
+            return 10 * 60 * 1000;
+        return
+            String.Equals(method, "GET", StringComparison.Ordinal)
+            || String.Equals(method, "HEAD", StringComparison.Ordinal)
+            ? 30000
+            : 120000;
     }
 
     internal static bool ReadOnlyStorageActionAllowed(string action, string method)
     {
-        action = action ?? "";method = method ?? "";
-        if ((String.Equals(action, "select-readonly", StringComparison.Ordinal) || String.Equals(action, "select-confirm", StringComparison.Ordinal)) && String.Equals(method, "POST", StringComparison.Ordinal)) return true;
-        if (String.Equals(action, "error-report", StringComparison.Ordinal) && String.Equals(method, "POST", StringComparison.Ordinal)) return true;
-        if ((String.Equals(action, "audit", StringComparison.Ordinal) || String.Equals(action, "audit-batch", StringComparison.Ordinal)) && String.Equals(method, "POST", StringComparison.Ordinal)) return true;
-        if (String.Equals(action, "restore-drill", StringComparison.Ordinal) && String.Equals(method, "POST", StringComparison.Ordinal)) return true;
-        if (!String.Equals(method, "GET", StringComparison.Ordinal) && !String.Equals(method, "HEAD", StringComparison.Ordinal)) return false;
+        action = action ?? "";
+        method = method ?? "";
+        if (
+            (
+                String.Equals(action, "select-readonly", StringComparison.Ordinal)
+                || String.Equals(action, "select-confirm", StringComparison.Ordinal)
+            ) && String.Equals(method, "POST", StringComparison.Ordinal)
+        )
+            return true;
+        if (
+            String.Equals(action, "error-report", StringComparison.Ordinal)
+            && String.Equals(method, "POST", StringComparison.Ordinal)
+        )
+            return true;
+        if (
+            (
+                String.Equals(action, "audit", StringComparison.Ordinal)
+                || String.Equals(action, "audit-batch", StringComparison.Ordinal)
+            ) && String.Equals(method, "POST", StringComparison.Ordinal)
+        )
+            return true;
+        if (
+            String.Equals(action, "restore-drill", StringComparison.Ordinal)
+            && String.Equals(method, "POST", StringComparison.Ordinal)
+        )
+            return true;
+        if (
+            !String.Equals(method, "GET", StringComparison.Ordinal)
+            && !String.Equals(method, "HEAD", StringComparison.Ordinal)
+        )
+            return false;
         return String.Equals(action, "local-manifest", StringComparison.Ordinal)
             || String.Equals(action, "manifest", StringComparison.Ordinal)
             || String.Equals(action, "file", StringComparison.Ordinal)
@@ -105,28 +150,59 @@ internal static class LauncherPolicy
 
     internal static long RequestBodyLimit(string path, string method)
     {
-        if (!String.Equals(method, "POST", StringComparison.Ordinal) && !String.Equals(method, "DELETE", StringComparison.Ordinal)) return 0;
-        if (String.Equals(path, "/api/operator-profile", StringComparison.Ordinal)) return 4L * KiB;
-        if (String.IsNullOrWhiteSpace(path) || !path.StartsWith("/api/storage/", StringComparison.Ordinal)) return 0;
-        string tail = path.Substring("/api/storage/".Length);int separator = tail.IndexOf('/');string action = separator >= 0 ? tail.Substring(separator + 1) : "";
-        int query = action.IndexOf('?');if (query >= 0) action = action.Substring(0, query);
-        if (action == "evidence" || action == "evidence-pdf") return 110L * MiB;
-        if (action == "state-commit" || action == "workspace-publish") return 100L * MiB;
-        if (action == "workspace-status" || action == "workspace-recovery-export" || action == "workspace-recovery-reset") return 4L * KiB;
-        if (action == "sync-job") return 64L * KiB;
-        if (action == "last-results") return 50L * MiB;
-        if (action == "manifest" || action == "csv" || action == "report") return 50L * MiB;
-        if (action == "outlook-draft") return 40L * MiB;
-        if (action == "outlook-intake") return 2L * MiB;
-        if (action == "outlook-sender" || action == "outlook-held") return 4L * KiB;
-        if (action == "saar-form") return 40L * MiB;
-        if (action == "saar-copy") return 26L * MiB;
-        if (action == "renamer-queue") return 20L * MiB;
-        if (action == "restore-active") return 10L * MiB;
-        if (action == "organize-batch" || action == "normalize-batch" || action == "evidence-batch") return 256L * KiB;
-        if (action == "audit-batch") return 5L * MiB;
-        if (action == "error-report") return 1L * MiB;
-        if (action == "audit") return 8L * KiB;
+        if (
+            !String.Equals(method, "POST", StringComparison.Ordinal)
+            && !String.Equals(method, "DELETE", StringComparison.Ordinal)
+        )
+            return 0;
+        if (String.Equals(path, "/api/operator-profile", StringComparison.Ordinal))
+            return 4L * KiB;
+        if (String.IsNullOrWhiteSpace(path) || !path.StartsWith("/api/storage/", StringComparison.Ordinal))
+            return 0;
+        string tail = path.Substring("/api/storage/".Length);
+        int separator = tail.IndexOf('/');
+        string action = separator >= 0 ? tail.Substring(separator + 1) : "";
+        int query = action.IndexOf('?');
+        if (query >= 0)
+            action = action.Substring(0, query);
+        if (action == "evidence" || action == "evidence-pdf")
+            return 110L * MiB;
+        if (action == "state-commit" || action == "workspace-publish")
+            return 100L * MiB;
+        if (
+            action == "workspace-status"
+            || action == "workspace-recovery-export"
+            || action == "workspace-recovery-reset"
+        )
+            return 4L * KiB;
+        if (action == "sync-job")
+            return 64L * KiB;
+        if (action == "last-results")
+            return 50L * MiB;
+        if (action == "manifest" || action == "csv" || action == "report")
+            return 50L * MiB;
+        if (action == "outlook-draft")
+            return 40L * MiB;
+        if (action == "outlook-intake")
+            return 2L * MiB;
+        if (action == "outlook-sender" || action == "outlook-held")
+            return 4L * KiB;
+        if (action == "saar-form")
+            return 40L * MiB;
+        if (action == "saar-copy")
+            return 26L * MiB;
+        if (action == "renamer-queue")
+            return 20L * MiB;
+        if (action == "restore-active")
+            return 10L * MiB;
+        if (action == "organize-batch" || action == "normalize-batch" || action == "evidence-batch")
+            return 256L * KiB;
+        if (action == "audit-batch")
+            return 5L * MiB;
+        if (action == "error-report")
+            return 1L * MiB;
+        if (action == "audit")
+            return 8L * KiB;
         return 0;
     }
 }

@@ -45,6 +45,7 @@ validate:
   script:
     - pwsh -NoProfile -File ./scripts/Test-ReleaseClean.ps1 -SourceOnly
     - pnpm install --frozen-lockfile
+    - pnpm format:check
     # GHSA-fc5q-39xc-vjpf currently has no patched picomatch release. It is reachable only through build tooling;
     # RAPTOR does not accept user-supplied glob patterns. Keep every other low-or-higher advisory gated.
     - pnpm audit --audit-level low --ignore GHSA-fc5q-39xc-vjpf
