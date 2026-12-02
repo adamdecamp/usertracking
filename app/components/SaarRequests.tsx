@@ -115,7 +115,7 @@ export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Dat
   {error&&<p className="restore-warning" role="alert">{error}</p>}
   <div className="directory-actions">
    {canWrite&&!draft&&<button type="button" className="primary" disabled={busy} onClick={()=>{setDraft(blank);setError('');setMessage('')}}>Start SAAR Request…</button>}
-   {canWrite&&send&&!draft&&<label className="button-like"><input ref={receivedInput} type="file" accept="application/pdf,.pdf" aria-label="Start from Received SAAR" disabled={busy||!map} hidden onChange={event=>pickReceived(event.target.files?.[0])}/>Start from Received SAAR…</label>}
+   {canWrite&&send&&!draft&&<><input ref={receivedInput} type="file" accept="application/pdf,.pdf" aria-label="Start from Received SAAR" disabled={busy||!map} hidden onChange={event=>pickReceived(event.target.files?.[0])}/><button type="button" disabled={busy||!map} title={map?undefined:'Set up the DD 2875 form in System Tools first'} onClick={()=>receivedInput.current?.click()}>Start from Received SAAR…</button></>}
    {canWrite&&send&&readEvidence&&<button type="button" disabled={busy||!map} onClick={()=>void linkIngested(true)}>Check Ingested SAARs</button>}
    <label><input type="checkbox" checked={showEnded} onChange={event=>setShowEnded(event.target.checked)}/> Show closed and cancelled</label>
   </div>

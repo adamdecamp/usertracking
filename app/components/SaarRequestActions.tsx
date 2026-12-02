@@ -68,7 +68,7 @@ export function SaarRequestActions({request,send,map,contacts,systemName,systemO
    <label><span>To</span><input type="email" aria-label={`Signer email for ${label}`} value={to} maxLength={254} disabled={busy} onChange={event=>setTo(event.target.value)}/></label>
    <button type="button" className={handOff?'primary':undefined} disabled={busy||!to.trim()} onClick={()=>void draft()}>{draftLabel}</button>
    </>}
-   <label className="button-like"><input ref={input} type="file" accept="application/pdf,.pdf" aria-label={`Add Returned Copy for ${label}`} disabled={busy} hidden onChange={event=>addCopy(event.target.files?.[0])}/>{busy?'Working…':'Add Returned Copy…'}</label>
+   <input ref={input} type="file" accept="application/pdf,.pdf" aria-label={`Add Returned Copy for ${label}`} disabled={busy} hidden onChange={event=>addCopy(event.target.files?.[0])}/><button type="button" disabled={busy} onClick={()=>input.current?.click()}>{busy?'Working…':'Add Returned Copy…'}</button>
   </div>
   {(request.copies.length>0||request.drafts.length>0)&&<details><summary>History ({request.copies.length} cop{request.copies.length===1?'y':'ies'}, {request.drafts.length} draft{request.drafts.length===1?'':'s'})</summary><ul>
    {request.copies.map(copy=><li key={copy.filename}><button type="button" disabled={busy} onClick={()=>void view(copy.filename)}>View copy {copy.filename}</button></li>)}

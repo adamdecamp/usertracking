@@ -97,7 +97,8 @@ test('the queue counts open requests by who they wait on, and flags the ones due
 
 test('Full Access starts from a received SAAR and sends for account creation in one step',()=>{
  const list=readFileSync(new URL('../app/components/SaarRequests.tsx',import.meta.url),'utf8'),actions=readFileSync(new URL('../app/components/SaarRequestActions.tsx',import.meta.url),'utf8');
- assert.match(list,/\{canWrite&&send&&!draft&&<label className="button-like"><input ref=\{receivedInput\} type="file"[^>]*aria-label="Start from Received SAAR" disabled=\{busy\|\|!map\}/);
+ assert.match(list,/\{canWrite&&send&&!draft&&<><input ref=\{receivedInput\} type="file"[^>]*aria-label="Start from Received SAAR" disabled=\{busy\|\|!map\}[\s\S]*?\/><button type="button" disabled=\{busy\|\|!map\}[\s\S]*?onClick=\{\(\)=>receivedInput\.current\?\.click\(\)\}>Start from Received SAAR…<\/button><\/>\}/);
+ for(const source of [list,actions,readFileSync(new URL('../app/components/SaarFormSetup.tsx',import.meta.url),'utf8')])assert.doesNotMatch(source,/button-like/,'every SAAR file picker is a real, focusable button');
  assert.match(list,/readOnly=\{!!received\}/,'the official email stays the one on the form');
  assert.match(actions,/\?followUp\?'Follow Up on Account Creation':request\.delegatedTo\?`Send to \$\{request\.delegatedTo\.organization\} for Account Creation`:'Send for Account Creation'/);
  assert.match(actions,/className=\{handOff\?'primary':undefined\}/);
