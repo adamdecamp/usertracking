@@ -186,6 +186,7 @@ internal sealed partial class PortableStorage : IDisposable
         public string HeadHash = AuditGenesisHash;
         public int Count;
         public readonly HashSet<string> Hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public AuditAnchorState Clone() { var copy = new AuditAnchorState { Hash = Hash, Entries = Entries, HeadHash = HeadHash, Count = Count };copy.Hashes.UnionWith(Hashes);return copy; }
     }
 
     private sealed class PendingBackupState
@@ -2599,12 +2600,28 @@ internal sealed partial class PortableStorage : IDisposable
         return json.Serialize(new Dictionary<string, object> { { "stored", stored }, { "filename", safeName }, { "path", relative }, { "sha256", containerSha256 }, { "pdfSha256", pdfSha256 } });
     }
 
+    private readonly Dictionary<string, Tuple<string, HashSet<string>>> organizationFolderStamps = new Dictionary<string, Tuple<string, HashSet<string>>>(StringComparer.Ordinal);
+    private readonly object organizationFolderGate = new object();
+
     public string ListOrganizations(string systemId)
     {
         lock (RootLock(systemId))
         {
             string localRoot = LocalEvidenceRoot(systemId), localDirectory = Path.Combine(localRoot, "Organizations");Directory.CreateDirectory(localDirectory);
-            string working = ReadWorkingManifest(systemId);if (!String.IsNullOrWhiteSpace(working)) EnsureLocalWorkspaceOrganizationFolders(localRoot, ValidateDatabase(working));
+            // Making sure every organization in the database has its folders means reading and validating the whole working
+            // database, which took seconds for thousands of users on every Outlook Needs Attention request. While the working
+            // database file is unchanged, the organizations it named last time are reused and only missing folders recreated.
+            // The working database is the local workspace copy when there is one, otherwise the protected local cache of the shared one.
+            string manifest = LocalWorkspaceManifestPath(localRoot), source = File.Exists(manifest) ? manifest : Path.Combine(LocalPerformanceCacheDirectory(Root(systemId), "Manifest"), LocalManifestCacheFilename);
+            string stamp = File.Exists(source) ? source + "|" + new FileInfo(source).Length.ToString(CultureInfo.InvariantCulture) + "|" + File.GetLastWriteTimeUtc(source).Ticks.ToString(CultureInfo.InvariantCulture) : null;
+            Tuple<string, HashSet<string>> known;lock (organizationFolderGate) organizationFolderStamps.TryGetValue(systemId, out known);
+            if (stamp != null && known != null && known.Item1 == stamp) CreateOrganizationFolders(localRoot, known.Item2);
+            else
+            {
+                string working = ReadWorkingManifest(systemId);
+                HashSet<string> named = String.IsNullOrWhiteSpace(working) ? null : EnsureLocalWorkspaceOrganizationFolders(localRoot, ValidateDatabase(working));
+                lock (organizationFolderGate) { if (stamp != null && named != null) organizationFolderStamps[systemId] = Tuple.Create(stamp, named);else organizationFolderStamps.Remove(systemId); }
+            }
             string[] localNames = Directory.EnumerateDirectories(localDirectory, "*", SearchOption.TopDirectoryOnly).Select(path => new DirectoryInfo(path).Name).Where(name => !ReservedOrganizationName(name)).ToArray();
             string[] names = localNames.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();
             foreach (string name in names) { string localOrganization = Path.Combine(localDirectory, name);Directory.CreateDirectory(localOrganization);Directory.CreateDirectory(Path.Combine(localOrganization, SafePart(name, 80) + " Complete")); }
@@ -2887,47 +2904,6 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
-    private void EnsureAuditAnchor(string directory, AuditState audit)
-    {
-        string root = Path.GetDirectoryName(Path.GetDirectoryName(directory));if (String.IsNullOrWhiteSpace(root)) throw new InvalidDataException("The audit root could not be resolved.");
-        string path = Path.Combine(directory, AuditAnchorFilename), expectedLocalHash = ExpectedLocalAuditAnchorHash(root);
-        if (!File.Exists(path))
-        {
-            if (!String.Equals(expectedLocalHash, AuditGenesisHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The cryptographic audit-anchor log is missing after this Windows user previously verified it.");
-            audit.AnchorHash = AuditGenesisHash;AppendAuditAnchor(directory, audit);return;
-        }
-        var anchors = new AuditAnchorState();var info = new FileInfo(path);if (info.Length <= 0 || info.Length > AuditFileLimit) throw new InvalidDataException("The cryptographic audit-anchor log is empty or exceeds its size limit.");
-        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-        using (var reader = new StreamReader(stream, new UTF8Encoding(false, true), true, 4096))
-        {
-            string line;
-            while ((line = reader.ReadLine()) != null)
-            {
-                if (line.Length == 0 || line.Length > 32768) throw new InvalidDataException("The cryptographic audit-anchor log contains an invalid entry length.");
-                Dictionary<string, object> entry;try { entry = ObjectDictionary(json.DeserializeObject(line)); } catch { throw new InvalidDataException("The cryptographic audit-anchor log contains invalid JSON."); }
-                int version, files;long entries;string timestamp, anchorActor, headHash, previousHash, publicKeyId, publicKey, signatureText, anchorHash;
-                try { version = Convert.ToInt32(entry["version"], CultureInfo.InvariantCulture);timestamp = Convert.ToString(entry["timestampUtc"], CultureInfo.InvariantCulture);anchorActor = Convert.ToString(entry["actor"], CultureInfo.InvariantCulture);entries = Convert.ToInt64(entry["entries"], CultureInfo.InvariantCulture);files = Convert.ToInt32(entry["files"], CultureInfo.InvariantCulture);headHash = Convert.ToString(entry["headHash"], CultureInfo.InvariantCulture);previousHash = Convert.ToString(entry["previousAnchorHash"], CultureInfo.InvariantCulture);publicKeyId = Convert.ToString(entry["publicKeyId"], CultureInfo.InvariantCulture);publicKey = Convert.ToString(entry["publicKey"], CultureInfo.InvariantCulture);signatureText = Convert.ToString(entry["signature"], CultureInfo.InvariantCulture);anchorHash = Convert.ToString(entry["anchorHash"], CultureInfo.InvariantCulture); }
-                catch { throw new InvalidDataException("The cryptographic audit-anchor log is missing required fields."); }
-                DateTimeOffset instant;if (version != AuditAnchorVersion || entries < 0 || files < 0 || !timestamp.EndsWith("Z", StringComparison.Ordinal) || !DateTimeOffset.TryParse(timestamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out instant) || !IsSha256(headHash) || !IsSha256(previousHash) || !IsSha256(publicKeyId) || !IsSha256(anchorHash) || !String.Equals(previousHash, anchors.Hash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The cryptographic audit-anchor chain is invalid.");
-                byte[] publicBlob, signature;try { publicBlob = Convert.FromBase64String(publicKey);signature = Convert.FromBase64String(signatureText); } catch { throw new InvalidDataException("The cryptographic audit-anchor key or signature is invalid."); }
-                if (!String.Equals(Sha256Bytes(publicBlob), publicKeyId, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The cryptographic audit-anchor public key identifier is invalid.");
-                string payload = AuditAnchorPayload(version, timestamp, anchorActor, entries, files, headHash, previousHash, publicKeyId, publicKey), calculatedHash = Sha256(payload + "\n" + signatureText);
-                if (!String.Equals(calculatedHash, anchorHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The cryptographic audit-anchor hash is invalid.");
-                bool verified;try { using (var rsa = new RSACryptoServiceProvider()) using (var sha = new SHA256CryptoServiceProvider()) { rsa.PersistKeyInCsp = false;rsa.ImportCspBlob(publicBlob);verified = rsa.VerifyData(Encoding.UTF8.GetBytes(payload), sha, signature); } } catch { verified = false; }
-                if (!verified) throw new InvalidDataException("The cryptographic audit-anchor signature is invalid.");
-                if (anchors.Count > 0 && entries <= anchors.Entries) throw new InvalidDataException("The cryptographic audit-anchor sequence is not increasing.");
-                anchors.Hash = anchorHash.ToLowerInvariant();anchors.Entries = entries;anchors.HeadHash = headHash.ToLowerInvariant();anchors.Count++;anchors.Hashes.Add(anchors.Hash);
-            }
-        }
-        if (anchors.Count == 0) throw new InvalidDataException("The cryptographic audit-anchor log contains no anchors.");
-        if (!String.Equals(expectedLocalHash, AuditGenesisHash, StringComparison.OrdinalIgnoreCase) && !anchors.Hashes.Contains(expectedLocalHash)) throw new InvalidDataException("The cryptographic audit-anchor log no longer contains the last head verified by this Windows user.");
-        if (anchors.Entries > audit.Entries) throw new InvalidDataException("The cryptographic audit anchor is ahead of the audit log.");
-        if (anchors.Entries == audit.Entries && !String.Equals(anchors.HeadHash, audit.HeadHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The cryptographic audit anchor does not match the audit head.");
-        if (anchors.Entries < audit.Entries && !String.Equals(AuditHeadAtSequence(directory, anchors.Entries), anchors.HeadHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("The cryptographic audit anchor is not a valid prefix of the audit chain.");
-        audit.AnchorHash = anchors.Hash;audit.AnchoredEntries = anchors.Entries;
-        if (anchors.Entries < audit.Entries) AppendAuditAnchor(directory, audit);
-    }
-
     private string ExpectedLocalAuditAnchorHash(string root)
     {
         string path = Path.Combine(LocalPerformanceCacheDirectory(root, "Audit"), LocalAuditCheckpointFilename);
@@ -2967,6 +2943,8 @@ internal sealed partial class PortableStorage : IDisposable
 
     private AuditState VerifyAuditChain(string directory)
     {
+        // A full verification of the chain also verifies the whole anchor log again on the next audited action.
+        ForgetAuditAnchorCheckpoint(directory);
         var state = new AuditState();
         if (!Directory.Exists(directory)) return state;
         state.LegacyFiles = Directory.EnumerateFiles(directory, "audit-*.txt", SearchOption.TopDirectoryOnly).Count();
@@ -3599,11 +3577,17 @@ internal sealed partial class PortableStorage : IDisposable
         Directory.SetAccessControl(workspace, security);
     }
 
-    private static void EnsureLocalWorkspaceOrganizationFolders(string workspaceRoot, Dictionary<string, object> database)
+    private static HashSet<string> EnsureLocalWorkspaceOrganizationFolders(string workspaceRoot, Dictionary<string, object> database)
     {
-        string organizationsRoot = Path.Combine(workspaceRoot, "Organizations");Directory.CreateDirectory(organizationsRoot);
         var organizations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (object value in ObjectArray(database["users"])) { Dictionary<string, object> user = ObjectDictionary(value);string organization = user.ContainsKey("organization") ? Convert.ToString(user["organization"], CultureInfo.InvariantCulture) : "";if (!String.IsNullOrWhiteSpace(organization)) organizations.Add(ValidOrganizationName(organization)); }
+        CreateOrganizationFolders(workspaceRoot, organizations);
+        return organizations;
+    }
+
+    private static void CreateOrganizationFolders(string workspaceRoot, IEnumerable<string> organizations)
+    {
+        string organizationsRoot = Path.Combine(workspaceRoot, "Organizations");Directory.CreateDirectory(organizationsRoot);
         foreach (string organization in organizations)
         {
             string directory = Path.Combine(organizationsRoot, organization);Directory.CreateDirectory(directory);

@@ -323,6 +323,18 @@ internal static class PortableStorageTests
                 Assert(localOrganizations.Contains(manualOrganization) && !localOrganizations.Contains("Nested Organization") && !localOrganizations.Contains("SAAR"), "A manually created local organization must be discovered even when absent from JSON; nested and reserved folders must remain excluded.");
                 Assert(Directory.Exists(Path.Combine(manualOrganizationDirectory, manualOrganization + " Complete")) && !Directory.Exists(Path.Combine(manualOrganizationDirectory, manualOrganization + " Rework")), "A discovered local organization must receive its Complete folder and no Rework folder.");
                 Assert(!storage.ReadWorkingManifest("local-boundary").Contains(manualOrganization), "Local organization discovery must not invent user records or rewrite the JSON database.");
+                // Organization folders follow the working database without re-reading it on every listing: a saved change that
+                // adds an organization lists it, and a deleted folder of a known organization is recreated.
+                var withNewOrganization = (Dictionary<string, object>)Json.DeserializeObject(Json.Serialize(database));
+                var addedUser = (Dictionary<string, object>)Json.DeserializeObject(Json.Serialize(((object[])withNewOrganization["users"])[0]));addedUser["id"] = "user-new-org";addedUser["organization"] = "NEWORG";addedUser["email"] = "neworg@example.mil";addedUser["disabled"] = false;addedUser["artifacts"] = new object[0];
+                withNewOrganization["users"] = ((object[])withNewOrganization["users"]).Concat(new object[] { addedUser }).ToArray();
+                storage.SaveSystemState("local-boundary", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", withNewOrganization }, { "csv", "local database" } })));
+                string newOrganizationDirectory = Path.Combine(local, "Organizations", "NEWORG");
+                Assert(((string[])Json.Deserialize(storage.ListOrganizations("local-boundary"), typeof(string[]))).Contains("NEWORG") && Directory.Exists(newOrganizationDirectory), "An organization added in a saved change must be listed with its folder.");
+                Directory.Delete(newOrganizationDirectory, true);
+                Assert(((string[])Json.Deserialize(storage.ListOrganizations("local-boundary"), typeof(string[]))).Contains("NEWORG") && Directory.Exists(Path.Combine(newOrganizationDirectory, "NEWORG Complete")), "A deleted folder of an organization in the unchanged database must be recreated.");
+                storage.SaveSystemState("local-boundary", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "local database" } })));
+                Directory.Delete(newOrganizationDirectory, true);
                 Assert(!storage.ListEvidenceLocations("local-boundary").Contains(sharedOnly), "Routine location lookup must not discover unrecorded shared evidence.");
                 storage.ListArchivedEvidenceLocations("local-boundary", "GOV");
                 foreach (bool legacy in new[] { false, true })
@@ -1422,6 +1434,19 @@ internal static class PortableStorageTests
         Assert(auditVerification.Contains("\"healthy\":true") && auditVerification.Contains("\"entries\":" + auditLines.Length.ToString(CultureInfo.InvariantCulture)) && auditVerification.Contains("\"anchorAlgorithm\":\"RSA-SHA256\""), "The intact batched audit hash chain and cryptographic audit head should verify.");
         string auditAnchorPath = Path.Combine(auditDirectory, "head-anchors.jsonl");Assert(File.Exists(auditAnchorPath) && File.ReadAllText(auditAnchorPath, Encoding.UTF8).Contains("\"publicKeyId\"") && File.ReadAllText(auditAnchorPath, Encoding.UTF8).Contains("\"signature\""), "Every committed audit head should have a shared RSA-SHA256 signature anchor.");byte[] intactAuditAnchors = File.ReadAllBytes(auditAnchorPath);string tamperedAnchorText = Encoding.UTF8.GetString(intactAuditAnchors).Replace("\"actor\":\"DOMAIN\\\\operator\"", "\"actor\":\"DOMAIN\\\\tampered\"");File.WriteAllText(auditAnchorPath, tamperedAnchorText, new UTF8Encoding(false));bool rejectedTamperedAnchor = false;try { storage.VerifyAuditLogs("mapping-key"); } catch (InvalidDataException) { rejectedTamperedAnchor = true; }Assert(rejectedTamperedAnchor, "Changing a signed audit-head anchor must fail verification.");File.WriteAllBytes(auditAnchorPath, intactAuditAnchors);Assert(storage.VerifyAuditLogs("mapping-key").Contains("\"healthy\":true"), "Restoring the intact signed audit-anchor chain should restore verification.");
         Assert(Directory.EnumerateFiles(performanceCacheRoot, "verified-audit-head.cache", SearchOption.AllDirectories).Any(), "A successful audit verification should save a Windows-user-protected incremental checkpoint outside the shared folder.");
+        // Within one run the anchor log is verified incrementally: many actions in a row still work, an anchor changed in
+        // place is still refused, and putting it back restores normal work and a full verification.
+        for (int index = 0; index < 25; index++) storage.AppendAudit("mapping-key", "INCREMENTAL ANCHOR ACTION " + index.ToString(CultureInfo.InvariantCulture));
+        byte[] anchorBytes = File.ReadAllBytes(auditAnchorPath);int lastAnchorStart = Array.LastIndexOf(anchorBytes, (byte)'\n', anchorBytes.Length - 2) + 1;
+        string lastAnchor = Encoding.UTF8.GetString(anchorBytes, lastAnchorStart, anchorBytes.Length - lastAnchorStart);int stampAt = lastAnchor.IndexOf("\"timestampUtc\":\"", StringComparison.Ordinal);
+        Assert(stampAt >= 0, "The newest anchor should carry a timestamp.");
+        byte[] changedAnchors = (byte[])anchorBytes.Clone();int digit = lastAnchorStart + Encoding.UTF8.GetByteCount(lastAnchor.Substring(0, stampAt + 16 + 3));changedAnchors[digit] = (byte)(changedAnchors[digit] == (byte)'9' ? (byte)'8' : (byte)(changedAnchors[digit] + 1));
+        File.WriteAllBytes(auditAnchorPath, changedAnchors);
+        bool refusedChangedAnchor = false;try { storage.AppendAudit("mapping-key", "ACTION AFTER ANCHOR CHANGE"); } catch (InvalidDataException) { refusedChangedAnchor = true; }
+        Assert(refusedChangedAnchor, "An anchor changed in place must be refused even after earlier actions verified the log in this run.");
+        File.WriteAllBytes(auditAnchorPath, anchorBytes);
+        storage.AppendAudit("mapping-key", "ACTION AFTER ANCHOR RESTORED");
+        Assert(storage.VerifyAuditLogs("mapping-key").Contains("\"healthy\":true"), "With the anchor log restored, actions continue and a full verification passes.");
         string auditView = storage.ReadAuditLogs("mapping-key");
         Assert(auditView.Contains("\"recent\"") && auditView.IndexOf("SECOND ACTION", StringComparison.Ordinal) < auditView.IndexOf("TEST ACTION", StringComparison.Ordinal), "The read-only audit view should return verified entries newest first.");
         Assert(Directory.EnumerateFiles(performanceCacheRoot, "verified-manifest.cache", SearchOption.AllDirectories).Any(), "A verified Full Access read should keep the protected local database read cache.");
