@@ -73,7 +73,7 @@ test('linking every candidate saves each request once and reports SAARs it could
 
 test('Full Access links ingested SAARs when SAAR Requests opens and on request; copies record their evidence in the launcher too',()=>{
  const component=readFileSync(new URL('../app/components/SaarRequests.tsx',import.meta.url),'utf8'),validation=readFileSync(new URL('../portable-launcher/PortableManifestValidation.cs',import.meta.url),'utf8');
- assert.match(component,/useEffect\(\(\)=>\{if\(map&&!linkedOnOpen\.current\)\{linkedOnOpen\.current=true;void linkIngested\(false\)\}\}\);/);
+ assert.match(component,/useEffect\(\(\)=>\{if\(!map\|\|linkedOnOpen\.current\)return;linkedOnOpen\.current=true;[\s\S]*?else void linkIngested\(false\);\s*\}\);/);
  assert.match(component,/if\(!send\|\|!readEvidence\|\|!map\|\|!canWrite\)return;/,'Read-Only Access never links');
  assert.match(component,/>Check Ingested SAARs<\/button>\}/);
  assert.match(validation,/OptionalBoundedString\(copy, "evidence", 260, "SAAR request copy"\);/);

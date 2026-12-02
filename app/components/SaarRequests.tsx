@@ -31,7 +31,10 @@ export type SaarRequestsProps={
  /** Reads a filed evidence file, so SAARs that Sync, Outlook intake or a manual add brought in can be linked. */
  readEvidence?:(path:string,name:string)=>Promise<Uint8Array>;
  /** Opens the user's update (or Add User for a new person) with the completed SAAR, so it is filed under the usual evidence rules. */
- onFileCompletedSaar?:(userId:string|undefined,file:File)=>void;
+ onFileCompletedSaar?:(requestId:string,userId:string|undefined,file:File)=>void;
+ /** The request whose completed SAAR the operator just filed through File Completed SAAR: it is closed as this window opens. */
+ closeAfterFiling?:string;
+ onCloseAfterFilingUsed?:()=>void;
 };
 
 /**
@@ -39,7 +42,7 @@ export type SaarRequestsProps={
  * starts a request for an existing user or a new person, says whether the system owner or a delegated organization
  * creates the account, and cancels a request with a reason. Read-Only Access sees the list only.
  */
-export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Date(),newId=()=>crypto.randomUUID(),send,readEvidence,onFileCompletedSaar}:SaarRequestsProps){
+export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Date(),newId=()=>crypto.randomUUID(),send,readEvidence,onFileCompletedSaar,closeAfterFiling,onCloseAfterFilingUsed}:SaarRequestsProps){
  const[map,setMap]=useState<SaarFieldMap>(),[formProblem,setFormProblem]=useState(''),latestSend=useRef(send);
  useEffect(()=>{latestSend.current=send});
  useEffect(()=>{
@@ -89,7 +92,6 @@ export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Dat
  })()};
  const closeDraft=()=>{setDraft(undefined);setReceived(undefined);setPrivilegedText('')};
  const linkedOnOpen=useRef(false);
- useEffect(()=>{if(map&&!linkedOnOpen.current){linkedOnOpen.current=true;void linkIngested(false)}});
  const save=async(next:SaarRequest[],audit:string,done:string)=>{setBusy(true);setError('');setMessage('');try{await onSave(next,audit);setMessage(done);return true}catch(caught){setError(failure(caught,'The SAAR requests could not be saved.'));return false}finally{setBusy(false)}};
  const start=async()=>{
   if(!candidate)return;
@@ -105,15 +107,20 @@ export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Dat
   const access=request.accountType==='Privileged'?`Privileged (${request.privilegedTypes.join(', ')})`:'General',creator=request.delegatedTo?`delegated to ${request.delegatedTo.organization} (${request.delegatedTo.email})`:'created by the system owner';
   if(await save([...requests,request],`SAAR REQUEST STARTED: ${saarRequestLabel(request)}; ${request.person.designation}; ${access}; account ${creator}${request.userId?'':'; new person'}`,`The SAAR request for ${saarRequestLabel(request)} is started. It waits on the requester's signature.`))closeDraft();
  };
- const closeOut=async(request:SaarRequest)=>{
+ const closeOut=async(request:SaarRequest,onFiling=false)=>{
   const evidence=saarCloseOutEvidence(request,users,system.id);if(!evidence){setError('File the completed SAAR on the user first.');return}
   let result:ReturnType<typeof closeSaarRequest>;try{result=closeSaarRequest(request,evidence,{now:today.toISOString(),actor})}catch(caught){setError(failure(caught,'The SAAR request could not be closed.'));return}
-  await save(requests.map(item=>item.id===request.id?result.request:item),result.audit,result.message);
+  await save(requests.map(item=>item.id===request.id?result.request:item),onFiling?`${result.audit}; closed when the completed SAAR was filed`:result.audit,result.message);
  };
+ // One save at a time as the window opens: close the request just filed, otherwise link ingested SAARs, so neither overwrites the other.
+ useEffect(()=>{if(!map||linkedOnOpen.current)return;linkedOnOpen.current=true;
+  const filed=closeAfterFiling?requests.find(item=>item.id===closeAfterFiling):undefined;if(closeAfterFiling)onCloseAfterFilingUsed?.();
+  if(filed&&saarCloseOutEvidence(filed,users,system.id))void closeOut(filed,true);else void linkIngested(false);
+ });
  const fileCompleted=async(request:SaarRequest)=>{
   const copy=completedSaarCopy(request);if(!send||!copy||!onFileCompletedSaar)return;
   setBusy(true);setError('');setMessage('');
-  try{const bytes=await readSaarCopy(send,request,copy.filename),fields=await readSaarFormFields(bytes).catch(()=>undefined);onFileCompletedSaar(saarRequestUser(request,users,system.id)?.id,new File([bytes as BlobPart],completedSaarHandoffName(request,fields),{type:'application/pdf'}))}
+  try{const bytes=await readSaarCopy(send,request,copy.filename),fields=await readSaarFormFields(bytes).catch(()=>undefined);onFileCompletedSaar(request.id,saarRequestUser(request,users,system.id)?.id,new File([bytes as BlobPart],completedSaarHandoffName(request,fields),{type:'application/pdf'}))}
   catch(caught){setError(failure(caught,'The completed SAAR could not be read.'))}
   finally{setBusy(false)}
  };
