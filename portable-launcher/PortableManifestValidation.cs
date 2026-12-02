@@ -81,6 +81,76 @@ internal sealed partial class PortableStorage
         }
     }
 
+    internal const int SaarRequestLimit = 2000;
+
+    // Manifest v11 adds optional per-system saarRequests: DD 2875 requests in progress, their returned copies, the Outlook
+    // drafts prepared for them, and how each ended. Every string is bounded and every value is checked against its kind.
+    internal static void ValidateSystemSaarRequests(Dictionary<string, object> system)
+    {
+        if (!system.ContainsKey("saarRequests")) return;
+        object[] requests = system["saarRequests"] as object[];
+        if (requests == null || requests.Length > SaarRequestLimit) throw new InvalidDataException("A system record has an invalid saarRequests list.");
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (object raw in requests)
+        {
+            Dictionary<string, object> request = raw as Dictionary<string, object>;
+            if (request == null || !ids.Add(RequiredBoundedString(request, "id", 100, false, "SAAR request"))) throw new InvalidDataException("A SAAR request is invalid or repeats an ID.");
+            SaarInstant(request, "created");RequiredBoundedString(request, "createdBy", 500, false, "SAAR request");OptionalBoundedString(request, "userId", 100, "SAAR request");
+            Dictionary<string, object> person = request.ContainsKey("person") ? request["person"] as Dictionary<string, object> : null;
+            if (person == null) throw new InvalidDataException("A SAAR request is missing the person it is for.");
+            RequiredBoundedString(person, "last", 100, false, "SAAR request");RequiredBoundedString(person, "first", 100, false, "SAAR request");RequiredBoundedString(person, "middle", 10, true, "SAAR request");RequiredBoundedString(person, "organization", 200, false, "SAAR request");
+            SaarEmail(RequiredBoundedString(person, "email", 254, false, "SAAR request"));
+            string designation = RequiredBoundedString(person, "designation", 3, false, "SAAR request"), accountType = RequiredBoundedString(request, "accountType", 10, false, "SAAR request");
+            if (designation != "MIL" && designation != "CIV" && designation != "CTR") throw new InvalidDataException("A SAAR request has an unsupported designation.");
+            if (accountType != "General" && accountType != "Privileged") throw new InvalidDataException("A SAAR request has an unsupported account type.");
+            ValidateStringArray(request, "privilegedTypes", 50, 200, "SAAR request");
+            if ((accountType == "General") != (ObjectArray(request["privilegedTypes"]).Length == 0)) throw new InvalidDataException("A SAAR request's privileged types do not match its account type.");
+            if (request.ContainsKey("delegatedTo"))
+            {
+                Dictionary<string, object> delegation = request["delegatedTo"] as Dictionary<string, object>;
+                if (delegation == null || delegation.Count != 2 || String.IsNullOrWhiteSpace(RequiredBoundedString(delegation, "organization", 200, false, "SAAR request"))) throw new InvalidDataException("A SAAR request names an invalid delegated organization.");
+                SaarEmail(RequiredBoundedString(delegation, "email", 254, false, "SAAR request"));
+            }
+            string justification = RequiredBoundedString(request, "justification", 2000, false, "SAAR request");if (justification.Trim().Length == 0) throw new InvalidDataException("A SAAR request is missing its justification.");
+            string stage = RequiredBoundedString(request, "stage", 20, false, "SAAR request");if (stage != "complete" && Array.IndexOf(SaarStageKeys, stage) < 0) throw new InvalidDataException("A SAAR request names an unknown stage.");
+            SaarInstant(request, "stageSince");
+            string status = RequiredBoundedString(request, "status", 10, false, "SAAR request");
+            if (status != "open" && status != "closed" && status != "cancelled") throw new InvalidDataException("A SAAR request has an unsupported status.");
+            bool open = status == "open";
+            if (open == request.ContainsKey("ended") || open == request.ContainsKey("endedBy")) throw new InvalidDataException("A SAAR request's end does not match its status.");
+            if (!open) { SaarInstant(request, "ended");RequiredBoundedString(request, "endedBy", 500, false, "SAAR request"); }
+            if (request.ContainsKey("endReason") && (status != "cancelled" || String.IsNullOrWhiteSpace(RequiredBoundedString(request, "endReason", 500, false, "SAAR request")))) throw new InvalidDataException("Only a cancelled SAAR request has a reason.");
+            if (request.ContainsKey("closedArtifact") != (status == "closed")) throw new InvalidDataException("Only a closed SAAR request names its filed SAAR.");
+            if (request.ContainsKey("closedArtifact")) RequiredBoundedString(request, "closedArtifact", 260, false, "SAAR request");
+            object[] copies = RequiredArray(request, "copies", 50, "SAAR request"), drafts = RequiredArray(request, "drafts", 100, "SAAR request");
+            foreach (object copyRaw in copies)
+            {
+                Dictionary<string, object> copy = copyRaw as Dictionary<string, object>;
+                if (copy == null || !IsSha256(RequiredBoundedString(copy, "sha256", 64, false, "SAAR request copy"))) throw new InvalidDataException("A SAAR request copy is invalid.");
+                RequiredBoundedString(copy, "filename", 180, false, "SAAR request copy");SaarInstant(copy, "received");RequiredBoundedString(copy, "receivedBy", 500, false, "SAAR request copy");
+                ValidateStringArray(copy, "signedStages", SaarStageKeys.Length, 20, "SAAR request copy");
+                string[] signed = ObjectArray(copy["signedStages"]).Select(value => Convert.ToString(value, CultureInfo.InvariantCulture)).ToArray();
+                if (signed.Any(value => Array.IndexOf(SaarStageKeys, value) < 0) || signed.Distinct(StringComparer.Ordinal).Count() != signed.Length) throw new InvalidDataException("A SAAR request copy names an unknown or repeated stage.");
+            }
+            foreach (object draftRaw in drafts)
+            {
+                Dictionary<string, object> draft = draftRaw as Dictionary<string, object>;
+                if (draft == null || Array.IndexOf(SaarStageKeys, RequiredBoundedString(draft, "stage", 20, false, "SAAR request draft")) < 0) throw new InvalidDataException("A SAAR request draft is invalid.");
+                SaarEmail(RequiredBoundedString(draft, "to", 254, false, "SAAR request draft"));SaarInstant(draft, "at");RequiredBoundedString(draft, "by", 500, false, "SAAR request draft");
+            }
+        }
+    }
+
+    private static void SaarInstant(Dictionary<string, object> value, string key)
+    {
+        DateTime parsed;if (!DateTime.TryParse(RequiredBoundedString(value, key, 50, false, "SAAR request"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out parsed)) throw new InvalidDataException("A SAAR request has an invalid " + key + " time.");
+    }
+
+    private static void SaarEmail(string value)
+    {
+        if (!Regex.IsMatch(value, @"^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) throw new InvalidDataException("A SAAR request has an invalid email address.");
+    }
+
     internal const int ComplianceLogLimit = 500;
 
     // Manifest v10 adds optional per-user complianceLog: the calendar days a user became compliant or stopped being
