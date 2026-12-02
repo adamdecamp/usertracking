@@ -137,6 +137,16 @@ export default function Guide(){
     <li>Image-only scanned or unreadable SAARs cannot create users automatically.</li>
     <li>Designation of Person maps Military to MIL, Civilian to CIV, and Contractor to CTR.</li>
    </ul>
+   <h3>SAAR Requests</h3>
+   <p>User Administration &gt; <b>SAAR Requests</b> tracks each DD 2875 from the first signature until it is filed. Full Access starts, sends and closes requests; Read-Only Access sees the list. Signers sign in their own PDF reader with their CAC; R.A.P.T.O.R. never signs.</p>
+   <ol>
+    <li><b>Set up the form once per system.</b> In System Tools &gt; <b>DD 2875 Form</b>, choose your organization&apos;s blank DD 2875 and match each signature field to its stage.</li>
+    <li><b>Start requests from received SAARs.</b> Choose <b>Start from Received SAAR</b> and pick one or more signed PDFs. With several, a review table shows one row per SAAR: check the organization, MIL/CIV/CTR, access, and who creates the account (set it for every row at once if they match), then start them. Repeats, people who already have an open request, and unreadable files are left out with the reason.</li>
+    <li><b>Send for account creation.</b> Once every approval is signed, <b>Send for Account Creation</b> groups the requests by who creates the account: your System Administrator contact, or the delegated organization&apos;s return address. Each group is one Outlook draft with all of its SAARs attached (up to 25). Review and send it from Outlook.</li>
+    <li><b>Follow up.</b> When no completed SAAR has come back for three days, the same panel offers one follow-up draft per address, listing when each SAAR was first sent.</li>
+    <li><b>Add the returned SAARs.</b> Choose <b>Add Returned SAARs</b> and pick every completed PDF that came back, up to 50 at a time. Each goes to the open request with the same official email on the form; any that cannot be matched are listed. SAARs that Sync or Outlook intake file for the person are linked automatically, or with <b>Check Ingested SAARs</b>.</li>
+    <li><b>File and close.</b> When a request shows <b>Ready to close out</b>, choose <b>File Completed SAAR</b>. It opens the user (or Add User for a new person) with the SAAR already chosen; saving returns to SAAR Requests and closes the request. <b>Close Out</b> closes a request whose SAAR was filed another way.</li>
+   </ol>
    <h3>Privileged Accounts</h3>
    <ul>
     <li>Use <code>username_type</code>, such as <code>jsmith_dev</code> or <code>jsmith_dta</code>.</li>
