@@ -1,5 +1,5 @@
 import vinext from 'vinext';
-import { defineConfig } from 'vite';
+import {defineConfig} from 'vite';
 
 // macOS Seatbelt blocks FSEvents, so Codex previews need polling for HMR.
 const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === 'seatbelt';
@@ -8,7 +8,7 @@ const localBindingConfig = {
   main: 'vinext/server/app-router-entry',
   compatibility_flags: ['nodejs_compat'],
   d1_databases: [],
-  r2_buckets: [],
+  r2_buckets: []
 };
 
 export default defineConfig(async () => {
@@ -19,20 +19,20 @@ export default defineConfig(async () => {
   process.env.MINIFLARE_REGISTRY_PATH ??= '.wrangler/registry';
 
   // Wrangler snapshots its log path while the Cloudflare plugin is imported.
-  const { cloudflare } = await import('@cloudflare/vite-plugin');
+  const {cloudflare} = await import('@cloudflare/vite-plugin');
 
   return {
     server: {
       watch: isCodexSeatbeltSandbox
-        ? { useFsEvents: false, usePolling: true, ignored: ['**/portable-launcher/**'] }
-        : { ignored: ['**/portable-launcher/**'] },
+        ? {useFsEvents: false, usePolling: true, ignored: ['**/portable-launcher/**']}
+        : {ignored: ['**/portable-launcher/**']}
     },
     plugins: [
       vinext(),
       cloudflare({
-        viteEnvironment: { name: 'rsc', childEnvironments: ['ssr'] },
-        config: localBindingConfig,
-      }),
-    ],
+        viteEnvironment: {name: 'rsc', childEnvironments: ['ssr']},
+        config: localBindingConfig
+      })
+    ]
   };
 });
