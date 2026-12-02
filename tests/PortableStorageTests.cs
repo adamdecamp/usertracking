@@ -323,6 +323,18 @@ internal static class PortableStorageTests
                 Assert(localOrganizations.Contains(manualOrganization) && !localOrganizations.Contains("Nested Organization") && !localOrganizations.Contains("SAAR"), "A manually created local organization must be discovered even when absent from JSON; nested and reserved folders must remain excluded.");
                 Assert(Directory.Exists(Path.Combine(manualOrganizationDirectory, manualOrganization + " Complete")) && !Directory.Exists(Path.Combine(manualOrganizationDirectory, manualOrganization + " Rework")), "A discovered local organization must receive its Complete folder and no Rework folder.");
                 Assert(!storage.ReadWorkingManifest("local-boundary").Contains(manualOrganization), "Local organization discovery must not invent user records or rewrite the JSON database.");
+                // Organization folders follow the working database without re-reading it on every listing: a saved change that
+                // adds an organization lists it, and a deleted folder of a known organization is recreated.
+                var withNewOrganization = (Dictionary<string, object>)Json.DeserializeObject(Json.Serialize(database));
+                var addedUser = (Dictionary<string, object>)Json.DeserializeObject(Json.Serialize(((object[])withNewOrganization["users"])[0]));addedUser["id"] = "user-new-org";addedUser["organization"] = "NEWORG";addedUser["email"] = "neworg@example.mil";addedUser["disabled"] = false;addedUser["artifacts"] = new object[0];
+                withNewOrganization["users"] = ((object[])withNewOrganization["users"]).Concat(new object[] { addedUser }).ToArray();
+                storage.SaveSystemState("local-boundary", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", withNewOrganization }, { "csv", "local database" } })));
+                string newOrganizationDirectory = Path.Combine(local, "Organizations", "NEWORG");
+                Assert(((string[])Json.Deserialize(storage.ListOrganizations("local-boundary"), typeof(string[]))).Contains("NEWORG") && Directory.Exists(newOrganizationDirectory), "An organization added in a saved change must be listed with its folder.");
+                Directory.Delete(newOrganizationDirectory, true);
+                Assert(((string[])Json.Deserialize(storage.ListOrganizations("local-boundary"), typeof(string[]))).Contains("NEWORG") && Directory.Exists(Path.Combine(newOrganizationDirectory, "NEWORG Complete")), "A deleted folder of an organization in the unchanged database must be recreated.");
+                storage.SaveSystemState("local-boundary", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "local database" } })));
+                Directory.Delete(newOrganizationDirectory, true);
                 Assert(!storage.ListEvidenceLocations("local-boundary").Contains(sharedOnly), "Routine location lookup must not discover unrecorded shared evidence.");
                 storage.ListArchivedEvidenceLocations("local-boundary", "GOV");
                 foreach (bool legacy in new[] { false, true })

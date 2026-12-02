@@ -2600,12 +2600,28 @@ internal sealed partial class PortableStorage : IDisposable
         return json.Serialize(new Dictionary<string, object> { { "stored", stored }, { "filename", safeName }, { "path", relative }, { "sha256", containerSha256 }, { "pdfSha256", pdfSha256 } });
     }
 
+    private readonly Dictionary<string, Tuple<string, HashSet<string>>> organizationFolderStamps = new Dictionary<string, Tuple<string, HashSet<string>>>(StringComparer.Ordinal);
+    private readonly object organizationFolderGate = new object();
+
     public string ListOrganizations(string systemId)
     {
         lock (RootLock(systemId))
         {
             string localRoot = LocalEvidenceRoot(systemId), localDirectory = Path.Combine(localRoot, "Organizations");Directory.CreateDirectory(localDirectory);
-            string working = ReadWorkingManifest(systemId);if (!String.IsNullOrWhiteSpace(working)) EnsureLocalWorkspaceOrganizationFolders(localRoot, ValidateDatabase(working));
+            // Making sure every organization in the database has its folders means reading and validating the whole working
+            // database, which took seconds for thousands of users on every Outlook Needs Attention request. While the working
+            // database file is unchanged, the organizations it named last time are reused and only missing folders recreated.
+            // The working database is the local workspace copy when there is one, otherwise the protected local cache of the shared one.
+            string manifest = LocalWorkspaceManifestPath(localRoot), source = File.Exists(manifest) ? manifest : Path.Combine(LocalPerformanceCacheDirectory(Root(systemId), "Manifest"), LocalManifestCacheFilename);
+            string stamp = File.Exists(source) ? source + "|" + new FileInfo(source).Length.ToString(CultureInfo.InvariantCulture) + "|" + File.GetLastWriteTimeUtc(source).Ticks.ToString(CultureInfo.InvariantCulture) : null;
+            Tuple<string, HashSet<string>> known;lock (organizationFolderGate) organizationFolderStamps.TryGetValue(systemId, out known);
+            if (stamp != null && known != null && known.Item1 == stamp) CreateOrganizationFolders(localRoot, known.Item2);
+            else
+            {
+                string working = ReadWorkingManifest(systemId);
+                HashSet<string> named = String.IsNullOrWhiteSpace(working) ? null : EnsureLocalWorkspaceOrganizationFolders(localRoot, ValidateDatabase(working));
+                lock (organizationFolderGate) { if (stamp != null && named != null) organizationFolderStamps[systemId] = Tuple.Create(stamp, named);else organizationFolderStamps.Remove(systemId); }
+            }
             string[] localNames = Directory.EnumerateDirectories(localDirectory, "*", SearchOption.TopDirectoryOnly).Select(path => new DirectoryInfo(path).Name).Where(name => !ReservedOrganizationName(name)).ToArray();
             string[] names = localNames.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();
             foreach (string name in names) { string localOrganization = Path.Combine(localDirectory, name);Directory.CreateDirectory(localOrganization);Directory.CreateDirectory(Path.Combine(localOrganization, SafePart(name, 80) + " Complete")); }
@@ -3561,11 +3577,17 @@ internal sealed partial class PortableStorage : IDisposable
         Directory.SetAccessControl(workspace, security);
     }
 
-    private static void EnsureLocalWorkspaceOrganizationFolders(string workspaceRoot, Dictionary<string, object> database)
+    private static HashSet<string> EnsureLocalWorkspaceOrganizationFolders(string workspaceRoot, Dictionary<string, object> database)
     {
-        string organizationsRoot = Path.Combine(workspaceRoot, "Organizations");Directory.CreateDirectory(organizationsRoot);
         var organizations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (object value in ObjectArray(database["users"])) { Dictionary<string, object> user = ObjectDictionary(value);string organization = user.ContainsKey("organization") ? Convert.ToString(user["organization"], CultureInfo.InvariantCulture) : "";if (!String.IsNullOrWhiteSpace(organization)) organizations.Add(ValidOrganizationName(organization)); }
+        CreateOrganizationFolders(workspaceRoot, organizations);
+        return organizations;
+    }
+
+    private static void CreateOrganizationFolders(string workspaceRoot, IEnumerable<string> organizations)
+    {
+        string organizationsRoot = Path.Combine(workspaceRoot, "Organizations");Directory.CreateDirectory(organizationsRoot);
         foreach (string organization in organizations)
         {
             string directory = Path.Combine(organizationsRoot, organization);Directory.CreateDirectory(directory);
