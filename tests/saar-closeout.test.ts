@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {closeSaarRequest,completedSaarCopy,completedSaarHandoffName,saarCloseOutEvidence} from '../app/application/saar-closeout.ts';
+import {endedSaarRequestIds,closeSaarRequest,completedSaarCopy,completedSaarHandoffName,saarCloseOutEvidence} from '../app/application/saar-closeout.ts';
 import {createSaarRequest,decodeSaarRequests,type SaarRequest,type SaarRequestCopy} from '../app/domain/saar-requests.ts';
 import type {Artifact,UserRecord} from '../app/domain/tracker-models.ts';
 import {canonicalManualEvidenceFilename,validateNewUserSaarFilename} from '../app/filename-utils.ts';
@@ -50,7 +50,7 @@ test('closing records the filed SAAR and the user, and still decodes',()=>{
  const evidence=saarCloseOutEvidence(complete,[user([saar('Rivera_Ana_(Example Org)_GEN_SAAR_05DEC2026.pdf','2026-12-05T12:00:00.000Z')])],'sys')!;
  const result=closeSaarRequest(complete,evidence,{now:'2026-12-06T00:00:00.000Z',actor});
  assert.deepEqual({status:result.request.status,ended:result.request.ended,endedBy:result.request.endedBy,closedArtifact:result.request.closedArtifact,userId:result.request.userId},{status:'closed',ended:'2026-12-06T00:00:00.000Z',endedBy:actor,closedArtifact:'Rivera_Ana_(Example Org)_GEN_SAAR_05DEC2026.pdf',userId:'u-1'});
- assert.match(result.audit,/^SAAR REQUEST CLOSED: Rivera, Ana \(Example Org\); filed as Rivera_Ana_\(Example Org\)_GEN_SAAR_05DEC2026\.pdf; SHA-256 b{64}; user Rivera, Ana; 2 copies kept in System\\SAAR In Progress\\req-1$/);
+ assert.match(result.audit,/^SAAR REQUEST CLOSED: Rivera, Ana \(Example Org\); filed as Rivera_Ana_\(Example Org\)_GEN_SAAR_05DEC2026\.pdf; SHA-256 b{64}; user Rivera, Ana; 2 copies in System\\SAAR In Progress\\req-1 to be removed$/);
  assert.deepEqual(decodeSaarRequests([result.request]),[result.request]);
  assert.throws(()=>closeSaarRequest(result.request,evidence,{now:started,actor}),/Only an open SAAR request with Part IV signed/);
  assert.throws(()=>closeSaarRequest({...complete,stage:'accountCreated'},evidence,{now:started,actor}),/Only an open SAAR request with Part IV signed/);
@@ -83,4 +83,10 @@ test('two active users with the same name and organization are told apart by ema
 test('the SAAR request table fits the SAAR Requests window instead of the directory table width',()=>{
  const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
  assert.match(css,/\.saar-request-table\{min-width:0\}\.saar-request-table small\{overflow-wrap:anywhere\}/,'the global table min-width would push Actions off the window');
+});
+
+test('the requests that ended between two saves are the ones open before and not open after',()=>{
+ const open=(id:string)=>({id,status:'open'}) as never,ended=(id:string)=>({id,status:'closed'}) as never;
+ assert.deepEqual(endedSaarRequestIds([open('a'),open('b'),open('c'),ended('d')],[ended('a'),open('c'),open('e')]),['a','b'],'closed, cancelled or dropped requests count; new and already-ended ones do not');
+ assert.deepEqual(endedSaarRequestIds([open('a')],[open('a')]),[]);
 });

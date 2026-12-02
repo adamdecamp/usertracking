@@ -120,6 +120,50 @@ internal sealed partial class PortableStorage
         }
     }
 
+    /// <summary>How long a copy folder with no open request is kept, so a copy stored just before its request is saved is never removed.</summary>
+    internal static readonly TimeSpan SaarCopyCleanupGrace = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// Removes the copies of requests that are no longer open in the system's saved record: closed (the completed SAAR is
+    /// filed as evidence), cancelled, or dropped from the list. Reads the open requests from the saved database itself,
+    /// and removes nothing when the system is not found there.
+    /// </summary>
+    public string RemoveEndedSaarCopies(string systemId)
+    {
+        lock (RootLock(systemId))
+        {
+            string text = ReadWorkingManifest(systemId) ?? ReadManifest(systemId);
+            Dictionary<string, object> system = text == null ? null : ObjectArray(ObjectDictionary(json.DeserializeObject(text))["systems"]).Select(value => value as Dictionary<string, object>).FirstOrDefault(value => value != null && String.Equals(Convert.ToString(value["id"], CultureInfo.InvariantCulture), systemId, StringComparison.Ordinal));
+            if (system == null) return json.Serialize(new Dictionary<string, object> { { "removed", 0 } });
+            object[] requests = system.ContainsKey("saarRequests") ? ObjectArray(system["saarRequests"]) : new object[0];
+            var open = new HashSet<string>(requests.Select(value => value as Dictionary<string, object>).Where(value => value != null && String.Equals(Convert.ToString(value["status"], CultureInfo.InvariantCulture), "open", StringComparison.Ordinal)).Select(value => Convert.ToString(value["id"], CultureInfo.InvariantCulture)), StringComparer.Ordinal);
+            return json.Serialize(new Dictionary<string, object> { { "removed", RemoveSaarCopiesExcept(systemId, open, DateTime.UtcNow - SaarCopyCleanupGrace) } });
+        }
+    }
+
+    /// <summary>Removes each request folder not in open whose files were all written before the cutoff; returns how many went.</summary>
+    internal int RemoveSaarCopiesExcept(string systemId, ISet<string> open, DateTime cutoffUtc)
+    {
+        lock (RootLock(systemId))
+        {
+            string parent = Path.Combine(Root(systemId), SystemDirectoryName, SaarInProgressDirectoryName);
+            if (!Directory.Exists(parent)) return 0;
+            var removed = new List<string>();
+            foreach (string directory in Directory.EnumerateDirectories(parent).ToArray())
+            {
+                string id = Path.GetFileName(directory);
+                if (!Regex.IsMatch(id, "^[A-Za-z0-9][A-Za-z0-9-]{0,99}$", RegexOptions.CultureInvariant) || open.Contains(id)) continue;
+                string[] files = Directory.GetFiles(directory);
+                if (Directory.GetDirectories(directory).Length > 0 || files.Any(file => !SaarCopyName(Path.GetFileName(file)) && !(Path.GetFileName(file).EndsWith(".pdf.sha256", StringComparison.Ordinal) && SaarCopyName(Path.GetFileName(file).Substring(0, Path.GetFileName(file).Length - 7))))) continue;
+                if (new DirectoryInfo(directory).LastWriteTimeUtc >= cutoffUtc || files.Any(file => File.GetLastWriteTimeUtc(file) >= cutoffUtc)) continue;
+                foreach (string file in files) File.Delete(file);
+                Directory.Delete(directory, false);removed.Add(id);
+            }
+            if (removed.Count > 0) AppendAudit(systemId, "SAAR COPIES REMOVED: " + removed.Count.ToString(CultureInfo.InvariantCulture) + " ended request" + (removed.Count == 1 ? "" : "s") + " no longer open; " + String.Join(", ", removed.Take(10)) + (removed.Count > 10 ? " and " + (removed.Count - 10).ToString(CultureInfo.InvariantCulture) + " more" : ""));
+            return removed.Count;
+        }
+    }
+
     /// <summary>
     /// Reads the system's blank DD 2875 (no request) or one stored copy of a request, after checking it still matches the
     /// SHA-256 recorded when it was stored.

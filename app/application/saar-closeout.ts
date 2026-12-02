@@ -1,6 +1,7 @@
 import {saarRequestLabel,type SaarRequest,type SaarRequestCopy} from '../domain/saar-requests.ts';
 import type {Artifact,UserRecord} from '../domain/tracker-models.ts';
 import {canonicalArtifactKind,canonicalManualEvidenceFilename} from '../filename-utils.ts';
+import type {SaarFormRequest} from './saar-form-setup.ts';
 import {saarRequestUser} from './saar-ingest-link.ts';
 
 /** The copy with Part IV "Created By" signed: the newest one, since a request is complete only once that stage is signed. */
@@ -34,7 +35,7 @@ export function closeSaarRequest(request:SaarRequest,evidence:SaarCloseOutEviden
  const filename=evidence.artifact.filename.slice(0,260),next:SaarRequest={...request,userId:evidence.user.id,status:'closed',ended:context.now,endedBy:context.actor,closedArtifact:filename};
  return{
   request:next,
-  audit:`SAAR REQUEST CLOSED: ${saarRequestLabel(next)}; filed as ${filename}${evidence.artifact.sha256?`; SHA-256 ${evidence.artifact.sha256}`:''}; user ${evidence.user.last}, ${evidence.user.first}; ${request.copies.length} cop${request.copies.length===1?'y':'ies'} kept in System\\SAAR In Progress\\${request.id}`,
+  audit:`SAAR REQUEST CLOSED: ${saarRequestLabel(next)}; filed as ${filename}${evidence.artifact.sha256?`; SHA-256 ${evidence.artifact.sha256}`:''}; user ${evidence.user.last}, ${evidence.user.first}; ${request.copies.length} cop${request.copies.length===1?'y':'ies'} in System\\SAAR In Progress\\${request.id} to be removed`,
   message:`The SAAR request for ${saarRequestLabel(next)} is closed. The completed SAAR is filed as ${filename}.`,
  };
 }
@@ -53,4 +54,20 @@ export function completedSaarHandoffName(request:SaarRequest,dates:{createdDate?
  const canonical=canonicalManualEvidenceFilename({filename:`SAAR_${token}.pdf`,kind:'SAAR',last:request.person.last,first:request.person.first,organization:request.person.organization,role:request.accountType==='Privileged'?'PRIV':'GEN',privilegedType:request.privilegedTypes[0]});
  const part=(value:string)=>value.replace(/[^A-Za-z0-9-]+/g,' ').trim().replace(/\s+/g,'_').slice(0,40)||'X';
  return canonical?canonical.replace(/\.zip$/i,''):`${part(request.person.last)}_${part(request.person.first)}_SAAR_${token}.pdf`;
+}
+
+/** Request IDs that were open in before but are not open in after: closed, cancelled or dropped from the list. */
+export function endedSaarRequestIds(before:readonly SaarRequest[],after:readonly SaarRequest[]):string[]{
+ const open=new Set(after.filter(request=>request.status==='open').map(request=>request.id));
+ return before.filter(request=>request.status==='open'&&!open.has(request.id)).map(request=>request.id);
+}
+
+/**
+ * Asks the launcher to remove the in-progress copies of requests that are no longer open in the saved record. The
+ * launcher reads the open requests from the saved database itself and keeps any folder written in the last hour.
+ * Best effort: a failure leaves the copies for the next time.
+ */
+export async function removeEndedSaarCopies(send:SaarFormRequest):Promise<number>{
+ try{const response=await send('saar-copy-cleanup',{method:'POST'});if(!response.ok)return 0;const body=await response.json() as {removed?:unknown};return typeof body.removed==='number'?body.removed:0}
+ catch{return 0}
 }
