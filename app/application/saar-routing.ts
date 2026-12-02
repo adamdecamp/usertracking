@@ -74,10 +74,10 @@ export async function readReturnedSaarCopy(bytes:Uint8Array,map:SaarFieldMap,req
 }
 
 /** Applies a stored copy to the request: records it and moves the request to the first unsigned stage. */
-export function withReturnedSaarCopy(request:SaarRequest,copy:{filename:string;sha256:string},read:ReturnedSaarCopy,map:SaarFieldMap,at:string,by:string):SaarRequest{
+export function withReturnedSaarCopy(request:SaarRequest,copy:{filename:string;sha256:string},read:ReturnedSaarCopy,map:SaarFieldMap,at:string,by:string,ingested?:{evidence:string;userId:string}):SaarRequest{
  if(request.status!=='open')throw new Error('Only an open SAAR request takes returned copies.');
  const signedStages=signedSaarStages(map,read.signedFieldNames,read.formFieldOrder),stage=nextSaarStage(map,read.signedFieldNames,read.formFieldOrder);
- return{...request,copies:[...request.copies,{filename:copy.filename,sha256:copy.sha256,received:at,receivedBy:by,signedStages}],stage,stageSince:stage===request.stage?request.stageSince:at};
+ return{...request,...(ingested&&!request.userId?{userId:ingested.userId}:{}),copies:[...request.copies,{filename:copy.filename,sha256:copy.sha256,received:at,receivedBy:by,signedStages,...(ingested?{evidence:ingested.evidence}:{})}],stage,stageSince:stage===request.stage?request.stageSince:at};
 }
 
 /** Reads a stored copy back and checks it is the copy the request recorded. */
