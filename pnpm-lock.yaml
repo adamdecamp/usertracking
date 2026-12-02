@@ -102,8 +102,8 @@ importers:
   vendor/brace-expansion:
     dependencies:
       balanced-match:
-        specifier: ^4.0.2
-        version: 4.0.4
+        specifier: ^5.0.0
+        version: 5.0.0
 
   vendor/braces:
     dependencies:
@@ -1520,9 +1520,9 @@ packages:
     resolution: {integrity: sha512-qIj0G9wZbMGNLjLmg1PT6v2mE9AH2zlnADJD/2tC6E00hgmhUOfEB6greHPAfLRSufHqROIUTkw6E+M3lH0PTQ==}
     engines: {node: '>= 0.4'}
 
-  balanced-match@4.0.4:
-    resolution: {integrity: sha512-BLrgEcRTwX2o6gGxGOCNyMvGSp35YofuYzw9h1IMTRmKqttAZZVU67bdb9Pr2vUHA8+j3i2tJfjO6C6+4myGTA==}
-    engines: {node: 18 || 20 || >=22}
+  balanced-match@5.0.0:
+    resolution: {integrity: sha512-6Gu87QhScJ8cFLMS0Vm8GMeQpG1oOBkh6xlJ2wxUP1FQD1mjV9YLWQFEYy6F3aQwiJQNE/en7KGVea6f8hTMGA==}
+    engines: {node: 20 || >=22}
 
   base64-js@0.0.8:
     resolution: {integrity: sha512-3XSA2cR/h/73EzlXXdU6YNycmYI7+kicTxks4eJg2g39biHR84slg2+des+p7iHYhbRg/udIS4TD53WabcOUkw==}
@@ -4382,7 +4382,7 @@ snapshots:
 
   axobject-query@4.1.0: {}
 
-  balanced-match@4.0.4: {}
+  balanced-match@5.0.0: {}
 
   base64-js@0.0.8: {}
 
