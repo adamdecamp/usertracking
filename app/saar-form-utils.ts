@@ -80,6 +80,27 @@ function signedSignature(field:PDFSignature){
  return{name:clean(field.getName(),300),date}
 }
 
+export type SaarSignatureField={name:string;page?:number;signed:boolean};
+
+/**
+ * Every signature field in the form, in document order, with the page it is on (1-based) when the form records it
+ * and whether it holds a completed signature. Setup uses it to map stages; returned copies use it to see what is signed.
+ */
+export function saarSignatureFields(pdf:PDFDocument):SaarSignatureField[]{
+ const pages=pdf.getPages().map(page=>page.ref);
+ return pdf.getForm().getFields().filter((field):field is PDFSignature=>field instanceof PDFSignature).map(field=>{
+  const widget=field.acroField.getWidgets()[0],pageRef=widget?.P(),index=pageRef?pages.findIndex(ref=>ref===pageRef||ref.toString()===pageRef.toString()):-1;
+  return{name:clean(field.getName(),300),...(index>=0?{page:index+1}:{}),signed:!!signedSignature(field)};
+ });
+}
+
+/** Loads a PDF and lists its signature fields; an encrypted or broken PDF is refused with the reason. */
+export async function readSaarSignatureFields(pdfBytes:Uint8Array):Promise<SaarSignatureField[]>{
+ let pdf:PDFDocument;
+ try{pdf=await PDFDocument.load(pdfBytes,{updateMetadata:false})}catch(error){throw new Error(`The PDF could not be opened as a form: ${error instanceof Error?error.message:String(error)}`)}
+ return saarSignatureFields(pdf);
+}
+
 /** True when any signature field in the PDF holds a completed digital signature. */
 export function pdfHasSignedSignatureField(pdf:PDFDocument):boolean{
  try{return pdf.getForm().getFields().some(field=>field instanceof PDFSignature&&!!signedSignature(field))}catch{return false}
