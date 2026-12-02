@@ -1,10 +1,10 @@
 import {sha256Bytes} from '../backup-utils.ts';
 import type {OrganizationContact} from '../domain/organization-contacts.ts';
-import {saarRequestLabel,type SaarRequest,type SaarRequestCopy} from '../domain/saar-requests.ts';
+import {firstSaarDraftForStage,saarRequestLabel,type SaarRequest,type SaarRequestCopy} from '../domain/saar-requests.ts';
 import {nextSaarStage,saarStageLabels,signedSaarStages,type SaarFieldMap,type SaarStageKey} from '../domain/saar-stages.ts';
 import {decodeOperationReceipt} from '../infrastructure/portable-contracts.ts';
 import {decodeJsonResponse} from '../infrastructure/runtime-decoders.ts';
-import {readSaarFormFields,readSaarSignatureFields} from '../saar-form-utils.ts';
+import {readSaarFormFields,readSaarSignatureFields,type SaarFormFields} from '../saar-form-utils.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
 
 const lower=(value:string)=>value.trim().toLowerCase();
@@ -34,14 +34,17 @@ export function saarCopyAttachmentName(request:SaarRequest,copy:SaarRequestCopy)
 }
 
 export function saarDraftMessage(request:SaarRequest,stage:SaarStageKey,systemName:string,fieldName?:string){
- const who=saarRequestLabel(request),label=saarStageLabels[stage];
- const subject=`SAAR for ${who}: ${label} signature needed`.slice(0,200);
+ const who=saarRequestLabel(request),label=saarStageLabels[stage],earlier=firstSaarDraftForStage(request,stage);
+ const subject=`${earlier?'Follow-up: ':''}SAAR for ${who}: ${stage==='accountCreated'?'account creation':`${label} signature`} needed`.slice(0,200);
  const lines=stage==='requester'
   ?[`A SAAR (DD 2875) for ${systemName} access is attached for ${request.person.first} ${request.person.last}.`,'',`Please complete your part of the form, sign it digitally with your CAC${fieldName?` in the "${fieldName}" field`:''}, and reply with the signed PDF attached.`,'',`Requested access: ${request.accountType}${request.privilegedTypes.length?` (${request.privilegedTypes.join(', ')})`:''}.`]
   :stage==='accountCreated'&&request.delegatedTo
    ?[`The attached SAAR (DD 2875) for ${who} is ready for account creation on ${systemName}.`,'',`Please create the account, sign Part IV "Created By"${fieldName?` (the "${fieldName}" field)`:''}, and reply with the completed SAAR attached.`]
-   :[`The attached SAAR (DD 2875) for ${who} needs the ${label} signature for ${systemName} access.`,'',`Please review it, sign digitally with your CAC${fieldName?` in the "${fieldName}" field`:''}, and reply with the signed PDF attached.`];
- return{subject,body:[...lines,'','Please do not change fields that are already signed.'].join('\n')};
+   :stage==='accountCreated'
+    ?[`The attached SAAR (DD 2875) for ${who} has every approval and is ready for account creation on ${systemName}.`,'',`Please create the account, sign Part IV "Created By"${fieldName?` (the "${fieldName}" field)`:''}, and reply with the completed SAAR attached.`]
+    :[`The attached SAAR (DD 2875) for ${who} needs the ${label} signature for ${systemName} access.`,'',`Please review it, sign digitally with your CAC${fieldName?` in the "${fieldName}" field`:''}, and reply with the signed PDF attached.`];
+ const followUp=earlier?[`This is a follow-up to the request first sent ${earlier.at.slice(0,10)}.`,'']:[];
+ return{subject,body:[...followUp,...lines,'','Please do not change fields that are already signed.'].join('\n')};
 }
 
 /**
@@ -65,12 +68,18 @@ export type ReturnedSaarCopy={bytes:Uint8Array;signedFieldNames:string[];formFie
 
 /** Reads a returned copy: which signature fields are signed and whose SAAR it is. Refuses a different form or person. */
 export async function readReturnedSaarCopy(bytes:Uint8Array,map:SaarFieldMap,request:SaarRequest):Promise<ReturnedSaarCopy>{
+ const{copy}=await readSaarCopyForm(bytes,map);
+ if(copy.email&&copy.email!==lower(request.person.email))throw new Error(`This SAAR is for ${copy.email}, not ${request.person.email}. Choose the copy for ${saarRequestLabel(request)}.`);
+ return copy;
+}
+
+/** Reads any SAAR PDF against this system's form map: its signature fields, which are signed, and the person fields it holds. */
+export async function readSaarCopyForm(bytes:Uint8Array,map:SaarFieldMap):Promise<{copy:ReturnedSaarCopy;form?:SaarFormFields}>{
  if(!bytes.length||bytes.length>25*1024*1024)throw new Error('Choose a signed SAAR PDF of up to 25 MB.');
  const fields=await readSaarSignatureFields(bytes),names=fields.map(field=>field.name),missing=Object.values(map).filter((name):name is string=>!!name&&!names.includes(name));
  if(missing.length)throw new Error(`This PDF is not this system's DD 2875: it has no signature field named ${missing.map(name=>`"${name}"`).join(', ')}.`);
- const read=await readSaarFormFields(bytes).catch(()=>undefined),email=read?.email?.trim().toLowerCase();
- if(email&&email!==lower(request.person.email))throw new Error(`This SAAR is for ${email}, not ${request.person.email}. Choose the copy for ${saarRequestLabel(request)}.`);
- return{bytes,signedFieldNames:fields.filter(field=>field.signed).map(field=>field.name),formFieldOrder:names,...(email?{email}:{})};
+ const form=await readSaarFormFields(bytes).catch(()=>undefined),email=form?.email?.trim().toLowerCase();
+ return{copy:{bytes,signedFieldNames:fields.filter(field=>field.signed).map(field=>field.name),formFieldOrder:names,...(email?{email}:{})},...(form?{form}:{})};
 }
 
 /** Applies a stored copy to the request: records it and moves the request to the first unsigned stage. */

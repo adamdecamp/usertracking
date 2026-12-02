@@ -170,3 +170,48 @@ export function saarRequestWaitingOn(request:SaarRequest,stageLabel:(stage:SaarS
 }
 
 export const saarRequestLabel=(request:SaarRequest)=>`${request.person.last}, ${request.person.first}${request.person.middle?` ${request.person.middle}`:''} (${request.person.organization})`;
+
+/** Days without a reply after which a request's signer is due a follow-up. */
+export const saarFollowUpDays=3;
+
+/** The drafts prepared for the request's current stage since it reached that stage, oldest first. */
+const draftsForStage=(request:SaarRequest,stage:SaarStageKey)=>request.drafts.filter(item=>item.stage===stage&&Date.parse(item.at)>=Date.parse(request.stageSince));
+
+/** The first draft sent for this stage while the request has waited on it, so a later draft reads as a follow-up. */
+export function firstSaarDraftForStage(request:SaarRequest,stage:SaarStageKey):SaarRequestDraft|undefined{
+ return request.stage===stage?draftsForStage(request,stage)[0]:undefined;
+}
+
+/** The latest draft for the stage the request waits on. */
+export function lastSaarDraftForStage(request:SaarRequest):SaarRequestDraft|undefined{
+ return request.stage==='complete'?undefined:draftsForStage(request,request.stage).at(-1);
+}
+
+/**
+ * Whether the open request needs a nudge: it has waited on the same stage for saarFollowUpDays since the last draft for
+ * that stage, or since it reached the stage when nothing has been sent yet.
+ */
+export function saarFollowUpDue(request:SaarRequest,now:Date):boolean{
+ if(request.status!=='open'||request.stage==='complete')return false;
+ const since=Date.parse(lastSaarDraftForStage(request)?.at??request.stageSince);
+ return now.getTime()-since>=saarFollowUpDays*86_400_000;
+}
+
+export type SaarQueueLine={waitingOn:string;count:number;oldestDays:number;followUps:number};
+
+/** Open requests grouped by who they wait on, longest wait first, for the tracker's summary line. */
+export function saarQueueSummary(requests:readonly SaarRequest[],now:Date,stageLabel:(stage:SaarStageKey)=>string):SaarQueueLine[]{
+ const lines=new Map<string,SaarQueueLine>();
+ for(const request of requests){
+  if(request.status!=='open')continue;
+  const waitingOn=saarRequestWaitingOn(request,stageLabel),line=lines.get(waitingOn)??{waitingOn,count:0,oldestDays:0,followUps:0};
+  line.count+=1;line.oldestDays=Math.max(line.oldestDays,daysAtSaarStage(request,now));if(saarFollowUpDue(request,now))line.followUps+=1;
+  lines.set(waitingOn,line);
+ }
+ return [...lines.values()].sort((left,right)=>right.oldestDays-left.oldestDays||left.waitingOn.localeCompare(right.waitingOn));
+}
+
+/** The open request for this official email, if any, so one person never has two SAARs in flight. */
+export function openSaarRequestFor(requests:readonly SaarRequest[],email:string):SaarRequest|undefined{
+ const wanted=email.trim().toLowerCase();return requests.find(request=>request.status==='open'&&request.person.email===wanted);
+}
