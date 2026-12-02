@@ -42,7 +42,7 @@
     "eslint-config-next": "workspace:16.3.6",
     "react-server-dom-webpack": "19.3.1",
     "typescript": "5.9.3",
-    "vinext": "1.4.6",
+    "vinext": "1.4.7",
     "vite": "8.4.0",
     "wrangler": "4.168.0"
   },
