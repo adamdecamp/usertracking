@@ -64,7 +64,7 @@ import {officialEmailUpdate} from './user-update-utils';
 import {requirementAppliesToUser} from './user-requirements';
 import {applicationVersion,complianceRuleSetVersion,evidenceValidationCacheVersion} from './version';
 import {applySyncArtifactProvenance,automaticDatabaseCompressionCandidateIds,clearComplianceNotificationHistory,duplicateContentGroups,evidenceAssociationMatchesTransfer,isComplianceNotificationChange,newestSaarAccountState,proposedNewUserArtifacts,reactivationSaarEligibility,reconcileEvidence,reconciliationIncludesEvidence,recordComplianceNotificationHistory,recordIndividualComplianceNotificationHistory,removePreflightArchivedArtifacts,requiresSaarFormClassification,saarAccountMetadata,saarAccountMetadataChanged,sameYearSupportingEvidenceEligible,shouldDisableUserFromSaarState,type ReconciliationIssue} from './workflow-utils';
-import type {Artifact,ChangeRecord,RecognitionAlias,SystemRecord,UserRecord} from './domain/tracker-models';import type {SaarRequest} from './domain/saar-requests';
+import type {Artifact,ChangeRecord,RecognitionAlias,SystemRecord,UserRecord} from './domain/tracker-models';import {saarRequestLimit,withinSaarRequestLimit,type SaarRequest} from './domain/saar-requests';
 import {decodeTrackerManifest,stripDemoData} from './application/manifest-service';
 
 import {calendarDateIn,calendarDateLabel,complianceTimeZoneFor,isValidTimeZone,registerSystemTimeZones} from './compliance-time-zone';
@@ -615,7 +615,7 @@ function duplicateArchiveCandidates(usersToCheck:UserRecord[],evidence:ScannedEv
     const root=rootFor(systemId),previous=systems.find(item=>item.id===systemId);
     if(!root||!previous)throw new Error('The information system folder is not mapped.');
     if(trackerWindow().__activeSystemId!==systemId)throw new Error('Select this information system on the main page before changing its SAAR requests.');
-    const updated:SystemRecord={...previous};if(requests.length)updated.saarRequests=requests;else delete updated.saarRequests;
+    const kept=withinSaarRequestLimit(requests),updated:SystemRecord={...previous};if(kept.requests.length)updated.saarRequests=kept.requests;else delete updated.saarRequests;if(kept.removed)audit+=`; removed the ${kept.removed} SAAR request${kept.removed===1?'':'s'} that ended longest ago to stay within ${saarRequestLimit}`;
     const nextSystems=systems.map(item=>item.id===systemId?updated:item);
     await writeSystemManifest(root,systemId,nextSystems,users);setSystems(nextSystems);warnAuditFailure(await appendAudit(audit,systemId));
    }

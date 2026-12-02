@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {cancelSaarRequest,createSaarRequest,daysAtSaarStage,decodeSaarRequests,newSaarRequestProblems,saarRequestLabel,saarRequestWaitingOn,type NewSaarRequest} from '../app/domain/saar-requests.ts';
+import {cancelSaarRequest,createSaarRequest,daysAtSaarStage,decodeSaarRequests,newSaarRequestProblems,saarRequestLabel,saarRequestLimit,saarRequestWaitingOn,withinSaarRequestLimit,type NewSaarRequest} from '../app/domain/saar-requests.ts';
 
 const input:NewSaarRequest={person:{last:' Rivera ',first:'Ana',middle:'M',organization:'Example Org',email:'Ana.Rivera@Example.test',designation:'CIV'},accountType:'Privileged',privilegedTypes:['Admin','Admin',' CM '],justification:'Needs admin access\r\nfor the lab.'};
 const context={id:'saar-1',now:'2026-12-01T15:00:00.000Z',actor:'Synthetic Operator'};
@@ -81,4 +81,17 @@ test('User Administration lists SAAR Requests for everyone; only Full Access see
  assert.match(component,/\{canWrite&&!draft&&<button[\s\S]*?>Start SAAR Request…<\/button>\}/);
  assert.match(component,/\{canWrite&&<td>\{request\.status==='open'&&/);
  assert.match(page,/async function saveSaarRequests\(systemId:string,requests:SaarRequest\[\],audit:string\)\{[\s\S]*?await writeSystemManifest\(root,systemId,nextSystems,users\);setSystems\(nextSystems\);warnAuditFailure\(await appendAudit\(audit,systemId\)\)/);
+});
+
+test('a full system drops the requests that ended longest ago, never one still open',()=>{
+ const day=(n:number)=>new Date(Date.UTC(2026,0,1)+n*86_400_000).toISOString();
+ const requests=Array.from({length:saarRequestLimit},(_,index)=>{const request=createSaarRequest(input,{...context,id:`saar-${index}`,now:day(0)});return index<3?cancelSaarRequest(request,{now:day(10-index),actor:context.actor,reason:'Duplicate'}):request});
+ assert.deepEqual(withinSaarRequestLimit(requests),{requests,removed:0},'a list within the limit is kept whole');
+ const added=[...requests,createSaarRequest(input,{...context,id:'saar-new'}),createSaarRequest(input,{...context,id:'saar-new-2'})];
+ const kept=withinSaarRequestLimit(added);
+ assert.equal(kept.removed,2);assert.equal(kept.requests.length,saarRequestLimit);
+ assert.deepEqual(added.filter(request=>!kept.requests.includes(request)).map(request=>request.id),['saar-1','saar-2'],'the two that ended first go');
+ assert.ok(decodeSaarRequests(kept.requests),'the kept list still decodes');
+ const allOpen=Array.from({length:saarRequestLimit+1},(_,index)=>createSaarRequest(input,{...context,id:`open-${index}`}));
+ assert.throws(()=>withinSaarRequestLimit(allOpen),/already has 2,000 open SAAR requests/);
 });
