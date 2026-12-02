@@ -18,17 +18,18 @@ export function unsignedEvidenceMessage(filename:string,kind:string){
 const latin1=new TextDecoder('latin1');
 
 /**
- * True when the raw PDF holds a completed signature dictionary: a numeric /ByteRange of two ranges with a gap
- * for the signature, and /Contents. An unfilled signature field has no /ByteRange, and a signature being
- * prepared has placeholder text instead of numbers. Encryption never covers these numbers, so this also works
- * for an encrypted PDF.
+ * True when the raw PDF holds a completed signature: a numeric /ByteRange whose two ranges describe this file.
+ * The first range starts at the beginning, both lie inside the file, and the gap between them is exactly the
+ * hex /Contents string, `<` to `>`. An unfilled signature field has no /ByteRange, a signature being prepared has
+ * placeholder text instead of numbers, and ranges copied as text from another file do not frame a hex string
+ * here. Encryption never covers these numbers or that string, so this also works for an encrypted PDF.
  */
 export function rawPdfHasSignature(bytes:Uint8Array):boolean{
  const text=latin1.decode(bytes),byteRange=/\/ByteRange\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*\]/g;
- if(!text.includes('/Contents'))return false;
  for(const match of text.matchAll(byteRange)){
   const[first,firstLength,second,secondLength]=match.slice(1,5).map(Number);
-  if(firstLength>0&&secondLength>0&&second>first+firstLength)return true;
+  if(first!==0||firstLength<=0||secondLength<=0||second<firstLength+2||second+secondLength>bytes.length)continue;
+  if(/^<[0-9A-Fa-f\s]*>$/.test(text.slice(firstLength,second)))return true;
  }
  return false;
 }
