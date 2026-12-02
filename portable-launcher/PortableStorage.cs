@@ -3255,8 +3255,8 @@ internal sealed partial class PortableStorage : IDisposable
         if (version == 3) { value["version"] = 4;version = 4; }
         if (version == 4) { value["version"] = 5;value["minimumApplicationVersion"] = CurrentApplicationVersion;value["lastWriterVersion"] = CurrentApplicationVersion;version = 5; }
         if (version == 5) { value["version"] = 6;value["recognitionAliases"] = new object[0];version = 6; }
-        if (version == 6) { value["version"] = 7;version = 7; }if (version == 7) { value["version"] = 8;version = 8; }if (version == 8) { value["version"] = 9;version = 9; }if (version == 9) { value["version"] = 10;version = 10; } // v7 adds optional systems[].timeZone, v8 optional systems[].organizationContacts, v9 optional systems[].pendingEvidenceMoves, and v10 optional users[].complianceLog; older clients drop them, so they must refuse newer versions.
-        if (version != 10 || !value.ContainsKey("systems") || !value.ContainsKey("users") || !value.ContainsKey("recognitionAliases")) throw new InvalidDataException("The database manifest format is invalid or uses a newer unsupported schema.");
+        if (version == 6) { value["version"] = 7;version = 7; }if (version == 7) { value["version"] = 8;version = 8; }if (version == 8) { value["version"] = 9;version = 9; }if (version == 9) { value["version"] = 10;version = 10; }if (version == 10) { value["version"] = 11;version = 11; } // v7 adds optional systems[].timeZone, v8 optional systems[].organizationContacts, v9 optional systems[].pendingEvidenceMoves, v10 optional users[].complianceLog, and v11 optional systems[].saarRequests; older clients drop them, so they must refuse newer versions.
+        if (version != 11 || !value.ContainsKey("systems") || !value.ContainsKey("users") || !value.ContainsKey("recognitionAliases")) throw new InvalidDataException("The database manifest format is invalid or uses a newer unsupported schema.");
         string minimumVersion = RequiredBoundedString(value, "minimumApplicationVersion", 40, false, "database"), lastWriterVersion = RequiredBoundedString(value, "lastWriterVersion", 40, false, "database");
         if (CompareApplicationVersions(minimumVersion, CurrentApplicationVersion) > 0) throw new InvalidDataException("This shared system requires R.A.P.T.O.R. " + CleanLine(minimumVersion, 40) + " or newer. Install the current approved release before opening this system.");
         if (!ValidApplicationVersion(lastWriterVersion)) throw new InvalidDataException("The database manifest contains an invalid writer version.");
@@ -3266,7 +3266,7 @@ internal sealed partial class PortableStorage : IDisposable
         foreach (object raw in systems)
         {
             Dictionary<string, object> system = ObjectDictionary(raw);string id = RequiredBoundedString(system, "id", 100, false, "system"), name = RequiredBoundedString(system, "name", 200, false, "system");
-            RequiredBoundedString(system, "type", 200, true, "system");RequiredBoundedString(system, "organization", 200, true, "system");RequiredBoolean(system, "archived", "system");ValidateSystemTimeZone(system);ValidateSystemOrganizationContacts(system);ValidateSystemPendingEvidenceMoves(system);
+            RequiredBoundedString(system, "type", 200, true, "system");RequiredBoundedString(system, "organization", 200, true, "system");RequiredBoolean(system, "archived", "system");ValidateSystemTimeZone(system);ValidateSystemOrganizationContacts(system);ValidateSystemPendingEvidenceMoves(system);ValidateSystemSaarRequests(system);
             if (!systemIds.Add(id)) throw new InvalidDataException("The database contains a duplicate system ID: " + CleanLine(id, 100) + ".");
             if (String.IsNullOrWhiteSpace(name)) throw new InvalidDataException("A system name cannot be blank.");
         }

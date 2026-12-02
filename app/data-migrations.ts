@@ -5,11 +5,12 @@ import {applicationVersion} from './version.ts';
 /**
  * v7 adds an optional per-system `timeZone`; v8 adds optional per-system
  * `organizationContacts`; v9 adds optional per-system `pendingEvidenceMoves`;
- * v10 adds optional per-user `complianceLog` (compliance history).
+ * v10 adds optional per-user `complianceLog` (compliance history); v11 adds optional
+ * per-system `saarRequests` (DD 2875 requests in progress).
  * Older clients rebuild records field by field and would silently drop
  * these, so they must refuse newer databases rather than open them.
  */
-export const currentManifestVersion=10;
+export const currentManifestVersion=11;
 export const currentBackupVersion=1;
 export const currentAuditVersion=1;
 export const currentSyncIndexVersion=1;
@@ -114,6 +115,19 @@ export function rollbackManifestV10ToV9(value:unknown):JsonRecord|undefined{
  const input=clone(value);
  if(Array.isArray(input.users))input.users=input.users.map(user=>{if(!record(user))return user;const rest={...user};delete rest.complianceLog;return rest});
  input.version=9;return input;
+}
+
+/**
+ * Explicit rollback for the additive v11 SAAR requests. Refuses while any system
+ * has a SAAR request, open or ended, because v10 would forget it; otherwise drops
+ * only the empty field.
+ */
+export function rollbackManifestV11ToV10(value:unknown):JsonRecord|undefined{
+ if(!record(value)||value.version!==11)return;
+ if(Array.isArray(value.systems)&&value.systems.some(system=>record(system)&&Array.isArray(system.saarRequests)&&system.saarRequests.length>0))return;
+ const input=clone(value);
+ if(Array.isArray(input.systems))input.systems=input.systems.map(system=>{if(!record(system))return system;const rest={...system};delete rest.saarRequests;return rest});
+ input.version=10;return input;
 }
 
 export function migrateBackupPayload(value:unknown):JsonRecord|undefined{

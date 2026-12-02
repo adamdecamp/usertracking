@@ -2,6 +2,7 @@ import {migrateManifestPayload} from '../data-migrations';
 import {isValidTimeZone} from '../compliance-time-zone';
 import {decodeOrganizationContacts} from '../domain/organization-contacts';
 import {decodePendingEvidenceMoves} from '../domain/pending-evidence-moves';
+import {decodeSaarRequests} from '../domain/saar-requests';
 import {decodeComplianceLog} from '../domain/compliance-log';
 import {artifactKinds,canonicalArtifactKind} from '../filename-utils';
 import {validManifestArtifactPath} from '../manifest-validation';
@@ -27,8 +28,9 @@ export function decodeTrackerManifest(value:unknown):TrackerDatabase|undefined{
   if(s.timeZone!==undefined&&!isValidTimeZone(s.timeZone))return;
   const organizationContacts=s.organizationContacts===undefined?undefined:decodeOrganizationContacts(s.organizationContacts);if(s.organizationContacts!==undefined&&!organizationContacts)return;
   const pendingEvidenceMoves=s.pendingEvidenceMoves===undefined?undefined:decodePendingEvidenceMoves(s.pendingEvidenceMoves);if(s.pendingEvidenceMoves!==undefined&&!pendingEvidenceMoves)return;
+  const saarRequests=s.saarRequests===undefined?undefined:decodeSaarRequests(s.saarRequests);if(s.saarRequests!==undefined&&!saarRequests)return;
   // R.A.P.T.O.R. keeps one system and has no archive, so a system an earlier release archived opens as active and is saved that way.
-  systems.push({id:s.id,name:s.name,type:s.type,organization:s.organization,archived:false,...(s.timeZone!==undefined?{timeZone:s.timeZone}:{}),...(organizationContacts?{organizationContacts}:{}),...(pendingEvidenceMoves?.length?{pendingEvidenceMoves}:{})});
+  systems.push({id:s.id,name:s.name,type:s.type,organization:s.organization,archived:false,...(s.timeZone!==undefined?{timeZone:s.timeZone}:{}),...(organizationContacts?{organizationContacts}:{}),...(pendingEvidenceMoves?.length?{pendingEvidenceMoves}:{}),...(saarRequests?.length?{saarRequests}:{})});
  }
  const ids=new Set(systems.map(system=>system.id)),users:UserRecord[]=[];
  for(const item of raw.users){
