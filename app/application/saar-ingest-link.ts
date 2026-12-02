@@ -2,6 +2,7 @@ import {sha256Bytes} from '../backup-utils.ts';
 import {saarRequestLabel,type SaarRequest} from '../domain/saar-requests.ts';
 import {saarStageLabels,type SaarFieldMap} from '../domain/saar-stages.ts';
 import type {Artifact,UserRecord} from '../domain/tracker-models.ts';
+import {inspectEvidenceBytes} from '../evidence-validation.ts';
 import {canonicalArtifactKind} from '../filename-utils.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
 import {readReturnedSaarCopy,storeSaarCopy,withReturnedSaarCopy} from './saar-routing.ts';
@@ -21,11 +22,12 @@ export function saarRequestUser(request:SaarRequest,users:readonly UserRecord[],
 /**
  * SAARs that Sync, Outlook intake or a manual add filed on each open request's person and that the request has not
  * recorded yet. Only SAARs stored after the request started count, so a person's earlier SAAR never moves a new request.
+ * A request that is already complete is left to Close Out, which files and finds its SAAR itself.
  */
 export function ingestedSaarCandidates(requests:readonly SaarRequest[],users:readonly UserRecord[],systemId:string):IngestedSaarCandidate[]{
  const candidates:IngestedSaarCandidate[]=[];
  for(const request of requests){
-  if(request.status!=='open')continue;
+  if(request.status!=='open'||request.stage==='complete')continue;
   const user=saarRequestUser(request,users,systemId);if(!user)continue;
   const recorded=new Set(request.copies.flatMap(copy=>[copy.sha256,...(copy.evidence?[`file:${lower(copy.evidence)}`]:[])])),started=Date.parse(request.created);
   for(const artifact of user.artifacts){
@@ -44,8 +46,10 @@ export type IngestLinkResult={request:SaarRequest;audit:string;message:string};
  * system's form and this person's SAAR, keeps a copy with the request, and moves the request to the first unsigned stage.
  */
 export async function linkIngestedSaar(send:SaarFormRequest,request:SaarRequest,candidate:IngestedSaarCandidate,map:SaarFieldMap,readEvidence:(path:string,name:string)=>Promise<Uint8Array>,at:string,by:string):Promise<IngestLinkResult>{
- const{artifact}=candidate,bytes=await readEvidence(artifact.path,artifact.filename);
- if(await sha256Bytes(bytes)!==artifact.sha256.toLowerCase())throw new Error(`${artifact.filename} no longer matches the SHA-256 recorded when it was filed.`);
+ const{artifact}=candidate,filed=await readEvidence(artifact.path,artifact.filename);
+ // Sync records the hash of the file as stored, usually a .pdf.zip; the request keeps the SAAR PDF inside it.
+ if(await sha256Bytes(filed)!==artifact.sha256.toLowerCase())throw new Error(`${artifact.filename} no longer matches the SHA-256 recorded when it was filed.`);
+ let bytes:Uint8Array;try{bytes=inspectEvidenceBytes(artifact.filename,filed).pdfBytes}catch(caught){throw new Error(`${artifact.filename} could not be opened: ${caught instanceof Error?caught.message:'it is not a PDF or a ZIP with one PDF.'}`)}
  const read=await readReturnedSaarCopy(bytes,map,request),stored=await storeSaarCopy(send,request,bytes);
  const next=withReturnedSaarCopy(request,stored,read,map,at,by,{evidence:artifact.filename,userId:candidate.userId});
  const signed=next.copies.at(-1)!.signedStages.map(stage=>saarStageLabels[stage]).join(', ')||'no mapped signature',now=next.stage==='complete'?'ready to close out':`waiting on ${saarStageLabels[next.stage]}`;

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
+import {zipSync} from 'fflate';
 import {PDFDocument,PDFHexString,PDFString} from 'pdf-lib';
 import {sha256Bytes} from '../app/backup-utils.ts';
 import {ingestedSaarCandidates,linkIngestedSaar,linkIngestedSaars,saarRequestUser} from '../app/application/saar-ingest-link.ts';
@@ -76,4 +77,22 @@ test('Full Access links ingested SAARs when SAAR Requests opens and on request; 
  assert.match(component,/if\(!send\|\|!readEvidence\|\|!map\|\|!canWrite\)return;/,'Read-Only Access never links');
  assert.match(component,/>Check Ingested SAARs<\/button>\}/);
  assert.match(validation,/OptionalBoundedString\(copy, "evidence", 260, "SAAR request copy"\);/);
+});
+
+test('a SAAR filed as a .pdf.zip is checked against the hash of the ZIP and linked from the PDF inside it',async()=>{
+ const pdf=await makeSaar([signatureNames[0]],'ana.rivera@example.test'),zip=zipSync({'Rivera_Ana_(Example Org)_GEN_SAAR_02DEC2026.pdf':pdf}),zipHash=await sha256Bytes(zip),pdfHash=await sha256Bytes(pdf);
+ const users=[user('u-1','ana.rivera@example.test',[saar('Rivera_Ana_(Example Org)_GEN_SAAR_02DEC2026.pdf.zip','2026-12-02T00:00:00.000Z',zipHash)])],stored:Uint8Array[]=[];
+ const send=async(_action:string,init?:RequestInit)=>{stored.push(new Uint8Array(await new Response(init?.body).arrayBuffer()));return new Response(JSON.stringify({filename:'01.pdf',sha256:pdfHash,size:pdf.length}),{headers:{'Content-Type':'application/json'}})};
+ const[candidate]=ingestedSaarCandidates([newPerson],users,'sys');
+ const result=await linkIngestedSaar(send,newPerson,candidate,map,async()=>zip,'2026-12-03T00:00:00.000Z',actor);
+ assert.deepEqual(stored[0],pdf,'the request keeps the SAAR PDF, not the ZIP');
+ assert.equal(result.request.copies[0].evidence,'Rivera_Ana_(Example Org)_GEN_SAAR_02DEC2026.pdf.zip');
+ assert.equal(result.request.stage,'securityManager');
+ await assert.rejects(linkIngestedSaar(send,newPerson,{...candidate,artifact:{...candidate.artifact,sha256:pdfHash}},map,async()=>zip,started,actor),/no longer matches the SHA-256 recorded/,'the recorded hash is the stored ZIP\'s');
+});
+
+test('a request that is already complete is left to Close Out',()=>{
+ const users=[user('u-1','ana.rivera@example.test',[saar('new.pdf','2026-12-02T00:00:00.000Z')])];
+ assert.equal(ingestedSaarCandidates([newPerson],users,'sys').length,1);
+ assert.deepEqual(ingestedSaarCandidates([{...newPerson,stage:'complete'}],users,'sys'),[]);
 });
