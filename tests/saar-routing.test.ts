@@ -80,7 +80,7 @@ test('a returned copy of another form or another person is refused',async()=>{
 test('storing a copy sends its SHA-256 and accepts only the launcher\'s matching confirmation',async()=>{
  const bytes=await makeCopy([]),hash=await sha256Bytes(bytes),actions:string[]=[];
  const reply=(value:unknown)=>async(action:string)=>{actions.push(action);return new Response(JSON.stringify(value),{headers:{'Content-Type':'application/json'}})};
- assert.deepEqual(await storeSaarCopy(reply({filename:'01.pdf',sha256:hash,size:bytes.length}),request,bytes),{filename:'01.pdf',sha256:hash});
+ assert.deepEqual(await storeSaarCopy(reply({filename:'01.pdf',sha256:hash,size:bytes.length}),request,bytes),{filename:'01.pdf',sha256:hash,size:bytes.length},'the size stored is kept for the draft size limit');
  assert.equal(actions[0],`saar-copy?request=req-1&sha256=${hash}`);
  await assert.rejects(storeSaarCopy(reply({filename:'01.pdf',sha256:'0'.repeat(64)}),request,bytes),/did not confirm/);
  await assert.rejects(storeSaarCopy(reply({filename:'../x.pdf',sha256:hash}),request,bytes),/did not confirm/);

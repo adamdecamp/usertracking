@@ -7,16 +7,25 @@ import {saarCopyAttachmentName,suggestedSaarRecipient,withSaarDraft} from './saa
 
 /** Most SAARs one account-creation draft attaches; the launcher refuses more. */
 export const maxSaarCopiesPerDraft=25;
+/** Most bytes of SAARs one draft carries, so it stays within common mail size limits; the launcher refuses over 50 MB. */
+export const maxSaarDraftBytes=20*1024*1024;
+/** The size assumed for a copy stored before sizes were kept. */
+export const assumedSaarCopyBytes=2*1024*1024;
+
+/** Bytes the request's latest copy adds to a draft. */
+export function saarDraftBytes(request:SaarRequest):number{return request.copies.at(-1)?.size??assumedSaarCopyBytes}
 
 /** The SAARs that go to one account creator in one Outlook draft. */
-export type AccountCreationBatch={key:string;to:string;organization:string;delegated:boolean;requests:SaarRequest[]};
+export type AccountCreationBatch={key:string;to:string;organization:string;delegated:boolean;requests:SaarRequest[];bytes:number;
+ /** False when an older copy without a recorded size was counted at the assumed 2 MB, so bytes is only an upper guess. */
+ sizeKnown:boolean};
 
 const lower=(value:string)=>value.trim().toLowerCase();
 
 /**
  * Groups every open request that has its approvals and has not yet been sent for account creation by who creates the
  * account: a delegated organization's return address, or the system owner's System Administrator contact. Each group
- * becomes one draft, split at 25 SAARs. A group with no known recipient has a blank To for the operator to fill in;
+ * becomes one draft, split at 25 SAARs or about 20 MB of attachments. A group with no known recipient has a blank To for the operator to fill in;
  * requests already sent are followed up by accountCreationFollowUps.
  */
 export function accountCreationBatches(requests:readonly SaarRequest[],contacts:readonly OrganizationContact[],systemOrganization:string):AccountCreationBatch[]{
@@ -42,10 +51,14 @@ function groupedBatches(requests:readonly SaarRequest[],recipient:(request:SaarR
  }
  const batches:AccountCreationBatch[]=[];
  for(const [key,group] of [...groups.entries()].sort(([,left],[,right])=>left.organization.localeCompare(right.organization)||left.to.localeCompare(right.to))){
-  for(let start=0;start<group.requests.length;start+=maxSaarCopiesPerDraft){
-   const part=Math.floor(start/maxSaarCopiesPerDraft);
-   batches.push({key:`${key}#${part}`,to:group.to,organization:group.organization,delegated:group.delegated,requests:group.requests.slice(start,start+maxSaarCopiesPerDraft)});
+  let part=0,current:SaarRequest[]=[],bytes=0;
+  const close=()=>{if(current.length)batches.push({key:`${key}#${part++}`,to:group.to,organization:group.organization,delegated:group.delegated,requests:current,bytes,sizeKnown:current.every(request=>request.copies.at(-1)?.size!==undefined)});current=[];bytes=0};
+  for(const request of group.requests){
+   const size=saarDraftBytes(request);
+   if(current.length>=maxSaarCopiesPerDraft||(current.length>0&&bytes+size>maxSaarDraftBytes))close();
+   current.push(request);bytes+=size;
   }
+  close();
  }
  return batches;
 }

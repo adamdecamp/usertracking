@@ -95,3 +95,10 @@ test('a full system drops the requests that ended longest ago, never one still o
  const allOpen=Array.from({length:saarRequestLimit+1},(_,index)=>createSaarRequest(input,{...context,id:`open-${index}`}));
  assert.throws(()=>withinSaarRequestLimit(allOpen),/already has 2,000 open SAAR requests/);
 });
+
+test('a stored copy keeps its size, and an invalid size is refused',()=>{
+ const request={...createSaarRequest(input,context),copies:[{filename:'01.pdf',sha256:'a'.repeat(64),received:context.now,receivedBy:context.actor,signedStages:[],size:1_234_567}]};
+ assert.equal(decodeSaarRequests([request])?.[0].copies[0].size,1_234_567);
+ const withoutSize={filename:'01.pdf',sha256:'a'.repeat(64),received:context.now,receivedBy:context.actor,signedStages:[]};assert.equal(decodeSaarRequests([{...request,copies:[withoutSize]}])?.[0].copies[0].size,undefined,'older copies without a size still load');
+ for(const size of [0,-1,1.5,'12',26*1024*1024])assert.equal(decodeSaarRequests([{...request,copies:[{...request.copies[0],size}]}]),undefined,`size ${String(size)} is refused`);
+});
