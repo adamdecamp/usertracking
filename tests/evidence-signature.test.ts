@@ -101,18 +101,26 @@ test('an unsigned upload is refused as soon as it is chosen',async()=>{
 });
 
 test('evidence already recorded for a user is recognized by filename or path',()=>{
- const keys=recordedEvidenceKeys([{artifacts:[{filename:'Shaw_Vivian_(GOV)_User_Agreement_08JAN2026.pdf.zip',path:'Organizations/GOV/GOV User Agreement/Shaw_Vivian_(GOV)_User_Agreement_08JAN2026.pdf.zip'}]}]);
- assert.equal(isRecordedEvidence(keys,'shaw_vivian_(gov)_user_agreement_08jan2026.pdf.zip','Organizations/GOV/Moved/x.pdf.zip'),true);
- assert.equal(isRecordedEvidence(keys,'REWORK_Shaw_Vivian_(GOV)_User_Agreement_08JAN2026.pdf.zip',''),true);
- assert.equal(isRecordedEvidence(keys,'other.pdf.zip','Organizations\\GOV\\GOV User Agreement\\Shaw_Vivian_(GOV)_User_Agreement_08JAN2026.pdf.zip'),true);
- assert.equal(isRecordedEvidence(keys,'Shaw_Vivian_(GOV)_User_Agreement_09FEB2026.pdf','Organizations/GOV/Shaw_Vivian_(GOV)_User_Agreement_09FEB2026.pdf'),false);
+ const keys=recordedEvidenceKeys([{systemId:'system-a',artifacts:[{filename:'Shaw_Vivian_(GOV)_User_Agreement_08JAN2026.pdf.zip',path:'Organizations/GOV/GOV User Agreement/Shaw_Vivian_(GOV)_User_Agreement_08JAN2026.pdf.zip'}]}]);
+ assert.equal(isRecordedEvidence(keys,'system-a','shaw_vivian_(gov)_user_agreement_08jan2026.pdf.zip','Organizations/GOV/Moved/x.pdf.zip'),true);
+ assert.equal(isRecordedEvidence(keys,'system-a','REWORK_Shaw_Vivian_(GOV)_User_Agreement_08JAN2026.pdf.zip',''),true);
+ for(const marked of ['REWORK-Shaw_Vivian_(GOV)_User_Agreement_08JAN2026.pdf.zip','rework Shaw_Vivian_(GOV)_User_Agreement_08JAN2026.pdf.zip','REWORK_REWORK_Shaw_Vivian_(GOV)_User_Agreement_08JAN2026.pdf.zip'])assert.equal(isRecordedEvidence(keys,'system-a',marked,''),true,`${marked} is recorded evidence under any REWORK marker Sync drops`);
+ assert.equal(isRecordedEvidence(keys,'system-a','other.pdf.zip','Organizations\\GOV\\GOV User Agreement\\Shaw_Vivian_(GOV)_User_Agreement_08JAN2026.pdf.zip'),true);
+ assert.equal(isRecordedEvidence(keys,'system-a','Shaw_Vivian_(GOV)_User_Agreement_09FEB2026.pdf','Organizations/GOV/Shaw_Vivian_(GOV)_User_Agreement_09FEB2026.pdf'),false);
+});
+
+test('evidence recorded in one system does not excuse a file of the same name in another',()=>{
+ const filename='Shaw_Vivian_(GOV)_User_Agreement_08JAN2026.pdf.zip',path=`Organizations/GOV/GOV User Agreement/${filename}`,keys=recordedEvidenceKeys([{systemId:'system-a',artifacts:[{filename,path}]}]);
+ assert.equal(isRecordedEvidence(keys,'system-a',filename,path),true);
+ assert.equal(isRecordedEvidence(keys,'system-b',filename,path),false,'the same path in another system is new evidence there');
+ assert.equal(isRecordedEvidence(keys,'system-b',filename,''),false,'the same filename in another system is new evidence there');
 });
 
 test('Sync applies the rule to every file it checks except evidence already recorded',()=>{
  const page=readPageSource(),recheck=readFileSync(new URL('../app/application/evidence-recheck.ts',import.meta.url),'utf8'),storage=readFileSync(new URL('../app/evidence-storage.ts',import.meta.url),'utf8');
  assert.match(page,/const recordedEvidence=useMemo\(\(\)=>recordedEvidenceKeys\(users\),\[users\]\);/);
- assert.match(page,/recheck\(operationSignal=>portableFile\(ref,operationSignal\),cleanName,cleanPath,!isRecordedEvidence\(recordedEvidence,cleanName,cleanPath\),filenameMatchesKind\(withoutReworkMarker\(cleanName\),'SAAR'\)\)/);
- assert.match(page,/validateReadableOrStrictEncryptedEvidence\(inspected,withoutReworkMarker\(cleanName\),path,'',undefined,\{requireSignature:!isRecordedEvidence\(recordedEvidence,cleanName,path\)\}\)/);
+ assert.match(page,/recheck\(operationSignal=>portableFile\(ref,operationSignal\),cleanName,cleanPath,!isRecordedEvidence\(recordedEvidence,dir\.systemId,cleanName,cleanPath\),filenameMatchesKind\(withoutReworkMarker\(cleanName\),'SAAR'\)\)/);
+ assert.match(page,/validateReadableOrStrictEncryptedEvidence\(inspected,withoutReworkMarker\(cleanName\),path,'',undefined,\{requireSignature:!isRecordedEvidence\(recordedEvidence,effectiveSelected,cleanName,path\)\}\)/);
  assert.match(recheck,/checkEvidenceOffThread\(loaded\.bytes,filename,withoutReworkMarker\(filename\),path,rootName,operationSignal,\{requireSignature,readSaarFields\}\)/);
  assert.match(storage,/organization:user\.organization,kind\},\{requireSignature:true\}\)/,'a stored upload must be signed');
 });
