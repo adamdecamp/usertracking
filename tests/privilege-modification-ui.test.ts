@@ -14,7 +14,8 @@ test('privilege modification accepts an operator-entered Privileged User Type',(
 });
 
 test('the User Record window closes once an update is stored, and stays open when it fails',()=>{
- assert.match(page,/onSave=\{saveUser\} onSaved=\{\(\)=>setModal\(null\)\}/);
+ // It closes to the dashboard, or back to SAAR Requests when File Completed SAAR opened it.
+ assert.match(page,/onSave=\{saveUser\} onSaved=\{\(\)=>setModal\(saarReturn\?'saar-requests':null\)\}/);
  // Both calls sit after the awaited save inside the try, so a failed save leaves the window and the entries in place.
  assert.match(userModal,/await onSave\(updated,`MODIFY USER: [^\n]*\n\s*setDraft\(updated\);\s*\/\/[^\n]*\n\s*notify\(`\$\{updated\.last\}, \$\{updated\.first\} was updated and saved\.[^\n]*'success','User Record Saved'\);onSaved\(\);\s*\}catch\(error\)/);
  assert.match(userModal,/const updated=await onEditInfo\(user,[^\n]*setEditingInfo\(false\);if\(!otherEntriesPending\)onSaved\(\)\}catch\(error\)/);
