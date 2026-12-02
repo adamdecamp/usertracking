@@ -59,9 +59,11 @@ test('closing records the filed SAAR and the user, and still decodes',()=>{
 test('Full Access files the completed SAAR through Add User or the user update, then closes out',()=>{
  const list=readFileSync(new URL('../app/components/SaarRequests.tsx',import.meta.url),'utf8'),page=readFileSync(new URL('../app/page.tsx',import.meta.url),'utf8'),add=readFileSync(new URL('../app/components/AddUser.tsx',import.meta.url),'utf8'),modal=readFileSync(new URL('../app/components/UserModal.tsx',import.meta.url),'utf8');
  assert.match(list,/\{canWrite&&<td>\{request\.status==='open'&&request\.stage==='complete'&&\(saarCloseOutEvidence\(request,users,system\.id\)\?<button[\s\S]*?onClick=\{\(\)=>void closeOut\(request\)\}>Close Out<\/button>:send&&onFileCompletedSaar&&completedSaarCopy\(request\)&&<button[\s\S]*?>File Completed SAAR…<\/button>\)\}/);
- assert.match(page,/onFileCompletedSaar=\{\(userId,file\)=>\{const target=userId\?users\.find\(item=>item\.id===userId\):undefined;setHandoffSaar\(file\);if\(target\)\{setActiveUser\(target\);setModal\('user'\)\}else setModal\('add'\)\}\}/);
- assert.match(page,/<AddUser system=\{system\}[^\n]*?setModal\(null\)\}\} initialSaar=\{handoffSaar\} onInitialSaarUsed=\{\(\)=>setHandoffSaar\(undefined\)\}\/>/);
+ assert.match(page,/onFileCompletedSaar=\{\(userId,file\)=>\{const target=userId\?users\.find\(item=>item\.id===userId\):undefined;setHandoffSaar\(file\);setSaarReturn\(true\);if\(target\)\{setActiveUser\(target\);setModal\('user'\)\}else setModal\('add'\)\}\}/);
+ assert.match(page,/<AddUser system=\{system\}[^\n]*?setModal\(saarReturn\?'saar-requests':null\)\}\} initialSaar=\{handoffSaar\} onInitialSaarUsed=\{\(\)=>setHandoffSaar\(undefined\)\}\/>/);
  assert.match(page,/<UserModal user=\{activeUser\} initialSaar=\{handoffSaar\} onInitialSaarUsed=\{\(\)=>setHandoffSaar\(undefined\)\}/);
+ assert.match(page,/onSaved=\{\(\)=>setModal\(saarReturn\?'saar-requests':null\)\}/,'saving the user returns to SAAR Requests, where Close Out is next');
+ assert.match(page,/if\(saarReturnModal!==modal\)\{setSaarReturnModal\(modal\);if\(modal!=='user'&&modal!=='add'\)setSaarReturn\(false\)\}/,'closing the window without saving forgets the return');
  assert.match(add,/onInitialSaarUsed\?\.\(\);void selectUpload\('SAAR',initialSaar\)/,'Add User reads the SAAR as if the operator dropped it');
  assert.match(modal,/onInitialSaarUsed\?\.\(\);void selectEvidenceUpload\('SAAR',initialSaar\)/,'the user update validates it like any SAAR upload');
 });
@@ -74,4 +76,9 @@ test('a completed request keeps returned copies and history but has nothing left
 test('two active users with the same name and organization are told apart by email when starting a request',()=>{
  const list=readFileSync(new URL('../app/components/SaarRequests.tsx',import.meta.url),'utf8');
  assert.match(list,/twin=active\.some\(other=>other\.id!==user\.id&&[^\n]*?\.toLowerCase\(\)===label\.toLowerCase\(\)\);return <option key=\{user\.id\} value=\{user\.id\}>\{twin&&user\.email\?`\$\{label\} · \$\{user\.email\}`:label\}<\/option>/);
+});
+
+test('the SAAR request table fits the SAAR Requests window instead of the directory table width',()=>{
+ const css=readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
+ assert.match(css,/\.saar-request-table\{min-width:0\}\.saar-request-table small\{overflow-wrap:anywhere\}/,'the global table min-width would push Actions off the window');
 });
