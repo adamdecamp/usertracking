@@ -555,11 +555,17 @@ internal sealed partial class PortableStorage : IDisposable
     public string StageOutlookTemplateAttachment(string systemId, string templateType)
     {
         string source;
+        // The system's blank DD 2875 is read only after its SHA-256 still matches the one recorded at setup.
+        if (String.Equals(templateType, "saar-form", StringComparison.Ordinal)) return StageOutlookAttachmentBytes(ReadSaarFile(systemId, null, null), SaarFormFilename);
         if (String.Equals(templateType, "8140-qualification-memo", StringComparison.Ordinal)) source = Resolve8140QualificationMemoTemplate(systemId);
         else if (String.Equals(templateType, "user-agreement", StringComparison.Ordinal)) source = ResolveUserAgreementTemplate(systemId);
         else throw new InvalidDataException("The requested Outlook template type is invalid.");
-        byte[] bytes = ReadAllBytesWithRetry(source, EvidenceLimit);
-        string directory = Path.Combine(Path.GetTempPath(), "RAPTOR", "Outlook Attachments", Guid.NewGuid().ToString("N")), destination = Path.Combine(directory, Path.GetFileName(source));
+        return StageOutlookAttachmentBytes(ReadAllBytesWithRetry(source, EvidenceLimit), Path.GetFileName(source));
+    }
+
+    private string StageOutlookAttachmentBytes(byte[] bytes, string filename)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "RAPTOR", "Outlook Attachments", Guid.NewGuid().ToString("N")), destination = Path.Combine(directory, filename);
         try
         {
             Directory.CreateDirectory(directory);

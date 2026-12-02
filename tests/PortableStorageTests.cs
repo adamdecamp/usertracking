@@ -255,6 +255,36 @@ internal static class PortableStorageTests
         Assert(refuses(request => request["delegatedTo"] = new Dictionary<string, object> { { "organization", "Partner Org" }, { "email", "nobody" } }) && refuses(request => request["delegatedTo"] = new Dictionary<string, object> { { "organization", " " }, { "email", "accounts@partner.example.test" } }) && refuses(request => request["delegatedTo"] = "Partner Org"), "A delegated organization needs a name and a valid return address.");
     }
 
+    private static void RunSaarCopies(PortableStorage storage, string sharedRoot)
+    {
+        Func<Action, bool> rejected = action => { try { action(); return false; } catch (InvalidDataException) { return true; } catch (FileNotFoundException) { return true; } };
+        Func<byte[], string> sha = bytes => { using (var algorithm = SHA256.Create()) return String.Concat(algorithm.ComputeHash(bytes).Select(value => value.ToString("x2", CultureInfo.InvariantCulture))); };
+        Assert(rejected(() => storage.ReadSaarFile("mapping-key", null, null)), "Without a form set up there is no blank DD 2875 to read.");
+        byte[] blank = PdfBytes();var map = new Dictionary<string, object> { { "requester", "12 User Signature" }, { "supervisor", "20 Sponsor Signature" }, { "isso", "22 ISSM Signature" }, { "securityManager", "14a Security Manager Signature" }, { "accountCreated", "Part IV Row 1 Created By" } };
+        storage.SaarFormSetting("mapping-key", "POST", Encoding.UTF8.GetBytes(Json.Serialize(new Dictionary<string, object> { { "pdf", Convert.ToBase64String(blank) }, { "sha256", sha(blank) }, { "map", map } })));
+        Assert(storage.ReadSaarFile("mapping-key", null, null).SequenceEqual(blank), "The blank DD 2875 reads back after setup.");
+        string staged = storage.StageOutlookTemplateAttachment("mapping-key", "saar-form");
+        Assert(Path.GetFileName(staged) == PortableStorage.SaarFormFilename && File.ReadAllBytes(staged).SequenceEqual(blank), "Outlook attaches the hash-checked blank DD 2875.");File.Delete(staged);Directory.Delete(Path.GetDirectoryName(staged));
+        byte[] first = Encoding.ASCII.GetBytes("%PDF-1.4\n% requester signed\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"), second = Encoding.ASCII.GetBytes("%PDF-1.4\n% sponsor signed\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
+        Assert(rejected(() => storage.StoreSaarCopy("mapping-key", "req-1", new string('0', 64), first)), "A copy whose hash does not match is refused.");
+        Assert(rejected(() => storage.StoreSaarCopy("mapping-key", "../req-1", sha(first), first)) && rejected(() => storage.StoreSaarCopy("mapping-key", "req 1", sha(first), first)), "A request ID that is not a plain ID is refused.");
+        Assert(rejected(() => storage.StoreSaarCopy("mapping-key", "req-1", sha(Encoding.ASCII.GetBytes("not a pdf")), Encoding.ASCII.GetBytes("not a pdf"))), "A copy that is not a PDF is refused.");
+        var stored = (Dictionary<string, object>)Json.DeserializeObject(storage.StoreSaarCopy("mapping-key", "req-1", sha(first), first));
+        var storedSecond = (Dictionary<string, object>)Json.DeserializeObject(storage.StoreSaarCopy("mapping-key", "req-1", sha(second), second));
+        string directory = Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName, "req-1");
+        Assert(Convert.ToString(stored["filename"]) == "01.pdf" && Convert.ToString(storedSecond["filename"]) == "02.pdf" && Convert.ToString(stored["sha256"]) == sha(first) && File.ReadAllBytes(Path.Combine(directory, "02.pdf")).SequenceEqual(second) && File.Exists(Path.Combine(directory, "01.pdf.sha256")), "Copies are numbered in order with SHA-256 sidecars under System\\SAAR In Progress.");
+        Assert(storage.ReadAuditLogs("mapping-key").Contains("SAAR COPY STORED: request req-1"), "Storing a copy is audited.");
+        Assert(storage.ReadSaarFile("mapping-key", "req-1", "01.pdf").SequenceEqual(first), "A stored copy reads back.");
+        Assert(rejected(() => storage.ReadSaarFile("mapping-key", "req-1", "..\\01.pdf")) && rejected(() => storage.ReadSaarFile("mapping-key", "req-1", "09.pdf")), "Only stored copy names are read.");
+        string attachment = storage.StageOutlookSaarCopyAttachment("mapping-key", "req-1", "02.pdf", "Rivera_Ana_(Example_Org)_SAAR_copy_02.pdf");
+        Assert(Path.GetFileName(attachment) == "Rivera_Ana_(Example_Org)_SAAR_copy_02.pdf" && File.ReadAllBytes(attachment).SequenceEqual(second), "Outlook attaches a stored copy under the name the operator chose.");File.Delete(attachment);Directory.Delete(Path.GetDirectoryName(attachment));
+        Assert(rejected(() => PortableStorage.ValidateSaarCopyReference("req-1", "02.pdf", "..\\x.pdf")) && rejected(() => PortableStorage.ValidateSaarCopyReference("req-1", "02.pdf", "copy.exe")) && rejected(() => PortableStorage.ValidateSaarCopyReference("req-1", "2.pdf", "copy.pdf")), "Attachment names and copy names are checked before Outlook starts.");
+        File.AppendAllText(Path.Combine(directory, "01.pdf"), "% edited\n");
+        Assert(rejected(() => storage.ReadSaarFile("mapping-key", "req-1", "01.pdf")), "A copy edited after it was stored is not used.");
+        Directory.Delete(Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName), true);
+        File.Delete(Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormFilename));File.Delete(Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormMapFilename));
+    }
+
     private static void RunIndividualEmailCc()
     {
         Func<Action, bool> rejected = action => { try { action(); return false; } catch (InvalidDataException) { return true; } };
@@ -1003,6 +1033,7 @@ internal static class PortableStorageTests
         Assert(storage.SaveSyncJob("mapping-key", Encoding.UTF8.GetBytes(syncCheckpoint)).Contains("\"saved\":true") && storage.ReadSyncJob("mapping-key").Contains("\"stage\":\"Discovery\""), "The DPAPI-protected Sync checkpoint should round-trip through strict validation.");storage.ClearSyncJob("mapping-key");Assert(storage.ReadSyncJob("mapping-key").Contains("\"checkpoint\":null"), "Clearing a completed Sync checkpoint should be idempotent.");
         RunLastResultsStore(storage, root);
         RunSaarFormSetting(storage, root);
+        RunSaarCopies(storage, root);
         Assert(!File.Exists(Path.Combine(root, "information-system-user-tracker.json")) && File.Exists(Path.Combine(root, "System", "information-system-user-tracker.json")) && !File.Exists(Path.Combine(root, "tracker-document-renamer-queue.json")) && File.Exists(Path.Combine(root, "System", "tracker-document-renamer-queue.json")) && !File.Exists(Path.Combine(root, "tracker-active-session.json")) && File.Exists(Path.Combine(root, "System", "tracker-active-session.json")), "Mapping should migrate legacy operational JSON files into System without losing them.");
         Assert(Directory.Exists(Path.Combine(root, "Organizations")), "Mapping should create the top-level Organizations folder.");
         string templateDirectory = Path.Combine(root, "Template"), agreementTemplate = Path.Combine(templateDirectory, "Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf"), placeholderQualificationMemo = Path.Combine(templateDirectory, "Last_First_(Org)_8140_Qualification_Memo_DDMMMYYYY.pdf"), olderQualificationMemo = Path.Combine(templateDirectory, "Last_First_(Org)_8140_Qualification_Memo_01JAN2026.pdf"), currentQualificationMemo = Path.Combine(templateDirectory, "Last_First_(ORG)_8140_Qualification_Memo_26AUG2026.pdf");

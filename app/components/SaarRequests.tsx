@@ -1,8 +1,10 @@
 'use client';
 
-import {useMemo,useState} from 'react';
+import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
+import {readSaarFormStatus,type SaarFormRequest} from '../application/saar-form-setup';
+import {SaarRequestActions} from './SaarRequestActions';
 import {cancelSaarRequest,createSaarRequest,daysAtSaarStage,delegationEmailFor,newSaarRequestProblems,saarRequestLabel,saarRequestWaitingOn,type NewSaarRequest,type SaarDesignationCode,type SaarRequest} from '../domain/saar-requests';
-import {saarStageLabels} from '../domain/saar-stages';
+import {saarStageLabels,type SaarFieldMap} from '../domain/saar-stages';
 import type {SystemRecord,UserRecord} from '../domain/tracker-models';
 
 const failure=(caught:unknown,fallback:string)=>caught instanceof Error?caught.message:fallback;
@@ -18,6 +20,8 @@ export type SaarRequestsProps={
  onSave:(requests:SaarRequest[],audit:string)=>Promise<void>;
  now?:()=>Date;
  newId?:()=>string;
+ /** Launcher access for routing and returned copies; absent outside the portable launcher. */
+ send?:SaarFormRequest;
 };
 
 /**
@@ -25,7 +29,14 @@ export type SaarRequestsProps={
  * starts a request for an existing user or a new person, says whether the system owner or a delegated organization
  * creates the account, and cancels a request with a reason. Read-Only Access sees the list only.
  */
-export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Date(),newId=()=>crypto.randomUUID()}:SaarRequestsProps){
+export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Date(),newId=()=>crypto.randomUUID(),send}:SaarRequestsProps){
+ const[map,setMap]=useState<SaarFieldMap>(),[formProblem,setFormProblem]=useState(''),latestSend=useRef(send);
+ useEffect(()=>{latestSend.current=send});
+ useEffect(()=>{
+  let active=true;const send=latestSend.current;if(!send||!canWrite)return;
+  readSaarFormStatus(send).then(status=>{if(!active)return;if(status.configured)setMap(status.map);else setFormProblem(status.problem??'Set up this system\'s DD 2875 form in System Tools > DD 2875 Form to route SAARs and read returned copies.')},caught=>{if(active)setFormProblem(caught instanceof Error?caught.message:'The DD 2875 form status could not be read.')});
+  return()=>{active=false};
+ },[system.id,canWrite]);
  const requests=useMemo(()=>system.saarRequests??[],[system.saarRequests]);
  const[showEnded,setShowEnded]=useState(false),[draft,setDraft]=useState<NewSaarRequest>(),[privilegedText,setPrivilegedText]=useState(''),[cancelling,setCancelling]=useState<{id:string;reason:string}>(),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
  const active=useMemo(()=>users.filter(user=>user.systemId===system.id&&!user.disabled).sort((left,right)=>`${left.last}, ${left.first}`.localeCompare(`${right.last}, ${right.first}`)),[users,system.id]);
@@ -49,6 +60,7 @@ export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Dat
  };
  return <section className="saar-requests" aria-label="SAAR Requests">
   <p className="hint">Each SAAR request shows the signature it waits on and for how long. Signers sign in their own PDF reader; RAPTOR never signs. When another organization creates the account, the request waits for that organization to return the completed SAAR.</p>
+  {canWrite&&send&&formProblem&&<p className="hint">{formProblem}</p>}
   {message&&<p className="hint" role="status">{message}</p>}
   {error&&<p className="restore-warning" role="alert">{error}</p>}
   <div className="directory-actions">
@@ -76,14 +88,14 @@ export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Dat
    <div className="directory-actions"><button type="submit" className="primary" disabled={busy||problems.length>0}>{busy?'Saving…':'Start Request'}</button><button type="button" disabled={busy} onClick={()=>setDraft(undefined)}>Cancel</button></div>
   </form>}
   {!shown.length?<div className="empty">{requests.length?'No open SAAR requests.':'No SAAR requests yet.'}</div>:<table className="saar-request-table"><thead><tr><th scope="col">Person</th><th scope="col">Access</th><th scope="col">Status</th><th scope="col">Days</th><th scope="col">Started</th>{canWrite&&<th scope="col"><span className="sr-only">Actions</span></th>}</tr></thead><tbody>
-   {shown.map(request=><tr key={request.id}>
+   {shown.map(request=><Fragment key={request.id}><tr>
     <th scope="row">{saarRequestLabel(request)}<br/><small>{request.person.email} · {request.person.designation}{request.userId?'':' · new person'}</small></th>
     <td>{request.accountType}{request.privilegedTypes.length?` (${request.privilegedTypes.join(', ')})`:''}{request.delegatedTo&&<><br/><small>Account by {request.delegatedTo.organization}</small></>}</td>
     <td>{saarRequestWaitingOn(request,stageLabel)}{request.endReason&&<><br/><small>{request.endReason}</small></>}</td>
     <td>{request.status==='open'?daysAtSaarStage(request,today):'—'}</td>
     <td>{new Date(request.created).toLocaleDateString()}<br/><small>{request.createdBy}</small></td>
     {canWrite&&<td>{request.status==='open'&&(cancelling?.id===request.id?<span className="directory-actions"><input aria-label={`Reason for cancelling ${saarRequestLabel(request)}`} placeholder="Reason" value={cancelling.reason} maxLength={500} onChange={event=>setCancelling({id:request.id,reason:event.target.value})}/><button type="button" disabled={busy||!cancelling.reason.trim()} onClick={()=>void cancel()}>Cancel Request</button><button type="button" disabled={busy} onClick={()=>setCancelling(undefined)}>Keep</button></span>:<button type="button" disabled={busy} onClick={()=>setCancelling({id:request.id,reason:''})}>Cancel…</button>)}</td>}
-   </tr>)}
+   </tr>{canWrite&&send&&request.status==='open'&&<tr className="saar-request-route"><td colSpan={6}><SaarRequestActions request={request} send={send} map={map} contacts={system.organizationContacts??[]} systemName={system.name} systemOrganization={system.organization} actor={actor} now={now} onChange={(next,audit)=>onSave(requests.map(item=>item.id===next.id?next:item),audit)}/></td></tr>}</Fragment>)}
   </tbody></table>}
  </section>;
 }
