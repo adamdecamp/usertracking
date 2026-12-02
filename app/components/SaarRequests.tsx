@@ -2,6 +2,7 @@
 
 import {Fragment,useEffect,useMemo,useRef,useState} from 'react';
 import {readSaarFormStatus,type SaarFormRequest} from '../application/saar-form-setup';
+import {ingestedSaarCandidates,linkIngestedSaars} from '../application/saar-ingest-link';
 import {SaarRequestActions} from './SaarRequestActions';
 import {cancelSaarRequest,createSaarRequest,daysAtSaarStage,delegationEmailFor,newSaarRequestProblems,saarRequestLabel,saarRequestWaitingOn,type NewSaarRequest,type SaarDesignationCode,type SaarRequest} from '../domain/saar-requests';
 import {saarStageLabels,type SaarFieldMap} from '../domain/saar-stages';
@@ -22,6 +23,8 @@ export type SaarRequestsProps={
  newId?:()=>string;
  /** Launcher access for routing and returned copies; absent outside the portable launcher. */
  send?:SaarFormRequest;
+ /** Reads a filed evidence file, so SAARs that Sync, Outlook intake or a manual add brought in can be linked. */
+ readEvidence?:(path:string,name:string)=>Promise<Uint8Array>;
 };
 
 /**
@@ -29,7 +32,7 @@ export type SaarRequestsProps={
  * starts a request for an existing user or a new person, says whether the system owner or a delegated organization
  * creates the account, and cancels a request with a reason. Read-Only Access sees the list only.
  */
-export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Date(),newId=()=>crypto.randomUUID(),send}:SaarRequestsProps){
+export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Date(),newId=()=>crypto.randomUUID(),send,readEvidence}:SaarRequestsProps){
  const[map,setMap]=useState<SaarFieldMap>(),[formProblem,setFormProblem]=useState(''),latestSend=useRef(send);
  useEffect(()=>{latestSend.current=send});
  useEffect(()=>{
@@ -46,6 +49,16 @@ export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Dat
  const candidate=draft&&{...draft,privilegedTypes:draft.accountType==='Privileged'?privilegedText.split(',').map(value=>value.trim()).filter(Boolean):[]},problems=candidate?newSaarRequestProblems(candidate):[];
  const setPerson=(change:Partial<NewSaarRequest['person']>)=>setDraft(current=>current&&{...current,person:{...current.person,...change}});
  const chooseUser=(id:string)=>{const user=active.find(item=>item.id===id);setDraft(current=>current&&(user?{...current,userId:user.id,person:{...current.person,last:user.last,first:user.first,middle:user.middle,organization:user.organization,email:user.email}}:{...current,userId:undefined}))};
+ const linkIngested=async(announceNothing:boolean)=>{
+  if(!send||!readEvidence||!map||!canWrite)return;
+  if(!ingestedSaarCandidates(requests,users,system.id).length){if(announceNothing)setMessage('No new ingested SAARs match an open request.');return}
+  setBusy(true);setError('');setMessage('');
+  try{const result=await linkIngestedSaars({send,requests,users,systemId:system.id,map,readEvidence,now,actor,save:onSave});setMessage(result.linked.join(' ')||(announceNothing?'No new ingested SAARs match an open request.':''));if(result.skipped.length)setError(`Some ingested SAARs were not linked: ${result.skipped.join(' ')}`)}
+  catch(caught){setError(failure(caught,'Ingested SAARs could not be linked.'))}
+  finally{setBusy(false)}
+ };
+ const linkedOnOpen=useRef(false);
+ useEffect(()=>{if(map&&!linkedOnOpen.current){linkedOnOpen.current=true;void linkIngested(false)}});
  const save=async(next:SaarRequest[],audit:string,done:string)=>{setBusy(true);setError('');setMessage('');try{await onSave(next,audit);setMessage(done);return true}catch(caught){setError(failure(caught,'The SAAR requests could not be saved.'));return false}finally{setBusy(false)}};
  const start=async()=>{
   if(!candidate)return;
@@ -65,6 +78,7 @@ export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Dat
   {error&&<p className="restore-warning" role="alert">{error}</p>}
   <div className="directory-actions">
    {canWrite&&!draft&&<button type="button" className="primary" disabled={busy} onClick={()=>{setDraft(blank);setError('');setMessage('')}}>Start SAAR Request…</button>}
+   {canWrite&&send&&readEvidence&&<button type="button" disabled={busy||!map} onClick={()=>void linkIngested(true)}>Check Ingested SAARs</button>}
    <label><input type="checkbox" checked={showEnded} onChange={event=>setShowEnded(event.target.checked)}/> Show closed and cancelled</label>
   </div>
   {canWrite&&draft&&<form className="saar-request-start" aria-label="Start SAAR Request" onSubmit={event=>{event.preventDefault();void start()}}>

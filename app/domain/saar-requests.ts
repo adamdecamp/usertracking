@@ -13,7 +13,9 @@ export type SaarRequestStage=SaarStageKey|'complete';
 
 export type SaarRequestPerson={last:string;first:string;middle:string;organization:string;email:string;designation:SaarDesignationCode};
 /** A copy of the form RAPTOR stored for the request: the pre-filled form, or a copy a signer returned. */
-export type SaarRequestCopy={filename:string;sha256:string;received:string;receivedBy:string;signedStages:SaarStageKey[]};
+export type SaarRequestCopy={filename:string;sha256:string;received:string;receivedBy:string;signedStages:SaarStageKey[];
+ /** The filed evidence this copy was taken from, when Sync, Outlook intake or a manual add brought the SAAR in. */
+ evidence?:string};
 /** An Outlook draft RAPTOR opened to route the form to a signer. RAPTOR never sends it. */
 export type SaarRequestDraft={stage:SaarStageKey;to:string;at:string;by:string};
 /**
@@ -65,7 +67,8 @@ function decodePerson(value:unknown):SaarRequestPerson|undefined{
 
 function decodeCopy(value:unknown):SaarRequestCopy|undefined{
  if(!record(value)||!text(value.filename,180)||typeof value.sha256!=='string'||!/^[0-9a-f]{64}$/.test(value.sha256)||!instant(value.received)||!text(value.receivedBy,500)||!Array.isArray(value.signedStages)||value.signedStages.length>saarStageKeys.length||!value.signedStages.every(stage)||new Set(value.signedStages).size!==value.signedStages.length)return;
- return{filename:value.filename,sha256:value.sha256,received:value.received,receivedBy:value.receivedBy,signedStages:[...value.signedStages] as SaarStageKey[]};
+ if(value.evidence!==undefined&&!text(value.evidence,260))return;
+ return{filename:value.filename,sha256:value.sha256,received:value.received,receivedBy:value.receivedBy,signedStages:[...value.signedStages] as SaarStageKey[],...(value.evidence!==undefined?{evidence:value.evidence}:{})};
 }
 
 function decodeDraft(value:unknown):SaarRequestDraft|undefined{
