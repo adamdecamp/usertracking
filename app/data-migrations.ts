@@ -1,0 +1,242 @@
+import {normalizePrivilegedTypes} from './privileged-type-utils.ts';
+import {normalizeAffiliatedOrganizations} from './affiliated-organization-utils.ts';
+import {applicationVersion} from './version.ts';
+
+/**
+ * v7 adds an optional per-system `timeZone`; v8 adds optional per-system
+ * `organizationContacts`; v9 adds optional per-system `pendingEvidenceMoves`;
+ * v10 adds optional per-user `complianceLog` (compliance history); v11 adds optional
+ * per-system `saarRequests` (DD 2875 requests in progress).
+ * Older clients rebuild records field by field and would silently drop
+ * these, so they must refuse newer databases rather than open them.
+ */
+export const currentManifestVersion = 11;
+export const currentBackupVersion = 1;
+export const currentAuditVersion = 1;
+export const currentSyncIndexVersion = 1;
+
+type JsonRecord = Record<string, unknown>;
+const record = (value: unknown): value is JsonRecord => !!value && typeof value === 'object' && !Array.isArray(value);
+const clone = <T>(value: T): T => structuredClone(value);
+const versionParts = (value: string) =>
+  /^\d+\.\d+\.\d+(?:\.\d+)?$/.test(value) ? value.split('.').map(Number) : undefined;
+
+export function compareApplicationVersions(left: string, right: string): number | undefined {
+  const first = versionParts(left),
+    second = versionParts(right);
+  if (!first || !second) return;
+  const length = Math.max(first.length, second.length);
+  for (let index = 0; index < length; index++) {
+    const difference = (first[index] ?? 0) - (second[index] ?? 0);
+    if (difference) return Math.sign(difference);
+  }
+  return 0;
+}
+
+export function migrateManifestPayload(value: unknown): JsonRecord | undefined {
+  if (!record(value)) return;
+  const input = clone(value),
+    version = typeof input.version === 'number' ? input.version : 1,
+    legacyVersion = version === 1;
+  if (version < 1 || version > currentManifestVersion) return;
+  if (version === 1) {
+    if (!Array.isArray(input.systems) || !Array.isArray(input.users)) return;
+    input.version = 2;
+  }
+  if (version <= 5 && input.recognitionAliases === undefined) input.recognitionAliases = [];
+  if (version <= 4) {
+    input.minimumApplicationVersion = applicationVersion;
+    input.lastWriterVersion = applicationVersion;
+  }
+  if (typeof input.minimumApplicationVersion !== 'string' || typeof input.lastWriterVersion !== 'string') return;
+  const minimumComparison = compareApplicationVersions(input.minimumApplicationVersion, applicationVersion);
+  if (
+    minimumComparison === undefined ||
+    minimumComparison > 0 ||
+    compareApplicationVersions(input.lastWriterVersion, '0.0.0') === undefined
+  )
+    return;
+  if (Array.isArray(input.users))
+    input.users = input.users.map(item => {
+      if (!record(item)) return item;
+      const changes = Array.isArray(item.changes)
+        ? item.changes.map(change =>
+            record(change)
+              ? {
+                  ...change,
+                  rolesBefore: 'rolesBefore' in change ? change.rolesBefore : [],
+                  rolesAfter: 'rolesAfter' in change ? change.rolesAfter : [],
+                  files: 'files' in change ? change.files : []
+                }
+              : change
+          )
+        : legacyVersion || item.changes === undefined
+          ? []
+          : item.changes;
+      return {
+        ...item,
+        affiliatedOrganizations: Array.isArray(item.affiliatedOrganizations)
+          ? normalizeAffiliatedOrganizations(
+              item.affiliatedOrganizations.filter((value): value is string => typeof value === 'string')
+            )
+          : [],
+        privilegedUsernames: Array.isArray(item.privilegedUsernames)
+          ? item.privilegedUsernames
+          : legacyVersion
+            ? []
+            : item.privilegedUsernames,
+        privilegedTypes: Array.isArray(item.privilegedTypes)
+          ? normalizePrivilegedTypes(item.privilegedTypes.filter((value): value is string => typeof value === 'string'))
+          : legacyVersion
+            ? []
+            : item.privilegedTypes,
+        changes,
+        exceptions: Array.isArray(item.exceptions) ? item.exceptions : legacyVersion ? [] : item.exceptions,
+        extractionProvenance: record(item.extractionProvenance) ? item.extractionProvenance : {}
+      };
+    });
+  input.version = currentManifestVersion;
+  return input;
+}
+
+/**
+ * Explicit rollback for the additive v6 alias store. This intentionally drops
+ * only v6 alias metadata and preserves every released v5 user/evidence field.
+ */
+export function rollbackManifestV6ToV5(value: unknown): JsonRecord | undefined {
+  if (!record(value) || value.version !== 6) return;
+  const input = clone(value);
+  delete input.recognitionAliases;
+  input.version = 5;
+  return input;
+}
+
+/**
+ * Explicit rollback for the additive v7 system time zone. Drops only
+ * `systems[].timeZone`; due dates then fall back to each computer's zone.
+ */
+export function rollbackManifestV7ToV6(value: unknown): JsonRecord | undefined {
+  if (!record(value) || value.version !== 7) return;
+  const input = clone(value);
+  if (Array.isArray(input.systems))
+    input.systems = input.systems.map(system => {
+      if (!record(system)) return system;
+      const rest = {...system};
+      delete rest.timeZone;
+      return rest;
+    });
+  input.version = 6;
+  return input;
+}
+
+/**
+ * Explicit rollback for the additive v8 organization contacts. Drops only
+ * `systems[].organizationContacts`.
+ */
+export function rollbackManifestV8ToV7(value: unknown): JsonRecord | undefined {
+  if (!record(value) || value.version !== 8) return;
+  const input = clone(value);
+  if (Array.isArray(input.systems))
+    input.systems = input.systems.map(system => {
+      if (!record(system)) return system;
+      const rest = {...system};
+      delete rest.organizationContacts;
+      return rest;
+    });
+  input.version = 7;
+  return input;
+}
+
+/**
+ * Explicit rollback for the additive v9 pending evidence moves. Refuses while
+ * any move is still waiting, because v8 would forget it and leave the file in
+ * place; run Session Commit first. Otherwise drops only the empty field.
+ */
+export function rollbackManifestV9ToV8(value: unknown): JsonRecord | undefined {
+  if (!record(value) || value.version !== 9) return;
+  if (
+    Array.isArray(value.systems) &&
+    value.systems.some(
+      system => record(system) && Array.isArray(system.pendingEvidenceMoves) && system.pendingEvidenceMoves.length > 0
+    )
+  )
+    return;
+  const input = clone(value);
+  if (Array.isArray(input.systems))
+    input.systems = input.systems.map(system => {
+      if (!record(system)) return system;
+      const rest = {...system};
+      delete rest.pendingEvidenceMoves;
+      return rest;
+    });
+  input.version = 8;
+  return input;
+}
+
+/**
+ * Explicit rollback for the additive v10 compliance history. Drops only
+ * `users[].complianceLog`; the trend chart then has no recorded past.
+ */
+export function rollbackManifestV10ToV9(value: unknown): JsonRecord | undefined {
+  if (!record(value) || value.version !== 10) return;
+  const input = clone(value);
+  if (Array.isArray(input.users))
+    input.users = input.users.map(user => {
+      if (!record(user)) return user;
+      const rest = {...user};
+      delete rest.complianceLog;
+      return rest;
+    });
+  input.version = 9;
+  return input;
+}
+
+/**
+ * Explicit rollback for the additive v11 SAAR requests. Refuses while any system
+ * has a SAAR request, open or ended, because v10 would forget it; otherwise drops
+ * only the empty field.
+ */
+export function rollbackManifestV11ToV10(value: unknown): JsonRecord | undefined {
+  if (!record(value) || value.version !== 11) return;
+  if (
+    Array.isArray(value.systems) &&
+    value.systems.some(system => record(system) && Array.isArray(system.saarRequests) && system.saarRequests.length > 0)
+  )
+    return;
+  const input = clone(value);
+  if (Array.isArray(input.systems))
+    input.systems = input.systems.map(system => {
+      if (!record(system)) return system;
+      const rest = {...system};
+      delete rest.saarRequests;
+      return rest;
+    });
+  input.version = 10;
+  return input;
+}
+
+export function migrateBackupPayload(value: unknown): JsonRecord | undefined {
+  if (!record(value)) return;
+  const input = clone(value),
+    version = typeof input.backupVersion === 'number' ? input.backupVersion : 1;
+  if (version !== currentBackupVersion || !('database' in input)) return;
+  const database = migrateManifestPayload(input.database);
+  if (!database) return;
+  input.database = database;
+  input.backupVersion = currentBackupVersion;
+  return input;
+}
+
+export function migrateAuditEntryPayload(value: unknown): JsonRecord | undefined {
+  if (!record(value)) return;
+  const input = clone(value),
+    version = typeof input.version === 'number' ? input.version : 1;
+  return version === currentAuditVersion ? input : undefined;
+}
+
+export function migrateSyncIndexPayload(value: unknown): JsonRecord | undefined {
+  if (!record(value)) return;
+  const input = clone(value),
+    version = typeof input.version === 'number' ? input.version : 1;
+  return version === currentSyncIndexVersion ? input : undefined;
+}

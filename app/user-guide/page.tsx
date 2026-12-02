@@ -1,0 +1,1065 @@
+import './user-guide.css';
+import {GuideReturnLink} from '../components/GuideReturnLink';
+/* eslint-disable @next/next/no-img-element -- The small static logo must remain compatible with the portable Vite build. */
+
+const formats = [
+  ['General System Access Request', 'Last_First_(ORG)_GEN_SAAR_DDMMMYYYY'],
+  ['Privileged System Access Request', 'Last_First_(ORG)_PRIV_TYPE_SAAR_DDMMMYYYY'],
+  ['DoD Cyber Awareness', 'Last_First_(ORG)_DoD_Cyber_Cert_DDMMMYYYY'],
+  ['User Agreement', 'Last_First_(ORG)_User_Agreement_DDMMMYYYY'],
+  ['8140 Certification Memo', 'Last_First_(ORG)_8140_Cert_Memo_DDMMMYYYY'],
+  ['Privileged User Training', 'Last_First_(ORG)_Privileged_User_Training_Cert_DDMMMYYYY'],
+  ['DTA Training', 'Last_First_(ORG)_DTA_Training_DDMMMYYYY']
+];
+
+export default function Guide() {
+  return (
+    <main className="guide">
+      <GuideReturnLink appName="R.A.P.T.O.R." />
+      <header>
+        <div className="guide-brand">
+          <img src="/raptor-icon.png" alt="R.A.P.T.O.R. raptor claw and verified document logo" />
+          <div>
+            <p>Reference</p>
+            <h1>R.A.P.T.O.R. User Guide</h1>
+            <p>Role-Based Access Personnel Tracking &amp; Oversight - RockNet</p>
+          </div>
+        </div>
+      </header>
+      <nav>
+        {[
+          'Getting Started',
+          'Systems',
+          'Users',
+          'Evidence',
+          'Sync & Backup',
+          'Reconciliation & Exceptions',
+          'Exports & Notifications',
+          'Archive'
+        ].map(item => (
+          <a key={item} href={`#${item.toLowerCase().split(' ')[0]}`}>
+            {item}
+          </a>
+        ))}
+      </nav>
+      <aside>
+        <ul>
+          <li>Use this guide for routine operation, evidence handling, reporting, and recovery.</li>
+          <li>Each signed release also includes a one-page Executive Capability Summary.</li>
+        </ul>
+      </aside>
+
+      <section id="getting">
+        <h2>1. Getting Started</h2>
+        <ol>
+          <li>
+            Launch R.A.P.T.O.R. If your verified Windows ID has no saved name, enter your full name when prompted.
+          </li>
+          <li>
+            Choose <b>Read-Only Access</b> or <b>Full Access</b>.
+          </li>
+          <li>
+            Choose <b>Map System Folder</b> to open the system&apos;s shared folder, or use{' '}
+            <b>User Administration → Set Up System</b> the first time.
+          </li>
+          <li>For Full Access, wait for storage verification and the exclusive editor lock.</li>
+          <li>
+            Choose <b>Sync</b>, then select Daily Sync or Legacy Import and the required scope.
+          </li>
+          <li>Review proposed record changes, conflicts, REWORK items, and cleanup actions.</li>
+          <li>
+            Apply verified updates, then choose <b>Commit Session</b> to publish local changes.
+          </li>
+          <li>
+            Choose <b>Log Off</b> when finished so pending work completes and the editor lock is released.
+          </li>
+        </ol>
+        <h3>Access Modes</h3>
+        <ul>
+          <li>
+            <b>Read-Only:</b> Search, filter, review, report, and export without changing records or evidence.
+          </li>
+          <li>
+            <b>Full Access:</b> Requires verified storage and the single-editor lease.
+          </li>
+          <li>
+            Read-Only Access is identified by a persistent banner and gold frame. Choose <b>Switch to Full Access</b> in
+            the banner to make changes.
+          </li>
+          <li>
+            Keyboard users can press Tab once after the page loads and choose <b>Skip to User Directory</b>. Windows
+            open on their first control, Esc closes them, and focus returns to where you were. Screens that must be
+            answered, such as Choose Your Access, Previous Application Logon, and the session lock, ignore Esc and keep
+            Tab inside until you choose an option.
+          </li>
+          <li>Multiple Read-Only operators may connect; only one Full Access operator may edit at a time.</li>
+          <li>
+            If Full Access is already locked, R.A.P.T.O.R. identifies the current editor by full name, Windows ID,
+            workstation, and session start time.
+          </li>
+          <li>
+            Open <b>User Administration → Operator Directory</b> to view names and Windows IDs recorded in the selected
+            system&apos;s verified audit history.
+          </li>
+        </ul>
+        <h3>Dashboard Navigation and Status</h3>
+        <ul>
+          <li>Routine actions remain in the header: Map, Sync, Clean Up, Commit Session, and Log Off.</li>
+          <li>
+            Other actions are grouped under <b>User Administration</b>, <b>Reports &amp; Oversight</b>, and{' '}
+            <b>System Tools</b>.
+          </li>
+          <li>
+            Only one menu stays open; choosing an option, opening another menu, pressing Escape, or moving focus away
+            closes it.
+          </li>
+          <li>
+            <b>Local Changes</b> shows whether work is clean, pending, committing, or needs recovery.
+          </li>
+          <li>
+            <b>Recent Activity</b> shows the last five completed or failed actions for the session.
+          </li>
+          <li>
+            Processing panels show the stage, current item, count, percent, and two timers: <b>Current Process</b> and{' '}
+            <b>Total Processing Time</b>.
+          </li>
+          <li>
+            Current Process restarts at each new stage. Total Processing Time keeps counting from the start of the
+            action until it completes or stops with an error.
+          </li>
+          <li>Notifications are nonblocking; expand one to read or copy the full detail.</li>
+        </ul>
+        <h3>Compliance Trend</h3>
+        <ul>
+          <li>
+            The <b>Compliance Trend</b> chart under the summary tiles shows the percentage of active users who were
+            compliant each week.
+          </li>
+          <li>
+            Choose <b>3</b>, <b>6</b>, <b>9</b>, or <b>12 Months</b>. The chart covers exactly the users the User
+            Directory filters show; disabled users are never counted.
+          </li>
+          <li>
+            Point at the chart, or select it and press the left and right arrow keys, to read any week.{' '}
+            <b>Show the Numbers</b> lists the same values as a table.
+          </li>
+          <li>
+            Select <b>Hide Chart</b> to collapse the chart to its headline, and <b>Show Chart</b> to bring it back. The
+            choice is remembered on this computer.
+          </li>
+          <li>
+            The history is recorded, not estimated. Recording happens during Full Access sessions, starting with the
+            first one on this version. Dates before that have no line.
+          </li>
+          <li>An Organization Status File carries today&apos;s status only, so its chart has no history.</li>
+        </ul>
+        <h3>Color Scheme</h3>
+        <ul>
+          <li>
+            Choose <b>Color Scheme</b> under <b>System Tools</b> to change the colors of headers, buttons, and
+            highlights. It is available in Read-Only and Full Access.
+          </li>
+          <li>
+            Pick one of the listed schemes or a custom color. Red and gold mean problems and warnings, so a red or gold
+            custom color is moved to the nearest other color. The choice applies at once and is remembered on this
+            computer for your Windows account.
+          </li>
+          <li>
+            Red and gold keep their meaning (problems and warnings) in every scheme. <b>Restore Original Colors</b>{' '}
+            returns to the default. Dark Mode is set separately.
+          </li>
+        </ul>
+      </section>
+
+      <section id="systems">
+        <h2>2. The Information System</h2>
+        <ul>
+          <li>
+            R.A.P.T.O.R. tracks one information system. Set it up once with <b>User Administration → Set Up System</b>{' '}
+            (name, type, and organization); afterward, <b>Edit System</b> changes those details and its time zone.
+          </li>
+          <li>
+            Mapping remembers the path for the signed-in Windows user and loads the existing system manifest. A computer
+            keeps one mapped system, and a computer that had several mapped keeps the one used last.
+          </li>
+          <li>
+            In Full Access, <b>Map System Folder</b> reopens only the current system&apos;s folder; a folder that
+            belongs to another system is refused and nothing changes. To work on a different system, choose{' '}
+            <b>User Administration → Edit System → Use a Different System Folder</b>: pending changes are published
+            first, then the other system replaces this one on this computer. In Read-Only, mapping another system&apos;s
+            folder asks before opening it.
+          </li>
+          <li>Remap only when the shared path changes or becomes unavailable.</li>
+          <li>
+            The system has a <b>Time Zone</b>. Full Access asks for it the first time the system is opened without one;
+            change it later with <b>Edit System</b>. Until it is set, each computer uses its own time zone.
+          </li>
+        </ul>
+        <h3>Organization Folders</h3>
+        <ul>
+          <li>
+            Mapping prepares a top-level <code>Organizations</code> folder.
+          </li>
+          <li>
+            Use <b>Manage Organizations</b> to create each organization beneath it.
+          </li>
+          <li>The Information System Organization description does not create an evidence folder.</li>
+          <li>
+            Each document folder starts with the organization name, such as <code>LM SAAR</code> or{' '}
+            <code>LM DoD Cyber Cert</code>.
+          </li>
+          <li>
+            Place new files in the organization root. A file that needs correction stays there too, with{' '}
+            <code>REWORK_</code> added to the start of its filename, for example{' '}
+            <code>REWORK_Doe_Jane_(ORG)_SAAR_01JAN2026.pdf</code>.
+          </li>
+          <li>
+            Fix the file and its name in place. You may keep the <code>REWORK_</code> prefix: every Sync rechecks REWORK
+            files, and once the rest of the name passes every storage rule, Sync removes the prefix and files the
+            document normally.
+          </li>
+          <li>
+            Rework folders are no longer created or scanned. Files already in an existing Rework folder are left alone;
+            move them to the organization folder by hand when you are ready to correct them.
+          </li>
+        </ul>
+        <h3>Organization Contacts</h3>
+        <ul>
+          <li>
+            Choose <b>Organization Contacts</b> at the top of the User Directory, or under <b>User Administration</b>,
+            to open the contacts directly. Read-Only sessions can view them and select an email address or phone number,
+            but cannot change them.
+          </li>
+          <li>
+            Choose <b>Add Contact</b> to record who to contact for an organization. Contacts are also shown at the
+            bottom of <b>Manage Organizations</b>.
+          </li>
+          <li>
+            Choose a position: <b>Program Manager</b>, <b>CPSO/FSO/GSSO</b>, <b>ISSM</b>, <b>ISSO</b>, or{' '}
+            <b>System Administrator</b>. Choose <b>Other</b> to enter a position of your own; it is then offered for
+            every organization in this system.
+          </li>
+          <li>
+            Enter the contact&apos;s name, then choose <b>Email</b> or <b>Phone</b> and enter the address or number. Use{' '}
+            <b>Add Email or Phone</b> for up to four entries per contact.
+          </li>
+          <li>
+            A User Record opens with <b>What to Do Next</b>: each missing, overdue, or soon-due item and what to do
+            about it, or that nothing is needed and when the next item is due.
+          </li>
+          <li>
+            A User Record shows the contacts for that user&apos;s Storage Organization, so you can email or call them
+            while working the record.
+          </li>
+          <li>
+            When you prepare a follow-up email from a User Record, check <b>CC</b> next to each contact you want copied.
+            Each checked contact&apos;s first email address goes on the CC line; contacts without an email address are
+            not listed, and the user is never copied on their own email. Up to 20 contacts can be copied, and the audit
+            record names them by position and name.
+          </li>
+          <li>
+            Contacts can be edited or removed at any time. Positions are not required, so an organization without a
+            contact is not flagged.
+          </li>
+          <li>
+            Contacts are saved in the system database, included in Session Commit and backups, and every addition,
+            change, or removal is recorded in the audit log by name and position.
+          </li>
+          <li>
+            Contacts need database version 8. After anyone saves a system with this version, operators on older
+            R.A.P.T.O.R. releases must update before they can open that system.
+          </li>
+        </ul>
+      </section>
+
+      <section id="users">
+        <h2>3. Add and Update Users</h2>
+        <h3>Roles and Requirements</h3>
+        <ul>
+          <li>
+            User roles are <b>General</b> and <b>Privileged</b>.
+          </li>
+          <li>DTA is a Privileged User Type, not a separate role.</li>
+          <li>All users require a SAAR, DoD Cyber Cert, and User Agreement.</li>
+          <li>Privileged users require Privileged User Training.</li>
+          <li>Non-DTA privileged types require an 8140 Certification Memo.</li>
+          <li>DTA-only users require DTA Training and show 8140 Memo as N/A.</li>
+          <li>
+            SAAR status is <b>Present</b> or <b>Missing</b>; SAARs never expire.
+          </li>
+          <li>Annual evidence becomes Due Within 30 Days, then Overdue, and remains Overdue until replaced.</li>
+          <li>
+            Evidence is due one year after its filename date and shows <b>Due Today</b> on that date. It becomes Overdue
+            at midnight in the system&apos;s time zone, so every operator sees the same day counts.
+          </li>
+          <li>A temporary exception applies through the end of its expiration date in the system&apos;s time zone.</li>
+        </ul>
+        <h3>Add a User</h3>
+        <ol>
+          <li>
+            Choose <b>Add User</b> in the User Directory.
+          </li>
+          <li>
+            Drag in a completed SAAR or choose <b>Browse Files</b>.
+          </li>
+          <li>Review the detected name, Storage Organization, Official Email, role, and Privileged User Type.</li>
+          <li>Add available supporting evidence as a PDF or a ZIP containing exactly one PDF.</li>
+          <li>
+            If supporting evidence is unavailable, document the missing items and continue; each item remains marked
+            Missing.
+          </li>
+          <li>The SAAR cannot be omitted during manual user creation.</li>
+          <li>Submit the record; accepted PDFs are compressed and stored in the correct organization folder.</li>
+        </ol>
+        <h3>SAAR Data Recovery</h3>
+        <ul>
+          <li>Filename identity and organization take priority.</li>
+          <li>Supported fillable DD2875 or derived-SAAR fields provide fallback identity and organization.</li>
+          <li>
+            Official Email comes from the labeled form field or the first valid address after the Official Email label.
+          </li>
+          <li>Manual Add User permits a valid email entry when the form email is missing.</li>
+          <li>Image-only scanned or unreadable SAARs cannot create users automatically.</li>
+          <li>Designation of Person maps Military to MIL, Civilian to CIV, and Contractor to CTR.</li>
+        </ul>
+        <h3>SAAR Requests</h3>
+        <p>
+          User Administration &gt; <b>SAAR Requests</b> tracks each DD 2875 from the first signature until it is filed.
+          Full Access starts, sends and closes requests; Read-Only Access sees the list. Signers sign in their own PDF
+          reader with their CAC; R.A.P.T.O.R. never signs.
+        </p>
+        <ol>
+          <li>
+            <b>Set up the form once per system.</b> In System Tools &gt; <b>DD 2875 Form</b>, choose your
+            organization&apos;s blank DD 2875 and match each signature field to its stage.
+          </li>
+          <li>
+            <b>Start requests from received SAARs.</b> Choose <b>Start from Received SAAR</b> and pick one or more
+            signed PDFs. With several, a review table shows one row per SAAR: check the organization, MIL/CIV/CTR,
+            access, and who creates the account (set it for every row at once if they match), then start them. Repeats,
+            people who already have an open request, and unreadable files are left out with the reason.
+          </li>
+          <li>
+            <b>Send for account creation.</b> Once every approval is signed, <b>Send for Account Creation</b> groups the
+            requests by who creates the account: your System Administrator contact, or the delegated organization&apos;s
+            return address. Each group is one Outlook draft with its SAARs attached, up to 25 SAARs or about 20 MB per
+            draft so the message stays sendable; a larger group gets more than one draft. Review and send it from
+            Outlook.
+          </li>
+          <li>
+            <b>Follow up.</b> When no completed SAAR has come back for three days, the same panel offers one follow-up
+            draft per address, listing when each SAAR was first sent.
+          </li>
+          <li>
+            <b>Add the returned SAARs.</b> Choose <b>Add Returned SAARs</b> and pick every completed PDF that came back,
+            up to 50 at a time. Each goes to the open request with the same official email on the form; any that cannot
+            be matched are listed. SAARs that Sync or Outlook intake file for the person are linked automatically, or
+            with <b>Check Ingested SAARs</b>.
+          </li>
+          <li>
+            <b>File and close.</b> When a request shows <b>Ready to close out</b>, choose <b>File Completed SAAR</b>. It
+            opens the user (or Add User for a new person) with the SAAR already chosen; saving returns to SAAR Requests
+            and closes the request. <b>Close Out</b> closes a request whose SAAR was filed another way. Once a request
+            is closed or cancelled, the copies RAPTOR kept while it was in progress are removed from{' '}
+            <code>System\SAAR In Progress</code>; the filed SAAR is the record.
+          </li>
+        </ol>
+        <h3>Privileged Accounts</h3>
+        <ul>
+          <li>
+            Use <code>username_type</code>, such as <code>jsmith_dev</code> or <code>jsmith_dta</code>.
+          </li>
+          <li>Separate multiple privileged accounts with commas.</li>
+          <li>
+            Types are case-insensitive and stored consistently, so <code>_DEV</code> and <code>_dev</code> are the same.
+          </li>
+          <li>A verified PRIV SAAR may elevate the role even when supporting evidence is missing.</li>
+          <li>Missing supporting evidence remains visible and notification-ready.</li>
+        </ul>
+        <h3>Edit, Disable, Re-Enable, or Delete</h3>
+        <ul>
+          <li>
+            Open a User Record and choose <b>Edit User Information</b> to correct name, organization, middle initial, or
+            Official Email.
+          </li>
+          <li>
+            When <b>Save User Information</b> or <b>Submit</b> stores the update, the User Record closes and a
+            notification confirms the save. If the update cannot be stored, the record stays open with your entries.
+            After <b>Save User Information</b>, the record also stays open when files, an exception, or an access change
+            are still waiting in it, so nothing you picked is dropped.
+          </li>
+          <li>
+            <b>Changes save right away; files move at Session Commit.</b> Editing, disabling, re-enabling, deleting a
+            user, and moving evidence from one user to another save the record locally at once. The file renames and
+            moves they need are queued and run at the next <b>Session Commit</b> (or at logoff), before the database is
+            published, so you do not wait on the shared folder while you work.
+          </li>
+          <li>
+            Queued moves follow the record as it stands at commit. If you disable a user and re-enable them before
+            committing, nothing is archived.
+          </li>
+          <li>
+            Name or organization corrections rename available evidence at commit without overwriting collisions,
+            including associated Archive evidence and files in an existing Rework folder, which stay in the same storage
+            category.
+          </li>
+          <li>
+            If an individual file is stale, unavailable, or slow, its existing association remains with the corrected
+            user and the file is listed for later Reconciliation. The user correction is not reversed.
+          </li>
+          <li>
+            A pre-existing duplicate identity or Official Email is flagged for Reconciliation but does not block an
+            operator from correcting the User Record.
+          </li>
+          <li>Disable normally requires an updated SAAR; a documented justification may override the upload.</li>
+          <li>
+            Disabling preserves supporting-document status. Its evidence moves to the organization Archive at the next
+            Session Commit.
+          </li>
+          <li>A newer active SAAR may propose reactivation, but an operator must approve it.</li>
+          <li>
+            Manual re-enable brings the newest disabled SAAR back to the active SAAR folder at the next Session Commit
+            when no replacement SAAR is supplied.
+          </li>
+          <li>
+            Deleting a user requires a written justification and confirmation. The record is removed right away; its
+            evidence is found and archived at the next Session Commit.
+          </li>
+          <li>
+            At commit, a file that is already missing is logged and skipped. A file that cannot be moved for another
+            reason (for example, the shared folder is busy) stays queued and is tried again at the next commit; the
+            commit summary lists it as a warning.
+          </li>
+        </ul>
+        <h3>User Directory</h3>
+        <ul>
+          <li>
+            Search by name, email, Storage Organization, Affiliated Organization, contractor, privileged account, or
+            type.
+          </li>
+          <li>
+            Filter by organization, affiliated organization, status, role, privileged type, email, SAAR, artifact, and
+            compliance. Search, compliance, status, and Storage Org are always shown; choose <b>More Filters</b> for the
+            rest. More Filters stays open while one of its filters is set, so no filter is ever hidden while it narrows
+            the list.
+          </li>
+          <li>
+            Choose a <b>Quick View</b> for common questions: <b>Not Compliant</b>, <b>Overdue</b>,{' '}
+            <b>Due Within 30 Days</b>, <b>Missing Items</b>, <b>SAAR Missing</b>, or <b>Official Email Missing</b>. A
+            quick view clears the other filters first.
+          </li>
+          <li>
+            Select <b>SAAR Missing</b> to isolate records without a SAAR.
+          </li>
+          <li>The Privileged User Type filter and column hide when General is selected.</li>
+          <li>
+            The <b>Compliance</b> column shows <b>Compliant</b>, <b>Not Compliant</b>, or <b>Disabled</b> for each user.
+            Use the compliance filter to show only one, or choose the <b>Compliant Users</b> or{' '}
+            <b>Non-Compliant Users</b> tile on the dashboard. The column, filter, tiles, and CSV export all use the same
+            rule.
+          </li>
+          <li>
+            Use <b>Reset Filters</b> to restore the defaults.
+          </li>
+          <li>Choose 20, 40, 50, or 100 rows per page from the controls above or below the table.</li>
+        </ul>
+      </section>
+
+      <section id="evidence">
+        <h2>4. Filename Rules</h2>
+        <ul>
+          <li>
+            Use <b>Last Name</b>, then <b>First Name</b>, then organization, document type, and date.
+          </li>
+          <li>
+            The required stored date format is <b>DDMMMYYYY</b>, such as <b>24AUG2026</b>.
+          </li>
+          <li>Matching is case-insensitive.</li>
+          <li>
+            Sync tolerates underscores, commas, ordinary spaces, and extra separators when the meaning is unambiguous.
+          </li>
+          <li>
+            Document type is read from the filename itself; folder names, user names, and organization names do not
+            determine the type.
+          </li>
+          <li>
+            Recognized complete calendar, month-name, and Julian day dates are normalized to DDMMMYYYY. Time-only and
+            incomplete dates are not accepted as evidence dates.
+          </li>
+          <li>
+            Calendar formats include{' '}
+            <b>YYMMDD, MMDDYY, DDMMYY, YYYYMMDD, MMDDYYYY, DDMMYYYY, YYYY-MM-DD, and YYYYMMDDZ</b>.
+          </li>
+          <li>
+            Month-name formats include <b>YYMMMDD, DDMMMYY, MMMDDYY, YYYYMMMDD, DDMMMYYYY, and MMMDDYYYY</b>.
+          </li>
+          <li>
+            Julian day formats include <b>YYDDD, DDDYY, YYYYDDD, and DDDYYYY</b> when the orientation is unambiguous.
+          </li>
+          <li>
+            Safe filename separators include underscores, hyphens, periods, commas, and spaces. A slash is not accepted
+            because Windows treats it as a path separator.
+          </li>
+          <li>
+            Common month variations and mistakes—such as SEPT, FEBUARY, AGUST, SEPTMBER, OCTBER, NOVEMEBER, and
+            DECEMEBER—are recognized only when they form a valid date.
+          </li>
+          <li>
+            Ambiguous short numeric and Julian dates are interpreted only when the result is deterministic; otherwise
+            the file keeps its REWORK_ prefix for operator correction.
+          </li>
+          <li>The immediate organization folder is authoritative and replaces an incorrect filename organization.</li>
+          <li>Files must pass the complete filename gate before entering a managed document folder.</li>
+        </ul>
+        <div className="formats">
+          {formats.map(([label, format]) => (
+            <div key={label}>
+              <span>{label}</span>
+              <code>{format}</code>
+            </div>
+          ))}
+        </div>
+        <h3>Accepted Evidence</h3>
+        <ul>
+          <li>Accepted formats are PDF and ZIP containing exactly one PDF.</li>
+          <li>Direct PDFs are compressed after validation.</li>
+          <li>Valid one-PDF ZIPs are not zipped again.</li>
+          <li>
+            Encrypted PDFs are accepted only when the complete filename independently passes every required field.
+          </li>
+          <li>
+            A new User Agreement or 8140 Cert Memo must be digitally signed. An unsigned one is refused when it is
+            uploaded and listed as rejected by Sync, with a request for a signed copy. Files already recorded before
+            this rule stay accepted.
+          </li>
+          <li>
+            Mixed ZIPs, encrypted ZIPs, multiple-document ZIPs, unsafe paths, oversized files, and non-PDF content are
+            rejected.
+          </li>
+        </ul>
+        <h3>Automatic Normalization</h3>
+        <ul>
+          <li>Filename normalization runs during Sync; there is no separate Document Renamer button.</li>
+          <li>Canonical unchanged files stay on the metadata-only fast path.</li>
+          <li>New, changed, loose, or corrected REWORK PDFs receive full applicable validation.</li>
+          <li>
+            SAAR, DD Form 2875, Form 2875, Access Request, System Access Request, and System Authorization Access
+            Request indicators map to <code>SAAR</code>.
+          </li>
+          <li>
+            DoD Cyber, DoW Cyber, Cyber Cert, Cyber Certificate, Cyber Awareness, and Awareness Challenge normalize to{' '}
+            <code>DoD_Cyber_Cert</code>.
+          </li>
+          <li>
+            User Agreement, General Agreement, Privileged Agreement, combined agreements, and Acceptable Use normalize
+            to <code>User_Agreement</code>.
+          </li>
+          <li>
+            8140 Cert, 8140 Certification, 8140 Memo, 8140 Letter, Cert Memo, Certification Memo, Cert Letter,
+            Certification Letter, and legacy 8570 indicators route to the 8140 Certification Memo folder.
+          </li>
+          <li>
+            Priv or Privileged paired with Training, Course, Responsibilities, Cert, Certificate, or Certification
+            routes to Privileged User Training.
+          </li>
+          <li>
+            DTA or Data Transfer Agent paired with Training, Course, Responsibilities, Cert, Certificate, or
+            Certification routes to DTA Training.
+          </li>
+          <li>
+            Ambiguous, unidentified, incomplete, or invalid active files are marked REWORK in their organization folder.
+            Files in unaccepted formats are marked the same way.
+          </li>
+          <li>
+            Ambiguous dates, multiple possible document types, identity conflicts, duplicate content under another
+            identity, and same-name users across organizations always require operator review.
+          </li>
+          <li>
+            The review panel shows the parsed filename values, exact proposed stored filename, decision reasons, and up
+            to three user candidates before any correction is applied.
+          </li>
+          <li>
+            Use <b>Apply to Similar Files</b> only after confirming that the displayed pattern represents the same user,
+            organization, and document type.
+          </li>
+          <li>
+            Approved recognition aliases are audited and can be listed, edited, or revoked. Revocation flags affected
+            evidence for review and never silently routes it elsewhere.
+          </li>
+          <li>No automatic proposal or approved alias bypasses the complete filename storage gate.</li>
+          <li>Archive trees are historical and excluded from automatic renaming.</li>
+        </ul>
+        <h3>Unarchive for Correction</h3>
+        <ul>
+          <li>
+            Choose <b>Unarchive Evidence</b> under User Administration.
+          </li>
+          <li>Select a folder or individual ZIP files.</li>
+          <li>Review 20 results at a time and select the page or all discovered files.</li>
+          <li>Extraction never overwrites an existing PDF.</li>
+          <li>The source ZIP remains until the extracted PDF passes SHA-256 verification.</li>
+        </ul>
+      </section>
+
+      <section id="sync">
+        <h2>5. Shared-Folder Sync, Audit Logs, and Backups</h2>
+        <h3>Choose the Correct Sync</h3>
+        <ul>
+          <li>
+            <b>Daily Sync:</b> Fast routine processing for organization-root intake files, including REWORK files.
+          </li>
+          <li>
+            <b>Legacy Import:</b> Historical recovery for unmanaged or inconsistently named repositories.
+          </li>
+          <li>
+            <b>Sync Scope — One Organization:</b> Processes one immediate organization folder.
+          </li>
+          <li>
+            <b>Sync Scope — Entire Information System:</b> Processes every organization in the selected system.
+          </li>
+          <li>
+            <b>Full Rescan:</b> Ignores cached validation and inspects all active in-scope evidence.
+          </li>
+          <li>Document-type subfolders cannot be selected as independent Sync scopes.</li>
+        </ul>
+        <h3>Send Notices from a Group Mailbox</h3>
+        <p>
+          Open <b>Notifications</b> and choose <b>Change</b> next to <b>Send From</b>, then enter the Exchange group
+          mailbox address. The setting is kept on this computer and applies to every Outlook draft R.A.P.T.O.R.
+          prepares: artifact notifications, individual follow-ups, and ISSO snapshots.
+        </p>
+        <ul>
+          <li>
+            If the group mailbox is an account in your Outlook, the draft uses that account. Otherwise it is sent on
+            behalf of the mailbox, which needs <b>Send As</b> or <b>Send on Behalf</b> permission from your Exchange
+            administrator.
+          </li>
+          <li>
+            Drafts still open for your review; R.A.P.T.O.R. never sends mail itself. Replies go to the group mailbox,
+            where <b>Check Outlook</b> can collect them.
+          </li>
+          <li>
+            While a group mailbox is set, a computer without classic Outlook opens no draft, so a notice cannot go out
+            from a personal address by mistake.
+          </li>
+          <li>
+            Choose <b>Use My Account</b> to return to your default Outlook account. Every change is recorded in the
+            audit log, and each draft&apos;s audit entry names the mailbox it was prepared from.
+          </li>
+        </ul>
+        <h3>Evidence from Outlook</h3>
+        <p>
+          In Full Access, the Sync window can collect evidence that users email back. Ask users to reply with the
+          requested file named in the standard format, such as <b>Brown_Jacob_(LM)_DTA_Training_26AUG2026.pdf</b>. An
+          Outlook rule that moves those replies into a dedicated folder keeps the check fast.
+        </p>
+        <ol>
+          <li>
+            Choose <b>Sync</b>, then <b>Choose Outlook Folder</b> once on each computer and select the folder in the
+            Outlook window. If you choose <b>Check Outlook</b> first, or the saved folder was moved or renamed,
+            R.A.P.T.O.R. asks you to choose the folder and then checks it.
+          </li>
+          <li>
+            Choose how far back to read with <b>Look Back</b>: 1 day, 3 days, or 1 to 4 weeks (1 day is the default).
+            Messages already checked are skipped quickly, so a short period suits a daily check and a longer one catches
+            up after time away.
+          </li>
+          <li>
+            Choose <b>Check Outlook</b>. PDF attachments from that period are copied into their organization intake
+            folder when the sender&apos;s address is the Official Email of a user in this system, the filename names an
+            existing organization, and the file is a real PDF.
+          </li>
+          <li>
+            Read the results table. It shows how many attachments were <b>Copied to Intake</b>, <b>Already Recorded</b>,{' '}
+            <b>Duplicates</b>, added to <b>Needs Attention</b>, or <b>Skipped</b>. Choose <b>Show Files</b> in any row
+            to see the files and the reason for each.
+          </li>
+          <li>
+            Start <b>Daily Sync</b> and review the results as usual. No user record changes until you approve it.
+          </li>
+        </ol>
+        <ul>
+          <li>
+            Outlook is only read. Nothing is moved, deleted, flagged, or sent, and each message is checked only once per
+            computer.
+          </li>
+          <li>
+            Duplicates are compared by file content, not by name. A PDF is not copied again when the same PDF is already
+            waiting for Sync, already held under Needs Attention, or was already copied from another email in the same
+            check. The result lists each duplicate and where the original already is.
+          </li>
+          <li>
+            Attachments that do not match are held under <b>Needs Attention</b> on this computer instead of being
+            skipped. Each one shows why it was held, and only the fixes that apply to it:
+            <ul>
+              <li>
+                <b>Organization Not Found:</b> choose the organization. The organization code in the filename is
+                corrected to match.
+              </li>
+              <li>
+                <b>Filename Not Recognized:</b> choose the user, organization, artifact type, and document date (and the
+                SAAR type for a SAAR). R.A.P.T.O.R. builds the standard filename and shows it before copying.
+              </li>
+              <li>
+                <b>Unknown Sender:</b> the sender is not a user&apos;s Official Email, or Outlook hid the address.
+                Choose the user the file belongs to. This accepts that one file; the user&apos;s Official Email does not
+                change.
+              </li>
+              <li>
+                <b>Name Already Waiting:</b> a different file with the same name is already waiting for Sync. Run Sync,
+                then choose <b>Retry</b>. The waiting file is never overwritten.
+              </li>
+              <li>
+                <b>Not a Usable PDF:</b> a Word document, scan file, empty file, or a file named .pdf that is not a PDF.
+                These can only be dismissed; ask the sender for a PDF.
+              </li>
+            </ul>
+          </li>
+          <li>
+            <b>Copy to Intake</b> places the corrected file in the organization intake folder, and Daily Sync still
+            checks its content, identity, and artifact type, marking mismatches REWORK as usual. <b>Dismiss</b> removes
+            only the held copy; the email stays in Outlook. Every correction and dismissal is audited, and at most 500
+            attachments are held.
+          </li>
+          <li>
+            Unusable files from unknown senders are skipped without being held. A file that could not be saved because
+            of an Outlook error is tried again on the next check.
+          </li>
+          <li>
+            <b>Already recorded:</b> before anything is copied or held, each PDF is compared with the evidence already
+            recorded in this system&apos;s database. An exact copy, even when renamed or sent by someone else, is
+            skipped and reported as already recorded for that user and artifact type, so re-sent copies never reach Sync
+            review. Evidence stored as a .pdf.zip is compared by the PDF inside it. A stored file with the same name is
+            always compared; the rest are read for about 30 seconds per check and remembered on this computer, so on a
+            large system the full comparison builds up over the first few checks.
+          </li>
+          <li>
+            A file sent by one user but named for another, such as a supervisor sending for a team member, is marked so
+            you can confirm the identity in Sync review.
+          </li>
+          <li>
+            While Outlook is being read, the rest of R.A.P.T.O.R. keeps working; the system is held only briefly while
+            the copies are filed. A check that takes longer than 20 minutes is stopped, and nothing from it is copied.
+          </li>
+          <li>
+            <b>Outlook security prompt:</b> if Outlook shows &quot;A program is trying to access e-mail address
+            information&quot;, choose <b>Allow</b> (allowing for 10 minutes is enough for one check). The check waits
+            until you answer, and drafts wait about 10 seconds before reporting that an Outlook window is open. If the
+            prompt appears every time, ask your IT administrator about Outlook&apos;s programmatic access setting.
+          </li>
+          <li>
+            Requires the classic desktop Outlook app. The new Outlook app cannot be read by other programs, and some
+            organizations block programmatic access; the Sync window shows the reason if Outlook refuses.
+          </li>
+          <li>Every check is recorded in the audit log with message and file counts. Email bodies are never stored.</li>
+        </ul>
+        <h3>Sync Behavior</h3>
+        <ul>
+          <li>New SAARs create users before supporting evidence is matched.</li>
+          <li>Same-year supporting evidence may create a user with SAAR marked Missing.</li>
+          <li>
+            When a discovered identity resembles an existing user, Sync shows possible matches based on reversed names,
+            common nicknames, close spelling, initials, organization, or Official Email.
+          </li>
+          <li>
+            The operator must select the correct existing profile or explicitly confirm a new user. R.A.P.T.O.R. never
+            merges a possible match automatically.
+          </li>
+          <li>Each confirmed evidence match displays the destination user profile before changes are applied.</li>
+          <li>The newest valid file date controls each user requirement.</li>
+          <li>Duplicates, collisions, and conflicts are review items and do not stop unrelated work.</li>
+          <li>Stop Sync discards uncommitted scan results while retaining safe recovery checkpoints.</li>
+          <li>Failed individual files are logged while the remaining files continue.</li>
+          <li>
+            If the exclusive editor session changes, Sync preserves the existing database, pauses without creating a
+            second audit failure, and provides a reconnect path.
+          </li>
+          <li>
+            Deferred cleanup remains available from <b>Clean Up</b> after Sync Review closes.
+          </li>
+          <li>
+            You may start another Sync without logging off. The new Sync starts a fresh review and does not carry the
+            previous result list forward. Updates already applied to the local database remain available for Session
+            Commit.
+          </li>
+        </ul>
+        <h3>Local-First Session</h3>
+        <ul>
+          <li>R.A.P.T.O.R. uses a Windows-user-protected local workspace for responsive editing.</li>
+          <li>
+            Changes remain local until <b>Commit Session</b> publishes them to the shared system.
+          </li>
+          <li>Only changed files and changed organization data are published.</li>
+          <li>Successful files move to the local Complete area for manual review; nothing is deleted automatically.</li>
+          <li>
+            Files in Complete are final local copies and are never resubmitted; only Pending Upload or the organization
+            root, including REWORK files, can supply new evidence.
+          </li>
+          <li>A clean manual commit prevents a redundant shutdown commit.</li>
+          <li>Network retry, journaling, checksums, and resumable operations protect slow or interrupted shares.</li>
+        </ul>
+        <h3>Audit and Error Records</h3>
+        <ul>
+          <li>
+            Consequential actions are written to <code>System/Audit Logs</code>.
+          </li>
+          <li>
+            Audit entries use ISO 8601 UTC time, the operator&apos;s full name and verified Windows ID, sequence,
+            previous hash, and entry hash.
+          </li>
+          <li>Viewing, searching, filtering, and theme changes are not audited.</li>
+          <li>
+            Operational failures append to one daily text report under <code>System/Error Reports</code>.
+          </li>
+          <li>
+            Use <b>View Audit Log</b> to verify the chain and review entries.
+          </li>
+          <li>
+            Use <b>Export Independent Audit Receipt</b> to preserve the verified chain head outside the system folder.
+          </li>
+        </ul>
+        <h3>Backups and Recovery</h3>
+        <ul>
+          <li>
+            The app maintains checksum-protected daily snapshots under <code>System/backup</code>.
+          </li>
+          <li>
+            Use <b>Restore Backup</b> to verify and restore a selected snapshot.
+          </li>
+          <li>A restore backs up the current database first and never deletes evidence files.</li>
+          <li>The Recovery Center offers reconnect, remap, verify, refresh, restore, retry, or safe logoff.</li>
+          <li>Storage-integrity errors may restrict editing, but recovery actions remain available.</li>
+          <li>Idle shutdown begins only after active processing finishes.</li>
+        </ul>
+      </section>
+
+      <section id="reconciliation">
+        <h2>6. Reconciliation and Temporary Exceptions</h2>
+        <h3>Reconciliation</h3>
+        <ul>
+          <li>Reconciliation compares database-recorded active evidence with current active locations.</li>
+          <li>
+            It reports collisions, duplicate identities or emails, possible duplicate users, changed hashes,
+            organization conflicts, and contradictory account states.
+          </li>
+          <li>
+            Possible duplicate users include reversed names, common nicknames, matching initials, and close spelling.
+            The operator must review and correct the records; Reconciliation never merges them.
+          </li>
+          <li>It ignores unrecorded evidence, REWORK files, and files in Archive or an existing Rework folder.</li>
+          <li>Missing requirements remain in normal reporting and are not Reconciliation issues.</li>
+          <li>Reconciliation is read-only and never moves files or changes records.</li>
+          <li>
+            Choose <b>Generate PDF Report</b> for a correction reference stored under <code>System/Reports</code>.
+          </li>
+        </ul>
+        <h3>Temporary Exceptions</h3>
+        <ul>
+          <li>
+            Open a User Record and choose the requirement, approving official, justification, and expiration date. An
+            exception can last at most one year from the day it is recorded. If more time is approved, record a new
+            exception when it ends.
+          </li>
+          <li>The underlying Missing or Overdue status remains visible.</li>
+          <li>Active exceptions appear in the directory, reports, and CSV exports.</li>
+          <li>Active exceptions are excluded from notification drafts.</li>
+          <li>Expired exceptions stop applying but remain in history.</li>
+        </ul>
+      </section>
+
+      <section id="exports">
+        <h2>7. Reports, Exports, and Notification Messages</h2>
+        <h3>Share with Organizations</h3>
+        <ul>
+          <li>
+            Choose <b>Share with Organizations</b> at the top of the User Directory. Select the organizations; each
+            shows its active users and whether an ISSM or ISSO email is recorded.
+          </li>
+          <li>
+            <b>Create PDF</b> or <b>Email Each Organization</b> opens Compliance Snapshot (PDF) with this system and
+            those organizations already chosen.
+          </li>
+          <li>
+            <b>Download CSV</b> saves one row per active user in those organizations, with Compliance first.
+          </li>
+          <li>
+            <b>Create Status File</b> opens the Organization Status File for the one selected organization.
+          </li>
+          <li>
+            Under Spreadsheet (CSV) or Organization Status File, <b>Email Each Organization</b> opens one Outlook draft
+            per selected organization, addressed to its ISSM and ISSO, with that organization&apos;s own file attached.
+            Nothing is sent automatically.
+          </li>
+          <li>
+            Organizations with no ISSM or ISSO email are skipped and listed. To encrypt a Status File with a passphrase,
+            create it for one organization instead.
+          </li>
+        </ul>
+        <h3>Compliance Snapshot (PDF)</h3>
+        <ul>
+          <li>
+            Choose <b>Compliance Snapshot (PDF)</b> under <b>Reports &amp; Oversight</b>. This is the PDF report; the{' '}
+            <b>Organization Status File</b> below is a different, read-only file for an ISSO to open in R.A.P.T.O.R.
+          </li>
+          <li>
+            Select the organizations and the reporting date. <b>Select All</b> and <b>Clear</b> check or uncheck every
+            organization.
+          </li>
+          <li>Disabled users are excluded.</li>
+          <li>
+            The PDF includes report identity, UTC time, operator, versions, scope, totals, aging, exceptions, and
+            required breakdowns.
+          </li>
+          <li>
+            A checksum-protected copy is stored under <code>System/Reports</code>.
+          </li>
+        </ul>
+        <h3>Email Each Organization Its Compliance Snapshot</h3>
+        <ul>
+          <li>
+            In <b>Compliance Snapshot</b>, check <b>Email each organization its own Compliance Snapshot</b>, then check
+            the contact positions to address, such as <b>ISSM</b> and <b>ISSO</b>.
+          </li>
+          <li>
+            Each selected organization gets its own PDF covering only its active users. Every PDF is stored and audited
+            under <code>System/Reports</code> like any other Compliance Snapshot.
+          </li>
+          <li>
+            Each organization&apos;s PDF is attached to its own Outlook draft, addressed to its{' '}
+            <b>Organization Contacts</b> in the checked positions. Up to 20 addresses go on the To line.
+          </li>
+          <li>
+            An organization with no email address for the checked positions is listed and skipped. Add one in
+            Organization Contacts and run it again.
+          </li>
+          <li>Drafts open one at a time. Review each draft before sending. R.A.P.T.O.R. never sends email.</li>
+          <li>
+            This needs the R.A.P.T.O.R. portable application and Microsoft Outlook. If Outlook asks whether to allow
+            access, choose <b>Allow</b>.
+          </li>
+        </ul>
+        <h3>CSV Export</h3>
+        <ul>
+          <li>Set User Directory filters first.</li>
+          <li>
+            Choose <b>Export CSV</b> beside Add User.
+          </li>
+          <li>The export contains the complete filtered result, not only the visible page.</li>
+          <li>
+            To export one organization, choose it in the <b>Storage Org</b> filter first. The file is named with the
+            system, organization, and date.
+          </li>
+          <li>
+            Each user is one row. The first column, <b>Compliance</b>, says <b>Compliant</b>, <b>Not Compliant</b>, or{' '}
+            <b>Disabled</b>. In Excel, choose <b>Data &gt; Filter</b> and filter that column.
+          </li>
+          <li>
+            <b>Requirements not met</b> and <b>Action needed</b> list what each user still needs, such as{' '}
+            <i>DoD Cyber Cert: Overdue 12 Days</i>. Each requirement also has its own column; one a user does not need
+            says <b>Not required</b>.
+          </li>
+          <li>
+            A user is compliant when every required item is current. An item due within 30 days still counts as current.
+            An approved exception is shown beside the item but does not make the user compliant, matching the dashboard
+            totals.
+          </li>
+          <li>
+            Use <b>Reset Filters</b> before exporting all users in the selected system.
+          </li>
+        </ul>
+        <h3>Organization Status File</h3>
+        <ul>
+          <li>
+            Choose <b>Share with Organizations</b> at the top of the User Directory, select one organization, then{' '}
+            <b>Create Status File</b>. It makes a read-only <code>.raptor-status.json</code> file for one organization,
+            which its ISSO opens with <b>Open Organization Status File</b> (called Open Organization Snapshot in older
+            versions). For a PDF report, use Compliance Snapshot (PDF).
+          </li>
+          <li>
+            Select one organization. Its ISSO email is filled in from Organization Contacts when one is recorded; you
+            can change it.
+          </li>
+          <li>Include disabled users in the snapshot.</li>
+          <li>Use passphrase encryption for transport outside the protected shared folder.</li>
+          <li>
+            An unencrypted snapshot is checked for file damage only; anyone could edit it and recompute its checksum.
+            Encrypt it when the recipient must trust that it was not altered.
+          </li>
+          <li>Send the passphrase separately.</li>
+          <li>The recipient opens the snapshot in the standalone R.A.P.T.O.R. executable without main-share access.</li>
+        </ul>
+        <h3>Outlook Notifications</h3>
+        <ol>
+          <li>Open one User Record or select Missing, Due Within 30 Days, or Overdue from the dashboard.</li>
+          <li>Select the organization and artifact type.</li>
+          <li>Review recipients and exclusions.</li>
+          <li>Open each Outlook batch and review it before sending.</li>
+        </ol>
+        <ul>
+          <li>Recipients are placed in BCC for bulk drafts.</li>
+          <li>
+            Every Outlook draft subject uses one format: <b>Tag — System — Topic — Detail</b>. Examples:{' '}
+            <i>Action Required — ALPHA — DTA Training — Due Within 30 Days</i>,{' '}
+            <i>Action Required — ALPHA — Account Documents — Contact Attempt 2</i>, and{' '}
+            <i>For Review — ALPHA — User Status Snapshot — GOV</i>.
+          </li>
+          <li>SAAR appears only in Missing notifications because it does not expire.</li>
+          <li>User Agreement notices attach the approved User Agreement template.</li>
+          <li>
+            8140 notices attach the newest approved template matching
+            Last_First_(Org)_8140_Qualification_Memo_DDMMMYYYY.pdf.
+          </li>
+          <li>
+            8140 notices state that DoD 8570 has been superseded by DoD 8140, request only the completed memo, explain
+            that certification copies are no longer required, and warn that users may not self-certify.
+          </li>
+          <li>
+            Every automated message warns that required form fields must be completed before a digital signature can be
+            applied.
+          </li>
+          <li>DoD Cyber and Privileged User Training notices include their official training links.</li>
+          <li>The required filename and rejection warning are highlighted in yellow.</li>
+          <li>Messages explain the annual revalidation requirement and show a filename example.</li>
+          <li>Messages use the Sir/Ma&apos;am salutation and never request credentials.</li>
+          <li>Draft attempts are recorded in the User Record and clear when the evidence is updated.</li>
+          <li>R.A.P.T.O.R. prepares drafts but never sends email automatically.</li>
+        </ul>
+        <h3>Email All Active Users</h3>
+        <p>
+          At the bottom of the notifications window, <b>Email All Active Users</b> prepares a general message to every
+          enabled user of the selected information system, such as a maintenance notice.
+        </p>
+        <ol>
+          <li>
+            Choose the subject tag (<b>Notice</b>, <b>Action Required</b>, or <b>For Review</b>), enter a topic, and
+            optionally a detail. The subject follows the standard format, for example{' '}
+            <i>Notice — ALPHA — System Maintenance — 15 DEC 2026</i>.
+          </li>
+          <li>Optionally type the message, or write it in Outlook.</li>
+          <li>Open each batch, review the draft, and send it yourself.</li>
+        </ol>
+        <ul>
+          <li>Every address goes in BCC, so recipients never see each other. Drafts never have a To address.</li>
+          <li>Lists are split into batches of up to 40 recipients, each address appearing once.</li>
+          <li>Disabled users are left out, and the window shows how many active users have no valid Official Email.</li>
+          <li>
+            Each batch is recorded in the audit log before its draft opens. These messages are not compliance notices,
+            so nothing is added to User Records.
+          </li>
+        </ul>
+      </section>
+
+      <section id="archive">
+        <h2>8. Review Archived Evidence</h2>
+        <ul>
+          <li>SAAR history is retained permanently in the organization SAAR Archive.</li>
+          <li>Other archived evidence follows the configured five-year retention workflow.</li>
+        </ul>
+      </section>
+      <footer>
+        R.A.P.T.O.R. is an administrative evidence-management tool. Operators remain responsible for source-document
+        accuracy, approvals, access decisions, and records policy.
+      </footer>
+    </main>
+  );
+}

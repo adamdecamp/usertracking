@@ -1,0 +1,85 @@
+# dependencies
+/node_modules
+/vendor/*/node_modules/
+/.pnpm-store/
+/.ms-playwright/
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+/playwright-report/
+/test-results/
+
+# next.js
+/.next/
+/.vinext/
+/out/
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# local environment
+.env*
+
+# deployment and generated files
+.vercel
+next-env.d.ts
+/dist/
+/.wrangler/
+/outputs/
+/output/
+/work/
+/tmp/
+/_docx_qa/
+/tsconfig.tsbuildinfo
+/RN SAAR Instructions AUG2026 - Updated.docx
+/scripts/update_saar_instructions_docx.py
+
+# portable build output
+/release/
+/release-update/
+/artifacts/
+/portable-launcher/wwwroot/
+/portable-launcher/embedded/
+/portable-launcher/*.exe
+/portable-launcher/README.txt
+/portable-launcher/SHA256.txt
+/InformationSystemUserTracker*.exe
+/InformationSystemUserTracker-Portable*/
+/InformationSystemUserTracker-Portable*.zip
+/Email-Information-System-User-Tracker.txt
+
+# generated synthetic fixtures and local test packages
+/test-evidence-package/
+/test-data/
+/scripts/New-200UserPdfTestPackage.py
+/scripts/New-500UserRobustTestPackage.py
+/scripts/Validate-500UserRobustTestPackage.ts
+
+# local runtime data must never enter source control or release packages
+information-system-user-tracker.json
+tracker-active-session.json
+tracker-exclusive-session.lock
+Organizations/
+User Evidence/
+System/
+Error Reports/
+Audit Logs/
+backup/
+Reports/
+Archive Review/
+Sync Journals/
+Storage Transactions/

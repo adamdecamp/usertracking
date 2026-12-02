@@ -1,0 +1,68 @@
+# R.A.P.T.O.R. merge-request and main-branch checks for GitLab.
+#
+# Mirrors .github/workflows/security-build.yml (the `validate` job): the same checks, in the same order, on a
+# Windows runner. The signed release (.github/workflows/signed-release.yml) is not ported: signing needs the
+# organization's own code-signing service and the owner's approval, so it stays a separate, manual decision.
+#
+# Runner requirements (see CONTRIBUTING.md):
+#   - Windows with PowerShell 7 (pwsh) and the .NET Framework 4.x C# compiler (csc.exe), as on any Windows install.
+#   - Node.js 22.23.3 (the version in .nvmrc) on PATH, with Corepack, which supplies pnpm 11.19.0 from package.json.
+#   - Network access to the npm registry, or a registry mirror set in the runner's npm configuration.
+
+variables:
+  # Tag of the Windows runner that takes these jobs; override it in the project's CI/CD variables.
+  RAPTOR_WINDOWS_RUNNER_TAG: windows
+  NODE_OPTIONS: --max-old-space-size=4096
+  PNPM_STORE_DIR: $CI_PROJECT_DIR\.pnpm-store
+  PLAYWRIGHT_BROWSERS_PATH: $CI_PROJECT_DIR\.ms-playwright
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+stages:
+  - validate
+
+validate:
+  stage: validate
+  tags:
+    - $RAPTOR_WINDOWS_RUNNER_TAG
+  timeout: 45 minutes
+  cache:
+    key:
+      files:
+        - pnpm-lock.yaml
+    paths:
+      - .pnpm-store/
+      - .ms-playwright/
+  before_script:
+    - pwsh -NoProfile -Command '$expected = (Get-Content .nvmrc -Raw).Trim(); $actual = (node --version).TrimStart("v"); if ($actual -ne $expected) { throw "Node.js $expected is required (.nvmrc); the runner has $actual." }'
+    - corepack enable
+    - pnpm --version
+    - pnpm config set store-dir "$env:PNPM_STORE_DIR"
+  script:
+    - pwsh -NoProfile -File ./scripts/Test-ReleaseClean.ps1 -SourceOnly
+    - pnpm install --frozen-lockfile
+    - pnpm format:check
+    # GHSA-fc5q-39xc-vjpf currently has no patched picomatch release. It is reachable only through build tooling;
+    # RAPTOR does not accept user-supplied glob patterns. Keep every other low-or-higher advisory gated.
+    - pnpm audit --audit-level low --ignore GHSA-fc5q-39xc-vjpf
+    - git restore pnpm-workspace.yaml
+    - pwsh -NoProfile -File ./scripts/Test-BuildGate.ps1
+    - pwsh -NoProfile -File ./scripts/Test-NetworkShareChaos.ps1
+    - pwsh -NoProfile -File ./scripts/Test-NetworkPerformance.ps1
+    - pnpm build
+    - pnpm exec playwright install chromium
+    - pnpm exec playwright test
+    - pwsh -NoProfile -File ./scripts/build-portable.ps1
+    - pwsh -NoProfile -File ./scripts/Test-ReleaseClean.ps1
+  artifacts:
+    name: unsigned-validation-build
+    expire_in: 7 days
+    when: on_success
+    paths:
+      - release/RAPTOR.exe
+      - release/RAPTOR-Executive-Capability-Summary.pdf
+      - release/SHA256SUMS.txt
