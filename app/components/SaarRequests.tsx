@@ -6,6 +6,7 @@ import {ingestedSaarCandidates,linkIngestedSaars,saarRequestUser} from '../appli
 import {readReceivedSaar,startFromReceivedSaar,type ReceivedSaar} from '../application/saar-received';
 import {closeSaarRequest,completedSaarCopy,completedSaarHandoffName,saarCloseOutEvidence} from '../application/saar-closeout';
 import {readSaarCopy} from '../application/saar-routing';
+import {readSaarFormFields} from '../saar-form-utils';
 import {SaarRequestActions} from './SaarRequestActions';
 import {cancelSaarRequest,createSaarRequest,daysAtSaarStage,delegationEmailFor,newSaarRequestProblems,saarFollowUpDays,saarFollowUpDue,saarQueueSummary,saarRequestLabel,saarRequestWaitingOn,type NewSaarRequest,type SaarDesignationCode,type SaarRequest} from '../domain/saar-requests';
 import {saarStageLabels,type SaarFieldMap} from '../domain/saar-stages';
@@ -98,7 +99,7 @@ export function SaarRequests({system,users,canWrite,actor,onSave,now=()=>new Dat
  const fileCompleted=async(request:SaarRequest)=>{
   const copy=completedSaarCopy(request);if(!send||!copy||!onFileCompletedSaar)return;
   setBusy(true);setError('');setMessage('');
-  try{const bytes=await readSaarCopy(send,request,copy.filename);onFileCompletedSaar(saarRequestUser(request,users,system.id)?.id,new File([bytes as BlobPart],completedSaarHandoffName(request),{type:'application/pdf'}))}
+  try{const bytes=await readSaarCopy(send,request,copy.filename),fields=await readSaarFormFields(bytes).catch(()=>undefined);onFileCompletedSaar(saarRequestUser(request,users,system.id)?.id,new File([bytes as BlobPart],completedSaarHandoffName(request,fields),{type:'application/pdf'}))}
   catch(caught){setError(failure(caught,'The completed SAAR could not be read.'))}
   finally{setBusy(false)}
  };

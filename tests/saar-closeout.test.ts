@@ -4,6 +4,7 @@ import test from 'node:test';
 import {closeSaarRequest,completedSaarCopy,completedSaarHandoffName,saarCloseOutEvidence} from '../app/application/saar-closeout.ts';
 import {createSaarRequest,decodeSaarRequests,type SaarRequest,type SaarRequestCopy} from '../app/domain/saar-requests.ts';
 import type {Artifact,UserRecord} from '../app/domain/tracker-models.ts';
+import {canonicalManualEvidenceFilename,validateNewUserSaarFilename} from '../app/filename-utils.ts';
 
 const actor='Synthetic Operator',started='2026-12-01T15:00:00.000Z',completedAt='2026-12-05T10:00:00.000Z';
 const copy=(filename:string,received:string,signed:SaarRequestCopy['signedStages'],extra:Partial<SaarRequestCopy>={}):SaarRequestCopy=>({filename,sha256:'a'.repeat(64),received,receivedBy:actor,signedStages:signed,...extra});
@@ -15,7 +16,18 @@ const user=(artifacts:Artifact[],extra:Partial<UserRecord>={}):UserRecord=>({id:
 test('the completed copy is the one with Part IV signed',()=>{
  assert.equal(completedSaarCopy(complete)?.filename,'02.pdf');
  assert.equal(completedSaarCopy(base),undefined);
- assert.equal(completedSaarHandoffName({...complete,person:{...complete.person,last:"O'Neil",first:'Ana Maria'}}),'O_Neil_Ana_Maria_SAAR.pdf');
+});
+
+test('the completed SAAR goes to Add User under the Document Renamer name, dated the way Sync dates a SAAR',()=>{
+ const past:SaarRequest={...complete,created:'2026-10-01T15:00:00.000Z',copies:complete.copies.map(item=>({...item,received:'2026-11-05T10:00:00.000Z'}))};
+ const name=completedSaarHandoffName(past,{createdDate:'2026-11-04',createdBySigned:true,requestDate:'2026-10-20'});
+ assert.match(name,/^Rivera_Ana_\(Example[ _]Org\)_GEN_SAAR_04NOV2026\.pdf$/,'the signed Part IV date first');
+ assert.match(completedSaarHandoffName(past,{createdDate:'2026-11-04',createdBySigned:false,requestDate:'2026-10-20'}),/_GEN_SAAR_20OCT2026\.pdf$/,'then the request date');
+ assert.match(completedSaarHandoffName(past),/_GEN_SAAR_05NOV2026\.pdf$/,'then the day the completed copy came in');
+ assert.match(completedSaarHandoffName({...past,accountType:'Privileged',privilegedTypes:['Domain Admin']},{requestDate:'2026-10-20'}),/_PRIV_[A-Za-z_]+_SAAR_20OCT2026\.pdf$/);
+ const validation=validateNewUserSaarFilename(name);
+ assert.equal(validation.valid,true,'Add User reads the name, organization, account type and date from it');
+ assert.ok(canonicalManualEvidenceFilename({filename:name,kind:'SAAR',last:'Rivera',first:'Ana',organization:'Example Org',role:'GEN'}),'and can name the stored evidence');
 });
 
 test('close-out finds the SAAR filed after the completed copy arrived, and nothing before it is filed',()=>{
@@ -52,4 +64,9 @@ test('Full Access files the completed SAAR through Add User or the user update, 
  assert.match(page,/<UserModal user=\{activeUser\} initialSaar=\{handoffSaar\} onInitialSaarUsed=\{\(\)=>setHandoffSaar\(undefined\)\}/);
  assert.match(add,/onInitialSaarUsed\?\.\(\);void selectUpload\('SAAR',initialSaar\)/,'Add User reads the SAAR as if the operator dropped it');
  assert.match(modal,/onInitialSaarUsed\?\.\(\);void selectEvidenceUpload\('SAAR',initialSaar\)/,'the user update validates it like any SAAR upload');
+});
+
+test('a completed request keeps returned copies and history but has nothing left to route',()=>{
+ const actions=readFileSync(new URL('../app/components/SaarRequestActions.tsx',import.meta.url),'utf8');
+ assert.match(actions,/\{request\.stage!=='complete'&&<>\s*<label><span>Stage<\/span>[\s\S]*?\{draftLabel\}<\/button>\s*<\/>\}/);
 });

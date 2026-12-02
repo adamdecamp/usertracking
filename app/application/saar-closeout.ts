@@ -1,6 +1,6 @@
 import {saarRequestLabel,type SaarRequest,type SaarRequestCopy} from '../domain/saar-requests.ts';
 import type {Artifact,UserRecord} from '../domain/tracker-models.ts';
-import {canonicalArtifactKind} from '../filename-utils.ts';
+import {canonicalArtifactKind,canonicalManualEvidenceFilename} from '../filename-utils.ts';
 import {saarRequestUser} from './saar-ingest-link.ts';
 
 /** The copy with Part IV "Created By" signed: the newest one, since a request is complete only once that stage is signed. */
@@ -39,8 +39,18 @@ export function closeSaarRequest(request:SaarRequest,evidence:SaarCloseOutEviden
  };
 }
 
-/** The name the completed copy carries into Add User or the user's update, so the SAAR reader starts from the person's name. */
-export function completedSaarHandoffName(request:SaarRequest):string{
+const months=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+
+/**
+ * The name the completed copy carries into Add User or the user's update: the Document Renamer's SAAR name, dated the
+ * way Sync dates a SAAR (the signed Part IV "Created By" date, else the request date, else the day the copy came in).
+ * Add User takes the evidence date, name, organization and account type from this name.
+ */
+export function completedSaarHandoffName(request:SaarRequest,dates:{createdDate?:string;createdBySigned?:boolean;requestDate?:string}={}):string{
+ const valid=(value?:string)=>!!value&&/^\d{4}-\d{2}-\d{2}/.test(value)&&!Number.isNaN(Date.parse(`${value.slice(0,10)}T00:00:00.000Z`));
+ const iso=[dates.createdBySigned?dates.createdDate:undefined,dates.requestDate,completedSaarCopy(request)?.received,request.created].find(valid)!.slice(0,10),date=new Date(`${iso}T00:00:00.000Z`);
+ const token=`${String(date.getUTCDate()).padStart(2,'0')}${months[date.getUTCMonth()]}${date.getUTCFullYear()}`;
+ const canonical=canonicalManualEvidenceFilename({filename:`SAAR_${token}.pdf`,kind:'SAAR',last:request.person.last,first:request.person.first,organization:request.person.organization,role:request.accountType==='Privileged'?'PRIV':'GEN',privilegedType:request.privilegedTypes[0]});
  const part=(value:string)=>value.replace(/[^A-Za-z0-9-]+/g,' ').trim().replace(/\s+/g,'_').slice(0,40)||'X';
- return `${part(request.person.last)}_${part(request.person.first)}_SAAR.pdf`;
+ return canonical?canonical.replace(/\.zip$/i,''):`${part(request.person.last)}_${part(request.person.first)}_SAAR_${token}.pdf`;
 }

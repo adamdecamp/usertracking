@@ -63,9 +63,11 @@ export function SaarRequestActions({request,send,map,contacts,systemName,systemO
   {handOff&&<p className="hint">Every approval is signed. {request.delegatedTo?`${request.delegatedTo.organization} creates the account and returns the completed SAAR.`:'Send it to whoever creates the account; they sign Part IV "Created By" and return it.'}</p>}
   {last&&<p className="hint">Last draft for {saarStageLabels[last.stage]}: {new Date(last.at).toLocaleDateString()} to {last.to}.</p>}
   <div className="directory-actions">
+   {request.stage!=='complete'&&<>
    <label><span>Stage</span><select aria-label={`Stage to route for ${label}`} value={stage} disabled={busy} onChange={event=>{const next=event.target.value as SaarStageKey;setStage(next);setTo(suggestedSaarRecipient(request,next,contacts,systemOrganization))}}>{saarStageKeys.filter(key=>!map||!!map[key]).map(key=><option key={key} value={key}>{saarStageLabels[key]}</option>)}</select></label>
    <label><span>To</span><input type="email" aria-label={`Signer email for ${label}`} value={to} maxLength={254} disabled={busy} onChange={event=>setTo(event.target.value)}/></label>
    <button type="button" className={handOff?'primary':undefined} disabled={busy||!to.trim()} onClick={()=>void draft()}>{draftLabel}</button>
+   </>}
    <label className="button-like"><input ref={input} type="file" accept="application/pdf,.pdf" aria-label={`Add Returned Copy for ${label}`} disabled={busy} hidden onChange={event=>addCopy(event.target.files?.[0])}/>{busy?'Working…':'Add Returned Copy…'}</label>
   </div>
   {(request.copies.length>0||request.drafts.length>0)&&<details><summary>History ({request.copies.length} cop{request.copies.length===1?'y':'ies'}, {request.drafts.length} draft{request.drafts.length===1?'':'s'})</summary><ul>
