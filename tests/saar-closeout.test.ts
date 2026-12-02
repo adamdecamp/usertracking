@@ -70,3 +70,8 @@ test('a completed request keeps returned copies and history but has nothing left
  const actions=readFileSync(new URL('../app/components/SaarRequestActions.tsx',import.meta.url),'utf8');
  assert.match(actions,/\{request\.stage!=='complete'&&<>\s*<label><span>Stage<\/span>[\s\S]*?\{draftLabel\}<\/button>\s*<\/>\}/);
 });
+
+test('two active users with the same name and organization are told apart by email when starting a request',()=>{
+ const list=readFileSync(new URL('../app/components/SaarRequests.tsx',import.meta.url),'utf8');
+ assert.match(list,/twin=active\.some\(other=>other\.id!==user\.id&&[^\n]*?\.toLowerCase\(\)===label\.toLowerCase\(\)\);return <option key=\{user\.id\} value=\{user\.id\}>\{twin&&user\.email\?`\$\{label\} · \$\{user\.email\}`:label\}<\/option>/);
+});
