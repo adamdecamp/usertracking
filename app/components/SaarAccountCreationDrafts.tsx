@@ -1,10 +1,10 @@
 'use client';
 
 import {useState} from 'react';
-import {accountCreationBatches,openAccountCreationDraft,withAccountCreationDraft} from '../application/saar-batch-send';
+import {accountCreationBatches,accountCreationFollowUps,openAccountCreationDraft,withAccountCreationDraft,type AccountCreationBatch} from '../application/saar-batch-send';
 import type {SaarFormRequest} from '../application/saar-form-setup';
 import type {OrganizationContact} from '../domain/organization-contacts';
-import {saarRequestLabel,type SaarRequest} from '../domain/saar-requests';
+import {saarFollowUpDays,saarRequestLabel,type SaarRequest} from '../domain/saar-requests';
 import type {SaarFieldMap} from '../domain/saar-stages';
 
 export type SaarAccountCreationDraftsProps={
@@ -21,31 +21,33 @@ export type SaarAccountCreationDraftsProps={
 
 /**
  * Send for Account Creation: every request with its approvals that has not been sent yet, grouped by who creates the
- * account. Each group is one Outlook draft with all of its SAARs attached; the operator reviews and sends it from Outlook.
+ * account, and every request sent with no reply for the follow-up period, grouped by where it went. Each group is one
+ * Outlook draft with all of its SAARs attached; the operator reviews and sends it from Outlook.
  */
 export function SaarAccountCreationDrafts({requests,send,map,contacts,systemName,systemOrganization,actor,now,onSave}:SaarAccountCreationDraftsProps){
- const batches=accountCreationBatches(requests,contacts,systemOrganization);
+ const batches=accountCreationBatches(requests,contacts,systemOrganization),followUps=accountCreationFollowUps(requests,now(),systemOrganization);
  const[to,setTo]=useState<Record<string,string>>({}),[busy,setBusy]=useState(''),[error,setError]=useState(''),[message,setMessage]=useState('');
- if(!batches.length)return message?<p className="hint" role="status">{message}</p>:null;
- const prepare=async(key:string)=>{
-  const batch=batches.find(item=>item.key===key);if(!batch)return;const address=(to[key]??batch.to).trim();
-  setBusy(key);setError('');setMessage('');
+ if(!batches.length&&!followUps.length)return message?<p className="hint" role="status">{message}</p>:null;
+ const prepare=async(batch:AccountCreationBatch,followUp:boolean)=>{
+  const id=`${followUp?'f':'s'}:${batch.key}`,address=(to[id]??batch.to).trim();
+  setBusy(id);setError('');setMessage('');
   try{
-   const{receipt,attachments}=await openAccountCreationDraft(send,batch.requests,address,systemName,map.accountCreated);
-   const result=withAccountCreationDraft(requests,batch.requests,address,{at:now().toISOString(),actor,organization:batch.organization,operationId:receipt.operationId,attachments});
+   const{receipt,attachments}=await openAccountCreationDraft(send,batch.requests,address,systemName,map.accountCreated,followUp);
+   const result=withAccountCreationDraft(requests,batch.requests,address,{at:now().toISOString(),actor,organization:batch.organization,operationId:receipt.operationId,followUp,attachments});
    await onSave(result.requests,result.audit);
-   setMessage(`Outlook draft queued to ${address} with ${batch.requests.length} SAAR${batch.requests.length===1?'':'s'} attached. Review and send it from Outlook.`);
+   setMessage(`${followUp?'Follow-up draft':'Outlook draft'} queued to ${address} with ${batch.requests.length} SAAR${batch.requests.length===1?'':'s'} attached. Review and send it from Outlook.`);
   }catch(caught){setError(caught instanceof Error?caught.message:'The Outlook draft could not be prepared.')}
   finally{setBusy('')}
  };
+ const list=(items:AccountCreationBatch[],followUp:boolean)=><ul className="saar-account-creation-list" aria-label={followUp?'Account creation follow-ups':'Account creation drafts'}>{items.map(batch=>{const id=`${followUp?'f':'s'}:${batch.key}`;return <li key={id}>
+   <b>{batch.delegated?batch.organization:`${batch.organization||'System owner'} (system owner)`}</b>: {batch.requests.map(saarRequestLabel).join('; ')}
+   <span className="directory-actions"><label><span>To</span><input type="email" aria-label={`${followUp?'Follow-up':'Account creator'} email for ${batch.organization}`} placeholder="Who creates these accounts" value={to[id]??batch.to} maxLength={254} disabled={!!busy} onChange={event=>{const value=event.target.value;setTo(current=>({...current,[id]:value}))}}/></label><button type="button" className={followUp?undefined:'primary'} disabled={!!busy||!(to[id]??batch.to).trim()} onClick={()=>void prepare(batch,followUp)}>{busy===id?'Preparing…':`${followUp?'Prepare Follow-up':'Prepare Draft'} (${batch.requests.length} SAAR${batch.requests.length===1?'':'s'})`}</button></span>
+  </li>})}</ul>;
  return <section className="saar-account-creation" aria-label="Send for Account Creation">
   <h4>Send for Account Creation</h4>
-  <p className="hint">These SAARs have every approval and have not been sent yet. Each organization gets one draft with all of its SAARs attached.</p>
   {message&&<p className="hint" role="status">{message}</p>}
   {error&&<p className="restore-warning" role="alert">{error}</p>}
-  <ul className="saar-account-creation-list">{batches.map(batch=><li key={batch.key}>
-   <b>{batch.delegated?batch.organization:`${batch.organization||'System owner'} (system owner)`}</b>: {batch.requests.map(saarRequestLabel).join('; ')}
-   <span className="directory-actions"><label><span>To</span><input type="email" aria-label={`Account creator email for ${batch.organization}`} placeholder="Who creates these accounts" value={to[batch.key]??batch.to} maxLength={254} disabled={!!busy} onChange={event=>{const value=event.target.value;setTo(current=>({...current,[batch.key]:value}))}}/></label><button type="button" className="primary" disabled={!!busy||!(to[batch.key]??batch.to).trim()} onClick={()=>void prepare(batch.key)}>{busy===batch.key?'Preparing…':`Prepare Draft (${batch.requests.length} SAAR${batch.requests.length===1?'':'s'})`}</button></span>
-  </li>)}</ul>
+  {batches.length>0&&<><p className="hint">These SAARs have every approval and have not been sent yet. Each organization gets one draft with all of its SAARs attached.</p>{list(batches,false)}</>}
+  {followUps.length>0&&<><p className="hint">No completed SAAR has come back for these in {saarFollowUpDays} days or more. Each account creator gets one follow-up with every SAAR still outstanding there.</p>{list(followUps,true)}</>}
  </section>;
 }
