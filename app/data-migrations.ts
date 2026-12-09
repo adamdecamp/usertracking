@@ -6,11 +6,12 @@ import {applicationVersion} from './version.ts';
  * v7 adds an optional per-system `timeZone`; v8 adds optional per-system
  * `organizationContacts`; v9 adds optional per-system `pendingEvidenceMoves`;
  * v10 adds optional per-user `complianceLog` (compliance history); v11 adds optional
- * per-system `saarRequests` (DD 2875 requests in progress).
+ * per-system `saarRequests` (DD 2875 requests in progress); v12 adds optional
+ * per-system `organizationNoticePolicies` (organizations not emailed directly).
  * Older clients rebuild records field by field and would silently drop
  * these, so they must refuse newer databases rather than open them.
  */
-export const currentManifestVersion = 11;
+export const currentManifestVersion = 12;
 export const currentBackupVersion = 1;
 export const currentAuditVersion = 1;
 export const currentSyncIndexVersion = 1;
@@ -239,4 +240,33 @@ export function migrateSyncIndexPayload(value: unknown): JsonRecord | undefined 
   const input = clone(value),
     version = typeof input.version === 'number' ? input.version : 1;
   return version === currentSyncIndexVersion ? input : undefined;
+}
+
+/**
+ * Explicit rollback for the additive v12 organization notice policies. Refuses
+ * while any organization is set not to be emailed directly, because v11 would
+ * forget that and email its users again; otherwise drops only the empty field.
+ */
+export function rollbackManifestV12ToV11(value: unknown): JsonRecord | undefined {
+  if (!record(value) || value.version !== 12) return;
+  if (
+    Array.isArray(value.systems) &&
+    value.systems.some(
+      system =>
+        record(system) &&
+        Array.isArray(system.organizationNoticePolicies) &&
+        system.organizationNoticePolicies.length > 0
+    )
+  )
+    return;
+  const input = clone(value);
+  if (Array.isArray(input.systems))
+    input.systems = input.systems.map(system => {
+      if (!record(system)) return system;
+      const rest = {...system};
+      delete rest.organizationNoticePolicies;
+      return rest;
+    });
+  input.version = 11;
+  return input;
 }

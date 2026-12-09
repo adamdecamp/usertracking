@@ -103,6 +103,7 @@ test('architectural size budgets prevent silent monolith growth', () => {
     'PortableBatchMoves.cs',
     'PortableSyncJob.cs',
     'PortableManifestValidation.cs',
+    'PortableNoticePolicyValidation.cs',
     'PortableWorkspaceReconciliation.cs',
     'PortableLegacyWorkspaceRecovery.cs',
     'PortableOperationReceipts.cs',

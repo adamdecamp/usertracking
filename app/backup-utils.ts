@@ -74,7 +74,7 @@ async function validateBackupEnvelope(text: string) {
     typeof value.created !== 'string' ||
     typeof value.contentHash !== 'string' ||
     !value.database ||
-    ![2, 3, 4, 5, 6, 7, 8, 9, 10, currentManifestVersion].includes(value.database.version) ||
+    ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, currentManifestVersion].includes(value.database.version) ||
     !Array.isArray(value.database.systems) ||
     !Array.isArray(value.database.users) ||
     (value.database.version >= 6 && !Array.isArray(value.database.recognitionAliases))
