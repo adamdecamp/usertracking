@@ -117,8 +117,8 @@ importers:
   vendor/next-eslint-config:
     dependencies:
       '@babel/eslint-parser':
-        specifier: 8.1.2
-        version: 8.1.2(@babel/core@8.0.7)(eslint@10.15.0(jiti@2.7.0)(supports-color@10.2.2))
+        specifier: 8.1.5
+        version: 8.1.5(@babel/core@8.0.7)(eslint@10.15.0(jiti@2.7.0)(supports-color@10.2.2))
       '@next/eslint-plugin-next':
         specifier: workspace:16.3.6
         version: link:../next-eslint-plugin
@@ -190,8 +190,8 @@ packages:
     resolution: {integrity: sha512-ZIsZWBG6Y1oa+8fkQVp0xeCdjCHBkXFCCIWrmg9SvejVvfcVQgKKRmGrBDWfM7rilhvnRoEuaqa5dkK7KB3pHA==}
     engines: {node: ^22.18.0 || >=24.11.0}
 
-  '@babel/eslint-parser@8.1.2':
-    resolution: {integrity: sha512-oyB1a5JmJz/Hrw7Qy6c47uAemiD3irqyVyPwGsdzdw7XpdCtKCkmEJqtHnqRSrxiptVJoccrAxU+iDMs9zgeIg==}
+  '@babel/eslint-parser@8.1.5':
+    resolution: {integrity: sha512-valPAUdNCdijlV2TcRZeA+d5e1Q4F8yqEX8xNV//Qe11l7QVdiSCq1Pj3Ey874MLzWpYQuWCNwG8TboC3jIDFw==}
     engines: {node: ^22.18.0 || >=24.11.0}
     peerDependencies:
       '@babel/core': ^8.0.0
@@ -3228,7 +3228,7 @@ snapshots:
       obug: 3.0.0
       verkit: 0.5.0
 
-  '@babel/eslint-parser@8.1.2(@babel/core@8.0.7)(eslint@10.15.0(jiti@2.7.0)(supports-color@10.2.2))':
+  '@babel/eslint-parser@8.1.5(@babel/core@8.0.7)(eslint@10.15.0(jiti@2.7.0)(supports-color@10.2.2))':
     dependencies:
       '@babel/core': 8.0.7
       eslint: 10.15.0(jiti@2.7.0)(supports-color@10.2.2)
