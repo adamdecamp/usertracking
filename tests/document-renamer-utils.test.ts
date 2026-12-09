@@ -28,6 +28,21 @@ test('reads a signed general user agreement and builds the ingest filename', () 
   assert.equal(buildTrackerFilename(analysis), 'Brown_Jacob_(LM)_User_Agreement_26AUG2026.pdf');
 });
 
+test('keeps the first name case for a "Last, First" filename', () => {
+  for (const filename of [
+    'Brown, Jacob (LM) DoD Cyber Cert 07DEC2026.pdf',
+    'Brown, Jacob A (LM) DoD Cyber Cert 07DEC2026.pdf',
+    'Brown,Jacob_(LM)_DoD Cyber Cert_07DEC2026.pdf'
+  ]) {
+    const analysis = analyzeDocumentText('', filename, users, 'LM');
+    assert.equal(analysis.first, 'Jacob', filename);
+    assert.equal(analysis.confidence, 'High', filename);
+    assert.equal(buildTrackerFilename(analysis), 'Brown_Jacob_(LM)_DoD_Cyber_Cert_07DEC2026.pdf', filename);
+  }
+  const unknown = analyzeDocumentText('', 'Shaw, Vivian (GOV) DoD Cyber Cert 07DEC2026.pdf', [], 'GOV');
+  assert.equal(buildTrackerFilename(unknown), 'Shaw_Vivian_(GOV)_DoD_Cyber_Cert_07DEC2026.pdf');
+});
+
 test('retains both filename and PDF identities and requires review when they conflict', () => {
   const analysis = analyzeDocumentText(
     'DD FORM 2875 Name of User: Wrong, Person Signature Date: 08/26/2026',

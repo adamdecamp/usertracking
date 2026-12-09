@@ -184,15 +184,18 @@ export function parseRecognitionIdentity(filename: string): {
   if (!prefix) return {ambiguous: true, tokens: [], reason: 'No filename identity was available.'};
   const comma = prefix.match(/^(.+?),\s*([^,]+)$/);
   if (comma) {
+    // Keep the name's own case: tokens() upper-cases for matching only.
     const last = clean(comma[1]),
-      right = tokens(comma[2]);
+      right = clean(comma[2])
+        .split(/[_\-.\s(),]+/)
+        .filter(Boolean);
     if (last && right[0])
       return {
         identity: {
           last,
-          first: clean(right[0]),
+          first: right[0],
           middle: right[1]?.length === 1 ? right[1] : undefined,
-          suffix: right.find(value => nameSuffixes.has(value))
+          suffix: right.find(value => nameSuffixes.has(value.toLocaleUpperCase('en-US')))
         },
         ambiguous: false,
         tokens: tokens(prefix)

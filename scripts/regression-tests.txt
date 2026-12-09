@@ -32,6 +32,7 @@ tests/cleanup-utils.test.ts
 tests/concurrency-utils.test.ts
 tests/notification-utils.test.ts
 tests/sync-utils.test.ts
+tests/sync-file-in-use.test.ts
 tests/sync-job-state.test.ts
 tests/sync-scope.test.ts
 tests/sync-apply-isolation.test.ts
