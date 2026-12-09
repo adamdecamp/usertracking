@@ -2007,16 +2007,14 @@ internal sealed partial class TrackerContext : ApplicationContext
             PortableStorage.ValidateOutlookReportReference(reportFilename, reportSha256);
         string[][] saarCopies = PortableStorage.OutlookSaarCopyReferences(request);
         bool attachSaarCopy = saarCopies.Length > 0;
-        if (
-            (attachTemplate ? 1 : 0)
-                + (attachOrganizationSnapshot ? 1 : 0)
-                + (attachReport ? 1 : 0)
-                + (attachSaarCopy ? 1 : 0)
-            > 1
-        )
-            throw new InvalidDataException(
-                "Only one kind of attachment (template documents, an organization snapshot, a Compliance Snapshot, or a SAAR copy) can be added to an Outlook draft."
-            );
+        PortableStorage.ValidateOutlookAttachmentKinds(
+            attachTemplate,
+            attachOrganizationSnapshot,
+            organizationCsv,
+            attachReport,
+            reportFilename,
+            attachSaarCopy
+        );
         if (attachOrganizationSnapshot)
         {
             if (
@@ -2111,7 +2109,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                                 attachmentPaths.Add(temporaryAttachmentPath);
                             }
                         }
-                        else if (attachSaarCopy)
+                        if (attachSaarCopy)
                         {
                             Task<string[]> saarLookup = Task.Run(() =>
                                 storage.StageOutlookSaarCopyAttachments(systemId, saarCopies)
@@ -2126,7 +2124,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                                 attachmentPaths.Add(saarPath);
                             }
                         }
-                        else if (attachReport)
+                        if (attachReport)
                         {
                             Task<string> reportLookup = Task.Run(() =>
                                 storage.StageOutlookReportAttachment(systemId, reportFilename, reportSha256)
@@ -2139,7 +2137,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                             temporaryAttachmentPaths.Add(stagedReport);
                             attachmentPaths.Add(stagedReport);
                         }
-                        else if (attachOrganizationSnapshot)
+                        if (attachOrganizationSnapshot)
                         {
                             string temporaryDirectory = Path.Combine(
                                 Path.GetTempPath(),
@@ -2302,7 +2300,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                                 + (organizationCsv ? "spreadsheet" : "snapshot")
                                 + " "
                                 + (attachOrganizationSnapshot ? "attached" : "not applicable")
-                                + (attachReport ? "; compliance snapshot " + reportFilename + " attached" : "")
+                                + (attachReport ? "; report " + reportFilename + " attached" : "")
                                 + (
                                     attachSaarCopy
                                         ? "; "
@@ -2391,19 +2389,17 @@ internal sealed partial class TrackerContext : ApplicationContext
             Interlocked.Exchange(ref outlookDraftActive, 0);
             throw;
         }
-        string[] responseAttachments =
-            attachTemplate
-                ? templateTypes
-                    .Select(value =>
-                        String.Equals(value, "8140-qualification-memo", StringComparison.Ordinal)
-                            ? PortableStorage.QualificationMemoTemplatePattern
-                            : PortableStorage.UserAgreementTemplateFilename
-                    )
-                    .ToArray()
-            : attachOrganizationSnapshot ? new[] { attachmentFilename }
-            : attachReport ? new[] { reportFilename }
-            : attachSaarCopy ? saarCopies.Select(copy => copy[2]).ToArray()
-            : new string[0];
+        string[] responseAttachments = (attachReport ? new[] { reportFilename } : new string[0])
+            .Concat(attachOrganizationSnapshot ? new[] { attachmentFilename } : new string[0])
+            .Concat(
+                templateTypes.Select(value =>
+                    String.Equals(value, "8140-qualification-memo", StringComparison.Ordinal)
+                        ? PortableStorage.QualificationMemoTemplatePattern
+                        : PortableStorage.UserAgreementTemplateFilename
+                )
+            )
+            .Concat(saarCopies.Select(copy => copy[2]))
+            .ToArray();
         string responseAttachment = responseAttachments.FirstOrDefault(),
             responseAttachmentList =
                 "[" + String.Join(",", responseAttachments.Select(value => "\"" + Json(value) + "\"")) + "]";

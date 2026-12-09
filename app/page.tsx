@@ -176,6 +176,7 @@ import {
   reconciliationIncludesEvidence,
   recordComplianceNotificationHistory,
   recordIndividualComplianceNotificationHistory,
+  recordOrganizationNoticeHistory,
   removePreflightArchivedArtifacts,
   requiresSaarFormClassification,
   saarAccountMetadata,
@@ -285,6 +286,12 @@ import {
 import {LastResultsPanel, type LastResultsState} from './components/LastResultsPanel';
 
 import {individualEmailCc} from './domain/organization-contacts';
+import {noticePolicyFor} from './domain/organization-notice-policy';
+import {
+  newOrganizationNoticeId,
+  prepareOrganizationNotice,
+  type OrganizationNoticeEntry
+} from './application/organization-notice';
 import {withoutReworkMarker} from './rework-marker';
 import {createEvidenceRechecker} from './application/evidence-recheck';
 import {isRecordedEvidence, recordedEvidenceKeys, signatureCheckDue} from './evidence-signature';
@@ -5983,6 +5990,49 @@ export default function Home() {
     if (activeUser && selectedIds.has(activeUser.id))
       setActiveUser(nextUsers.find(user => user.id === activeUser.id) ?? activeUser);
   }
+  async function prepareOrganizationNoticeDraft(
+    systemId: string,
+    organization: string,
+    entries: OrganizationNoticeEntry[]
+  ) {
+    const system = systems.find(item => item.id === systemId),
+      policy = noticePolicyFor(system?.organizationNoticePolicies ?? [], organization),
+      root = rootFor(systemId);
+    if (!system || !policy || !root)
+      throw new Error(`Map the information system and record a group email for ${organization} first.`);
+    let nextUsers = users;
+    const result = await prepareOrganizationNotice(
+      {
+        system,
+        organization: policy.organization,
+        groupEmails: policy.groupEmails,
+        entries,
+        operator: currentActor(),
+        generatedAt: new Date(),
+        noticeId: newOrganizationNoticeId()
+      },
+      {
+        portable: isPortableRoot(root),
+        storeReport: (filename, bytes) => storeComplianceReport(root, filename, bytes),
+        audit: action => appendAudit(action, systemId),
+        recordHistory: async (userIds, describe) => {
+          nextUsers = recordOrganizationNoticeHistory(
+            users,
+            userIds,
+            describe,
+            new Date().toISOString(),
+            currentActor()
+          );
+          await writeSystemManifest(root, systemId, systems, nextUsers);
+          setUsers(nextUsers);
+          if (activeUser && userIds.includes(activeUser.id))
+            setActiveUser(nextUsers.find(user => user.id === activeUser.id) ?? activeUser);
+        },
+        draft: request => organizationServices.draft(systemId, request)
+      }
+    );
+    return {message: result.message, users: nextUsers};
+  }
   async function prepareIndividualNotificationDraft(
     user: UserRecord,
     issues: NotificationIssue[],
@@ -5992,6 +6042,10 @@ export default function Home() {
       system = systems.find(item => item.id === user.systemId),
       systemName = system?.name ?? 'Information System',
       cc = individualEmailCc(system?.organizationContacts ?? [], user.organization, ccContactIds, user.email);
+    if (noticePolicyFor(system?.organizationNoticePolicies ?? [], user.organization)) {
+      const notice = await prepareOrganizationNoticeDraft(user.systemId, user.organization, [{user, issues}]);
+      return {user: notice.users.find(item => item.id === user.id) ?? user, message: notice.message};
+    }
     if (!root)
       throw new Error(
         `Map the shared folder for ${systemName} before preparing this draft so its audit and User Record history can be saved.`
@@ -7561,6 +7615,9 @@ export default function Home() {
                 initialState={messagePreset}
                 initialSystem={effectiveSelected}
                 onRecordNotices={recordNotificationDraft}
+                onOrganizationNotice={async (organization, entries) =>
+                  (await prepareOrganizationNoticeDraft(effectiveSelected, organization, entries)).message
+                }
               />
             </Suspense>
           )}{' '}
