@@ -16,6 +16,7 @@ import {
 import type {UserRecord} from '../domain/tracker-models';
 import {OutlookNeedsAttention} from './OutlookNeedsAttention';
 import {OutlookIntakeResults} from './OutlookIntakeResults';
+import type {OrganizationNoticePolicy} from '../domain/organization-notice-policy';
 
 export type OutlookIntakeRequest = (
   action: 'outlook-folder' | 'outlook-intake' | 'outlook-sender' | 'outlook-held',
@@ -26,10 +27,13 @@ export type OutlookIntakeRequest = (
 export function OutlookIntakePanel({
   systemId,
   users,
+  noticePolicies = [],
   request
 }: {
   systemId: string;
   users: readonly UserRecord[];
+  /** Organizations whose users are not emailed directly; their group emails may send their documents. */
+  noticePolicies?: readonly OrganizationNoticePolicy[];
   request?: OutlookIntakeRequest;
 }) {
   const [busy, setBusy] = useState<'' | 'folder' | 'check'>(''),
@@ -59,7 +63,7 @@ export function OutlookIntakePanel({
         await request('outlook-intake', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: outlookIntakeRequest(users, systemId, days)
+          body: outlookIntakeRequest(users, systemId, days, noticePolicies)
         }),
         'Outlook intake',
         decodeOutlookIntakeCheck
@@ -144,7 +148,15 @@ export function OutlookIntakePanel({
           {error}
         </p>
       )}
-      {result && !busy && <OutlookIntakeResults result={result} days={resultDays} users={users} systemId={systemId} />}
+      {result && !busy && (
+        <OutlookIntakeResults
+          result={result}
+          days={resultDays}
+          users={users}
+          systemId={systemId}
+          noticePolicies={noticePolicies}
+        />
+      )}
       <OutlookNeedsAttention systemId={systemId} users={users} request={request} refreshKey={checks} />
     </section>
   );

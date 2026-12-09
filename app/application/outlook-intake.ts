@@ -5,6 +5,7 @@ import {
   parseDate
 } from '../filename-utils.ts';
 import {buildTrackerFilename} from '../document-renamer-utils.ts';
+import type {OrganizationNoticePolicy} from '../domain/organization-notice-policy.ts';
 import type {
   OutlookHeldItem,
   OutlookHeldReason,
@@ -47,23 +48,38 @@ export function outlookIntakeSenders(users: readonly IntakeUser[], systemId: str
   ).sort();
 }
 
+/** Group emails of organizations whose users are not emailed directly, each with its organization. */
+export function outlookIntakeGroupSenders(policies: readonly OrganizationNoticePolicy[] = []) {
+  return policies.flatMap(policy =>
+    policy.groupEmails.map(email => ({email: address(email), organization: policy.organization}))
+  );
+}
+
 export function outlookIntakeRequest(
   users: readonly IntakeUser[],
   systemId: string,
-  days: number = outlookIntakeLookbackDays
+  days: number = outlookIntakeLookbackDays,
+  policies: readonly OrganizationNoticePolicy[] = []
 ) {
   if (!outlookIntakeLookbackChoices.some(choice => choice.days === days))
     throw new Error('Choose how far back to check Outlook.');
-  const senders = outlookIntakeSenders(users, systemId);
-  if (!senders.length)
+  const senders = outlookIntakeSenders(users, systemId),
+    groupSenders = outlookIntakeGroupSenders(policies);
+  if (!senders.length && !groupSenders.length)
     throw new Error(
       'No user in this information system has an Official Email, so there is no approved sender to accept evidence from.'
     );
-  return JSON.stringify({senders, days});
+  return JSON.stringify({senders, days, ...(groupSenders.length ? {groupSenders} : {})});
 }
 
 /** A copied file named for someone other than its sender (for example, sent by a supervisor) needs a closer look in Sync review. */
-export function sentOnBehalf(file: OutlookIntakeFile, users: readonly IntakeUser[], systemId: string) {
+export function sentOnBehalf(
+  file: OutlookIntakeFile,
+  users: readonly IntakeUser[],
+  systemId: string,
+  policies: readonly OrganizationNoticePolicy[] = []
+) {
+  if (outlookIntakeGroupSenders(policies).some(group => group.email === address(file.sender))) return true;
   const senders = users.filter(user => user.systemId === systemId && address(user.email) === address(file.sender));
   return senders.length > 0 && !senders.some(user => filenameIdentityMatches(file.filename, user));
 }

@@ -7492,6 +7492,7 @@ export default function Home() {
               <OutlookIntakePanel
                 systemId={effectiveSelected}
                 users={users}
+                noticePolicies={systems.find(item => item.id === effectiveSelected)?.organizationNoticePolicies}
                 request={outlookRequest(effectiveSelected)}
               />
             }

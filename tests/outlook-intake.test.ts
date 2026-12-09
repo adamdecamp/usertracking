@@ -84,7 +84,11 @@ test('Check Outlook offers 1 day, 3 days, and 1 to 4 weeks, sends the choice, an
   assert.equal(outlookIntakeWindow(21), 'the last 3 weeks');
   assert.match(outlookIntakeLead(result, 1), /Read 7 messages from the last day, 2 of them already checked\.$/);
   const panel = readSource(new URL('../app/components/OutlookIntakePanel.tsx', import.meta.url), 'utf8');
-  assert.match(panel, /outlookIntakeRequest\(users,systemId,days\)/, 'the chosen period is sent to the launcher');
+  assert.match(
+    panel,
+    /outlookIntakeRequest\(users,systemId,days,noticePolicies\)/,
+    'the chosen period is sent to the launcher'
+  );
   assert.match(
     panel,
     /setResult\(checked\);setResultDays\(days\)/,
@@ -271,7 +275,7 @@ test('Needs Attention lives in the Outlook panel and the launcher validates ever
   );
   assert.match(
     panel,
-    /<OutlookIntakeResults result=\{result\} days=\{resultDays\} users=\{users\} systemId=\{systemId\}\/>/
+    /<OutlookIntakeResults result=\{result\} days=\{resultDays\} users=\{users\} systemId=\{systemId\} noticePolicies=\{noticePolicies\}\/>/
   );
   assert.match(
     readSource(new URL('../app/components/OutlookIntakeResults.tsx', import.meta.url), 'utf8'),
@@ -290,7 +294,7 @@ test('the Outlook check lives in the operator-started Sync window and only in th
     parts = readSource(new URL('../app/components/TrackerViewParts.tsx', import.meta.url), 'utf8');
   assert.match(
     page,
-    /outlook=\{<OutlookIntakePanel systemId=\{effectiveSelected\} users=\{users\} request=\{outlookRequest\(effectiveSelected\)\}\/>\}/
+    /outlook=\{<OutlookIntakePanel systemId=\{effectiveSelected\} users=\{users\} noticePolicies=\{systems\.find\(item=>item\.id===effectiveSelected\)\?\.organizationNoticePolicies\} request=\{outlookRequest\(effectiveSelected\)\}\/>\}/
   );
   assert.match(page, /return root&&isPortableRoot\(root\)\?/);
   assert.match(parts, /\{outlook\}<button className="primary full"/);

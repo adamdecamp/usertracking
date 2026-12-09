@@ -1,7 +1,9 @@
 import {notificationRecipientBatches} from '../workflow-utils.ts';
 import {outlookDraftSubject, type OutlookDraftSubjectTag} from '../notification-utils.ts';
+import {noticePolicyFor, type OrganizationNoticePolicy} from '../domain/organization-notice-policy.ts';
 
-type Recipient = {systemId: string; email: string; disabled: boolean};
+type Recipient = {systemId: string; email: string; disabled: boolean; organization?: string};
+type Policies = readonly OrganizationNoticePolicy[];
 
 export const allUsersEmailTags: readonly OutlookDraftSubjectTag[] = ['Notice', 'Action Required', 'For Review'];
 export const allUsersEmailTopicLimit = 60,
@@ -10,28 +12,43 @@ export const allUsersEmailTopicLimit = 60,
 
 const validEmail = (value: string) => value.length <= 254 && /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(value);
 
-/** Official Emails of every enabled user in one information system, once each. */
-export function activeUserEmails(users: readonly Recipient[], systemId: string) {
+const activeIn = (users: readonly Recipient[], systemId: string) =>
+  users.filter(user => user.systemId === systemId && !user.disabled);
+
+/** Organizations with enabled users that asked not to be emailed directly; their group email is used instead. */
+export function groupEmailedOrganizations(users: readonly Recipient[], systemId: string, policies: Policies = []) {
+  const active = activeIn(users, systemId);
+  return policies.filter(policy => active.some(user => noticePolicyFor([policy], user.organization ?? '')));
+}
+
+/**
+ * Official Emails of every enabled user in one information system, once each. Users of an organization that asked
+ * not to be emailed directly are left out, and that organization's group email is included once instead.
+ */
+export function activeUserEmails(users: readonly Recipient[], systemId: string, policies: Policies = []) {
   return Array.from(
-    new Set(
-      users
-        .filter(user => user.systemId === systemId && !user.disabled)
+    new Set([
+      ...activeIn(users, systemId)
+        .filter(user => !noticePolicyFor(policies, user.organization ?? ''))
         .map(user => user.email.trim().toLowerCase())
-        .filter(validEmail)
-    )
+        .filter(validEmail),
+      ...groupEmailedOrganizations(users, systemId, policies).flatMap(policy =>
+        policy.groupEmails.map(email => email.toLowerCase())
+      )
+    ])
   ).sort();
 }
 
-/** Enabled users in the system who cannot be reached because their Official Email is blank or invalid. */
-export function activeUsersWithoutEmail(users: readonly Recipient[], systemId: string) {
-  return users.filter(
-    user => user.systemId === systemId && !user.disabled && !validEmail(user.email.trim().toLowerCase())
+/** Enabled users emailed directly who cannot be reached because their Official Email is blank or invalid. */
+export function activeUsersWithoutEmail(users: readonly Recipient[], systemId: string, policies: Policies = []) {
+  return activeIn(users, systemId).filter(
+    user => !noticePolicyFor(policies, user.organization ?? '') && !validEmail(user.email.trim().toLowerCase())
   ).length;
 }
 
 /** BCC-only batches; the launcher accepts at most 40 BCC recipients and no To address alongside them. */
-export function allUsersEmailBatches(users: readonly Recipient[], systemId: string) {
-  return notificationRecipientBatches(activeUserEmails(users, systemId));
+export function allUsersEmailBatches(users: readonly Recipient[], systemId: string, policies: Policies = []) {
+  return notificationRecipientBatches(activeUserEmails(users, systemId, policies));
 }
 
 export function allUsersEmailSubject(tag: OutlookDraftSubjectTag, systemName: string, topic: string, detail: string) {
