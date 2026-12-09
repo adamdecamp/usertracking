@@ -38,7 +38,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
-    "@vitejs/plugin-rsc": "0.5.39",
+    "@vitejs/plugin-rsc": "0.5.41",
     "braces": "workspace:3.0.4",
     "eslint": "10.15.0",
     "eslint-config-next": "workspace:16.3.6",
