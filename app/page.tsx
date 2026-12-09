@@ -150,6 +150,8 @@ import {
   type AccessMode
 } from './session-utils';
 import {
+  fileInUseReason,
+  isFileInUseError,
   isSyncCancellation,
   syncIndexEntryMatches,
   syncIndexKey,
@@ -3671,10 +3673,16 @@ export default function Home() {
           if (!normalizedSourcePaths.has(key) && !known.has(key)) scanResult.rejected.push(rejection);
         }
       }
+      // A locked file keeps its name and is retried on the next Sync; it is never offered for REWORK.
+      const inUsePaths = new Set<string>();
       if (normalizationFailures.length) {
         const known = new Set(scanResult.rejected.map(item => scanPathKey(item.path ?? item.filename)));
-        for (const failure of normalizationFailures)
-          if (!known.has(scanPathKey(failure.path ?? failure.filename))) scanResult.rejected.push(failure);
+        for (const failure of normalizationFailures) {
+          const key = scanPathKey(failure.path ?? failure.filename),
+            inUse = isFileInUseError(failure.reason);
+          if (inUse) inUsePaths.add(key);
+          if (!known.has(key)) scanResult.rejected.push(inUse ? {...failure, reason: fileInUseReason} : failure);
+        }
       }
       const activeSaarEvidence = scanResult.evidence.filter(
           item =>
@@ -4747,9 +4755,16 @@ export default function Home() {
               ref: item.ref!
             }))
         ],
-        archiveCandidates = distinctByPath(duplicateCandidates),
-        reworkCandidates = distinctByPath(correctionSources),
+        archiveCandidates = distinctByPath(duplicateCandidates).filter(
+          candidate => !inUsePaths.has(scanPathKey(candidate.path))
+        ),
+        reworkCandidates = distinctByPath(correctionSources).filter(
+          candidate => !inUsePaths.has(scanPathKey(candidate.path))
+        ),
         excludedCleanupPaths = [
+          ...normalizationFailures.flatMap(failure =>
+            failure.path && inUsePaths.has(scanPathKey(failure.path)) ? [failure.path] : []
+          ),
           ...archiveCandidates.map(candidate => candidate.path),
           ...reworkCandidates.map(candidate => candidate.path),
           ...collisionCandidates.flatMap(candidate => [candidate.incoming.path, candidate.existing.path])
