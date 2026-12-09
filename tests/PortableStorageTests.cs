@@ -1014,6 +1014,88 @@ internal static class PortableStorageTests
         File.Delete(mapPath);
     }
 
+    private static void RunOrganizationNoticePolicyValidation()
+    {
+        Func<Action, bool> rejected = action =>
+        {
+            try
+            {
+                action();
+                return false;
+            }
+            catch (InvalidDataException)
+            {
+                return true;
+            }
+        };
+        Func<object[], Dictionary<string, object>> system = policies => new Dictionary<string, object>
+        {
+            { "id", "s1" },
+            { "organizationNoticePolicies", policies },
+        };
+        Func<string, object[], Dictionary<string, object>> policy = (organization, emails) =>
+            new Dictionary<string, object> { { "organization", organization }, { "groupEmails", emails } };
+        Func<object[], bool> refuses = policies =>
+            rejected(() => PortableStorage.ValidateSystemOrganizationNoticePolicies(system(policies)));
+        PortableStorage.ValidateSystemOrganizationNoticePolicies(new Dictionary<string, object> { { "id", "s1" } });
+        PortableStorage.ValidateSystemOrganizationNoticePolicies(
+            system(
+                new object[]
+                {
+                    policy("Example Org", new object[] { "accounts@example.test" }),
+                    policy("Partner Org", new object[] { "a@partner.example.test", "b@partner.example.test" }),
+                }
+            )
+        );
+        Assert(
+            refuses(
+                new object[]
+                {
+                    policy("Example Org", new object[] { "accounts@example.test" }),
+                    policy("example org", new object[] { "other@example.test" }),
+                }
+            ),
+            "An organization can have only one notice policy, whatever its case."
+        );
+        Assert(
+            refuses(new object[] { policy("Example Org", new object[0]) })
+                && refuses(
+                    new object[]
+                    {
+                        policy(
+                            "Example Org",
+                            new object[]
+                            {
+                                "a@example.test",
+                                "b@example.test",
+                                "c@example.test",
+                                "d@example.test",
+                                "e@example.test",
+                            }
+                        ),
+                    }
+                ),
+            "A policy needs between 1 and 4 group email addresses."
+        );
+        Assert(
+            refuses(new object[] { policy("Example Org", new object[] { "nobody" }) })
+                && refuses(new object[] { policy("Example Org", new object[] { "a@example.test", "A@example.test" }) })
+                && refuses(new object[] { policy(" ", new object[] { "a@example.test" }) }),
+            "Group emails must be valid and unrepeated, and the organization named."
+        );
+        var extra = policy("Example Org", new object[] { "a@example.test" });
+        extra["lockUserEmail"] = true;
+        Assert(
+            refuses(new object[] { extra })
+                && rejected(() =>
+                    PortableStorage.ValidateSystemOrganizationNoticePolicies(
+                        new Dictionary<string, object> { { "id", "s1" }, { "organizationNoticePolicies", "none" } }
+                    )
+                ),
+            "A policy has only its two fields, and the policies must be a list."
+        );
+    }
+
     private static void RunSaarRequestValidation()
     {
         Func<Action, bool> rejected = action =>
@@ -5553,7 +5635,7 @@ internal static class PortableStorageTests
             );
         Assert(
             zonedManifest.Contains("\"timeZone\":\"America/Denver\"")
-                && zonedManifest.Contains("\"version\":11")
+                && zonedManifest.Contains("\"version\":12")
                 && zonedCatalog.Contains("\"version\":7"),
             "A system time zone must survive the sharded catalog round trip as manifest v9 in catalog v7."
         );
@@ -8087,6 +8169,7 @@ internal static class PortableStorageTests
         );
         RunIndividualEmailCc();
         RunSaarRequestValidation();
+        RunOrganizationNoticePolicyValidation();
         object storageRootGate = typeof(PortableStorage)
             .GetMethod("RootLock", BindingFlags.NonPublic | BindingFlags.Instance)
             .Invoke(storage, new object[] { "mapping-key" });

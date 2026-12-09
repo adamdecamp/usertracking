@@ -6,6 +6,8 @@ import type {OrganizationContact} from '../domain/organization-contacts';
 import {validOrganizationFolderName} from '../document-renamer-utils';
 import {oneLineText as oneLine} from '../error-utils';
 import {OrganizationContacts} from './OrganizationContacts';
+import {OrganizationNoticePolicies} from './OrganizationNoticePolicies';
+import type {OrganizationNoticePolicy} from '../domain/organization-notice-policy';
 import {useMarkSaved} from './AccessibleModal';
 import type {OrganizationServices} from './organization-services';
 
@@ -53,12 +55,14 @@ function OrganizationsModal({
   system,
   users,
   services,
-  onContacts
+  onContacts,
+  onNoticePolicies
 }: {
   system: SystemRecord;
   users: UserRecord[];
   services: OrganizationServices;
   onContacts: (contacts: OrganizationContact[]) => Promise<void>;
+  onNoticePolicies: (policies: OrganizationNoticePolicy[]) => Promise<void>;
 }) {
   const {organizations, setOrganizations, loading, message, setMessage} = useOrganizationNames(system, users, services),
     [name, setName] = useState(''),
@@ -147,11 +151,18 @@ function OrganizationsModal({
         )}
       </div>
       {!loading && (
-        <OrganizationContacts
-          organizations={organizations}
-          contacts={system.organizationContacts ?? []}
-          onSave={onContacts}
-        />
+        <>
+          <OrganizationContacts
+            organizations={organizations}
+            contacts={system.organizationContacts ?? []}
+            onSave={onContacts}
+          />
+          <OrganizationNoticePolicies
+            organizations={organizations}
+            policies={system.organizationNoticePolicies ?? []}
+            onSave={onNoticePolicies}
+          />
+        </>
       )}
     </>
   );
@@ -164,6 +175,7 @@ type ModalProps = {
   canWrite: boolean;
   manage: boolean;
   onContacts: (contacts: OrganizationContact[]) => Promise<void>;
+  onNoticePolicies: (policies: OrganizationNoticePolicy[]) => Promise<void>;
 };
 
 /**
@@ -175,7 +187,7 @@ export function OrganizationContactsModal({manage, canWrite, ...props}: ModalPro
   return manage && canWrite ? <OrganizationsModal {...props} /> : <ContactsOnly {...props} canWrite={canWrite} />;
 }
 
-function ContactsOnly({system, users, services, canWrite, onContacts}: Omit<ModalProps, 'manage'>) {
+function ContactsOnly({system, users, services, canWrite, onContacts, onNoticePolicies}: Omit<ModalProps, 'manage'>) {
   const {organizations, loading, message} = useOrganizationNames(system, users, services);
   return (
     <>
@@ -189,12 +201,20 @@ function ContactsOnly({system, users, services, canWrite, onContacts}: Omit<Moda
       {loading ? (
         <div className="empty">Reading Organizations…</div>
       ) : (
-        <OrganizationContacts
-          organizations={organizations}
-          contacts={system.organizationContacts ?? []}
-          onSave={onContacts}
-          readOnly={!canWrite}
-        />
+        <>
+          <OrganizationContacts
+            organizations={organizations}
+            contacts={system.organizationContacts ?? []}
+            onSave={onContacts}
+            readOnly={!canWrite}
+          />
+          <OrganizationNoticePolicies
+            organizations={organizations}
+            policies={system.organizationNoticePolicies ?? []}
+            onSave={onNoticePolicies}
+            readOnly={!canWrite}
+          />
+        </>
       )}
     </>
   );

@@ -51,7 +51,7 @@ test('system commit payload strictly scopes records and serialized state to one 
     ['one', 'three']
   );
   assert.equal(payload.database.updated, '2026-10-16T12:00:00.000Z');
-  assert.equal(payload.database.version, 11);
+  assert.equal(payload.database.version, 12);
   assert.equal(payload.database.minimumApplicationVersion, applicationVersion);
   assert.equal(payload.database.lastWriterVersion, applicationVersion);
   assert.equal(payload.stateHash, 'abc123');

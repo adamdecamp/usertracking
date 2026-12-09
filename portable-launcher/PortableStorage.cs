@@ -8231,9 +8231,14 @@ internal sealed partial class PortableStorage : IDisposable
         {
             value["version"] = 11;
             version = 11;
-        } // v7 adds optional systems[].timeZone, v8 optional systems[].organizationContacts, v9 optional systems[].pendingEvidenceMoves, v10 optional users[].complianceLog, and v11 optional systems[].saarRequests; older clients drop them, so they must refuse newer versions.
+        }
+        if (version == 11)
+        {
+            value["version"] = 12;
+            version = 12;
+        } // v7 adds optional systems[].timeZone, v8 optional systems[].organizationContacts, v9 optional systems[].pendingEvidenceMoves, v10 optional users[].complianceLog, v11 optional systems[].saarRequests, and v12 optional systems[].organizationNoticePolicies; older clients drop them, so they must refuse newer versions.
         if (
-            version != 11
+            version != 12
             || !value.ContainsKey("systems")
             || !value.ContainsKey("users")
             || !value.ContainsKey("recognitionAliases")
@@ -8268,6 +8273,7 @@ internal sealed partial class PortableStorage : IDisposable
             ValidateSystemOrganizationContacts(system);
             ValidateSystemPendingEvidenceMoves(system);
             ValidateSystemSaarRequests(system);
+            ValidateSystemOrganizationNoticePolicies(system);
             if (!systemIds.Add(id))
                 throw new InvalidDataException(
                     "The database contains a duplicate system ID: " + CleanLine(id, 100) + "."

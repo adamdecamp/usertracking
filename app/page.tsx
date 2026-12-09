@@ -5910,6 +5910,7 @@ export default function Home() {
     if (timeZone !== undefined && !isValidTimeZone(timeZone))
       throw new Error('Choose a valid time zone for this information system.');
     const organizationContacts = next.organizationContacts ?? previous.organizationContacts,
+      organizationNoticePolicies = next.organizationNoticePolicies ?? previous.organizationNoticePolicies,
       updated: SystemRecord = {
         ...previous,
         name,
@@ -5917,8 +5918,10 @@ export default function Home() {
         organization,
         archived: false,
         ...(timeZone !== undefined ? {timeZone} : {}),
-        ...(organizationContacts ? {organizationContacts} : {})
+        ...(organizationContacts ? {organizationContacts} : {}),
+        organizationNoticePolicies
       };
+    if (!updated.organizationNoticePolicies?.length) delete updated.organizationNoticePolicies;
     if (systemEditIsUnchanged(previous, updated)) return false;
     const root = rootFor(next.id);
     if (root && trackerWindow().__activeSystemId !== next.id)
@@ -7504,6 +7507,9 @@ export default function Home() {
               manage={modal === 'organizations'}
               onContacts={async organizationContacts => {
                 await updateInformationSystem({...system, organizationContacts});
+              }}
+              onNoticePolicies={async organizationNoticePolicies => {
+                await updateInformationSystem({...system, organizationNoticePolicies});
               }}
             />
           )}{' '}

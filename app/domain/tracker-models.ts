@@ -8,6 +8,7 @@ import type {OrganizationContact} from './organization-contacts.ts';
 import type {PendingEvidenceMove} from './pending-evidence-moves.ts';
 import type {ComplianceLogEntry} from './compliance-log.ts';
 import type {SaarRequest} from './saar-requests.ts';
+import type {OrganizationNoticePolicy} from './organization-notice-policy.ts';
 
 export type ComplianceException = {
   id: string;
@@ -35,6 +36,8 @@ export type SystemRecord = {
   pendingEvidenceMoves?: PendingEvidenceMove[];
   /** Manifest v11: DD 2875 (SAAR) requests started in RAPTOR, open and ended. */
   saarRequests?: SaarRequest[];
+  /** Manifest v12: organizations whose users are not emailed directly; notices go to their group email. */
+  organizationNoticePolicies?: OrganizationNoticePolicy[];
 };
 
 export type ArtifactSource = 'Manual Add' | 'Manual Update' | 'Sync';
