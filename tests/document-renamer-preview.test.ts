@@ -302,7 +302,7 @@ test('User Agreement and 8140 notification templates are launcher-attached and e
   assert.match(launcher, /StageOutlookTemplateAttachment/);
   assert.match(launcher, /temporaryAttachmentPath = templateLookup\.GetAwaiter\(\)\.GetResult\(\)/);
   assert.match(page, /auditSystemIds:systemIds/);
-  assert.match(page, /disabled=\{draftBusyIndex!==null\}/);
+  assert.match(page, /disabled=\{draftBusyIndex!==null\|\|!!noticeBusy\}/);
   assert.match(page, /Each draft has Template\/\$\{templateFilename\} attached\./);
   assert.match(launcher, /outlookThread\.SetApartmentState\(ApartmentState\.STA\)/);
   assert.match(launcher, /Interlocked\.CompareExchange\(ref outlookDraftActive/);

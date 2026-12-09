@@ -7639,6 +7639,69 @@ internal static class PortableStorageTests
             rejectedChangedReport && rejectedMissingReport && rejectedOutsideReports && rejectedBadChecksum,
             "Outlook report attachments should require the exact stored Reports-folder file named by its checksum."
         );
+        // An Organization Notice is stored and attached like a Compliance Snapshot, and is the one
+        // draft that may carry its report, the organization spreadsheet and templates together.
+        storage.StoreReport("mapping-key", "Organization-Notice_LM_20261209_A1B2C3D4.pdf", PdfBytes());
+        string stagedNotice = storage.StageOutlookReportAttachment(
+            "mapping-key",
+            "Organization-Notice_LM_20261209_A1B2C3D4.pdf",
+            reportHash
+        );
+        Assert(
+            Path.GetFileName(stagedNotice) == "Organization-Notice_LM_20261209_A1B2C3D4.pdf",
+            "A stored Organization Notice should be staged for its Outlook draft."
+        );
+        File.Delete(stagedNotice);
+        Directory.Delete(Path.GetDirectoryName(stagedNotice));
+        string notice = "Organization-Notice_LM_20261209_A1B2C3D4.pdf",
+            snapshot = "Compliance-Snapshot_TEST.pdf";
+        PortableStorage.ValidateOutlookAttachmentKinds(true, true, true, true, notice, false);
+        PortableStorage.ValidateOutlookAttachmentKinds(false, true, true, true, notice, false);
+        PortableStorage.ValidateOutlookAttachmentKinds(true, false, false, false, "", false);
+        PortableStorage.ValidateOutlookAttachmentKinds(false, false, false, true, snapshot, false);
+        foreach (
+            var refused in new[]
+            {
+                new object[] { true, true, true, true, snapshot, false },
+                new object[] { false, true, true, true, snapshot, false },
+                new object[] { true, false, false, true, notice, false },
+                new object[] { false, true, false, true, notice, false },
+                new object[] { false, true, true, true, notice, true },
+                new object[] { true, false, false, false, "", true },
+            }
+        )
+        {
+            bool rejected = false;
+            try
+            {
+                PortableStorage.ValidateOutlookAttachmentKinds(
+                    (bool)refused[0],
+                    (bool)refused[1],
+                    (bool)refused[2],
+                    (bool)refused[3],
+                    (string)refused[4],
+                    (bool)refused[5]
+                );
+            }
+            catch (InvalidDataException)
+            {
+                rejected = true;
+            }
+            Assert(
+                rejected,
+                "Only an Organization Notice draft may combine its report, the organization spreadsheet and templates."
+            );
+        }
+        bool rejectedOtherReport = false;
+        try
+        {
+            PortableStorage.ValidateOutlookReportReference("Organization-Report_LM.pdf", reportHash);
+        }
+        catch (InvalidDataException)
+        {
+            rejectedOtherReport = true;
+        }
+        Assert(rejectedOtherReport, "Only Compliance Snapshots and Organization Notices can be attached from Reports.");
         string errorReportResult = storage.StoreErrorReport(
             "mapping-key",
             "ERR-TEST.txt",
