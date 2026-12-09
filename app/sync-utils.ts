@@ -110,3 +110,11 @@ export function throwIfSyncCancelled(signal?: AbortSignal) {
 export function isSyncCancellation(error: unknown) {
   return error instanceof DOMException && error.name === 'AbortError';
 }
+
+/** Another program (a PDF viewer, Explorer's preview pane) holds the file open; Windows sharing violation. */
+export function isFileInUseError(detail: string) {
+  return /being used by another process|sharing violation|0x80070020/i.test(detail);
+}
+
+export const fileInUseReason =
+  'File in use: close it in the PDF viewer or Explorer preview pane, then run Sync again. Its name was not changed.';

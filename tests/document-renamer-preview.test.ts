@@ -177,7 +177,7 @@ test('dashboard reports user-level compliance and age never removes overdue evid
   );
   assert.match(
     page,
-    /archiveCandidates=distinctByPath\(duplicateCandidates\),reworkCandidates=distinctByPath\(correctionSources\)/
+    /archiveCandidates=distinctByPath\(duplicateCandidates\)\.filter\(candidate=>!inUsePaths\.has\(scanPathKey\(candidate\.path\)\)\),reworkCandidates=distinctByPath\(correctionSources\)\.filter\(candidate=>!inUsePaths\.has\(scanPathKey\(candidate\.path\)\)\)/
   );
   assert.doesNotMatch(page, /Recognizable filename date is more than 90 days overdue/);
 });
