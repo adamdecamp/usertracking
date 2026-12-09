@@ -1,5 +1,6 @@
 import {sha256Bytes} from '../backup-utils.ts';
 import type {OrganizationContact} from '../domain/organization-contacts.ts';
+import {noticePolicyFor, type OrganizationNoticePolicy} from '../domain/organization-notice-policy.ts';
 import {
   firstSaarDraftForStage,
   saarRequestLabel,
@@ -51,9 +52,12 @@ export function suggestedSaarRecipient(
   request: SaarRequest,
   stage: SaarStageKey,
   contacts: readonly OrganizationContact[],
-  systemOrganization: string
+  systemOrganization: string,
+  noticePolicies: readonly OrganizationNoticePolicy[] = []
 ): string {
-  if (stage === 'requester') return request.person.email;
+  // An organization that asked for its users not to be emailed directly gets the requester's draft at its group email.
+  if (stage === 'requester')
+    return noticePolicyFor(noticePolicies, request.person.organization)?.groupEmails[0] ?? request.person.email;
   if (stage === 'accountCreated')
     return request.delegatedTo?.email ?? contactEmail(contacts, systemOrganization, stagePositions.accountCreated);
   return contactEmail(contacts, request.person.organization, stagePositions[stage]);

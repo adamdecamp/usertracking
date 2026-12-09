@@ -6,6 +6,7 @@ import {decodeOperationReceipt} from '../infrastructure/portable-contracts';
 import {
   activeUsersWithoutEmail,
   allUsersEmailBatches,
+  groupEmailedOrganizations,
   allUsersEmailBody,
   allUsersEmailDetailLimit,
   allUsersEmailMessageLimit,
@@ -48,9 +49,11 @@ export function AllUsersEmail({
         <p className="hint">Map the information system&apos;s folder to email all of its active users.</p>
       </section>
     );
-  const batches = allUsersEmailBatches(users, system.id),
+  const policies = system.organizationNoticePolicies ?? [],
+    batches = allUsersEmailBatches(users, system.id, policies),
+    grouped = groupEmailedOrganizations(users, system.id, policies).map(policy => policy.organization),
     recipients = batches.reduce((total, batch) => total + batch.length, 0),
-    unreachable = activeUsersWithoutEmail(users, system.id),
+    unreachable = activeUsersWithoutEmail(users, system.id, policies),
     subject = allUsersEmailSubject(tag, system.name, topic, detail),
     ready = !!topic.trim() && busy === null;
   const open = async (batch: string[], index: number) => {
@@ -61,7 +64,7 @@ export function AllUsersEmail({
       const body = allUsersEmailBody(message);
       if (
         !(await audit(
-          `PREPARE ALL ACTIVE USERS OUTLOOK DRAFT BATCH ${index + 1} OF ${batches.length}: system ${system.name}; ${batch.length} BCC recipients; subject ${subject}`,
+          `PREPARE ALL ACTIVE USERS OUTLOOK DRAFT BATCH ${index + 1} OF ${batches.length}: system ${system.name}; ${batch.length} BCC recipients${grouped.length ? `; group email instead of users for ${grouped.join(', ')}` : ''}; subject ${subject}`,
           system.id
         ))
       )
@@ -101,6 +104,9 @@ export function AllUsersEmail({
         Prepares Outlook drafts to every enabled user of {system.name}. Every address goes in BCC, so recipients never
         see each other, and large lists are split into batches of up to 40. Each batch is audited, and you review and
         send every draft yourself.
+        {grouped.length
+          ? ` ${grouped.join(', ')} asked that ${grouped.length === 1 ? 'its' : 'their'} users not be emailed directly, so ${grouped.length === 1 ? 'its group email gets' : 'their group emails get'} the message once instead.`
+          : ''}
       </p>
       <div className="form-grid">
         <label>

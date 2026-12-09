@@ -995,6 +995,7 @@ export function SaarRequests({
                         send={send}
                         map={map}
                         contacts={system.organizationContacts ?? []}
+                        noticePolicies={system.organizationNoticePolicies ?? []}
                         systemName={system.name}
                         systemOrganization={system.organization}
                         actor={actor}

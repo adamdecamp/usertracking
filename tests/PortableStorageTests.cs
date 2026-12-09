@@ -2897,6 +2897,100 @@ internal static class PortableStorageTests
         return message;
     }
 
+    private static void RunOutlookIntakeGroupSenders(string parent)
+    {
+        var groups = PortableStorage.OutlookIntakeGroupSenders(
+            new object[]
+            {
+                new Dictionary<string, object> { { "email", "LM-Accounts@Example.test" }, { "organization", "LM" } },
+                new Dictionary<string, object> { { "email", "lm-accounts@example.test" }, { "organization", "NGC" } },
+            }
+        );
+        Assert(
+            groups.Count == 1 && groups["lm-accounts@example.test"].SequenceEqual(new[] { "LM", "NGC" }),
+            "A group email shared by two organizations may send for both."
+        );
+        foreach (
+            object bad in new object[]
+            {
+                new Dictionary<string, object> { { "email", "not-an-address" }, { "organization", "LM" } },
+                new Dictionary<string, object> { { "email", "lm@example.test" }, { "organization", " " } },
+                new Dictionary<string, object> { { "email", "lm@example.test" } },
+                "lm@example.test",
+            }
+        )
+        {
+            bool rejected = false;
+            try
+            {
+                PortableStorage.OutlookIntakeGroupSenders(new[] { bad });
+            }
+            catch (InvalidDataException)
+            {
+                rejected = true;
+            }
+            Assert(rejected, "Each Outlook intake group sender needs a real address and an organization.");
+        }
+        string shared = Path.Combine(parent, "outlook-group-share"),
+            cache = Path.Combine(parent, "outlook-group", "mappings.json");
+        Directory.CreateDirectory(shared);
+        using (var storage = new PortableStorage("DOMAIN\\intake", cache))
+        {
+            Assert(
+                storage.MapForFullSession("group", shared, "group-session"),
+                "The group sender test requires its own isolated editor lease."
+            );
+            var database = (Dictionary<string, object>)Json.DeserializeObject(Database("vivian.shaw@example.mil"));
+            storage.PublishWorkspace(
+                "group",
+                Encoding.UTF8.GetBytes(
+                    Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "initial" } })
+                )
+            );
+            string workspace = storage.LocalWorkspacePath("group");
+            Directory.CreateDirectory(Path.Combine(workspace, "Organizations", "GOV"));
+            Directory.CreateDirectory(Path.Combine(workspace, "Organizations", "LM"));
+            Func<string, byte[]> pdfFor = tag =>
+                Encoding.ASCII.GetBytes("%PDF-1.4\n% " + tag + "\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
+            const string own = "Lindqvist_Sofia_(LM)_DTA_Training_26AUG2026.pdf",
+                other = "Shaw_Vivian_(GOV)_DTA_Training_27AUG2026.pdf";
+            var messages = new List<OutlookIntakeMessage>
+            {
+                FakeOutlookMessage("<own@example.test>", "lm-accounts@example.test", own, pdfFor("own")),
+                FakeOutlookMessage("<other@example.test>", "lm-accounts@example.test", other, pdfFor("other")),
+            };
+            var result =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.ProcessOutlookIntake(
+                            "group",
+                            "RAPTOR Intake",
+                            messages,
+                            new string[0],
+                            new Dictionary<string, string[]> { { "lm-accounts@example.test", new[] { "LM" } } }
+                        )
+                    );
+            object[] saved = (object[])result["saved"],
+                skipped = (object[])result["skipped"];
+            Assert(
+                saved.Length == 1
+                    && Convert.ToString(((Dictionary<string, object>)saved[0])["filename"]) == own
+                    && File.Exists(Path.Combine(workspace, "Organizations", "LM", own)),
+                "A group email's file named for its own organization must be copied to that organization's intake."
+            );
+            Assert(
+                skipped.Length == 1
+                    && Convert.ToString(((Dictionary<string, object>)skipped[0])["filename"]) == other
+                    && Convert
+                        .ToString(((Dictionary<string, object>)skipped[0])["reason"])
+                        .Contains("group email of LM")
+                    && ((Dictionary<string, object>)skipped[0]).ContainsKey("held")
+                    && !File.Exists(Path.Combine(workspace, "Organizations", "GOV", other)),
+                "A group email's file named for another organization must be held in Needs Attention, not copied."
+            );
+        }
+    }
+
     private static void RunOutlookIntake(string parent)
     {
         Assert(
@@ -5005,6 +5099,7 @@ internal static class PortableStorageTests
         RunLegacyWorkspaceRecovery(Path.GetDirectoryName(root));
         RunLocalWorkflowLayout(Path.GetDirectoryName(root));
         RunOutlookIntake(Path.GetDirectoryName(root));
+        RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));
         RunPublicationRecovery(Path.GetDirectoryName(root));
         RunSingleSystemMappingCache(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
