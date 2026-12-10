@@ -1,4 +1,5 @@
 import {notificationRecipientBatches} from '../workflow-utils.ts';
+import {batchByOrganization} from './organization-batches.ts';
 import {outlookDraftSubject, type OutlookDraftSubjectTag} from '../notification-utils.ts';
 import {noticePolicyFor, type OrganizationNoticePolicy} from '../domain/organization-notice-policy.ts';
 
@@ -69,4 +70,36 @@ export function allUsersEmailBody(message: string) {
 export function allUsersEmailRequest(batch: readonly string[], subject: string, body: string, systemId: string) {
   if (!batch.length || batch.length > 40) throw new Error('Each draft must contain between 1 and 40 BCC recipients.');
   return JSON.stringify({bcc: batch.join(';'), subject, body, auditSystemIds: [systemId]});
+}
+
+/**
+ * BCC batches that each hold one organization: its directly emailed users, or, for an organization that asked not
+ * to be emailed directly, its group email. Sorted by organization; large organizations are numbered within themselves.
+ */
+export function allUsersEmailBatchesByOrganization(
+  users: readonly Recipient[],
+  systemId: string,
+  policies: Policies = []
+) {
+  const direct = batchByOrganization(
+      activeIn(users, systemId).filter(user => !noticePolicyFor(policies, user.organization ?? '')),
+      user => user.organization ?? '',
+      user => user.email
+    ).map(batch => ({
+      key: batch.key,
+      organization: batch.organization,
+      emails: batch.emails,
+      number: batch.number,
+      total: batch.total
+    })),
+    grouped = groupEmailedOrganizations(users, systemId, policies).map(policy => ({
+      key: `GROUP:${policy.organization.toUpperCase()}`,
+      organization: policy.organization,
+      emails: Array.from(new Set(policy.groupEmails.map(email => email.trim().toLowerCase()))),
+      number: 1,
+      total: 1
+    }));
+  return [...direct, ...grouped].sort(
+    (left, right) => left.organization.localeCompare(right.organization) || left.number - right.number
+  );
 }

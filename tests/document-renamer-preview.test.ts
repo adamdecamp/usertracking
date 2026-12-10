@@ -271,7 +271,7 @@ test('Reconciliation provides a PDF correction report and the redundant Audit Ev
 test('paperwork draft preparation is recorded in the User Record and cleared by updates', () => {
   assert.match(
     page,
-    /onRecordNotices\(batch\.notices\.map\(notice=>notice\.user\.id\),state,selectedKind,index\+1,batches\.length\)/
+    /onRecordNotices\(batch\.notices\.map\(notice=>notice\.user\.id\),state,selectedKind,batch\.number,batch\.total,batch\.allIssues\?new Map\(batch\.notices\.map\(notice=>\[notice\.user\.id,notice\.issues\?\?\[\]\]\)\):undefined\)/
   );
   assert.match(page, /Paperwork Notification History/);
   assert.match(page, /notificationHistory=\(draft\.changes\?\?\[\]\)\.filter\(isComplianceNotificationChange\)/);
@@ -296,13 +296,17 @@ test('User Agreement and 8140 notification templates are launcher-attached and e
   assert.match(page, /\['system','template','error reports'/);
   assert.match(page, /notificationTemplateFor\(state,selectedKind\)/);
   assert.match(page, /portableRequest\(draftRoot,'outlook-draft'/);
-  assert.match(page, /templateType,auditSystemIds:systemIds/);
-  assert.match(page, /subject=outlookDraftSubject\('Action Required',systemName,selectedKind,state\)/);
+  assert.match(page, /templateTypes,auditSystemIds:systemIds/);
+  assert.match(
+    page,
+    /subject=outlookDraftSubject\('Action Required',systemName,batch\.allIssues\?'Account Documents':selectedKind,batch\.allIssues\?'Overdue or Missing':state\)/
+  );
   assert.match(page, /qualificationMemoTemplatePattern/);
   assert.match(launcher, /StageOutlookTemplateAttachment/);
   assert.match(launcher, /temporaryAttachmentPath = templateLookup\.GetAwaiter\(\)\.GetResult\(\)/);
   assert.match(page, /auditSystemIds:systemIds/);
-  assert.match(page, /disabled=\{draftBusyIndex!==null\|\|!!noticeBusy\}/);
+  assert.match(page, /disabled=\{busyKey!==null\|\|disabled\}/);
+  assert.match(page, /<BatchButtons batches=\{batches\} busyKey=\{draftBusyKey\} disabled=\{!!noticeBusy\}/);
   assert.match(page, /Each draft has Template\/\$\{templateFilename\} attached\./);
   assert.match(launcher, /outlookThread\.SetApartmentState\(ApartmentState\.STA\)/);
   assert.match(launcher, /Interlocked\.CompareExchange\(ref outlookDraftActive/);
