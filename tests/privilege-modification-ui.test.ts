@@ -55,7 +55,7 @@ test('active compliance exceptions satisfy newly required privilege evidence', (
     /changeKinds=modify\?newRequired\.filter\(kind=>!baseKinds\.includes\(kind\)&&!originalRequired\.includes\(kind\)&&!exceptionFor\(draft,kind\)\):\[\]/
   );
   assert.doesNotMatch(userModal, /changeKinds\.every\(kind=>uploads\[kind\]\)/);
-  assert.match(userModal, /missingChangeKinds=changeKinds\.filter\(kind=>!uploads\[kind\]\)/);
+  assert.match(userModal, /missingChangeKinds=changeKinds\.filter\(kind=>!evidenceReady\(kind\)\)/);
   assert.match(userModal, /left newly required evidence Missing/);
   assert.match(userModal, /will remain Missing and will not block this account upgrade/);
 });

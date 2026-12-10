@@ -4,6 +4,9 @@ import {useEffect, useRef, useState} from 'react';
 import {useMarkSaved} from './AccessibleModal';
 import {ExtractionProvenancePanel} from './ExtractionProvenancePanel';
 import {EvidenceFilePicker} from './EvidenceFilePicker';
+import {TrainingCompletionEntry} from './TrainingCompletionEntry';
+import {isDateRecordedKind, withTrainingCompletion} from '../domain/training-completions';
+import {parseDate} from '../filename-utils';
 import {requestConfirmation} from './ConfirmationCenter';
 import {notify} from './NotificationCenter';
 import {InputError} from '../input-error';
@@ -138,13 +141,16 @@ export function UserModal({
           kind => !baseKinds.includes(kind) && !originalRequired.includes(kind) && !exceptionFor(draft, kind)
         )
       : [],
-    missingChangeKinds = changeKinds.filter(kind => !uploads[kind]),
+    // Training recorded by date has no file to select: it is satisfied once a current completion date is recorded.
+    evidenceReady = (kind: string) =>
+      isDateRecordedKind(kind) ? statusFor(draft, kind) === 'Current' : !!uploads[kind],
+    missingChangeKinds = changeKinds.filter(kind => !evidenceReady(kind)),
     hasDirectUploads = Object.keys(uploads).length > 0,
     missingEmailUpdate = missingOfficialEmailUpdate(user.email, draft.email),
     emailUpdateReady = missingEmailUpdate.allowed,
     needsPrivilegedAccount = needsElevatedRole(draft.roles),
     reactivating = statusChange && user.disabled,
-    allReactivationEvidenceSelected = newRequired.every(kind => !!uploads[kind]),
+    allReactivationEvidenceSelected = newRequired.every(evidenceReady),
     accessOverrideAvailable = accessChangeOverrideAllowed({statusChange, modifyingPrivileges: modify}),
     overrideNeeded = reactivating ? !allReactivationEvidenceSelected : !saar,
     workflowSaarSatisfied = updatedSaarRequirementSatisfied({
@@ -344,6 +350,46 @@ export function UserModal({
         error,
         draft.systemId
       );
+    } finally {
+      setSaving(false);
+    }
+  }
+  async function recordTrainingCompletion(kind: string, completedOn: string) {
+    if (!isDateRecordedKind(kind)) return false;
+    const today = calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId));
+    if (completedOn > today) {
+      notify(
+        `Enter the date ${kind} was completed. It cannot be in the future.`,
+        'warning',
+        'Completion Date Required'
+      );
+      return false;
+    }
+    const before = statusFor(draft, kind),
+      trainingCompletions = withTrainingCompletion(draft.trainingCompletions, {
+        id: uid(),
+        kind,
+        completedOn,
+        recordedAt: new Date().toISOString(),
+        recordedBy: currentActor()
+      }),
+      recorded = {...draft, trainingCompletions},
+      updated = statusFor(recorded, kind) === 'Current' ? clearComplianceNotificationHistory(recorded) : recorded;
+    setSaving(true);
+    try {
+      await onSave(
+        updated,
+        `RECORD TRAINING COMPLETION: ${draft.last}, ${draft.first}; ${kind}; completed ${completedOn}; status ${before} → ${statusFor(updated, kind)}`
+      );
+      setDraft(updated);
+      return true;
+    } catch (error) {
+      await showOperationalError(
+        `${kind} date could not be recorded for ${draft.last}, ${draft.first}.`,
+        error,
+        draft.systemId
+      );
+      return false;
     } finally {
       setSaving(false);
     }
@@ -808,21 +854,36 @@ export function UserModal({
                   )}
                 </div>
               </div>
-              <EvidenceFilePicker
-                kind={k}
-                file={uploads[k]}
-                canonicalName={uploadTargets[k]}
-                disabled={systemArchived}
-                required={reactivating && !accessOverride}
-                onFile={file => selectEvidenceUpload(k, file)}
-              />
-              <small>
-                {uploads[k]?.name
-                  ? `${uploads[k].name} · Ready to Validate and Store`
-                  : a?.filename || 'No Matching File'}
-                {changeKinds.includes(k) && !uploads[k] ? ' · Will Remain Missing After the Role Change' : ''}
-                {reactivating && !uploads[k] && !accessOverride ? ' · Required to Re-enable User' : ''}
-              </small>
+              {isDateRecordedKind(k) ? (
+                <TrainingCompletionEntry
+                  kind={k}
+                  completions={draft.trainingCompletions ?? []}
+                  today={calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId))}
+                  suggestedDate={a ? parseDate(a.filename)?.toISOString().slice(0, 10) : undefined}
+                  suggestedFrom={a?.filename}
+                  disabled={systemArchived || saving}
+                  locked={modify || statusChange}
+                  onRecord={completedOn => recordTrainingCompletion(k, completedOn)}
+                />
+              ) : (
+                <EvidenceFilePicker
+                  kind={k}
+                  file={uploads[k]}
+                  canonicalName={uploadTargets[k]}
+                  disabled={systemArchived}
+                  required={reactivating && !accessOverride}
+                  onFile={file => selectEvidenceUpload(k, file)}
+                />
+              )}
+              {!isDateRecordedKind(k) && (
+                <small>
+                  {uploads[k]?.name
+                    ? `${uploads[k].name} · Ready to Validate and Store`
+                    : a?.filename || 'No Matching File'}
+                  {changeKinds.includes(k) && !uploads[k] ? ' · Will Remain Missing After the Role Change' : ''}
+                  {reactivating && !uploads[k] && !accessOverride ? ' · Required to Re-enable User' : ''}
+                </small>
+              )}
               {a && (system.archived || !systemArchived) && (
                 <button type="button" onClick={() => onPreview(draft, a)}>
                   Open File Location

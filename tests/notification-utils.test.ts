@@ -54,9 +54,14 @@ test('prominently adds the appropriate filename instructions to every notificati
     ['SAAR', 'Last_First_(ORG)_GEN_SAAR_DDMMMYYYY.pdf or Last_First_(ORG)_PRIV_TYPE_SAAR_DDMMMYYYY.pdf'],
     ['User Agreement', 'Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf'],
     ['8140 Cert Memo', 'Last_First_(ORG)_8140_Cert_Memo_DDMMMYYYY.pdf'],
-    ['Privileged User Training Cert', 'Last_First_(ORG)_Privileged_User_Training_Cert_DDMMMYYYY.pdf'],
-    ['DTA Training', 'Last_First_(ORG)_DTA_Training_DDMMMYYYY.pdf']
+    ['Privileged User Training Cert', 'Last_First_(ORG)_Privileged_User_Training_Cert_DDMMMYYYY.pdf']
   ] as const;
+  // DTA Training is recorded by completion date, so its notice asks for the date and names no file.
+  for (const state of ['Missing', 'Due Within 30 Days', 'Overdue'] as const) {
+    const message = notificationBody(state, 'DTA Training');
+    assert.match(message, /reply with the date you completed DTA Training/);
+    assert.doesNotMatch(message, /REQUIRED FILE NAME|DTA_Training_DDMMMYYYY/);
+  }
   for (const state of ['Missing', 'Due Within 30 Days', 'Overdue'] as const)
     for (const [requirement, format] of expected) {
       const message = notificationBody(state, requirement);

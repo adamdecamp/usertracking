@@ -78,7 +78,7 @@ test('every policy change is described for the system-edit audit', () => {
 });
 
 test('manifest v12 keeps policies, and v11 rollback is refused while any exists', () => {
-  assert.equal(currentManifestVersion, 12);
+  assert.equal(currentManifestVersion, 13);
   const system = {id: 's1', name: 'System', type: 'Test', organization: 'GOV', archived: false},
     manifest = (systems: unknown[]) => ({
       version: 12,
@@ -91,7 +91,7 @@ test('manifest v12 keeps policies, and v11 rollback is refused while any exists'
   const kept = migrateManifestPayload(manifest([{...system, organizationNoticePolicies: [policy]}]))!;
   assert.deepEqual((kept.systems as Record<string, unknown>[])[0].organizationNoticePolicies, [policy]);
   const v11 = migrateManifestPayload({...manifest([system]), version: 11})!;
-  assert.equal(v11.version, 12);
+  assert.equal(v11.version, currentManifestVersion);
   assert.equal('organizationNoticePolicies' in (v11.systems as Record<string, unknown>[])[0], false);
   const service = readSource(new URL('../app/application/manifest-service.ts', import.meta.url), 'utf8').replace(
     /\s+/g,

@@ -10,6 +10,7 @@ import {
   parseDate
 } from './filename-utils.ts';
 import type {UserRecord} from './domain/tracker-models.ts';
+import {completionDate, isDateRecordedKind, newestTrainingCompletion} from './domain/training-completions.ts';
 import {requiredKindsForUser} from './user-requirements.ts';
 import {activeComplianceException} from './workflow-utils.ts';
 
@@ -42,26 +43,34 @@ export function newestArtifactFor(user: UserRecord, kind: string, asOf = new Dat
     asOf
   );
 }
+/**
+ * The date that decides a requirement's status: the newest evidence file's filename date, or for training
+ * recorded by date (DTA Training) the newest completion date the operator entered. Files never count for those.
+ */
+export function evidenceDateFor(user: UserRecord, kind: string, asOf = new Date()): Date | undefined {
+  if (isDateRecordedKind(kind)) {
+    const completion = newestTrainingCompletion(user.trainingCompletions, kind, asOf);
+    return completion ? completionDate(completion.completedOn) : undefined;
+  }
+  const artifact = newestArtifactFor(user, kind, asOf);
+  return artifact ? parseDate(artifact.filename) : undefined;
+}
 /** Due dates follow the time zone recorded on the user's information system. */
 const zoneFor = (user: UserRecord) => complianceTimeZoneFor(user.systemId);
 export function statusFor(user: UserRecord, kind: string, asOf = new Date()): ComplianceStatus {
-  const artifact = newestArtifactFor(user, kind, asOf),
-    date = artifact && parseDate(artifact.filename);
+  const date = evidenceDateFor(user, kind, asOf);
   return date ? evidenceStatusAt(kind, date, asOf, zoneFor(user)) : 'Missing';
 }
 export function daysOverdueFor(user: UserRecord, kind: string, asOf: Date) {
-  const artifact = newestArtifactFor(user, kind, asOf),
-    date = artifact && parseDate(artifact.filename);
+  const date = evidenceDateFor(user, kind, asOf);
   return date ? evidenceDaysOverdue(kind, date, asOf, zoneFor(user)) : 0;
 }
 export function daysUntilDueFor(user: UserRecord, kind: string, asOf: Date) {
-  const artifact = newestArtifactFor(user, kind, asOf),
-    date = artifact && parseDate(artifact.filename);
+  const date = evidenceDateFor(user, kind, asOf);
   return date ? evidenceDaysUntilDue(kind, date, asOf, zoneFor(user)) : undefined;
 }
 export function daysToDueFor(user: UserRecord, kind: string, asOf: Date) {
-  const artifact = newestArtifactFor(user, kind, asOf),
-    date = artifact && parseDate(artifact.filename);
+  const date = evidenceDateFor(user, kind, asOf);
   return date ? evidenceDaysToDue(kind, date, asOf, zoneFor(user)) : undefined;
 }
 export function isDueWithin30Days(user: UserRecord, kind: string, asOf = new Date()) {

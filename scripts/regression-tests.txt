@@ -97,6 +97,7 @@ tests/security-headers.test.ts
 tests/user-update-utils.test.ts
 tests/user-requirements.test.ts
 tests/s-dta-privileged-type.test.ts
+tests/dta-training-dates.test.ts
 tests/email-filter-invalid.test.ts
 tests/user-status-association.test.ts
 tests/user-save-timeout.test.ts

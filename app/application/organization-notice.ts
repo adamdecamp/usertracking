@@ -1,5 +1,6 @@
 import {PDFDocument, PageSizes, StandardFonts, rgb, type PDFFont, type PDFPage} from 'pdf-lib';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models.ts';
+import {isDateRecordedKind} from '../domain/training-completions.ts';
 import {
   notificationFilenameStandard,
   notificationTemplateFor,
@@ -82,7 +83,9 @@ export function organizationNoticeEmail(input: OrganizationNoticeInput, template
     ),
     more = entries.length > shown.length ? `\n• and ${entries.length - shown.length} more in the attached report` : '',
     requirements = Array.from(new Set(entries.flatMap(entry => entry.issues.map(issue => issue.requirement)))).sort(),
+    dateRecorded = requirements.filter(isDateRecordedKind),
     standards = requirements
+      .filter(requirement => !isDateRecordedKind(requirement))
       .map(requirement => {
         const standard = notificationFilenameStandard(requirement);
         return `${requirement}\nFormat: ${standard.format}\nExample: ${standard.example}`;
@@ -94,7 +97,7 @@ export function organizationNoticeEmail(input: OrganizationNoticeInput, template
       0,
       200
     ),
-    body: `Sir/Ma'am,\n\n${input.organization} has asked that its users not be emailed directly about account documents, so this notice is sent to the organization instead. As of ${systemDate(input.system, input.generatedAt)}, ${plural(entries.length, 'user')} in ${input.organization} on ${input.system.name} ${entries.length === 1 ? 'has' : 'have'} ${plural(issueCount, 'requirement')} that ${issueCount === 1 ? 'is' : 'are'} missing, due within 30 days, or overdue:\n\n${lines.join('\n')}${more}\n\nAttached are ${attached}. Please have each listed user complete or provide the documents, using the file names below, and send them to the system administration team. Let us know if a record appears incorrect.\n\nIMPORTANT — REQUIRED FILE NAMES\n\n${standards}\n\nFor security, this message will never ask for a password or other login credentials by email.\n\nThank you for your assistance.`
+    body: `Sir/Ma'am,\n\n${input.organization} has asked that its users not be emailed directly about account documents, so this notice is sent to the organization instead. As of ${systemDate(input.system, input.generatedAt)}, ${plural(entries.length, 'user')} in ${input.organization} on ${input.system.name} ${entries.length === 1 ? 'has' : 'have'} ${plural(issueCount, 'requirement')} that ${issueCount === 1 ? 'is' : 'are'} missing, due within 30 days, or overdue:\n\n${lines.join('\n')}${more}\n\nAttached are ${attached}. Please have each listed user complete or provide the documents${standards ? ', using the file names below,' : ''} and send them to the system administration team. Let us know if a record appears incorrect.${dateRecorded.length ? `\n\n${dateRecorded.map(requirement => `${requirement}: no file is needed. Send the date each user completed it, and we record it.`).join('\n')}` : ''}${standards ? `\n\nIMPORTANT — REQUIRED FILE NAMES\n\n${standards}` : ''}\n\nFor security, this message will never ask for a password or other login credentials by email.\n\nThank you for your assistance.`
   };
 }
 
