@@ -270,6 +270,38 @@ export default function Guide() {
             R.A.P.T.O.R. releases must update before they can open that system.
           </li>
         </ul>
+        <h3>Direct User Email</h3>
+        <ul>
+          <li>
+            Some organizations ask that their users not be emailed directly about account documents. In{' '}
+            <b>Organization Contacts</b>, find the organization under <b>Direct User Email</b>, choose{' '}
+            <b>Stop Direct Email</b>, and enter one to four group email addresses. Only Full Access can change this, and
+            every change is recorded in the audit log.
+          </li>
+          <li>
+            <b>Notifications</b> leaves that organization&apos;s users out of the BCC batches and shows{' '}
+            <b>Prepare Notice</b> for the organization instead. A User Record for one of its users shows{' '}
+            <b>Prepare Organization Notice</b> in place of <b>Prepare Outlook Draft</b>.
+          </li>
+          <li>
+            Either one stores an <b>Organization Notice</b> PDF in the system&apos;s Reports folder, records its SHA-256
+            in the audit log, and opens one Outlook draft to the group email with the PDF, a compliance spreadsheet of
+            the same users, and any applicable templates attached. Each listed user&apos;s history records the notice as
+            sent through the organization&apos;s group email. Nothing is sent until you send the draft.
+          </li>
+          <li>
+            <b>Email All Active Users</b> leaves the organization&apos;s users out and adds its group email once. For a
+            SAAR request, the requester&apos;s draft suggests the group email.
+          </li>
+          <li>
+            <b>Check Outlook</b> accepts files from the group email, but only files named for that organization. A file
+            from the group email named for another organization is held in <b>Needs Attention</b>.
+          </li>
+          <li>
+            Choose <b>Email Users Directly</b> to go back to emailing each user. The setting needs database version 12;
+            operators on R.A.P.T.O.R. 1.5 or earlier must update before they can open a system saved with it.
+          </li>
+        </ul>
       </section>
 
       <section id="users">

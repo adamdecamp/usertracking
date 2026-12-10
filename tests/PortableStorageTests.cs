@@ -1014,6 +1014,88 @@ internal static class PortableStorageTests
         File.Delete(mapPath);
     }
 
+    private static void RunOrganizationNoticePolicyValidation()
+    {
+        Func<Action, bool> rejected = action =>
+        {
+            try
+            {
+                action();
+                return false;
+            }
+            catch (InvalidDataException)
+            {
+                return true;
+            }
+        };
+        Func<object[], Dictionary<string, object>> system = policies => new Dictionary<string, object>
+        {
+            { "id", "s1" },
+            { "organizationNoticePolicies", policies },
+        };
+        Func<string, object[], Dictionary<string, object>> policy = (organization, emails) =>
+            new Dictionary<string, object> { { "organization", organization }, { "groupEmails", emails } };
+        Func<object[], bool> refuses = policies =>
+            rejected(() => PortableStorage.ValidateSystemOrganizationNoticePolicies(system(policies)));
+        PortableStorage.ValidateSystemOrganizationNoticePolicies(new Dictionary<string, object> { { "id", "s1" } });
+        PortableStorage.ValidateSystemOrganizationNoticePolicies(
+            system(
+                new object[]
+                {
+                    policy("Example Org", new object[] { "accounts@example.test" }),
+                    policy("Partner Org", new object[] { "a@partner.example.test", "b@partner.example.test" }),
+                }
+            )
+        );
+        Assert(
+            refuses(
+                new object[]
+                {
+                    policy("Example Org", new object[] { "accounts@example.test" }),
+                    policy("example org", new object[] { "other@example.test" }),
+                }
+            ),
+            "An organization can have only one notice policy, whatever its case."
+        );
+        Assert(
+            refuses(new object[] { policy("Example Org", new object[0]) })
+                && refuses(
+                    new object[]
+                    {
+                        policy(
+                            "Example Org",
+                            new object[]
+                            {
+                                "a@example.test",
+                                "b@example.test",
+                                "c@example.test",
+                                "d@example.test",
+                                "e@example.test",
+                            }
+                        ),
+                    }
+                ),
+            "A policy needs between 1 and 4 group email addresses."
+        );
+        Assert(
+            refuses(new object[] { policy("Example Org", new object[] { "nobody" }) })
+                && refuses(new object[] { policy("Example Org", new object[] { "a@example.test", "A@example.test" }) })
+                && refuses(new object[] { policy(" ", new object[] { "a@example.test" }) }),
+            "Group emails must be valid and unrepeated, and the organization named."
+        );
+        var extra = policy("Example Org", new object[] { "a@example.test" });
+        extra["lockUserEmail"] = true;
+        Assert(
+            refuses(new object[] { extra })
+                && rejected(() =>
+                    PortableStorage.ValidateSystemOrganizationNoticePolicies(
+                        new Dictionary<string, object> { { "id", "s1" }, { "organizationNoticePolicies", "none" } }
+                    )
+                ),
+            "A policy has only its two fields, and the policies must be a list."
+        );
+    }
+
     private static void RunSaarRequestValidation()
     {
         Func<Action, bool> rejected = action =>
@@ -2813,6 +2895,100 @@ internal static class PortableStorageTests
                 new OutlookIntakeAttachment { Filename = filename, SaveAs = path => File.WriteAllBytes(path, bytes) }
             );
         return message;
+    }
+
+    private static void RunOutlookIntakeGroupSenders(string parent)
+    {
+        var groups = PortableStorage.OutlookIntakeGroupSenders(
+            new object[]
+            {
+                new Dictionary<string, object> { { "email", "LM-Accounts@Example.test" }, { "organization", "LM" } },
+                new Dictionary<string, object> { { "email", "lm-accounts@example.test" }, { "organization", "NGC" } },
+            }
+        );
+        Assert(
+            groups.Count == 1 && groups["lm-accounts@example.test"].SequenceEqual(new[] { "LM", "NGC" }),
+            "A group email shared by two organizations may send for both."
+        );
+        foreach (
+            object bad in new object[]
+            {
+                new Dictionary<string, object> { { "email", "not-an-address" }, { "organization", "LM" } },
+                new Dictionary<string, object> { { "email", "lm@example.test" }, { "organization", " " } },
+                new Dictionary<string, object> { { "email", "lm@example.test" } },
+                "lm@example.test",
+            }
+        )
+        {
+            bool rejected = false;
+            try
+            {
+                PortableStorage.OutlookIntakeGroupSenders(new[] { bad });
+            }
+            catch (InvalidDataException)
+            {
+                rejected = true;
+            }
+            Assert(rejected, "Each Outlook intake group sender needs a real address and an organization.");
+        }
+        string shared = Path.Combine(parent, "outlook-group-share"),
+            cache = Path.Combine(parent, "outlook-group", "mappings.json");
+        Directory.CreateDirectory(shared);
+        using (var storage = new PortableStorage("DOMAIN\\intake", cache))
+        {
+            Assert(
+                storage.MapForFullSession("group", shared, "group-session"),
+                "The group sender test requires its own isolated editor lease."
+            );
+            var database = (Dictionary<string, object>)Json.DeserializeObject(Database("vivian.shaw@example.mil"));
+            storage.PublishWorkspace(
+                "group",
+                Encoding.UTF8.GetBytes(
+                    Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "initial" } })
+                )
+            );
+            string workspace = storage.LocalWorkspacePath("group");
+            Directory.CreateDirectory(Path.Combine(workspace, "Organizations", "GOV"));
+            Directory.CreateDirectory(Path.Combine(workspace, "Organizations", "LM"));
+            Func<string, byte[]> pdfFor = tag =>
+                Encoding.ASCII.GetBytes("%PDF-1.4\n% " + tag + "\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
+            const string own = "Lindqvist_Sofia_(LM)_DTA_Training_26AUG2026.pdf",
+                other = "Shaw_Vivian_(GOV)_DTA_Training_27AUG2026.pdf";
+            var messages = new List<OutlookIntakeMessage>
+            {
+                FakeOutlookMessage("<own@example.test>", "lm-accounts@example.test", own, pdfFor("own")),
+                FakeOutlookMessage("<other@example.test>", "lm-accounts@example.test", other, pdfFor("other")),
+            };
+            var result =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.ProcessOutlookIntake(
+                            "group",
+                            "RAPTOR Intake",
+                            messages,
+                            new string[0],
+                            new Dictionary<string, string[]> { { "lm-accounts@example.test", new[] { "LM" } } }
+                        )
+                    );
+            object[] saved = (object[])result["saved"],
+                skipped = (object[])result["skipped"];
+            Assert(
+                saved.Length == 1
+                    && Convert.ToString(((Dictionary<string, object>)saved[0])["filename"]) == own
+                    && File.Exists(Path.Combine(workspace, "Organizations", "LM", own)),
+                "A group email's file named for its own organization must be copied to that organization's intake."
+            );
+            Assert(
+                skipped.Length == 1
+                    && Convert.ToString(((Dictionary<string, object>)skipped[0])["filename"]) == other
+                    && Convert
+                        .ToString(((Dictionary<string, object>)skipped[0])["reason"])
+                        .Contains("group email of LM")
+                    && ((Dictionary<string, object>)skipped[0]).ContainsKey("held")
+                    && !File.Exists(Path.Combine(workspace, "Organizations", "GOV", other)),
+                "A group email's file named for another organization must be held in Needs Attention, not copied."
+            );
+        }
     }
 
     private static void RunOutlookIntake(string parent)
@@ -4923,6 +5099,7 @@ internal static class PortableStorageTests
         RunLegacyWorkspaceRecovery(Path.GetDirectoryName(root));
         RunLocalWorkflowLayout(Path.GetDirectoryName(root));
         RunOutlookIntake(Path.GetDirectoryName(root));
+        RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));
         RunPublicationRecovery(Path.GetDirectoryName(root));
         RunSingleSystemMappingCache(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
@@ -5553,7 +5730,7 @@ internal static class PortableStorageTests
             );
         Assert(
             zonedManifest.Contains("\"timeZone\":\"America/Denver\"")
-                && zonedManifest.Contains("\"version\":11")
+                && zonedManifest.Contains("\"version\":12")
                 && zonedCatalog.Contains("\"version\":7"),
             "A system time zone must survive the sharded catalog round trip as manifest v9 in catalog v7."
         );
@@ -7557,6 +7734,69 @@ internal static class PortableStorageTests
             rejectedChangedReport && rejectedMissingReport && rejectedOutsideReports && rejectedBadChecksum,
             "Outlook report attachments should require the exact stored Reports-folder file named by its checksum."
         );
+        // An Organization Notice is stored and attached like a Compliance Snapshot, and is the one
+        // draft that may carry its report, the organization spreadsheet and templates together.
+        storage.StoreReport("mapping-key", "Organization-Notice_LM_20261209_A1B2C3D4.pdf", PdfBytes());
+        string stagedNotice = storage.StageOutlookReportAttachment(
+            "mapping-key",
+            "Organization-Notice_LM_20261209_A1B2C3D4.pdf",
+            reportHash
+        );
+        Assert(
+            Path.GetFileName(stagedNotice) == "Organization-Notice_LM_20261209_A1B2C3D4.pdf",
+            "A stored Organization Notice should be staged for its Outlook draft."
+        );
+        File.Delete(stagedNotice);
+        Directory.Delete(Path.GetDirectoryName(stagedNotice));
+        string notice = "Organization-Notice_LM_20261209_A1B2C3D4.pdf",
+            snapshot = "Compliance-Snapshot_TEST.pdf";
+        PortableStorage.ValidateOutlookAttachmentKinds(true, true, true, true, notice, false);
+        PortableStorage.ValidateOutlookAttachmentKinds(false, true, true, true, notice, false);
+        PortableStorage.ValidateOutlookAttachmentKinds(true, false, false, false, "", false);
+        PortableStorage.ValidateOutlookAttachmentKinds(false, false, false, true, snapshot, false);
+        foreach (
+            var refused in new[]
+            {
+                new object[] { true, true, true, true, snapshot, false },
+                new object[] { false, true, true, true, snapshot, false },
+                new object[] { true, false, false, true, notice, false },
+                new object[] { false, true, false, true, notice, false },
+                new object[] { false, true, true, true, notice, true },
+                new object[] { true, false, false, false, "", true },
+            }
+        )
+        {
+            bool rejected = false;
+            try
+            {
+                PortableStorage.ValidateOutlookAttachmentKinds(
+                    (bool)refused[0],
+                    (bool)refused[1],
+                    (bool)refused[2],
+                    (bool)refused[3],
+                    (string)refused[4],
+                    (bool)refused[5]
+                );
+            }
+            catch (InvalidDataException)
+            {
+                rejected = true;
+            }
+            Assert(
+                rejected,
+                "Only an Organization Notice draft may combine its report, the organization spreadsheet and templates."
+            );
+        }
+        bool rejectedOtherReport = false;
+        try
+        {
+            PortableStorage.ValidateOutlookReportReference("Organization-Report_LM.pdf", reportHash);
+        }
+        catch (InvalidDataException)
+        {
+            rejectedOtherReport = true;
+        }
+        Assert(rejectedOtherReport, "Only Compliance Snapshots and Organization Notices can be attached from Reports.");
         string errorReportResult = storage.StoreErrorReport(
             "mapping-key",
             "ERR-TEST.txt",
@@ -8087,6 +8327,7 @@ internal static class PortableStorageTests
         );
         RunIndividualEmailCc();
         RunSaarRequestValidation();
+        RunOrganizationNoticePolicyValidation();
         object storageRootGate = typeof(PortableStorage)
             .GetMethod("RootLock", BindingFlags.NonPublic | BindingFlags.Instance)
             .Invoke(storage, new object[] { "mapping-key" });

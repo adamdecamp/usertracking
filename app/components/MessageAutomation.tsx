@@ -35,13 +35,16 @@ import {
 } from '../storage-session';
 import {releaseLease} from '../system-storage';
 import {outlookRequest, validEmail} from '../page-helpers';
+import {noticePolicyFor} from '../domain/organization-notice-policy';
+import type {OrganizationNoticeEntry} from '../application/organization-notice';
 
 export function MessageAutomation({
   systems,
   users,
   initialState,
   initialSystem,
-  onRecordNotices
+  onRecordNotices,
+  onOrganizationNotice
 }: {
   systems: SystemRecord[];
   users: UserRecord[];
@@ -54,6 +57,8 @@ export function MessageAutomation({
     batchNumber: number,
     batchTotal: number
   ) => Promise<void>;
+  /** Prepares one organization's notice to its group email; resolves to the status message. */
+  onOrganizationNotice: (organization: string, entries: OrganizationNoticeEntry[]) => Promise<string>;
 }) {
   // R.A.P.T.O.R. has one information system, so notices always cover it.
   const sys = initialSystem,
@@ -61,7 +66,8 @@ export function MessageAutomation({
     [state, setState] = useState<NotificationState>(initialState),
     [kind, setKind] = useState(() => notificationKindForState(initialState, artifactKinds[0], artifactKinds));
   const [draftStatus, setDraftStatus] = useState(''),
-    [draftBusyIndex, setDraftBusyIndex] = useState<number | null>(null);
+    [draftBusyIndex, setDraftBusyIndex] = useState<number | null>(null),
+    [noticeBusy, setNoticeBusy] = useState('');
   const systemsById = new Map(systems.map(system => [system.id, system])),
     availableKinds = availableNotificationKinds(state, artifactKinds),
     selectedKind = notificationKindForState(state, kind, artifactKinds),
@@ -88,7 +94,17 @@ export function MessageAutomation({
           : statusFor(u, selectedKind, asOf) === state)
     ),
     exempt = matching.filter(user => !!exceptionFor(user, selectedKind, asOf)),
-    notices = matching.filter(user => !exceptionFor(user, selectedKind, asOf)).map(user => ({user})),
+    policies = systemsById.get(sys)?.organizationNoticePolicies ?? [],
+    actionable = matching.filter(user => !exceptionFor(user, selectedKind, asOf)).map(user => ({user})),
+    notices = actionable.filter(notice => !noticePolicyFor(policies, notice.user.organization)),
+    organizationNotices = policies
+      .map(policy => ({
+        policy,
+        users: actionable
+          .filter(notice => noticePolicyFor(policies, notice.user.organization) === policy)
+          .map(notice => notice.user)
+      }))
+      .filter(group => group.users.length),
     withoutEmail = notices.filter(notice => !validEmail(notice.user.email.trim())).length;
   const recipients = Array.from(new Set(notices.map(n => n.user.email.trim().toLowerCase()).filter(validEmail))),
     templateType = notificationTemplateFor(state, selectedKind),
@@ -112,7 +128,28 @@ export function MessageAutomation({
         };
       });
     }),
-    issueCount = notices.length;
+    issueCount = actionable.length;
+  async function prepareOrganizationNotice(group: (typeof organizationNotices)[number]) {
+    if (noticeBusy || draftBusyIndex !== null) return;
+    setNoticeBusy(group.policy.organization);
+    setDraftStatus(`Preparing the ${group.policy.organization} organization notice…`);
+    try {
+      setDraftStatus(
+        await onOrganizationNotice(
+          group.policy.organization,
+          group.users.map(user => ({user, issues: [{state, requirement: selectedKind}]}))
+        )
+      );
+    } catch (error) {
+      const reported = await reportOperationalError('Organization notice preparation failed.', error, sys, {
+        fallback: 'The organization notice could not be prepared.'
+      });
+      setDraftStatus('The organization notice could not be prepared.');
+      notify(reported.message, 'error', 'Organization Notice Failed');
+    } finally {
+      setNoticeBusy('');
+    }
+  }
   function changeState(next: NotificationState) {
     setState(next);
     setKind(current => notificationKindForState(next, current, artifactKinds));
@@ -278,13 +315,40 @@ export function MessageAutomation({
           {issueCount} actionable record{issueCount === 1 ? '' : 's'}
           {exempt.length ? ` · ${exempt.length} active exception${exempt.length === 1 ? '' : 's'} excluded` : ''}
           {withoutEmail ? ` · ${withoutEmail} without a valid Official Email, not in any draft` : ''}
+          {organizationNotices.length
+            ? ` · ${organizationNotices.reduce((total, group) => total + group.users.length, 0)} in organization notices`
+            : ''}
         </span>
       </div>
+      {organizationNotices.length > 0 && (
+        <section className="organization-notices" aria-label="Organizations Not Emailed Directly">
+          <p className="hint">
+            These organizations asked that their users not be emailed directly. Each gets one draft to its group email
+            with an Organization Notice (PDF) and a spreadsheet of its users attached
+            {templateType ? `, with Template/${templateFilename}` : ''}.
+          </p>
+          <div className="message-actions batch-actions">
+            {organizationNotices.map(group => (
+              <button
+                className="primary"
+                disabled={!!noticeBusy || draftBusyIndex !== null}
+                key={group.policy.organization}
+                title={`To ${group.policy.groupEmails.join(', ')}`}
+                onClick={() => void prepareOrganizationNotice(group)}
+              >
+                {noticeBusy === group.policy.organization
+                  ? 'Preparing…'
+                  : `Prepare ${group.policy.organization} Notice (${group.users.length})`}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
       <div className="message-actions batch-actions">
         {batches.map((batch, index) => (
           <button
             className="primary"
-            disabled={draftBusyIndex !== null}
+            disabled={draftBusyIndex !== null || !!noticeBusy}
             key={`${batch.systemIds.join('|')}:${batch.emails.join('|')}`}
             onClick={() => void openOutlook(batch, index)}
           >
@@ -300,7 +364,7 @@ export function MessageAutomation({
         </p>
       )}
       <div key={resultKey} className="message-list" aria-live="polite">
-        {notices.map(n => (
+        {actionable.map(n => (
           <article key={`${selectedKind}:${n.user.systemId}:${n.user.id}`}>
             <div>
               <strong>
@@ -312,7 +376,11 @@ export function MessageAutomation({
             </div>
             <div className="tags">
               <span>{selectedKind}</span>
-              {!validEmail(n.user.email.trim()) && <span>Not in a Draft</span>}
+              {noticePolicyFor(policies, n.user.organization) ? (
+                <span>Organization Notice</span>
+              ) : (
+                !validEmail(n.user.email.trim()) && <span>Not in a Draft</span>
+              )}
             </div>
           </article>
         ))}

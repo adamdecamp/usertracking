@@ -151,7 +151,8 @@ test('Compliance Snapshot emails each organization from its own stored, audited 
   assert.ok(store > 0 && store < audit && audit < draft);
   assert.match(page, /reportFilename:stored\.filename,reportSha256:stored\.sha256/);
   assert.match(program, /storage\.StageOutlookReportAttachment\(systemId, reportFilename, reportSha256\)/);
-  assert.match(program, /Only one kind of attachment/);
-  assert.match(attachment, /Compliance-Snapshot_\[A-Za-z0-9_-\]\{1,160\}\\\.pdf\$/);
+  assert.match(program, /PortableStorage\.ValidateOutlookAttachmentKinds\(/);
+  assert.match(attachment, /Only one kind of attachment/);
+  assert.match(attachment, /\(Compliance-Snapshot\|Organization-Notice\)_\[A-Za-z0-9_-\]\{1,160\}\\\.pdf\$/);
   assert.match(attachment, /changed after it was generated/);
 });

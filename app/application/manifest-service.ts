@@ -3,6 +3,7 @@ import {isValidTimeZone} from '../compliance-time-zone';
 import {decodeOrganizationContacts} from '../domain/organization-contacts';
 import {decodePendingEvidenceMoves} from '../domain/pending-evidence-moves';
 import {decodeSaarRequests} from '../domain/saar-requests';
+import {decodeOrganizationNoticePolicies} from '../domain/organization-notice-policy';
 import {decodeComplianceLog} from '../domain/compliance-log';
 import {artifactKinds, canonicalArtifactKind} from '../filename-utils';
 import {validManifestArtifactPath} from '../manifest-validation';
@@ -98,6 +99,11 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
     if (s.pendingEvidenceMoves !== undefined && !pendingEvidenceMoves) return;
     const saarRequests = s.saarRequests === undefined ? undefined : decodeSaarRequests(s.saarRequests);
     if (s.saarRequests !== undefined && !saarRequests) return;
+    const organizationNoticePolicies =
+      s.organizationNoticePolicies === undefined
+        ? undefined
+        : decodeOrganizationNoticePolicies(s.organizationNoticePolicies);
+    if (s.organizationNoticePolicies !== undefined && !organizationNoticePolicies) return;
     // R.A.P.T.O.R. keeps one system and has no archive, so a system an earlier release archived opens as active and is saved that way.
     systems.push({
       id: s.id,
@@ -108,7 +114,8 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
       ...(s.timeZone !== undefined ? {timeZone: s.timeZone} : {}),
       ...(organizationContacts ? {organizationContacts} : {}),
       ...(pendingEvidenceMoves?.length ? {pendingEvidenceMoves} : {}),
-      ...(saarRequests?.length ? {saarRequests} : {})
+      ...(saarRequests?.length ? {saarRequests} : {}),
+      ...(organizationNoticePolicies?.length ? {organizationNoticePolicies} : {})
     });
   }
   const ids = new Set(systems.map(system => system.id)),

@@ -1,6 +1,7 @@
 'use client';
 
 import type {OutlookIntakeResult} from '../infrastructure/outlook-intake-contract';
+import type {OrganizationNoticePolicy} from '../domain/organization-notice-policy';
 import {outlookIntakeLead, outlookIntakeRows, sentOnBehalf} from '../application/outlook-intake';
 import type {UserRecord} from '../domain/tracker-models';
 
@@ -9,12 +10,14 @@ export function OutlookIntakeResults({
   result,
   days,
   users,
-  systemId
+  systemId,
+  noticePolicies = []
 }: {
   result: OutlookIntakeResult;
   days: number;
   users: readonly UserRecord[];
   systemId: string;
+  noticePolicies?: readonly OrganizationNoticePolicy[];
 }) {
   return (
     <div className="outlook-results">
@@ -47,7 +50,7 @@ export function OutlookIntakeResults({
                             {file.sender ? `from ${file.sender}` : ''}
                             {file.reason ? `${file.sender ? ': ' : ''}${file.reason}` : ''}
                           </small>
-                          {row.key === 'copied' && sentOnBehalf(file, users, systemId) && (
+                          {row.key === 'copied' && sentOnBehalf(file, users, systemId, noticePolicies) && (
                             <small className="restore-warning">
                               {' '}
                               Sent for someone else. Confirm the identity in Sync review.

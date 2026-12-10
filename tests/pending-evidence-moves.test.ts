@@ -400,5 +400,5 @@ test('record changes queue their file moves, and Session Commit and logoff run t
   );
   assert.match(launcher, /internal static void ValidateSystemPendingEvidenceMoves/);
   assert.match(storage, /ValidateSystemOrganizationContacts\(system\);ValidateSystemPendingEvidenceMoves\(system\);/);
-  assert.match(storage, /if \(version != 11 \|\| !value\.ContainsKey\("systems"\)/);
+  assert.match(storage, /if \(version != 12 \|\| !value\.ContainsKey\("systems"\)/);
 });

@@ -436,6 +436,26 @@ export function recordIndividualComplianceNotificationHistory<
   });
 }
 
+/** One notice-history entry per listed user for a notice sent to their organization's group email instead of to them. */
+export function recordOrganizationNoticeHistory<
+  T extends {id: string; roles: string[]; changes?: NotificationHistoryChange[]}
+>(users: T[], userIds: Iterable<string>, describe: (user: T) => string, timestamp: string, actor: string) {
+  const selected = new Set(userIds);
+  return users.map(user => {
+    if (!selected.has(user.id)) return user;
+    const change: NotificationHistoryChange = {
+      timestamp,
+      actor,
+      action: complianceNotificationAction,
+      description: describe(user),
+      rolesBefore: [...user.roles],
+      rolesAfter: [...user.roles],
+      files: []
+    };
+    return {...user, changes: [...(user.changes ?? []), change]};
+  });
+}
+
 export function committedRecordWithExceptions<T extends {exceptions?: ComplianceException[]}>(
   record: T,
   exceptions: ComplianceException[]

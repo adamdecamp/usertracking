@@ -11,6 +11,7 @@ export type OutlookDraftRequest = {
   attachmentText?: string;
   reportFilename?: string;
   reportSha256?: string;
+  templateTypes?: string[];
   auditSystemIds: string[];
 };
 

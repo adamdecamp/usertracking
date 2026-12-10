@@ -315,7 +315,7 @@ const queued = {
 };
 
 test('migrates v8 forward without inventing pending file moves and keeps a queue that is set', () => {
-  assert.equal(currentManifestVersion, 11);
+  assert.equal(currentManifestVersion, 12);
   const v8 = migrateManifestPayload({
     version: 8,
     minimumApplicationVersion: applicationVersion,
@@ -326,7 +326,7 @@ test('migrates v8 forward without inventing pending file moves and keeps a queue
     users: [],
     recognitionAliases: []
   })!;
-  assert.equal(v8.version, 11);
+  assert.equal(v8.version, currentManifestVersion);
   assert.equal('pendingEvidenceMoves' in (v8.systems as Record<string, unknown>[])[0], false);
   const withQueue = migrateManifestPayload(
     current({
@@ -387,7 +387,7 @@ test('migrates v9 to v10 without inventing compliance history, and rolls v10 bac
     users: [{id: 'u1', systemId: 's1'}],
     recognitionAliases: []
   })!;
-  assert.equal(v9.version, 11);
+  assert.equal(v9.version, currentManifestVersion);
   assert.equal('complianceLog' in (v9.users as Record<string, unknown>[])[0], false);
   const log = [
       {on: '2026-11-01', compliant: false},
@@ -415,17 +415,18 @@ test('migrates v10 to v11 without inventing SAAR requests, and rolls v11 back on
     users: [],
     recognitionAliases: []
   })!;
-  assert.equal(v10.version, 11);
+  assert.equal(v10.version, currentManifestVersion);
   assert.equal('saarRequests' in (v10.systems as Record<string, unknown>[])[0], false);
   const request = {id: 'r1', status: 'open'},
     withRequest = current({systems: [{...system, saarRequests: [request]}], users: [], recognitionAliases: []});
   assert.deepEqual((migrateManifestPayload(withRequest)!.systems as Record<string, unknown>[])[0].saarRequests, [
     request
   ]);
-  assert.equal(rollbackManifestV11ToV10(withRequest), undefined, 'v10 would forget the SAAR request');
-  const rolled = rollbackManifestV11ToV10(
-    current({systems: [{...system, saarRequests: []}], users: [], recognitionAliases: []})
-  )!;
+  assert.equal(rollbackManifestV11ToV10({...withRequest, version: 11}), undefined, 'v10 would forget the SAAR request');
+  const rolled = rollbackManifestV11ToV10({
+    ...current({systems: [{...system, saarRequests: []}], users: [], recognitionAliases: []}),
+    version: 11
+  })!;
   assert.equal(rolled.version, 10);
   assert.deepEqual(rolled.systems, [system]);
   assert.equal(rollbackManifestV11ToV10({...withRequest, version: 10}), undefined);

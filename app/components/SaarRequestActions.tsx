@@ -12,6 +12,7 @@ import {
   withSaarDraft
 } from '../application/saar-routing';
 import type {OrganizationContact} from '../domain/organization-contacts';
+import type {OrganizationNoticePolicy} from '../domain/organization-notice-policy';
 import {
   firstSaarDraftForStage,
   lastSaarDraftForStage,
@@ -28,6 +29,8 @@ export type SaarRequestActionsProps = {
   /** The system's DD 2875 signature map; absent until the form is set up in System Tools. */
   map?: SaarFieldMap;
   contacts: readonly OrganizationContact[];
+  /** Organizations whose users are not emailed directly; the requester stage suggests the group email. */
+  noticePolicies?: readonly OrganizationNoticePolicy[];
   systemName: string;
   systemOrganization: string;
   actor: string;
@@ -45,6 +48,7 @@ export function SaarRequestActions({
   send,
   map,
   contacts,
+  noticePolicies = [],
   systemName,
   systemOrganization,
   actor,
@@ -53,7 +57,9 @@ export function SaarRequestActions({
 }: SaarRequestActionsProps) {
   const waiting: SaarStageKey = request.stage === 'complete' ? 'accountCreated' : request.stage;
   const [stage, setStage] = useState<SaarStageKey>(waiting),
-    [to, setTo] = useState(() => suggestedSaarRecipient(request, waiting, contacts, systemOrganization)),
+    [to, setTo] = useState(() =>
+      suggestedSaarRecipient(request, waiting, contacts, systemOrganization, noticePolicies)
+    ),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [message, setMessage] = useState('');
@@ -61,7 +67,7 @@ export function SaarRequestActions({
   if (seenStage !== request.stage) {
     setSeenStage(request.stage);
     setStage(waiting);
-    setTo(suggestedSaarRecipient(request, waiting, contacts, systemOrganization));
+    setTo(suggestedSaarRecipient(request, waiting, contacts, systemOrganization, noticePolicies));
   }
   const input = useRef<HTMLInputElement>(null),
     label = saarRequestLabel(request),
@@ -169,7 +175,7 @@ export function SaarRequestActions({
                 onChange={event => {
                   const next = event.target.value as SaarStageKey;
                   setStage(next);
-                  setTo(suggestedSaarRecipient(request, next, contacts, systemOrganization));
+                  setTo(suggestedSaarRecipient(request, next, contacts, systemOrganization, noticePolicies));
                 }}
               >
                 {saarStageKeys

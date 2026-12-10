@@ -10,6 +10,7 @@ import {InputError} from '../input-error';
 import {Status} from './TrackerViewParts';
 import {formatAffiliatedOrganizations, parseAffiliatedOrganizations} from '../affiliated-organization-utils';
 import {existingOrganizationName} from '../organization-name';
+import {noticePolicyFor} from '../domain/organization-notice-policy';
 import {oneLineText as oneLine} from '../error-utils';
 import {changeActionText, privilegedTypeChangeText} from '../application/user-information-edit';
 import {
@@ -369,6 +370,8 @@ export function UserModal({
       setSaving(false);
     }
   }
+  // An organization that asked for its users not to be emailed directly gets the notice at its group email.
+  const noticePolicy = noticePolicyFor(system.organizationNoticePolicies ?? [], draft.organization);
   async function prepareNotification() {
     if (notificationBusy || !notificationIssues.length) return;
     setNotificationBusy(true);
@@ -735,7 +738,13 @@ export function UserModal({
         <p className="hint">
           Previously Drafted Emails For Current Requirements: <b>{notificationHistory.length}</b>
         </p>
-        {!systemArchived && !draft.disabled && notificationIssues.length > 0 && (
+        {!systemArchived && !draft.disabled && notificationIssues.length > 0 && noticePolicy && (
+          <p className="hint">
+            {draft.organization} users are not emailed directly. The draft goes to {noticePolicy.groupEmails.join(', ')}{' '}
+            with an Organization Notice for this user and a spreadsheet attached.
+          </p>
+        )}
+        {!systemArchived && !draft.disabled && notificationIssues.length > 0 && !noticePolicy && (
           <IndividualEmailCc
             contacts={system.organizationContacts ?? []}
             organization={draft.organization}
@@ -749,12 +758,14 @@ export function UserModal({
           <button
             type="button"
             className="primary"
-            disabled={notificationBusy || !notificationIssues.length || !validEmail(draft.email.trim())}
+            disabled={
+              notificationBusy || !notificationIssues.length || (!noticePolicy && !validEmail(draft.email.trim()))
+            }
             onClick={() => void prepareNotification()}
           >
             {notificationBusy
               ? 'Preparing Outlook Draft…'
-              : `Prepare Outlook Draft (${notificationIssues.length} Requirement${notificationIssues.length === 1 ? '' : 's'})`}
+              : `${noticePolicy ? 'Prepare Organization Notice' : 'Prepare Outlook Draft'} (${notificationIssues.length} Requirement${notificationIssues.length === 1 ? '' : 's'})`}
           </button>
         )}
         {draft.disabled && (
@@ -766,7 +777,7 @@ export function UserModal({
         {!draft.disabled && !notificationIssues.length && (
           <p className="hint">No missing, due-within-30-days, or overdue requirements need a follow-up draft.</p>
         )}
-        {!draft.disabled && notificationIssues.length > 0 && !validEmail(draft.email.trim()) && (
+        {!draft.disabled && notificationIssues.length > 0 && !noticePolicy && !validEmail(draft.email.trim()) && (
           <p className="hint">Add a valid Official Email before preparing a draft.</p>
         )}
         {notificationTemplateCount > 0 && !systemArchived && (
