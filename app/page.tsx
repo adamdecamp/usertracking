@@ -6083,7 +6083,7 @@ export default function Home() {
       nextUsers = recordIndividualComplianceNotificationHistory(users, user.id, issues, timestamp, currentActor());
     await writeSystemManifest(root, user.systemId, systems, nextUsers);
     setUsers(nextUsers);
-    setActiveUser(nextUsers.find(item => item.id === user.id) ?? user);
+    if (activeUser?.id === user.id) setActiveUser(nextUsers.find(item => item.id === user.id) ?? user);
     const updatedUser = nextUsers.find(item => item.id === user.id) ?? user;
     if (isPortableRoot(root)) {
       const response = await portableRequest(root, 'outlook-draft', {
@@ -7618,6 +7618,9 @@ export default function Home() {
                 onRecordNotices={recordNotificationDraft}
                 onOrganizationNotice={async (organization, entries) =>
                   (await prepareOrganizationNoticeDraft(effectiveSelected, organization, entries)).message
+                }
+                onIndividualDraft={async (user, issues) =>
+                  (await prepareIndividualNotificationDraft(user, issues)).message
                 }
               />
             </Suspense>

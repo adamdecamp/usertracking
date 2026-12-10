@@ -4,6 +4,7 @@ import {useState} from 'react';
 import {notify} from './NotificationCenter';
 import {OutlookSendFromSetting} from './OutlookSendFromSetting';
 import {AllUsersEmail} from './AllUsersEmail';
+import {IndividualOutstandingEmails} from './IndividualOutstandingEmails';
 import {detailedErrorMessage, errorDetail} from '../error-utils';
 import {artifactKinds} from '../filename-utils';
 import {calendarDateLabel} from '../compliance-time-zone';
@@ -16,6 +17,7 @@ import {
   notificationTemplateFor,
   qualificationMemoTemplatePattern,
   userAgreementTemplateFilename,
+  type NotificationIssue,
   type NotificationState
 } from '../notification-utils';
 import {notificationRecipientBatches} from '../workflow-utils';
@@ -37,6 +39,15 @@ import {releaseLease} from '../system-storage';
 import {outlookRequest, validEmail} from '../page-helpers';
 import {noticePolicyFor} from '../domain/organization-notice-policy';
 import type {OrganizationNoticeEntry} from '../application/organization-notice';
+import {overdueOrMissingNotices} from '../application/outstanding-requirements';
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+/** "3 users · 5 documents" for a notice that covers every overdue or missing document. */
+const noticeCounts = (entries: readonly OrganizationNoticeEntry[]) =>
+  `${plural(entries.length, 'user')} · ${plural(
+    entries.reduce((total, entry) => total + entry.issues.length, 0),
+    'document'
+  )}`;
 
 export function MessageAutomation({
   systems,
@@ -44,7 +55,8 @@ export function MessageAutomation({
   initialState,
   initialSystem,
   onRecordNotices,
-  onOrganizationNotice
+  onOrganizationNotice,
+  onIndividualDraft
 }: {
   systems: SystemRecord[];
   users: UserRecord[];
@@ -59,6 +71,8 @@ export function MessageAutomation({
   ) => Promise<void>;
   /** Prepares one organization's notice to its group email; resolves to the status message. */
   onOrganizationNotice: (organization: string, entries: OrganizationNoticeEntry[]) => Promise<string>;
+  /** Prepares one user's draft about all of their outstanding requirements; resolves to the status message. */
+  onIndividualDraft: (user: UserRecord, issues: NotificationIssue[]) => Promise<string>;
 }) {
   // R.A.P.T.O.R. has one information system, so notices always cover it.
   const sys = initialSystem,
@@ -67,7 +81,8 @@ export function MessageAutomation({
     [kind, setKind] = useState(() => notificationKindForState(initialState, artifactKinds[0], artifactKinds));
   const [draftStatus, setDraftStatus] = useState(''),
     [draftBusyIndex, setDraftBusyIndex] = useState<number | null>(null),
-    [noticeBusy, setNoticeBusy] = useState('');
+    [noticeBusy, setNoticeBusy] = useState(''),
+    [allDocuments, setAllDocuments] = useState(false);
   const systemsById = new Map(systems.map(system => [system.id, system])),
     availableKinds = availableNotificationKinds(state, artifactKinds),
     selectedKind = notificationKindForState(state, kind, artifactKinds),
@@ -105,6 +120,13 @@ export function MessageAutomation({
           .map(notice => notice.user)
       }))
       .filter(group => group.users.length),
+    allDocumentNotices = overdueOrMissingNotices(systemsById.get(sys), users, selectedOrg, asOf),
+    noticeGroups = allDocuments
+      ? allDocumentNotices
+      : organizationNotices.map(group => ({
+          policy: group.policy,
+          entries: group.users.map(user => ({user, issues: [{state, requirement: selectedKind}]}))
+        })),
     withoutEmail = notices.filter(notice => !validEmail(notice.user.email.trim())).length;
   const recipients = Array.from(new Set(notices.map(n => n.user.email.trim().toLowerCase()).filter(validEmail))),
     templateType = notificationTemplateFor(state, selectedKind),
@@ -129,17 +151,12 @@ export function MessageAutomation({
       });
     }),
     issueCount = actionable.length;
-  async function prepareOrganizationNotice(group: (typeof organizationNotices)[number]) {
+  async function prepareOrganizationNotice(group: (typeof noticeGroups)[number]) {
     if (noticeBusy || draftBusyIndex !== null) return;
     setNoticeBusy(group.policy.organization);
     setDraftStatus(`Preparing the ${group.policy.organization} organization notice…`);
     try {
-      setDraftStatus(
-        await onOrganizationNotice(
-          group.policy.organization,
-          group.users.map(user => ({user, issues: [{state, requirement: selectedKind}]}))
-        )
-      );
+      setDraftStatus(await onOrganizationNotice(group.policy.organization, group.entries));
     } catch (error) {
       const reported = await reportOperationalError('Organization notice preparation failed.', error, sys, {
         fallback: 'The organization notice could not be prepared.'
@@ -148,6 +165,17 @@ export function MessageAutomation({
       notify(reported.message, 'error', 'Organization Notice Failed');
     } finally {
       setNoticeBusy('');
+    }
+  }
+  async function prepareIndividualDraft(user: UserRecord, issues: NotificationIssue[]) {
+    try {
+      return await onIndividualDraft(user, issues);
+    } catch (error) {
+      const reported = await reportOperationalError('Individual outstanding-requirements draft failed.', error, sys, {
+        fallback: 'The Outlook draft could not be prepared.'
+      });
+      notify(reported.message, 'error', 'Outlook Draft Failed');
+      throw new Error(reported.message);
     }
   }
   function changeState(next: NotificationState) {
@@ -320,15 +348,29 @@ export function MessageAutomation({
             : ''}
         </span>
       </div>
-      {organizationNotices.length > 0 && (
+      {(organizationNotices.length > 0 || allDocumentNotices.length > 0) && (
         <section className="organization-notices" aria-label="Organizations Not Emailed Directly">
           <p className="hint">
             These organizations asked that their users not be emailed directly. Each gets one draft to its group email
             with an Organization Notice (PDF) and a spreadsheet of its users attached
-            {templateType ? `, with Template/${templateFilename}` : ''}.
+            {allDocuments ? ', with the forms they need' : templateType ? `, with Template/${templateFilename}` : ''}.
+          </p>
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={allDocuments}
+              disabled={!!noticeBusy || draftBusyIndex !== null}
+              onChange={event => setAllDocuments(event.target.checked)}
+            />
+            Include All Overdue and Missing Documents
+          </label>
+          <p className="hint">
+            {allDocuments
+              ? 'Each notice lists every overdue or missing document for each of the organization’s users, not only the artifact type selected above. Documents under an active exception are left out.'
+              : `Each notice lists only ${stateDescription} ${selectedKind}.`}
           </p>
           <div className="message-actions batch-actions">
-            {organizationNotices.map(group => (
+            {noticeGroups.map(group => (
               <button
                 className="primary"
                 disabled={!!noticeBusy || draftBusyIndex !== null}
@@ -338,10 +380,16 @@ export function MessageAutomation({
               >
                 {noticeBusy === group.policy.organization
                   ? 'Preparing…'
-                  : `Prepare ${group.policy.organization} Notice (${group.users.length})`}
+                  : `Prepare ${group.policy.organization} Notice (${allDocuments ? noticeCounts(group.entries) : group.entries.length})`}
               </button>
             ))}
           </div>
+          {!noticeGroups.length && (
+            <p className="hint">
+              No group-emailed organization has {stateDescription} {selectedKind}. Check Include All Overdue and Missing
+              Documents to prepare notices for their other documents.
+            </p>
+          )}
         </section>
       )}
       <div className="message-actions batch-actions">
@@ -409,6 +457,13 @@ export function MessageAutomation({
           </div>
         )}
       </div>
+      <IndividualOutstandingEmails
+        system={systemsById.get(sys)}
+        users={users}
+        organization={selectedOrg}
+        disabled={!!noticeBusy || draftBusyIndex !== null}
+        onDraft={prepareIndividualDraft}
+      />
       <AllUsersEmail systems={systems} users={users} systemId={sys} request={outlookRequest(sys)} audit={appendAudit} />
     </>
   );
