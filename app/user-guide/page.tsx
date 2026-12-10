@@ -279,12 +279,12 @@ export default function Guide() {
             every change is recorded in the audit log.
           </li>
           <li>
-            <b>Notifications</b> leaves that organization&apos;s users out of the BCC batches and shows{' '}
-            <b>Prepare Notice</b> for the organization instead. A User Record for one of its users shows{' '}
-            <b>Prepare Organization Notice</b> in place of <b>Prepare Outlook Draft</b>.
+            <b>Contact Users</b> leaves that organization&apos;s users out of the BCC batches, and{' '}
+            <b>Contact Organizations</b> shows <b>Prepare Notice</b> for the organization instead. A User Record for one
+            of its users shows <b>Prepare Organization Notice</b> in place of <b>Prepare Outlook Draft</b>.
           </li>
           <li>
-            A notice from <b>Notifications</b> lists only the status and artifact type selected there. Check{' '}
+            A notice from <b>Contact Organizations</b> lists only the status and artifact type selected there. Check{' '}
             <b>Include All Overdue and Missing Documents</b> to have each organization&apos;s notice list every overdue
             or missing document for each of its users instead. Documents under an active exception are left out.
           </li>
@@ -672,7 +672,7 @@ export default function Guide() {
         </ul>
         <h3>Send Notices from a Group Mailbox</h3>
         <p>
-          Open <b>Notifications</b> and choose <b>Change</b> next to <b>Send From</b>, then enter the Exchange group
+          Open <b>Contact Users</b> and choose <b>Change</b> next to <b>Send From</b>, then enter the Exchange group
           mailbox address. The setting is kept on this computer and applies to every Outlook draft R.A.P.T.O.R.
           prepares: artifact notifications, individual follow-ups, and ISSO snapshots.
         </p>
@@ -1036,12 +1036,33 @@ export default function Guide() {
           <li>Send the passphrase separately.</li>
           <li>The recipient opens the snapshot in the standalone R.A.P.T.O.R. executable without main-share access.</li>
         </ul>
-        <h3>Outlook Notifications</h3>
+        <h3>Contact Users</h3>
+        <p>
+          With Full Access, select <b>Contact Users</b> beside the dashboard menus, or select Missing, Due Within 30
+          Days, or Overdue on the dashboard. Choose the <b>Organization</b>, <b>Compliance Status</b>, and{' '}
+          <b>Artifact Type</b> at the top, then how to contact:
+        </p>
+        <ul>
+          <li>
+            <b>Contact Individual Users</b> emails every user with the selected status and artifact type in BCC batches,
+            and below that prepares one draft per user listing all of their outstanding requirements.
+          </li>
+          <li>
+            <b>Contact Organizations</b> prepares one Organization Notice per organization that turned off Direct User
+            Email, at its group email. <b>Share with Organizations</b> there emails each organization&apos;s status to
+            its ISSM and ISSO.
+          </li>
+          <li>
+            <b>Contact All Users</b> prepares a general message to every active user. The filters do not apply to it.
+          </li>
+        </ul>
         <ol>
-          <li>Open one User Record or select Missing, Due Within 30 Days, or Overdue from the dashboard.</li>
-          <li>Select the organization and artifact type.</li>
+          <li>
+            Open one User Record, or open <b>Contact Users</b>.
+          </li>
+          <li>Select the organization, compliance status, and artifact type, then how to contact.</li>
           <li>Review recipients and exclusions.</li>
-          <li>Open each Outlook batch and review it before sending.</li>
+          <li>Open each Outlook draft and review it before sending.</li>
         </ol>
         <ul>
           <li>Recipients are placed in BCC for bulk drafts.</li>
@@ -1074,10 +1095,10 @@ export default function Guide() {
         </ul>
         <h3>Email Each User All Outstanding Requirements</h3>
         <p>
-          Below the batches, <b>Email Each User All Outstanding Requirements</b> lists every enabled user, in the
-          selected organization, who has a requirement that is missing, overdue, or due within 30 days. Each user gets
-          one Outlook draft covering all of those requirements, the same draft <b>Prepare Outlook Draft</b> makes in
-          their User Record, with any forms they need attached.
+          In <b>Contact Individual Users</b>, below the batches, <b>Email Each User All Outstanding Requirements</b>{' '}
+          lists every enabled user, in the selected organization, who has a requirement that is missing, overdue, or due
+          within 30 days. Each user gets one Outlook draft covering all of those requirements, the same draft{' '}
+          <b>Prepare Outlook Draft</b> makes in their User Record, with any forms they need attached.
         </p>
         <ul>
           <li>
@@ -1093,8 +1114,8 @@ export default function Guide() {
         </ul>
         <h3>Email All Active Users</h3>
         <p>
-          At the bottom of the notifications window, <b>Email All Active Users</b> prepares a general message to every
-          enabled user of the selected information system, such as a maintenance notice.
+          In <b>Contact Users</b>, <b>Contact All Users</b> shows <b>Email All Active Users</b>, which prepares a
+          general message to every enabled user of the selected information system, such as a maintenance notice.
         </p>
         <ol>
           <li>

@@ -2380,6 +2380,7 @@ summary:focus-visible,
   outline-offset: 3px;
 }
 .daily-actions button,
+.toolbar-menus .contact-users-button,
 .toolbar-menus summary {
   min-height: 42px;
 }
@@ -3412,6 +3413,13 @@ label {
 .compliance-trend.collapsed .compliance-trend-head {
   align-items: center;
 }
+.contact-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 6px;
+}
+.contact-views button.selected,
 .compliance-trend-range button.selected {
   background: var(--rc-1e5848, #1e5848);
   border-color: var(--rc-1e5848, #1e5848);
