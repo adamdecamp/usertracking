@@ -10,7 +10,16 @@ const cleanPrivilegedType = (value: string) =>
  * single case so DEV, dev, and Dev cannot become separate filters or report rows.
  */
 export function normalizePrivilegedType(value: string) {
-  return cleanPrivilegedType(value).toUpperCase();
+  const type = cleanPrivilegedType(value).toUpperCase();
+  // SDTA, S_DTA, and S DTA are all the one S-DTA type, so a username or filename spelling cannot split it.
+  return /^S[\s_-]*DTA$/.test(type) ? 'S-DTA' : type;
+}
+
+/** Privileged types that require DTA Training. A user holding only these types has no 8140 Certification Memo requirement. */
+export const dtaPrivilegedTypes = ['DTA', 'S-DTA'] as const;
+
+export function isDtaPrivilegedType(value: string) {
+  return (dtaPrivilegedTypes as readonly string[]).includes(normalizePrivilegedType(value));
 }
 
 export function normalizePrivilegedTypes(values: Iterable<string>, limit = 50) {

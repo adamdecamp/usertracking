@@ -318,7 +318,9 @@ function saarMarkers(filename: string) {
       '(?:SAAR|(?:DD[^A-Z0-9]*)?FORM[^A-Z0-9]*2875|DD[^A-Z0-9]*2875|(?:SYSTEM[^A-Z0-9]*(?:AUTHORIZATION[^A-Z0-9]*)?)?ACCESS[^A-Z0-9]*REQUEST)',
     general = new RegExp(`(?:^|[^A-Z0-9])GEN(?:ERAL)?[^A-Z0-9]*${document}(?:[^A-Z0-9]|$)`).test(upper),
     privileged = upper.match(
-      new RegExp(`(?:^|[^A-Z0-9])PRIV(?:ILEGED)?[^A-Z0-9]*([A-Z0-9]+?)[^A-Z0-9]*${document}(?:[^A-Z0-9]|$)`)
+      new RegExp(
+        `(?:^|[^A-Z0-9])PRIV(?:ILEGED)?[^A-Z0-9]*((?:[A-Z0-9]+-)*[A-Z0-9]+?)[^A-Z0-9]*${document}(?:[^A-Z0-9]|$)`
+      )
     );
   return {general, privilegedType: privileged?.[1]};
 }
