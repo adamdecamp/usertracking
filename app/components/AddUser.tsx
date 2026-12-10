@@ -403,7 +403,9 @@ export function AddUser({
             value={privilegedAccountText}
             onChange={e => setPrivilegedAccounts(e.target.value)}
           />
-          <small>Use username_type. Separate multiple accounts with commas. DTA is a Privileged User Type.</small>
+          <small>
+            Use username_type. Separate multiple accounts with commas. DTA and S-DTA are Privileged User Types.
+          </small>
         </label>
         <label>
           Derived PRIV User Type(s)

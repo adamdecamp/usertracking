@@ -311,11 +311,14 @@ export default function Guide() {
           <li>
             User roles are <b>General</b> and <b>Privileged</b>.
           </li>
-          <li>DTA is a Privileged User Type, not a separate role.</li>
+          <li>DTA and S-DTA are Privileged User Types, not separate roles.</li>
           <li>All users require a SAAR, DoD Cyber Cert, and User Agreement.</li>
           <li>Privileged users require Privileged User Training.</li>
-          <li>Non-DTA privileged types require an 8140 Certification Memo.</li>
-          <li>DTA-only users require DTA Training and show 8140 Memo as N/A.</li>
+          <li>Privileged types other than DTA and S-DTA require an 8140 Certification Memo.</li>
+          <li>
+            Users whose only types are DTA or S-DTA require DTA Training and show 8140 Memo as N/A. SDTA and S_DTA are
+            read as S-DTA.
+          </li>
           <li>
             SAAR status is <b>Present</b> or <b>Missing</b>; SAARs never expire.
           </li>

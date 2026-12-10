@@ -43,3 +43,23 @@ test('labels non-expiring SAAR evidence as present without changing missing stat
   assert.equal(requirementStatusLabel('SAAR', 'Missing'), 'Missing');
   assert.equal(requirementStatusLabel('DoD Cyber Cert', 'Current'), 'Current');
 });
+
+test('S-DTA is a DTA type: it requires DTA Training and, on its own, no 8140 memo', () => {
+  const sdta = {roles: ['Privileged'], privilegedTypes: ['S-DTA']};
+  assert.equal(isDtaOnlyPrivilegedUser(sdta), true);
+  assert.deepEqual(requiredKindsForUser(sdta), [
+    'SAAR',
+    'DoD Cyber Cert',
+    'User Agreement',
+    'Privileged User Training Cert',
+    'DTA Training'
+  ]);
+  for (const spelling of ['sdta', '_S_DTA', 's dta'])
+    assert.equal(requirementAppliesToUser({roles: ['Privileged'], privilegedTypes: [spelling]}, 'DTA Training'), true);
+  assert.equal(isDtaOnlyPrivilegedUser({roles: ['Privileged'], privilegedTypes: ['DTA', 'S-DTA']}), true);
+
+  const mixed = {roles: ['Privileged'], privilegedTypes: ['S-DTA', 'ADM']};
+  assert.equal(requirementAppliesToUser(mixed, '8140 Cert Memo'), true);
+  assert.equal(requirementAppliesToUser(mixed, 'DTA Training'), true);
+  assert.equal(requirementAppliesToUser({roles: ['Privileged'], privilegedTypes: ['XDTA']}, 'DTA Training'), false);
+});

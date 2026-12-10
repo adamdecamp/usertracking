@@ -1,4 +1,4 @@
-import {normalizePrivilegedTypes, privilegedTypeMatches} from './privileged-type-utils.ts';
+import {isDtaPrivilegedType, normalizePrivilegedTypes} from './privileged-type-utils.ts';
 
 export const baseRequirementKinds = ['SAAR', 'DoD Cyber Cert', 'User Agreement'] as const;
 
@@ -7,7 +7,7 @@ export type RequirementUser = {roles: Iterable<string>; privilegedTypes: Iterabl
 export function isDtaOnlyPrivilegedUser(user: RequirementUser) {
   const roles = Array.from(user.roles),
     types = normalizePrivilegedTypes(user.privilegedTypes);
-  return roles.includes('Privileged') && types.length > 0 && types.every(type => privilegedTypeMatches(type, 'DTA'));
+  return roles.includes('Privileged') && types.length > 0 && types.every(isDtaPrivilegedType);
 }
 
 export function requiredKindsForUser(user: RequirementUser) {
@@ -16,8 +16,7 @@ export function requiredKindsForUser(user: RequirementUser) {
   if (!roles.includes('Privileged')) return required;
   if (!isDtaOnlyPrivilegedUser(user)) required.push('8140 Cert Memo');
   required.push('Privileged User Training Cert');
-  if (normalizePrivilegedTypes(user.privilegedTypes).some(type => privilegedTypeMatches(type, 'DTA')))
-    required.push('DTA Training');
+  if (normalizePrivilegedTypes(user.privilegedTypes).some(isDtaPrivilegedType)) required.push('DTA Training');
   return required;
 }
 
