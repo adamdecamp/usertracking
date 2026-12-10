@@ -284,6 +284,11 @@ export default function Guide() {
             <b>Prepare Organization Notice</b> in place of <b>Prepare Outlook Draft</b>.
           </li>
           <li>
+            A notice from <b>Notifications</b> lists only the status and artifact type selected there. Check{' '}
+            <b>Include All Overdue and Missing Documents</b> to have each organization&apos;s notice list every overdue
+            or missing document for each of its users instead. Documents under an active exception are left out.
+          </li>
+          <li>
             Either one stores an <b>Organization Notice</b> PDF in the system&apos;s Reports folder, records its SHA-256
             in the audit log, and opens one Outlook draft to the group email with the PDF, a compliance spreadsheet of
             the same users, and any applicable templates attached. Each listed user&apos;s history records the notice as
@@ -1066,6 +1071,25 @@ export default function Guide() {
           <li>Messages use the Sir/Ma&apos;am salutation and never request credentials.</li>
           <li>Draft attempts are recorded in the User Record and clear when the evidence is updated.</li>
           <li>R.A.P.T.O.R. prepares drafts but never sends email automatically.</li>
+        </ul>
+        <h3>Email Each User All Outstanding Requirements</h3>
+        <p>
+          Below the batches, <b>Email Each User All Outstanding Requirements</b> lists every enabled user, in the
+          selected organization, who has a requirement that is missing, overdue, or due within 30 days. Each user gets
+          one Outlook draft covering all of those requirements, the same draft <b>Prepare Outlook Draft</b> makes in
+          their User Record, with any forms they need attached.
+        </p>
+        <ul>
+          <li>
+            Select <b>Prepare Next Draft</b> to work down the list, or <b>Prepare Draft</b> beside a user. Drafts open
+            one at a time so you can review each one.
+          </li>
+          <li>Each draft is audited and recorded in the User Record as a contact attempt.</li>
+          <li>
+            Requirements under an active exception are left out. Users whose organization is emailed as a group are left
+            out because its Organization Notice covers them, and users without a valid Official Email are counted but
+            not emailed.
+          </li>
         </ul>
         <h3>Email All Active Users</h3>
         <p>
