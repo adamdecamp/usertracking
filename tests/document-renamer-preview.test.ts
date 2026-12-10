@@ -288,7 +288,11 @@ test('individual User Record drafts include all actionable requirements and prio
   assert.match(page, /templateTypes,auditSystemIds:\[user\.systemId\]/);
   assert.match(launcher, /requestedTemplateValues/);
   assert.match(launcher, /foreach \(string templateType in templateTypes\)/);
-  assert.match(launcher, /IMPORTANT — REQUIRED FILE NAMES/);
+  assert.match(
+    readSource(new URL('../portable-launcher/OutlookMessageHighlight.cs', import.meta.url), 'utf8'),
+    /IMPORTANT — REQUIRED FILE NAMES/
+  );
+  assert.match(launcher, /OutlookFilenameHeading\(line\)/);
 });
 
 test('User Agreement and 8140 notification templates are launcher-attached and excluded from Sync', () => {
