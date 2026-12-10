@@ -49,7 +49,8 @@ export function OrganizationEmailOptions({
           <p className="hint">
             Each selected organization gets its own PDF covering only its users. The PDF is stored and audited in the
             Reports folder, then attached to an Outlook draft addressed to the organization&apos;s contacts in the
-            positions you check. Drafts open one at a time so you can review each one; nothing is sent automatically.
+            positions you check. An organization that turned off Direct User Email is addressed to its group email
+            instead. Drafts open one at a time so you can review each one; nothing is sent automatically.
           </p>
           <div className="check-grid" role="group" aria-label="Contact Positions to Email">
             {choices.map(position => (

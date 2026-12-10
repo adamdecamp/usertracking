@@ -295,6 +295,8 @@ export default function Guide() {
             sent through the organization&apos;s group email. Nothing is sent until you send the draft.
           </li>
           <li>
+            <b>Share with Organizations</b> emails the organization&apos;s Compliance Snapshot, spreadsheet, and status
+            file to its group email instead of its ISSM and ISSO, and a single status file fills in the group email.
             <b>Email All Active Users</b> leaves the organization&apos;s users out and adds its group email once. For a
             SAAR request, the requester&apos;s draft suggests the group email.
           </li>
