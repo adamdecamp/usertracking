@@ -3,6 +3,7 @@
 import {useEffect, useRef, useState} from 'react';
 import {existingOrganizationName} from '../organization-name';
 import {EvidenceFilePicker} from './EvidenceFilePicker';
+import {isDateRecordedKind} from '../domain/training-completions';
 import {notify} from './NotificationCenter';
 import {InputError} from '../input-error';
 import {
@@ -95,9 +96,12 @@ export function AddUser({
         };
       }),
     required = requiredKinds(u),
+    // Training recorded by date (DTA Training) has no file here; record its date on the User Record after adding.
+    fileKinds = required.filter(kind => !isDateRecordedKind(kind)),
+    dateKinds = required.filter(isDateRecordedKind),
     needsPrivilegedAccount = u.roles.includes('Privileged'),
     evidenceGate = manualAddEvidenceGate({
-      requiredKinds: required,
+      requiredKinds: fileKinds,
       selectedKinds: Object.keys(uploads),
       overrideSelected: missingEvidenceOverride,
       overrideComment: overrideJustification
@@ -245,7 +249,7 @@ export function AddUser({
     setSaving(true);
     try {
       const decision = manualAddEvidenceGate({
-          requiredKinds: required,
+          requiredKinds: fileKinds,
           selectedKinds: Object.keys(uploads),
           overrideSelected: missingEvidenceOverride,
           overrideComment: overrideJustification
@@ -264,7 +268,7 @@ export function AddUser({
         throw new InputError(
           'That Official Email is already assigned to another user record. Open that user to update it instead of adding a second record.'
         );
-      const uploadedKinds = required.filter(kind => !!uploads[kind]);
+      const uploadedKinds = fileKinds.filter(kind => !!uploads[kind]);
       let total = 0;
       for (const kind of uploadedKinds) {
         const file = uploads[kind];
@@ -403,7 +407,9 @@ export function AddUser({
             value={privilegedAccountText}
             onChange={e => setPrivilegedAccounts(e.target.value)}
           />
-          <small>Use username_type. Separate multiple accounts with commas. DTA is a Privileged User Type.</small>
+          <small>
+            Use username_type. Separate multiple accounts with commas. DTA and S-DTA are Privileged User Types.
+          </small>
         </label>
         <label>
           Derived PRIV User Type(s)
@@ -412,7 +418,7 @@ export function AddUser({
       </div>
       <h3>Required Evidence Documents</h3>
       <div className="artifact-list upload-list">
-        {required.map(kind => (
+        {fileKinds.map(kind => (
           <EvidenceFilePicker
             key={kind}
             kind={kind}
@@ -422,6 +428,12 @@ export function AddUser({
           />
         ))}
       </div>
+      {dateKinds.length > 0 && (
+        <p className="hint">
+          {dateKinds.join(', ')} is recorded by completion date, not by file. After adding the user, open their User
+          Record and record the date; until then it shows Missing.
+        </p>
+      )}
       {missingSupportingKinds.length > 0 && (
         <div className="change-box">
           <label className="span2">

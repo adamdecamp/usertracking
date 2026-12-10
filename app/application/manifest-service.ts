@@ -5,6 +5,7 @@ import {decodePendingEvidenceMoves} from '../domain/pending-evidence-moves';
 import {decodeSaarRequests} from '../domain/saar-requests';
 import {decodeOrganizationNoticePolicies} from '../domain/organization-notice-policy';
 import {decodeComplianceLog} from '../domain/compliance-log';
+import {decodeTrainingCompletions} from '../domain/training-completions';
 import {artifactKinds, canonicalArtifactKind} from '../filename-utils';
 import {validManifestArtifactPath} from '../manifest-validation';
 import {normalizePrivilegedTypes} from '../privileged-type-utils';
@@ -238,6 +239,9 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
     if (!extractionProvenance) return;
     const complianceLog = u.complianceLog === undefined ? undefined : decodeComplianceLog(u.complianceLog);
     if (u.complianceLog !== undefined && !complianceLog) return;
+    const trainingCompletions =
+      u.trainingCompletions === undefined ? undefined : decodeTrainingCompletions(u.trainingCompletions);
+    if (u.trainingCompletions !== undefined && !trainingCompletions) return;
     users.push({
       id: u.id,
       systemId: u.systemId,
@@ -255,7 +259,8 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
       extractionProvenance,
       changes,
       exceptions,
-      ...(complianceLog?.length ? {complianceLog} : {})
+      ...(complianceLog?.length ? {complianceLog} : {}),
+      ...(trainingCompletions?.length ? {trainingCompletions} : {})
     });
   }
   const recognitionAliases: RecognitionAlias[] = [];

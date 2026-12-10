@@ -9,6 +9,7 @@ import type {PendingEvidenceMove} from './pending-evidence-moves.ts';
 import type {ComplianceLogEntry} from './compliance-log.ts';
 import type {SaarRequest} from './saar-requests.ts';
 import type {OrganizationNoticePolicy} from './organization-notice-policy.ts';
+import type {TrainingCompletion} from './training-completions.ts';
 
 export type ComplianceException = {
   id: string;
@@ -109,6 +110,8 @@ export type UserRecord = {
   exceptions?: ComplianceException[];
   /** Manifest v10: the dates this user became compliant or stopped being compliant. */
   complianceLog?: ComplianceLogEntry[];
+  /** Manifest v13: training the operator recorded by completion date (DTA Training). */
+  trainingCompletions?: TrainingCompletion[];
 };
 
 export type TrackerDatabase = {systems: SystemRecord[]; users: UserRecord[]; recognitionAliases: RecognitionAlias[]};

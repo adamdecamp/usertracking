@@ -1,6 +1,7 @@
 import type {SystemRecord, UserRecord} from './domain/tracker-models.ts';
 import {oneLineText as oneLine} from './error-utils.ts';
 import {artifactKinds} from './filename-utils.ts';
+import {isDateRecordedKind, newestTrainingCompletion} from './domain/training-completions.ts';
 import {
   daysOverdueFor,
   daysUntilDueFor,
@@ -77,7 +78,12 @@ export function csvRows(users: UserRecord[], systems: SystemRecord[], kinds: str
           source(user, 'accountType'),
           kind,
           requirementStatusLabel(kind, rawStatus),
-          newestArtifactFor(user, kind)?.filename || '',
+          isDateRecordedKind(kind)
+            ? (() => {
+                const completion = newestTrainingCompletion(user.trainingCompletions, kind, asOf);
+                return completion ? `Completed ${completion.completedOn} (recorded by date)` : '';
+              })()
+            : newestArtifactFor(user, kind)?.filename || '',
           exception ? 'Yes' : 'No',
           exception?.expiresOn ?? '',
           exception?.approvedBy ?? '',

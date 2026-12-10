@@ -8236,9 +8236,14 @@ internal sealed partial class PortableStorage : IDisposable
         {
             value["version"] = 12;
             version = 12;
-        } // v7 adds optional systems[].timeZone, v8 optional systems[].organizationContacts, v9 optional systems[].pendingEvidenceMoves, v10 optional users[].complianceLog, v11 optional systems[].saarRequests, and v12 optional systems[].organizationNoticePolicies; older clients drop them, so they must refuse newer versions.
+        }
+        if (version == 12)
+        {
+            value["version"] = 13;
+            version = 13;
+        } // v7 adds optional systems[].timeZone, v8 optional systems[].organizationContacts, v9 optional systems[].pendingEvidenceMoves, v10 optional users[].complianceLog, v11 optional systems[].saarRequests, v12 optional systems[].organizationNoticePolicies, and v13 optional users[].trainingCompletions; older clients drop them, so they must refuse newer versions.
         if (
-            version != 12
+            version != 13
             || !value.ContainsKey("systems")
             || !value.ContainsKey("users")
             || !value.ContainsKey("recognitionAliases")
@@ -8346,6 +8351,7 @@ internal sealed partial class PortableStorage : IDisposable
                 ValidateExceptionRecord(ObjectDictionary(exceptionRaw));
             ValidateExtractionProvenance(ObjectDictionary(user["extractionProvenance"]));
             ValidateUserComplianceLog(user);
+            ValidateUserTrainingCompletions(user);
         }
         object[] aliases = RequiredArray(value, "recognitionAliases", 100000, "database");
         var aliasIds = new HashSet<string>(StringComparer.Ordinal);

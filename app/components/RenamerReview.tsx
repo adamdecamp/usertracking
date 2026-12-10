@@ -132,7 +132,7 @@ export function RenamerReviewCard({
             <input
               value={item.privilegedType}
               onChange={event => onUpdate({privilegedType: event.target.value})}
-              placeholder="ADMIN, DTA, etc."
+              placeholder="ADMIN, DTA, S-DTA, etc."
             />
           </label>
         )}

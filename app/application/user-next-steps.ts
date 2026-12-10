@@ -1,5 +1,6 @@
 import type {UserRecord} from '../domain/tracker-models.ts';
 import {calendarDateLabel} from '../compliance-time-zone.ts';
+import {isDateRecordedKind} from '../domain/training-completions.ts';
 import {
   daysOverdueFor,
   daysToDueFor,
@@ -34,14 +35,17 @@ export function userNextSteps(user: UserRecord, asOf = new Date()): UserNextStep
   for (const kind of requiredKinds(user)) {
     const status = directoryStatusFor(user, kind, asOf),
       exception = exceptionFor(user, kind, asOf),
+      byDate = isDateRecordedKind(kind),
       covered = exception ? ` An exception is approved through ${calendarDateLabel(exception.expiresOn)}.` : '';
     if (status === 'Missing') {
       attention++;
-      steps.push(`${kind}: missing. Ask the user to send it.${covered}`);
+      steps.push(
+        `${kind}: missing. ${byDate ? 'Ask the user when they completed it, then record the date.' : 'Ask the user to send it.'}${covered}`
+      );
     } else if (status === 'Overdue') {
       attention++;
       steps.push(
-        `${kind}: overdue ${days(daysOverdueFor(user, kind, asOf))}. Ask the user for a current copy.${covered}`
+        `${kind}: overdue ${days(daysOverdueFor(user, kind, asOf))}. ${byDate ? 'Ask the user to retake it, then record the new completion date.' : 'Ask the user for a current copy.'}${covered}`
       );
     } else if (status === 'Due Within 30 Days') {
       const left = daysUntilDueFor(user, kind, asOf) ?? 0;

@@ -88,7 +88,10 @@ export function organizationStatusPayload(
       })),
       exceptions: (user.exceptions ?? [])
         .filter(item => !item.revokedAt)
-        .map(item => ({artifact: item.artifact, reason: item.reason, expiresOn: item.expiresOn}))
+        .map(item => ({artifact: item.artifact, reason: item.reason, expiresOn: item.expiresOn})),
+      ...(user.trainingCompletions?.length
+        ? {trainingCompletions: user.trainingCompletions.map(({kind, completedOn}) => ({kind, completedOn}))}
+        : {})
     }))
   };
 }

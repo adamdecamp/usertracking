@@ -1,3 +1,4 @@
+import {isDateRecordedKind} from './domain/training-completions.ts';
 import {requiresDigitalSignature} from './evidence-signature.ts';
 
 export type NotificationState = 'Missing' | 'Due Within 30 Days' | 'Overdue';
@@ -25,6 +26,11 @@ export const digitalSignatureNotice =
   'If the requested document requires a digital signature, complete all fields before signing. A digital signature cannot be applied until all fields on the form are filled out.';
 export const qualificationMemoNotice =
   'Please complete and return only the attached 8140 Qualification Memo. DoD 8570 has been superseded by DoD 8140. We no longer require copies of your certifications, so do not attach certification documents. Enter the supporting certification information on the memo. You cannot self-certify; the memo must be reviewed and certified by the appropriate authorized official.';
+
+/** Training recorded by date (DTA Training) needs no file: the user replies with the date they completed it. */
+export function dateRecordedNotice(requirement: string) {
+  return `${requirement}: once complete, reply with the date you completed it. No certificate file is needed; we record the completion date for you.`;
+}
 
 export type NotificationTemplate = 'user-agreement' | '8140-qualification-memo' | null;
 export type NotificationIssue = {state: NotificationState; requirement: string};
@@ -113,17 +119,22 @@ export function notificationBody(state: NotificationState, requirement: string) 
         : requirement === '8140 Cert Memo'
           ? `\n\n${qualificationMemoNotice}`
           : '';
-  const trainingRequirement = ['DoD Cyber Cert', 'Privileged User Training Cert', 'DTA Training'].includes(requirement),
-    responseRequest = trainingRequirement
-      ? 'Once complete, please send us a copy of your certificate using the filename format below.'
-      : requirement === 'User Agreement'
-        ? 'Please complete and return the User Agreement using the filename format below.'
-        : requirement === 'SAAR'
-          ? 'Please complete and return the SAAR using the filename format below.'
-          : requirement === '8140 Cert Memo'
-            ? 'Use the filename format below when returning the completed memo.'
-            : `Please send us a current copy of your ${requirement} using the filename format below.`;
-  const filenameInstruction = `\n\nUsing this format helps us associate the document with the correct account and accurately track its due date.\n\nIMPORTANT — REQUIRED FILE NAME\n\nFormat: ${filenameStandard.format}\nExample: ${filenameStandard.example}\n\nFiles that do not follow this naming standard may be returned for correction.`;
+  const dateRecorded = isDateRecordedKind(requirement),
+    trainingRequirement = ['DoD Cyber Cert', 'Privileged User Training Cert'].includes(requirement),
+    responseRequest = dateRecorded
+      ? `Once complete, please reply with the date you completed ${requirement}. No certificate file is needed; we record the completion date for you.`
+      : trainingRequirement
+        ? 'Once complete, please send us a copy of your certificate using the filename format below.'
+        : requirement === 'User Agreement'
+          ? 'Please complete and return the User Agreement using the filename format below.'
+          : requirement === 'SAAR'
+            ? 'Please complete and return the SAAR using the filename format below.'
+            : requirement === '8140 Cert Memo'
+              ? 'Use the filename format below when returning the completed memo.'
+              : `Please send us a current copy of your ${requirement} using the filename format below.`;
+  const filenameInstruction = dateRecorded
+    ? ''
+    : `\n\nUsing this format helps us associate the document with the correct account and accurately track its due date.\n\nIMPORTANT — REQUIRED FILE NAME\n\nFormat: ${filenameStandard.format}\nExample: ${filenameStandard.example}\n\nFiles that do not follow this naming standard may be returned for correction.`;
   const signed = signedDocumentsNotice([requirement]);
   return `Sir/Ma'am,\n\n${issue}\n\n${annualRevalidationNotice}${trainingInstruction}\n\n${digitalSignatureNotice}${signed ? `\n\n${signed}` : ''}\n\n${responseRequest}${filenameInstruction}\n\nIf you have already submitted this document, please let us know so we can verify that it was received and properly recorded. Keeping this requirement current helps prevent an interruption to your system access.\n\nFor security, this message will never ask you to provide a password or other login credentials by email.\n\nThank you for your assistance.`;
 }
@@ -143,7 +154,10 @@ export function individualNotificationBody(issues: readonly NotificationIssue[],
     );
   if (requirements.has('8140 Cert Memo')) instructions.push(qualificationMemoNotice);
   if (requirements.has('User Agreement')) instructions.push('Please complete and return the attached User Agreement.');
+  for (const requirement of requirements)
+    if (isDateRecordedKind(requirement)) instructions.push(dateRecordedNotice(requirement));
   const standards = unique
+    .filter(issue => !isDateRecordedKind(issue.requirement))
     .map(issue => {
       const standard = notificationFilenameStandard(issue.requirement);
       return `${issue.requirement}\nFormat: ${standard.format}\nExample: ${standard.example}`;
@@ -156,5 +170,5 @@ export function individualNotificationBody(issues: readonly NotificationIssue[],
       priorDrafts === 0
         ? 'Contact Attempt 1: This is our first documented outreach regarding these requirements.'
         : `Contact Attempt ${attemptNumber}: Our records show that ${priorDrafts} previous Outlook draft${priorDrafts === 1 ? ' was' : 's were'} prepared regarding these outstanding requirements.`;
-  return `Sir/Ma'am,\n\nOur records show that the following account documents need your attention:\n\n${issueLines}\n\n${attemptStatement}\n\n${annualRevalidationNotice}${supplemental}\n\n${digitalSignatureNotice}${signed ? `\n\n${signed}` : ''}\n\nPlease complete or provide the applicable documents using the filename standards below. Using these formats helps us associate each document with the correct account and accurately track its due date.\n\nIMPORTANT — REQUIRED FILE NAMES\n\n${standards}\n\nFiles that do not follow these naming standards may be returned for correction.\n\nIf you have already submitted any of these documents, please let us know so we can verify that they were received and properly recorded. Keeping these requirements current helps prevent an interruption to your system access.\n\nFor security, this message will never ask you to provide a password or other login credentials by email.\n\nThank you for your assistance.`;
+  return `Sir/Ma'am,\n\nOur records show that the following account documents need your attention:\n\n${issueLines}\n\n${attemptStatement}\n\n${annualRevalidationNotice}${supplemental}\n\n${digitalSignatureNotice}${signed ? `\n\n${signed}` : ''}${standards ? `\n\nPlease complete or provide the applicable documents using the filename standards below. Using these formats helps us associate each document with the correct account and accurately track its due date.\n\nIMPORTANT — REQUIRED FILE NAMES\n\n${standards}\n\nFiles that do not follow these naming standards may be returned for correction.` : ''}\n\nIf you have already submitted any of these documents, please let us know so we can verify that they were received and properly recorded. Keeping these requirements current helps prevent an interruption to your system access.\n\nFor security, this message will never ask you to provide a password or other login credentials by email.\n\nThank you for your assistance.`;
 }

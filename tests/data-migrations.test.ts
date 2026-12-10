@@ -315,7 +315,7 @@ const queued = {
 };
 
 test('migrates v8 forward without inventing pending file moves and keeps a queue that is set', () => {
-  assert.equal(currentManifestVersion, 12);
+  assert.equal(currentManifestVersion, 13);
   const v8 = migrateManifestPayload({
     version: 8,
     minimumApplicationVersion: applicationVersion,

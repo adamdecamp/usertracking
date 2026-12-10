@@ -311,11 +311,21 @@ export default function Guide() {
           <li>
             User roles are <b>General</b> and <b>Privileged</b>.
           </li>
-          <li>DTA is a Privileged User Type, not a separate role.</li>
+          <li>DTA and S-DTA are Privileged User Types, not separate roles.</li>
           <li>All users require a SAAR, DoD Cyber Cert, and User Agreement.</li>
           <li>Privileged users require Privileged User Training.</li>
-          <li>Non-DTA privileged types require an 8140 Certification Memo.</li>
-          <li>DTA-only users require DTA Training and show 8140 Memo as N/A.</li>
+          <li>Privileged types other than DTA and S-DTA require an 8140 Certification Memo.</li>
+          <li>
+            Users whose only types are DTA or S-DTA require DTA Training and show 8140 Memo as N/A. SDTA and S_DTA are
+            read as S-DTA.
+          </li>
+          <li>
+            <b>DTA Training is recorded by completion date, not by file.</b> On the User Record, enter the date the user
+            completed it and choose <b>Record DTA Training Date</b>. The newest date makes it Current for one year. Each
+            entry is audited with who recorded it. DTA Training files are still filed by Sync but do not count; when one
+            is on record, the card offers its filename date as a starting point. Notices ask the user to reply with
+            their completion date instead of sending a certificate.
+          </li>
           <li>
             SAAR status is <b>Present</b> or <b>Missing</b>; SAARs never expire.
           </li>
@@ -596,7 +606,8 @@ export default function Guide() {
           </li>
           <li>
             DTA or Data Transfer Agent paired with Training, Course, Responsibilities, Cert, Certificate, or
-            Certification routes to DTA Training.
+            Certification routes to DTA Training. Those files are kept, but DTA Training status comes only from the
+            completion date recorded on the User Record.
           </li>
           <li>
             Ambiguous, unidentified, incomplete, or invalid active files are marked REWORK in their organization folder.

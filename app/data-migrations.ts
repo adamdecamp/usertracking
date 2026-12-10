@@ -7,11 +7,12 @@ import {applicationVersion} from './version.ts';
  * `organizationContacts`; v9 adds optional per-system `pendingEvidenceMoves`;
  * v10 adds optional per-user `complianceLog` (compliance history); v11 adds optional
  * per-system `saarRequests` (DD 2875 requests in progress); v12 adds optional
- * per-system `organizationNoticePolicies` (organizations not emailed directly).
+ * per-system `organizationNoticePolicies` (organizations not emailed directly); v13
+ * adds optional per-user `trainingCompletions` (DTA Training recorded by date).
  * Older clients rebuild records field by field and would silently drop
  * these, so they must refuse newer databases rather than open them.
  */
-export const currentManifestVersion = 12;
+export const currentManifestVersion = 13;
 export const currentBackupVersion = 1;
 export const currentAuditVersion = 1;
 export const currentSyncIndexVersion = 1;
@@ -268,5 +269,31 @@ export function rollbackManifestV12ToV11(value: unknown): JsonRecord | undefined
       return rest;
     });
   input.version = 11;
+  return input;
+}
+
+/**
+ * Explicit rollback for the additive v13 training completions. Refuses while any
+ * user has a recorded completion date, because v12 would forget it and judge DTA
+ * Training by files again; otherwise drops only the empty field.
+ */
+export function rollbackManifestV13ToV12(value: unknown): JsonRecord | undefined {
+  if (!record(value) || value.version !== 13) return;
+  if (
+    Array.isArray(value.users) &&
+    value.users.some(
+      user => record(user) && Array.isArray(user.trainingCompletions) && user.trainingCompletions.length > 0
+    )
+  )
+    return;
+  const input = clone(value);
+  if (Array.isArray(input.users))
+    input.users = input.users.map(user => {
+      if (!record(user)) return user;
+      const rest = {...user};
+      delete rest.trainingCompletions;
+      return rest;
+    });
+  input.version = 12;
   return input;
 }
