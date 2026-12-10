@@ -6,6 +6,7 @@ import {
   organizationContactEmails,
   organizationEmailPlan,
   organizationEmailRecipientLimit,
+  organizationRecipients,
   organizationReportBody,
   organizationReportSubject,
   outlookDraftBusy,
@@ -64,6 +65,44 @@ test('the plan gives one draft per organization and reports organizations with n
   );
   assert.deepEqual(plan[0].contacts, ['Pat Example (ISSO)', 'Sam Example (ISSM)']);
   assert.equal(plan[0].overLimit, false);
+});
+
+test('an organization with a group email is emailed there instead of its ISSM and ISSO', () => {
+  const policies = [
+      {organization: 'ALPHA', groupEmails: ['Alpha-Accounts@example.test', 'alpha-security@example.test']}
+    ],
+    plan = organizationEmailPlan(['Alpha', 'Bravo', 'Charlie'], contacts, ['ISSO', 'ISSM'], policies);
+  assert.deepEqual(plan[0], {
+    organization: 'Alpha',
+    recipients: ['alpha-accounts@example.test', 'alpha-security@example.test'],
+    contacts: ['alpha-accounts@example.test (group email)', 'alpha-security@example.test (group email)'],
+    overLimit: false,
+    groupEmail: true
+  });
+  assert.equal(plan[0].recipients.includes('isso@alpha.example'), false, 'the ISSO is not on the To line');
+  assert.equal(plan[1].groupEmail, false);
+  assert.deepEqual(plan[1].recipients, [], 'an organization without a group email still uses its contacts');
+  assert.deepEqual(organizationRecipients(contacts, policies, 'alpha', ['ISSO']), {
+    groupEmail: true,
+    emails: ['alpha-accounts@example.test', 'alpha-security@example.test']
+  });
+  assert.deepEqual(
+    organizationRecipients(contacts, policies, 'Alpha', ['ISSO']).emails.includes('isso@alpha.example'),
+    false
+  );
+  assert.deepEqual(organizationRecipients(contacts, undefined, 'Alpha', ['ISSO']), {
+    groupEmail: false,
+    emails: ['isso@alpha.example']
+  });
+});
+
+test('Share with Organizations and the Compliance Snapshot pass the group emails to the plan', () => {
+  const share = readSource(new URL('../app/components/ShareWithOrganizationsModal.tsx', import.meta.url), 'utf8'),
+    snapshot = readSource(new URL('../app/components/ComplianceReportModal.tsx', import.meta.url), 'utf8');
+  assert.match(share, /policies=system\.organizationNoticePolicies\?\?\[\]/);
+  assert.match(share, /organizationRecipients\(contacts,policies,organization,emailPositions\)/);
+  assert.match(snapshot, /flatMap\(system=>system\.organizationNoticePolicies\?\?\[\]\)/);
+  assert.match(snapshot, /organizationEmailPlan\(selectedOrganizations,contacts,positions,noticePolicies\)/);
 });
 
 test('the To line is capped at the launcher limit', () => {

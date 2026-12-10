@@ -169,7 +169,7 @@ test('Share with Organizations emails each organization the CSV or Status File a
   assert.match(share, /const emailPositions=\['ISSM','ISSO'\]/);
   assert.match(
     share,
-    /plan=organizationEmailPlan\(chosen,contacts,emailPositions\),emailable=plan\.filter\(item=>item\.recipients\.length\)/
+    /plan=organizationEmailPlan\(chosen,contacts,emailPositions,policies\),emailable=plan\.filter\(item=>item\.recipients\.length\)/
   );
   const body = share.slice(share.indexOf('async function emailEach'), share.indexOf('const emailHint'));
   assert.ok(body.indexOf('services.audit(') < body.indexOf('services.draft('), 'each draft is audited before it opens');

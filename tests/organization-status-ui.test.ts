@@ -14,10 +14,11 @@ test('organization snapshots include disabled users and exclude sensitive storag
   assert.match(statusModal, /including \$\{disabledCount\} disabled/);
   assert.doesNotMatch(statusModal, /OrganizationStatusPayload[\s\S]{0,600}artifact\.path/);
   assert.match(statusModal, /Evidence files, file paths, audit logs, and every other organization are excluded/);
-  // The ISSO address is filled in from Organization Contacts when one is recorded.
+  // The ISSO address is filled in from Organization Contacts when one is recorded, or the group email
+  // when the organization turned off Direct User Email.
   assert.match(
     statusModal,
-    /organizationContactEmails\(system\.organizationContacts\?\?\[\],organization,\['ISSO'\]\)/
+    /organizationRecipients\(system\.organizationContacts\?\?\[\],system\.organizationNoticePolicies,organization,\['ISSO'\]\)\.emails\[0\]/
   );
 });
 

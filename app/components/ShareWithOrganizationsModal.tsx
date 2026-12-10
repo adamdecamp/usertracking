@@ -3,8 +3,8 @@
 import {useState} from 'react';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
 import {
-  organizationContactEmails,
   organizationEmailPlan,
+  organizationRecipients,
   whileOutlookDraftBusy
 } from '../application/organization-report-email';
 import {
@@ -17,7 +17,10 @@ import {
 import {createOrganizationStatusPackage} from '../organization-status-package';
 import type {OrganizationServices} from './organization-services';
 
-/** Each organization's email goes to its Organization Contacts in these positions, as for the Compliance Snapshot. */
+/**
+ * Each organization's email goes to its Organization Contacts in these positions, as for the Compliance Snapshot,
+ * unless it turned off Direct User Email: then it goes to its group email instead.
+ */
 const emailPositions = ['ISSM', 'ISSO'];
 
 /**
@@ -49,8 +52,9 @@ export function ShareWithOrganizationsModal({
     [message, setMessage] = useState('');
   const chosen = organizations.filter(value => selected.includes(value)),
     contacts = system.organizationContacts ?? [],
+    policies = system.organizationNoticePolicies ?? [],
     inScope = active.filter(user => chosen.includes(user.organization));
-  const plan = organizationEmailPlan(chosen, contacts, emailPositions),
+  const plan = organizationEmailPlan(chosen, contacts, emailPositions, policies),
     emailable = plan.filter(item => item.recipients.length),
     missing = plan.filter(item => !item.recipients.length).map(item => item.organization);
   const toggle = (value: string) =>
@@ -164,8 +168,11 @@ export function ShareWithOrganizationsModal({
     }
   }
   const emailHint = missing.length
-    ? ` ${missing.length} selected organization${missing.length === 1 ? ' has' : 's have'} no ISSM/ISSO email and will be skipped.`
-    : '';
+      ? ` ${missing.length} selected organization${missing.length === 1 ? ' has' : 's have'} no ISSM/ISSO email and will be skipped.`
+      : '',
+    groupHint = plan.some(item => item.groupEmail)
+      ? ' An organization that turned off Direct User Email is emailed at its group email instead of its ISSM and ISSO.'
+      : '';
   return (
     <>
       <p className="eyebrow">{system.name}</p>
@@ -184,7 +191,8 @@ export function ShareWithOrganizationsModal({
       </div>
       <div className="check-grid" role="group" aria-label="Organizations to Share">
         {organizations.map(organization => {
-          const emails = organizationContactEmails(contacts, organization, emailPositions).length;
+          const target = organizationRecipients(contacts, policies, organization, emailPositions),
+            emails = target.emails.length;
           return (
             <label key={organization}>
               <input type="checkbox" checked={selected.includes(organization)} onChange={() => toggle(organization)} />
@@ -192,7 +200,11 @@ export function ShareWithOrganizationsModal({
               <small>
                 {' '}
                 {active.filter(user => user.organization === organization).length} users ·{' '}
-                {emails ? `${emails} ISSM/ISSO email${emails === 1 ? '' : 's'}` : 'no ISSM/ISSO email'}
+                {target.groupEmail
+                  ? `group email (${target.emails.join(', ')})`
+                  : emails
+                    ? `${emails} ISSM/ISSO email${emails === 1 ? '' : 's'}`
+                    : 'no ISSM/ISSO email'}
               </small>
             </label>
           );
@@ -204,7 +216,7 @@ export function ShareWithOrganizationsModal({
           <strong>Compliance Snapshot (PDF)</strong>
           <p className="hint">
             A PDF of each requirement&apos;s status, stored and audited in the Reports folder. Email it to give each
-            organization its own PDF, addressed to its Organization Contacts.
+            organization its own PDF, addressed to its Organization Contacts.{groupHint}
           </p>
           <div className="directory-actions">
             <button type="button" disabled={!chosen.length} onClick={() => onPdf(chosen, false)}>
@@ -221,6 +233,7 @@ export function ShareWithOrganizationsModal({
             One row per active user, with Compliance first so it can be filtered in Excel, and what each user still
             needs. Email it to give each organization a spreadsheet of only its own users, addressed to its ISSM and
             ISSO.{emailHint}
+            {groupHint}
           </p>
           <div className="directory-actions">
             <button type="button" disabled={busy || !inScope.length} onClick={() => void downloadCsv()}>
@@ -242,6 +255,7 @@ export function ShareWithOrganizationsModal({
             A read-only file for an organization&apos;s ISSO to open in R.A.P.T.O.R. without access to the shared
             folder. Email it to give each organization its own file, addressed to its ISSM and ISSO; to encrypt a file
             with a passphrase, create it for one organization.{emailHint}
+            {groupHint}
           </p>
           <div className="directory-actions">
             <button
