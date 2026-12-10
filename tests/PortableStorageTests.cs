@@ -1014,6 +1014,64 @@ internal static class PortableStorageTests
         File.Delete(mapPath);
     }
 
+    private static void RunTrainingCompletionValidation()
+    {
+        Func<Dictionary<string, object>, bool> refused = record =>
+        {
+            try
+            {
+                PortableStorage.ValidateUserTrainingCompletions(record);
+                return false;
+            }
+            catch (InvalidDataException)
+            {
+                return true;
+            }
+        };
+        Func<string, string, string, Dictionary<string, object>> entry = (id, kind, completedOn) =>
+            new Dictionary<string, object>
+            {
+                { "id", id },
+                { "kind", kind },
+                { "completedOn", completedOn },
+                { "recordedAt", "2026-12-09T15:00:00.000Z" },
+                { "recordedBy", "Synthetic Operator" },
+            };
+        Func<object[], Dictionary<string, object>> user = list => new Dictionary<string, object>
+        {
+            { "trainingCompletions", list },
+        };
+        PortableStorage.ValidateUserTrainingCompletions(new Dictionary<string, object>());
+        PortableStorage.ValidateUserTrainingCompletions(
+            user(new object[] { entry("a", "DTA Training", "2026-03-01"), entry("b", "DTA Training", "2025-03-01") })
+        );
+        Dictionary<string, object> extra = entry("a", "DTA Training", "2026-03-01");
+        extra["note"] = "x";
+        Assert(
+            refused(
+                user(
+                    new object[] { entry("a", "DTA Training", "2026-03-01"), entry("a", "DTA Training", "2025-03-01") }
+                )
+            )
+                && refused(user(new object[] { entry("a", "DoD Cyber Cert", "2026-03-01") }))
+                && refused(user(new object[] { entry("a", "DTA Training", "2026-02-30") }))
+                && refused(user(new object[] { entry("a", "DTA Training", "1999-12-31") }))
+                && refused(user(new object[] { entry("a", "DTA Training", "26AUG2026") }))
+                && refused(user(new object[] { extra }))
+                && refused(user(new object[] { entry("", "DTA Training", "2026-03-01") }))
+                && refused(
+                    user(
+                        Enumerable
+                            .Range(0, 101)
+                            .Select(i => (object)entry("id" + i, "DTA Training", "2026-03-01"))
+                            .ToArray()
+                    )
+                )
+                && refused(new Dictionary<string, object> { { "trainingCompletions", "2026-03-01" } }),
+            "Training completions must be unique DTA Training entries with real dates from 2000 on, exactly five fields, and at most 100 per user."
+        );
+    }
+
     private static void RunOrganizationNoticePolicyValidation()
     {
         Func<Action, bool> rejected = action =>
@@ -5730,7 +5788,7 @@ internal static class PortableStorageTests
             );
         Assert(
             zonedManifest.Contains("\"timeZone\":\"America/Denver\"")
-                && zonedManifest.Contains("\"version\":12")
+                && zonedManifest.Contains("\"version\":13")
                 && zonedCatalog.Contains("\"version\":7"),
             "A system time zone must survive the sharded catalog round trip as manifest v9 in catalog v7."
         );
@@ -8328,6 +8386,7 @@ internal static class PortableStorageTests
         RunIndividualEmailCc();
         RunSaarRequestValidation();
         RunOrganizationNoticePolicyValidation();
+        RunTrainingCompletionValidation();
         object storageRootGate = typeof(PortableStorage)
             .GetMethod("RootLock", BindingFlags.NonPublic | BindingFlags.Instance)
             .Invoke(storage, new object[] { "mapping-key" });

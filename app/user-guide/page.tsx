@@ -320,6 +320,13 @@ export default function Guide() {
             read as S-DTA.
           </li>
           <li>
+            <b>DTA Training is recorded by completion date, not by file.</b> On the User Record, enter the date the user
+            completed it and choose <b>Record DTA Training Date</b>. The newest date makes it Current for one year. Each
+            entry is audited with who recorded it. DTA Training files are still filed by Sync but do not count; when one
+            is on record, the card offers its filename date as a starting point. Notices ask the user to reply with
+            their completion date instead of sending a certificate.
+          </li>
+          <li>
             SAAR status is <b>Present</b> or <b>Missing</b>; SAARs never expire.
           </li>
           <li>Annual evidence becomes Due Within 30 Days, then Overdue, and remains Overdue until replaced.</li>
@@ -599,7 +606,8 @@ export default function Guide() {
           </li>
           <li>
             DTA or Data Transfer Agent paired with Training, Course, Responsibilities, Cert, Certificate, or
-            Certification routes to DTA Training.
+            Certification routes to DTA Training. Those files are kept, but DTA Training status comes only from the
+            completion date recorded on the User Record.
           </li>
           <li>
             Ambiguous, unidentified, incomplete, or invalid active files are marked REWORK in their organization folder.

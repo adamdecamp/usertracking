@@ -1,5 +1,6 @@
 import type {OrganizationStatusPayload} from '../organization-status-package';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
+import {isDateRecordedKind} from '../domain/training-completions.ts';
 
 /** Systems opened from an organization snapshot file rather than a mapped folder. */
 export const isOfflineSnapshotSystem = (systemId?: string) => !!systemId && systemId.startsWith('offline-');
@@ -36,7 +37,24 @@ export function offlineSnapshotRecords(payload: OrganizationStatusPayload) {
       createdAt: payload.generatedAtUtc,
       createdBy: 'Authoritative R.A.P.T.O.R. Export',
       expiresOn: item.expiresOn
-    }))
+    })),
+    ...(user.trainingCompletions?.length
+      ? {
+          trainingCompletions: user.trainingCompletions.flatMap((item, itemIndex) =>
+            isDateRecordedKind(item.kind)
+              ? [
+                  {
+                    id: `offline-training-${index + 1}-${itemIndex + 1}`,
+                    kind: item.kind,
+                    completedOn: item.completedOn,
+                    recordedAt: payload.generatedAtUtc,
+                    recordedBy: 'Authoritative R.A.P.T.O.R. Export'
+                  }
+                ]
+              : []
+          )
+        }
+      : {})
   }));
   return {systemId, system, users};
 }
