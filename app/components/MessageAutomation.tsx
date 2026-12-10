@@ -49,11 +49,21 @@ const noticeCounts = (entries: readonly OrganizationNoticeEntry[]) =>
     'document'
   )}`;
 
+/** The three ways to contact users, each its own view of the Contact Users window. */
+export type ContactView = 'individual' | 'organizations' | 'all';
+const contactViews: {value: ContactView; label: string}[] = [
+  {value: 'individual', label: 'Contact Individual Users'},
+  {value: 'organizations', label: 'Contact Organizations'},
+  {value: 'all', label: 'Contact All Users'}
+];
+
 export function MessageAutomation({
   systems,
   users,
   initialState,
   initialSystem,
+  initialView = 'individual',
+  onShareWithOrganizations,
   onRecordNotices,
   onOrganizationNotice,
   onIndividualDraft
@@ -62,6 +72,9 @@ export function MessageAutomation({
   users: UserRecord[];
   initialState: NotificationState;
   initialSystem: string;
+  initialView?: ContactView;
+  /** Opens Share with Organizations, which emails status to each organization's ISSM and ISSO. */
+  onShareWithOrganizations?: () => void;
   onRecordNotices: (
     userIds: string[],
     state: NotificationState,
@@ -82,7 +95,8 @@ export function MessageAutomation({
   const [draftStatus, setDraftStatus] = useState(''),
     [draftBusyIndex, setDraftBusyIndex] = useState<number | null>(null),
     [noticeBusy, setNoticeBusy] = useState(''),
-    [allDocuments, setAllDocuments] = useState(false);
+    [allDocuments, setAllDocuments] = useState(false),
+    [view, setView] = useState<ContactView>(initialView);
   const systemsById = new Map(systems.map(system => [system.id, system])),
     availableKinds = availableNotificationKinds(state, artifactKinds),
     selectedKind = notificationKindForState(state, kind, artifactKinds),
@@ -296,21 +310,14 @@ export function MessageAutomation({
   return (
     <>
       <p className="eyebrow">Compliance Follow-Up</p>
-      <h2>{state} Artifact Notifications</h2>
+      <h2>Contact Users</h2>
       <OutlookSendFromSetting
         request={outlookRequest([sys, ...systems.map(s => s.id)].find(id => rootFor(id)) ?? '')}
       />
-      <p className="hint">
-        Recipients are split into safe-size BCC batches, and the System Name appears in every subject line. Every
-        prepared draft batch receives a separate audit entry and dated entry in each affected User Record. The
-        user-record notice clears automatically when that record or its evidence is updated. Active temporary exceptions
-        remain visible but are excluded from drafts.
-        {templateType ? ` Each draft has Template/${templateFilename} attached.` : ''}
-      </p>
       <div className="form-grid">
         <label>
           Organization
-          <select value={selectedOrg} onChange={e => setOrg(e.target.value)}>
+          <select value={selectedOrg} disabled={view === 'all'} onChange={e => setOrg(e.target.value)}>
             <option value="all">All Organizations</option>
             {organizations.map(o => (
               <option key={o}>{o}</option>
@@ -319,7 +326,11 @@ export function MessageAutomation({
         </label>
         <label>
           Compliance Status
-          <select value={state} onChange={e => changeState(e.target.value as NotificationState)}>
+          <select
+            value={state}
+            disabled={view === 'all'}
+            onChange={e => changeState(e.target.value as NotificationState)}
+          >
             <option>Missing</option>
             <option>Due Within 30 Days</option>
             <option>Overdue</option>
@@ -327,144 +338,227 @@ export function MessageAutomation({
         </label>
         <label>
           Artifact Type
-          <select value={selectedKind} onChange={e => setKind(e.target.value)}>
+          <select value={selectedKind} disabled={view === 'all'} onChange={e => setKind(e.target.value)}>
             {availableKinds.map(k => (
               <option key={k}>{k}</option>
             ))}
           </select>
         </label>
       </div>
-      <div className="message-summary" aria-live="polite">
-        <strong>
-          {recipients.length} Recipient{recipients.length === 1 ? '' : 's'} · {batches.length} Batch
-          {batches.length === 1 ? '' : 'es'}
-        </strong>
-        <span>
-          {issueCount} actionable record{issueCount === 1 ? '' : 's'}
-          {exempt.length ? ` · ${exempt.length} active exception${exempt.length === 1 ? '' : 's'} excluded` : ''}
-          {withoutEmail ? ` · ${withoutEmail} without a valid Official Email, not in any draft` : ''}
-          {organizationNotices.length
-            ? ` · ${organizationNotices.reduce((total, group) => total + group.users.length, 0)} in organization notices`
-            : ''}
-        </span>
-      </div>
-      {(organizationNotices.length > 0 || allDocumentNotices.length > 0) && (
-        <section className="organization-notices" aria-label="Organizations Not Emailed Directly">
-          <p className="hint">
-            These organizations asked that their users not be emailed directly. Each gets one draft to its group email
-            with an Organization Notice (PDF) and a spreadsheet of its users attached
-            {allDocuments ? ', with the forms they need' : templateType ? `, with Template/${templateFilename}` : ''}.
-          </p>
-          <label className="checkbox">
-            <input
-              type="checkbox"
-              checked={allDocuments}
-              disabled={!!noticeBusy || draftBusyIndex !== null}
-              onChange={event => setAllDocuments(event.target.checked)}
-            />
-            Include All Overdue and Missing Documents
-          </label>
-          <p className="hint">
-            {allDocuments
-              ? 'Each notice lists every overdue or missing document for each of the organization’s users, not only the artifact type selected above. Documents under an active exception are left out.'
-              : `Each notice lists only ${stateDescription} ${selectedKind}.`}
-          </p>
-          <div className="message-actions batch-actions">
-            {noticeGroups.map(group => (
-              <button
-                className="primary"
-                disabled={!!noticeBusy || draftBusyIndex !== null}
-                key={group.policy.organization}
-                title={`To ${group.policy.groupEmails.join(', ')}`}
-                onClick={() => void prepareOrganizationNotice(group)}
-              >
-                {noticeBusy === group.policy.organization
-                  ? 'Preparing…'
-                  : `Prepare ${group.policy.organization} Notice (${allDocuments ? noticeCounts(group.entries) : group.entries.length})`}
-              </button>
-            ))}
-          </div>
-          {!noticeGroups.length && (
-            <p className="hint">
-              No group-emailed organization has {stateDescription} {selectedKind}. Check Include All Overdue and Missing
-              Documents to prepare notices for their other documents.
-            </p>
-          )}
-        </section>
-      )}
-      <div className="message-actions batch-actions">
-        {batches.map((batch, index) => (
+      <div className="contact-views" role="group" aria-label="How to Contact">
+        {contactViews.map(item => (
           <button
-            className="primary"
-            disabled={draftBusyIndex !== null || !!noticeBusy}
-            key={`${batch.systemIds.join('|')}:${batch.emails.join('|')}`}
-            onClick={() => void openOutlook(batch, index)}
+            key={item.value}
+            type="button"
+            aria-pressed={view === item.value}
+            className={view === item.value ? 'selected' : ''}
+            disabled={!!noticeBusy || draftBusyIndex !== null}
+            onClick={() => {
+              setView(item.value);
+              setDraftStatus('');
+            }}
           >
-            {draftBusyIndex === index
-              ? 'Preparing…'
-              : `Open Batch ${index + 1} of ${batches.length} (${batch.emails.length})`}
+            {item.label}
           </button>
         ))}
       </div>
-      {draftStatus && (
+      {view === 'all' && (
+        <p className="hint">
+          The filters above do not apply here: this message goes to every active user, and to the group email of each
+          organization that asked that its users not be emailed directly.
+        </p>
+      )}
+      {view === 'individual' && (
+        <>
+          <h3>
+            {state} {selectedKind}
+          </h3>
+          <p className="hint">
+            One email to every user with {stateDescription} {selectedKind}, using the filters above. Recipients are
+            split into safe-size BCC batches, and the System Name appears in every subject line. Every prepared draft
+            batch receives a separate audit entry and dated entry in each affected User Record. The user-record notice
+            clears automatically when that record or its evidence is updated. Active temporary exceptions remain visible
+            but are excluded from drafts.
+            {templateType ? ` Each draft has Template/${templateFilename} attached.` : ''}
+          </p>
+          <div className="message-summary" aria-live="polite">
+            <strong>
+              {recipients.length} Recipient{recipients.length === 1 ? '' : 's'} · {batches.length} Batch
+              {batches.length === 1 ? '' : 'es'}
+            </strong>
+            <span>
+              {issueCount} actionable record{issueCount === 1 ? '' : 's'}
+              {exempt.length ? ` · ${exempt.length} active exception${exempt.length === 1 ? '' : 's'} excluded` : ''}
+              {withoutEmail ? ` · ${withoutEmail} without a valid Official Email, not in any draft` : ''}
+              {organizationNotices.length
+                ? ` · ${organizationNotices.reduce((total, group) => total + group.users.length, 0)} in organization notices (Contact Organizations)`
+                : ''}
+            </span>
+          </div>
+        </>
+      )}
+      {view === 'organizations' && (
+        <>
+          {policies.length ? (
+            <section className="organization-notices" aria-label="Organizations Not Emailed Directly">
+              <p className="hint">
+                These organizations asked that their users not be emailed directly. Each gets one draft to its group
+                email with an Organization Notice (PDF) and a spreadsheet of its users attached
+                {allDocuments
+                  ? ', with the forms they need'
+                  : templateType
+                    ? `, with Template/${templateFilename}`
+                    : ''}
+                .
+              </p>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={allDocuments}
+                  disabled={!!noticeBusy || draftBusyIndex !== null}
+                  onChange={event => setAllDocuments(event.target.checked)}
+                />
+                Include All Overdue and Missing Documents
+              </label>
+              <p className="hint">
+                {allDocuments
+                  ? 'Each notice lists every overdue or missing document for each of the organization’s users, not only the artifact type selected above. Documents under an active exception are left out.'
+                  : `Each notice lists only ${stateDescription} ${selectedKind}.`}
+              </p>
+              <div className="message-actions batch-actions">
+                {noticeGroups.map(group => (
+                  <button
+                    className="primary"
+                    disabled={!!noticeBusy || draftBusyIndex !== null}
+                    key={group.policy.organization}
+                    title={`To ${group.policy.groupEmails.join(', ')}`}
+                    onClick={() => void prepareOrganizationNotice(group)}
+                  >
+                    {noticeBusy === group.policy.organization
+                      ? 'Preparing…'
+                      : `Prepare ${group.policy.organization} Notice (${allDocuments ? noticeCounts(group.entries) : group.entries.length})`}
+                  </button>
+                ))}
+              </div>
+              {!noticeGroups.length && (
+                <p className="hint">
+                  {allDocuments
+                    ? 'No group-emailed organization has an overdue or missing document under these filters.'
+                    : `No group-emailed organization has ${stateDescription} ${selectedKind}. Check Include All Overdue and Missing Documents to prepare notices for their other documents.`}
+                </p>
+              )}
+            </section>
+          ) : (
+            <p className="hint">
+              No organization has turned off Direct User Email. To send an organization one notice at its group email
+              instead of emailing its users, turn off Direct User Email in Organization Contacts.
+            </p>
+          )}
+          {onShareWithOrganizations && (
+            <section className="change-box">
+              <strong>Share Status with Organization Contacts</strong>
+              <p className="hint">
+                Email each organization its Compliance Snapshot, spreadsheet, or status file, addressed to its ISSM and
+                ISSO, or to its group email when it has one.
+              </p>
+              <div className="message-actions">
+                <button type="button" onClick={onShareWithOrganizations}>
+                  Share with Organizations
+                </button>
+              </div>
+            </section>
+          )}
+        </>
+      )}
+      {view === 'individual' && (
+        <>
+          <div className="message-actions batch-actions">
+            {batches.map((batch, index) => (
+              <button
+                className="primary"
+                disabled={draftBusyIndex !== null || !!noticeBusy}
+                key={`${batch.systemIds.join('|')}:${batch.emails.join('|')}`}
+                onClick={() => void openOutlook(batch, index)}
+              >
+                {draftBusyIndex === index
+                  ? 'Preparing…'
+                  : `Open Batch ${index + 1} of ${batches.length} (${batch.emails.length})`}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {draftStatus && view !== 'all' && (
         <p className="renamer-message" aria-live="polite">
           {draftStatus}
         </p>
       )}
-      <div key={resultKey} className="message-list" aria-live="polite">
-        {actionable.map(n => (
-          <article key={`${selectedKind}:${n.user.systemId}:${n.user.id}`}>
-            <div>
-              <strong>
-                {n.user.last}, {n.user.first}
-              </strong>
-              <small>
-                {n.user.email || 'No Official Email'} · {n.user.organization}
-              </small>
-            </div>
-            <div className="tags">
-              <span>{selectedKind}</span>
-              {noticePolicyFor(policies, n.user.organization) ? (
-                <span>Organization Notice</span>
-              ) : (
-                !validEmail(n.user.email.trim()) && <span>Not in a Draft</span>
-              )}
-            </div>
-          </article>
-        ))}
-        {exempt.map(user => {
-          const item = exceptionFor(user, selectedKind, asOf)!;
-          return (
-            <article className="exempt" key={`exception:${selectedKind}:${user.systemId}:${user.id}`}>
-              <div>
-                <strong>
-                  {user.last}, {user.first}
-                </strong>
-                <small>
-                  {user.email || 'No Official Email'} · {user.organization} · Exception through{' '}
-                  {calendarDateLabel(item.expiresOn)}
-                </small>
+      {view === 'individual' && (
+        <>
+          <div key={resultKey} className="message-list" aria-live="polite">
+            {actionable.map(n => (
+              <article key={`${selectedKind}:${n.user.systemId}:${n.user.id}`}>
+                <div>
+                  <strong>
+                    {n.user.last}, {n.user.first}
+                  </strong>
+                  <small>
+                    {n.user.email || 'No Official Email'} · {n.user.organization}
+                  </small>
+                </div>
+                <div className="tags">
+                  <span>{selectedKind}</span>
+                  {noticePolicyFor(policies, n.user.organization) ? (
+                    <span>Organization Notice</span>
+                  ) : (
+                    !validEmail(n.user.email.trim()) && <span>Not in a Draft</span>
+                  )}
+                </div>
+              </article>
+            ))}
+            {exempt.map(user => {
+              const item = exceptionFor(user, selectedKind, asOf)!;
+              return (
+                <article className="exempt" key={`exception:${selectedKind}:${user.systemId}:${user.id}`}>
+                  <div>
+                    <strong>
+                      {user.last}, {user.first}
+                    </strong>
+                    <small>
+                      {user.email || 'No Official Email'} · {user.organization} · Exception through{' '}
+                      {calendarDateLabel(item.expiresOn)}
+                    </small>
+                  </div>
+                  <div className="tags">
+                    <span>Not Notified</span>
+                  </div>
+                </article>
+              );
+            })}
+            {!matching.length && (
+              <div className="empty">
+                No users have {stateDescription} {selectedKind} under these filters.
               </div>
-              <div className="tags">
-                <span>Not Notified</span>
-              </div>
-            </article>
-          );
-        })}
-        {!matching.length && (
-          <div className="empty">
-            No users have {stateDescription} {selectedKind} under these filters.
+            )}
           </div>
-        )}
-      </div>
-      <IndividualOutstandingEmails
-        system={systemsById.get(sys)}
-        users={users}
-        organization={selectedOrg}
-        disabled={!!noticeBusy || draftBusyIndex !== null}
-        onDraft={prepareIndividualDraft}
-      />
-      <AllUsersEmail systems={systems} users={users} systemId={sys} request={outlookRequest(sys)} audit={appendAudit} />
+          <IndividualOutstandingEmails
+            system={systemsById.get(sys)}
+            users={users}
+            organization={selectedOrg}
+            disabled={!!noticeBusy || draftBusyIndex !== null}
+            onDraft={prepareIndividualDraft}
+          />
+        </>
+      )}
+      {view === 'all' && (
+        <AllUsersEmail
+          systems={systems}
+          users={users}
+          systemId={sys}
+          request={outlookRequest(sys)}
+          audit={appendAudit}
+        />
+      )}
     </>
   );
 }

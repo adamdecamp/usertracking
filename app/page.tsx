@@ -205,6 +205,7 @@ import {dashboardStats, issueItemsLabel} from './application/dashboard-stats';
 import {StorageHealthCard} from './components/StorageHealthCard';
 import {ComplianceBadge} from './components/ComplianceBadge';
 import {ShareWithOrganizationsModal} from './components/ShareWithOrganizationsModal';
+import type {ContactView} from './components/MessageAutomation';
 import {complianceFilterAll, complianceLabels, matchesComplianceFilter} from './application/user-compliance';
 import {
   SaveGenerations,
@@ -566,6 +567,7 @@ export default function Home() {
     [operatorDirectoryLoading, setOperatorDirectoryLoading] = useState(false),
     [operatorDirectoryError, setOperatorDirectoryError] = useState(''),
     [messagePreset, setMessagePreset] = useState<NotificationState>('Missing'),
+    [messageView, setMessageView] = useState<ContactView>('individual'),
     [reconciliationIssues, setReconciliationIssues] = useState<ReconciliationIssue[]>([]),
     [reconciliationLoading, setReconciliationLoading] = useState(false),
     [reconciliationError, setReconciliationError] = useState(''),
@@ -5956,6 +5958,12 @@ export default function Home() {
       return;
     }
     setMessagePreset(state);
+    setMessageView('individual');
+    setModal('messages');
+  }
+  function openContactUsers() {
+    setMessagePreset('Missing');
+    setMessageView('individual');
     setModal('messages');
   }
   async function recordNotificationDraft(
@@ -7180,7 +7188,7 @@ export default function Home() {
               : modal === 'add'
                 ? 'Add User'
                 : modal === 'messages'
-                  ? 'Prepare Compliance Email'
+                  ? 'Contact Users'
                   : modal === 'report'
                     ? 'Compliance Snapshot'
                     : modal === 'user'
@@ -7255,6 +7263,7 @@ export default function Home() {
         onSaarForm={() => setModal('saar-form')}
         onSaarRequests={() => setModal('saar-requests')}
         onRestore={() => void openRestore()}
+        onContactUsers={openContactUsers}
         onComplianceSnapshot={() => {
           setReportPreset(undefined);
           setModal('report');
@@ -7610,11 +7619,13 @@ export default function Home() {
           {modal === 'messages' && (
             <Suspense fallback={null}>
               <MessageAutomation
-                key={`${messagePreset}:${effectiveSelected}`}
+                key={`${messagePreset}:${messageView}:${effectiveSelected}`}
                 systems={systems}
                 users={users}
                 initialState={messagePreset}
                 initialSystem={effectiveSelected}
+                initialView={messageView}
+                onShareWithOrganizations={system ? () => setModal('share') : undefined}
                 onRecordNotices={recordNotificationDraft}
                 onOrganizationNotice={async (organization, entries) =>
                   (await prepareOrganizationNoticeDraft(effectiveSelected, organization, entries)).message

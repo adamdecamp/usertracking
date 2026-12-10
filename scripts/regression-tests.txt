@@ -34,6 +34,7 @@ tests/notification-utils.test.ts
 tests/sync-utils.test.ts
 tests/sync-file-in-use.test.ts
 tests/organization-notice-policy.test.ts
+tests/contact-users.test.ts
 tests/outstanding-requirements.test.ts
 tests/organization-notice.test.ts
 tests/organization-notice-routing.test.ts
