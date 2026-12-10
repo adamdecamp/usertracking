@@ -6,6 +6,7 @@ import {decodeOperationReceipt} from '../infrastructure/portable-contracts';
 import {
   activeUsersWithoutEmail,
   allUsersEmailBatches,
+  allUsersEmailBatchesByOrganization,
   groupEmailedOrganizations,
   allUsersEmailBody,
   allUsersEmailDetailLimit,
@@ -16,6 +17,7 @@ import {
   allUsersEmailTopicLimit
 } from '../application/all-users-email';
 import type {OutlookDraftSubjectTag} from '../notification-utils';
+import {batchLabel} from '../application/organization-batches';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
 
 type DraftRequest = (action: 'outlook-draft', init?: RequestInit) => Promise<Response>;
@@ -38,7 +40,8 @@ export function AllUsersEmail({
     [topic, setTopic] = useState(''),
     [detail, setDetail] = useState(''),
     [message, setMessage] = useState(''),
-    [busy, setBusy] = useState<number | null>(null),
+    [busy, setBusy] = useState<string | null>(null),
+    [byOrganization, setByOrganization] = useState(false),
     [status, setStatus] = useState(''),
     [error, setError] = useState('');
   const system = systems.find(item => item.id === systemId && !item.archived);
@@ -50,21 +53,24 @@ export function AllUsersEmail({
       </section>
     );
   const policies = system.organizationNoticePolicies ?? [],
-    batches = allUsersEmailBatches(users, system.id, policies),
+    plain = allUsersEmailBatches(users, system.id, policies),
+    batches: {key: string; organization?: string; emails: string[]; number: number; total: number}[] = byOrganization
+      ? allUsersEmailBatchesByOrganization(users, system.id, policies)
+      : plain.map((emails, index) => ({key: emails.join('|'), emails, number: index + 1, total: plain.length})),
     grouped = groupEmailedOrganizations(users, system.id, policies).map(policy => policy.organization),
-    recipients = batches.reduce((total, batch) => total + batch.length, 0),
+    recipients = batches.reduce((total, batch) => total + batch.emails.length, 0),
     unreachable = activeUsersWithoutEmail(users, system.id, policies),
     subject = allUsersEmailSubject(tag, system.name, topic, detail),
     ready = !!topic.trim() && busy === null;
-  const open = async (batch: string[], index: number) => {
-    setBusy(index);
+  const open = async (batch: (typeof batches)[number]) => {
+    setBusy(batch.key);
     setError('');
     setStatus('Auditing and preparing the Outlook draft…');
     try {
       const body = allUsersEmailBody(message);
       if (
         !(await audit(
-          `PREPARE ALL ACTIVE USERS OUTLOOK DRAFT BATCH ${index + 1} OF ${batches.length}: system ${system.name}; ${batch.length} BCC recipients${grouped.length ? `; group email instead of users for ${grouped.join(', ')}` : ''}; subject ${subject}`,
+          `PREPARE ALL ACTIVE USERS OUTLOOK DRAFT BATCH ${batch.number} OF ${batch.total}: system ${system.name}; ${batch.emails.length} BCC recipients${batch.organization ? `; organization ${batch.organization}` : ''}${grouped.length ? `; group email instead of users for ${grouped.join(', ')}` : ''}; subject ${subject}`,
           system.id
         ))
       )
@@ -74,20 +80,20 @@ export function AllUsersEmail({
           await request('outlook-draft', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: allUsersEmailRequest(batch, subject, body, system.id)
+            body: allUsersEmailRequest(batch.emails, subject, body, system.id)
           }),
           'All active users Outlook draft',
           decodeOperationReceipt
         );
         setStatus(
-          `Batch ${index + 1} of ${batches.length} queued in Outlook with ${batch.length} BCC recipients${result.operationId ? ` · Operation ${result.operationId}` : ''}. Review it before sending.`
+          `${batch.organization ? `${batch.organization} ` : ''}Batch ${batch.number} of ${batch.total} queued in Outlook with ${batch.emails.length} BCC recipients${result.operationId ? ` · Operation ${result.operationId}` : ''}. Review it before sending.`
         );
       } else {
         window.location.assign(
-          `mailto:?bcc=${encodeURIComponent(batch.join(';'))}&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+          `mailto:?bcc=${encodeURIComponent(batch.emails.join(';'))}&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
         );
         setStatus(
-          `Batch ${index + 1} of ${batches.length} opened in the default email application with ${batch.length} BCC recipients.`
+          `${batch.organization ? `${batch.organization} ` : ''}Batch ${batch.number} of ${batch.total} opened in the default email application with ${batch.emails.length} BCC recipients.`
         );
       }
     } catch (caught) {
@@ -155,6 +161,21 @@ export function AllUsersEmail({
       <p className="hint">
         <b>Subject:</b> {subject}
       </p>
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          checked={byOrganization}
+          disabled={busy !== null}
+          onChange={event => setByOrganization(event.target.checked)}
+        />
+        Batch by Organization
+      </label>
+      {byOrganization && (
+        <p className="hint">
+          Each BCC batch holds one organization&apos;s users, or its group email when it asked that its users not be
+          emailed directly.
+        </p>
+      )}
       <div className="message-summary" aria-live="polite">
         <strong>
           {recipients} Recipient{recipients === 1 ? '' : 's'} · {batches.length} Batch{batches.length === 1 ? '' : 'es'}
@@ -168,15 +189,9 @@ export function AllUsersEmail({
       </div>
       {!topic.trim() && batches.length > 0 && <p className="hint">Enter a topic to open the drafts.</p>}
       <div className="message-actions batch-actions">
-        {batches.map((batch, index) => (
-          <button
-            type="button"
-            className="primary"
-            disabled={!ready}
-            key={batch.join('|')}
-            onClick={() => void open(batch, index)}
-          >
-            {busy === index ? 'Preparing…' : `Open Batch ${index + 1} of ${batches.length} (${batch.length})`}
+        {batches.map(batch => (
+          <button type="button" className="primary" disabled={!ready} key={batch.key} onClick={() => void open(batch)}>
+            {busy === batch.key ? 'Preparing…' : batchLabel(batch)}
           </button>
         ))}
       </div>

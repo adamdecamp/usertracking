@@ -11,6 +11,7 @@ import {calendarDateLabel} from '../compliance-time-zone';
 import {exceptionFor, isDueWithin30Days, requiredKinds, statusFor} from '../user-status-utils';
 import {
   availableNotificationKinds,
+  groupOutstandingNotificationBody,
   notificationBody,
   outlookDraftSubject,
   notificationKindForState,
@@ -18,7 +19,8 @@ import {
   qualificationMemoTemplatePattern,
   userAgreementTemplateFilename,
   type NotificationIssue,
-  type NotificationState
+  type NotificationState,
+  type NotificationTemplate
 } from '../notification-utils';
 import {notificationRecipientBatches} from '../workflow-utils';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
@@ -39,7 +41,8 @@ import {releaseLease} from '../system-storage';
 import {outlookRequest, validEmail} from '../page-helpers';
 import {noticePolicyFor} from '../domain/organization-notice-policy';
 import type {OrganizationNoticeEntry} from '../application/organization-notice';
-import {overdueOrMissingNotices} from '../application/outstanding-requirements';
+import {directOverdueOrMissing, overdueOrMissingNotices} from '../application/outstanding-requirements';
+import {batchByOrganization, batchLabel} from '../application/organization-batches';
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 /** "3 users · 5 documents" for a notice that covers every overdue or missing document. */
@@ -48,6 +51,46 @@ const noticeCounts = (entries: readonly OrganizationNoticeEntry[]) =>
     entries.reduce((total, entry) => total + entry.issues.length, 0),
     'document'
   )}`;
+
+/** One BCC draft: its recipients, the users it covers, and its number within its organization or the whole list. */
+type DraftBatch = {
+  key: string;
+  organization?: string;
+  emails: string[];
+  notices: {user: UserRecord; issues?: NotificationIssue[]}[];
+  systemIds: string[];
+  number: number;
+  total: number;
+  /** True when the batch covers each user's overdue and missing documents rather than the selected type. */
+  allIssues?: boolean;
+};
+
+function BatchButtons({
+  batches,
+  busyKey,
+  disabled,
+  onOpen
+}: {
+  batches: readonly DraftBatch[];
+  busyKey: string | null;
+  disabled: boolean;
+  onOpen: (batch: DraftBatch) => Promise<void>;
+}) {
+  return (
+    <div className="message-actions batch-actions">
+      {batches.map(batch => (
+        <button
+          className="primary"
+          disabled={busyKey !== null || disabled}
+          key={batch.key}
+          onClick={() => void onOpen(batch)}
+        >
+          {busyKey === batch.key ? 'Preparing…' : batchLabel(batch)}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 /** The three ways to contact users, each its own view of the Contact Users window. */
 export type ContactView = 'individual' | 'organizations' | 'all';
@@ -80,7 +123,9 @@ export function MessageAutomation({
     state: NotificationState,
     artifact: string,
     batchNumber: number,
-    batchTotal: number
+    batchTotal: number,
+    /** For a batch about all overdue and missing documents: each user's own requirements, for their history. */
+    issuesById?: ReadonlyMap<string, readonly NotificationIssue[]>
   ) => Promise<void>;
   /** Prepares one organization's notice to its group email; resolves to the status message. */
   onOrganizationNotice: (organization: string, entries: OrganizationNoticeEntry[]) => Promise<string>;
@@ -93,10 +138,11 @@ export function MessageAutomation({
     [state, setState] = useState<NotificationState>(initialState),
     [kind, setKind] = useState(() => notificationKindForState(initialState, artifactKinds[0], artifactKinds));
   const [draftStatus, setDraftStatus] = useState(''),
-    [draftBusyIndex, setDraftBusyIndex] = useState<number | null>(null),
+    [draftBusyKey, setDraftBusyKey] = useState<string | null>(null),
     [noticeBusy, setNoticeBusy] = useState(''),
     [allDocuments, setAllDocuments] = useState(false),
-    [view, setView] = useState<ContactView>(initialView);
+    [view, setView] = useState<ContactView>(initialView),
+    [byOrganization, setByOrganization] = useState(false);
   const systemsById = new Map(systems.map(system => [system.id, system])),
     availableKinds = availableNotificationKinds(state, artifactKinds),
     selectedKind = notificationKindForState(state, kind, artifactKinds),
@@ -150,7 +196,8 @@ export function MessageAutomation({
         : templateType === '8140-qualification-memo'
           ? qualificationMemoTemplatePattern
           : '',
-    batches = Array.from(new Set(notices.map(notice => notice.user.systemId))).flatMap(systemId => {
+    systemIdsOf = (items: readonly {user: UserRecord}[]) => Array.from(new Set(items.map(item => item.user.systemId))),
+    plainBatches = systemIdsOf(notices).flatMap(systemId => {
       const systemNotices = notices.filter(notice => notice.user.systemId === systemId),
         systemRecipients = Array.from(
           new Set(systemNotices.map(notice => notice.user.email.trim()).filter(validEmail))
@@ -158,15 +205,40 @@ export function MessageAutomation({
       return notificationRecipientBatches(systemRecipients).map(emails => {
         const emailSet = new Set(emails.map(value => value.toLowerCase()));
         return {
+          key: `${systemId}:${emails.join('|')}`,
           emails,
           notices: systemNotices.filter(notice => emailSet.has(notice.user.email.trim().toLowerCase())),
           systemIds: [systemId]
         };
       });
     }),
+    /** BCC batches holding one organization's users each; allIssues batches cover every overdue or missing document. */
+    byOrganizationBatches = (items: readonly {user: UserRecord; issues?: NotificationIssue[]}[], allIssues: boolean) =>
+      systemIdsOf(items).flatMap(systemId =>
+        batchByOrganization(
+          items.filter(item => item.user.systemId === systemId),
+          item => item.user.organization,
+          item => item.user.email
+        ).map((batch): DraftBatch => ({
+          key: `${systemId}:${allIssues ? 'all' : 'one'}:${batch.key}`,
+          organization: batch.organization,
+          emails: batch.emails,
+          notices: batch.items,
+          systemIds: [systemId],
+          number: batch.number,
+          total: batch.total,
+          allIssues
+        }))
+      ),
+    batches: DraftBatch[] = byOrganization
+      ? byOrganizationBatches(notices, false)
+      : plainBatches.map((batch, index) => ({...batch, number: index + 1, total: plainBatches.length})),
+    organizationUserBatches = allDocuments
+      ? byOrganizationBatches(directOverdueOrMissing(systemsById.get(sys), users, selectedOrg, asOf), true)
+      : byOrganizationBatches(notices, false),
     issueCount = actionable.length;
   async function prepareOrganizationNotice(group: (typeof noticeGroups)[number]) {
-    if (noticeBusy || draftBusyIndex !== null) return;
+    if (noticeBusy || draftBusyKey !== null) return;
     setNoticeBusy(group.policy.organization);
     setDraftStatus(`Preparing the ${group.policy.organization} organization notice…`);
     try {
@@ -196,12 +268,30 @@ export function MessageAutomation({
     setState(next);
     setKind(current => notificationKindForState(next, current, artifactKinds));
   }
-  async function openOutlook(batch: (typeof batches)[number], index: number) {
-    if (draftBusyIndex !== null) return;
+  async function openOutlook(batch: DraftBatch) {
+    if (draftBusyKey !== null) return;
     const systemIds = batch.systemIds,
       systemName = systems.find(system => system.id === systemIds[0])?.name ?? 'Information System',
-      subject = outlookDraftSubject('Action Required', systemName, selectedKind, state),
-      body = notificationBody(state, selectedKind),
+      batchIssues = batch.allIssues ? batch.notices.flatMap(notice => notice.issues ?? []) : [],
+      requirements = Array.from(new Set(batchIssues.map(issue => issue.requirement))).sort(),
+      templateTypes = batch.allIssues
+        ? Array.from(
+            new Set(
+              batchIssues
+                .map(issue => notificationTemplateFor(issue.state, issue.requirement))
+                .filter((value): value is Exclude<NotificationTemplate, null> => value !== null)
+            )
+          )
+        : templateType
+          ? [templateType]
+          : [],
+      subject = outlookDraftSubject(
+        'Action Required',
+        systemName,
+        batch.allIssues ? 'Account Documents' : selectedKind,
+        batch.allIssues ? 'Overdue or Missing' : state
+      ),
+      body = batch.allIssues ? groupOutstandingNotificationBody(batchIssues) : notificationBody(state, selectedKind),
       mailto = `mailto:?bcc=${encodeURIComponent(batch.emails.join(';'))}&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`,
       unmapped = systemIds.filter(systemId => !rootFor(systemId));
     if (unmapped.length) {
@@ -212,11 +302,13 @@ export function MessageAutomation({
       );
       return;
     }
-    setDraftBusyIndex(index);
+    setDraftBusyKey(batch.key);
     setDraftStatus(
       'Preparing and auditing the Outlook draft… A slow network share may take several minutes while notification history and its verified backup are saved.'
     );
-    const action = `PREPARE OUTLOOK DRAFT BATCH ${index + 1} OF ${batches.length}: system ${systemName}; ${batch.emails.length} BCC recipients; ${batch.notices.length} ${stateDescription} ${selectedKind} records; organization ${selectedOrg}${templateType ? `; attached ${templateFilename}` : ''}`,
+    const action = batch.allIssues
+        ? `PREPARE OUTLOOK DRAFT BATCH ${batch.number} OF ${batch.total}: system ${systemName}; ${batch.emails.length} BCC recipients; ${batch.notices.length} users with overdue or missing documents (${requirements.join(', ')}); organization ${batch.organization ?? selectedOrg}; managed templates ${templateTypes.length ? templateTypes.join(', ') : 'none'}`
+        : `PREPARE OUTLOOK DRAFT BATCH ${batch.number} OF ${batch.total}: system ${systemName}; ${batch.emails.length} BCC recipients; ${batch.notices.length} ${stateDescription} ${selectedKind} records; organization ${batch.organization ?? selectedOrg}${templateType ? `; attached ${templateFilename}` : ''}`,
       activeSystemId = trackerWindow().__activeSystemId,
       sessionId = trackerWindow().__trackerSessionId ?? '',
       temporaryLeases: {systemId: string; root: StorageRoot}[] = [],
@@ -225,7 +317,7 @@ export function MessageAutomation({
     try {
       if (systemIds.length !== 1)
         throw new Error('Each notification draft must contain recipients from exactly one information system.');
-      if (templateType && (!draftRoot || !isPortableRoot(draftRoot)))
+      if (templateTypes.length && (!draftRoot || !isPortableRoot(draftRoot)))
         throw new Error(
           'The portable Windows launcher is required to attach the requested Template-folder document. Open the packaged Windows application and try again.'
         );
@@ -252,19 +344,27 @@ export function MessageAutomation({
         batch.notices.map(notice => notice.user.id),
         state,
         selectedKind,
-        index + 1,
-        batches.length
+        batch.number,
+        batch.total,
+        batch.allIssues ? new Map(batch.notices.map(notice => [notice.user.id, notice.issues ?? []])) : undefined
       );
       if (draftRoot && isPortableRoot(draftRoot)) {
         const response = await portableRequest(draftRoot, 'outlook-draft', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({bcc: batch.emails.join(';'), subject, body, templateType, auditSystemIds: systemIds})
+            body: JSON.stringify({bcc: batch.emails.join(';'), subject, body, templateTypes, auditSystemIds: systemIds})
           }),
           result = await decodeJsonResponse(response, 'Notification Outlook draft', decodeOperationReceipt);
         openedByLauncher = true;
+        const attached = batch.allIssues
+          ? templateTypes.length
+            ? ` with ${plural(templateTypes.length, 'template')} attached`
+            : ''
+          : templateType
+            ? ` with ${templateFilename} attached`
+            : '';
         setDraftStatus(
-          `Outlook draft queued for ${systemName}${templateType ? ` with ${templateFilename} attached` : ''}${result.operationId ? ` · Operation ${result.operationId}` : ''}. It may take a moment for Outlook to display it.`
+          `Outlook draft queued for ${batch.organization ? `${batch.organization} on ` : ''}${systemName}${attached}${result.operationId ? ` · Operation ${result.operationId}` : ''}. It may take a moment for Outlook to display it.`
         );
       }
     } catch (error) {
@@ -298,14 +398,14 @@ export function MessageAutomation({
           );
           notify(reported.message, 'error', 'Temporary Session Release Failed');
         });
-      if (!openedByLauncher) setDraftBusyIndex(null);
+      if (!openedByLauncher) setDraftBusyKey(null);
     }
     if (!openedByLauncher) {
       setDraftStatus(
         'Opening the default email application. Rich yellow highlighting is available through the portable Windows launcher.'
       );
       window.location.assign(mailto);
-    } else setTimeout(() => setDraftBusyIndex(null), 5000);
+    } else setTimeout(() => setDraftBusyKey(null), 5000);
   }
   return (
     <>
@@ -352,7 +452,7 @@ export function MessageAutomation({
             type="button"
             aria-pressed={view === item.value}
             className={view === item.value ? 'selected' : ''}
-            disabled={!!noticeBusy || draftBusyIndex !== null}
+            disabled={!!noticeBusy || draftBusyKey !== null}
             onClick={() => {
               setView(item.value);
               setDraftStatus('');
@@ -399,6 +499,42 @@ export function MessageAutomation({
       )}
       {view === 'organizations' && (
         <>
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={allDocuments}
+              disabled={!!noticeBusy || draftBusyKey !== null}
+              onChange={event => setAllDocuments(event.target.checked)}
+            />
+            Include All Overdue and Missing Documents
+          </label>
+          <p className="hint">
+            {allDocuments
+              ? 'Each batch and notice covers every overdue or missing document of each user, not only the artifact type selected above. Documents under an active exception are left out.'
+              : `Each batch and notice covers only ${stateDescription} ${selectedKind}.`}
+          </p>
+          <section className="change-box" aria-label="Email Each Organization's Users">
+            <strong>Email Each Organization&apos;s Users</strong>
+            <p className="hint">
+              BCC drafts to the users of each organization that is emailed directly, one organization per batch.
+              {allDocuments
+                ? ' Each draft lists the overdue or missing documents found in that batch and asks each user to check which apply to them, with the forms they need attached. Each User Record records only that user’s own documents.'
+                : ''}
+            </p>
+            <BatchButtons
+              batches={organizationUserBatches}
+              busyKey={draftBusyKey}
+              disabled={!!noticeBusy}
+              onOpen={openOutlook}
+            />
+            {!organizationUserBatches.length && (
+              <p className="hint">
+                {allDocuments
+                  ? 'No directly emailed user has an overdue or missing document under these filters.'
+                  : `No directly emailed user has ${stateDescription} ${selectedKind} under these filters.`}
+              </p>
+            )}
+          </section>
           {policies.length ? (
             <section className="organization-notices" aria-label="Organizations Not Emailed Directly">
               <p className="hint">
@@ -411,25 +547,11 @@ export function MessageAutomation({
                     : ''}
                 .
               </p>
-              <label className="checkbox">
-                <input
-                  type="checkbox"
-                  checked={allDocuments}
-                  disabled={!!noticeBusy || draftBusyIndex !== null}
-                  onChange={event => setAllDocuments(event.target.checked)}
-                />
-                Include All Overdue and Missing Documents
-              </label>
-              <p className="hint">
-                {allDocuments
-                  ? 'Each notice lists every overdue or missing document for each of the organization’s users, not only the artifact type selected above. Documents under an active exception are left out.'
-                  : `Each notice lists only ${stateDescription} ${selectedKind}.`}
-              </p>
               <div className="message-actions batch-actions">
                 {noticeGroups.map(group => (
                   <button
                     className="primary"
-                    disabled={!!noticeBusy || draftBusyIndex !== null}
+                    disabled={!!noticeBusy || draftBusyKey !== null}
                     key={group.policy.organization}
                     title={`To ${group.policy.groupEmails.join(', ')}`}
                     onClick={() => void prepareOrganizationNotice(group)}
@@ -472,20 +594,21 @@ export function MessageAutomation({
       )}
       {view === 'individual' && (
         <>
-          <div className="message-actions batch-actions">
-            {batches.map((batch, index) => (
-              <button
-                className="primary"
-                disabled={draftBusyIndex !== null || !!noticeBusy}
-                key={`${batch.systemIds.join('|')}:${batch.emails.join('|')}`}
-                onClick={() => void openOutlook(batch, index)}
-              >
-                {draftBusyIndex === index
-                  ? 'Preparing…'
-                  : `Open Batch ${index + 1} of ${batches.length} (${batch.emails.length})`}
-              </button>
-            ))}
-          </div>
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={byOrganization}
+              disabled={draftBusyKey !== null || !!noticeBusy}
+              onChange={event => setByOrganization(event.target.checked)}
+            />
+            Batch by Organization
+          </label>
+          <p className="hint">
+            {byOrganization
+              ? 'Each BCC batch holds the users of one organization, so each organization’s users get their own drafts.'
+              : 'BCC batches mix users from every selected organization.'}
+          </p>
+          <BatchButtons batches={batches} busyKey={draftBusyKey} disabled={!!noticeBusy} onOpen={openOutlook} />
         </>
       )}
       {draftStatus && view !== 'all' && (
@@ -545,7 +668,7 @@ export function MessageAutomation({
             system={systemsById.get(sys)}
             users={users}
             organization={selectedOrg}
-            disabled={!!noticeBusy || draftBusyIndex !== null}
+            disabled={!!noticeBusy || draftBusyKey !== null}
             onDraft={prepareIndividualDraft}
           />
         </>

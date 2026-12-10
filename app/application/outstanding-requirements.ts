@@ -87,3 +87,22 @@ export function individualOutstandingDrafts(
     withoutEmail: entries.filter(entry => !validEmail(entry.user.email.trim()))
   };
 }
+
+/**
+ * Every active user in the system (and organization, unless 'all') who is emailed directly and has at least one
+ * Overdue or Missing requirement, with those requirements. Used for per-organization BCC batches that cover all
+ * overdue and missing documents.
+ */
+export function directOverdueOrMissing(
+  system: SystemRecord | undefined,
+  users: readonly UserRecord[],
+  organization: string,
+  asOf = new Date()
+): OrganizationNoticeEntry[] {
+  const policies = system?.organizationNoticePolicies ?? [];
+  return users
+    .filter(inScope(system, organization))
+    .filter(user => !noticePolicyFor(policies, user.organization))
+    .map(user => ({user, issues: overdueOrMissingIssues(user, asOf)}))
+    .filter(entry => entry.issues.length);
+}

@@ -139,12 +139,8 @@ export function notificationBody(state: NotificationState, requirement: string) 
   return `Sir/Ma'am,\n\n${issue}\n\n${annualRevalidationNotice}${trainingInstruction}\n\n${digitalSignatureNotice}${signed ? `\n\n${signed}` : ''}\n\n${responseRequest}${filenameInstruction}\n\nIf you have already submitted this document, please let us know so we can verify that it was received and properly recorded. Keeping this requirement current helps prevent an interruption to your system access.\n\nFor security, this message will never ask you to provide a password or other login credentials by email.\n\nThank you for your assistance.`;
 }
 
-export function individualNotificationBody(issues: readonly NotificationIssue[], attemptNumber = 1) {
-  const unique = Array.from(new Map(issues.map(issue => [`${issue.state}:${issue.requirement}`, issue])).values());
-  if (!unique.length) throw new Error('At least one compliance requirement is needed to prepare an Outlook draft.');
-  if (!Number.isSafeInteger(attemptNumber) || attemptNumber < 1)
-    throw new Error('The notification attempt number must be a positive whole number.');
-  const issueLines = unique.map(issue => `• ${issue.requirement} — ${issue.state}`).join('\n');
+/** Training links, form instructions, signing notices, and file-name standards for a set of requirements. */
+function requirementGuidance(unique: readonly NotificationIssue[]) {
   const requirements = new Set(unique.map(issue => issue.requirement));
   const instructions: string[] = [];
   if (requirements.has('DoD Cyber Cert')) instructions.push(`DoD Cyber Awareness Challenge:\n${dodCyberTrainingUrl}`);
@@ -163,12 +159,47 @@ export function individualNotificationBody(issues: readonly NotificationIssue[],
       return `${issue.requirement}\nFormat: ${standard.format}\nExample: ${standard.example}`;
     })
     .join('\n\n');
-  const supplemental = instructions.length ? `\n\n${instructions.join('\n\n')}` : '',
-    signed = signedDocumentsNotice(unique.map(issue => issue.requirement));
+  return {
+    supplemental: instructions.length ? `\n\n${instructions.join('\n\n')}` : '',
+    signed: signedDocumentsNotice(unique.map(issue => issue.requirement)),
+    standards
+  };
+}
+
+const uniqueIssues = (issues: readonly NotificationIssue[]) =>
+  Array.from(new Map(issues.map(issue => [`${issue.state}:${issue.requirement}`, issue])).values());
+
+const standardsSection = (standards: string) =>
+  standards
+    ? `\n\nPlease complete or provide the applicable documents using the filename standards below. Using these formats helps us associate each document with the correct account and accurately track its due date.\n\nIMPORTANT — REQUIRED FILE NAMES\n\n${standards}\n\nFiles that do not follow these naming standards may be returned for correction.`
+    : '';
+
+export function individualNotificationBody(issues: readonly NotificationIssue[], attemptNumber = 1) {
+  const unique = uniqueIssues(issues);
+  if (!unique.length) throw new Error('At least one compliance requirement is needed to prepare an Outlook draft.');
+  if (!Number.isSafeInteger(attemptNumber) || attemptNumber < 1)
+    throw new Error('The notification attempt number must be a positive whole number.');
+  const issueLines = unique.map(issue => `• ${issue.requirement} — ${issue.state}`).join('\n'),
+    {supplemental, signed, standards} = requirementGuidance(unique);
   const priorDrafts = attemptNumber - 1,
     attemptStatement =
       priorDrafts === 0
         ? 'Contact Attempt 1: This is our first documented outreach regarding these requirements.'
         : `Contact Attempt ${attemptNumber}: Our records show that ${priorDrafts} previous Outlook draft${priorDrafts === 1 ? ' was' : 's were'} prepared regarding these outstanding requirements.`;
-  return `Sir/Ma'am,\n\nOur records show that the following account documents need your attention:\n\n${issueLines}\n\n${attemptStatement}\n\n${annualRevalidationNotice}${supplemental}\n\n${digitalSignatureNotice}${signed ? `\n\n${signed}` : ''}${standards ? `\n\nPlease complete or provide the applicable documents using the filename standards below. Using these formats helps us associate each document with the correct account and accurately track its due date.\n\nIMPORTANT — REQUIRED FILE NAMES\n\n${standards}\n\nFiles that do not follow these naming standards may be returned for correction.` : ''}\n\nIf you have already submitted any of these documents, please let us know so we can verify that they were received and properly recorded. Keeping these requirements current helps prevent an interruption to your system access.\n\nFor security, this message will never ask you to provide a password or other login credentials by email.\n\nThank you for your assistance.`;
+  return `Sir/Ma'am,\n\nOur records show that the following account documents need your attention:\n\n${issueLines}\n\n${attemptStatement}\n\n${annualRevalidationNotice}${supplemental}\n\n${digitalSignatureNotice}${signed ? `\n\n${signed}` : ''}${standardsSection(standards)}\n\nIf you have already submitted any of these documents, please let us know so we can verify that they were received and properly recorded. Keeping these requirements current helps prevent an interruption to your system access.\n\nFor security, this message will never ask you to provide a password or other login credentials by email.\n\nThank you for your assistance.`;
+}
+
+/**
+ * One BCC message to a group of users who each have at least one of these requirements overdue or missing. BCC
+ * recipients all get the same text, so it lists the requirements and asks each recipient to check which apply to
+ * them; their own User Record history records exactly which ones were theirs.
+ */
+export function groupOutstandingNotificationBody(issues: readonly NotificationIssue[]) {
+  const requirements = Array.from(new Set(uniqueIssues(issues).map(issue => issue.requirement))).sort();
+  if (!requirements.length)
+    throw new Error('At least one compliance requirement is needed to prepare an Outlook draft.');
+  const {supplemental, signed, standards} = requirementGuidance(
+    requirements.map(requirement => ({state: 'Missing' as const, requirement}))
+  );
+  return `Sir/Ma'am,\n\nOur records show that one or more of the following account documents are overdue or missing for each person on this message. Not every document applies to everyone; please check your own account documents against this list:\n\n${requirements.map(requirement => `• ${requirement}`).join('\n')}\n\n${annualRevalidationNotice}${supplemental}\n\n${digitalSignatureNotice}${signed ? `\n\n${signed}` : ''}${standardsSection(standards)}\n\nIf you are unsure which documents you need, or have already submitted them, please let us know so we can verify that they were received and properly recorded. Keeping these requirements current helps prevent an interruption to your system access.\n\nFor security, this message will never ask you to provide a password or other login credentials by email.\n\nThank you for your assistance.`;
 }
