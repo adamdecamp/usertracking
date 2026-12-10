@@ -3965,6 +3965,29 @@ internal static class PortableStorageTests
                         .Contains("already in Needs Attention as Shaw_Vivian_(GOV)_SAAR_26AUG2026.pdf"),
                 "Each duplicate must say where the same PDF already is, whatever name it was sent under."
             );
+            string waitingAgreement = Path.Combine(
+                workspace,
+                "Organizations",
+                "GOV",
+                "Shaw_Vivian_(GOV)_User_Agreement_03MAR2026.pdf"
+            );
+            byte[] waitingBefore = File.ReadAllBytes(waitingAgreement),
+                waitingChanged = waitingBefore.Concat(Encoding.ASCII.GetBytes("\n% changed\n")).ToArray();
+            Func<byte[], string> waitingHash = bytes =>
+            {
+                using (var sha = SHA256.Create())
+                    return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+            };
+            bool listedBefore = storage.OutlookWaitingEvidence("intake").Hashes.ContainsKey(waitingHash(waitingBefore));
+            File.WriteAllBytes(waitingAgreement, waitingChanged);
+            OutlookWaitingIndex waitingAfter = storage.OutlookWaitingEvidence("intake");
+            File.WriteAllBytes(waitingAgreement, waitingBefore);
+            Assert(
+                listedBefore
+                    && waitingAfter.Hashes.ContainsKey(waitingHash(waitingChanged))
+                    && !waitingAfter.Hashes.ContainsKey(waitingHash(waitingBefore)),
+                "A waiting PDF changed since the last check must be hashed again, never matched by its old content."
+            );
             Assert(
                 !File.Exists(
                     Path.Combine(workspace, "Organizations", "GOV", "Shaw_Vivian_(GOV)_DTA_Training_06MAY2026.pdf")

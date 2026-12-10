@@ -295,13 +295,8 @@ internal sealed partial class PortableStorage
         bool verified;
         try
         {
-            using (var rsa = new RSACryptoServiceProvider())
-            using (var sha = new SHA256CryptoServiceProvider())
-            {
-                rsa.PersistKeyInCsp = false;
-                rsa.ImportCspBlob(publicBlob);
-                verified = rsa.VerifyData(Encoding.UTF8.GetBytes(payload), sha, signature);
-            }
+            AuditAnchorVerifier verifier = AuditAnchorVerifierFor(publicKeyId, publicBlob);
+            verified = verifier.Rsa.VerifyData(Encoding.UTF8.GetBytes(payload), verifier.Sha, signature);
         }
         catch
         {
@@ -316,5 +311,95 @@ internal sealed partial class PortableStorage
         anchors.HeadHash = headHash.ToLowerInvariant();
         anchors.Count++;
         anchors.Hashes.Add(anchors.Hash);
+    }
+
+    private sealed class AuditAnchorVerifier
+    {
+        internal RSACryptoServiceProvider Rsa;
+        internal SHA256CryptoServiceProvider Sha;
+    }
+
+    // Importing a key into a new crypto provider costs far more than checking one signature, and every anchor in
+    // the log is signed by the same few keys. A provider is reused only for the key whose SHA-256 identifier the
+    // caller has already checked against its blob, so each signature is still verified against its own key.
+    [ThreadStatic]
+    private static Dictionary<string, AuditAnchorVerifier> auditAnchorVerifiers;
+
+    private static AuditAnchorVerifier AuditAnchorVerifierFor(string publicKeyId, byte[] publicBlob)
+    {
+        if (auditAnchorVerifiers == null)
+            auditAnchorVerifiers = new Dictionary<string, AuditAnchorVerifier>(StringComparer.OrdinalIgnoreCase);
+        AuditAnchorVerifier verifier;
+        if (auditAnchorVerifiers.TryGetValue(publicKeyId, out verifier))
+            return verifier;
+        if (auditAnchorVerifiers.Count >= 16)
+        {
+            foreach (AuditAnchorVerifier item in auditAnchorVerifiers.Values)
+            {
+                item.Rsa.Dispose();
+                item.Sha.Dispose();
+            }
+            auditAnchorVerifiers.Clear();
+        }
+        var rsa = new RSACryptoServiceProvider();
+        try
+        {
+            rsa.PersistKeyInCsp = false;
+            rsa.ImportCspBlob(publicBlob);
+        }
+        catch
+        {
+            rsa.Dispose();
+            throw;
+        }
+        verifier = new AuditAnchorVerifier { Rsa = rsa, Sha = new SHA256CryptoServiceProvider() };
+        auditAnchorVerifiers[publicKeyId] = verifier;
+        return verifier;
+    }
+
+    // The signing key and the checkpoint are decrypted with DPAPI on every audited action. The clear bytes are
+    // reused only while the encrypted file is byte-for-byte what this process last decrypted, so a changed or
+    // replaced file is always decrypted (and, for the key, checked) again.
+    private static readonly object AuditClearCacheLock = new object();
+    private static readonly Dictionary<string, KeyValuePair<byte[], byte[]>> auditClearCache = new Dictionary<
+        string,
+        KeyValuePair<byte[], byte[]>
+    >(StringComparer.OrdinalIgnoreCase);
+
+    private static byte[] CachedAuditClear(string path, byte[] protectedBytes)
+    {
+        lock (AuditClearCacheLock)
+        {
+            KeyValuePair<byte[], byte[]> cached;
+            if (!auditClearCache.TryGetValue(path, out cached) || cached.Key.Length != protectedBytes.Length)
+                return null;
+            for (int index = 0; index < protectedBytes.Length; index++)
+                if (cached.Key[index] != protectedBytes[index])
+                    return null;
+            return (byte[])cached.Value.Clone();
+        }
+    }
+
+    private static void RememberAuditClear(string path, byte[] protectedBytes, byte[] clear)
+    {
+        lock (AuditClearCacheLock)
+        {
+            if (auditClearCache.Count >= 64)
+                auditClearCache.Clear();
+            auditClearCache[path] = new KeyValuePair<byte[], byte[]>(
+                (byte[])protectedBytes.Clone(),
+                (byte[])clear.Clone()
+            );
+        }
+    }
+
+    private static byte[] UnprotectAuditCheckpoint(string path, byte[] protectedBytes)
+    {
+        byte[] clear = CachedAuditClear(path, protectedBytes);
+        if (clear != null)
+            return clear;
+        clear = ProtectedData.Unprotect(protectedBytes, AuditCheckpointEntropy(), DataProtectionScope.CurrentUser);
+        RememberAuditClear(path, protectedBytes, clear);
+        return clear;
     }
 }

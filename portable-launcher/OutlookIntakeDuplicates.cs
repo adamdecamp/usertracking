@@ -22,6 +22,38 @@ internal sealed partial class PortableStorage
 {
     private const int OutlookWaitingFileLimit = 5000;
 
+    // Hashes of waiting PDFs from earlier checks, reused while the file's size, creation and last-write times are
+    // unchanged. This index only spots duplicates of files already waiting for Sync; Sync re-hashes every file.
+    private static readonly object WaitingPdfHashLock = new object();
+    private static readonly Dictionary<string, KeyValuePair<string, string>> waitingPdfHashes = new Dictionary<
+        string,
+        KeyValuePair<string, string>
+    >(StringComparer.OrdinalIgnoreCase);
+
+    private static string WaitingPdfHash(string path, FileInfo info)
+    {
+        string stamp =
+            info.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + ":"
+            + info.CreationTimeUtc.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + ":"
+            + info.LastWriteTimeUtc.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        KeyValuePair<string, string> cached;
+        lock (WaitingPdfHashLock)
+            if (waitingPdfHashes.TryGetValue(path, out cached) && cached.Key == stamp)
+                return cached.Value;
+        string hash;
+        using (var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            hash = Sha256Stream(input);
+        lock (WaitingPdfHashLock)
+        {
+            if (waitingPdfHashes.Count >= 4 * OutlookWaitingFileLimit)
+                waitingPdfHashes.Clear();
+            waitingPdfHashes[path] = new KeyValuePair<string, string>(stamp, hash);
+        }
+        return hash;
+    }
+
     internal OutlookWaitingIndex OutlookWaitingEvidence(string systemId)
     {
         var index = new OutlookWaitingIndex();
@@ -54,7 +86,7 @@ internal sealed partial class PortableStorage
                         var info = new FileInfo(path);
                         if (info.Length <= 0 || info.Length > EvidenceLimit)
                             continue;
-                        string hash = Sha256Bytes(File.ReadAllBytes(path));
+                        string hash = WaitingPdfHash(path, info);
                         if (!index.Hashes.ContainsKey(hash))
                             index.Hashes[hash] = "already waiting for Sync as " + info.Name + " in " + organization;
                     }

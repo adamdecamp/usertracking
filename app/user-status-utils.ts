@@ -48,6 +48,40 @@ export function newestArtifactFor(user: UserRecord, kind: string, asOf = new Dat
  * recorded by date (DTA Training) the newest completion date the operator entered. Files never count for those.
  */
 export function evidenceDateFor(user: UserRecord, kind: string, asOf = new Date()): Date | undefined {
+  // The answer depends only on the user's evidence, completions and disabled flag, and on the UTC day of asOf (future
+  // dates are judged by day). It is cached per user and reused only while a snapshot of every one of those inputs,
+  // down to each file's name and kind, still matches, so a record changed in any way is always judged again.
+  const day = Math.floor(asOf.getTime() / 86_400_000),
+    inputs = evidenceInputs(user);
+  let entry = evidenceDateCache.get(user);
+  if (!entry || entry.day !== day || !sameInputs(entry.inputs, inputs)) {
+    entry = {day, inputs, dates: new Map()};
+    evidenceDateCache.set(user, entry);
+  }
+  if (entry.dates.has(kind)) {
+    const cached = entry.dates.get(kind);
+    return cached === undefined ? undefined : new Date(cached);
+  }
+  const date = uncachedEvidenceDateFor(user, kind, asOf);
+  entry.dates.set(kind, date?.getTime());
+  return date;
+}
+type EvidenceDateEntry = {day: number; inputs: unknown[]; dates: Map<string, number | undefined>};
+const evidenceDateCache = new WeakMap<UserRecord, EvidenceDateEntry>();
+function evidenceInputs(user: UserRecord) {
+  const inputs: unknown[] = [user.disabled, user.artifacts.length];
+  for (const artifact of user.artifacts) inputs.push(artifact, artifact.kind, artifact.filename);
+  inputs.push(user.trainingCompletions?.length ?? -1);
+  for (const completion of user.trainingCompletions ?? [])
+    inputs.push(completion, completion.kind, completion.completedOn);
+  return inputs;
+}
+function sameInputs(left: unknown[], right: unknown[]) {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index++) if (left[index] !== right[index]) return false;
+  return true;
+}
+function uncachedEvidenceDateFor(user: UserRecord, kind: string, asOf: Date): Date | undefined {
   if (isDateRecordedKind(kind)) {
     const completion = newestTrainingCompletion(user.trainingCompletions, kind, asOf);
     return completion ? completionDate(completion.completedOn) : undefined;
