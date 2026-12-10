@@ -184,6 +184,7 @@ import {
   reactivationSaarEligibility,
   reconcileEvidence,
   reconciliationIncludesEvidence,
+  recordBatchIssueNotificationHistory,
   recordComplianceNotificationHistory,
   recordIndividualComplianceNotificationHistory,
   recordOrganizationNoticeHistory,
@@ -5987,20 +5988,23 @@ export default function Home() {
     state: NotificationState,
     artifact: string,
     batchNumber: number,
-    batchTotal: number
+    batchTotal: number,
+    issuesById?: ReadonlyMap<string, readonly NotificationIssue[]>
   ) {
     const selectedIds = new Set(userIds),
       timestamp = new Date().toISOString(),
-      nextUsers = recordComplianceNotificationHistory(
-        users,
-        selectedIds,
-        state,
-        artifact,
-        timestamp,
-        currentActor(),
-        batchNumber,
-        batchTotal
-      ),
+      nextUsers = issuesById
+        ? recordBatchIssueNotificationHistory(users, issuesById, timestamp, currentActor(), batchNumber, batchTotal)
+        : recordComplianceNotificationHistory(
+            users,
+            selectedIds,
+            state,
+            artifact,
+            timestamp,
+            currentActor(),
+            batchNumber,
+            batchTotal
+          ),
       systemIds = Array.from(new Set(nextUsers.filter(user => selectedIds.has(user.id)).map(user => user.systemId)));
     for (const systemId of systemIds) {
       const root = rootFor(systemId);

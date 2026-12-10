@@ -411,6 +411,33 @@ export function recordComplianceNotificationHistory<
   });
 }
 
+/** One history entry per user in a BCC batch about several requirements, listing only that user's own. */
+export function recordBatchIssueNotificationHistory<
+  T extends {id: string; email: string; roles: string[]; changes?: NotificationHistoryChange[]}
+>(
+  users: T[],
+  issuesById: ReadonlyMap<string, readonly {state: string; requirement: string}[]>,
+  timestamp: string,
+  actor: string,
+  batchNumber: number,
+  batchTotal: number
+) {
+  return users.map(user => {
+    const issues = issuesById.get(user.id);
+    if (!issues?.length) return user;
+    const change: NotificationHistoryChange = {
+      timestamp,
+      actor,
+      action: complianceNotificationAction,
+      description: `Outlook draft prepared for ${user.email}; requirements: ${issues.map(issue => `${issue.requirement} (${issue.state})`).join(', ')}; BCC batch ${batchNumber} of ${batchTotal}. Outlook controls final sending, so this entry records draft preparation rather than delivery confirmation.`,
+      rolesBefore: [...user.roles],
+      rolesAfter: [...user.roles],
+      files: []
+    };
+    return {...user, changes: [...(user.changes ?? []), change]};
+  });
+}
+
 export function recordIndividualComplianceNotificationHistory<
   T extends {id: string; email: string; roles: string[]; changes?: NotificationHistoryChange[]}
 >(

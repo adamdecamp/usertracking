@@ -8331,6 +8331,30 @@ internal static class PortableStorageTests
                 && !outlookHtml.Contains("<Review>"),
             "Outlook drafts should safely render clickable allowlisted training links, highlight only the filename instructions, and HTML-escape the remaining message."
         );
+        const string highlight = "<span style=\"background-color:#fff200;color:#000000;font-weight:bold\">";
+        string groupHtml = TrackerContext.OutlookHtmlBody(
+            "Sir/Ma'am,\n\nIMPORTANT — REQUIRED FILE NAMES\n\nUser Agreement\nFormat: Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf\nExample: Brown_Jacob_(LM)_User_Agreement_26AUG2026.pdf\n\nDoD Cyber Cert\nFormat: Last_First_(ORG)_DoD_Cyber_Cert_DDMMMYYYY.pdf\nExample: Brown_Jacob_(LM)_DoD_Cyber_Cert_26AUG2026.pdf\n\nFiles that do not follow these naming standards may be returned for correction.\n\nIf you are unsure which documents you need, please let us know.\n\nThank you for your assistance."
+        );
+        Assert(
+            groupHtml.Contains(highlight + "IMPORTANT — REQUIRED FILE NAMES</span>")
+                && groupHtml.Contains(highlight + "Format: Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf</span>")
+                && groupHtml.Contains(highlight + "Format: Last_First_(ORG)_DoD_Cyber_Cert_DDMMMYYYY.pdf</span>")
+                && groupHtml.Contains(highlight + "Files that do not follow these naming standards")
+                && groupHtml.Contains("<br>User Agreement<br>")
+                && groupHtml.Contains("<br>Example: Brown_Jacob_(LM)_User_Agreement_26AUG2026.pdf<br>")
+                && groupHtml.Contains("<br>If you are unsure which documents you need, please let us know.<br>")
+                && groupHtml.Contains("<br>Thank you for your assistance.<br>"),
+            "A message about several documents should highlight only the heading, each Format line and the rejection warning, and never the closing paragraphs."
+        );
+        string noticeHtml = TrackerContext.OutlookHtmlBody(
+            "Sir/Ma'am,\n\nIMPORTANT — REQUIRED FILE NAMES\n\nUser Agreement\nFormat: Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf\nExample: Brown_Jacob_(LM)_User_Agreement_26AUG2026.pdf\n\nFor security, this message will never ask for a password.\n\nThank you for your assistance."
+        );
+        Assert(
+            noticeHtml.Contains(highlight + "Format: Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf</span>")
+                && noticeHtml.Contains("<br>For security, this message will never ask for a password.<br>")
+                && noticeHtml.Contains("<br>Thank you for your assistance.<br>"),
+            "An Organization Notice without a rejection warning should stop highlighting at its closing paragraphs."
+        );
         string signedOutlookHtml = TrackerContext.OutlookHtmlWithSignature(
             outlookHtml,
             "<html><body><p>Configured Operator Signature</p></body></html>"

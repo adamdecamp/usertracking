@@ -1047,15 +1047,23 @@ export default function Guide() {
         <ul>
           <li>
             <b>Contact Individual Users</b> emails every user with the selected status and artifact type in BCC batches,
-            and below that prepares one draft per user listing all of their outstanding requirements.
+            and below that prepares one draft per user listing all of their outstanding requirements. Check{' '}
+            <b>Batch by Organization</b> to give each organization&apos;s users their own batches.
           </li>
           <li>
-            <b>Contact Organizations</b> prepares one Organization Notice per organization that turned off Direct User
-            Email, at its group email. <b>Share with Organizations</b> there emails each organization&apos;s status to
-            its ISSM and ISSO.
+            <b>Contact Organizations</b> offers <b>Email Each Organization&apos;s Users</b>: BCC batches holding one
+            organization&apos;s users each, for organizations emailed directly. It also prepares one Organization Notice
+            per organization that turned off Direct User Email, at its group email. Check{' '}
+            <b>Include All Overdue and Missing Documents</b> to have both cover every overdue or missing document
+            instead of the selected type. A BCC draft cannot be personal, so it lists the documents found in that batch
+            and asks each user to check which apply to them; each User Record records only that user&apos;s own
+            documents. <b>Share with Organizations</b> there emails each organization&apos;s status to its ISSM and
+            ISSO.
           </li>
           <li>
             <b>Contact All Users</b> prepares a general message to every active user. The filters do not apply to it.
+            Check <b>Batch by Organization</b> to send each organization its own batch, with a group-emailed
+            organization&apos;s group email in its own batch.
           </li>
         </ul>
         <ol>

@@ -21,7 +21,7 @@ test('Contact Users offers individual users, organizations, and all users as sep
   assert.match(automation, /\{view==='individual'&&<><h3>/);
   assert.match(
     automation,
-    /\{view==='organizations'&&<>\{policies\.length\?<section className="organization-notices"/
+    /\{view==='organizations'&&<><label className="checkbox">[\s\S]*?\{policies\.length\?<section className="organization-notices"/
   );
   assert.match(automation, /\{view==='all'&&<AllUsersEmail /);
 });
