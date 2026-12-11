@@ -40,7 +40,7 @@ import type {SessionChangeSummary} from './components/SessionChangeIndicator';
 import {OperatorDashboardHeader} from './components/OperatorDashboardHeader';
 import {configureRecognitionAliasBridge} from './components/RenamerReview';
 import type {RestoreCandidate, RestoreDrillResult} from './components/RecoveryPanel';
-import {DirectoryPagination, Status, SyncScopeModal} from './components/TrackerViewParts';
+import {DirectoryPagination, SyncScopeModal} from './components/TrackerViewParts';
 import {OutlookIntakePanel} from './components/OutlookIntakePanel';
 
 import {createAuditAnchorReceipt} from './audit-anchor';
@@ -109,16 +109,7 @@ import {
   zipFilenameNeedsRework
 } from './filename-utils';
 
-import {
-  daysOverdueFor,
-  daysUntilDueFor,
-  directoryStatusFor,
-  exceptionFor,
-  newestArtifactFor,
-  newestMatch,
-  requiredKinds,
-  statusFor
-} from './user-status-utils';
+import {directoryStatusFor, newestArtifactFor, newestMatch, requiredKinds, statusFor} from './user-status-utils';
 import {indexEvidenceByIdentity, matchingEvidenceForUser} from './evidence-match-utils';
 
 import {
@@ -200,13 +191,7 @@ import type {Artifact, ChangeRecord, RecognitionAlias, SystemRecord, UserRecord}
 import {saarRequestLimit, withinSaarRequestLimit, type SaarRequest} from './domain/saar-requests';
 import {decodeTrackerManifest, stripDemoData} from './application/manifest-service';
 
-import {
-  calendarDateIn,
-  calendarDateLabel,
-  complianceTimeZoneFor,
-  isValidTimeZone,
-  registerSystemTimeZones
-} from './compliance-time-zone';
+import {calendarDateIn, complianceTimeZoneFor, isValidTimeZone, registerSystemTimeZones} from './compliance-time-zone';
 import {approvedNewUserRecord} from './sync-review-utils';
 import {SystemTimeZoneGate} from './components/TimeZonePrompt';
 import {OrganizationContactsModal} from './components/OrganizationsModal';
@@ -214,7 +199,7 @@ import {OrganizationStatusModal} from './components/OrganizationStatusModal';
 import {describeSystemEdit, systemEditIsUnchanged} from './application/system-edit';
 import {dashboardStats, issueItemsLabel} from './application/dashboard-stats';
 import {StorageHealthCard} from './components/StorageHealthCard';
-import {ComplianceBadge} from './components/ComplianceBadge';
+import {DirectoryRow} from './components/DirectoryRow';
 import {ShareWithOrganizationsModal} from './components/ShareWithOrganizationsModal';
 import type {ContactView} from './components/MessageAutomation';
 import {complianceFilterAll, complianceLabels, matchesComplianceFilter} from './application/user-compliance';
@@ -1764,6 +1749,11 @@ export default function Home() {
       ? selectedColumns.filter(([, kind]) => visible.some(u => requirementAppliesToUser(u, kind)))
       : selectedColumns;
   }, [visible, visibleColumnKinds]);
+  // Stable, so memoized directory rows do not re-render just because the page did.
+  const openDirectoryUser = useCallback((u: UserRecord) => {
+    setActiveUser(u);
+    setModal('user');
+  }, []);
   const directoryPage = useMemo(
     () => paginateItems(visible, directoryPageIndex, directoryPageSize(directoryRowsPerPage)),
     [visible, directoryPageIndex, directoryRowsPerPage]
@@ -5965,10 +5955,6 @@ export default function Home() {
     setSystems(nextSystems);
     return true;
   }
-  function openUser(u: UserRecord) {
-    setActiveUser(u);
-    setModal('user');
-  }
   function openMessages(state: NotificationState) {
     if (accessMode === 'read-only') {
       setStatusFilter(state);
@@ -7190,7 +7176,7 @@ export default function Home() {
         pendingSync.reworkCandidates.length +
         pendingSync.collisionCandidates.length
       : 0,
-    directoryAsOf = new Date(),
+    directoryAsOfMinute = Math.floor(Date.now() / 60_000),
     canWrite = accessModeCanWrite(accessMode) && sessionState === 'active',
     displayedSessionSummary: SessionChangeSummary =
       processing?.state === 'running' && processing.title === 'Commit Session'
@@ -7430,72 +7416,14 @@ export default function Home() {
             </thead>
             <tbody>
               {directoryPage.items.map(u => (
-                <tr key={u.id}>
-                  <td>
-                    <button className="user-link" onClick={() => openUser(u)}>
-                      {u.last}, {u.first} {u.middle}
-                    </button>
-                    <small>
-                      {u.email || (
-                        <span className="status missing">Official Email Missing · Manual Entry Required</span>
-                      )}
-                    </small>
-                  </td>
-                  <td>
-                    <span className={`status ${u.disabled ? 'missing' : 'current'}`}>
-                      {u.disabled ? 'Disabled' : 'Active'}
-                    </span>
-                  </td>
-                  <td>
-                    <ComplianceBadge user={u} asOf={directoryAsOf} />
-                  </td>
-                  <td>{u.organization}</td>
-                  <td>
-                    <div className="tags">
-                      {u.roles.map(r => (
-                        <span key={r}>{r}</span>
-                      ))}
-                    </div>
-                  </td>
-                  {roleFilter !== 'General' && (
-                    <td>
-                      {u.privilegedTypes.length ? (
-                        <div className="tags">
-                          {u.privilegedTypes.map(type => (
-                            <span key={type}>{type}</span>
-                          ))}
-                        </div>
-                      ) : (
-                        <span>—</span>
-                      )}
-                    </td>
-                  )}
-                  {shownColumns.map(([, kind]) => {
-                    if (!requirementAppliesToUser(u, kind))
-                      return (
-                        <td key={kind}>
-                          <span className="status not-applicable">N/A</span>
-                        </td>
-                      );
-                    const status = statusFor(u, kind, directoryAsOf),
-                      exception = u.disabled ? undefined : exceptionFor(u, kind, directoryAsOf);
-                    return (
-                      <td key={kind}>
-                        <Status
-                          kind={kind}
-                          value={status}
-                          days={status === 'Overdue' ? daysOverdueFor(u, kind, directoryAsOf) : undefined}
-                          dueDays={status === 'Current' ? daysUntilDueFor(u, kind, directoryAsOf) : undefined}
-                        />
-                        {exception && (
-                          <small className="exception-note">
-                            Exception through {calendarDateLabel(exception.expiresOn)}
-                          </small>
-                        )}
-                      </td>
-                    );
-                  })}
-                </tr>
+                <DirectoryRow
+                  key={u.id}
+                  user={u}
+                  columns={shownColumns}
+                  showPrivilegedTypes={roleFilter !== 'General'}
+                  asOfMinute={directoryAsOfMinute}
+                  onOpen={openDirectoryUser}
+                />
               ))}
             </tbody>
           </table>

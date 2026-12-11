@@ -159,3 +159,19 @@ test('the launcher reuses verified work only while the bytes are unchanged', () 
   );
   assert.match(helpers, /\[ThreadStatic\] private static SHA256 threadSha256;/);
 });
+
+test('directory rows are memoized and evaluated at a whole minute, and Sync batches its Incomplete audit lines', () => {
+  const page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8'),
+    row = readSource(new URL('../app/components/DirectoryRow.tsx', import.meta.url), 'utf8'),
+    storage = readSource(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8'),
+    helpers = readSource(new URL('../portable-launcher/PortableSpeedHelpers.cs', import.meta.url), 'utf8');
+  assert.match(row, /export const DirectoryRow=memo\(function DirectoryRow/);
+  assert.match(row, /const asOf=new Date\(asOfMinute\*60_000\)/);
+  assert.match(page, /directoryAsOfMinute=Math\.floor\(Date\.now\(\)\/60_000\)/);
+  assert.match(page, /const openDirectoryUser=useCallback\(/);
+  assert.doesNotMatch(page, /directoryAsOf=new Date\(\)/);
+  assert.match(storage, /AppendPreservedIncompleteAudits\(systemId, root, preservedAudits, errors\);/);
+  assert.doesNotMatch(storage, /hash = Sha256Bytes\(File\.ReadAllBytes\(source\)\)/);
+  assert.match(helpers, /AppendAuditBatch\(systemId, batch\.Select\(item => item\.Item1\)\.ToArray\(\)\);/);
+  assert.match(helpers, /item\.Item3\["auditRecorded"\] = true;/);
+});

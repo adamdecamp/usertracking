@@ -1,5 +1,5 @@
 import type {UserRecord} from '../domain/tracker-models.ts';
-import {complianceOn, recordCompliance} from '../domain/compliance-log.ts';
+import {recordCompliance} from '../domain/compliance-log.ts';
 import {requirementDueDate} from '../compliance-rules.ts';
 import {
   calendarDateIn,
@@ -113,21 +113,33 @@ export function complianceTrend(users: readonly UserRecord[], months: number, no
     today = calendarDateIn(now, zone),
     endDay = dayNumberOfCalendarDate(today)!,
     startDay = dayNumberOfCalendarDate(monthsBefore(today, months))!;
-  const prepared = users.filter(user => !user.disabled).map(user => ({user, documents: currentDocuments(user)}));
+  // Each user's log is sorted by day and the weeks run forward, so one pointer per user walks the log once
+  // across all weeks: the same state complianceOn gives for each day, without rescanning the log every week.
+  const prepared = users
+    .filter(user => !user.disabled)
+    .map(user => ({
+      user,
+      documents: currentDocuments(user),
+      log: user.complianceLog ?? [],
+      next: 0,
+      recorded: undefined as boolean | undefined
+    }));
   const days: number[] = [];
   for (let day = endDay; day >= startDay; day -= 7) days.unshift(day);
   const points = days.map((day): TrendPoint => {
     const date = dateOfDay(day);
     let known = 0,
       compliant = 0;
-    for (const {user, documents} of prepared) {
+    for (const item of prepared) {
+      const {user, documents, log} = item;
+      while (item.next < log.length && log[item.next].on <= date) item.recorded = log[item.next++].compliant;
       let state: boolean | undefined;
       if (day === endDay) state = userIsCompliant(user, now);
       else if (
         documents.some(item => item && item.documentDay <= day && item.dueDay !== undefined && item.dueDay < day)
       )
         state = false;
-      else state = complianceOn(user.complianceLog, date);
+      else state = item.recorded;
       if (state === undefined) continue;
       known++;
       if (state) compliant++;
