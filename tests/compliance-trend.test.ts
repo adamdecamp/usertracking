@@ -244,3 +244,29 @@ test('the database format carries the history: decoded strictly, validated by th
   );
   assert.match(merge, /CombinedComplianceLog\(localItem, sharedItem\)/);
 });
+
+test('the weekly sweep gives each past week the same state complianceOn reads from the log', () => {
+  const now = new Date('2026-06-15T12:00:00Z'),
+    logs = [
+      [
+        {on: '2025-11-01', compliant: true},
+        {on: '2026-01-10', compliant: false},
+        {on: '2026-01-12', compliant: true},
+        {on: '2026-04-03', compliant: false}
+      ],
+      [{on: '2026-03-01', compliant: true}],
+      [],
+      [
+        {on: '2026-02-02', compliant: false},
+        {on: '2026-02-09', compliant: true}
+      ]
+    ],
+    users = logs.map((log, index) => user(`w${index}`, {}, {complianceLog: log}));
+  const trend = complianceTrend(users, 12, now);
+  for (const point of trend.points.slice(0, -1)) {
+    const states = users.map(item => complianceOn(item.complianceLog, point.date)).filter(state => state !== undefined);
+    assert.equal(point.known, states.length, point.date);
+    assert.equal(point.compliant, states.filter(Boolean).length, point.date);
+  }
+  assert.doesNotMatch(read('../app/application/compliance-trend.ts'), /complianceOn\(/);
+});

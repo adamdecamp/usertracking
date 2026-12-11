@@ -2277,12 +2277,7 @@ internal sealed partial class PortableStorage : IDisposable
             extension = filename.EndsWith(".pdf.zip", StringComparison.OrdinalIgnoreCase) ? ".pdf.zip" : ".zip",
             stem = filename.Substring(0, filename.Length - extension.Length),
             directory = Path.GetDirectoryName(item.Destination);
-        stem = Regex.Replace(
-            stem,
-            @"_CONFLICT_[A-F0-9]{8,64}(?:_[0-9]{1,3})?$",
-            "",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
-        );
+        stem = ConflictSuffix.Replace(stem, "");
         foreach (int hashLength in new[] { 8, 16, 32, 64 })
         {
             string conflict = FitFilenameForDirectory(
@@ -4846,36 +4841,11 @@ internal sealed partial class PortableStorage : IDisposable
     {
         string value = NormalizeMonthNames(filename ?? "");
         var candidates = new List<Tuple<int, DateTime>>();
-        AddEvidenceDates(
-            candidates,
-            value,
-            @"(?<![A-Za-z0-9])(0[1-9]|[12][0-9]|3[01])(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)((?:19|20)[0-9]{2})(?![A-Za-z0-9])",
-            "ddMMMyyyy"
-        );
-        AddEvidenceDates(
-            candidates,
-            value,
-            @"(?<![A-Za-z0-9])(0?[1-9]|[12][0-9]|3[01])[-_., ]+(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[-_., ]+((?:19|20)[0-9]{2})(?![A-Za-z0-9])",
-            "d-MMM-yyyy"
-        );
-        AddEvidenceDates(
-            candidates,
-            value,
-            @"(?<![A-Za-z0-9])(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[-_., ]*(0?[1-9]|[12][0-9]|3[01])[-_., ]*((?:19|20)[0-9]{2})(?![A-Za-z0-9])",
-            "MMM-d-yyyy"
-        );
-        AddEvidenceDates(
-            candidates,
-            value,
-            @"(?<![A-Za-z0-9])((?:19|20)[0-9]{2})[-_., ]*(0[1-9]|1[0-2])[-_., ]*(0[1-9]|[12][0-9]|3[01])(?![A-Za-z0-9])",
-            "yyyy-MM-dd"
-        );
-        AddEvidenceDates(
-            candidates,
-            value,
-            @"(?<![A-Za-z0-9])(0[1-9]|1[0-2])[-_., ]*(0[1-9]|[12][0-9]|3[01])[-_., ]*((?:19|20)[0-9]{2})(?![A-Za-z0-9])",
-            "MM-dd-yyyy"
-        );
+        AddEvidenceDates(candidates, value, EvidenceDateDayMonthYear, "ddMMMyyyy");
+        AddEvidenceDates(candidates, value, EvidenceDateSeparatedDayMonthYear, "d-MMM-yyyy");
+        AddEvidenceDates(candidates, value, EvidenceDateMonthDayYear, "MMM-d-yyyy");
+        AddEvidenceDates(candidates, value, EvidenceDateIso, "yyyy-MM-dd");
+        AddEvidenceDates(candidates, value, EvidenceDateUs, "MM-dd-yyyy");
         if (candidates.Count == 0)
             return null;
         return candidates.OrderByDescending(item => item.Item1).First().Item2.Date;
@@ -4898,25 +4868,20 @@ internal sealed partial class PortableStorage : IDisposable
             { "NOVEMBER", "NOV" },
             { "DECEMBER", "DEC" },
         };
-        return Regex.Replace(
-            value,
-            "JANUARY|FEBRUARY|SEPTEMBER|NOVEMBER|DECEMBER|OCTOBER|AUGUST|MARCH|APRIL|JUNE|JULY|SEPT",
-            match => aliases[match.Value],
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
-        );
+        return LongMonthNames.Replace(value, match => aliases[match.Value]);
     }
 
     private static void AddEvidenceDates(
         List<Tuple<int, DateTime>> candidates,
         string value,
-        string pattern,
+        Regex pattern,
         string format
     )
     {
-        foreach (Match match in Regex.Matches(value, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        foreach (Match match in pattern.Matches(value))
         {
             DateTime date;
-            string token = Regex.Replace(match.Value, "[-_., ]+", "-"),
+            string token = EvidenceDateSeparators.Replace(match.Value, "-"),
                 effectiveFormat = token.IndexOf('-') >= 0 ? format : format.Replace("-", "");
             if (
                 DateTime.TryParseExact(
@@ -4952,11 +4917,7 @@ internal sealed partial class PortableStorage : IDisposable
         string stem = filename.Substring(0, filename.Length - extension.Length),
             hash = Sha256(filename).Substring(0, 12).ToUpperInvariant();
         int content = available - extension.Length - hash.Length - 2;
-        Match conflict = Regex.Match(
-            stem,
-            @"_CONFLICT_[A-F0-9]{8,64}(?:_[0-9]{1,3})?$",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
-        );
+        Match conflict = ConflictSuffix.Match(stem);
         int requiredTail = conflict.Success ? conflict.Length : 0,
             tailLength = Math.Min(stem.Length, Math.Max(requiredTail, Math.Min(32, content / 2))),
             headLength = content - tailLength;
@@ -5038,6 +4999,7 @@ internal sealed partial class PortableStorage : IDisposable
             var compressed = new List<Dictionary<string, object>>();
             var deleted = new List<Dictionary<string, object>>();
             var preserved = new List<Dictionary<string, object>>();
+            var preservedAudits = new List<Tuple<string, string, Dictionary<string, object>>>();
             var pending = new Stack<Tuple<string, int, bool, bool, bool, bool>>();
             pending.Push(Tuple.Create(scanRoot, 0, false, false, false, false));
             int scanned = 0,
@@ -5119,39 +5081,26 @@ internal sealed partial class PortableStorage : IDisposable
                         try
                         {
                             string relative = Relative(root, source).Replace(Path.DirectorySeparatorChar, '/'),
-                                hash = Sha256Bytes(File.ReadAllBytes(source));
-                            bool auditRecorded = false;
-                            try
+                                hash = StreamedFileSha256(source);
+                            var record = new Dictionary<string, object>
                             {
-                                AppendAudit(
-                                    systemId,
+                                { "source", relative },
+                                { "sha256", hash },
+                                { "reason", "Operator-marked Incomplete evidence preserved for manual review" },
+                                { "auditRecorded", false },
+                            };
+                            preserved.Add(record);
+                            // One batched audit write after the scan instead of one chain verification per file.
+                            preservedAudits.Add(
+                                Tuple.Create(
                                     "PRESERVE OPERATOR-MARKED INCOMPLETE EVIDENCE: "
                                         + relative
                                         + "; SHA-256 "
                                         + hash
-                                        + "; reason Automatic file deletion is prohibited; operator review required"
-                                );
-                                auditRecorded = true;
-                            }
-                            catch (Exception auditError)
-                            {
-                                errors.Add(
-                                    RetentionError(
-                                        root,
-                                        source,
-                                        "Incomplete evidence was preserved, but its tamper-evident audit entry failed: "
-                                            + CleanLine(auditError.Message, 220)
-                                    )
-                                );
-                            }
-                            preserved.Add(
-                                new Dictionary<string, object>
-                                {
-                                    { "source", relative },
-                                    { "sha256", hash },
-                                    { "reason", "Operator-marked Incomplete evidence preserved for manual review" },
-                                    { "auditRecorded", auditRecorded },
-                                }
+                                        + "; reason Automatic file deletion is prohibited; operator review required",
+                                    source,
+                                    record
+                                )
                             );
                         }
                         catch (Exception error)
@@ -5412,6 +5361,7 @@ internal sealed partial class PortableStorage : IDisposable
                     pending.Push(Tuple.Create(directory, current.Item2 + 1, false, false, false, false));
                 }
             }
+            AppendPreservedIncompleteAudits(systemId, root, preservedAudits, errors);
             if (!fastDaily)
             {
                 Directory.CreateDirectory(systemDirectory);
@@ -5584,21 +5534,12 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static bool IsDisabledSaarFilename(string filename)
     {
-        return IsSaarFilename(filename)
-            && Regex.IsMatch(
-                filename ?? "",
-                @"(?:^|[^A-Za-z0-9])DISABLED(?:[^A-Za-z0-9]|$)",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
-            );
+        return IsSaarFilename(filename) && DisabledMarker.IsMatch(filename ?? "");
     }
 
     private static bool IsOperatorMarkedIncomplete(string filename)
     {
-        return Regex.IsMatch(
-            filename ?? "",
-            @"(?:^|[^A-Za-z0-9])INCOMPLETE(?:[^A-Za-z0-9]|$)",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
-        );
+        return IncompleteMarker.IsMatch(filename ?? "");
     }
 
     private static bool IsRootControlFile(string root, string path)
