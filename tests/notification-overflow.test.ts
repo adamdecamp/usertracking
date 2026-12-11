@@ -30,3 +30,21 @@ test('two or more notices offer Dismiss All, which clears every notice at once',
   assert.match(center, /onClick=\{\(\)=>\{setItems\(\[\]\);setHeld\(\[\]\)\}\}/);
   assert.match(rule('.notification-dismiss-all'), /pointer-events:auto;position:sticky;top:0/);
 });
+
+// A pop-up window scrolls when its content is taller than the screen. Its close button must stay pinned to the top
+// instead of scrolling away, and the full-screen gates (session lock, access choice, last logon notice) must scroll
+// so their buttons can be reached on a short window.
+test('a pop-up window close button stays pinned while its content scrolls', () => {
+  assert.match(rule('.modal>.close'), /position:sticky;top:-14px;right:auto;z-index:2;float:right/);
+  assert.match(rule('.evidence-modal>.close'), /position:absolute;float:none;margin:0/);
+});
+
+test('the session lock, access choice and last logon notice scroll on a short window', () => {
+  const gates = rule('.session-lock,.access-mode-gate,.last-logon-notice');
+  assert.match(gates, /overflow-y:auto/);
+  assert.match(gates, /align-items:safe center/);
+  // The shared rule must come after each gate's own place-items, or that shorthand would reset the safe centering.
+  const shared = css.indexOf('.session-lock,.access-mode-gate,.last-logon-notice{');
+  for (const gate of ['.session-lock{', '.access-mode-gate{', '.last-logon-notice{'])
+    assert.ok(css.indexOf(gate) < shared, `${gate} comes before the shared scroll rule`);
+});
