@@ -6983,6 +6983,8 @@ internal sealed partial class PortableStorage : IDisposable
             AuditState state = VerifyAuditChain(directory);
             EnsureAuditAnchor(directory, state);
             SaveAuditCheckpoint(directory, state);
+            if (state.Recent.Count > 500)
+                state.Recent.RemoveRange(0, state.Recent.Count - 500);
             state.Recent.Reverse();
             return json.Serialize(
                 new Dictionary<string, object>
@@ -7259,11 +7261,7 @@ internal sealed partial class PortableStorage : IDisposable
             path = Path.Combine(LocalPerformanceCacheDirectory(root, "Audit"), LocalAuditCheckpointFilename);
             if (!File.Exists(path) || new FileInfo(path).Length <= 0 || new FileInfo(path).Length > 10L * 1024 * 1024)
                 return null;
-            byte[] clear = ProtectedData.Unprotect(
-                File.ReadAllBytes(path),
-                AuditCheckpointEntropy(),
-                DataProtectionScope.CurrentUser
-            );
+            byte[] clear = UnprotectAuditCheckpoint(path, File.ReadAllBytes(path));
             Dictionary<string, object> envelope = ObjectDictionary(
                 json.DeserializeObject(new UTF8Encoding(false, true).GetString(clear))
             );
@@ -7377,11 +7375,11 @@ internal sealed partial class PortableStorage : IDisposable
             path = Path.Combine(directory, LocalAuditSigningKeyFilename);
         if (File.Exists(path))
         {
-            byte[] clear = ProtectedData.Unprotect(
-                File.ReadAllBytes(path),
-                AuditSigningKeyEntropy(),
-                DataProtectionScope.CurrentUser
-            );
+            byte[] protectedKey = File.ReadAllBytes(path),
+                clear = CachedAuditClear(path, protectedKey);
+            if (clear != null)
+                return clear;
+            clear = ProtectedData.Unprotect(protectedKey, AuditSigningKeyEntropy(), DataProtectionScope.CurrentUser);
             using (var probe = new RSACryptoServiceProvider())
             {
                 probe.PersistKeyInCsp = false;
@@ -7391,6 +7389,7 @@ internal sealed partial class PortableStorage : IDisposable
                         "The local audit signing key does not contain its private component."
                     );
             }
+            RememberAuditClear(path, protectedKey, clear);
             return clear;
         }
         byte[] privateBlob;
@@ -7501,11 +7500,7 @@ internal sealed partial class PortableStorage : IDisposable
         {
             if (!File.Exists(path))
                 return AuditGenesisHash;
-            byte[] clear = ProtectedData.Unprotect(
-                File.ReadAllBytes(path),
-                AuditCheckpointEntropy(),
-                DataProtectionScope.CurrentUser
-            );
+            byte[] clear = UnprotectAuditCheckpoint(path, File.ReadAllBytes(path));
             Dictionary<string, object> envelope = ObjectDictionary(
                 json.DeserializeObject(new UTF8Encoding(false, true).GetString(clear))
             );
@@ -7689,8 +7684,9 @@ internal sealed partial class PortableStorage : IDisposable
                             { "entryHash", entryHash },
                         }
                     );
-                    if (state.Recent.Count > 500)
-                        state.Recent.RemoveAt(0);
+                    // Trimmed in bulk rather than once per entry; ReadAuditLogs keeps the newest 500.
+                    if (state.Recent.Count > 1000)
+                        state.Recent.RemoveRange(0, state.Recent.Count - 500);
                     fileEntries++;
                 }
             }
