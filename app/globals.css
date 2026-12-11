@@ -346,6 +346,17 @@ td small,
   background: transparent;
   font-size: 27px;
 }
+/* A tall window scrolls; the close button stays pinned to its top corner instead of scrolling away. */
+.modal > .close {
+  position: sticky;
+  top: -14px;
+  right: auto;
+  z-index: 2;
+  float: right;
+  margin: -14px -12px 0 8px;
+  border-radius: 8px;
+  background: inherit;
+}
 .form-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -851,6 +862,14 @@ td small,
   place-items: center;
   padding: 24px;
   background: #07110de8;
+}
+/* Full-screen gates scroll on a short window so their buttons stay reachable; safe centering never clips the top. */
+.session-lock,
+.access-mode-gate,
+.last-logon-notice {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  align-items: safe center;
 }
 .last-logon-card {
   width: min(560px, 100%);
@@ -1632,6 +1651,9 @@ td small,
   border-radius: 0;
 }
 .evidence-modal > .close {
+  position: absolute;
+  float: none;
+  margin: 0;
   z-index: 2;
   right: 12px;
   top: 8px;
@@ -2573,7 +2595,20 @@ summary:focus-visible,
   display: grid;
   gap: 10px;
   width: min(430px, calc(100vw - 44px));
+  /* Errors stay until dismissed, so a stack of them scrolls instead of pushing close buttons off screen. */
+  max-height: calc(100vh - 44px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   pointer-events: none;
+}
+.notification-dismiss-all {
+  pointer-events: auto;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  justify-self: end;
+  padding: 6px 10px;
+  font-size: 12px;
 }
 .notification {
   pointer-events: auto;
@@ -2599,13 +2634,20 @@ summary:focus-visible,
   justify-content: space-between;
   gap: 12px;
 }
+.notification > div strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .notification > div button {
+  flex-shrink: 0;
+  align-self: flex-start;
   border: 0;
   padding: 0 4px;
   background: transparent;
   font-size: 20px;
 }
 .notification p {
+  overflow-wrap: anywhere;
   margin: 7px 0 0;
   line-height: 1.4;
   font-size: 13px;
@@ -2619,6 +2661,7 @@ summary:focus-visible,
   font-weight: 800;
 }
 .notification pre {
+  overflow-wrap: anywhere;
   max-height: 220px;
   overflow: auto;
   white-space: pre-wrap;

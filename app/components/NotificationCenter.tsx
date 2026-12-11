@@ -67,6 +67,18 @@ export function NotificationCenter() {
     );
   return (
     <aside className="notification-center" aria-label="Notifications">
+      {items.length > 1 && (
+        <button
+          type="button"
+          className="notification-dismiss-all"
+          onClick={() => {
+            setItems([]);
+            setHeld([]);
+          }}
+        >
+          Dismiss All ({items.length})
+        </button>
+      )}
       {items.map(item => {
         const lines = item.message.split(/\r?\n/).filter(Boolean),
           summary = notificationSummary(item.title, lines) ?? item.message,
