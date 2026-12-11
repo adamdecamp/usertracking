@@ -199,6 +199,7 @@ import {OrganizationStatusModal} from './components/OrganizationStatusModal';
 import {describeSystemEdit, systemEditIsUnchanged} from './application/system-edit';
 import {dashboardStats, issueItemsLabel} from './application/dashboard-stats';
 import {StorageHealthCard} from './components/StorageHealthCard';
+import {waitForIdle} from './idle-wait';
 import {DirectoryRow} from './components/DirectoryRow';
 import {ShareWithOrganizationsModal} from './components/ShareWithOrganizationsModal';
 import type {ContactView} from './components/MessageAutomation';
@@ -1611,6 +1612,8 @@ export default function Home() {
           void (async () => {
             try {
               setSessionChangeSummary({state: 'checking'});
+              // Serializing the whole system can take tens of milliseconds, so it waits for an idle moment.
+              if (!(await waitForIdle(controller.signal))) return;
               const {stateHash} = await systemCommitState(systems, users, effectiveSelected);
               if (isPortableRoot(root)) {
                 const response = await portableRequest(root, 'workspace-status', {

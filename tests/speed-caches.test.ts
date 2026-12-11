@@ -175,3 +175,34 @@ test('directory rows are memoized and evaluated at a whole minute, and Sync batc
   assert.match(helpers, /AppendAuditBatch\(systemId, batch\.Select\(item => item\.Item1\)\.ToArray\(\)\);/);
   assert.match(helpers, /item\.Item3\["auditRecorded"\] = true;/);
 });
+
+test('waitForIdle resolves once the browser is idle and resolves false when the check is abandoned', async () => {
+  const {waitForIdle} = await import('../app/idle-wait.ts');
+  assert.equal(await waitForIdle(new AbortController().signal), true);
+  const stopped = new AbortController();
+  stopped.abort();
+  assert.equal(await waitForIdle(stopped.signal), false);
+  const later = new AbortController(),
+    pending = waitForIdle(later.signal);
+  later.abort();
+  assert.equal(await pending, false);
+  const page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8');
+  assert.match(
+    page,
+    /if\(!\(await waitForIdle\(controller\.signal\)\)\)return;const\{stateHash\}=await systemCommitState\(systems,users,effectiveSelected\)/
+  );
+});
+
+test('hot filename patterns are compiled once, and mapped Full Rescan reads metadata several files at a time', () => {
+  const helpers = readSource(new URL('../portable-launcher/PortableSpeedHelpers.cs', import.meta.url), 'utf8'),
+    storage = readSource(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8'),
+    evidence = readSource(new URL('../app/evidence-storage.ts', import.meta.url), 'utf8');
+  assert.match(helpers, /RegexOptions\.IgnoreCase \| RegexOptions\.CultureInvariant \| RegexOptions\.Compiled/);
+  for (const name of ['IncompleteMarker', 'DisabledMarker', 'ConflictSuffix', 'LongMonthNames', 'EvidenceDateIso'])
+    assert.match(helpers, new RegExp(`private static readonly Regex ${name} = new Regex\\(`));
+  assert.match(storage, /return IncompleteMarker\.IsMatch\(filename \?\? ""\);/);
+  assert.match(storage, /foreach \(Match match in pattern\.Matches\(value\)\)/);
+  assert.doesNotMatch(storage, /Regex\.Matches\(value, pattern/);
+  assert.match(evidence, /metadata=await mapWithConcurrency\(files,8,/);
+  assert.match(evidence, /for\(const\[index,\{path,filename,ref\}\] of files\.entries\(\)\)/);
+});

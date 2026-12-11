@@ -15,6 +15,49 @@ using System.Text.RegularExpressions;
 internal sealed partial class PortableStorage
 {
     // One hasher per thread, reused across calls; ComputeHash resets it each time, so results are unchanged.
+
+    // Filename patterns run for every file a Sync or directory pass reads. .NET's static Regex cache holds only 15
+    // patterns, so these are built once and compiled; each keeps the exact pattern and options it had inline.
+    private const RegexOptions FilenamePatternOptions =
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled;
+    private static readonly Regex EvidenceDateDayMonthYear = new Regex(
+        @"(?<![A-Za-z0-9])(0[1-9]|[12][0-9]|3[01])(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)((?:19|20)[0-9]{2})(?![A-Za-z0-9])",
+        FilenamePatternOptions
+    );
+    private static readonly Regex EvidenceDateSeparatedDayMonthYear = new Regex(
+        @"(?<![A-Za-z0-9])(0?[1-9]|[12][0-9]|3[01])[-_., ]+(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[-_., ]+((?:19|20)[0-9]{2})(?![A-Za-z0-9])",
+        FilenamePatternOptions
+    );
+    private static readonly Regex EvidenceDateMonthDayYear = new Regex(
+        @"(?<![A-Za-z0-9])(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[-_., ]*(0?[1-9]|[12][0-9]|3[01])[-_., ]*((?:19|20)[0-9]{2})(?![A-Za-z0-9])",
+        FilenamePatternOptions
+    );
+    private static readonly Regex EvidenceDateIso = new Regex(
+        @"(?<![A-Za-z0-9])((?:19|20)[0-9]{2})[-_., ]*(0[1-9]|1[0-2])[-_., ]*(0[1-9]|[12][0-9]|3[01])(?![A-Za-z0-9])",
+        FilenamePatternOptions
+    );
+    private static readonly Regex EvidenceDateUs = new Regex(
+        @"(?<![A-Za-z0-9])(0[1-9]|1[0-2])[-_., ]*(0[1-9]|[12][0-9]|3[01])[-_., ]*((?:19|20)[0-9]{2})(?![A-Za-z0-9])",
+        FilenamePatternOptions
+    );
+    private static readonly Regex EvidenceDateSeparators = new Regex("[-_., ]+", FilenamePatternOptions);
+    private static readonly Regex LongMonthNames = new Regex(
+        "JANUARY|FEBRUARY|SEPTEMBER|NOVEMBER|DECEMBER|OCTOBER|AUGUST|MARCH|APRIL|JUNE|JULY|SEPT",
+        FilenamePatternOptions
+    );
+    private static readonly Regex DisabledMarker = new Regex(
+        @"(?:^|[^A-Za-z0-9])DISABLED(?:[^A-Za-z0-9]|$)",
+        FilenamePatternOptions
+    );
+    private static readonly Regex IncompleteMarker = new Regex(
+        @"(?:^|[^A-Za-z0-9])INCOMPLETE(?:[^A-Za-z0-9]|$)",
+        FilenamePatternOptions
+    );
+    private static readonly Regex ConflictSuffix = new Regex(
+        @"_CONFLICT_[A-F0-9]{8,64}(?:_[0-9]{1,3})?$",
+        FilenamePatternOptions
+    );
+
     [ThreadStatic]
     private static SHA256 threadSha256;
 
