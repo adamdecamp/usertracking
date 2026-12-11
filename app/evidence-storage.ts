@@ -1668,7 +1668,9 @@ export async function archiveFlattenedSaars(
   root: StorageRoot,
   evidence: ScannedEvidence[],
   signal: AbortSignal,
-  onProgress?: (processed: number, total: number, filename: string) => void
+  onProgress?: (processed: number, total: number, filename: string) => void,
+  /** Whether this Sync's content check already found the form fillable; undefined reads the file. */
+  knownFillable?: (item: ScannedEvidence) => boolean | undefined
 ): Promise<FlattenedSaarArchiveResult> {
   const candidates = evidence.filter(item => requiresSaarFormClassification(item.filename)),
     result: FlattenedSaarArchiveResult = {archived: [], compressed: [], errors: [], removedPaths: new Set<string>()};
@@ -1678,6 +1680,8 @@ export async function archiveFlattenedSaars(
     4,
     async item => {
       try {
+        const fillable = knownFillable?.(item);
+        if (fillable !== undefined) return {item, flattened: !fillable};
         const {bytes} = await readEvidencePayload(item.ref, signal, 20000, item.filename),
           inspected = inspectEvidenceBytes(item.filename, bytes),
           fields = await readSaarFormFields(inspected.pdfBytes);

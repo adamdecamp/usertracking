@@ -34,9 +34,14 @@ export type EvidenceCheck = {
 
 /** Lowercase hex SHA-256, the same value as sha256Bytes in backup-utils, without loading that module into the worker. */
 export async function sha256Digest(value: Uint8Array) {
-  const copy = new Uint8Array(value.byteLength);
-  copy.set(value);
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', copy.buffer);
+  // Web Crypto copies its input itself; only a view on shared memory needs copying first.
+  let source: Uint8Array<ArrayBuffer>;
+  if (value.buffer instanceof ArrayBuffer) source = value as Uint8Array<ArrayBuffer>;
+  else {
+    source = new Uint8Array(value.byteLength);
+    source.set(value);
+  }
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', source);
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
@@ -52,10 +57,9 @@ export async function runPdfCheck(request: PdfCheckWork): Promise<EvidenceCheck 
       undefined,
       {requireSignature: !!request.requireSignature}
     );
-    const [containerSha256, pdfSha256] = await Promise.all([
-      sha256Digest(request.bytes),
-      sha256Digest(inspected.pdfBytes)
-    ]);
+    // A plain PDF is its own container, so it is hashed once.
+    const containerSha256 = await sha256Digest(request.bytes),
+      pdfSha256 = inspected.pdfBytes === request.bytes ? containerSha256 : await sha256Digest(inspected.pdfBytes);
     let saarFields: SaarFormFields | undefined;
     // A SAAR whose form cannot be read is still valid evidence; Sync reads it again later and reports why.
     if (request.readSaarFields && !encryptedPdf)

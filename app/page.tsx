@@ -1,5 +1,15 @@
 'use client';
-import {lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, Suspense} from 'react';
+import {
+  lazy,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  Suspense
+} from 'react';
 import {ComplianceTrendChart} from './components/ComplianceTrendChart';
 import {recordComplianceHistory} from './application/compliance-trend';
 import {InputError} from './input-error';
@@ -174,6 +184,7 @@ import {
   reactivationSaarEligibility,
   reconcileEvidence,
   reconciliationIncludesEvidence,
+  recordBatchIssueNotificationHistory,
   recordComplianceNotificationHistory,
   recordIndividualComplianceNotificationHistory,
   recordOrganizationNoticeHistory,
@@ -205,6 +216,7 @@ import {dashboardStats, issueItemsLabel} from './application/dashboard-stats';
 import {StorageHealthCard} from './components/StorageHealthCard';
 import {ComplianceBadge} from './components/ComplianceBadge';
 import {ShareWithOrganizationsModal} from './components/ShareWithOrganizationsModal';
+import type {ContactView} from './components/MessageAutomation';
 import {complianceFilterAll, complianceLabels, matchesComplianceFilter} from './application/user-compliance';
 import {
   SaveGenerations,
@@ -566,6 +578,7 @@ export default function Home() {
     [operatorDirectoryLoading, setOperatorDirectoryLoading] = useState(false),
     [operatorDirectoryError, setOperatorDirectoryError] = useState(''),
     [messagePreset, setMessagePreset] = useState<NotificationState>('Missing'),
+    [messageView, setMessageView] = useState<ContactView>('individual'),
     [reconciliationIssues, setReconciliationIssues] = useState<ReconciliationIssue[]>([]),
     [reconciliationLoading, setReconciliationLoading] = useState(false),
     [reconciliationError, setReconciliationError] = useState(''),
@@ -1682,48 +1695,53 @@ export default function Home() {
   useEffect(() => {
     trackerWindow().__activeSystemId = effectiveSelected;
   }, [effectiveSelected]);
+  // Typing in the search box stays responsive: the list re-filters once React has time.
+  const directoryQuery = useDeferredValue(query);
   const visible = useMemo(() => {
     const asOf = new Date();
-    return users
-      .filter(u => u.systemId === effectiveSelected && !systemsById.get(u.systemId)?.archived)
-      .filter(u => accountFilter === 'All users' || (accountFilter === 'Disabled users' ? u.disabled : !u.disabled))
-      .filter(
-        u =>
-          emailFilter === 'All email statuses' ||
-          (emailFilter === 'Official Email missing' ? !validEmail(u.email.trim()) : validEmail(u.email.trim()))
-      )
-      .filter(
-        u =>
-          saarFilter === 'All SAAR statuses' ||
-          (saarFilter === 'SAAR missing'
-            ? statusFor(u, 'SAAR', asOf) === 'Missing'
-            : statusFor(u, 'SAAR', asOf) !== 'Missing')
-      )
-      .filter(u => orgFilter === 'All organizations' || u.organization === orgFilter)
-      .filter(
-        u =>
-          affiliationFilter === 'All affiliated organizations' ||
-          u.affiliatedOrganizations.some(
-            value => value.localeCompare(affiliationFilter, undefined, {sensitivity: 'accent'}) === 0
-          )
-      )
-      .filter(u => roleFilter === 'All roles' || u.roles.includes(roleFilter))
-      .filter(
-        u =>
-          privTypeFilter === 'All privileged user types' ||
-          u.privilegedTypes.some(type => privilegedTypeMatches(type, privTypeFilter))
-      )
-      .filter(u => matchesComplianceFilter(u, complianceFilter, asOf))
-      .filter(u => userMatchesDirectoryQuery(u, query))
-      .filter(u => {
-        const required = requiredKinds(u),
-          kinds =
-            artifactFilter === 'All artifacts' ? required : required.includes(artifactFilter) ? [artifactFilter] : [];
-        return (
-          kinds.length > 0 &&
-          (statusFilter === 'All statuses' || kinds.some(k => directoryStatusFor(u, k, asOf) === statusFilter))
-        );
-      });
+    return (
+      users
+        .filter(u => u.systemId === effectiveSelected && !systemsById.get(u.systemId)?.archived)
+        .filter(u => accountFilter === 'All users' || (accountFilter === 'Disabled users' ? u.disabled : !u.disabled))
+        .filter(
+          u =>
+            emailFilter === 'All email statuses' ||
+            (emailFilter === 'Official Email missing' ? !validEmail(u.email.trim()) : validEmail(u.email.trim()))
+        )
+        .filter(u => orgFilter === 'All organizations' || u.organization === orgFilter)
+        .filter(
+          u =>
+            affiliationFilter === 'All affiliated organizations' ||
+            u.affiliatedOrganizations.some(
+              value => value.localeCompare(affiliationFilter, undefined, {sensitivity: 'accent'}) === 0
+            )
+        )
+        .filter(u => roleFilter === 'All roles' || u.roles.includes(roleFilter))
+        .filter(
+          u =>
+            privTypeFilter === 'All privileged user types' ||
+            u.privilegedTypes.some(type => privilegedTypeMatches(type, privTypeFilter))
+        )
+        // Cheap filters first; the status filters below read each remaining user's evidence.
+        .filter(u => userMatchesDirectoryQuery(u, directoryQuery))
+        .filter(
+          u =>
+            saarFilter === 'All SAAR statuses' ||
+            (saarFilter === 'SAAR missing'
+              ? statusFor(u, 'SAAR', asOf) === 'Missing'
+              : statusFor(u, 'SAAR', asOf) !== 'Missing')
+        )
+        .filter(u => matchesComplianceFilter(u, complianceFilter, asOf))
+        .filter(u => {
+          const required = requiredKinds(u),
+            kinds =
+              artifactFilter === 'All artifacts' ? required : required.includes(artifactFilter) ? [artifactFilter] : [];
+          return (
+            kinds.length > 0 &&
+            (statusFilter === 'All statuses' || kinds.some(k => directoryStatusFor(u, k, asOf) === statusFilter))
+          );
+        })
+    );
   }, [
     users,
     systemsById,
@@ -1735,7 +1753,7 @@ export default function Home() {
     affiliationFilter,
     roleFilter,
     privTypeFilter,
-    query,
+    directoryQuery,
     statusFilter,
     artifactFilter,
     complianceFilter
@@ -1787,11 +1805,13 @@ export default function Home() {
         async operationSignal => {
           throwIfSyncCancelled(operationSignal);
           await requireActiveLease(h);
-          const {stateHash, database, csv} = await systemCommitPayload(nextSystems, nextUsers, systemId, nextAliases),
+          // The state hash is checked before the database and CSV are built, so an unchanged save builds neither.
+          const {stateHash: currentHash} = await systemCommitState(nextSystems, nextUsers, systemId, nextAliases),
             knownHash = committedStateHashes.current.get(systemId),
             previousSaved = storageHealth[systemId]?.lastSaved ?? new Date().toISOString(),
             previousBackup = storageHealth[systemId]?.lastBackup ?? previousSaved;
-          if (knownHash === stateHash) return {saved: previousSaved, backup: previousBackup, unchanged: true};
+          if (knownHash === currentHash) return {saved: previousSaved, backup: previousBackup, unchanged: true};
+          const {stateHash, database, csv} = await systemCommitPayload(nextSystems, nextUsers, systemId, nextAliases);
           if (isPortableRoot(h)) {
             const commitResponse = await portableRequest(h, 'state-commit', {
                 method: 'POST',
@@ -3717,7 +3737,8 @@ export default function Home() {
           activeSaarEvidence,
           controller.signal,
           (processed, total, filename) =>
-            updateProcessing('Checking SAAR Form Structure', processed, total, filename, 'SAARs')
+            updateProcessing('Checking SAAR Form Structure', processed, total, filename, 'SAARs'),
+          item => syncDigests.current.find(item)?.saarFields?.fillable
         );
         throwIfSyncCancelled(controller.signal);
         const blockedPaths = new Set([
@@ -5956,6 +5977,12 @@ export default function Home() {
       return;
     }
     setMessagePreset(state);
+    setMessageView('individual');
+    setModal('messages');
+  }
+  function openContactUsers() {
+    setMessagePreset('Missing');
+    setMessageView('individual');
     setModal('messages');
   }
   async function recordNotificationDraft(
@@ -5963,20 +5990,23 @@ export default function Home() {
     state: NotificationState,
     artifact: string,
     batchNumber: number,
-    batchTotal: number
+    batchTotal: number,
+    issuesById?: ReadonlyMap<string, readonly NotificationIssue[]>
   ) {
     const selectedIds = new Set(userIds),
       timestamp = new Date().toISOString(),
-      nextUsers = recordComplianceNotificationHistory(
-        users,
-        selectedIds,
-        state,
-        artifact,
-        timestamp,
-        currentActor(),
-        batchNumber,
-        batchTotal
-      ),
+      nextUsers = issuesById
+        ? recordBatchIssueNotificationHistory(users, issuesById, timestamp, currentActor(), batchNumber, batchTotal)
+        : recordComplianceNotificationHistory(
+            users,
+            selectedIds,
+            state,
+            artifact,
+            timestamp,
+            currentActor(),
+            batchNumber,
+            batchTotal
+          ),
       systemIds = Array.from(new Set(nextUsers.filter(user => selectedIds.has(user.id)).map(user => user.systemId)));
     for (const systemId of systemIds) {
       const root = rootFor(systemId);
@@ -6083,7 +6113,7 @@ export default function Home() {
       nextUsers = recordIndividualComplianceNotificationHistory(users, user.id, issues, timestamp, currentActor());
     await writeSystemManifest(root, user.systemId, systems, nextUsers);
     setUsers(nextUsers);
-    setActiveUser(nextUsers.find(item => item.id === user.id) ?? user);
+    if (activeUser?.id === user.id) setActiveUser(nextUsers.find(item => item.id === user.id) ?? user);
     const updatedUser = nextUsers.find(item => item.id === user.id) ?? user;
     if (isPortableRoot(root)) {
       const response = await portableRequest(root, 'outlook-draft', {
@@ -7180,7 +7210,7 @@ export default function Home() {
               : modal === 'add'
                 ? 'Add User'
                 : modal === 'messages'
-                  ? 'Prepare Compliance Email'
+                  ? 'Contact Users'
                   : modal === 'report'
                     ? 'Compliance Snapshot'
                     : modal === 'user'
@@ -7255,6 +7285,7 @@ export default function Home() {
         onSaarForm={() => setModal('saar-form')}
         onSaarRequests={() => setModal('saar-requests')}
         onRestore={() => void openRestore()}
+        onContactUsers={openContactUsers}
         onComplianceSnapshot={() => {
           setReportPreset(undefined);
           setModal('report');
@@ -7610,14 +7641,19 @@ export default function Home() {
           {modal === 'messages' && (
             <Suspense fallback={null}>
               <MessageAutomation
-                key={`${messagePreset}:${effectiveSelected}`}
+                key={`${messagePreset}:${messageView}:${effectiveSelected}`}
                 systems={systems}
                 users={users}
                 initialState={messagePreset}
                 initialSystem={effectiveSelected}
+                initialView={messageView}
+                onShareWithOrganizations={system ? () => setModal('share') : undefined}
                 onRecordNotices={recordNotificationDraft}
                 onOrganizationNotice={async (organization, entries) =>
                   (await prepareOrganizationNoticeDraft(effectiveSelected, organization, entries)).message
+                }
+                onIndividualDraft={async (user, issues) =>
+                  (await prepareIndividualNotificationDraft(user, issues)).message
                 }
               />
             </Suspense>

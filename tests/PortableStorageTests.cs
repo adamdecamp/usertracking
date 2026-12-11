@@ -3965,6 +3965,29 @@ internal static class PortableStorageTests
                         .Contains("already in Needs Attention as Shaw_Vivian_(GOV)_SAAR_26AUG2026.pdf"),
                 "Each duplicate must say where the same PDF already is, whatever name it was sent under."
             );
+            string waitingAgreement = Path.Combine(
+                workspace,
+                "Organizations",
+                "GOV",
+                "Shaw_Vivian_(GOV)_User_Agreement_03MAR2026.pdf"
+            );
+            byte[] waitingBefore = File.ReadAllBytes(waitingAgreement),
+                waitingChanged = waitingBefore.Concat(Encoding.ASCII.GetBytes("\n% changed\n")).ToArray();
+            Func<byte[], string> waitingHash = bytes =>
+            {
+                using (var sha = SHA256.Create())
+                    return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+            };
+            bool listedBefore = storage.OutlookWaitingEvidence("intake").Hashes.ContainsKey(waitingHash(waitingBefore));
+            File.WriteAllBytes(waitingAgreement, waitingChanged);
+            OutlookWaitingIndex waitingAfter = storage.OutlookWaitingEvidence("intake");
+            File.WriteAllBytes(waitingAgreement, waitingBefore);
+            Assert(
+                listedBefore
+                    && waitingAfter.Hashes.ContainsKey(waitingHash(waitingChanged))
+                    && !waitingAfter.Hashes.ContainsKey(waitingHash(waitingBefore)),
+                "A waiting PDF changed since the last check must be hashed again, never matched by its old content."
+            );
             Assert(
                 !File.Exists(
                     Path.Combine(workspace, "Organizations", "GOV", "Shaw_Vivian_(GOV)_DTA_Training_06MAY2026.pdf")
@@ -6664,8 +6687,40 @@ internal static class PortableStorageTests
             Convert.ToBoolean(cachedEvidenceItem["unchanged"]),
             "A later scan should skip unchanged evidence content validation."
         );
+        Func<Dictionary<string, string>> syncIndexState = () =>
+            new[] { sharedSyncIndexDirectory, Path.Combine(localEvidenceRoot, "System", "Sync Index") }
+                .Where(Directory.Exists)
+                .SelectMany(directory =>
+                    Directory.EnumerateFiles(directory, "index-*.json*", SearchOption.TopDirectoryOnly)
+                )
+                .Concat(Directory.EnumerateFiles(performanceCacheRoot, "index-*.json", SearchOption.AllDirectories))
+                .ToDictionary(
+                    path => path,
+                    path =>
+                        File.GetLastWriteTimeUtc(path).Ticks.ToString(CultureInfo.InvariantCulture)
+                        + ":"
+                        + Sha256(File.ReadAllBytes(path))
+                );
+        Dictionary<string, string> indexBefore = syncIndexState();
+        storage.Scan("mapping-key", "rules-1", false);
+        Dictionary<string, string> indexAfter = syncIndexState();
+        Assert(
+            indexBefore.Count >= 3
+                && indexAfter.Count == indexBefore.Count
+                && indexBefore.All(pair => indexAfter.ContainsKey(pair.Key) && indexAfter[pair.Key] == pair.Value),
+            "A Sync that finds nothing changed should leave the shared Sync index, its checksum and the local copy unwritten."
+        );
         File.SetLastWriteTimeUtc(evidencePath, File.GetLastWriteTimeUtc(evidencePath).AddSeconds(2));
         object[] changedScanItems = (object[])Json.DeserializeObject(storage.Scan("mapping-key", "rules-1", false));
+        Dictionary<string, string> indexChanged = syncIndexState();
+        Assert(
+            indexChanged.Any(pair =>
+                pair.Key.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase)
+                && indexBefore.ContainsKey(pair.Key)
+                && indexBefore[pair.Key] != pair.Value
+            ),
+            "A Sync that finds a changed file should rewrite the shared Sync index and its checksum."
+        );
         Dictionary<string, object> changedEvidenceItem = changedScanItems
             .Cast<Dictionary<string, object>>()
             .First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip");
@@ -8159,6 +8214,25 @@ internal static class PortableStorageTests
                 .Any(),
             "A verified Full Access read should keep the protected local database read cache."
         );
+        string manifestCachePath = Directory
+                .EnumerateFiles(performanceCacheRoot, "verified-manifest.cache", SearchOption.AllDirectories)
+                .First(),
+            firstCachedRead = storage.ReadManifest("mapping-key");
+        Assert(
+            storage.ReadManifest("mapping-key") == firstCachedRead,
+            "A repeat read of an unchanged manifest cache should return the same verified manifest."
+        );
+        byte[] cacheBytes = File.ReadAllBytes(manifestCachePath);
+        cacheBytes[cacheBytes.Length / 2] ^= 0x5A;
+        File.WriteAllBytes(manifestCachePath, cacheBytes);
+        Assert(
+            storage.ReadManifest("mapping-key") == firstCachedRead
+                && (
+                    !File.Exists(manifestCachePath)
+                    || Sha256(File.ReadAllBytes(manifestCachePath)) != Sha256(cacheBytes)
+                ),
+            "A changed manifest cache file must not be served from the remembered copy; it is checked again and replaced."
+        );
         string retiredSharedLogs = Path.Combine(performanceCacheRoot, "retiredsharedkey000000000", "Performance"),
             retiredWorkspaceLogs = Path.Combine(performanceCacheRoot, "retiredworkspacekey000000", "Performance"),
             keptJournals = Path.Combine(performanceCacheRoot, "retiredworkspacekey000000", "Sync Journals");
@@ -8307,6 +8381,30 @@ internal static class PortableStorageTests
                 && outlookHtml.Contains("&lt;Review&gt;")
                 && !outlookHtml.Contains("<Review>"),
             "Outlook drafts should safely render clickable allowlisted training links, highlight only the filename instructions, and HTML-escape the remaining message."
+        );
+        const string highlight = "<span style=\"background-color:#fff200;color:#000000;font-weight:bold\">";
+        string groupHtml = TrackerContext.OutlookHtmlBody(
+            "Sir/Ma'am,\n\nIMPORTANT — REQUIRED FILE NAMES\n\nUser Agreement\nFormat: Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf\nExample: Brown_Jacob_(LM)_User_Agreement_26AUG2026.pdf\n\nDoD Cyber Cert\nFormat: Last_First_(ORG)_DoD_Cyber_Cert_DDMMMYYYY.pdf\nExample: Brown_Jacob_(LM)_DoD_Cyber_Cert_26AUG2026.pdf\n\nFiles that do not follow these naming standards may be returned for correction.\n\nIf you are unsure which documents you need, please let us know.\n\nThank you for your assistance."
+        );
+        Assert(
+            groupHtml.Contains(highlight + "IMPORTANT — REQUIRED FILE NAMES</span>")
+                && groupHtml.Contains(highlight + "Format: Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf</span>")
+                && groupHtml.Contains(highlight + "Format: Last_First_(ORG)_DoD_Cyber_Cert_DDMMMYYYY.pdf</span>")
+                && groupHtml.Contains(highlight + "Files that do not follow these naming standards")
+                && groupHtml.Contains("<br>User Agreement<br>")
+                && groupHtml.Contains("<br>Example: Brown_Jacob_(LM)_User_Agreement_26AUG2026.pdf<br>")
+                && groupHtml.Contains("<br>If you are unsure which documents you need, please let us know.<br>")
+                && groupHtml.Contains("<br>Thank you for your assistance.<br>"),
+            "A message about several documents should highlight only the heading, each Format line and the rejection warning, and never the closing paragraphs."
+        );
+        string noticeHtml = TrackerContext.OutlookHtmlBody(
+            "Sir/Ma'am,\n\nIMPORTANT — REQUIRED FILE NAMES\n\nUser Agreement\nFormat: Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf\nExample: Brown_Jacob_(LM)_User_Agreement_26AUG2026.pdf\n\nFor security, this message will never ask for a password.\n\nThank you for your assistance."
+        );
+        Assert(
+            noticeHtml.Contains(highlight + "Format: Last_First_(ORG)_User_Agreement_DDMMMYYYY.pdf</span>")
+                && noticeHtml.Contains("<br>For security, this message will never ask for a password.<br>")
+                && noticeHtml.Contains("<br>Thank you for your assistance.<br>"),
+            "An Organization Notice without a rejection warning should stop highlighting at its closing paragraphs."
         );
         string signedOutlookHtml = TrackerContext.OutlookHtmlWithSignature(
             outlookHtml,

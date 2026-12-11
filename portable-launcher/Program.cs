@@ -2419,29 +2419,30 @@ internal sealed partial class TrackerContext : ApplicationContext
         var html = new StringBuilder(
             "<html><body style=\"font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#000000\">"
         );
-        bool highlightFilenameStandard = false;
+        // Only the heading, "Format:" lines and rejection warning of the file-name section are highlighted.
+        bool inFilenameStandard = false;
         foreach (string line in lines)
         {
-            if (
-                String.Equals(line, "IMPORTANT - REQUIRED FILE NAME", StringComparison.Ordinal)
-                || String.Equals(line, "IMPORTANT — REQUIRED FILE NAME", StringComparison.Ordinal)
-                || String.Equals(line, "IMPORTANT - REQUIRED FILE NAMES", StringComparison.Ordinal)
-                || String.Equals(line, "IMPORTANT — REQUIRED FILE NAMES", StringComparison.Ordinal)
-            )
-                highlightFilenameStandard = true;
-            if (
-                line.StartsWith("Rename the file before returning it.", StringComparison.Ordinal)
-                || line.StartsWith("If you have already submitted this document", StringComparison.Ordinal)
-                || line.StartsWith("If you have already submitted any of these documents", StringComparison.Ordinal)
-            )
-                highlightFilenameStandard = false;
+            bool heading = OutlookFilenameHeading(line);
+            if (heading)
+                inFilenameStandard = true;
+            else if (inFilenameStandard && OutlookFilenameSectionEnds(line))
+                inFilenameStandard = false;
+            bool rejectionWarning =
+                inFilenameStandard && line.StartsWith("Files that do not follow", StringComparison.Ordinal);
+            bool highlightLine =
+                heading
+                || rejectionWarning
+                || (inFilenameStandard && line.StartsWith("Format: ", StringComparison.Ordinal));
+            if (rejectionWarning)
+                inFilenameStandard = false;
             string encoded = WebUtility.HtmlEncode(line);
             if (
                 String.Equals(line, "https://www.cyber.mil/cyber-awareness-challenge", StringComparison.Ordinal)
                 || String.Equals(line, "https://www.cdse.edu/Training/eLearning/DS-IA112/", StringComparison.Ordinal)
             )
                 encoded = "<a href=\"" + WebUtility.HtmlEncode(line) + "\">" + WebUtility.HtmlEncode(line) + "</a>";
-            if (highlightFilenameStandard && encoded.Length > 0)
+            if (highlightLine && encoded.Length > 0)
                 html.Append("<span style=\"background-color:#fff200;color:#000000;font-weight:bold\">")
                     .Append(encoded)
                     .Append("</span>");

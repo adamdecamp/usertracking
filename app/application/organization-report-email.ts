@@ -1,4 +1,5 @@
 import {validContactEmail, type OrganizationContact} from '../domain/organization-contacts.ts';
+import {noticePolicyFor, type OrganizationNoticePolicy} from '../domain/organization-notice-policy.ts';
 import {outlookDraftSubject} from '../notification-utils.ts';
 
 /** The launcher accepts at most this many addresses on one draft's To line. */
@@ -28,17 +29,48 @@ export type OrganizationEmailPlan = {
   recipients: string[];
   contacts: string[];
   overLimit: boolean;
+  /** True when the organization asked to be emailed at its group email, which replaces its contacts. */
+  groupEmail: boolean;
 };
 
-/** One planned draft per organization; an organization with no matching email address is reported, not emailed. */
+/**
+ * Where an organization's email goes: its group email when it asked that its users not be emailed directly,
+ * otherwise its Organization Contacts in the given positions.
+ */
+export function organizationRecipients(
+  contacts: readonly OrganizationContact[],
+  policies: readonly OrganizationNoticePolicy[] | undefined,
+  organization: string,
+  positions: readonly string[]
+) {
+  const policy = noticePolicyFor(policies, organization);
+  return policy
+    ? {groupEmail: true, emails: Array.from(new Set(policy.groupEmails.map(email => email.trim().toLowerCase())))}
+    : {groupEmail: false, emails: organizationContactEmails(contacts, organization, positions)};
+}
+
+/**
+ * One planned draft per organization; an organization with no matching email address is reported, not emailed.
+ * An organization with a group email (Direct User Email turned off) is addressed to that group email only.
+ */
 export function organizationEmailPlan(
   organizations: readonly string[],
   contacts: readonly OrganizationContact[],
-  positions: readonly string[]
+  positions: readonly string[],
+  policies: readonly OrganizationNoticePolicy[] = []
 ): OrganizationEmailPlan[] {
   const wanted = positions.map(value => value.toUpperCase());
   return organizations.map(organization => {
-    const recipients = organizationContactEmails(contacts, organization, positions);
+    const target = organizationRecipients(contacts, policies, organization, positions),
+      recipients = target.emails;
+    if (target.groupEmail)
+      return {
+        organization,
+        recipients: recipients.slice(0, organizationEmailRecipientLimit),
+        contacts: recipients.map(email => `${email} (group email)`),
+        overLimit: recipients.length > organizationEmailRecipientLimit,
+        groupEmail: true
+      };
     const named = contacts.filter(
       contact =>
         same(contact.organization, organization) &&
@@ -49,7 +81,8 @@ export function organizationEmailPlan(
       organization,
       recipients: recipients.slice(0, organizationEmailRecipientLimit),
       contacts: Array.from(new Set(named.map(contact => `${contact.name} (${contact.position})`))),
-      overLimit: recipients.length > organizationEmailRecipientLimit
+      overLimit: recipients.length > organizationEmailRecipientLimit,
+      groupEmail: false
     };
   });
 }

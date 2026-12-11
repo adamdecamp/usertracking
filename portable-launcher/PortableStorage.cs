@@ -332,6 +332,11 @@ internal sealed partial class PortableStorage : IDisposable
         public long DurationMilliseconds;
     }
 
+    private readonly Dictionary<string, ManifestCacheRecord> manifestCacheMemo = new Dictionary<
+        string,
+        ManifestCacheRecord
+    >(StringComparer.Ordinal);
+
     private sealed class ManifestCacheRecord
     {
         public string Manifest;
@@ -975,6 +980,21 @@ internal sealed partial class PortableStorage : IDisposable
             string cachedAtUtc;
             return ReadLocalManifestCache(Root(systemId), out cachedAtUtc);
         }
+    }
+
+    // The working database as an already-validated dictionary, so internal callers skip a serialize and re-parse.
+    private Dictionary<string, object> ReadWorkingDatabase(string systemId)
+    {
+        string cached;
+        lock (RootLock(systemId))
+        {
+            string workspace = LocalWorkspaceRoot(systemId);
+            if (File.Exists(LocalWorkspaceManifestPath(workspace)))
+                return ReadLocalWorkspaceDatabase(workspace);
+            string cachedAtUtc;
+            cached = ReadLocalManifestCache(Root(systemId), out cachedAtUtc);
+        }
+        return String.IsNullOrWhiteSpace(cached) ? null : ValidateDatabase(cached);
     }
 
     private string ReadManifestOptimized(string root, string path, out bool cacheHit)
@@ -3304,10 +3324,9 @@ internal sealed partial class PortableStorage : IDisposable
         HashSet<string> seen
     )
     {
-        string text = ReadWorkingManifest(systemId);
-        if (String.IsNullOrWhiteSpace(text))
+        Dictionary<string, object> database = ReadWorkingDatabase(systemId);
+        if (database == null)
             return;
-        Dictionary<string, object> database = ValidateDatabase(text);
         foreach (object value in ObjectArray(database["users"]))
         {
             Dictionary<string, object> user = ObjectDictionary(value);
@@ -4005,8 +4024,18 @@ internal sealed partial class PortableStorage : IDisposable
             path = Path.Combine(LocalPerformanceCacheDirectory(root, "Manifest"), LocalManifestCacheFilename);
             if (!File.Exists(path) || new FileInfo(path).Length <= 0 || new FileInfo(path).Length > ManifestLimit * 2)
                 return null;
+            byte[] protectedBytes = File.ReadAllBytes(path);
+            // A record already decrypted and validated is reused only while the encrypted file is
+            // byte-for-byte the same; any other content goes through the full checks below.
+            string protectedHash = Sha256Bytes(protectedBytes);
+            lock (manifestCacheMemo)
+            {
+                ManifestCacheRecord remembered;
+                if (manifestCacheMemo.TryGetValue(path + "|" + protectedHash, out remembered))
+                    return remembered;
+            }
             byte[] clear = ProtectedData.Unprotect(
-                File.ReadAllBytes(path),
+                protectedBytes,
                 ManifestCacheEntropy(),
                 DataProtectionScope.CurrentUser
             );
@@ -4045,7 +4074,7 @@ internal sealed partial class PortableStorage : IDisposable
                 )
             )
                 return null;
-            return new ManifestCacheRecord
+            var record = new ManifestCacheRecord
             {
                 Manifest = manifest,
                 CachedAtUtc = cachedAtUtc,
@@ -4055,6 +4084,19 @@ internal sealed partial class PortableStorage : IDisposable
                 SharedLength = Convert.ToInt64(envelope["sharedLength"], CultureInfo.InvariantCulture),
                 SharedModifiedUnixMs = Convert.ToInt64(envelope["sharedModifiedUnixMs"], CultureInfo.InvariantCulture),
             };
+            lock (manifestCacheMemo)
+            {
+                foreach (
+                    string stale in manifestCacheMemo
+                        .Keys.Where(key => key.StartsWith(path + "|", StringComparison.Ordinal))
+                        .ToArray()
+                )
+                    manifestCacheMemo.Remove(stale);
+                if (manifestCacheMemo.Count >= 8)
+                    manifestCacheMemo.Clear();
+                manifestCacheMemo[path + "|" + protectedHash] = record;
+            }
+            return record;
         }
         catch
         {
@@ -4258,23 +4300,33 @@ internal sealed partial class PortableStorage : IDisposable
                 string filename = SyncIndexShardFilename(group.Key),
                     indexPath = Path.Combine(directory, filename);
                 written.Add(filename);
-                var envelope = new Dictionary<string, object>
+                string localPath = Path.Combine(LocalPerformanceCacheDirectory(root, "Sync Index Shards"), filename),
+                    currentHash = File.Exists(indexPath + ".sha256")
+                        ? ReadSyncIndexChecksum(indexPath + ".sha256", filename)
+                        : null,
+                    // An unchanged index keeps its earlier generation time, so its hash matches the
+                    // shared checksum and neither copy is rewritten. The content is still hashed in full.
+                    previousGenerated = currentHash == null ? null : SyncIndexGeneratedAt(localPath),
+                    text = SyncIndexText(ruleSetVersion, group.Key, previousGenerated, group.Value),
+                    hash = Sha256(text);
+                if (previousGenerated != null && !String.Equals(hash, currentHash, StringComparison.OrdinalIgnoreCase))
                 {
-                    { "version", SyncIndexVersion },
-                    { "ruleSetVersion", ruleSetVersion },
-                    { "organization", group.Key },
-                    { "generatedAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
-                    { "files", group.Value.ToArray() },
-                };
-                string text = json.Serialize(envelope);
+                    text = SyncIndexText(ruleSetVersion, group.Key, null, group.Value);
+                    hash = Sha256(text);
+                }
                 byte[] bytes = Encoding.UTF8.GetBytes(text);
                 if (bytes.LongLength > SyncIndexLimit)
                     continue;
-                string hash = Sha256(text),
-                    currentHash = File.Exists(indexPath + ".sha256")
-                        ? ReadSyncIndexChecksum(indexPath + ".sha256", filename)
-                        : null;
-                if (!String.Equals(hash, currentHash, StringComparison.OrdinalIgnoreCase))
+                if (
+                    String.Equals(hash, currentHash, StringComparison.OrdinalIgnoreCase)
+                    && SameFileLength(indexPath, bytes.LongLength)
+                    && SameFileLength(localPath, bytes.LongLength)
+                )
+                    continue;
+                if (
+                    !String.Equals(hash, currentHash, StringComparison.OrdinalIgnoreCase)
+                    || !SameFileLength(indexPath, bytes.LongLength)
+                )
                 {
                     AtomicWrite(indexPath, bytes);
                     AtomicWrite(
@@ -4284,10 +4336,7 @@ internal sealed partial class PortableStorage : IDisposable
                 }
                 try
                 {
-                    AtomicWrite(
-                        Path.Combine(LocalPerformanceCacheDirectory(root, "Sync Index Shards"), filename),
-                        bytes
-                    );
+                    AtomicWrite(localPath, bytes);
                 }
                 catch { }
             }
@@ -6795,10 +6844,9 @@ internal sealed partial class PortableStorage : IDisposable
                 CreateOrganizationFolders(localRoot, known.Item2);
             else
             {
-                string working = ReadWorkingManifest(systemId);
-                HashSet<string> named = String.IsNullOrWhiteSpace(working)
-                    ? null
-                    : EnsureLocalWorkspaceOrganizationFolders(localRoot, ValidateDatabase(working));
+                Dictionary<string, object> working = ReadWorkingDatabase(systemId);
+                HashSet<string> named =
+                    working == null ? null : EnsureLocalWorkspaceOrganizationFolders(localRoot, working);
                 lock (organizationFolderGate)
                 {
                     if (stamp != null && named != null)
@@ -6983,6 +7031,8 @@ internal sealed partial class PortableStorage : IDisposable
             AuditState state = VerifyAuditChain(directory);
             EnsureAuditAnchor(directory, state);
             SaveAuditCheckpoint(directory, state);
+            if (state.Recent.Count > 500)
+                state.Recent.RemoveRange(0, state.Recent.Count - 500);
             state.Recent.Reverse();
             return json.Serialize(
                 new Dictionary<string, object>
@@ -7259,11 +7309,7 @@ internal sealed partial class PortableStorage : IDisposable
             path = Path.Combine(LocalPerformanceCacheDirectory(root, "Audit"), LocalAuditCheckpointFilename);
             if (!File.Exists(path) || new FileInfo(path).Length <= 0 || new FileInfo(path).Length > 10L * 1024 * 1024)
                 return null;
-            byte[] clear = ProtectedData.Unprotect(
-                File.ReadAllBytes(path),
-                AuditCheckpointEntropy(),
-                DataProtectionScope.CurrentUser
-            );
+            byte[] clear = UnprotectAuditCheckpoint(path, File.ReadAllBytes(path));
             Dictionary<string, object> envelope = ObjectDictionary(
                 json.DeserializeObject(new UTF8Encoding(false, true).GetString(clear))
             );
@@ -7377,11 +7423,11 @@ internal sealed partial class PortableStorage : IDisposable
             path = Path.Combine(directory, LocalAuditSigningKeyFilename);
         if (File.Exists(path))
         {
-            byte[] clear = ProtectedData.Unprotect(
-                File.ReadAllBytes(path),
-                AuditSigningKeyEntropy(),
-                DataProtectionScope.CurrentUser
-            );
+            byte[] protectedKey = File.ReadAllBytes(path),
+                clear = CachedAuditClear(path, protectedKey);
+            if (clear != null)
+                return clear;
+            clear = ProtectedData.Unprotect(protectedKey, AuditSigningKeyEntropy(), DataProtectionScope.CurrentUser);
             using (var probe = new RSACryptoServiceProvider())
             {
                 probe.PersistKeyInCsp = false;
@@ -7391,6 +7437,7 @@ internal sealed partial class PortableStorage : IDisposable
                         "The local audit signing key does not contain its private component."
                     );
             }
+            RememberAuditClear(path, protectedKey, clear);
             return clear;
         }
         byte[] privateBlob;
@@ -7501,11 +7548,7 @@ internal sealed partial class PortableStorage : IDisposable
         {
             if (!File.Exists(path))
                 return AuditGenesisHash;
-            byte[] clear = ProtectedData.Unprotect(
-                File.ReadAllBytes(path),
-                AuditCheckpointEntropy(),
-                DataProtectionScope.CurrentUser
-            );
+            byte[] clear = UnprotectAuditCheckpoint(path, File.ReadAllBytes(path));
             Dictionary<string, object> envelope = ObjectDictionary(
                 json.DeserializeObject(new UTF8Encoding(false, true).GetString(clear))
             );
@@ -7689,8 +7732,9 @@ internal sealed partial class PortableStorage : IDisposable
                             { "entryHash", entryHash },
                         }
                     );
-                    if (state.Recent.Count > 500)
-                        state.Recent.RemoveAt(0);
+                    // Trimmed in bulk rather than once per entry; ReadAuditLogs keeps the newest 500.
+                    if (state.Recent.Count > 1000)
+                        state.Recent.RemoveRange(0, state.Recent.Count - 500);
                     fileEntries++;
                 }
             }
@@ -9051,7 +9095,7 @@ internal sealed partial class PortableStorage : IDisposable
             actual = Sha256Bytes(bytes);
         if (!IsSha256(expected) || !String.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("The local working database failed its SHA-256 integrity check.");
-        string text = ReadProtectedLocalJson(path, "workspace-database", ManifestLimit);
+        string text = ReadProtectedLocalJsonBytes(bytes, "workspace-database", ManifestLimit);
         return ValidateDatabase(text);
     }
 
@@ -9082,9 +9126,7 @@ internal sealed partial class PortableStorage : IDisposable
         writing.Dirty = true;
         WriteLocalWorkspaceState(workspaceRoot, writing);
         string path = LocalWorkspaceManifestPath(workspaceRoot);
-        WriteProtectedLocalJson(path, "workspace-database", clear);
-        byte[] protectedBytes = File.ReadAllBytes(path);
-        string hash = Sha256Bytes(protectedBytes);
+        string hash = Sha256Bytes(WriteProtectedLocalJson(path, "workspace-database", clear));
         AtomicWrite(path + ".sha256", Encoding.ASCII.GetBytes(hash + Environment.NewLine));
         FailAfter("local-workspace-database-before-state");
         WriteLocalWorkspaceState(
@@ -9109,7 +9151,8 @@ internal sealed partial class PortableStorage : IDisposable
         return Encoding.UTF8.GetBytes("RAPTOR protected local workspace v1\n" + purpose);
     }
 
-    private void WriteProtectedLocalJson(string path, string purpose, string clearJson)
+    // Returns the envelope bytes written; AtomicWrite has already read them back and checked their hash.
+    private byte[] WriteProtectedLocalJson(string path, string purpose, string clearJson)
     {
         byte[] clear = Encoding.UTF8.GetBytes(clearJson),
             protectedBytes = ProtectedData.Protect(
@@ -9124,15 +9167,32 @@ internal sealed partial class PortableStorage : IDisposable
             { "purpose", purpose },
             { "payload", Convert.ToBase64String(protectedBytes) },
         };
-        AtomicWrite(path, Encoding.UTF8.GetBytes(json.Serialize(envelope)));
+        byte[] envelopeBytes = Encoding.UTF8.GetBytes(json.Serialize(envelope));
+        AtomicWrite(path, envelopeBytes);
+        return envelopeBytes;
+    }
+
+    private static long ProtectedLocalEnvelopeLimit(long clearLimit)
+    {
+        return Math.Min(Int32.MaxValue, checked((int)Math.Min(clearLimit * 2L, 100L * 1024 * 1024)));
     }
 
     private string ReadProtectedLocalJson(string path, string purpose, long clearLimit)
     {
-        string envelopeText = ReadText(
-            path,
-            Math.Min(Int32.MaxValue, checked((int)Math.Min(clearLimit * 2L, 100L * 1024 * 1024)))
-        );
+        return DecodeProtectedLocalJson(ReadText(path, ProtectedLocalEnvelopeLimit(clearLimit)), purpose, clearLimit);
+    }
+
+    // Decodes envelope bytes the caller already read and hashed, so the bytes checked are the bytes decrypted.
+    private string ReadProtectedLocalJsonBytes(byte[] envelopeBytes, string purpose, long clearLimit)
+    {
+        if (envelopeBytes.LongLength > ProtectedLocalEnvelopeLimit(clearLimit))
+            throw new InvalidDataException("The requested file exceeds its size limit.");
+        using (var reader = new StreamReader(new MemoryStream(envelopeBytes, false), Encoding.UTF8, true))
+            return DecodeProtectedLocalJson(reader.ReadToEnd(), purpose, clearLimit);
+    }
+
+    private string DecodeProtectedLocalJson(string envelopeText, string purpose, long clearLimit)
+    {
         Dictionary<string, object> envelope;
         try
         {
@@ -12336,13 +12396,7 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static string Sha256(string value)
     {
-        using (var sha = SHA256.Create())
-        {
-            return BitConverter
-                .ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value)))
-                .Replace("-", "")
-                .ToLowerInvariant();
-        }
+        return Sha256Bytes(Encoding.UTF8.GetBytes(value));
     }
 
     private static bool TryValidateEvidenceBytes(byte[] bytes, string path, out string error)
@@ -12405,10 +12459,9 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static string Sha256Bytes(byte[] value)
     {
-        using (var sha = SHA256.Create())
-        {
-            return BitConverter.ToString(sha.ComputeHash(value)).Replace("-", "").ToLowerInvariant();
-        }
+        if (threadSha256 == null)
+            threadSha256 = SHA256.Create();
+        return LowerHex(threadSha256.ComputeHash(value));
     }
 
     private static byte[] ReadAllBytesWithRetry(string path, long limit)

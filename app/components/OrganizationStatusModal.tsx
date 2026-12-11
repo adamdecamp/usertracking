@@ -6,7 +6,7 @@ import {
   createEncryptedOrganizationStatusPackage,
   createOrganizationStatusPackage
 } from '../organization-status-package';
-import {organizationContactEmails} from '../application/organization-report-email';
+import {organizationRecipients} from '../application/organization-report-email';
 import {
   organizationStatusEmail,
   organizationStatusFilename,
@@ -15,9 +15,13 @@ import {
 import type {OrganizationServices} from './organization-services';
 
 const validEmail = (value: string) => value.length <= 254 && /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(value);
-/** The organization's first recorded ISSO email, so the operator does not have to retype it. */
+/**
+ * The organization's first recorded ISSO email, so the operator does not have to retype it, or its group email
+ * when it turned off Direct User Email.
+ */
 const issoFor = (system: SystemRecord, organization: string) =>
-  organizationContactEmails(system.organizationContacts ?? [], organization, ['ISSO'])[0] ?? '';
+  organizationRecipients(system.organizationContacts ?? [], system.organizationNoticePolicies, organization, ['ISSO'])
+    .emails[0] ?? '';
 
 export function OrganizationStatusModal({
   system,

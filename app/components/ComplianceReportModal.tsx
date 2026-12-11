@@ -65,7 +65,10 @@ export function ComplianceReportModal({
     contacts = systems
       .filter(system => systemIds.includes(system.id))
       .flatMap(system => system.organizationContacts ?? []),
-    plan = organizationEmailPlan(selectedOrganizations, contacts, positions),
+    noticePolicies = systems
+      .filter(system => systemIds.includes(system.id))
+      .flatMap(system => system.organizationNoticePolicies ?? []),
+    plan = organizationEmailPlan(selectedOrganizations, contacts, positions, noticePolicies),
     emailable = plan.filter(item => item.recipients.length),
     portable = Boolean(trackerWindow().__portableHost);
   function toggle(value: string, current: string[], setter: (value: string[]) => void) {

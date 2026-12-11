@@ -312,7 +312,7 @@ test('the Send From mailbox is decoded strictly and shown in the notification wi
   assert.deepEqual(decodeOutlookSendFrom({address: ''}), {address: ''});
   assert.throws(() => decodeOutlookSendFrom({}), /Outlook Send From/);
   const page = readPageSource();
-  assert.match(page, /<h2>\{state\} Artifact Notifications<\/h2><OutlookSendFromSetting request=\{outlookRequest\(/);
+  assert.match(page, /<h2>Contact Users<\/h2><OutlookSendFromSetting request=\{outlookRequest\(/);
 });
 
 test('every Outlook draft applies the Send From mailbox and never falls back to a personal address', () => {

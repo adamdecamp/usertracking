@@ -1,4 +1,4 @@
-import {test, expect} from '@playwright/test';
+import {test, expect, type Page} from '@playwright/test';
 import {
   createOrganizationStatusPackage,
   organizationStatusPackageFormat,
@@ -96,10 +96,22 @@ test('access chooser remains keyboard operable', async ({page}) => {
   await expect(page.getByText('Full Access', {exact: true}).first()).toBeVisible();
 });
 
+/**
+ * The access gate's status-file input stays disabled until the page is interactive, and setInputFiles does not
+ * wait for that: a file set on the disabled input is ignored. Wait until it is enabled first.
+ */
+async function statusFileInput(page: Page) {
+  const input = page.locator('input[type="file"][accept*="raptor-status"]');
+  await expect(input).toBeEnabled();
+  return input;
+}
+
 test('opens an integrity-checked organization snapshot as a populated read-only directory', async ({page}) => {
   const statusPackage = await createOrganizationStatusPackage(snapshotPayload);
   await page.goto('/');
-  await page.locator('input[type="file"][accept*="raptor-status"]').setInputFiles({
+  await (
+    await statusFileInput(page)
+  ).setInputFiles({
     name: 'GOV.raptor-status.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(statusPackage))
@@ -121,7 +133,9 @@ test('rejects a tampered organization snapshot and keeps the access gate closed'
   const statusPackage = await createOrganizationStatusPackage(snapshotPayload);
   statusPackage.payload.users[0].email = 'attacker@example.test';
   await page.goto('/');
-  await page.locator('input[type="file"][accept*="raptor-status"]').setInputFiles({
+  await (
+    await statusFileInput(page)
+  ).setInputFiles({
     name: 'tampered.raptor-status.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(statusPackage))
@@ -164,7 +178,9 @@ test('the compliance trend chart offers 3, 6, 9, and 12 months and reflects an o
 }) => {
   const statusPackage = await createOrganizationStatusPackage(snapshotPayload);
   await page.goto('/');
-  await page.locator('input[type="file"][accept*="raptor-status"]').setInputFiles({
+  await (
+    await statusFileInput(page)
+  ).setInputFiles({
     name: 'GOV.raptor-status.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(statusPackage))
