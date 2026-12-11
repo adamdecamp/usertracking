@@ -1829,6 +1829,7 @@ export async function refreshEvidenceLocations(
     throwIfSyncCancelled(signal);
     const current = pending.pop()!;
     if (current.depth > 25) throw new Error('Folder nesting limit exceeded while refreshing evidence locations.');
+    const files: {path: string; filename: string; ref: BrowserFileRef}[] = [];
     for await (const [name, entry] of (current.directory as DirectoryWithEntries).entries()) {
       throwIfSyncCancelled(signal);
       const path = current.path ? `${current.path}/${name}` : name;
@@ -1845,21 +1846,36 @@ export async function refreshEvidenceLocations(
       if ((current.depth === 0 && browserRootControlFilename(name)) || !acceptsEvidenceExtension(name)) continue;
       if (scanned >= 100000) throw new Error('Evidence location limit exceeded.');
       scanned++;
-      const filename = oneLine(name),
-        ref: BrowserFileRef = {
-          kind: 'browser',
-          path,
-          name: filename,
-          parent: current.directory,
-          handle: entry as FileSystemFileHandle
-        };
-      try {
-        const file = await ref.handle.getFile();
-        evidence.push({id: path, path, filename, ref, size: file.size, lastModifiedUnixMs: file.lastModified});
-      } catch (error) {
-        rejected.push({filename, path, ref, reason: errorDetail(error, 'File metadata could not be read.')});
-      }
-      onProgress?.(scanned, undefined, filename);
+      const filename = oneLine(name);
+      files.push({
+        path,
+        filename,
+        ref: {kind: 'browser', path, name: filename, parent: current.directory, handle: entry as FileSystemFileHandle}
+      });
+    }
+    // A mapped share answers each metadata read slowly, so a folder's files are read several at a time. Results are
+    // added in the folder's own order, so the evidence list is the same as reading them one by one.
+    const before = scanned - files.length,
+      metadata = await mapWithConcurrency(
+        files,
+        8,
+        async ({ref}): Promise<{size: number; lastModifiedUnixMs: number} | {error: string}> => {
+          try {
+            const file = await ref.handle.getFile();
+            return {size: file.size, lastModifiedUnixMs: file.lastModified};
+          } catch (error) {
+            return {error: errorDetail(error, 'File metadata could not be read.')};
+          }
+        },
+        {
+          signal,
+          onCompleted: (completed, _total, index) => onProgress?.(before + completed, undefined, files[index].filename)
+        }
+      );
+    for (const [index, {path, filename, ref}] of files.entries()) {
+      const read = metadata[index];
+      if ('error' in read) rejected.push({filename, path, ref, reason: read.error});
+      else evidence.push({id: path, path, filename, ref, size: read.size, lastModifiedUnixMs: read.lastModifiedUnixMs});
     }
   }
   return {
