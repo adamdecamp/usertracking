@@ -1,5 +1,5 @@
 'use client';
-import {useState} from 'react';
+import {useMemo, useState} from 'react';
 import type {UserRecord} from '../domain/tracker-models';
 import type {SyncNewUser} from '../tracker-workflow-types';
 import {normalizePrivilegedTypes} from '../privileged-type-utils';
@@ -15,6 +15,7 @@ export function syncIdentityReviewState(
 ) {
   const selected = items.filter(item => item.included),
     existingEmails = new Set(users.map(user => user.email.trim().toUpperCase()).filter(Boolean)),
+    userIds = new Set(users.map(user => user.id)),
     selectedEmailCounts = new Map<string, number>();
   for (const item of selected.filter(item => !item.matchToUserId)) {
     const email = item.record.email.trim().toUpperCase();
@@ -22,7 +23,7 @@ export function syncIdentityReviewState(
   }
   const valid = selected.every(item => {
     if (item.possibleMatches?.length && !item.matchToUserId && !item.confirmedNewUser) return false;
-    if (item.matchToUserId) return users.some(user => user.id === item.matchToUserId);
+    if (item.matchToUserId) return userIds.has(item.matchToUserId);
     const email = item.record.email.trim(),
       emailKey = email.toUpperCase(),
       emailAllowed = item.emailRequired === false ? !email || emailAccepted(email) : emailAccepted(email),
@@ -75,10 +76,11 @@ export function SyncIdentityReview({
   selectedEmailCounts: Map<string, number>;
   onChange: (id: string, update: (item: ReviewedSyncNewUser) => ReviewedSyncNewUser) => void;
 }) {
+  const userById = useMemo(() => new Map(users.map(user => [user.id, user])), [users]);
   return (
     <div className="sync-review-list">
       {items.map(item => {
-        const matchedUser = item.matchToUserId ? users.find(user => user.id === item.matchToUserId) : undefined,
+        const matchedUser = item.matchToUserId ? userById.get(item.matchToUserId) : undefined,
           emailKey = item.record.email.trim().toUpperCase(),
           duplicateEmail =
             !matchedUser &&

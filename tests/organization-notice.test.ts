@@ -184,7 +184,7 @@ test('Notifications and the User Record route a locked organization through its 
     page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8');
   assert.match(
     messages,
-    /notices=actionable\.filter\(notice=>!noticePolicyFor\(policies,notice\.user\.organization\)\)/
+    /policyOf=new Map\(actionable\.map\(notice=>\[notice\.user,noticePolicyFor\(policies,notice\.user\.organization\)\]\)\),notices=actionable\.filter\(notice=>!policyOf\.get\(notice\.user\)\)/
   );
   assert.match(messages, /onOrganizationNotice\(/);
   assert.match(modal, /Prepare Organization Notice/);

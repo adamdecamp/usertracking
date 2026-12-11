@@ -132,8 +132,9 @@ test('Contact Users offers organization batches in every view', () => {
   assert.match(automation, /batches:DraftBatch\[\]=byOrganization\?byOrganizationBatches\(notices,false\)/);
   assert.match(
     automation,
-    /organizationUserBatches=allDocuments\?byOrganizationBatches\(directOverdueOrMissing\(systemsById\.get\(sys\),users,selectedOrg,asOf\),true\)/
+    /allDocumentUsers=allDocuments\?directOverdueOrMissing\(systemsById\.get\(sys\),users,selectedOrg,asOf\):\[\]/
   );
+  assert.match(automation, /organizationUserBatches=allDocuments\?byOrganizationBatches\(allDocumentUsers,true\)/);
   assert.match(automation, /aria-label="Email Each Organization's Users"/);
   assert.match(automation, /body=batch\.allIssues\?groupOutstandingNotificationBody\(batchIssues\)/);
   assert.match(automation, /JSON\.stringify\(\{bcc:batch\.emails\.join\(';'\),subject,body,templateTypes,/);

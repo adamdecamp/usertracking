@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {SyncIdentityReview, syncIdentityReviewState, type ReviewedSyncNewUser} from './SyncIdentityReview';
 import {Status} from './TrackerViewParts';
 import {defaultEvidenceCollisionChoice, shouldPreselectRework, type EvidenceCollisionChoice} from '../cleanup-utils';
@@ -8,6 +8,9 @@ import {organizationCleanupDirectory} from '../document-renamer-utils';
 import {inspectEvidenceBytes, validateReadableOrStrictEncryptedEvidence} from '../evidence-validation';
 import {filenameMatchesKind, identityFromFilename} from '../filename-utils';
 import {paginateItems} from '../pagination-utils';
+
+// The matched list can hold thousands of updates after a first Sync, so it is shown a page at a time.
+const matchedListPageSize = 100;
 import {isLegacyImport, syncModeLabel} from '../sync-mode-utils';
 import {automaticDatabaseCompressionCandidateIds} from '../workflow-utils';
 import type {
@@ -94,11 +97,24 @@ export function SyncReview({
   const [cleanupView, setCleanupView] = useState<CleanupView>('menu'),
     [cleanupPage, setCleanupPage] = useState(0),
     [issueView, setIssueView] = useState<SyncIssueView>('menu'),
-    [issuePage, setIssuePage] = useState(0);
+    [issuePage, setIssuePage] = useState(0),
+    [matchedListPage, setMatchedListPage] = useState(0);
+  // Lookups built once per change instead of a search of every user and selection for each row.
+  const userById = useMemo(() => new Map(pending.users.map(user => [user.id, user])), [pending.users]),
+    approvedSet = useMemo(() => new Set(approved), [approved]),
+    archiveSelectedSet = useMemo(() => new Set(archiveSelected), [archiveSelected]),
+    matchedCandidates = useMemo(() => {
+      const reactivating = new Set(pending.reactivationCandidates.map(item => item.candidateId));
+      return pending.candidates.filter(candidate => !reactivating.has(candidate.id));
+    }, [pending.candidates, pending.reactivationCandidates]),
+    matchedPage = paginateItems(matchedCandidates, matchedListPage, matchedListPageSize);
   const collisionPreviewSequence = useRef(0);
   const system = pending.systems.find(s => s.id === pending.systemId),
     legacyMode = isLegacyImport(pending.mode),
-    reviewState = syncIdentityReviewState(discovered, pending.users, validEmail),
+    reviewState = useMemo(
+      () => syncIdentityReviewState(discovered, pending.users, validEmail),
+      [discovered, pending.users]
+    ),
     selectedDiscovered = reviewState.selected,
     existingEmails = reviewState.existingEmails,
     discoveredEmailCounts = reviewState.selectedEmailCounts,
@@ -112,9 +128,9 @@ export function SyncReview({
     automaticZipSet = new Set(automaticZipIds),
     effectiveZipSelected = Array.from(new Set([...zipSelected, ...automaticZipIds]));
   const eligibleArchiveIds = pending.archiveCandidates
-      .filter(candidate => !candidate.requiresCandidateId || approved.includes(candidate.requiresCandidateId))
+      .filter(candidate => !candidate.requiresCandidateId || approvedSet.has(candidate.requiresCandidateId))
       .map(candidate => candidate.id),
-    allArchivesSelected = eligibleArchiveIds.length > 0 && eligibleArchiveIds.every(id => archiveSelected.includes(id)),
+    allArchivesSelected = eligibleArchiveIds.length > 0 && eligibleArchiveIds.every(id => archiveSelectedSet.has(id)),
     optionalZipIds = pending.zipCandidates
       .filter(candidate => !automaticZipSet.has(candidate.id))
       .map(candidate => candidate.id),
@@ -140,11 +156,11 @@ export function SyncReview({
     rejectedIssuePage = paginateItems(rejectedFiles, issuePage),
     reworkPageIds = reworkPage.items.map(candidate => candidate.id),
     archivePageIds = archivePage.items
-      .filter(candidate => !candidate.requiresCandidateId || approved.includes(candidate.requiresCandidateId))
+      .filter(candidate => !candidate.requiresCandidateId || approvedSet.has(candidate.requiresCandidateId))
       .map(candidate => candidate.id),
     zipPageIds = zipPage.items.filter(candidate => !automaticZipSet.has(candidate.id)).map(candidate => candidate.id),
     allReworkPageSelected = reworkPageIds.length > 0 && reworkPageIds.every(id => reworkSelected.includes(id)),
-    allArchivePageSelected = archivePageIds.length > 0 && archivePageIds.every(id => archiveSelected.includes(id)),
+    allArchivePageSelected = archivePageIds.length > 0 && archivePageIds.every(id => archiveSelectedSet.has(id)),
     allZipPageSelected = zipPageIds.length > 0 && zipPageIds.every(id => zipSelected.includes(id));
   useEffect(
     () => () => {
@@ -638,8 +654,8 @@ export function SyncReview({
           </div>
           <div className="sync-review-list">
             {archivePage.items.map(candidate => {
-              const user = pending.users.find(item => item.id === candidate.userId),
-                enabled = !candidate.requiresCandidateId || approved.includes(candidate.requiresCandidateId),
+              const user = userById.get(candidate.userId),
+                enabled = !candidate.requiresCandidateId || approvedSet.has(candidate.requiresCandidateId),
                 destination = organizationCleanupDirectory(candidate.path, pending.handle.name, 'Archive').path,
                 bucket = candidate.retentionDisposition === 'Superseded' ? 'Superseded' : 'YYYY-MM-DD';
               return (
@@ -647,7 +663,7 @@ export function SyncReview({
                   <input
                     type="checkbox"
                     disabled={!enabled}
-                    checked={archiveSelected.includes(candidate.id)}
+                    checked={archiveSelectedSet.has(candidate.id)}
                     onChange={event => toggleArchive(candidate.id, event.target.checked)}
                   />
                   <span>
@@ -901,53 +917,50 @@ export function SyncReview({
       )}
       <h3>Matched Artifact Updates</h3>
       <div className="sync-review-list">
-        {pending.candidates
-          .filter(candidate => !reactivationCandidateIdSet.has(candidate.id))
-          .map(candidate => {
-            const user = pending.users.find(u => u.id === candidate.userId),
-              accountUpdate = candidate.roles
-                ? ` · Account: ${candidate.roles.join(', ')}${candidate.privilegedTypes?.length ? ` (${candidate.privilegedTypes.map(type => `_${type}`).join(', ')})` : ''}`
-                : '';
-            return (
-              <label key={candidate.id}>
-                <input
-                  type="checkbox"
-                  checked={approved.includes(candidate.id)}
-                  onChange={e => {
-                    setApproved(current =>
-                      e.target.checked ? [...current, candidate.id] : current.filter(id => id !== candidate.id)
+        {matchedPage.items.map(candidate => {
+          const user = userById.get(candidate.userId),
+            accountUpdate = candidate.roles
+              ? ` · Account: ${candidate.roles.join(', ')}${candidate.privilegedTypes?.length ? ` (${candidate.privilegedTypes.map(type => `_${type}`).join(', ')})` : ''}`
+              : '';
+          return (
+            <label key={candidate.id}>
+              <input
+                type="checkbox"
+                checked={approvedSet.has(candidate.id)}
+                onChange={e => {
+                  setApproved(current =>
+                    e.target.checked ? [...current, candidate.id] : current.filter(id => id !== candidate.id)
+                  );
+                  if (!e.target.checked)
+                    setArchiveSelected(current =>
+                      current.filter(
+                        id =>
+                          !pending.archiveCandidates.some(
+                            archive => archive.id === id && archive.requiresCandidateId === candidate.id
+                          )
+                      )
                     );
-                    if (!e.target.checked)
-                      setArchiveSelected(current =>
-                        current.filter(
-                          id =>
-                            !pending.archiveCandidates.some(
-                              archive => archive.id === id && archive.requiresCandidateId === candidate.id
-                            )
-                        )
-                      );
-                  }}
-                />
-                <span>
-                  <strong>
-                    Matched User Profile: {user?.last}, {user?.first} · {user?.organization} ·{' '}
-                    {user?.email || 'Official Email Missing'} · {candidate.kind}
-                  </strong>
-                  <small>
-                    {candidate.filename}
-                    {candidate.organization ? ` · Organization: ${candidate.organization}` : ''}
-                    {candidate.email ? ` · Official Email Detected: ${candidate.email}` : ''}
-                    {accountUpdate}
-                  </small>
-                </span>
-                <Status kind={candidate.kind} value={candidate.status} />
-              </label>
-            );
-          })}
-        {!pending.candidates.some(candidate => !reactivationCandidateIdSet.has(candidate.id)) && (
-          <div className="empty">No new matched artifact updates were found.</div>
-        )}
+                }}
+              />
+              <span>
+                <strong>
+                  Matched User Profile: {user?.last}, {user?.first} · {user?.organization} ·{' '}
+                  {user?.email || 'Official Email Missing'} · {candidate.kind}
+                </strong>
+                <small>
+                  {candidate.filename}
+                  {candidate.organization ? ` · Organization: ${candidate.organization}` : ''}
+                  {candidate.email ? ` · Official Email Detected: ${candidate.email}` : ''}
+                  {accountUpdate}
+                </small>
+              </span>
+              <Status kind={candidate.kind} value={candidate.status} />
+            </label>
+          );
+        })}
+        {matchedCandidates.length === 0 && <div className="empty">No new matched artifact updates were found.</div>}
       </div>
+      {matchedPage.pageCount > 1 && <CleanupPagination {...matchedPage} onPage={setMatchedListPage} />}
       {issueView === 'unmatched' && pending.unmatched.length > 0 && (
         <>
           <h3>Unmatched Supporting Evidence Files</h3>

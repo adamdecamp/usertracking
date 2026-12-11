@@ -1805,11 +1805,13 @@ export default function Home() {
         async operationSignal => {
           throwIfSyncCancelled(operationSignal);
           await requireActiveLease(h);
-          const {stateHash, database, csv} = await systemCommitPayload(nextSystems, nextUsers, systemId, nextAliases),
+          // The state hash is checked before the database and CSV are built, so an unchanged save builds neither.
+          const {stateHash: currentHash} = await systemCommitState(nextSystems, nextUsers, systemId, nextAliases),
             knownHash = committedStateHashes.current.get(systemId),
             previousSaved = storageHealth[systemId]?.lastSaved ?? new Date().toISOString(),
             previousBackup = storageHealth[systemId]?.lastBackup ?? previousSaved;
-          if (knownHash === stateHash) return {saved: previousSaved, backup: previousBackup, unchanged: true};
+          if (knownHash === currentHash) return {saved: previousSaved, backup: previousBackup, unchanged: true};
+          const {stateHash, database, csv} = await systemCommitPayload(nextSystems, nextUsers, systemId, nextAliases);
           if (isPortableRoot(h)) {
             const commitResponse = await portableRequest(h, 'state-commit', {
                 method: 'POST',

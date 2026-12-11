@@ -1,6 +1,6 @@
 'use client';
 
-import {useState} from 'react';
+import {useMemo, useState} from 'react';
 import {notify} from './NotificationCenter';
 import {OutlookSendFromSetting} from './OutlookSendFromSetting';
 import {AllUsersEmail} from './AllUsersEmail';
@@ -143,44 +143,77 @@ export function MessageAutomation({
     [allDocuments, setAllDocuments] = useState(false),
     [view, setView] = useState<ContactView>(initialView),
     [byOrganization, setByOrganization] = useState(false);
-  const systemsById = new Map(systems.map(system => [system.id, system])),
+  // The user scan, statuses, exceptions and notice policies are worked out once per change to the data or
+  // filters (and at most once a minute for the date), not again on every status or busy-flag render.
+  const minute = Math.floor(new Date().getTime() / 60_000),
     availableKinds = availableNotificationKinds(state, artifactKinds),
     selectedKind = notificationKindForState(state, kind, artifactKinds),
-    organizations = Array.from(
-      new Set(
-        users
-          .filter(u => !u.disabled && !systemsById.get(u.systemId)?.archived && (sys === 'all' || u.systemId === sys))
-          .map(u => u.organization)
-      )
-    ).sort(),
-    selectedOrg = org === 'all' || organizations.includes(org) ? org : 'all',
-    asOf = new Date(),
-    stateDescription = state === 'Due Within 30 Days' ? 'due within 30 days' : state.toLowerCase(),
-    resultKey = `${state}:${selectedKind}:${sys}:${selectedOrg}`;
-  const matching = users.filter(
-      u =>
-        !u.disabled &&
-        !systemsById.get(u.systemId)?.archived &&
-        (sys === 'all' || u.systemId === sys) &&
-        (selectedOrg === 'all' || u.organization === selectedOrg) &&
-        requiredKinds(u).includes(selectedKind) &&
-        (state === 'Due Within 30 Days'
-          ? isDueWithin30Days(u, selectedKind, asOf)
-          : statusFor(u, selectedKind, asOf) === state)
-    ),
-    exempt = matching.filter(user => !!exceptionFor(user, selectedKind, asOf)),
-    policies = systemsById.get(sys)?.organizationNoticePolicies ?? [],
-    actionable = matching.filter(user => !exceptionFor(user, selectedKind, asOf)).map(user => ({user})),
-    notices = actionable.filter(notice => !noticePolicyFor(policies, notice.user.organization)),
-    organizationNotices = policies
-      .map(policy => ({
-        policy,
-        users: actionable
-          .filter(notice => noticePolicyFor(policies, notice.user.organization) === policy)
-          .map(notice => notice.user)
-      }))
-      .filter(group => group.users.length),
-    allDocumentNotices = overdueOrMissingNotices(systemsById.get(sys), users, selectedOrg, asOf),
+    stateDescription = state === 'Due Within 30 Days' ? 'due within 30 days' : state.toLowerCase();
+  const {
+    systemsById,
+    organizations,
+    selectedOrg,
+    asOf,
+    matching,
+    exempt,
+    policies,
+    actionable,
+    notices,
+    organizationNotices,
+    allDocumentNotices,
+    allDocumentUsers
+  } = useMemo(() => {
+    const systemsById = new Map(systems.map(system => [system.id, system])),
+      organizations = Array.from(
+        new Set(
+          users
+            .filter(u => !u.disabled && !systemsById.get(u.systemId)?.archived && (sys === 'all' || u.systemId === sys))
+            .map(u => u.organization)
+        )
+      ).sort(),
+      selectedOrg = org === 'all' || organizations.includes(org) ? org : 'all',
+      asOf = new Date(minute * 60_000);
+    const matching = users.filter(
+        u =>
+          !u.disabled &&
+          !systemsById.get(u.systemId)?.archived &&
+          (sys === 'all' || u.systemId === sys) &&
+          (selectedOrg === 'all' || u.organization === selectedOrg) &&
+          requiredKinds(u).includes(selectedKind) &&
+          (state === 'Due Within 30 Days'
+            ? isDueWithin30Days(u, selectedKind, asOf)
+            : statusFor(u, selectedKind, asOf) === state)
+      ),
+      excepted = new Set(matching.filter(user => !!exceptionFor(user, selectedKind, asOf))),
+      exempt = matching.filter(user => excepted.has(user)),
+      policies = systemsById.get(sys)?.organizationNoticePolicies ?? [],
+      actionable = matching.filter(user => !excepted.has(user)).map(user => ({user})),
+      policyOf = new Map(actionable.map(notice => [notice.user, noticePolicyFor(policies, notice.user.organization)])),
+      notices = actionable.filter(notice => !policyOf.get(notice.user)),
+      organizationNotices = policies
+        .map(policy => ({
+          policy,
+          users: actionable.filter(notice => policyOf.get(notice.user) === policy).map(notice => notice.user)
+        }))
+        .filter(group => group.users.length),
+      allDocumentNotices = allDocuments ? overdueOrMissingNotices(systemsById.get(sys), users, selectedOrg, asOf) : [],
+      allDocumentUsers = allDocuments ? directOverdueOrMissing(systemsById.get(sys), users, selectedOrg, asOf) : [];
+    return {
+      systemsById,
+      organizations,
+      selectedOrg,
+      asOf,
+      matching,
+      exempt,
+      policies,
+      actionable,
+      notices,
+      organizationNotices,
+      allDocumentNotices,
+      allDocumentUsers
+    };
+  }, [users, systems, sys, org, selectedKind, state, allDocuments, minute]);
+  const resultKey = `${state}:${selectedKind}:${sys}:${selectedOrg}`,
     noticeGroups = allDocuments
       ? allDocumentNotices
       : organizationNotices.map(group => ({
@@ -234,7 +267,7 @@ export function MessageAutomation({
       ? byOrganizationBatches(notices, false)
       : plainBatches.map((batch, index) => ({...batch, number: index + 1, total: plainBatches.length})),
     organizationUserBatches = allDocuments
-      ? byOrganizationBatches(directOverdueOrMissing(systemsById.get(sys), users, selectedOrg, asOf), true)
+      ? byOrganizationBatches(allDocumentUsers, true)
       : byOrganizationBatches(notices, false),
     issueCount = actionable.length;
   async function prepareOrganizationNotice(group: (typeof noticeGroups)[number]) {
