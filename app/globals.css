@@ -346,6 +346,17 @@ td small,
   background: transparent;
   font-size: 27px;
 }
+/* A tall window scrolls; the close button stays pinned to its top corner instead of scrolling away. */
+.modal > .close {
+  position: sticky;
+  top: -14px;
+  right: auto;
+  z-index: 2;
+  float: right;
+  margin: -14px -12px 0 8px;
+  border-radius: 8px;
+  background: inherit;
+}
 .form-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -851,6 +862,14 @@ td small,
   place-items: center;
   padding: 24px;
   background: #07110de8;
+}
+/* Full-screen gates scroll on a short window so their buttons stay reachable; safe centering never clips the top. */
+.session-lock,
+.access-mode-gate,
+.last-logon-notice {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  align-items: safe center;
 }
 .last-logon-card {
   width: min(560px, 100%);
@@ -1632,6 +1651,9 @@ td small,
   border-radius: 0;
 }
 .evidence-modal > .close {
+  position: absolute;
+  float: none;
+  margin: 0;
   z-index: 2;
   right: 12px;
   top: 8px;
