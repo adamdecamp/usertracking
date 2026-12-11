@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {daysUntilDueFor, directoryStatusFor, evidenceDateFor, statusFor} from '../app/user-status-utils.ts';
 import {sha256Digest} from '../app/pdf-check-handler.ts';
+import {fileTokenList} from '../app/filename-utils.ts';
 import type {UserRecord} from '../app/domain/tracker-models.ts';
 
 // Synthetic data only.
@@ -112,4 +113,49 @@ test('a record changed in place is judged again', () => {
   record.disabled = true;
   record.artifacts.length = 0;
   assert.equal(evidenceDateFor(record, 'User Agreement', asOf), undefined);
+});
+
+test('the filename cache drops its oldest entry at the limit instead of emptying', () => {
+  const kept = 'Shaw_Vivian_(GOV)_User_Agreement_01JAN2026.pdf',
+    tokens = fileTokenList(kept);
+  for (let index = 0; index < 100_050; index++) fileTokenList(`Synthetic_${index}_Note.pdf`);
+  assert.deepEqual(fileTokenList(kept), tokens, 'an evicted name is parsed again to the same result');
+  assert.deepEqual(fileTokenList('Synthetic_100049_Note.pdf'), ['SYNTHETIC', '100049', 'NOTE', 'PDF']);
+  const source = readSource(new URL('../app/filename-utils.ts', import.meta.url), 'utf8');
+  assert.match(source, /cache\.delete\(cache\.keys\(\)\.next\(\)\.value/);
+  assert.doesNotMatch(source, /cache\.clear\(\)/);
+});
+
+test('Save checks the state hash before it builds the database and CSV', () => {
+  const page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8'),
+    stateCheck = page.indexOf('if(knownHash===currentHash)return'),
+    payload = page.indexOf('const{stateHash,database,csv}=await systemCommitPayload(');
+  assert.ok(stateCheck > 0 && payload > stateCheck, 'an unchanged save returns before the payload is built');
+  assert.match(page, /const\{stateHash:currentHash\}=await systemCommitState\(/);
+});
+
+test('Sync Review and Contact Users look users up instead of searching for each row', () => {
+  const review = readSource(new URL('../app/components/SyncReview.tsx', import.meta.url), 'utf8'),
+    identity = readSource(new URL('../app/components/SyncIdentityReview.tsx', import.meta.url), 'utf8'),
+    messages = readSource(new URL('../app/components/MessageAutomation.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(review, /pending\.users\.find\(/);
+  assert.match(review, /matchedPage=paginateItems\(matchedCandidates,matchedListPage,matchedListPageSize\)/);
+  assert.match(review, /<CleanupPagination\{\.\.\.matchedPage\} onPage=\{setMatchedListPage\}\/>/);
+  assert.doesNotMatch(identity, /users\.(find|some)\(user=>user\.id===item\.matchToUserId\)/);
+  assert.match(messages, /\},\[users,systems,sys,org,selectedKind,state,allDocuments,minute\]\)/);
+  assert.match(messages, /allDocuments\?overdueOrMissingNotices\(/);
+});
+
+test('the launcher reuses verified work only while the bytes are unchanged', () => {
+  const storage = readSource(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8'),
+    helpers = readSource(new URL('../portable-launcher/PortableSpeedHelpers.cs', import.meta.url), 'utf8');
+  assert.match(storage, /manifestCacheMemo\.TryGetValue\(path \+ "\|" \+ protectedHash/);
+  assert.match(storage, /string protectedHash = Sha256Bytes\(protectedBytes\)/);
+  assert.match(storage, /ReadProtectedLocalJsonBytes\(bytes, "workspace-database", ManifestLimit\)/);
+  assert.match(storage, /Sha256Bytes\(WriteProtectedLocalJson\(path, "workspace-database", clear\)\)/);
+  assert.match(
+    storage,
+    /SameFileLength\(indexPath, bytes\.LongLength\) && SameFileLength\(localPath, bytes\.LongLength\)\) continue;/
+  );
+  assert.match(helpers, /\[ThreadStatic\] private static SHA256 threadSha256;/);
 });

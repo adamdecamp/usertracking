@@ -6687,8 +6687,40 @@ internal static class PortableStorageTests
             Convert.ToBoolean(cachedEvidenceItem["unchanged"]),
             "A later scan should skip unchanged evidence content validation."
         );
+        Func<Dictionary<string, string>> syncIndexState = () =>
+            new[] { sharedSyncIndexDirectory, Path.Combine(localEvidenceRoot, "System", "Sync Index") }
+                .Where(Directory.Exists)
+                .SelectMany(directory =>
+                    Directory.EnumerateFiles(directory, "index-*.json*", SearchOption.TopDirectoryOnly)
+                )
+                .Concat(Directory.EnumerateFiles(performanceCacheRoot, "index-*.json", SearchOption.AllDirectories))
+                .ToDictionary(
+                    path => path,
+                    path =>
+                        File.GetLastWriteTimeUtc(path).Ticks.ToString(CultureInfo.InvariantCulture)
+                        + ":"
+                        + Sha256(File.ReadAllBytes(path))
+                );
+        Dictionary<string, string> indexBefore = syncIndexState();
+        storage.Scan("mapping-key", "rules-1", false);
+        Dictionary<string, string> indexAfter = syncIndexState();
+        Assert(
+            indexBefore.Count >= 3
+                && indexAfter.Count == indexBefore.Count
+                && indexBefore.All(pair => indexAfter.ContainsKey(pair.Key) && indexAfter[pair.Key] == pair.Value),
+            "A Sync that finds nothing changed should leave the shared Sync index, its checksum and the local copy unwritten."
+        );
         File.SetLastWriteTimeUtc(evidencePath, File.GetLastWriteTimeUtc(evidencePath).AddSeconds(2));
         object[] changedScanItems = (object[])Json.DeserializeObject(storage.Scan("mapping-key", "rules-1", false));
+        Dictionary<string, string> indexChanged = syncIndexState();
+        Assert(
+            indexChanged.Any(pair =>
+                pair.Key.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase)
+                && indexBefore.ContainsKey(pair.Key)
+                && indexBefore[pair.Key] != pair.Value
+            ),
+            "A Sync that finds a changed file should rewrite the shared Sync index and its checksum."
+        );
         Dictionary<string, object> changedEvidenceItem = changedScanItems
             .Cast<Dictionary<string, object>>()
             .First(item => Convert.ToString(item["name"]) == "Shaw_Vivian_SAAR_24AUG2026.pdf.zip");
@@ -8181,6 +8213,25 @@ internal static class PortableStorageTests
                 .EnumerateFiles(performanceCacheRoot, "verified-manifest.cache", SearchOption.AllDirectories)
                 .Any(),
             "A verified Full Access read should keep the protected local database read cache."
+        );
+        string manifestCachePath = Directory
+                .EnumerateFiles(performanceCacheRoot, "verified-manifest.cache", SearchOption.AllDirectories)
+                .First(),
+            firstCachedRead = storage.ReadManifest("mapping-key");
+        Assert(
+            storage.ReadManifest("mapping-key") == firstCachedRead,
+            "A repeat read of an unchanged manifest cache should return the same verified manifest."
+        );
+        byte[] cacheBytes = File.ReadAllBytes(manifestCachePath);
+        cacheBytes[cacheBytes.Length / 2] ^= 0x5A;
+        File.WriteAllBytes(manifestCachePath, cacheBytes);
+        Assert(
+            storage.ReadManifest("mapping-key") == firstCachedRead
+                && (
+                    !File.Exists(manifestCachePath)
+                    || Sha256(File.ReadAllBytes(manifestCachePath)) != Sha256(cacheBytes)
+                ),
+            "A changed manifest cache file must not be served from the remembered copy; it is checked again and replaced."
         );
         string retiredSharedLogs = Path.Combine(performanceCacheRoot, "retiredsharedkey000000000", "Performance"),
             retiredWorkspaceLogs = Path.Combine(performanceCacheRoot, "retiredworkspacekey000000", "Performance"),
