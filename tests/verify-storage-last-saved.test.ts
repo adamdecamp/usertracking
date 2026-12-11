@@ -21,6 +21,8 @@ test('Verify Storage keeps the newer local save time instead of the older shared
 });
 
 test('the User Directory shows an exception end date in the same format as the User Record', () => {
-  assert.match(page, /Exception through \{calendarDateLabel\(exception\.expiresOn\)\}/);
-  assert.ok(!page.includes('Exception through {exception.expiresOn}'));
+  const row = readSource(new URL('../app/components/DirectoryRow.tsx', import.meta.url), 'utf8');
+  assert.match(page, /<DirectoryRow/);
+  assert.match(row, /Exception through \{calendarDateLabel\(exception\.expiresOn\)\}/);
+  assert.ok(!row.includes('Exception through {exception.expiresOn}'));
 });

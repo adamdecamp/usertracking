@@ -98,12 +98,14 @@ test('both Sync modes normalize complete noncanonical ZIP names before routing a
 });
 
 test('disabled users retain supporting-artifact status for reactivation review', () => {
-  assert.match(page, /const status=statusFor\(u,kind,directoryAsOf\)/);
-  assert.match(page, /<Status kind=\{kind\} value=\{status\}/);
+  const directoryRow = readSource(new URL('../app/components/DirectoryRow.tsx', import.meta.url), 'utf8');
+  assert.match(page, /<DirectoryRow key=\{u\.id\} user=\{u\}/);
+  assert.match(directoryRow, /const status=statusFor\(u,kind,asOf\)/);
+  assert.match(directoryRow, /<Status kind=\{kind\} value=\{status\}/);
   assert.match(csvUtils, /const status=directoryStatusFor\(user,kind,asOf\)/);
   assert.doesNotMatch(page, /u\.disabled\?'':statusFor\(u,k\)/);
   assert.doesNotMatch(page, /status not applicable/);
-  assert.match(page, /exception=u\.disabled\?undefined:exceptionFor\(u,kind,directoryAsOf\)/);
+  assert.match(directoryRow, /exception=u\.disabled\?undefined:exceptionFor\(u,kind,asOf\)/);
   assert.match(
     readSource(new URL('../app/application/pending-evidence-commit.ts', import.meta.url), 'utf8'),
     /artifacts\.push\(\{\.\.\.artifact,filename:basename\(destination\),path:destination\}\)/,
@@ -126,7 +128,10 @@ test('DTA Training is an annual DTA requirement throughout the directory workflo
   assert.match(page, /\['DTA Training','DTA Training'\]/);
   assert.match(statusUtils, /requiredKinds=\(user:UserRecord\)=>requiredKindsForUser\(user\)/);
   assert.match(page, /visible\.some\(u=>requirementAppliesToUser\(u,kind\)\)/);
-  assert.match(page, /status not-applicable">N\/A/);
+  assert.match(
+    readSource(new URL('../app/components/DirectoryRow.tsx', import.meta.url), 'utf8'),
+    /status not-applicable">N\/A/
+  );
   assert.match(statusUtils, /return date\?evidenceStatusAt\(kind,date,asOf,zoneFor\(user\)\):'Missing'/);
   assert.match(page, /\['8140 Cert Memo','Privileged User Training Cert','DTA Training'\]/);
 });

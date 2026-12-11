@@ -7658,7 +7658,8 @@ internal static class PortableStorageTests
             retentionDeleted.Length == 0
                 && retentionPreserved.Length == 1
                 && File.Exists(incompleteEvidence)
-                && Convert.ToString(((Dictionary<string, object>)retentionPreserved[0])["sha256"]).Length == 64
+                && Convert.ToString(((Dictionary<string, object>)retentionPreserved[0])["sha256"])
+                    == Sha256(File.ReadAllBytes(incompleteEvidence))
                 && Convert.ToBoolean(((Dictionary<string, object>)retentionPreserved[0])["auditRecorded"]),
             "Operator-marked Incomplete evidence should be preserved and recorded immediately with its SHA-256 audit evidence."
         );

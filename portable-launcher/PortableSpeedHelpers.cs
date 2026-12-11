@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -82,6 +83,49 @@ internal sealed partial class PortableStorage
         catch
         {
             return false;
+        }
+    }
+
+    // Streams the file through the per-thread hasher instead of reading it whole, so a large Incomplete
+    // file does not need its full size in memory just to record its SHA-256.
+    private static string StreamedFileSha256(string path)
+    {
+        using (Stream input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            return Sha256Stream(input);
+    }
+
+    // Writes the Sync retention pass's preserved-Incomplete entries as chained batches, so the audit chain is
+    // verified once per batch rather than once per file. Each entry is marked recorded only after its batch is
+    // written; a failed batch reports every file in it, exactly as a failed single entry did.
+    private void AppendPreservedIncompleteAudits(
+        string systemId,
+        string root,
+        List<Tuple<string, string, Dictionary<string, object>>> pending,
+        List<Dictionary<string, object>> errors
+    )
+    {
+        const int batchSize = 1000;
+        for (int start = 0; start < pending.Count; start += batchSize)
+        {
+            var batch = pending.GetRange(start, Math.Min(batchSize, pending.Count - start));
+            try
+            {
+                AppendAuditBatch(systemId, batch.Select(item => item.Item1).ToArray());
+                foreach (var item in batch)
+                    item.Item3["auditRecorded"] = true;
+            }
+            catch (Exception auditError)
+            {
+                foreach (var item in batch)
+                    errors.Add(
+                        RetentionError(
+                            root,
+                            item.Item2,
+                            "Incomplete evidence was preserved, but its tamper-evident audit entry failed: "
+                                + CleanLine(auditError.Message, 220)
+                        )
+                    );
+            }
         }
     }
 }

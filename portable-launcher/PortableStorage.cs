@@ -5038,6 +5038,7 @@ internal sealed partial class PortableStorage : IDisposable
             var compressed = new List<Dictionary<string, object>>();
             var deleted = new List<Dictionary<string, object>>();
             var preserved = new List<Dictionary<string, object>>();
+            var preservedAudits = new List<Tuple<string, string, Dictionary<string, object>>>();
             var pending = new Stack<Tuple<string, int, bool, bool, bool, bool>>();
             pending.Push(Tuple.Create(scanRoot, 0, false, false, false, false));
             int scanned = 0,
@@ -5119,39 +5120,26 @@ internal sealed partial class PortableStorage : IDisposable
                         try
                         {
                             string relative = Relative(root, source).Replace(Path.DirectorySeparatorChar, '/'),
-                                hash = Sha256Bytes(File.ReadAllBytes(source));
-                            bool auditRecorded = false;
-                            try
+                                hash = StreamedFileSha256(source);
+                            var record = new Dictionary<string, object>
                             {
-                                AppendAudit(
-                                    systemId,
+                                { "source", relative },
+                                { "sha256", hash },
+                                { "reason", "Operator-marked Incomplete evidence preserved for manual review" },
+                                { "auditRecorded", false },
+                            };
+                            preserved.Add(record);
+                            // One batched audit write after the scan instead of one chain verification per file.
+                            preservedAudits.Add(
+                                Tuple.Create(
                                     "PRESERVE OPERATOR-MARKED INCOMPLETE EVIDENCE: "
                                         + relative
                                         + "; SHA-256 "
                                         + hash
-                                        + "; reason Automatic file deletion is prohibited; operator review required"
-                                );
-                                auditRecorded = true;
-                            }
-                            catch (Exception auditError)
-                            {
-                                errors.Add(
-                                    RetentionError(
-                                        root,
-                                        source,
-                                        "Incomplete evidence was preserved, but its tamper-evident audit entry failed: "
-                                            + CleanLine(auditError.Message, 220)
-                                    )
-                                );
-                            }
-                            preserved.Add(
-                                new Dictionary<string, object>
-                                {
-                                    { "source", relative },
-                                    { "sha256", hash },
-                                    { "reason", "Operator-marked Incomplete evidence preserved for manual review" },
-                                    { "auditRecorded", auditRecorded },
-                                }
+                                        + "; reason Automatic file deletion is prohibited; operator review required",
+                                    source,
+                                    record
+                                )
                             );
                         }
                         catch (Exception error)
@@ -5412,6 +5400,7 @@ internal sealed partial class PortableStorage : IDisposable
                     pending.Push(Tuple.Create(directory, current.Item2 + 1, false, false, false, false));
                 }
             }
+            AppendPreservedIncompleteAudits(systemId, root, preservedAudits, errors);
             if (!fastDaily)
             {
                 Directory.CreateDirectory(systemDirectory);
