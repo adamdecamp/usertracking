@@ -265,6 +265,8 @@ td {
   background: none;
   color: var(--rc-17654f, #17654f);
   font-weight: 800;
+  /* A long name that wraps lines up with the email under it instead of centering like a button label. */
+  text-align: left;
 }
 .dark .user-link {
   color: var(--rc-85d7bb, #85d7bb);
@@ -354,7 +356,7 @@ td small,
   z-index: 2;
   float: right;
   margin: -14px -12px 0 8px;
-  border-radius: 8px;
+  border-radius: 50%;
   background: inherit;
 }
 .form-grid {
@@ -2696,6 +2698,18 @@ summary:focus-visible,
   gap: 10px;
   margin-top: 20px;
 }
+/* The directory scrolls inside a window-high box, so on a narrow or zoomed screen its sideways scrollbar stays on
+   screen instead of sitting below the last row, and the column headings stay visible while rows scroll. */
+.directory .table-wrap {
+  max-height: calc(100vh - 24px);
+  overscroll-behavior-x: contain;
+}
+.directory .table-wrap thead th {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: #fff;
+}
 .directory .table-wrap th:nth-child(1),
 .directory .table-wrap td:nth-child(1) {
   position: sticky;
@@ -2743,6 +2757,11 @@ summary:focus-visible,
     position: static;
     width: auto;
     min-width: 0;
+  }
+  /* The first two columns stop sticking sideways here, but the heading row still stays at the top. */
+  .directory .table-wrap thead th:nth-child(n) {
+    position: sticky;
+    left: auto;
   }
   .notification-center {
     top: 12px;

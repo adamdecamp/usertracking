@@ -48,3 +48,17 @@ test('the session lock, access choice and last logon notice scroll on a short wi
   for (const gate of ['.session-lock{', '.access-mode-gate{', '.last-logon-notice{'])
     assert.ok(css.indexOf(gate) < shared, `${gate} comes before the shared scroll rule`);
 });
+
+// On a narrow or zoomed screen the directory is wider than the window. Without a height limit its sideways scrollbar
+// sat below the last row, thousands of pixels down, so the columns past the right edge could not be reached.
+test('the directory scrolls in a window-high box with its headings pinned, at every width', () => {
+  assert.match(rule('.directory .table-wrap'), /max-height:calc\(100vh-24px\)/);
+  assert.match(rule('.directory .table-wrap thead th'), /position:sticky;top:0;z-index:4;background:#fff/);
+  // The narrow-screen rule that unpins the first two columns must not unpin their headings.
+  const narrow = css.slice(css.indexOf('@media (max-width:900px)'));
+  assert.match(narrow, /\.directory \.table-wrap thead th:nth-child\(n\)\{position:sticky;left:auto\}/);
+});
+
+test('a long user name in the directory lines up with the email under it', () => {
+  assert.match(rule('.user-link'), /text-align:left/);
+});
