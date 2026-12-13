@@ -203,7 +203,7 @@ test('location refresh and discovery workflows use metadata without reopening ev
   assert.match(page, /Refreshing Current Evidence Locations[\s\S]*?refreshEvidenceLocations\(pendingSync\.handle/);
   assert.match(page, /Refreshing Stale Evidence References[\s\S]*?refreshEvidenceLocations\(pendingSync\.handle/);
   assert.match(page, /async function discoverRenamerPdfs[\s\S]*?refreshEvidenceLocations\(root\)/);
-  assert.match(page, /async function openReconciliation[\s\S]*?refreshEvidenceLocations\(root/);
+  assert.match(page, /async function openReconciliation[\s\S]*?locateEvidenceForCheck\(root/);
   assert.doesNotMatch(page, /Refreshing Current Evidence Locations[\s\S]{0,500}?scan\(pendingSync\.handle/);
   assert.doesNotMatch(page, /Refreshing Stale Evidence References[\s\S]{0,500}?scan\(pendingSync\.handle/);
 });

@@ -1,4 +1,5 @@
 import {PDFDocument, PageSizes, StandardFonts, rgb, type PDFFont, type PDFPage} from 'pdf-lib';
+import {drawableText as ascii} from './pdf-drawable-text.ts';
 import type {ReconciliationIssue} from './workflow-utils';
 
 export type ReconciliationReportInput = {
@@ -12,7 +13,6 @@ export type ReconciliationReportInput = {
   issues: ReconciliationIssue[];
 };
 
-const ascii = (value: string) => String(value).replace(/[^\x20-\x7e]/g, '?');
 const correctiveAction = (category: ReconciliationIssue['category']) =>
   ({
     'File Collision': 'Review the active copies and retain or associate one authoritative file.',

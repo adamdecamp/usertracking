@@ -1,4 +1,5 @@
 import {PDFDocument, PageSizes, StandardFonts, rgb, type PDFFont, type PDFPage} from 'pdf-lib';
+import {drawableText as ascii} from '../pdf-drawable-text.ts';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models.ts';
 import {isDateRecordedKind} from '../domain/training-completions.ts';
 import {
@@ -24,7 +25,6 @@ export type OrganizationNoticeInput = {
   noticeId: string;
 };
 
-const ascii = (value: string) => String(value).replace(/[^\x20-\x7e]/g, '?');
 const filePart = (value: string, max: number) =>
   value
     .replace(/[^A-Za-z0-9-]+/g, '-')

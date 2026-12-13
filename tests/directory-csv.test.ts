@@ -151,3 +151,22 @@ test('formula-like values are neutralized and the page names the file by organiz
   assert.match(page, /filteredDirectoryCsvRows\(visible,system,asOf\)/);
   assert.match(page, /orgFilter==='All organizations'\?'':`\$\{safeFilePart\(orgFilter,60\)\}_`\}Compliance_/);
 });
+
+test('the export keeps long cells whole and still neutralizes formulas', () => {
+  const affiliated = Array.from(
+    {length: 40},
+    (_, index) => `Affiliated Organization ${String(index + 1).padStart(2, '0')}`
+  );
+  const users = [
+    user('a', 'Long', complete('Long', '01OCT2026'), {affiliatedOrganizations: affiliated}),
+    user('b', '=Formula', [], {affiliatedOrganizations: ['-Leading', '@Sign']})
+  ];
+  const [header, ...rows] = parse(filteredDirectoryCsvRows(users, system, asOf).csv),
+    column = (name: string) => header.indexOf(name),
+    byEmail = new Map(rows.map(row => [row[column('Official email')], row]));
+  const cell = byEmail.get('a@example.test')![column('Affiliated organizations')];
+  assert.ok(affiliated.join('; ').length > 500);
+  assert.equal(cell, affiliated.join('; '), 'a cell over 500 characters is not cut off');
+  assert.equal(byEmail.get('b@example.test')![column('Last name')], "'=Formula");
+  assert.equal(byEmail.get('b@example.test')![column('Affiliated organizations')], "'-Leading; @Sign");
+});

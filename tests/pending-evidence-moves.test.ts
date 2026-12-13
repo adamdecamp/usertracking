@@ -333,6 +333,30 @@ test('requests follow the record as it stands at commit and run renames before a
   assert.equal(result.retained, 0);
 });
 
+test('a SAAR restore is skipped when the re-enabled user still has an active SAAR', async () => {
+  // Disabled and re-enabled before Session Commit: the archive was cancelled, so the SAAR never left its active folder.
+  const kept = user('u1', 'Kept', [file('Kept', 'SAAR', 'GEN_SAAR', 'GOV SAAR')]);
+  // Disabled, committed, then re-enabled with a new SAAR uploaded later: the newer active SAAR replaced the disabled one.
+  const renewed = user('u2', 'Renewed', [file('Renewed', 'SAAR', 'GEN_SAAR', 'GOV SAAR')]);
+  // Disabled and committed: only the archived SAAR remains, so the restore still runs.
+  const archived = user('u3', 'Archived', [file('Archived', 'SAAR', 'GEN_SAAR', 'GOV Archive/2026-11-01')]);
+  const {ops, calls} = operations();
+  const result = await runPendingEvidenceMoves(
+    system([move('restore-saar', kept), move('restore-saar', renewed), move('restore-saar', archived)]),
+    [kept, renewed, archived],
+    ops
+  );
+  assert.deepEqual(calls, ['restore Archived'], 'only the user without an active SAAR is restored');
+  assert.equal(result.users[0].changes, undefined, 'no false Restore Disabled SAAR Exception is recorded');
+  assert.equal(
+    result.users[0].artifacts[0].path,
+    'Organizations/GOV/GOV SAAR/Kept_Test_(GOV)_GEN_SAAR_01OCT2026.pdf.zip'
+  );
+  assert.match(result.audit[0], /SAAR restore for Kept, Test skipped; the user already has an active SAAR/);
+  assert.deepEqual(result.warnings, []);
+  assert.equal(result.retained, 0);
+});
+
 test('released files and deleted users are archived at commit, and a blocked deletion waits for the next commit', async () => {
   const deleted = move(
     'archive-deleted-user',

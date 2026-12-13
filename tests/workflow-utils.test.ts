@@ -646,6 +646,33 @@ test('permits SAAR-missing user discovery only from same-calendar-year supportin
   assert.equal(sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_User_Agreement_2026.pdf', scanDate), false);
 });
 
+test('judges the same year by the system’s calendar, not UTC, around New Year', () => {
+  const newYearsEveInDenver = new Date('2027-01-01T03:00:00.000Z'),
+    newYearsDayInTokyo = new Date('2026-12-31T20:00:00.000Z');
+  assert.equal(
+    sameYearSupportingEvidenceEligible(
+      'Brown_Jacob_(LM)_DTA_Training_15DEC2026.pdf',
+      newYearsEveInDenver,
+      'America/Denver'
+    ),
+    true,
+    'it is still 2026 in Denver'
+  );
+  assert.equal(
+    sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_DTA_Training_15DEC2026.pdf', newYearsEveInDenver, 'UTC'),
+    false
+  );
+  assert.equal(
+    sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_DTA_Training_01JAN2027.pdf', newYearsDayInTokyo, 'Asia/Tokyo'),
+    true,
+    'it is already 2027 in Tokyo'
+  );
+  assert.equal(
+    sameYearSupportingEvidenceEligible('Brown_Jacob_(LM)_DTA_Training_31DEC2026.pdf', newYearsDayInTokyo, 'Asia/Tokyo'),
+    false
+  );
+});
+
 test('scopes supporting evidence for a new SAAR user to the same organization', () => {
   const saar = 'Brown_Jacob_(LM)_GEN_SAAR_26AUG2026.pdf',
     files = [saar, 'Brown_Jacob_(GOV)_DoD_Cyber_Cert_30AUG2026.pdf', 'Brown_Jacob_(LM)_DoD_Cyber_Cert_26AUG2026.pdf'];

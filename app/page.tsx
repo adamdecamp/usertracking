@@ -408,6 +408,7 @@ import {
   insideOrganizationIncoming,
   insideOrganizationRework,
   insidePermanentSaarArchive,
+  locateEvidenceForCheck,
   managedEvidenceDirectory,
   normalizeEvidenceDate,
   normalizeEvidenceDateBatch,
@@ -2111,9 +2112,7 @@ export default function Home() {
       },
       restoreSaar: user => restoreDisabledSaarForReactivation(root, user),
       archiveDeletedUser: (user, systemUsers) =>
-        archiveAllUserEvidence(root, user as unknown as UserRecord, systemUsers, target =>
-          refreshEvidenceLocations(target)
-        ),
+        archiveAllUserEvidence(root, user as unknown as UserRecord, systemUsers, locateEvidenceForCheck),
       isArchived: insideArchiveTree,
       isMissing: isMissingEvidenceError,
       isFatal: error => error instanceof SessionLeaseLostError,
@@ -4643,7 +4642,8 @@ export default function Home() {
         >(),
         scanDate = new Date();
       for (const item of activeEvidence) {
-        if (!sameYearSupportingEvidenceEligible(item.filename, scanDate)) continue;
+        if (!sameYearSupportingEvidenceEligible(item.filename, scanDate, complianceTimeZoneFor(sourceSystem.id)))
+          continue;
         const identity = identityFromFilename(item.filename),
           kind = artifactKinds.find(candidate => candidate !== 'SAAR' && filenameMatchesKind(item.filename, candidate));
         if (!identity || !kind) continue;
@@ -6472,7 +6472,7 @@ export default function Home() {
     setModal('reconciliation');
     startProcessing('Reconciliation', 'Locating Recorded Evidence', undefined, 'files');
     try {
-      const result = await refreshEvidenceLocations(root, (processed, total) =>
+      const result = await locateEvidenceForCheck(root, (processed, total) =>
           updateProcessing('Locating Recorded Evidence', processed, total, undefined, 'files')
         ),
         systemRecords = users.filter(user => user.systemId === effectiveSelected),
