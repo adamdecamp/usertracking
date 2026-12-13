@@ -1,8 +1,10 @@
 import {
   artifactKindFromFilename,
   evidenceDateIsInFuture,
+  fileTokens,
   filenameIdentityMatches,
-  parseDate
+  parseDate,
+  saarLabelFromFilename
 } from '../filename-utils.ts';
 import {buildTrackerFilename} from '../document-renamer-utils.ts';
 import type {OrganizationNoticePolicy} from '../domain/organization-notice-policy.ts';
@@ -172,17 +174,29 @@ export function outlookHeldDraft(
     key = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]+/g, ''),
     known = (value: string) =>
       value.trim() ? (organizations.find(organization => key(organization) === key(value)) ?? '') : '';
+  // The role comes from the SAAR's own GEN or PRIV marker, a whole word, never from a name such as Privett or Genco.
   const kind = artifactKindFromFilename(item.filename) ?? '',
-    upper = item.filename.toUpperCase(),
+    label = kind === 'SAAR' ? saarLabelFromFilename(item.filename) : undefined,
+    tokens = fileTokens(item.filename),
     role: OutlookHeldDraft['role'] =
-      kind !== 'SAAR' ? '' : /(^|[^A-Z])PRIV/.test(upper) ? 'PRIV' : /(^|[^A-Z])GEN/.test(upper) ? 'GEN' : '';
+      kind !== 'SAAR'
+        ? ''
+        : (label?.role ??
+          (tokens.has('PRIV') || tokens.has('PRIVILEGED')
+            ? 'PRIV'
+            : tokens.has('GEN') || tokens.has('GENERAL')
+              ? 'GEN'
+              : ''));
   return {
     userId: user?.id ?? '',
     organization: known(item.organization) || known(item.code) || known(user?.organization ?? ''),
     kind,
     date: isoDate(parseDate(item.filename)),
     role,
-    privilegedType: role === 'PRIV' && user?.privilegedTypes.length === 1 ? user.privilegedTypes[0] : ''
+    privilegedType:
+      role !== 'PRIV'
+        ? ''
+        : (label?.privilegedType ?? (user?.privilegedTypes.length === 1 ? user.privilegedTypes[0] : ''))
   };
 }
 
