@@ -4,6 +4,7 @@ import type {
   PendingEvidenceMove,
   PendingEvidenceMoveWork
 } from '../domain/pending-evidence-moves.ts';
+import {disabledSaarFilename} from '../filename-utils.ts';
 
 /** Storage work the runner needs. page.tsx supplies the real launcher and browser operations. */
 export type PendingEvidenceOperations = {
@@ -160,6 +161,21 @@ export async function runPendingEvidenceMoves(
         if (!user || user.disabled) {
           audit.push(
             `SESSION COMMIT FILE MOVES: SAAR restore for ${move.userLabel} skipped; the user is ${user ? 'disabled again' : 'no longer in this system'}`
+          );
+          continue;
+        }
+        // A SAAR still in an active folder (re-enabled before the archive ran, or a newer SAAR stored since) needs no
+        // restore.
+        if (
+          user.artifacts.some(
+            artifact =>
+              artifact.kind === 'SAAR' &&
+              !disabledSaarFilename(artifact.filename) &&
+              !(artifact.path && ops.isArchived(artifact.path))
+          )
+        ) {
+          audit.push(
+            `SESSION COMMIT FILE MOVES: SAAR restore for ${move.userLabel} skipped; the user already has an active SAAR`
           );
           continue;
         }

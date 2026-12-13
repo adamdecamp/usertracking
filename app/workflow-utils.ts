@@ -11,7 +11,7 @@ import {
 import {resolveSyncProvenanceEvidence} from './provenance-utils.ts';
 import {normalizePrivilegedTypes} from './privileged-type-utils.ts';
 import type {ComplianceException} from './domain/tracker-models.ts';
-import {dayNumberOfCalendarDate, fallbackTimeZone, localDayNumber} from './compliance-time-zone.ts';
+import {calendarDateIn, dayNumberOfCalendarDate, fallbackTimeZone, localDayNumber} from './compliance-time-zone.ts';
 
 export type {ComplianceException} from './domain/tracker-models.ts';
 export type ReconciliationUser = {
@@ -205,9 +205,18 @@ export function reactivationSaarEligibility(user: ReactivationEvidenceUser, acti
   };
 }
 
-export function sameYearSupportingEvidenceEligible(filename: string, scanDate = new Date()) {
+/** The year is the system's own calendar year at the scan, not the UTC one, which differs around New Year. */
+export function sameYearSupportingEvidenceEligible(
+  filename: string,
+  scanDate = new Date(),
+  timeZone = fallbackTimeZone()
+) {
   const date = parseDate(filename);
-  return !!date && !filenameMatchesKind(filename, 'SAAR') && date.getUTCFullYear() === scanDate.getUTCFullYear();
+  return (
+    !!date &&
+    !filenameMatchesKind(filename, 'SAAR') &&
+    date.getUTCFullYear() === Number(calendarDateIn(scanDate, timeZone).slice(0, 4))
+  );
 }
 
 export function proposedNewUserArtifacts(

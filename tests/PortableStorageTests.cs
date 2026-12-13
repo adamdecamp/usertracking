@@ -21,6 +21,9 @@ internal static class PortableStorageTests
             throw new Exception(message);
     }
 
+    [ThreadStatic]
+    private static int longestRetryPause;
+
     private static string LocalEvidenceFile(PortableStorage storage, string systemId, string relative)
     {
         object[] arguments = { systemId, relative, null };
@@ -5000,6 +5003,26 @@ internal static class PortableStorageTests
     {
         if (args.Length != 1)
             throw new ArgumentException("A test directory is required.");
+        MethodInfo networkRetryDelay = typeof(PortableStorage).GetMethod(
+            "NetworkRetryDelay",
+            BindingFlags.NonPublic | BindingFlags.Static
+        );
+        Assert(
+            networkRetryDelay != null
+                && new[] { 0, 1, 2, 3, 4, 9 }
+                    .Select(attempt => (int)networkRetryDelay.Invoke(null, new object[] { attempt }))
+                    .SequenceEqual(new[] { 500, 1000, 2000, 4000, 8000, 8000 }),
+            "Network retries must back off from half a second to at most eight seconds."
+        );
+        // Those pauses are sized for slow network shares. Every retry below still runs with the same backoff at a tenth
+        // of the wait, which still outlasts the 100 ms file locks these tests hold, and each thread remembers the longest
+        // pause it asked for.
+        PortableStorage.NetworkRetryDelayForTests = delegate(int milliseconds)
+        {
+            if (milliseconds > longestRetryPause)
+                longestRetryPause = milliseconds;
+            return milliseconds / 10;
+        };
         using (var auditTestKey = new RSACryptoServiceProvider(2048))
         {
             auditTestKey.PersistKeyInCsp = false;
@@ -5116,6 +5139,25 @@ internal static class PortableStorageTests
         );
         string root = Path.GetFullPath(args[0]);
         Directory.CreateDirectory(root);
+        MethodInfo fileIsAbsent = typeof(PortableStorage).GetMethod(
+            "FileIsAbsent",
+            BindingFlags.NonPublic | BindingFlags.Static
+        );
+        string absenceFolder = Path.Combine(Path.GetDirectoryName(root), "absence-check"),
+            presentFile = Path.Combine(absenceFolder, "present.json");
+        Directory.CreateDirectory(absenceFolder);
+        File.WriteAllText(presentFile, "{}", Encoding.UTF8);
+        Assert(
+            fileIsAbsent != null
+                && (bool)fileIsAbsent.Invoke(null, new object[] { Path.Combine(absenceFolder, "missing.json") })
+                && !(bool)fileIsAbsent.Invoke(null, new object[] { presentFile })
+                && !(bool)
+                    fileIsAbsent.Invoke(
+                        null,
+                        new object[] { Path.Combine(absenceFolder, "no-such-folder", "missing.json") }
+                    ),
+            "A file counts as absent only when its folder can be listed and does not hold it; a folder that cannot be read is not proof."
+        );
         string cleanInstallCache = Path.Combine(root, "clean-install-cache", "mappings.json"),
             cleanInstallShare = Path.Combine(root, "clean-install-share");
         Directory.CreateDirectory(cleanInstallShare);
@@ -5202,7 +5244,12 @@ internal static class PortableStorageTests
                     new Dictionary<string, object> { { "database", compatibilityDatabase }, { "csv", "header\nvalue" } }
                 )
             );
+            longestRetryPause = 0;
             compatibilityStorage.PublishWorkspace("compatibility-key", compatibilityState);
+            Assert(
+                longestRetryPause < 8000,
+                "The first save into a new system folder must not wait out the network retry budget for a database that does not exist yet."
+            );
             string protectedWorkspace = compatibilityStorage.LocalWorkspacePath("compatibility-key"),
                 protectedDatabasePath = Path.Combine(
                     protectedWorkspace,
@@ -6129,6 +6176,24 @@ internal static class PortableStorageTests
         Assert(
             manifestChecksumInterruptionObserved,
             "The manifest integrity recovery test must interrupt after the database write and before its checksum write."
+        );
+        string[] interruptedJournals = Directory
+            .EnumerateFiles(Path.Combine(root, "System", "Storage Transactions"), "transaction-*.json")
+            .ToArray();
+        Assert(
+            interruptedJournals.Length == 1
+                && String.Equals(
+                    Convert.ToString(
+                        (
+                            (Dictionary<string, object>)
+                                Json.DeserializeObject(File.ReadAllText(interruptedJournals[0], Encoding.UTF8))
+                        )["sourceHash"],
+                        CultureInfo.InvariantCulture
+                    ),
+                    manifestHash,
+                    StringComparison.OrdinalIgnoreCase
+                ),
+            "A save over an existing database must record that database's SHA-256 in its transaction so an interrupted write can be reconciled."
         );
         storage.Map("mapping-key", root);
         manifestHash = Sha256(File.ReadAllBytes(manifestPathForLockTest));

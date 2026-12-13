@@ -1756,6 +1756,18 @@ export async function storeComplianceReport(root: StorageRoot, filename: string,
   await writeTextFile(directory, `${filename}.sha256`, `${sha256}  ${filename}\n`);
   return {filename, saved: new Date().toISOString(), sha256};
 }
+/**
+ * Lists the evidence for a check the operator started (Reconciliation, or archiving a deleted user's files). The
+ * portable app reads its local workspace and the recorded locations without walking the shared folder. A
+ * browser-mapped folder has no local database to read, so its folder is walked: these runs are started by the
+ * operator and read file metadata only, unlike routine status, which still needs an explicit Full Rescan.
+ */
+export function locateEvidenceForCheck(
+  root: StorageRoot,
+  onProgress?: (processed: number, total?: number, filename?: string) => void
+) {
+  return refreshEvidenceLocations(root, onProgress, undefined, undefined, !isPortableRoot(root));
+}
 export async function refreshEvidenceLocations(
   root: StorageRoot,
   onProgress?: (processed: number, total?: number, filename?: string) => void,
