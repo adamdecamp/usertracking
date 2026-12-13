@@ -407,6 +407,7 @@ import {
   insideOrganizationIncoming,
   insideOrganizationRework,
   insidePermanentSaarArchive,
+  locateEvidenceForCheck,
   managedEvidenceDirectory,
   normalizeEvidenceDate,
   normalizeEvidenceDateBatch,
@@ -2110,9 +2111,7 @@ export default function Home() {
       },
       restoreSaar: user => restoreDisabledSaarForReactivation(root, user),
       archiveDeletedUser: (user, systemUsers) =>
-        archiveAllUserEvidence(root, user as unknown as UserRecord, systemUsers, target =>
-          refreshEvidenceLocations(target)
-        ),
+        archiveAllUserEvidence(root, user as unknown as UserRecord, systemUsers, locateEvidenceForCheck),
       isArchived: insideArchiveTree,
       isMissing: isMissingEvidenceError,
       isFatal: error => error instanceof SessionLeaseLostError,
@@ -6465,7 +6464,7 @@ export default function Home() {
     setModal('reconciliation');
     startProcessing('Reconciliation', 'Locating Recorded Evidence', undefined, 'files');
     try {
-      const result = await refreshEvidenceLocations(root, (processed, total) =>
+      const result = await locateEvidenceForCheck(root, (processed, total) =>
           updateProcessing('Locating Recorded Evidence', processed, total, undefined, 'files')
         ),
         systemRecords = users.filter(user => user.systemId === effectiveSelected),
