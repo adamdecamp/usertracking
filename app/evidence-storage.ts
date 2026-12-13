@@ -34,6 +34,7 @@ import {
   canonicalArtifactKind,
   canonicalManualEvidenceFilename,
   disabledSaarFilename,
+  manualEvidenceTarget,
   filenameMatchesKind,
   identityFromFilename,
   operatorMarkedIncomplete,
@@ -284,18 +285,7 @@ export async function validateManualEvidenceSelection(
       message: `${source.name} could not be inspected within two minutes.`
     }),
     inspected = asInputError(() => inspectEvidenceBytes(source.name, bytes)),
-    role = user.roles.includes('Privileged') ? 'PRIV' : 'GEN',
-    canonicalName = canonicalManualEvidenceFilename({
-      filename: source.name,
-      embeddedPdfFilename: inspected.pdfName,
-      kind,
-      last: user.last,
-      first: user.first,
-      organization: user.organization,
-      role,
-      privilegedType: user.privilegedTypes[0],
-      disabledSaar: kind === 'SAAR' && disabledSaar
-    });
+    canonicalName = manualEvidenceTarget(user, kind, {filename: source.name, pdfName: inspected.pdfName}, disabledSaar);
   if (!canonicalName)
     throw new InputError(
       `Document Renamer could not produce a valid ${kind} filename. Confirm the user name, organization, account type, and a complete evidence date that is not in the future before selecting this file.`
@@ -306,7 +296,7 @@ export async function validateManualEvidenceSelection(
   } catch (error) {
     throw new InputError(error instanceof Error ? error.message : String(error));
   }
-  return canonicalName;
+  return {canonicalName, pdfName: inspected.pdfName};
 }
 export async function storeEvidence(
   root: StorageRoot,
@@ -348,18 +338,12 @@ export async function storeEvidence(
     }
   );
   throwIfSyncCancelled(signal);
-  const role = user.roles.includes('Privileged') ? 'PRIV' : 'GEN',
-    canonicalZipName = canonicalManualEvidenceFilename({
-      filename: source.name,
-      embeddedPdfFilename: inspected.pdfName,
-      kind,
-      last: user.last,
-      first: user.first,
-      organization: user.organization,
-      role,
-      privilegedType: user.privilegedTypes[0],
-      disabledSaar: kind === 'SAAR' && disabledSaar
-    });
+  const canonicalZipName = manualEvidenceTarget(
+    user,
+    kind,
+    {filename: source.name, pdfName: inspected.pdfName},
+    disabledSaar
+  );
   if (!canonicalZipName)
     throw new Error(
       `Document Renamer could not produce a valid ${kind} filename. Check that the evidence date is not in the future. The file was not stored.`

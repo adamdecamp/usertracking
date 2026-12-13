@@ -470,6 +470,54 @@ export function canonicalManualEvidenceFilename(input: {
     target = `${last}_${first}_(${organization})_${artifact}_${dateToken}.pdf.zip`;
   return target.length <= 180 ? target : undefined;
 }
+/** A chosen evidence file's own name and, for a ZIP, the name of the PDF inside it. */
+export type ManualEvidenceSource = {filename: string; pdfName?: string};
+/**
+ * The name a manually chosen file is stored under for this user. Store and the "will be stored as" line both use it,
+ * so the line follows the name, organization, Access Role and privileged usernames as the operator edits them.
+ */
+export function manualEvidenceTarget(
+  user: {
+    last: string;
+    first: string;
+    organization: string;
+    roles: readonly string[];
+    privilegedTypes: readonly string[];
+  },
+  kind: string,
+  source: ManualEvidenceSource,
+  disabledSaar = false
+) {
+  return canonicalManualEvidenceFilename({
+    filename: source.filename,
+    embeddedPdfFilename: source.pdfName,
+    kind,
+    last: user.last,
+    first: user.first,
+    organization: user.organization,
+    role: user.roles.includes('Privileged') ? 'PRIV' : 'GEN',
+    privilegedType: user.privilegedTypes[0],
+    disabledSaar: canonicalArtifactKind(kind) === 'SAAR' && disabledSaar
+  });
+}
+const saarLabelText = (label: {role: 'GEN' | 'PRIV'; privilegedType?: string}) =>
+  label.role === 'GEN' ? 'GEN' : `PRIV_${normalizePrivilegedType(label.privilegedType ?? '')}`;
+/**
+ * When a SAAR will be stored as General or Privileged, or with a privileged type, other than its own filename says,
+ * the reason to show the operator. The stored type is the first privileged type listed (in Add User, the type of the first
+ * privileged username), so a username such as casey_admin files a DOMAIN-ADMIN SAAR as ADMIN unless the operator notices.
+ */
+export function saarStoredLabelChange(sourceFilename: string, target: string | undefined) {
+  const source = saarLabelFromFilename(sourceFilename),
+    stored = target ? saarLabelFromFilename(target) : undefined;
+  if (!source || !stored) return;
+  const from = saarLabelText(source),
+    to = saarLabelText(stored);
+  if (from === to) return;
+  return stored.role === 'PRIV' && source.role === 'PRIV'
+    ? `This SAAR's filename says ${from}, but it will be stored as ${to} because the first privileged type listed is ${to.slice(5)}. List the SAAR's type first, or confirm ${to} is right.`
+    : `This SAAR's filename says ${from}, but it will be stored as ${to} because of the Access Roles selected. Check the Access Roles before saving.`;
+}
 export function canonicalEvidenceFilename(filename: string, organizationOverride?: string) {
   if (legacy8570MemoFilename(filename)) return;
   const identity = identityFromFilename(filename),
