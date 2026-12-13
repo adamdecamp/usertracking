@@ -12,6 +12,7 @@ import {
   withSaarDesignationAffiliation
 } from '../affiliated-organization-utils';
 import {oneLineText as oneLine} from '../error-utils';
+import {changeDescription} from '../domain/change-description';
 import {acceptsEvidenceExtension, evidenceFileLimit} from '../evidence-validation';
 import {
   disabledSaarFilename,
@@ -80,6 +81,8 @@ export function AddUser({
     [missingEvidenceOverride, setMissingEvidenceOverride] = useState(false),
     [overrideJustification, setOverrideJustification] = useState(''),
     saarReadSequence = useRef(0),
+    // The form as it stands now. Reading a SAAR takes a moment, and the operator may keep typing meanwhile.
+    latestUser = useRef(u),
     set = (k: keyof UserRecord, v: unknown) =>
       setU(current => {
         const field = ['last', 'first', 'middle'].includes(k)
@@ -134,6 +137,9 @@ export function AddUser({
         (u.privilegedUsernames.length > 0 && u.privilegedUsernames.every(validPrivilegedUsername))) &&
       evidenceGate.allowed &&
       unnameableKinds.length === 0;
+  useEffect(() => {
+    latestUser.current = u;
+  }, [u]);
   function setRoles(roles: string[]) {
     if (!needsElevatedRole(roles)) setPrivilegedAccountText('');
     setU(current => ({
@@ -185,20 +191,23 @@ export function AddUser({
         detected = filenameValidation.valid
           ? saarAccountMetadata(filenameValidation.role, filenameValidation.privilegedTypes)
           : undefined,
-        nextOrganization = prefill.organization || u.organization,
-        nextEmail = prefill.email || u.email,
-        nextAffiliations = read.designation
-          ? withSaarDesignationAffiliation(u.affiliatedOrganizations, read.designation)
-          : derivedAffiliatedOrganizations({...u, organization: nextOrganization, email: nextEmail}),
-        nextUser = {
-          ...u,
-          last: prefill.last || u.last,
-          first: prefill.first || u.first,
-          middle: prefill.middle || u.middle,
-          organization: nextOrganization,
-          email: nextEmail,
-          affiliatedOrganizations: nextAffiliations,
-          ...(detected ? {roles: detected.roles, privilegedTypes: detected.privilegedTypes} : {})
+        // Fill in from the SAAR on top of the form as it stands, so what the operator typed while the SAAR was read
+        // is kept wherever the SAAR has no value of its own.
+        withSaar = (current: UserRecord): UserRecord => {
+          const organization = prefill.organization || current.organization,
+            email = prefill.email || current.email;
+          return {
+            ...current,
+            last: prefill.last || current.last,
+            first: prefill.first || current.first,
+            middle: prefill.middle || current.middle,
+            organization,
+            email,
+            affiliatedOrganizations: read.designation
+              ? withSaarDesignationAffiliation(current.affiliatedOrganizations, read.designation)
+              : derivedAffiliatedOrganizations({...current, organization, email}),
+            ...(detected ? {roles: detected.roles, privilegedTypes: detected.privilegedTypes} : {})
+          };
         },
         populated = [
           prefill.last && 'name',
@@ -206,13 +215,18 @@ export function AddUser({
           prefill.email && 'Official Email',
           read.designation && `${read.designation} designation`
         ].filter(Boolean),
-        {pdfName} = await validateManualEvidenceSelection(nextUser, kind, file);
-      setU({
-        ...nextUser,
-        extractionProvenance: mergeExtractionProvenance(
-          nextUser.extractionProvenance,
-          saarExtractionProvenance(read, file.name, nextOrganization)
-        )
+        {pdfName} = await validateManualEvidenceSelection(withSaar(latestUser.current), kind, file);
+      // The check above also takes a moment, so the SAAR is applied to the form as it stands once it finishes. The
+      // "will be stored as" line is worked out from the form on every render, so it needs no second check.
+      setU(current => {
+        const next = withSaar(current);
+        return {
+          ...next,
+          extractionProvenance: mergeExtractionProvenance(
+            next.extractionProvenance,
+            saarExtractionProvenance(read, file.name, next.organization)
+          )
+        };
       });
       setUploads(current => ({...current, [kind]: file}));
       setUploadSources(current => ({...current, [kind]: {filename: file.name, pdfName}}));
@@ -321,7 +335,9 @@ export function AddUser({
               timestamp: new Date().toISOString(),
               actor: currentActor(),
               action: decision.overrideApplied ? 'Add user with missing evidence override' : 'Add user',
-              description: `Initial access record created; Official Email ${emailSource}${overrideDetail}`,
+              description: changeDescription(
+                `Initial access record created; Official Email ${emailSource}${overrideDetail}`
+              ),
               rolesBefore: [],
               rolesAfter: [...u.roles],
               files: artifacts.map(a => a.filename)

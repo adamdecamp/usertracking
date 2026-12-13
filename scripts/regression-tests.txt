@@ -185,4 +185,7 @@ tests/directory-filter-scope.test.ts
 tests/skip-publish-when-unchanged.test.ts
 tests/status-file-time-zone.test.ts
 tests/single-system.test.ts
+tests/change-description.test.ts
+tests/add-user-saar-read.test.ts
+tests/user-access-pending.test.ts
 tests/locate-evidence-for-check.test.ts

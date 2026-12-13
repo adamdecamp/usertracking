@@ -71,7 +71,7 @@ test('windows that save in place mark the saved section, not the whole window', 
       [
         /markSaved\(identityRef\.current\);setEditingInfo\(false\)/,
         /className="change-box identity-edit" ref=\{identityRef\}/,
-        /markSaved\(exceptionRef\.current\);setDraft\(updated\)/,
+        /markSaved\(exceptionRef\.current\);setStored\(updated\);setDraft\(current=>withAccessOf\(updated,current\)\)/,
         /className="change-box exception-form" ref=\{exceptionRef\}/
       ]
     ]
