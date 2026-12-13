@@ -4641,7 +4641,8 @@ export default function Home() {
         >(),
         scanDate = new Date();
       for (const item of activeEvidence) {
-        if (!sameYearSupportingEvidenceEligible(item.filename, scanDate)) continue;
+        if (!sameYearSupportingEvidenceEligible(item.filename, scanDate, complianceTimeZoneFor(sourceSystem.id)))
+          continue;
         const identity = identityFromFilename(item.filename),
           kind = artifactKinds.find(candidate => candidate !== 'SAAR' && filenameMatchesKind(item.filename, candidate));
         if (!identity || !kind) continue;
