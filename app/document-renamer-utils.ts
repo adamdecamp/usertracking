@@ -3,7 +3,8 @@ import {
   evidenceFilenamePassesStorageGate,
   identityFromFilename,
   legacy8570MemoFilename,
-  plausiblePersonIdentity
+  plausiblePersonIdentity,
+  saarLabelFromFilename
 } from './filename-utils.ts';
 import {normalizePrivilegedType} from './privileged-type-utils.ts';
 import {
@@ -416,18 +417,27 @@ export function analyzeDocumentText(
     signed = signedDate(text, legacyKind),
     documentDate = signed && signed.score >= 2 ? signed : undefined,
     upper = normalized(`${text}\n${filename}`),
+    // The filename's GEN or PRIV marker decides the role: every DD2875 prints "PRIVILEGED" as a checkbox label, so the
+    // form's text names that role on a General SAAR too. The text is read only when the filename carries no marker.
+    filenameLabel = legacyKind === 'SAAR' ? saarLabelFromFilename(filename) : undefined,
     role: RenamerAnalysis['role'] =
-      /\bPRIV(?:ILEGED)?\b/.test(upper) && legacyKind === 'SAAR'
-        ? 'PRIV'
-        : /\bGEN(?:ERAL)?\b/.test(upper) && legacyKind === 'SAAR'
-          ? 'GEN'
-          : '',
+      legacyKind !== 'SAAR'
+        ? ''
+        : filenameLabel
+          ? filenameLabel.role
+          : /\bPRIV(?:ILEGED)?\b/.test(upper)
+            ? 'PRIV'
+            : /\bGEN(?:ERAL)?\b/.test(upper)
+              ? 'GEN'
+              : '',
     privilegedType =
-      role === 'PRIV'
-        ? legacyMatched?.privilegedTypes.length === 1
-          ? normalizePrivilegedType(legacyMatched.privilegedTypes[0])
-          : ''
-        : '',
+      role !== 'PRIV'
+        ? ''
+        : filenameLabel?.privilegedType
+          ? normalizePrivilegedType(filenameLabel.privilegedType)
+          : legacyMatched?.privilegedTypes.length === 1
+            ? normalizePrivilegedType(legacyMatched.privilegedTypes[0])
+            : '',
     matchable = users.map((user, index) => ({
       id: user.id ?? `renamer-${index}`,
       last: user.last,
