@@ -4,6 +4,7 @@ import type {
   PendingEvidenceMove,
   PendingEvidenceMoveWork
 } from '../domain/pending-evidence-moves.ts';
+import {changeDescription} from '../domain/change-description.ts';
 
 /** Storage work the runner needs. page.tsx supplies the real launcher and browser operations. */
 export type PendingEvidenceOperations = {
@@ -84,7 +85,7 @@ export async function runPendingEvidenceMoves(
         timestamp: now(),
         actor: ops.actor,
         action,
-        description,
+        description: changeDescription(description),
         rolesBefore: [...user.roles],
         rolesAfter: [...user.roles],
         files

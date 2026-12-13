@@ -12,6 +12,7 @@ import {
   withSaarDesignationAffiliation
 } from '../affiliated-organization-utils';
 import {oneLineText as oneLine} from '../error-utils';
+import {changeDescription} from '../domain/change-description';
 import {acceptsEvidenceExtension, evidenceFileLimit} from '../evidence-validation';
 import {
   disabledSaarFilename,
@@ -321,7 +322,9 @@ export function AddUser({
               timestamp: new Date().toISOString(),
               actor: currentActor(),
               action: decision.overrideApplied ? 'Add user with missing evidence override' : 'Add user',
-              description: `Initial access record created; Official Email ${emailSource}${overrideDetail}`,
+              description: changeDescription(
+                `Initial access record created; Official Email ${emailSource}${overrideDetail}`
+              ),
               rolesBefore: [],
               rolesAfter: [...u.roles],
               files: artifacts.map(a => a.filename)

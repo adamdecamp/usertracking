@@ -185,3 +185,4 @@ tests/directory-filter-scope.test.ts
 tests/skip-publish-when-unchanged.test.ts
 tests/status-file-time-zone.test.ts
 tests/single-system.test.ts
+tests/change-description.test.ts
