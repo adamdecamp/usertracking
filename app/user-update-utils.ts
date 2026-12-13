@@ -55,6 +55,7 @@ export function addUserBlockers(input: {
   overrideSelected: boolean;
   overrideComment: string;
   saarReading: boolean;
+  /** Chosen files that cannot be given a stored name for the user as entered. */ unnameableKinds?: readonly string[];
 }) {
   const blockers: string[] = [],
     supporting = input.missingKinds.filter(kind => kind !== 'SAAR');
@@ -70,6 +71,11 @@ export function addUserBlockers(input: {
   if (supporting.length && input.overrideSelected && !input.overrideComment.trim())
     blockers.push('an Override Justification');
   if (input.saarReading) blockers.push('the SAAR to finish reading');
+  // A blank name or organization is already listed above and is why no stored name can be made.
+  if (input.unnameableKinds?.length && input.last.trim() && input.first.trim() && input.organization.trim())
+    blockers.push(
+      `a stored name for ${input.unnameableKinds.join(', ')} (check the name, organization, and evidence date)`
+    );
   return blockers;
 }
 

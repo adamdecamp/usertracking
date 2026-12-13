@@ -6,7 +6,7 @@ import {ExtractionProvenancePanel} from './ExtractionProvenancePanel';
 import {EvidenceFilePicker} from './EvidenceFilePicker';
 import {TrainingCompletionEntry} from './TrainingCompletionEntry';
 import {isDateRecordedKind, withTrainingCompletion} from '../domain/training-completions';
-import {parseDate} from '../filename-utils';
+import {manualEvidenceTarget, parseDate, saarStoredLabelChange, type ManualEvidenceSource} from '../filename-utils';
 import {requestConfirmation} from './ConfirmationCenter';
 import {notify} from './NotificationCenter';
 import {InputError} from '../input-error';
@@ -112,11 +112,11 @@ export function UserModal({
     [modify, setModify] = useState(false),
     [statusChange, setStatusChange] = useState(false),
     [saar, setSaar] = useState<File | null>(null),
-    [saarTarget, setSaarTarget] = useState(''),
+    [saarSource, setSaarSource] = useState<ManualEvidenceSource | null>(null),
     [accessOverride, setAccessOverride] = useState(false),
     [accessOverrideComment, setAccessOverrideComment] = useState(''),
     [uploads, setUploads] = useState<Record<string, File>>({}),
-    [uploadTargets, setUploadTargets] = useState<Record<string, string>>({}),
+    [uploadSources, setUploadSources] = useState<Record<string, ManualEvidenceSource>>({}),
     [description, setDescription] = useState(''),
     [saving, setSaving] = useState(false),
     [deleteRequested, setDeleteRequested] = useState(false),
@@ -150,6 +150,21 @@ export function UserModal({
     emailUpdateReady = missingEmailUpdate.allowed,
     needsPrivilegedAccount = needsElevatedRole(draft.roles),
     reactivating = statusChange && user.disabled,
+    // Stored names are worked out from the draft as it stands, the same way Submit stores the files, so a role,
+    // privileged type, or status change made after choosing a file updates the "will be stored as" line.
+    uploadTargets: Record<string, string | undefined> = Object.fromEntries(
+      Object.entries(uploadSources).map(([kind, source]) => [kind, manualEvidenceTarget(draft, kind, source)])
+    ),
+    saarTarget = saarSource
+      ? manualEvidenceTarget(draft, 'SAAR', saarSource, statusChange && !user.disabled)
+      : undefined,
+    directSaarLabelChange = uploadSources.SAAR
+      ? saarStoredLabelChange(uploadSources.SAAR.filename, uploadTargets.SAAR)
+      : undefined,
+    updatedSaarLabelChange = saarSource ? saarStoredLabelChange(saarSource.filename, saarTarget) : undefined,
+    everyUploadNameable =
+      Object.keys(uploads).every(kind => !uploadSources[kind] || !!uploadTargets[kind]) &&
+      (!saarSource || !!saarTarget),
     allReactivationEvidenceSelected = newRequired.every(evidenceReady),
     accessOverrideAvailable = accessChangeOverrideAllowed({statusChange, modifyingPrivileges: modify}),
     overrideNeeded = reactivating ? !allReactivationEvidenceSelected : !saar,
@@ -174,7 +189,8 @@ export function UserModal({
       (!modify || !!description.trim()) &&
       (!modify ||
         !needsPrivilegedAccount ||
-        (draft.privilegedTypes.length > 0 && draft.privilegedTypes.every(validPrivilegedType)));
+        (draft.privilegedTypes.length > 0 && draft.privilegedTypes.every(validPrivilegedType))) &&
+      everyUploadNameable;
   const [notificationBusy, setNotificationBusy] = useState(false),
     [notificationStatus, setNotificationStatus] = useState(''),
     [ccContactIds, setCcContactIds] = useState<string[]>([]),
@@ -213,9 +229,9 @@ export function UserModal({
   }
   async function selectEvidenceUpload(kind: string, file: File) {
     try {
-      const canonicalName = await validateManualEvidenceSelection(draft, kind, file);
+      const {pdfName} = await validateManualEvidenceSelection(draft, kind, file);
       setUploads(current => ({...current, [kind]: file}));
-      setUploadTargets(current => ({...current, [kind]: canonicalName}));
+      setUploadSources(current => ({...current, [kind]: {filename: file.name, pdfName}}));
     } catch (error) {
       if (error instanceof InputError) {
         notify(error.message, 'warning', 'Check the Selected File');
@@ -239,9 +255,9 @@ export function UserModal({
   });
   async function selectUpdatedSaar(file: File) {
     try {
-      const canonicalName = await validateManualEvidenceSelection(draft, 'SAAR', file, statusChange && !user.disabled);
+      const {pdfName} = await validateManualEvidenceSelection(draft, 'SAAR', file, statusChange && !user.disabled);
       setSaar(file);
-      setSaarTarget(canonicalName);
+      setSaarSource({filename: file.name, pdfName});
       setAccessOverride(false);
     } catch (error) {
       if (error instanceof InputError) {
@@ -870,6 +886,7 @@ export function UserModal({
                   kind={k}
                   file={uploads[k]}
                   canonicalName={uploadTargets[k]}
+                  nameWarning={k === 'SAAR' ? directSaarLabelChange : undefined}
                   disabled={systemArchived}
                   required={reactivating && !accessOverride}
                   onFile={file => selectEvidenceUpload(k, file)}
@@ -1004,6 +1021,7 @@ export function UserModal({
                   kind="Updated SAAR"
                   file={saar}
                   canonicalName={saarTarget}
+                  nameWarning={updatedSaarLabelChange}
                   required={!accessOverride}
                   onFile={selectUpdatedSaar}
                 />

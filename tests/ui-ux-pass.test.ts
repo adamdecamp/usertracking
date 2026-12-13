@@ -27,6 +27,14 @@ test('Add User explains every reason its button is still disabled', () => {
     'Storage Organization',
     'a valid Official Email'
   ]);
+  assert.deepEqual(addUserBlockers({...ready, unnameableKinds: ['SAAR']}), [
+    'a stored name for SAAR (check the name, organization, and evidence date)'
+  ]);
+  assert.deepEqual(
+    addUserBlockers({...ready, last: '', unnameableKinds: ['SAAR']}),
+    ['Last Name'],
+    'a blank name is the reason, so it is listed once'
+  );
   assert.deepEqual(addUserBlockers({...ready, missingKinds: ['SAAR', 'User Agreement']}), [
     'the SAAR (it cannot be overridden)',
     'User Agreement, or check Override Missing Supporting Evidence'
