@@ -42,6 +42,23 @@ test('directory search finds agencies, contractors, subcontractors, storage orga
   assert.equal(userMatchesDirectoryQuery(user, 'unrelated organization'), false);
 });
 
+test('directory search ignores accents, so a name read from a SAAR is found as it is typed', () => {
+  const accented = {
+    ...user,
+    last: 'Peña',
+    first: 'José',
+    email: 'jose.pena@example.test',
+    organization: 'Société Alpha',
+    affiliatedOrganizations: []
+  };
+  for (const query of ['pena jose', 'Jose Pena', 'PEÑA', 'societe alpha', 'jose.pena@example.test'])
+    assert.equal(userMatchesDirectoryQuery(accented, query), true, query);
+  const plain = {...accented, last: 'Pena', first: 'Jose', organization: 'GOV'};
+  for (const query of ['Peña', 'josé peña', 'Jose\u0301'])
+    assert.equal(userMatchesDirectoryQuery(plain, query), true, query);
+  assert.equal(userMatchesDirectoryQuery(accented, 'perez'), false);
+});
+
 test('derives only CTR and CIV tokens from GOV email text and never infers MIL from email', () => {
   assert.deepEqual(govEmailAffiliations('GOV', 'jane.doe.ctr@example.mil'), ['CTR']);
   assert.deepEqual(govEmailAffiliations('GOV', 'jane-doe-civ@example.mil'), ['CIV']);
