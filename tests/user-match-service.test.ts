@@ -92,3 +92,25 @@ test('manual user corrections flag exact duplicate records without blocking the 
   assert.ok(issues.some(issue => issue.category === 'Duplicate Identity'));
   assert.ok(issues.some(issue => issue.category === 'Duplicate Email'));
 });
+
+test('reconciliation flags the same name in two organizations, and leaves exact duplicates to their own checks', () => {
+  const users = [
+    user('lm', 'Example', 'Avery', 'LM', 'avery.lm@example.test'),
+    user('gov', 'Example', 'Avery', 'GOV', 'avery.gov@example.test'),
+    user('twin', 'Example', 'Avery', 'LM', 'twin@example.test'),
+    user('mail', 'Sample', 'Jordan', 'GOV', 'avery.lm@example.test')
+  ];
+  const pairs = possibleDuplicateUsers(users).map(item => [item.left.id, item.right.id, item.reason]);
+  assert.deepEqual(pairs, [
+    ['lm', 'gov', 'Exact name match in a different organization'],
+    ['gov', 'twin', 'Exact name match in a different organization']
+  ]);
+  const issues = possibleDuplicateUserIssues(users);
+  assert.equal(
+    issues.filter(issue => issue.category === 'Duplicate Identity').length,
+    1,
+    'lm and twin share name and organization'
+  );
+  assert.equal(issues.filter(issue => issue.category === 'Duplicate Email').length, 1, 'lm and mail share an email');
+  assert.equal(issues.filter(issue => issue.category === 'Possible Duplicate User').length, 2);
+});
