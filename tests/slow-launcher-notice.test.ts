@@ -52,3 +52,11 @@ test('the header shows the notice above the read-only banner', () => {
   assert.match(notice, /role="status"/);
   assert.match(notice, /Wait for each one to finish instead of trying it again\./);
 });
+
+test('the notice stays visible over open windows without blocking clicks', () => {
+  const css = readSource(new URL('../app/globals.css', import.meta.url), 'utf8');
+  assert.match(
+    css,
+    /\.read-only-banner\.slow-launcher-notice\{position:fixed;top:auto;bottom:16px;left:50%;z-index:90;width:min\(640px,calc\(100vw-32px\)\);margin:0;transform:translateX\(-50%\);pointer-events:none\}/
+  );
+});

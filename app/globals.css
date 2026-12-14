@@ -2490,9 +2490,18 @@ summary:focus-visible,
 .read-only-mode {
   box-shadow: inset 0 6px 0 #d6a526;
 }
-/* The slow-response notice uses the read-only banner's look but scrolls with the page, so it never covers that banner. */
-.slow-launcher-notice {
-  position: relative;
+/* The slow-response notice uses the read-only banner's look but stays at the bottom of the window, above open
+   windows such as the User Record where saves happen. It has no controls, so clicks pass through to what is under it. */
+.read-only-banner.slow-launcher-notice {
+  position: fixed;
+  top: auto;
+  bottom: 16px;
+  left: 50%;
+  z-index: 90;
+  width: min(640px, calc(100vw - 32px));
+  margin: 0;
+  transform: translateX(-50%);
+  pointer-events: none;
 }
 .dark .read-only-banner {
   background: #3a321c;
