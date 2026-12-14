@@ -189,3 +189,7 @@ tests/change-description.test.ts
 tests/add-user-saar-read.test.ts
 tests/user-access-pending.test.ts
 tests/locate-evidence-for-check.test.ts
+tests/stuck-lease-renewal.test.ts
+tests/timed-out-change-outcome.test.ts
+tests/launcher-busy-pc.test.ts
+tests/slow-launcher-notice.test.ts
