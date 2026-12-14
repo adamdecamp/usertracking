@@ -3339,6 +3339,18 @@ label :is(small, .hint) {
   margin-top: 4px;
   overflow-wrap: anywhere;
 }
+.evidence-picker p small.evidence-name-warning {
+  margin-top: 6px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: #fff3cf;
+  color: #7b4e08;
+  font-weight: 700;
+}
+.dark .evidence-picker p small.evidence-name-warning {
+  background: #3a321c;
+  color: #ffe29a;
+}
 label {
   align-content: start;
 }

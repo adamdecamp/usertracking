@@ -90,7 +90,7 @@ test('Daily Sync retains renaming while same-year supporting discovery applies t
     /syncRenamerCandidates=scanResult\.evidence\.filter\(item=>shouldReadPdfForFilenameNormalization\(syncMode,item\.unchanged\)/
   );
   assert.match(syncFlow, /saarPreparations=legacyImport\?/);
-  assert.match(syncFlow, /sameYearSupportingEvidenceEligible\(item\.filename,scanDate\)/);
+  assert.match(syncFlow, /sameYearSupportingEvidenceEligible\(item\.filename,scanDate,complianceTimeZoneFor\(sourceSystem\.id\)\)/);
   assert.doesNotMatch(syncFlow, /if\(legacyImport\)\{for\(const item of activeEvidence\)/);
   assert.match(syncFlow, /requiresSaarFormClassification\(item\.filename\)&&\(legacyImport\|\|!item\.unchanged/);
 });

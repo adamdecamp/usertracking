@@ -1,6 +1,7 @@
 import {saarRequestLabel, type SaarRequest, type SaarRequestCopy} from '../domain/saar-requests.ts';
 import type {Artifact, UserRecord} from '../domain/tracker-models.ts';
 import {canonicalArtifactKind, canonicalManualEvidenceFilename} from '../filename-utils.ts';
+import {normalizePrivilegedType} from '../privileged-type-utils.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
 import {saarRequestUser} from './saar-ingest-link.ts';
 
@@ -71,6 +72,13 @@ const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', '
  * way Sync dates a SAAR (the signed Part IV "Created By" date, else the request date, else the day the copy came in).
  * Add User takes the evidence date, name, organization and account type from this name.
  */
+// A SAAR filename carries a privileged type only as letters and digits joined by hyphens, so "Domain Admin" is written
+// DOMAIN-ADMIN. Written any other way, Add User could not read PRIV back and would open the user as General.
+const handoffPrivilegedType = (value = '') =>
+  normalizePrivilegedType(value)
+    .replace(/[^A-Z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
 export function completedSaarHandoffName(
   request: SaarRequest,
   dates: {createdDate?: string; createdBySigned?: boolean; requestDate?: string} = {}
@@ -94,7 +102,7 @@ export function completedSaarHandoffName(
     first: request.person.first,
     organization: request.person.organization,
     role: request.accountType === 'Privileged' ? 'PRIV' : 'GEN',
-    privilegedType: request.privilegedTypes[0]
+    privilegedType: handoffPrivilegedType(request.privilegedTypes[0])
   });
   const part = (value: string) =>
     value

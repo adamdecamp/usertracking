@@ -64,7 +64,14 @@ test('missing supporting evidence does not change the single-SAAR storage path',
 });
 
 test('manual disable stores a disabled-name SAAR now and archives it with the other files at Session Commit', () => {
-  assert.match(store, /disabledSaar:kind==='SAAR'&&disabledSaar/);
+  assert.match(
+    store,
+    /canonicalZipName=manualEvidenceTarget\(user,kind,\{filename:source\.name,pdfName:inspected\.pdfName\},disabledSaar\)/
+  );
+  assert.match(
+    readSource(new URL('../app/filename-utils.ts', import.meta.url), 'utf8'),
+    /disabledSaar:canonicalArtifactKind\(kind\)==='SAAR'&&disabledSaar/
+  );
   assert.doesNotMatch(
     page,
     /async function storeAndArchiveDisabledSaar/,

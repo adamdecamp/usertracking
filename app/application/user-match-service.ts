@@ -83,6 +83,9 @@ function organizationMatches(left: string, right: string) {
   return left.trim().toLocaleUpperCase('en-US') === right.trim().toLocaleUpperCase('en-US');
 }
 
+const exactEmailReason = 'Exact Official Email match',
+  exactIdentityReason = 'Exact name and organization match';
+
 export function userInformationEditConflicts(
   previous: Pick<UserRecord, 'id' | 'systemId'>,
   next: Pick<UserRecord, 'last' | 'first' | 'organization' | 'email'>,
@@ -131,10 +134,10 @@ export function possibleExistingUserMatches(
       reason = '';
     if (incomingEmail && email && incomingEmail === email) {
       score = 100;
-      reason = 'Exact Official Email match';
+      reason = exactEmailReason;
     } else if (incomingLast === last && incomingFirst === first) {
       score = sameOrganization ? 99 : 94;
-      reason = sameOrganization ? 'Exact name and organization match' : 'Exact name match in a different organization';
+      reason = sameOrganization ? exactIdentityReason : 'Exact name match in a different organization';
     } else if (incomingLast === first && incomingFirst === last) {
       score = sameOrganization ? 96 : 91;
       reason = 'First and Last Names appear reversed';
@@ -177,7 +180,9 @@ export function possibleDuplicateUsers(users: UserRecord[]): PossibleDuplicateUs
   for (let index = 0; index < users.length; index++) {
     const left = users[index]!;
     for (const match of possibleExistingUserMatches(left, users.slice(index + 1), users.length)) {
-      if (match.reason.startsWith('Exact ')) continue;
+      // Exact email and exact name-and-organization pairs are their own Duplicate Email and Duplicate Identity issues.
+      // The same name in another organization is in neither group, so it stays a possible duplicate.
+      if (match.reason === exactEmailReason || match.reason === exactIdentityReason) continue;
       const right = usersById.get(match.userId);
       if (!right) continue;
       findings.push({left, right, reason: match.reason, score: match.score});

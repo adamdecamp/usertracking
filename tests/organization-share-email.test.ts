@@ -187,3 +187,18 @@ test('Share with Organizations emails each organization the CSV or Status File a
   );
   assert.match(body, /if\(!services\.mapped\(system\.id\)\)/);
 });
+
+test('the status email counts one user record in the singular', () => {
+  const body = organizationStatusEmail(
+    system,
+    'GOV',
+    {total: 1, active: 1, disabled: 0},
+    '2026-11-26T12:00:00.000Z',
+    false
+  ).body;
+  assert.match(body, /contains 1 user record \(1 active and 0 disabled\)/);
+  assert.match(
+    organizationStatusEmail(system, 'GOV', {total: 2, active: 1, disabled: 1}, '2026-11-26T12:00:00.000Z', false).body,
+    /contains 2 user records \(1 active and 1 disabled\)/
+  );
+});

@@ -12,7 +12,8 @@ export function EvidenceFilePicker({
   onFile,
   disabled = false,
   required = true,
-  canonicalName
+  canonicalName,
+  nameWarning
 }: {
   kind: string;
   file?: File | null;
@@ -20,6 +21,7 @@ export function EvidenceFilePicker({
   disabled?: boolean;
   required?: boolean;
   canonicalName?: string;
+  /** Shown when the stored name differs from what the chosen file says about itself. */ nameWarning?: string;
 }) {
   const input = useRef<HTMLInputElement>(null),
     [dragging, setDragging] = useState(false);
@@ -66,6 +68,17 @@ export function EvidenceFilePicker({
       <p>
         {file?.name || 'Drag and drop a PDF or one-PDF ZIP here, or browse with File Explorer.'}
         {canonicalName && <small>Document Renamer validated this upload. It will be stored as {canonicalName}.</small>}
+        {file && canonicalName === undefined && (
+          <small>
+            No stored name can be made for this file from the details entered. Check the name, organization, and Access
+            Roles.
+          </small>
+        )}
+        {nameWarning && (
+          <small className="evidence-name-warning" role="alert">
+            {nameWarning}
+          </small>
+        )}
       </p>
       <button type="button" disabled={disabled} onClick={() => input.current?.click()}>
         {file ? 'Replace File' : 'Browse Files'}

@@ -1,4 +1,5 @@
 import {PDFDocument, PageSizes, StandardFonts, rgb, type PDFFont, type PDFPage} from 'pdf-lib';
+import {drawableText as ascii} from './pdf-drawable-text.ts';
 import {normalizePrivilegedTypes} from './privileged-type-utils.ts';
 
 export type ComplianceStatus = 'Current' | 'Missing' | 'Overdue';
@@ -42,7 +43,6 @@ export type ComplianceReportInput = {
 export type BreakdownRow = {label: string; users: number; current: number; missing: number; overdue: number};
 export type ComplianceReportProgress = (phase: string, processed: number, total: number) => void;
 
-const ascii = (value: string) => String(value).replace(/[^\x20-\x7e]/g, '?');
 
 function breakdown(requirements: ReportRequirement[], labels: (row: ReportRequirement) => string[]) {
   const groups = new Map<string, {users: Set<string>; current: number; missing: number; overdue: number}>();

@@ -130,3 +130,19 @@ test('phase 1 audit: complex identities are either parsed correctly or withheld 
     );
   }
 });
+
+test('phase 1 audit: compact and two-digit-year numeric dates follow the same ambiguity rule', () => {
+  const name = (date: string) => `Example_Avery_(LM)_User_Agreement_${date}.pdf`;
+  for (const date of ['03042026', '04032026', '12012026', '03-04-26', '030426', '3.4.26'])
+    assert.equal(parseDate(name(date)), undefined, `${date} can be read month-first or day-first and requires review`);
+  // Unambiguous forms still parse.
+  for (const [date, expected] of [
+    ['01012026', '2026-01-01'],
+    ['03132026', '2026-03-13'],
+    ['13042026', '2026-04-13'],
+    ['20260304', '2026-03-04'],
+    ['03-13-26', '2026-03-13'],
+    ['04APR2026', '2026-04-04']
+  ] as const)
+    assert.equal(parseDate(name(date))?.toISOString().slice(0, 10), expected, date);
+});

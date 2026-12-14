@@ -6,7 +6,8 @@ import {ExtractionProvenancePanel} from './ExtractionProvenancePanel';
 import {EvidenceFilePicker} from './EvidenceFilePicker';
 import {TrainingCompletionEntry} from './TrainingCompletionEntry';
 import {isDateRecordedKind, withTrainingCompletion} from '../domain/training-completions';
-import {parseDate} from '../filename-utils';
+import {privilegedTypeTextFor, withAccessOf} from '../application/user-access-pending';
+import {manualEvidenceTarget, parseDate, saarStoredLabelChange, type ManualEvidenceSource} from '../filename-utils';
 import {requestConfirmation} from './ConfirmationCenter';
 import {notify} from './NotificationCenter';
 import {InputError} from '../input-error';
@@ -106,17 +107,18 @@ export function UserModal({
     [affiliatedOrganizationText, setAffiliatedOrganizationText] = useState(
       formatAffiliatedOrganizations(user.affiliatedOrganizations)
     ),
-    [privilegedTypeText, setPrivilegedTypeText] = useState(
-      user.privilegedTypes.map(value => `_${value.replace(/^_+/, '')}`).join(', ')
-    ),
+    [privilegedTypeText, setPrivilegedTypeText] = useState(privilegedTypeTextFor(user)),
+    // The record as last stored. Edits to the access fields stay pending until Submit stores them with their
+    // confirmation; the window's other saves store the record with the access fields as stored.
+    [stored, setStored] = useState(user),
     [modify, setModify] = useState(false),
     [statusChange, setStatusChange] = useState(false),
     [saar, setSaar] = useState<File | null>(null),
-    [saarTarget, setSaarTarget] = useState(''),
+    [saarSource, setSaarSource] = useState<ManualEvidenceSource | null>(null),
     [accessOverride, setAccessOverride] = useState(false),
     [accessOverrideComment, setAccessOverrideComment] = useState(''),
     [uploads, setUploads] = useState<Record<string, File>>({}),
-    [uploadTargets, setUploadTargets] = useState<Record<string, string>>({}),
+    [uploadSources, setUploadSources] = useState<Record<string, ManualEvidenceSource>>({}),
     [description, setDescription] = useState(''),
     [saving, setSaving] = useState(false),
     [deleteRequested, setDeleteRequested] = useState(false),
@@ -150,6 +152,21 @@ export function UserModal({
     emailUpdateReady = missingEmailUpdate.allowed,
     needsPrivilegedAccount = needsElevatedRole(draft.roles),
     reactivating = statusChange && user.disabled,
+    // Stored names are worked out from the draft as it stands, the same way Submit stores the files, so a role,
+    // privileged type, or status change made after choosing a file updates the "will be stored as" line.
+    uploadTargets: Record<string, string | undefined> = Object.fromEntries(
+      Object.entries(uploadSources).map(([kind, source]) => [kind, manualEvidenceTarget(draft, kind, source)])
+    ),
+    saarTarget = saarSource
+      ? manualEvidenceTarget(draft, 'SAAR', saarSource, statusChange && !user.disabled)
+      : undefined,
+    directSaarLabelChange = uploadSources.SAAR
+      ? saarStoredLabelChange(uploadSources.SAAR.filename, uploadTargets.SAAR)
+      : undefined,
+    updatedSaarLabelChange = saarSource ? saarStoredLabelChange(saarSource.filename, saarTarget) : undefined,
+    everyUploadNameable =
+      Object.keys(uploads).every(kind => !uploadSources[kind] || !!uploadTargets[kind]) &&
+      (!saarSource || !!saarTarget),
     allReactivationEvidenceSelected = newRequired.every(evidenceReady),
     accessOverrideAvailable = accessChangeOverrideAllowed({statusChange, modifyingPrivileges: modify}),
     overrideNeeded = reactivating ? !allReactivationEvidenceSelected : !saar,
@@ -174,7 +191,8 @@ export function UserModal({
       (!modify || !!description.trim()) &&
       (!modify ||
         !needsPrivilegedAccount ||
-        (draft.privilegedTypes.length > 0 && draft.privilegedTypes.every(validPrivilegedType)));
+        (draft.privilegedTypes.length > 0 && draft.privilegedTypes.every(validPrivilegedType))) &&
+      everyUploadNameable;
   const [notificationBusy, setNotificationBusy] = useState(false),
     [notificationStatus, setNotificationStatus] = useState(''),
     [ccContactIds, setCcContactIds] = useState<string[]>([]),
@@ -213,9 +231,9 @@ export function UserModal({
   }
   async function selectEvidenceUpload(kind: string, file: File) {
     try {
-      const canonicalName = await validateManualEvidenceSelection(draft, kind, file);
+      const {pdfName} = await validateManualEvidenceSelection(draft, kind, file);
       setUploads(current => ({...current, [kind]: file}));
-      setUploadTargets(current => ({...current, [kind]: canonicalName}));
+      setUploadSources(current => ({...current, [kind]: {filename: file.name, pdfName}}));
     } catch (error) {
       if (error instanceof InputError) {
         notify(error.message, 'warning', 'Check the Selected File');
@@ -239,9 +257,9 @@ export function UserModal({
   });
   async function selectUpdatedSaar(file: File) {
     try {
-      const canonicalName = await validateManualEvidenceSelection(draft, 'SAAR', file, statusChange && !user.disabled);
+      const {pdfName} = await validateManualEvidenceSelection(draft, 'SAAR', file, statusChange && !user.disabled);
       setSaar(file);
-      setSaarTarget(canonicalName);
+      setSaarSource({filename: file.name, pdfName});
       setAccessOverride(false);
     } catch (error) {
       if (error instanceof InputError) {
@@ -274,7 +292,8 @@ export function UserModal({
         organization: existingOrganizationName(identityDraft.organization, organizations),
         affiliatedOrganizations: parseAffiliatedOrganizations(affiliatedOrganizationText)
       });
-      setDraft(updated);
+      setStored(updated);
+      setDraft(current => withAccessOf(updated, current));
       setIdentityDraft({
         last: updated.last,
         first: updated.first,
@@ -333,7 +352,9 @@ export function UserModal({
         expiresOn: exceptionExpires
       },
       exceptions = [...(draft.exceptions ?? []), item],
-      updated = clearComplianceNotificationHistory(committedRecordWithExceptions(draft, exceptions));
+      updated = clearComplianceNotificationHistory(
+        committedRecordWithExceptions(withAccessOf(draft, stored), exceptions)
+      );
     setSaving(true);
     try {
       await onSave(
@@ -341,7 +362,8 @@ export function UserModal({
         `APPROVE COMPLIANCE EXCEPTION: ${draft.last}, ${draft.first}; ${item.artifact}; approved by ${item.approvedBy}; expires ${item.expiresOn}; reason ${item.reason}`
       );
       markSaved(exceptionRef.current);
-      setDraft(updated);
+      setStored(updated);
+      setDraft(current => withAccessOf(updated, current));
       setExceptionReason('');
       setExceptionApprover('');
     } catch (error) {
@@ -373,7 +395,7 @@ export function UserModal({
         recordedAt: new Date().toISOString(),
         recordedBy: currentActor()
       }),
-      recorded = {...draft, trainingCompletions},
+      recorded = {...withAccessOf(draft, stored), trainingCompletions},
       updated = statusFor(recorded, kind) === 'Current' ? clearComplianceNotificationHistory(recorded) : recorded;
     setSaving(true);
     try {
@@ -381,7 +403,8 @@ export function UserModal({
         updated,
         `RECORD TRAINING COMPLETION: ${draft.last}, ${draft.first}; ${kind}; completed ${completedOn}; status ${before} → ${statusFor(updated, kind)}`
       );
-      setDraft(updated);
+      setStored(updated);
+      setDraft(current => withAccessOf(updated, current));
       return true;
     } catch (error) {
       await showOperationalError(
@@ -398,14 +421,17 @@ export function UserModal({
     const exceptions = (draft.exceptions ?? []).map(value =>
         value.id === item.id ? {...value, revokedAt: new Date().toISOString(), revokedBy: currentActor()} : value
       ),
-      updated = clearComplianceNotificationHistory(committedRecordWithExceptions(draft, exceptions));
+      updated = clearComplianceNotificationHistory(
+        committedRecordWithExceptions(withAccessOf(draft, stored), exceptions)
+      );
     setSaving(true);
     try {
       await onSave(
         updated,
         `REVOKE COMPLIANCE EXCEPTION: ${draft.last}, ${draft.first}; ${item.artifact}; exception ${item.id}`
       );
-      setDraft(updated);
+      setStored(updated);
+      setDraft(current => withAccessOf(updated, current));
     } catch (error) {
       await showOperationalError(
         `Compliance exception revocation failed for ${draft.last}, ${draft.first}.`,
@@ -424,7 +450,8 @@ export function UserModal({
     setNotificationStatus('Preparing and auditing the individual Outlook draft…');
     try {
       const result = await onPrepareNotification(draft, notificationIssues, ccContactIds);
-      setDraft(result.user);
+      setStored(result.user);
+      setDraft(current => withAccessOf(result.user, current));
       setNotificationStatus(result.message);
     } catch (error) {
       setNotificationStatus('The Outlook draft could not be prepared.');
@@ -536,7 +563,7 @@ export function UserModal({
           files: Array.from(replacements.values(), a => a.filename)
         },
         updated = clearComplianceNotificationHistory({
-          ...draft,
+          ...(modify ? draft : withAccessOf(draft, stored)),
           email: draft.email.trim(),
           disabled: statusChange ? !user.disabled : user.disabled,
           artifacts,
@@ -870,6 +897,7 @@ export function UserModal({
                   kind={k}
                   file={uploads[k]}
                   canonicalName={uploadTargets[k]}
+                  nameWarning={k === 'SAAR' ? directSaarLabelChange : undefined}
                   disabled={systemArchived}
                   required={reactivating && !accessOverride}
                   onFile={file => selectEvidenceUpload(k, file)}
@@ -991,6 +1019,10 @@ export function UserModal({
                   if (e.target.checked) {
                     setAccessOverride(false);
                     setAccessOverrideComment('');
+                  } else {
+                    // Clearing Modify Privileges discards the access changes made under it.
+                    setDraft(current => withAccessOf(current, stored));
+                    setPrivilegedTypeText(privilegedTypeTextFor(stored));
                   }
                 }}
               />{' '}
@@ -1004,6 +1036,7 @@ export function UserModal({
                   kind="Updated SAAR"
                   file={saar}
                   canonicalName={saarTarget}
+                  nameWarning={updatedSaarLabelChange}
                   required={!accessOverride}
                   onFile={selectUpdatedSaar}
                 />

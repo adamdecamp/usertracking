@@ -12,8 +12,15 @@ import {
   withSaarDesignationAffiliation
 } from '../affiliated-organization-utils';
 import {oneLineText as oneLine} from '../error-utils';
+import {changeDescription} from '../domain/change-description';
 import {acceptsEvidenceExtension, evidenceFileLimit} from '../evidence-validation';
-import {disabledSaarFilename, validateNewUserSaarFilename} from '../filename-utils';
+import {
+  disabledSaarFilename,
+  manualEvidenceTarget,
+  saarStoredLabelChange,
+  validateNewUserSaarFilename,
+  type ManualEvidenceSource
+} from '../filename-utils';
 import {manualSaarPrefill} from '../manual-saar-utils';
 import {needsElevatedRole, requiredKinds} from '../user-status-utils';
 import {
@@ -68,12 +75,14 @@ export function AddUser({
     [affiliatedOrganizationText, setAffiliatedOrganizationText] = useState(''),
     [privilegedAccountText, setPrivilegedAccountText] = useState(''),
     [uploads, setUploads] = useState<Record<string, File>>({}),
-    [uploadTargets, setUploadTargets] = useState<Record<string, string>>({}),
+    [uploadSources, setUploadSources] = useState<Record<string, ManualEvidenceSource>>({}),
     [saving, setSaving] = useState(false),
     [saarPrefill, setSaarPrefill] = useState<{state: 'reading' | 'ready' | 'error'; message: string} | null>(null),
     [missingEvidenceOverride, setMissingEvidenceOverride] = useState(false),
     [overrideJustification, setOverrideJustification] = useState(''),
     saarReadSequence = useRef(0),
+    // The form as it stands now. Reading a SAAR takes a moment, and the operator may keep typing meanwhile.
+    latestUser = useRef(u),
     set = (k: keyof UserRecord, v: unknown) =>
       setU(current => {
         const field = ['last', 'first', 'middle'].includes(k)
@@ -107,6 +116,18 @@ export function AddUser({
       overrideComment: overrideJustification
     }),
     missingSupportingKinds = evidenceGate.missingKinds.filter(kind => kind !== 'SAAR'),
+    // Worked out on every render from the user as it stands, the same way Add User stores it, so editing the name,
+    // organization, Access Roles or privileged usernames after choosing a file never leaves a stale stored name.
+    storedUser = {...u, organization: existingOrganizationName(u.organization, organizations)},
+    uploadTargets: Record<string, string | undefined> = Object.fromEntries(
+      fileKinds
+        .filter(kind => uploadSources[kind])
+        .map(kind => [kind, manualEvidenceTarget(storedUser, kind, uploadSources[kind])])
+    ),
+    unnameableKinds = fileKinds.filter(kind => uploads[kind] && uploadSources[kind] && !uploadTargets[kind]),
+    saarLabelChange = uploadSources.SAAR
+      ? saarStoredLabelChange(uploadSources.SAAR.filename, uploadTargets.SAAR)
+      : undefined,
     complete =
       !!u.last &&
       !!u.first &&
@@ -114,7 +135,11 @@ export function AddUser({
       validEmail(u.email) &&
       (!needsPrivilegedAccount ||
         (u.privilegedUsernames.length > 0 && u.privilegedUsernames.every(validPrivilegedUsername))) &&
-      evidenceGate.allowed;
+      evidenceGate.allowed &&
+      unnameableKinds.length === 0;
+  useEffect(() => {
+    latestUser.current = u;
+  }, [u]);
   function setRoles(roles: string[]) {
     if (!needsElevatedRole(roles)) setPrivilegedAccountText('');
     setU(current => ({
@@ -141,9 +166,9 @@ export function AddUser({
   async function selectUpload(kind: string, file: File) {
     try {
       if (kind !== 'SAAR') {
-        const canonicalName = await validateManualEvidenceSelection(u, kind, file);
+        const {pdfName} = await validateManualEvidenceSelection(u, kind, file);
         setUploads(current => ({...current, [kind]: file}));
-        setUploadTargets(current => ({...current, [kind]: canonicalName}));
+        setUploadSources(current => ({...current, [kind]: {filename: file.name, pdfName}}));
         return;
       }
       if (disabledSaarFilename(file.name)) {
@@ -166,20 +191,23 @@ export function AddUser({
         detected = filenameValidation.valid
           ? saarAccountMetadata(filenameValidation.role, filenameValidation.privilegedTypes)
           : undefined,
-        nextOrganization = prefill.organization || u.organization,
-        nextEmail = prefill.email || u.email,
-        nextAffiliations = read.designation
-          ? withSaarDesignationAffiliation(u.affiliatedOrganizations, read.designation)
-          : derivedAffiliatedOrganizations({...u, organization: nextOrganization, email: nextEmail}),
-        nextUser = {
-          ...u,
-          last: prefill.last || u.last,
-          first: prefill.first || u.first,
-          middle: prefill.middle || u.middle,
-          organization: nextOrganization,
-          email: nextEmail,
-          affiliatedOrganizations: nextAffiliations,
-          ...(detected ? {roles: detected.roles, privilegedTypes: detected.privilegedTypes} : {})
+        // Fill in from the SAAR on top of the form as it stands, so what the operator typed while the SAAR was read
+        // is kept wherever the SAAR has no value of its own.
+        withSaar = (current: UserRecord): UserRecord => {
+          const organization = prefill.organization || current.organization,
+            email = prefill.email || current.email;
+          return {
+            ...current,
+            last: prefill.last || current.last,
+            first: prefill.first || current.first,
+            middle: prefill.middle || current.middle,
+            organization,
+            email,
+            affiliatedOrganizations: read.designation
+              ? withSaarDesignationAffiliation(current.affiliatedOrganizations, read.designation)
+              : derivedAffiliatedOrganizations({...current, organization, email}),
+            ...(detected ? {roles: detected.roles, privilegedTypes: detected.privilegedTypes} : {})
+          };
         },
         populated = [
           prefill.last && 'name',
@@ -187,16 +215,21 @@ export function AddUser({
           prefill.email && 'Official Email',
           read.designation && `${read.designation} designation`
         ].filter(Boolean),
-        canonicalName = await validateManualEvidenceSelection(nextUser, kind, file);
-      setU({
-        ...nextUser,
-        extractionProvenance: mergeExtractionProvenance(
-          nextUser.extractionProvenance,
-          saarExtractionProvenance(read, file.name, nextOrganization)
-        )
+        {pdfName} = await validateManualEvidenceSelection(withSaar(latestUser.current), kind, file);
+      // The check above also takes a moment, so the SAAR is applied to the form as it stands once it finishes. The
+      // "will be stored as" line is worked out from the form on every render, so it needs no second check.
+      setU(current => {
+        const next = withSaar(current);
+        return {
+          ...next,
+          extractionProvenance: mergeExtractionProvenance(
+            next.extractionProvenance,
+            saarExtractionProvenance(read, file.name, next.organization)
+          )
+        };
       });
       setUploads(current => ({...current, [kind]: file}));
-      setUploadTargets(current => ({...current, [kind]: canonicalName}));
+      setUploadSources(current => ({...current, [kind]: {filename: file.name, pdfName}}));
       if (read.error && !read.manualEntryAllowed) {
         setSaarPrefill({
           state: 'error',
@@ -302,7 +335,9 @@ export function AddUser({
               timestamp: new Date().toISOString(),
               actor: currentActor(),
               action: decision.overrideApplied ? 'Add user with missing evidence override' : 'Add user',
-              description: `Initial access record created; Official Email ${emailSource}${overrideDetail}`,
+              description: changeDescription(
+                `Initial access record created; Official Email ${emailSource}${overrideDetail}`
+              ),
               rolesBefore: [],
               rolesAfter: [...u.roles],
               files: artifacts.map(a => a.filename)
@@ -424,6 +459,7 @@ export function AddUser({
             kind={kind}
             file={uploads[kind]}
             canonicalName={uploadTargets[kind]}
+            nameWarning={kind === 'SAAR' ? saarLabelChange : undefined}
             onFile={file => selectUpload(kind, file)}
           />
         ))}
@@ -485,7 +521,8 @@ export function AddUser({
             missingKinds: evidenceGate.missingKinds,
             overrideSelected: missingEvidenceOverride,
             overrideComment: overrideJustification,
-            saarReading: saarPrefill?.state === 'reading'
+            saarReading: saarPrefill?.state === 'reading',
+            unnameableKinds
           }).join('; ')}
           .
         </p>

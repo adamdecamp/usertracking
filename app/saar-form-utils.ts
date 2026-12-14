@@ -331,8 +331,14 @@ function designationKind(name: string): SaarDesignation | undefined {
   if (normalized === 'CIVILIAN' || normalized === 'CIV' || normalized === 'CIV9') return 'CIV';
   if (normalized === 'CONTRACTOR' || normalized === 'CTR' || normalized === 'CTR9') return 'CTR';
 }
+/** DD2875 email fields that belong to the people who approve the request, not the requester, whatever packet holds them. */
+const approverEmailFieldName = (name: string) => /^EMAIL(?:14|17|19)$/i.test(name);
+/** The last part of a field name, without its index: form1[0].#subform[0].Email14[0] is Email14. */
+const fieldLeafName = (name: string) => (name.split('.').pop() ?? '').replace(/\[\d+\]$/, '');
+// An XFA SAAR also carries AcroForm widgets named after its XFA fields, so they skip the same approver fields.
 const nonUserEmailField = (name: string) =>
-  /\b(?:SUPERVISOR|SPONSOR|SECURITY\s+MANAGER|APPROVING|SIGNER)\b/i.test(normalizedName(name));
+  /\b(?:SUPERVISOR|SPONSOR|SECURITY\s+MANAGER|APPROVING|SIGNER)\b/i.test(normalizedName(name)) ||
+  approverEmailFieldName(fieldLeafName(name));
 
 function inheritedWidgetText(widget: PDFDict, key: string) {
   let current: PDFDict | undefined = widget;
@@ -457,7 +463,7 @@ function xfaEmailFallback(xml: string) {
     const prefix = xml.slice(Math.max(0, match.index - 300), match.index),
       tagMatch = prefix.match(/<([A-Za-z_][\w.:-]*)\b[^>]*>\s*[^<>]*$/),
       tag = (tagMatch?.[1] ?? '').split(':').pop() ?? '';
-    if (/SUPERVISOR|SPONSOR|SECURITY|MANAGER|APPROV|SIGNER/i.test(tag) || /^EMAIL(?:14|17|19)$/i.test(tag)) continue;
+    if (/SUPERVISOR|SPONSOR|SECURITY|MANAGER|APPROV|SIGNER/i.test(tag) || approverEmailFieldName(tag)) continue;
     return match.value;
   }
 }

@@ -74,6 +74,7 @@ import {
   validOrganizationFolderName
 } from './document-renamer-utils';
 import {errorAuditAction, errorDetail, isMissingEvidenceError, oneLineText as oneLine} from './error-utils';
+import {changeDescription} from './domain/change-description';
 import {installGlobalErrorReporting} from './error-report-events';
 import {downloadJsonFile} from './file-download';
 import {emptyLastLogonRecord} from './last-logon-utils';
@@ -407,6 +408,7 @@ import {
   insideOrganizationIncoming,
   insideOrganizationRework,
   insidePermanentSaarArchive,
+  locateEvidenceForCheck,
   managedEvidenceDirectory,
   normalizeEvidenceDate,
   normalizeEvidenceDateBatch,
@@ -2110,9 +2112,7 @@ export default function Home() {
       },
       restoreSaar: user => restoreDisabledSaarForReactivation(root, user),
       archiveDeletedUser: (user, systemUsers) =>
-        archiveAllUserEvidence(root, user as unknown as UserRecord, systemUsers, target =>
-          refreshEvidenceLocations(target)
-        ),
+        archiveAllUserEvidence(root, user as unknown as UserRecord, systemUsers, locateEvidenceForCheck),
       isArchived: insideArchiveTree,
       isMissing: isMissingEvidenceError,
       isFatal: error => error instanceof SessionLeaseLostError,
@@ -4642,7 +4642,8 @@ export default function Home() {
         >(),
         scanDate = new Date();
       for (const item of activeEvidence) {
-        if (!sameYearSupportingEvidenceEligible(item.filename, scanDate)) continue;
+        if (!sameYearSupportingEvidenceEligible(item.filename, scanDate, complianceTimeZoneFor(sourceSystem.id)))
+          continue;
         const identity = identityFromFilename(item.filename),
           kind = artifactKinds.find(candidate => candidate !== 'SAAR' && filenameMatchesKind(item.filename, candidate));
         if (!identity || !kind) continue;
@@ -5603,7 +5604,9 @@ export default function Home() {
             timestamp: reactivationTimestamp,
             actor: currentActor(),
             action: 'Update account role from verified SAAR',
-            description: `Verified SAAR ${match.filename} changed the account metadata to ${roles.join(', ')}${privilegedTypes.length ? ` (${privilegedTypes.map(type => `_${type}`).join(', ')})` : ''}.`,
+            description: changeDescription(
+              `Verified SAAR ${match.filename} changed the account metadata to ${roles.join(', ')}${privilegedTypes.length ? ` (${privilegedTypes.map(type => `_${type}`).join(', ')})` : ''}.`
+            ),
             rolesBefore: [...user.roles],
             rolesAfter: roles,
             files: [match.filename]
@@ -6181,7 +6184,9 @@ export default function Home() {
                 timestamp,
                 actor: currentActor(),
                 action: 'Transfer Evidence Association',
-                description: `Accepted ${released.length} evidence association${released.length === 1 ? '' : 's'} released from ${Array.from(new Set(released.map(item => item.ownerLabel))).join(', ')}.`,
+                description: changeDescription(
+                  `Accepted ${released.length} evidence association${released.length === 1 ? '' : 's'} released from ${Array.from(new Set(released.map(item => item.ownerLabel))).join(', ')}.`
+                ),
                 rolesBefore: [...u.roles],
                 rolesAfter: [...u.roles],
                 files: released.map(item => item.artifact.filename)
@@ -6308,9 +6313,11 @@ export default function Home() {
           timestamp: new Date().toISOString(),
           actor: currentActor(),
           action: 'Edit User Information',
-          description: [...details, identityChanged ? 'Evidence files are renamed at the next Session Commit.' : '']
-            .filter(Boolean)
-            .join('; '),
+          description: changeDescription(
+            [...details, identityChanged ? 'Evidence files are renamed at the next Session Commit.' : '']
+              .filter(Boolean)
+              .join('; ')
+          ),
           rolesBefore: [...previous.roles],
           rolesAfter: [...previous.roles],
           files: []
@@ -6333,7 +6340,7 @@ export default function Home() {
           timestamp: new Date().toISOString(),
           actor: currentActor(),
           action: 'Flag Possible Duplicate After User Edit',
-          description: conflictSummary,
+          description: changeDescription(conflictSummary),
           rolesBefore: [...previous.roles],
           rolesAfter: [...previous.roles],
           files: []
@@ -6465,7 +6472,7 @@ export default function Home() {
     setModal('reconciliation');
     startProcessing('Reconciliation', 'Locating Recorded Evidence', undefined, 'files');
     try {
-      const result = await refreshEvidenceLocations(root, (processed, total) =>
+      const result = await locateEvidenceForCheck(root, (processed, total) =>
           updateProcessing('Locating Recorded Evidence', processed, total, undefined, 'files')
         ),
         systemRecords = users.filter(user => user.systemId === effectiveSelected),

@@ -170,6 +170,7 @@ internal sealed partial class PortableStorage : IDisposable
     internal static Func<string, uint?> ReparseTagOverrideForTests { get; set; }
     internal static byte[] AuditSigningKeyOverrideForTests { get; set; }
     internal static Action<string> DirectoryEnumerationForTests { get; set; }
+    internal static Func<int, int> NetworkRetryDelayForTests { get; set; }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct NativeFindData
@@ -1396,7 +1397,8 @@ internal sealed partial class PortableStorage : IDisposable
             string root = Root(systemId),
                 manifest = SystemFile(root, ManifestFilename);
             RecoverTransactions(root);
-            if (File.Exists(manifest))
+            bool manifestFound = File.Exists(manifest);
+            if (manifestFound)
             {
                 try
                 {
@@ -1432,13 +1434,15 @@ internal sealed partial class PortableStorage : IDisposable
             string canonical = json.Serialize(database);
             HashSet<string> activeShardFiles;
             byte[] manifestBytes = BuildShardedManifest(root, database, now, out activeShardFiles);
+            // A first save has no database to hash, and hashing a file that is not there waits out the whole network
+            // retry budget (about 15 seconds).
             string destinationHash = Sha256Bytes(manifestBytes),
                 transaction = BeginTransaction(
                     root,
                     "manifest-write",
                     manifest,
                     manifest,
-                    TryFileHash(manifest),
+                    !manifestFound && FileIsAbsent(manifest) ? "" : TryFileHash(manifest),
                     destinationHash
                 );
             CatalogRecoveryHead previousCatalog = CaptureCatalogRecoveryHead(root, manifest);
@@ -11946,7 +11950,9 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static int NetworkRetryDelay(int attempt)
     {
-        return Math.Min(8000, 500 * (1 << Math.Min(attempt, 4)));
+        int delay = Math.Min(8000, 500 * (1 << Math.Min(attempt, 4)));
+        Func<int, int> forTests = NetworkRetryDelayForTests;
+        return forTests == null ? delay : forTests(delay);
     }
 
     private static bool DirectoryExistsWithRetry(string path)
@@ -12463,6 +12469,22 @@ internal sealed partial class PortableStorage : IDisposable
         catch
         {
             return "";
+        }
+    }
+
+    // True only when the folder can be listed and does not hold the file. A folder that cannot be read right now is
+    // not proof that the file is gone, so that case is left to the retrying readers.
+    private static bool FileIsAbsent(string path)
+    {
+        try
+        {
+            return !Directory
+                .EnumerateFiles(Path.GetDirectoryName(path), Path.GetFileName(path), SearchOption.TopDirectoryOnly)
+                .Any();
+        }
+        catch
+        {
+            return false;
         }
     }
 

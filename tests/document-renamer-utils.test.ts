@@ -235,6 +235,28 @@ test('classifies legacy 8570 filenames as the current 8140 certification memo ty
   );
 });
 
+test('a SAAR’s filename marker decides its role over the PRIVILEGED label every DD2875 prints', () => {
+  const avery = [{first: 'Avery', last: 'Example', organization: 'LM', roles: ['General'], privilegedTypes: []}];
+  const form =
+    'SYSTEM AUTHORIZATION ACCESS REQUEST (SAAR) DD FORM 2875 Name of User: Example, Avery 14. TYPE OF ACCESS REQUIRED: AUTHORIZED PRIVILEGED Signature Date: 08/26/2026';
+  const general = analyzeDocumentText(form, 'Example_Avery_(LM)_GEN_SAAR_26AUG2026.pdf', avery);
+  assert.equal(general.role, 'GEN');
+  assert.equal(general.privilegedType, '');
+  assert.equal(
+    buildTrackerFilename(general),
+    'Example_Avery_(LM)_GEN_SAAR_26AUG2026.pdf',
+    'a General SAAR keeps its General filename'
+  );
+  const privileged = analyzeDocumentText(form, 'Example_Avery_(LM)_PRIV_DBA_SAAR_26AUG2026.pdf', avery);
+  assert.equal(privileged.role, 'PRIV');
+  assert.equal(privileged.privilegedType, 'DBA', 'the type named in the filename is kept');
+  assert.equal(
+    analyzeDocumentText(form, 'scan001.pdf', avery).role,
+    'PRIV',
+    'with no filename marker the text is still read, as before'
+  );
+});
+
 test('does not let an 8570 reference inside a SAAR override its filename document type', () => {
   const analysis = analyzeDocumentText(
     'DD FORM 2875 GENERAL USER. Qualification under DoD 8570. Signature Date: 08/26/2026',

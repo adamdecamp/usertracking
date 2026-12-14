@@ -109,8 +109,30 @@ test('the completed SAAR goes to Add User under the Document Renamer name, dated
       {...past, accountType: 'Privileged', privilegedTypes: ['Domain Admin']},
       {requestDate: '2026-10-20'}
     ),
-    /_PRIV_[A-Za-z_]+_SAAR_20OCT2026\.pdf$/
+    /_PRIV_DOMAIN-ADMIN_SAAR_20OCT2026\.pdf$/
   );
+  // Every privileged type an operator can type reads back as Privileged with that type, so Add User opens the user as
+  // Privileged instead of General with a GEN_SAAR name.
+  for (const [typed, expected] of [
+    ['SA', 'SA'],
+    ['sdta', 'S-DTA'],
+    ['Domain Admin', 'DOMAIN-ADMIN'],
+    ['Domain_Admin', 'DOMAIN-ADMIN'],
+    ['SA.ADMIN', 'SA-ADMIN'],
+    ['Tier 1', 'TIER-1'],
+    ['A&B', 'A-B']
+  ]) {
+    const privileged = completedSaarHandoffName(
+        {...past, accountType: 'Privileged', privilegedTypes: [typed]},
+        {requestDate: '2026-10-20'}
+      ),
+      read = validateNewUserSaarFilename(privileged);
+    assert.ok(read.valid, `${typed}: ${privileged}`);
+    if (read.valid) {
+      assert.equal(read.role, 'Privileged', typed);
+      assert.deepEqual(read.privilegedTypes, [expected], typed);
+    }
+  }
   const validation = validateNewUserSaarFilename(name);
   assert.equal(validation.valid, true, 'Add User reads the name, organization, account type and date from it');
   assert.ok(

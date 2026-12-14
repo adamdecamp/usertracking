@@ -68,3 +68,18 @@ test('accepts both legacy and journaled portable scan responses', () => {
   });
   assert.throws(() => unpackPortableScan({runId: 'run-123'}), /invalid structure/i);
 });
+
+test('a long rejection message does not make the saved Sync index unreadable', () => {
+  const reason = `Example_Avery_(GOV)_${'Long_Descriptive_Name_'.repeat(8)}User_Agreement_08JAN2026.pdf is not digitally signed. This information system requires User Agreement evidence to carry a digital signature. Ask the user for a digitally signed copy.`;
+  assert.ok(reason.length > 300 && reason.length <= 500, 'Sync keeps error text up to 500 characters');
+  const files = [
+    {path: 'Organizations/GOV/a.pdf', name: 'a.pdf', size: 10, lastModifiedUnixMs: 1, accepted: false, error: reason},
+    {path: 'Organizations/GOV/b.pdf', name: 'b.pdf', size: 10, lastModifiedUnixMs: 1, accepted: true, error: ''}
+  ];
+  const saved = JSON.parse(JSON.stringify(createSyncIndex('rules-1', files)));
+  const read = readSyncIndex(saved, 'rules-1');
+  assert.ok(read, 'the index is still read, so unchanged files are not revalidated');
+  assert.equal(read.files.length, 2);
+  assert.equal(read.files[0].error, reason.slice(0, 300));
+  assert.equal(files[0].error, reason, 'the entries Sync is still using keep the whole message');
+});
