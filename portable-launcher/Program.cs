@@ -120,6 +120,7 @@ internal sealed partial class TrackerContext : ApplicationContext
     private int shutdownFinalizationAttempts;
     private int exitStarted;
     private int activeStorageRequests;
+    private readonly DateTime launchedUtc = DateTime.UtcNow;
     private bool longOperationActive;
     private DateTime lastLongOperationHeartbeatUtc = DateTime.MinValue;
     private int outlookDraftActive;
@@ -183,6 +184,7 @@ internal sealed partial class TrackerContext : ApplicationContext
         operatorProfile = new OperatorProfile(user, true);
         sessionToken = CreateSessionToken();
         storage = new PortableStorage(operatorProfile.Actor);
+        storage.BackupsShouldWait = () => { lock (lifecycleGate) return LauncherPolicy.BackupsShouldWait(DateTime.UtcNow - launchedUtc, activeStorageRequests); };
         dispatcher = new Control();
         IntPtr dispatcherHandle = dispatcher.Handle;
         listener = new TcpListener(IPAddress.Loopback, DefaultPort);
@@ -3098,6 +3100,9 @@ internal static class Program
     [STAThread]
     private static void Main()
     {
+        int workerThreads, portThreads;
+        ThreadPool.GetMinThreads(out workerThreads, out portThreads);
+        ThreadPool.SetMinThreads(LauncherPolicy.MinimumThreads(workerThreads), LauncherPolicy.MinimumThreads(portThreads));
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         try
