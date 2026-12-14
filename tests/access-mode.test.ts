@@ -38,8 +38,13 @@ test('startup requires an explicit Read-Only or Full Access choice', () => {
   assert.match(sessionPanels, /Choose Your Access/);
   assert.match(page, /chooseAccessMode\('read-only'\)/);
   assert.match(page, /chooseAccessMode\('full'\)/);
-  assert.match(sessionPanels, /Multiple viewers · No editor lock · 15-minute inactivity timeout/);
-  assert.match(sessionPanels, /Required startup health check · One exclusive editor/);
+  // Each choice says in plain words what it lets you do, who else can work, and the idle limit.
+  assert.match(
+    sessionPanels,
+    /Look up users and compliance\. Others can view at the same time\. Closes after 15 idle minutes\./
+  );
+  assert.match(sessionPanels, /Add, change and Sync records\. One person at a time\. Checks the database first\./);
+  assert.doesNotMatch(sessionPanels, /checksum|audit chain|exclusive editor/);
 });
 
 test('lease contention identifies the verified operator without exposing a session token', () => {

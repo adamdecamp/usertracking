@@ -371,10 +371,25 @@ export function AddUser({
     <>
       <p className="eyebrow">New Access Record</p>
       <h2>Add User</h2>
-      <p className="hint">
-        Start by dropping the SAAR below or choosing it with File Explorer. The app uses its filename first, then
-        supported fillable SAAR fields, to prepopulate the user details.
-      </p>
+      {/* The SAAR comes first: reading it fills in the details below, so there is less to type. */}
+      <h3>1. Add the Signed SAAR</h3>
+      <p className="hint">Drop the SAAR here or choose it with File Explorer. Its details fill in the form below.</p>
+      <div className="artifact-list upload-list add-user-saar">
+        {fileKinds
+          .filter(kind => kind === 'SAAR')
+          .map(kind => (
+            <EvidenceFilePicker
+              key={kind}
+              kind={kind}
+              file={uploads[kind]}
+              canonicalName={uploadTargets[kind]}
+              nameWarning={saarLabelChange}
+              onFile={file => selectUpload(kind, file)}
+            />
+          ))}
+      </div>
+      {saarPrefill && <p className={`saar-prefill ${saarPrefill.state}`}>{saarPrefill.message}</p>}
+      <h3>2. Check the Details</h3>
       <div className="form-grid">
         <label>
           Last Name
@@ -446,19 +461,24 @@ export function AddUser({
           <input readOnly value={u.privilegedTypes.join(', ')} placeholder="Derived from the Username Suffix" />
         </label>
       </div>
-      <h3>Required Evidence Documents</h3>
-      <div className="artifact-list upload-list">
-        {fileKinds.map(kind => (
-          <EvidenceFilePicker
-            key={kind}
-            kind={kind}
-            file={uploads[kind]}
-            canonicalName={uploadTargets[kind]}
-            nameWarning={kind === 'SAAR' ? saarLabelChange : undefined}
-            onFile={file => selectUpload(kind, file)}
-          />
-        ))}
-      </div>
+      {fileKinds.some(kind => kind !== 'SAAR') && (
+        <>
+          <h3>3. Add the Other Required Documents</h3>
+          <div className="artifact-list upload-list">
+            {fileKinds
+              .filter(kind => kind !== 'SAAR')
+              .map(kind => (
+                <EvidenceFilePicker
+                  key={kind}
+                  kind={kind}
+                  file={uploads[kind]}
+                  canonicalName={uploadTargets[kind]}
+                  onFile={file => selectUpload(kind, file)}
+                />
+              ))}
+          </div>
+        </>
+      )}
       {dateKinds.length > 0 && (
         <p className="hint">
           {dateKinds.join(', ')} is recorded by completion date, not by file. After adding the user, open their User
@@ -498,7 +518,6 @@ export function AddUser({
           )}
         </div>
       )}
-      {saarPrefill && <p className={`saar-prefill ${saarPrefill.state}`}>{saarPrefill.message}</p>}
       <p className="hint">
         Destination: {system.name} mapped folder / Organizations / storage organization / user. ZIP filenames preserve
         the evidence name so Missing and Overdue checks continue to work.

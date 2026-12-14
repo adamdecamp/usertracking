@@ -52,7 +52,8 @@ type Props = {
 export function OperatorDashboardHeader(props: Props) {
   const mapped = Boolean(props.selectedSystemId && props.folderName),
     active = props.sessionState === 'active',
-    snapshot = isOfflineSnapshotSystem(props.selectedSystemId);
+    snapshot = isOfflineSnapshotSystem(props.selectedSystemId),
+    commitReady = Boolean(props.sessionChanges.databaseChangePending || props.sessionChanges.pendingEvidenceCount);
   const [openMenu, setOpenMenu] = useState<'users' | 'reports' | 'tools' | null>(null),
     menuGroup = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -119,56 +120,68 @@ export function OperatorDashboardHeader(props: Props) {
               </button>
             )}
           </div>
-          {!snapshot && (
+          {/* One main button: Map System Folder until a folder is mapped, then Sync. Commit Session stands out
+              while there are changes the shared folder does not have yet. */}
+          <div className="hero-main-actions">
+            {!snapshot && (
+              <button
+                className={mapped ? 'secondary' : 'primary'}
+                disabled={props.syncRunning || props.accessMode === 'unselected' || props.sessionState === 'starting'}
+                onClick={props.onMap}
+              >
+                {props.accessMode === 'read-only' ? 'Map Existing System Folder' : 'Map System Folder'}
+              </button>
+            )}
+            {props.canWrite && (
+              <button
+                className={mapped ? 'primary' : 'secondary'}
+                disabled={props.syncRunning || !props.system}
+                onClick={props.onSync}
+              >
+                {props.syncText}
+              </button>
+            )}
+            {props.canWrite && props.syncRunning && (
+              <button className="secondary" onClick={props.onStopSync}>
+                Stop Sync
+              </button>
+            )}
+            {props.canWrite && props.portableHost && (
+              <button
+                className={commitReady ? 'secondary commit-ready' : 'secondary'}
+                disabled={props.syncRunning || !mapped || props.storageStatus === 'saving'}
+                onClick={props.onCommit}
+              >
+                Commit Session
+              </button>
+            )}
+            {props.canWrite && (
+              <button
+                className="secondary"
+                disabled={props.syncRunning || !props.pendingCleanupCount}
+                onClick={props.onCleanup}
+              >
+                Clean Up{props.pendingCleanupCount ? ` (${props.pendingCleanupCount})` : ''}
+              </button>
+            )}
+          </div>
+          {/* Settings and leaving sit apart from the daily work, as quiet links. */}
+          <div className="hero-utility">
+            <small>
+              Version {props.version} · {props.folderName ? `Folder: ${props.folderName}` : 'No Folder Mapped'}
+            </small>
+            <button type="button" className="hero-link theme" aria-pressed={props.dark} onClick={props.onToggleTheme}>
+              {props.dark ? 'Light Mode' : 'Dark Mode'}
+            </button>
             <button
-              className="secondary"
-              disabled={props.syncRunning || props.accessMode === 'unselected' || props.sessionState === 'starting'}
-              onClick={props.onMap}
+              type="button"
+              className="hero-link"
+              disabled={props.syncRunning || !(active || props.sessionState === 'unmapped')}
+              onClick={props.onLogOff}
             >
-              {props.accessMode === 'read-only' ? 'Map Existing System Folder' : 'Map System Folder'}
+              Log Off
             </button>
-          )}
-          {props.canWrite && (
-            <button className="primary" disabled={props.syncRunning || !props.system} onClick={props.onSync}>
-              {props.syncText}
-            </button>
-          )}
-          {props.canWrite && props.syncRunning && (
-            <button className="secondary" onClick={props.onStopSync}>
-              Stop Sync
-            </button>
-          )}
-          {props.canWrite && (
-            <button
-              className="secondary"
-              disabled={props.syncRunning || !props.pendingCleanupCount}
-              onClick={props.onCleanup}
-            >
-              Clean Up{props.pendingCleanupCount ? ` (${props.pendingCleanupCount})` : ''}
-            </button>
-          )}
-          {props.canWrite && props.portableHost && (
-            <button
-              className="secondary"
-              disabled={props.syncRunning || !mapped || props.storageStatus === 'saving'}
-              onClick={props.onCommit}
-            >
-              Commit Session
-            </button>
-          )}
-          <button
-            className="secondary"
-            disabled={props.syncRunning || !(active || props.sessionState === 'unmapped')}
-            onClick={props.onLogOff}
-          >
-            Log Off
-          </button>
-          <button type="button" className="secondary theme" aria-pressed={props.dark} onClick={props.onToggleTheme}>
-            {props.dark ? '☀ Light Mode' : '◐ Dark Mode'}
-          </button>
-          <small>
-            Version {props.version} · {props.folderName ?? 'No Folder Mapped'}
-          </small>
+          </div>
         </div>
       </header>
       {!snapshot && <SlowLauncherNotice />}
@@ -208,7 +221,7 @@ export function OperatorDashboardHeader(props: Props) {
           {props.canWrite && (
             <button
               type="button"
-              className="primary contact-users-button"
+              className="contact-users-button"
               disabled={props.syncRunning || !mapped}
               onClick={() => {
                 setOpenMenu(null);

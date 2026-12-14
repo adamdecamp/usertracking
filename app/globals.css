@@ -75,7 +75,8 @@ body {
   justify-content: flex-end;
   gap: 10px;
   flex-wrap: wrap;
-  max-width: 470px;
+  /* Wide enough for Map System Folder, Sync, Commit Session and Clean Up on one row. */
+  max-width: 560px;
 }
 .hero-actions small {
   width: 100%;
@@ -2500,6 +2501,7 @@ summary:focus-visible,
   text-align: left;
 }
 .dark .action-menu > summary,
+.dark .toolbar-menus .contact-users-button,
 .dark .action-menu > div {
   background: var(--rc-19231f, #19231f);
   color: var(--rc-eaf1ed, #eaf1ed);
@@ -3778,4 +3780,100 @@ label.checkbox input {
   width: auto;
   margin: 0;
   flex: none;
+}
+
+/* Header: one main button, the daily work beside it, and settings and Log Off as quiet links underneath. */
+.hero-main-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: 100%;
+}
+.hero-utility {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  width: 100%;
+}
+.hero-actions .hero-utility small {
+  width: auto;
+  margin-right: auto;
+  text-align: left;
+}
+.daily-actions .hero-utility .hero-link {
+  min-height: 24px;
+  padding: 2px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--rc-bdf0dc, #bdf0dc);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* Commit Session fills in while the shared folder is missing some of this session's changes. */
+.hero .commit-ready {
+  background: #fff;
+  border-color: #fff;
+  color: var(--rc-17392f, #17392f);
+}
+@media (max-width: 900px) {
+  .hero-main-actions,
+  .hero-utility {
+    justify-content: flex-start;
+  }
+}
+/* Full Access: dark text on the green badge, large enough to read. */
+.access-mode-badge {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+.access-mode-badge.full {
+  color: #0b2a1f;
+}
+/* Small links get a click area of at least 24 pixels (WCAG 2.2 target size). */
+.guide-link {
+  display: inline-block;
+  min-height: 24px;
+  padding: 4px 0;
+}
+.compliance-trend-table > summary,
+.user-link {
+  min-height: 24px;
+}
+.compliance-trend-table > summary {
+  padding: 4px 0;
+}
+/* Plain Add User and Contact Users: the gold button is kept for the one main action. */
+.directory-actions .add-user-button,
+.toolbar-menus .contact-users-button {
+  color: var(--rc-17392f, #17392f);
+}
+@media (prefers-reduced-motion: reduce) {
+  .stats .stat-card,
+  .stats .stat-card:hover {
+    transition: none;
+    transform: none;
+  }
+}
+/* Each clickable card says what clicking does: the compliance cards filter the directory, the others open Contact
+   Users. */
+.stats .stat-card .stat-action {
+  display: block;
+  margin-top: auto;
+  padding-top: 6px;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 700;
+  color: var(--rc-17654f, #17654f);
+}
+.stats .stat-card:hover .stat-action,
+.stats .stat-card:focus-visible .stat-action {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.dark .stats .stat-card .stat-action {
+  color: var(--rc-85d7bb, #85d7bb);
 }

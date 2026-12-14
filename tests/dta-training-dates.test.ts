@@ -211,7 +211,9 @@ test('Add User asks for no DTA Training file, and next steps ask for a date', as
     modal = readSource(new URL('../app/components/UserModal.tsx', import.meta.url), 'utf8');
   assert.match(addUser, /fileKinds=required\.filter\(kind=>!isDateRecordedKind\(kind\)\)/);
   assert.match(addUser, /requiredKinds:fileKinds/);
-  assert.match(addUser, /\{fileKinds\.map\(kind=>\(?<EvidenceFilePicker/);
+  // Every file kind gets a picker: the SAAR first, then the others.
+  assert.match(addUser, /\{fileKinds\.filter\(kind=>kind==='SAAR'\)\.map\(kind=>\(?<EvidenceFilePicker/);
+  assert.match(addUser, /\{fileKinds\.filter\(kind=>kind!=='SAAR'\)\.map\(kind=>\(?<EvidenceFilePicker/);
   assert.match(modal, /locked=\{modify\|\|statusChange\}/);
   const {userNextSteps} = await import('../app/application/user-next-steps.ts'),
     missing = userNextSteps(dtaUser(), asOf).steps.join('\n'),
