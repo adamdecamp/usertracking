@@ -2501,7 +2501,20 @@ summary:focus-visible,
   width: min(640px, calc(100vw - 32px));
   margin: 0;
   transform: translateX(-50%);
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 14px;
   pointer-events: none;
+}
+.slow-launcher-notice > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.slow-launcher-notice-close {
+  flex: none;
+  margin-left: auto;
+  pointer-events: auto;
 }
 .dark .read-only-banner {
   background: #3a321c;
