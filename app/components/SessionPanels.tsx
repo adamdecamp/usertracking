@@ -120,22 +120,19 @@ export function AccessModeGate({
         <img className="access-mode-logo" src="/raptor-icon.png" alt="" />
         <p className="eyebrow">R.A.P.T.O.R. Session</p>
         <h2 id="access-mode-title">Choose Your Access</h2>
-        <p>
-          Use Read-Only Access to look up user and compliance status without changing shared records. Full Access
-          verifies the live database checksum, newest backup, and audit chain before enabling changes.
-        </p>
+        <p>Choose how you will work this session. You can switch later.</p>
         <div className="access-mode-options">
           <button ref={firstAction} type="button" disabled={!interactive} onClick={onReadOnly}>
             <strong>Read-Only Access</strong>
-            <span>Multiple viewers · No editor lock · 15-minute inactivity timeout</span>
+            <span>Look up users and compliance. Others can view at the same time. Closes after 15 idle minutes.</span>
           </button>
           <button type="button" className="primary" disabled={!interactive} onClick={onFull}>
             <strong>Full Access</strong>
-            <span>Required startup health check · One exclusive editor</span>
+            <span>Add, change and Sync records. One person at a time. Checks the database first.</span>
           </button>
           <label className="access-import">
             <strong>Open Organization Status File</strong>
-            <span>Offline · Damage checked · Read only</span>
+            <span>View a status file someone sent you. Nothing can be changed.</span>
             <input
               type="file"
               accept=".json,.raptor-status.json,application/json"
@@ -149,8 +146,8 @@ export function AccessModeGate({
           </label>
         </div>
         <small>
-          If startup integrity verification fails, R.A.P.T.O.R. keeps the mapped system available in Read-Only Access
-          for review and recovery.
+          If the database check finds a problem, you can still open the system in Read-Only Access and use the Recovery
+          Center.
         </small>
       </div>
     </div>

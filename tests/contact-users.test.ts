@@ -33,7 +33,7 @@ test('Contact Organizations explains how to turn on group email and links to Sha
 });
 
 test('a Contact Users button opens the window for Full Access, and the status cards still open it', () => {
-  assert.match(header, /\{props\.canWrite&&<button type="button" className="primary contact-users-button"/);
+  assert.match(header, /\{props\.canWrite&&<button type="button" className="contact-users-button"/);
   assert.match(header, /props\.onContactUsers\(\)/);
   assert.match(page, /onContactUsers=\{openContactUsers\}/);
   assert.match(

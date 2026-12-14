@@ -140,7 +140,7 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
               <button disabled={!props.hasSystem || !props.hasVisibleUsers} onClick={props.onExport}>
                 Export CSV
               </button>
-              <button className="primary" disabled={!props.hasSystem} onClick={props.onAdd}>
+              <button className="add-user-button" disabled={!props.hasSystem} onClick={props.onAdd}>
                 + Add User
               </button>
             </>

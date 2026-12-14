@@ -7320,27 +7320,32 @@ export default function Home() {
         <button className="stat-card ok" onClick={() => showCompliance(complianceLabels.compliant)}>
           <span>Compliant Users</span>
           <strong>{stats.compliantUsers}</strong>
-          <small>All Required Artifacts Current</small>
+          <small>Every Required Item Current</small>
+          <em className="stat-action">Show in Directory →</em>
         </button>
         <button className="stat-card bad" onClick={() => showCompliance(complianceLabels.notCompliant)}>
           <span>Non-Compliant Users</span>
           <strong>{stats.nonCompliantUsers}</strong>
-          <small>One or More Missing or Overdue</small>
+          <small>An Item Missing or Overdue</small>
+          <em className="stat-action">Show in Directory →</em>
         </button>
         <button className="stat-card due-soon" onClick={() => openMessages('Due Within 30 Days')}>
           <span>Users Due Within 30 Days</span>
           <strong>{stats.due.users}</strong>
           <small>{issueItemsLabel(stats.due, 'due')}</small>
+          <em className="stat-action">Contact These Users →</em>
         </button>
         <button className="stat-card overdue-card" onClick={() => openMessages('Overdue')}>
           <span>Users Overdue</span>
           <strong>{stats.overdue.users}</strong>
           <small>{issueItemsLabel(stats.overdue, 'overdue')}</small>
+          <em className="stat-action">Contact These Users →</em>
         </button>
         <button className="stat-card bad" onClick={() => openMessages('Missing')}>
           <span>Users Missing Items</span>
           <strong>{stats.missing.users}</strong>
           <small>{issueItemsLabel(stats.missing, 'missing')}</small>
+          <em className="stat-action">Contact These Users →</em>
         </button>
       </section>
       <ComplianceTrendChart
