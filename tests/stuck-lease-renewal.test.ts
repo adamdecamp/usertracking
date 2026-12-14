@@ -84,8 +84,11 @@ test('a lease renewal that never answers fails as a timeout after its retries, n
 test('other launcher writes keep their single attempt', () => {
   const source = readSource(new URL('../app/infrastructure/portable-storage-request.ts', import.meta.url), 'utf8');
   assert.match(source, /leaseRenewal=method==='POST'&&stage==='lease-renew',/);
-  assert.match(source, /retrySafe=leaseRenewal\|\|\(method==='GET'&&/);
-  assert.match(source, /const timeoutMs=leaseRenewal\?leaseRenewTimeoutMs:stage==='scan'/);
+  assert.match(source, /retrySafe=leaseRenewal\|\|!!quickStep\|\|\(method==='GET'&&/);
+  assert.match(
+    source,
+    /const timeoutMs=leaseRenewal\?leaseRenewTimeoutMs:quickStep\?\(quickStepTimeoutMs\?\?quickStep\.timeoutMs\):stage==='scan'/
+  );
   assert.match(source, /!stage\.startsWith\('lease-'\)&&!init\?\.signal\?\.aborted/);
 });
 
@@ -141,7 +144,7 @@ test('every launcher request records a slow quick step once per period, but not 
   );
   assert.match(
     source,
-    /alreadyRunning=Array\.from\(activePortableStorageRequests\.values\(\)\);try\{const response=await portableStorageRequest\(/
+    /alreadyRunning=Array\.from\(activePortableStorageRequests\.values\(\)\),waiting=.*?try\{const response=await portableStorageRequest\(/
   );
   assert.match(
     source,

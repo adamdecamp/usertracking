@@ -30,7 +30,13 @@ import {
 } from './infrastructure/portable-contracts';
 import {auditEntryParts} from './application/audit-entry';
 import {leaseRenewedRecently} from './application/lease-renewal';
-import {slowLauncherRequestNote, slowLauncherRequestRepeatMs} from './application/slow-launcher-requests';
+import {
+  isQuickLauncherStep,
+  launcherRespondingSlowly,
+  slowLauncherRequestNote,
+  slowLauncherRequestRepeatMs,
+  slowNoticeMs
+} from './application/slow-launcher-requests';
 
 export const leaseRenewMs = 60 * 1000,
   leaseStaleMs = 3 * leaseRenewMs,
@@ -100,6 +106,12 @@ export async function waitForPortableStorageIdle(
     await new Promise(resolve => window.setTimeout(resolve, 2000));
   }
 }
+/** Quick launcher steps waiting now (by start time), and when one last finished slowly, for the slow-response notice. */
+const quickStepsWaiting = new Map<symbol, number>();
+let lastSlowQuickStepAt: number | undefined;
+/** True while the PC or shared folder is answering quick launcher steps slowly. */
+export const launcherSlow = (now = Date.now()) =>
+  launcherRespondingSlowly(lastSlowQuickStepAt, Array.from(quickStepsWaiting.values()), now);
 /** When each quick launcher step was last recorded as slow, so one slow period yields one entry per step. */
 const slowStepReportedAt = new Map<string, number>();
 function recordSlowLauncherRequest(
@@ -119,7 +131,9 @@ function recordSlowLauncherRequest(
 export async function portableRequest(root: PortableRoot, action: string, init?: RequestInit) {
   const stage = action.split('?')[0],
     started = Date.now(),
-    alreadyRunning = Array.from(activePortableStorageRequests.values());
+    alreadyRunning = Array.from(activePortableStorageRequests.values()),
+    waiting = isQuickLauncherStep(stage) ? Symbol(stage) : undefined;
+  if (waiting) quickStepsWaiting.set(waiting, started);
   try {
     const response = await portableStorageRequest({
       systemId: root.systemId,
@@ -140,6 +154,11 @@ export async function portableRequest(root: PortableRoot, action: string, init?:
     if (error instanceof SessionLeaseLostError)
       for (const key of leaseRenewedAt.keys()) if (key.startsWith(`${root.systemId}\u0000`)) leaseRenewedAt.delete(key);
     throw error;
+  } finally {
+    if (waiting) {
+      quickStepsWaiting.delete(waiting);
+      if (Date.now() - started >= slowNoticeMs) lastSlowQuickStepAt = Date.now();
+    }
   }
 }
 export let lastAuditError = '';

@@ -192,3 +192,4 @@ tests/locate-evidence-for-check.test.ts
 tests/stuck-lease-renewal.test.ts
 tests/timed-out-change-outcome.test.ts
 tests/launcher-busy-pc.test.ts
+tests/slow-launcher-notice.test.ts

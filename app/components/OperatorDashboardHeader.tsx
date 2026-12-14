@@ -4,6 +4,7 @@ import {useEffect, useRef, useState} from 'react';
 import type {SystemRecord} from '../domain/tracker-models';
 import type {AccessMode} from '../session-utils';
 import {SessionChangeIndicator, type SessionChangeSummary} from './SessionChangeIndicator';
+import {SlowLauncherNotice} from './SlowLauncherNotice';
 import {isOfflineSnapshotSystem} from '../application/offline-snapshot';
 
 type Props = {
@@ -157,6 +158,7 @@ export function OperatorDashboardHeader(props: Props) {
           </small>
         </div>
       </header>
+      {!snapshot && <SlowLauncherNotice />}
       {props.accessMode === 'read-only' && !snapshot && (
         <section className="read-only-banner" role="status">
           <div>

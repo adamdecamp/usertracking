@@ -21,6 +21,25 @@ const quickSteps = new Set([
   'operation-status'
 ]);
 
+/** True for a launcher step that normally answers within a second. */
+export const isQuickLauncherStep = (stage: string) => quickSteps.has(stage);
+
+/** A quick step that takes this long, finished or still waiting, shows the slow-response notice. */
+export const slowNoticeMs = 5_000;
+/** The notice clears once no quick step has been slow for this long. */
+export const slowNoticeClearMs = 60_000;
+
+/**
+ * Whether to show the slow-response notice: a quick step finished slowly within the last minute, or one has been
+ * waiting for five seconds or more right now.
+ */
+export function launcherRespondingSlowly(lastSlowAt: number | undefined, waitingSince: readonly number[], now: number) {
+  return (
+    (lastSlowAt !== undefined && now - lastSlowAt < slowNoticeClearMs) ||
+    waitingSince.some(started => now - started >= slowNoticeMs)
+  );
+}
+
 /**
  * The error-report text for a quick launcher step that took `elapsedMs`, or undefined when there is nothing to record.
  * `alreadyRunning` lists the launcher steps this page had in progress when the slow one started.

@@ -2490,6 +2490,10 @@ summary:focus-visible,
 .read-only-mode {
   box-shadow: inset 0 6px 0 #d6a526;
 }
+/* The slow-response notice uses the read-only banner's look but scrolls with the page, so it never covers that banner. */
+.slow-launcher-notice {
+  position: relative;
+}
 .dark .read-only-banner {
   background: #3a321c;
   color: #ffe29a;
