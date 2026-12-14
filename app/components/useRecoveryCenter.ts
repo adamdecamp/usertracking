@@ -171,16 +171,16 @@ export function useRecoveryCenter(options: Options) {
       !options.request ||
       !options.canWrite ||
       !(await requestConfirmation({
-        title: 'Restore Previous Database Catalog?',
+        title: 'Restore the Earlier Database Copy?',
         summary:
-          'The prior verified catalog will replace the current catalog. Evidence files will not be moved or deleted.',
+          'The earlier verified copy of the database will replace the current one. Evidence files will not be moved or deleted.',
         items: [
-          `Current catalog: ${catalog?.current?.file ?? 'Unavailable'}`,
-          `Previous catalog: ${catalog?.previous?.file ?? 'Unavailable'}`,
+          `Current copy: ${catalog?.current?.file ?? 'Unavailable'}`,
+          `Earlier copy: ${catalog?.previous?.file ?? 'Unavailable'}`,
           'Evidence files: unchanged',
           'Action: recorded in the audit log'
         ],
-        confirmLabel: 'Restore Previous Catalog',
+        confirmLabel: 'Restore Earlier Copy',
         danger: true
       }))
     )

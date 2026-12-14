@@ -23,6 +23,7 @@ import {
 } from './color-schemes';
 
 import {LiveProcessingStatus} from './components/LiveProcessingStatus';
+import {SidewaysScrollHint} from './components/SidewaysScrollHint';
 import {useProcessingStatus} from './components/useProcessingStatus';
 import {runEvidenceMoveBatches} from './application/evidence-move-batch';
 import {useRecoveryCenter} from './components/useRecoveryCenter';
@@ -523,6 +524,7 @@ export default function Home() {
     [visibleColumnKinds, setVisibleColumnKinds] = useState<string[]>(directoryColumns.map(([, kind]) => kind));
   const [emailFilter, setEmailFilter] = useState('All email statuses'),
     [saarFilter, setSaarFilter] = useState('All SAAR statuses');
+  const directoryTable = useRef<HTMLDivElement>(null);
   const [handoffSaar, setHandoffSaar] = useState<File>(),
     [saarReturn, setSaarReturn] = useState<string>(),
     [closeAfterFiling, setCloseAfterFiling] = useState<string>();
@@ -7295,15 +7297,12 @@ export default function Home() {
         canVerify={canWrite}
         verifyDisabled={!rootFor(effectiveSelected) || health.status === 'saving' || health.status === 'checking'}
         onVerify={() => void verifyStorage()}
+        recoveryDisabled={syncRunning || !recoveryRequest || !trackerWindow().__portableHost}
+        onRecovery={() => void recovery.show()}
       />
       {!snapshotView && (
         <Suspense fallback={null}>
-          <RecoveryCenterLayer
-            recovery={recovery}
-            canWrite={canWrite}
-            disabled={syncRunning || !recoveryRequest || !trackerWindow().__portableHost}
-            onRetrySync={() => void openSyncScope()}
-          />
+          <RecoveryCenterLayer recovery={recovery} canWrite={canWrite} onRetrySync={() => void openSyncScope()} />
         </Suspense>
       )}
       <LiveProcessingStatus
@@ -7316,7 +7315,7 @@ export default function Home() {
         <article>
           <span>Active Users</span>
           <strong>{stats.activeUsers}</strong>
-          <small>{system ? `In ${system.name}` : 'No System Selected'}</small>
+          <small>{system ? 'Disabled Users Not Counted' : 'No System Selected'}</small>
         </article>
         <button className="stat-card ok" onClick={() => showCompliance(complianceLabels.compliant)}>
           <span>Compliant Users</span>
@@ -7349,17 +7348,6 @@ export default function Home() {
         filtered={trendUsers.length !== stats.activeUsers}
         statusFile={Boolean(snapshotView)}
       />
-      {accessMode !== 'unselected' && !snapshotView && (
-        <section className="mode-switch">
-          <button
-            className="secondary"
-            disabled={syncRunning || sessionState !== 'active' || !rootFor(effectiveSelected)}
-            onClick={() => void switchAccessMode()}
-          >
-            {accessMode === 'full' ? 'Switch to Read-Only Access' : 'Switch to Full Access'}
-          </button>
-        </section>
-      )}
       <section className="directory" id="user-directory" tabIndex={-1} aria-label="User Directory">
         <DirectoryHeader
           title={system?.name}
@@ -7403,7 +7391,8 @@ export default function Home() {
           onExport={exportDirectoryCsv}
           onAdd={() => setModal('add')}
         />
-        <div className="table-wrap">
+        <SidewaysScrollHint target={directoryTable} />
+        <div className="table-wrap" ref={directoryTable}>
           <DirectoryPagination
             {...directoryPage}
             pageSize={directoryRowsPerPage}

@@ -21,13 +21,17 @@ export function StorageHealthCard({
   snapshot,
   canVerify,
   verifyDisabled,
-  onVerify
+  onVerify,
+  recoveryDisabled,
+  onRecovery
 }: {
   health: StorageHealth;
   snapshot: boolean;
   canVerify: boolean;
   verifyDisabled: boolean;
   onVerify: () => void;
+  recoveryDisabled?: boolean;
+  onRecovery?: () => void;
 }) {
   if (snapshot)
     return (
@@ -41,18 +45,18 @@ export function StorageHealthCard({
         </div>
       </section>
     );
+  const message =
+    health.message ??
+    (health.status === 'unmapped'
+      ? 'Map this system folder to enable protected storage.'
+      : 'Database, Checksum, and Backup Status');
   return (
     <section className={`storage-health ${health.status}`}>
       <div className="health-summary">
         <span className="health-dot" />
         <div>
           <strong>{title(health.status)}</strong>
-          <small>
-            {health.message ??
-              (health.status === 'unmapped'
-                ? 'Map this system folder to enable protected storage.'
-                : 'Database, Checksum, and Backup Status')}
-          </small>
+          <small title={message}>{message}</small>
         </div>
       </div>
       <div className="health-times">
@@ -66,10 +70,19 @@ export function StorageHealthCard({
           Last Sync<b>{when(health.lastSync)}</b>
         </span>
       </div>
-      {canVerify && (
-        <button disabled={verifyDisabled} onClick={onVerify}>
-          Verify Storage
-        </button>
+      {(canVerify || onRecovery) && (
+        <div className="health-actions">
+          {canVerify && (
+            <button disabled={verifyDisabled} onClick={onVerify}>
+              Verify Storage
+            </button>
+          )}
+          {onRecovery && (
+            <button disabled={recoveryDisabled} onClick={onRecovery}>
+              Recovery Center
+            </button>
+          )}
+        </div>
       )}
     </section>
   );

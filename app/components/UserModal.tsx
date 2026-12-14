@@ -1,6 +1,8 @@
 'use client';
 
 import {useEffect, useRef, useState} from 'react';
+import {RoleChecks} from './RoleChecks';
+import {submitLabel} from '../application/user-record-actions';
 import {useMarkSaved} from './AccessibleModal';
 import {ExtractionProvenancePanel} from './ExtractionProvenancePanel';
 import {EvidenceFilePicker} from './EvidenceFilePicker';
@@ -802,10 +804,6 @@ export function UserModal({
       </div>
       <UserNextStepsPanel user={draft} />
       <UserOrganizationContacts contacts={system.organizationContacts ?? []} organization={draft.organization} />
-      <ExtractionProvenancePanel
-        provenance={draft.extractionProvenance}
-        snapshot={isOfflineSnapshotSystem(draft.systemId)}
-      />
       <section className="change-box notification-follow-up">
         <strong>Individual Compliance Follow-Up</strong>
         <p className="hint">
@@ -944,50 +942,54 @@ export function UserModal({
             </div>
           )}
           {exceptionKinds.length ? (
-            <div className="change-box exception-form" ref={exceptionRef}>
-              <label>
-                Artifact
-                <select value={selectedExceptionArtifact} onChange={e => setExceptionArtifact(e.target.value)}>
-                  {exceptionKinds.map(kind => (
-                    <option key={kind}>{kind}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Expiration
-                <input
-                  type="date"
-                  min={calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId))}
-                  max={calendarDateYearsLater(
-                    calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId)),
-                    exceptionMaximumYears
-                  )}
-                  value={exceptionExpires}
-                  onChange={e => setExceptionExpires(e.target.value)}
-                />
-              </label>
-              <label>
-                Approver
-                <input
-                  maxLength={200}
-                  value={exceptionApprover}
-                  onChange={e => setExceptionApprover(e.target.value)}
-                  placeholder="Approving official"
-                />
-              </label>
-              <label className="span2">
-                Justification
-                <textarea
-                  maxLength={500}
-                  value={exceptionReason}
-                  onChange={e => setExceptionReason(e.target.value)}
-                  placeholder="Document the temporary operational justification"
-                />
-              </label>
-              <button type="button" disabled={saving} onClick={() => void addException()}>
-                Record Exception
-              </button>
-            </div>
+            // Closed until needed: most records never get an exception, and the open form filled a whole screen.
+            <details className="exception-details">
+              <summary>Record a Temporary Exception</summary>
+              <div className="change-box exception-form" ref={exceptionRef}>
+                <label>
+                  Artifact
+                  <select value={selectedExceptionArtifact} onChange={e => setExceptionArtifact(e.target.value)}>
+                    {exceptionKinds.map(kind => (
+                      <option key={kind}>{kind}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Expiration
+                  <input
+                    type="date"
+                    min={calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId))}
+                    max={calendarDateYearsLater(
+                      calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId)),
+                      exceptionMaximumYears
+                    )}
+                    value={exceptionExpires}
+                    onChange={e => setExceptionExpires(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Approver
+                  <input
+                    maxLength={200}
+                    value={exceptionApprover}
+                    onChange={e => setExceptionApprover(e.target.value)}
+                    placeholder="Approving official"
+                  />
+                </label>
+                <label className="span2">
+                  Justification
+                  <textarea
+                    maxLength={500}
+                    value={exceptionReason}
+                    onChange={e => setExceptionReason(e.target.value)}
+                    placeholder="Document the temporary operational justification"
+                  />
+                </label>
+                <button type="button" disabled={saving} onClick={() => void addException()}>
+                  Record Exception
+                </button>
+              </div>
+            </details>
           ) : (
             <p className="hint">
               {newRequired.some(kind => statusFor(draft, kind) !== 'Current')
@@ -1076,17 +1078,7 @@ export function UserModal({
               )}
               {modify && (
                 <>
-                  <label>
-                    Roles
-                    <select
-                      multiple
-                      value={draft.roles}
-                      onChange={e => setDraftRoles(Array.from(e.target.selectedOptions, o => o.value))}
-                    >
-                      <option>General</option>
-                      <option>Privileged</option>
-                    </select>
-                  </label>
+                  <RoleChecks legend="Roles" value={draft.roles} onChange={setDraftRoles} />
                   <label>
                     Privileged User Type(s)
                     <input
@@ -1122,7 +1114,7 @@ export function UserModal({
             disabled={!complete || saving || deleteRequested}
             onClick={() => void submit()}
           >
-            {saving ? 'Validating and Storing…' : 'Submit'}
+            {saving ? 'Validating and Storing…' : submitLabel(statusChange, modify, user.disabled)}
           </button>
           <section className="danger-zone">
             <label className="danger-toggle">
@@ -1171,6 +1163,11 @@ export function UserModal({
           </section>
         </>
       )}
+      {/* Where the name, email and other details came from: reference material, so it follows the work above. */}
+      <ExtractionProvenancePanel
+        provenance={draft.extractionProvenance}
+        snapshot={isOfflineSnapshotSystem(draft.systemId)}
+      />
       {notificationHistory.length > 0 && (
         <>
           <h3>Paperwork Notification History</h3>
