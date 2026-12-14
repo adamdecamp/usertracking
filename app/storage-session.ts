@@ -32,10 +32,12 @@ import {auditEntryParts} from './application/audit-entry';
 import {leaseRenewedRecently} from './application/lease-renewal';
 import {
   isQuickLauncherStep,
-  launcherRespondingSlowly,
   slowLauncherRequestNote,
   slowLauncherRequestRepeatMs,
-  slowNoticeMs
+  slowLauncherSource,
+  slowNoticeClearMs,
+  slowNoticeMs,
+  type SlowSample
 } from './application/slow-launcher-requests';
 
 export const leaseRenewMs = 60 * 1000,
@@ -106,12 +108,47 @@ export async function waitForPortableStorageIdle(
     await new Promise(resolve => window.setTimeout(resolve, 2000));
   }
 }
-/** Quick launcher steps waiting now (by start time), and when one last finished slowly, for the slow-response notice. */
-const quickStepsWaiting = new Map<symbol, number>();
-let lastSlowQuickStepAt: number | undefined;
-/** True while the PC or shared folder is answering quick launcher steps slowly. */
-export const launcherSlow = (now = Date.now()) =>
-  launcherRespondingSlowly(lastSlowQuickStepAt, Array.from(quickStepsWaiting.values()), now);
+/**
+ * For the slow-response notice: quick launcher steps waiting now (by start time), quick steps that finished slowly,
+ * and how long launcher check-ins took, which need only this PC.
+ */
+const quickStepsWaiting = new Map<symbol, number>(),
+  slowQuickSteps: SlowSample[] = [],
+  pcDelays: SlowSample[] = [];
+let pcCheckStarted: number | undefined;
+const keepRecent = (samples: SlowSample[], sample: SlowSample) => {
+  samples.push(sample);
+  while (samples.length && (samples.length > 50 || sample.at - samples[0].at >= slowNoticeClearMs)) samples.shift();
+};
+/**
+ * Times one launcher check-in, which answers from memory without touching the network share. It runs only while a
+ * quick step is waiting or one was slow in the last minute, one at a time; a check-in still waiting counts for as long
+ * as it has waited.
+ */
+export async function checkLauncherResponse() {
+  const now = Date.now();
+  if (
+    pcCheckStarted !== undefined ||
+    (!quickStepsWaiting.size && !slowQuickSteps.some(step => now - step.at < slowNoticeClearMs))
+  )
+    return;
+  const started = (pcCheckStarted = now);
+  try {
+    await readLauncherControl();
+  } catch {
+  } finally {
+    pcCheckStarted = undefined;
+    keepRecent(pcDelays, {at: Date.now(), ms: Date.now() - started});
+  }
+}
+/** What is answering slowly right now: this PC, the network share, both, or neither (undefined). */
+export const launcherSlowSource = (now = Date.now()) =>
+  slowLauncherSource(
+    pcCheckStarted === undefined ? pcDelays : [...pcDelays, {at: now, ms: now - pcCheckStarted}],
+    slowQuickSteps,
+    Array.from(quickStepsWaiting.values()),
+    now
+  );
 /** When each quick launcher step was last recorded as slow, so one slow period yields one entry per step. */
 const slowStepReportedAt = new Map<string, number>();
 function recordSlowLauncherRequest(
@@ -157,7 +194,7 @@ export async function portableRequest(root: PortableRoot, action: string, init?:
   } finally {
     if (waiting) {
       quickStepsWaiting.delete(waiting);
-      if (Date.now() - started >= slowNoticeMs) lastSlowQuickStepAt = Date.now();
+      if (Date.now() - started >= slowNoticeMs) keepRecent(slowQuickSteps, {at: Date.now(), ms: Date.now() - started});
     }
   }
 }

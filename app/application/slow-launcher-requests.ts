@@ -29,16 +29,57 @@ export const slowNoticeMs = 5_000;
 /** The notice clears once no quick step has been slow for this long. */
 export const slowNoticeClearMs = 60_000;
 
+/** The launcher check-in answers from memory without touching the network share; taking this long means the PC is busy. */
+export const pcSlowMs = 2_000;
+
+export type SlowSource = 'pc' | 'share' | 'both';
+export type SlowSample = {at: number; ms: number};
+
 /**
- * Whether to show the slow-response notice: a quick step finished slowly within the last minute, or one has been
- * waiting for five seconds or more right now.
+ * What is slow right now, from the last minute of measurements, or undefined when nothing is.
+ * - `pcDelays`: how long launcher check-ins took (PC only).
+ * - `slowSteps`: quick launcher steps that finished after five seconds or more (PC and network share).
+ * - `waitingSince`: start times of quick launcher steps still waiting.
+ * Nothing is reported unless a quick step is slow, so a brief pause in the page itself never shows the notice. The
+ * step counts against the network share only by the time it took beyond the PC's own delay.
  */
-export function launcherRespondingSlowly(lastSlowAt: number | undefined, waitingSince: readonly number[], now: number) {
-  return (
-    (lastSlowAt !== undefined && now - lastSlowAt < slowNoticeClearMs) ||
-    waitingSince.some(started => now - started >= slowNoticeMs)
-  );
+export function slowLauncherSource(
+  pcDelays: readonly SlowSample[],
+  slowSteps: readonly SlowSample[],
+  waitingSince: readonly number[],
+  now: number
+): SlowSource | undefined {
+  const recent = (sample: SlowSample) => now - sample.at < slowNoticeClearMs,
+    pcDelay = Math.max(0, ...pcDelays.filter(recent).map(sample => sample.ms)),
+    stepMs = Math.max(
+      0,
+      ...slowSteps.filter(recent).map(sample => sample.ms),
+      ...waitingSince.map(started => now - started)
+    ),
+    pc = pcDelay >= pcSlowMs,
+    share = stepMs - pcDelay >= slowNoticeMs;
+  if (stepMs < slowNoticeMs) return;
+  return pc && share ? 'both' : pc ? 'pc' : 'share';
 }
+
+/** The notice's heading and advice for each source. */
+export const slowSourceNotice: Readonly<Record<SlowSource, {title: string; detail: string}>> = {
+  pc: {
+    title: 'This PC is responding slowly',
+    detail:
+      'Windows is busy, so saves and other changes may take longer than usual. Wait for each one to finish instead of trying it again. This can happen for a few minutes after Windows restarts or while other programs start.'
+  },
+  share: {
+    title: 'The network share is responding slowly',
+    detail:
+      'Reading from and saving to the network share is taking longer than usual. Wait for each change to finish instead of trying it again. If this continues, check the network connection.'
+  },
+  both: {
+    title: 'This PC and the network share are both responding slowly',
+    detail:
+      'Windows is busy and the network share is answering slowly, so saves and other changes may take much longer than usual. Wait for each one to finish instead of trying it again.'
+  }
+};
 
 /**
  * The error-report text for a quick launcher step that took `elapsedMs`, or undefined when there is nothing to record.
