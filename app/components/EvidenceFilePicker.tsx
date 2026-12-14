@@ -67,7 +67,12 @@ export function EvidenceFilePicker({
       </div>
       <p>
         {file?.name || 'Drag and drop a PDF or one-PDF ZIP here, or browse with File Explorer.'}
-        {canonicalName && <small>Document Renamer validated this upload. It will be stored as {canonicalName}.</small>}
+        {canonicalName && (
+          <small>
+            Document Renamer validated this upload. It will be stored as{' '}
+            <span className="file-name">{canonicalName}</span>.
+          </small>
+        )}
         {file && canonicalName === undefined && (
           <small>
             No stored name can be made for this file from the details entered. Check the name, organization, and Access
