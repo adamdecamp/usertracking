@@ -196,7 +196,7 @@ export function OperatorDashboardHeader(props: Props) {
       <section className="toolbar">
         <div className="system-select">
           <label>Information System</label>
-          <strong className="system-name">{props.system?.name ?? 'No System Set Up'}</strong>
+          <h2 className="system-name">{props.system?.name ?? 'No System Set Up'}</h2>
           <span>
             {props.system?.type ??
               (props.accessMode === 'full'

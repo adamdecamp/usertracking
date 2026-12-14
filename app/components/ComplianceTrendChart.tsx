@@ -209,7 +209,7 @@ export function ComplianceTrendChart({
         <p className="compliance-trend-readout" aria-live="polite">
           {active ? describe(active) : 'Add users to see their compliance over time.'}
         </p>
-        {plotted.length === 1 && (
+        {plotted.length === 1 && !statusFile && (
           <p className="hint">The chart draws a line once two weeks of status have been recorded.</p>
         )}
         {historyNote && <p className="hint">{historyNote}</p>}
