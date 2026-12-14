@@ -16,7 +16,15 @@ type StorageRequestOptions = {
   onStart: (operationId: string, stage: string) => void;
   onFinish: (operationId: string) => void;
   reconciliationPollDelayMs?: number;
+  /** How long one lease renewal attempt may take; tests shorten it. */
+  leaseRenewTimeoutMs?: number;
 };
+
+/**
+ * A lease renewal is answered from the launcher's memory, so it finishes in milliseconds. Each attempt gets this
+ * long, and a stuck one is retried on a fresh request, instead of holding a save for the general five minutes.
+ */
+export const leaseRenewAttemptTimeoutMs = 15_000;
 
 function reconciliationDelay(delayMs: number, signal?: AbortSignal | null) {
   return new Promise<void>((resolve, reject) => {
@@ -50,20 +58,25 @@ export async function portableStorageRequest(options: StorageRequestOptions) {
       launcherHeaders,
       onStart,
       onFinish,
-      reconciliationPollDelayMs = 1000
+      reconciliationPollDelayMs = 1000,
+      leaseRenewTimeoutMs = leaseRenewAttemptTimeoutMs
     } = options,
     method = (init?.method ?? 'GET').toUpperCase(),
     stage = action.split('?')[0],
+    leaseRenewal = method === 'POST' && stage === 'lease-renew',
+    // Renewing only updates the time the lease was last seen, so sending it again is harmless.
     retrySafe =
-      method === 'GET' &&
-      /^(?:manifest|scan|locations|backups|verify|audit-view|last-logon|recovery|catalog-recovery|workspace-progress|file|organizations|evidence-status|evidence-pdf-status|evidence-exists)(?:[?]|$)/.test(
-        action
-      ),
+      leaseRenewal ||
+      (method === 'GET' &&
+        /^(?:manifest|scan|locations|backups|verify|audit-view|last-logon|recovery|catalog-recovery|workspace-progress|file|organizations|evidence-status|evidence-pdf-status|evidence-exists)(?:[?]|$)/.test(
+          action
+        )),
     operationId = crypto.randomUUID(),
     headers = launcherHeaders(init?.headers);
   headers.set('X-Tracker-Operation-Id', operationId);
-  const timeoutMs =
-      stage === 'scan' || stage === 'rework-retention' || stage === 'sync-pipeline' || stage === 'workspace-publish'
+  const timeoutMs = leaseRenewal
+      ? leaseRenewTimeoutMs
+      : stage === 'scan' || stage === 'rework-retention' || stage === 'sync-pipeline' || stage === 'workspace-publish'
         ? 4 * 60 * 60 * 1000
         : stage === 'select' ||
             stage === 'select-readonly' ||
@@ -101,6 +114,7 @@ export async function portableStorageRequest(options: StorageRequestOptions) {
       const mayHaveCompleted =
         (method === 'POST' || method === 'DELETE') &&
         !['select', 'select-readonly'].includes(stage) &&
+        !stage.startsWith('lease-') &&
         !init?.signal?.aborted;
       if (!mayHaveCompleted) throw error;
       const durablePublication = stage === 'workspace-publish' || stage === 'audit-batch',

@@ -11,7 +11,7 @@ import {
   oneLineText as oneLine
 } from './error-utils';
 import {OperationTimeoutError, withOperationTimeout, withReadRetry} from './operation-timeout';
-import {PortableStorageBusyError, SessionLeaseLostError} from './portable-request-utils';
+import {PortableRequestTimeoutError, PortableStorageBusyError, SessionLeaseLostError} from './portable-request-utils';
 import {storageWorkInProgress, type AccessMode} from './session-utils';
 import {syncIndexChecksumFilename, syncIndexFilename, throwIfSyncCancelled} from './sync-utils';
 import {applicationVersion, complianceRuleSetVersion} from './version';
@@ -29,6 +29,8 @@ import {
   type LeaseAcquireResponse
 } from './infrastructure/portable-contracts';
 import {auditEntryParts} from './application/audit-entry';
+import {leaseRenewedRecently} from './application/lease-renewal';
+import {slowLauncherRequestNote, slowLauncherRequestRepeatMs} from './application/slow-launcher-requests';
 
 export const leaseRenewMs = 60 * 1000,
   leaseStaleMs = 3 * leaseRenewMs,
@@ -72,6 +74,8 @@ export const currentActor = () =>
 export const portableNetworkWriteTimeoutMs = 10 * 60 * 1000;
 export const shutdownPublicationTimeoutMs = 4 * 60 * 60 * 1000;
 export const activePortableStorageRequests = new Map<string, string>();
+/** When each launcher session last renewed or acquired its lease, keyed by system and session. */
+const leaseRenewedAt = new Map<string, number>();
 export function portableStorageActivity() {
   const labels = Array.from(activePortableStorageRequests.values());
   return {activeStorageRequests: labels.length, activeOperation: labels.at(-1) ?? ''};
@@ -96,16 +100,47 @@ export async function waitForPortableStorageIdle(
     await new Promise(resolve => window.setTimeout(resolve, 2000));
   }
 }
+/** When each quick launcher step was last recorded as slow, so one slow period yields one entry per step. */
+const slowStepReportedAt = new Map<string, number>();
+function recordSlowLauncherRequest(
+  systemId: string,
+  stage: string,
+  elapsedMs: number,
+  alreadyRunning: string[],
+  outcome: 'completed' | 'failed'
+) {
+  const note = slowLauncherRequestNote(stage, elapsedMs, alreadyRunning, outcome),
+    key = `${systemId}\u0000${stage}`,
+    now = Date.now();
+  if (!note || now - (slowStepReportedAt.get(key) ?? -Infinity) < slowLauncherRequestRepeatMs) return;
+  slowStepReportedAt.set(key, now);
+  void writeErrorReport('Slow launcher request (diagnostic).', note, systemId).catch(() => undefined);
+}
 export async function portableRequest(root: PortableRoot, action: string, init?: RequestInit) {
-  return portableStorageRequest({
-    systemId: root.systemId,
-    action,
-    init,
-    networkWriteTimeoutMs: portableNetworkWriteTimeoutMs,
-    launcherHeaders,
-    onStart: (operationId, stage) => activePortableStorageRequests.set(operationId, stage),
-    onFinish: operationId => activePortableStorageRequests.delete(operationId)
-  });
+  const stage = action.split('?')[0],
+    started = Date.now(),
+    alreadyRunning = Array.from(activePortableStorageRequests.values());
+  try {
+    const response = await portableStorageRequest({
+      systemId: root.systemId,
+      action,
+      init,
+      networkWriteTimeoutMs: portableNetworkWriteTimeoutMs,
+      launcherHeaders,
+      onStart: (operationId, label) => activePortableStorageRequests.set(operationId, label),
+      onFinish: operationId => activePortableStorageRequests.delete(operationId)
+    });
+    recordSlowLauncherRequest(root.systemId, stage, Date.now() - started, alreadyRunning, 'completed');
+    return response;
+  } catch (error) {
+    // A timeout is already reported by whatever was waiting for it; a slow refusal or failure is recorded here.
+    if (!(error instanceof PortableRequestTimeoutError))
+      recordSlowLauncherRequest(root.systemId, stage, Date.now() - started, alreadyRunning, 'failed');
+    // The launcher refused the lease, so the next save must renew instead of trusting the last renewal.
+    if (error instanceof SessionLeaseLostError)
+      for (const key of leaseRenewedAt.keys()) if (key.startsWith(`${root.systemId}\u0000`)) leaseRenewedAt.delete(key);
+    throw error;
+  }
 }
 export let lastAuditError = '';
 export const pendingErrorReports: {context: string; detail: string}[] = [];
@@ -187,14 +222,23 @@ export async function renewLease(root: StorageRoot, sessionId: string) {
   await writeLease(root, {sessionId, actor: currentActor(), updated: new Date().toISOString()});
   return true;
 }
+const leaseRenewalKey = (root: PortableRoot, sessionId: string) => `${root.systemId}\u0000${sessionId}`;
 export async function renewOrReacquireLease(root: StorageRoot, sessionId: string): Promise<LeaseAcquireResponse> {
-  if (await renewLease(root, sessionId)) return {acquired: true};
-  return acquireLease(root, sessionId);
+  const result = (await renewLease(root, sessionId)) ? {acquired: true} : await acquireLease(root, sessionId);
+  if (isPortableRoot(root)) {
+    if (result.acquired) leaseRenewedAt.set(leaseRenewalKey(root, sessionId), Date.now());
+    else leaseRenewedAt.delete(leaseRenewalKey(root, sessionId));
+  }
+  return result;
 }
 export async function requireActiveLease(root: StorageRoot) {
   const sessionId = (window as unknown as {__trackerSessionId?: string}).__trackerSessionId;
   if (!sessionId)
     throw new SessionLeaseLostError('Full Access session identity is unavailable. Reconnect to continue.');
+  // The launcher checks the lease again before it saves, so a renewal in the last minute or so is enough; renewing
+  // again would only add a request that can wait behind others.
+  if (isPortableRoot(root) && leaseRenewedRecently(leaseRenewedAt.get(leaseRenewalKey(root, sessionId)), Date.now()))
+    return;
   const result = await renewOrReacquireLease(root, sessionId);
   if (!result.acquired) throw new SessionLeaseLostError(leaseHolderMessage(result));
 }
