@@ -135,6 +135,10 @@ internal sealed partial class PortableStorage : IDisposable
     private readonly HashSet<string> hardenedLocalWorkspaces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     private readonly Timer backupTimer;
 
+    // Set by the launcher. While it returns true, timer backups wait, up to
+    // LauncherPolicy.BackupMaximumHoldSeconds; forced backups (shutdown) never wait.
+    internal Func<bool> BackupsShouldWait { get; set; }
+
     [ThreadStatic]
     private static JavaScriptSerializer threadJson;
 
@@ -2772,10 +2776,18 @@ internal sealed partial class PortableStorage : IDisposable
     private void FlushDueBackups(bool force)
     {
         PendingBackupState[] due;
+        Func<bool> shouldWait = BackupsShouldWait;
+        bool hold = false;
+        if (!force && shouldWait != null)
+            try
+            {
+                hold = shouldWait();
+            }
+            catch { }
         lock (backupGate)
             due = pendingBackups
                 .Values.Where(item =>
-                    force || DateTime.UtcNow - item.QueuedUtc >= TimeSpan.FromSeconds(BackupCoalesceSeconds)
+                    LauncherPolicy.BackupDue(DateTime.UtcNow - item.QueuedUtc, BackupCoalesceSeconds, force, hold)
                 )
                 .ToArray();
         foreach (PendingBackupState pending in due)

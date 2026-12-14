@@ -3068,6 +3068,24 @@ internal static class PortableStorageTests
             "Outlook intake must compare only real SMTP sender addresses."
         );
         Assert(
+            LauncherPolicy.MinimumThreads(4) == 32 && LauncherPolicy.MinimumThreads(64) == 64,
+            "The launcher must start at least 32 pool threads so shared-folder waits cannot hold up quick requests."
+        );
+        Assert(
+            LauncherPolicy.BackupDue(TimeSpan.FromSeconds(5), 30, true, true)
+                && !LauncherPolicy.BackupDue(TimeSpan.FromSeconds(29), 30, false, false)
+                && LauncherPolicy.BackupDue(TimeSpan.FromSeconds(31), 30, false, false)
+                && !LauncherPolicy.BackupDue(TimeSpan.FromSeconds(300), 30, false, true)
+                && LauncherPolicy.BackupDue(TimeSpan.FromSeconds(600), 30, false, true),
+            "A timer backup must wait while held, but never more than ten minutes, and a forced backup must never wait."
+        );
+        Assert(
+            LauncherPolicy.BackupsShouldWait(TimeSpan.FromSeconds(30), 0)
+                && LauncherPolicy.BackupsShouldWait(TimeSpan.FromMinutes(30), 1)
+                && !LauncherPolicy.BackupsShouldWait(TimeSpan.FromMinutes(3), 0),
+            "Timer backups must wait for two minutes after launch and while operator work is running."
+        );
+        Assert(
             LauncherPolicy.StorageActionRequiresLease("outlook-intake", "POST")
                 && !LauncherPolicy.StorageActionRequiresSerialization("outlook-intake")
                 && LauncherPolicy.StorageActionRequiresLease("outlook-folder", "POST")

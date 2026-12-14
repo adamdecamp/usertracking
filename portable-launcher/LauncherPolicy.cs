@@ -10,6 +10,37 @@ internal static class LauncherPolicy
     private const long KiB = 1024L;
     private const long MiB = 1024L * KiB;
 
+    // Shared-folder reads and writes block a thread while Windows or the network is slow.
+    // Starting this many threads at once keeps quick requests, such as a lease renewal,
+    // from waiting for the thread pool to add threads one at a time.
+    internal const int MinimumPoolThreads = 32;
+
+    // Timer backups wait this long after the launcher starts, so they do not compete with
+    // Windows starting other apps after a restart, and while operator work is running.
+    internal const int BackupStartupGraceSeconds = 120;
+
+    // A held backup is written anyway once it has waited this long.
+    internal const int BackupMaximumHoldSeconds = 600;
+
+    internal static int MinimumThreads(int current)
+    {
+        return Math.Max(current, MinimumPoolThreads);
+    }
+
+    internal static bool BackupDue(TimeSpan queuedFor, int coalesceSeconds, bool force, bool hold)
+    {
+        if (force)
+            return true;
+        if (queuedFor < TimeSpan.FromSeconds(coalesceSeconds))
+            return false;
+        return !hold || queuedFor >= TimeSpan.FromSeconds(BackupMaximumHoldSeconds);
+    }
+
+    internal static bool BackupsShouldWait(TimeSpan sinceLaunch, int activeStorageRequests)
+    {
+        return activeStorageRequests > 0 || sinceLaunch < TimeSpan.FromSeconds(BackupStartupGraceSeconds);
+    }
+
     internal static bool StorageActionRequiresSerialization(string action)
     {
         action = action ?? "";
