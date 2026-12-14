@@ -3987,7 +3987,8 @@ label.checkbox input {
   color: #fff;
 }
 /* Plain buttons (no class) are dark in dark mode everywhere, including inside windows such as the User Record. */
-.dark button:not([class]) {
+.dark button:not([class]),
+.dark button[class=''] {
   background: var(--tone-850);
   color: var(--tone-100);
   border-color: var(--tone-700);

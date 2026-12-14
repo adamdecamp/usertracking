@@ -185,7 +185,7 @@ test('Color Scheme is in System Tools for everyone and the choice is applied and
 test('dark mode gives plain buttons and N/A badges their own dark colors', () => {
   assert.match(
     css,
-    /\.dark button:not\(\[class\]\)\{background:var\(--tone-850\);color:var\(--tone-100\);border-color:var\(--tone-700\)\}/
+    /\.dark button:not\(\[class\]\),\.dark button\[class=''\]\{background:var\(--tone-850\);color:var\(--tone-100\);border-color:var\(--tone-700\)\}/
   );
   assert.match(css, /\.status\.not-applicable\{background:var\(--na-bg\);color:var\(--na\)\}/);
   assert.match(css, /\.dark\{--paper:var\(--tone-950\);--ink:var\(--tone-100\);--ink-muted:var\(--tone-300\);/);
