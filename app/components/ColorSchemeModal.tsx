@@ -12,12 +12,12 @@ import {
 } from '../color-schemes';
 
 /** The header, accent, and background tint each scheme produces, shown as swatches. */
-const sampleBrands = ['1e5848', '3d966e', 'eaf1ed'] as const;
+const sampleRamps = ['1f3651', '42699a', 'ebedef'] as const;
 
 function Swatches({scheme}: {scheme: ColorScheme}) {
   return (
     <span className="color-scheme-swatches" aria-hidden="true">
-      {sampleBrands.map(brand => (
+      {sampleRamps.map(brand => (
         <span
           key={brand}
           style={{background: scheme.id === defaultColorSchemeId ? `#${brand}` : schemeColor(scheme, brand)}}
@@ -36,7 +36,7 @@ export function ColorSchemeModal({
   onChoose: (choice: ColorSchemeChoice) => void;
 }) {
   const active = resolveColorScheme(choice),
-    [custom, setCustom] = useState(choice.custom ?? '#277457'),
+    [custom, setCustom] = useState(choice.custom ?? '#1f3651'),
     customScheme = customColorScheme(custom);
   return (
     <>
@@ -95,7 +95,7 @@ export function ColorSchemeModal({
           disabled={active.id === defaultColorSchemeId}
           onClick={() => onChoose({id: defaultColorSchemeId})}
         >
-          Restore Original Colors
+          Restore Default Colors
         </button>
       </div>
     </>

@@ -151,14 +151,14 @@ test('a color scheme applies at once, closes without a prompt, and is remembered
     dialogs.push(dialog.message());
     void dialog.dismiss();
   });
-  const brandColor = () => page.evaluate(() => document.documentElement.style.getPropertyValue('--rc-277457'));
+  const brandColor = () => page.evaluate(() => document.documentElement.style.getPropertyValue('--brand-700'));
   await page.goto('/');
   await page.getByRole('dialog', {name: 'Choose Your Access'}).getByRole('button', {name: 'Read-Only Access'}).click();
   expect(await brandColor()).toBe('');
   await page.getByText('System Tools', {exact: true}).click();
   await page.getByRole('button', {name: 'Color Scheme'}).click();
   const schemes = page.getByRole('dialog', {name: 'Color Scheme'});
-  await schemes.getByRole('radio', {name: /Navy Blue/}).check();
+  await schemes.getByRole('radio', {name: /R\.A\.P\.T\.O\.R\. Green/}).check();
   expect(await brandColor()).not.toBe('');
   await page.keyboard.press('Escape');
   await expect(schemes).toBeHidden();
@@ -169,7 +169,7 @@ test('a color scheme applies at once, closes without a prompt, and is remembered
   expect(await brandColor()).toBe(chosen);
   await page.getByText('System Tools', {exact: true}).click();
   await page.getByRole('button', {name: 'Color Scheme'}).click();
-  await page.getByRole('dialog', {name: 'Color Scheme'}).getByRole('button', {name: 'Restore Original Colors'}).click();
+  await page.getByRole('dialog', {name: 'Color Scheme'}).getByRole('button', {name: 'Restore Default Colors'}).click();
   expect(await brandColor()).toBe('');
 });
 

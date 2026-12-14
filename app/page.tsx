@@ -17,7 +17,7 @@ import {
   applyColorScheme,
   colorSchemeStorageKey,
   defaultColorSchemeId,
-  parseColorSchemeChoice,
+  storedColorSchemeChoice,
   resolveColorScheme,
   type ColorSchemeChoice
 } from './color-schemes';
@@ -643,7 +643,7 @@ export default function Home() {
       try {
         localStorage.removeItem('isut-data-v2');
         setDark(localStorage.getItem('isut-theme') === 'dark');
-        setColorScheme(parseColorSchemeChoice(localStorage.getItem(colorSchemeStorageKey)));
+        setColorScheme(storedColorSchemeChoice(key => localStorage.getItem(key)));
         const raw = localStorage.getItem(directoryPreferencesKey);
         if (raw) {
           const value = JSON.parse(raw) as Record<string, unknown>,
@@ -1162,12 +1162,12 @@ export default function Home() {
         localStorage.setItem('isut-theme', dark ? 'dark' : 'light');
       } catch {}
   }, [dark, hydrated]);
-  // The color scheme recolors the brand colors in globals.css; it is a display preference kept like Dark Mode.
+  // The color scheme recolors the brand ramps in globals.css; it is a display preference kept like Dark Mode.
   // The saved scheme is applied before the first paint, so the original colors never flash; after that the choice drives it.
   useLayoutEffect(() => {
     try {
       applyColorScheme(
-        resolveColorScheme(parseColorSchemeChoice(localStorage.getItem(colorSchemeStorageKey))),
+        resolveColorScheme(storedColorSchemeChoice(key => localStorage.getItem(key))),
         document.documentElement
       );
     } catch {}

@@ -114,7 +114,7 @@ test('layout fixes keep form text readable and menus and sections usable', () =>
     'information sections span the full width instead of splitting heading and content'
   );
   assert.match(css, /\.action-menu\[open\]\{z-index:30\}/, 'an open menu is never covered by the next menu button');
-  assert.match(css, /\.dark \.close\{color:var\(--rc-eaf1ed,#eaf1ed\)\}/, 'the close button is visible in dark mode');
+  assert.match(css, /\.dark \.close\{color:var\(--tone-100\)\}/, 'the close button is visible in dark mode');
   assert.match(
     css,
     /@media \(min-width:900px\)\{\.toolbar\{flex-wrap:wrap\}\.toolbar>\.system-select\{flex:1 1 360px;min-width:0\}\}/,
@@ -141,9 +141,12 @@ test('the Switch to Full Access button on the Read-Only banner is readable in li
     /className="secondary" disabled=\{props\.switchAccessDisabled\} onClick=\{props\.onSwitchAccess\}>Switch to Full Access<\/button>/
   );
   // The shared "secondary" style is white text for the dark header; on the pale yellow banner it needs dark text.
-  assert.match(css, /\.read-only-banner \.secondary\{background:#fff;color:#5f4700;border-color:#d6a526\}/);
   assert.match(
     css,
-    /\.dark \.read-only-banner \.secondary\{background:transparent;color:#ffe29a;border-color:#8d742d\}/
+    /\.read-only-banner \.secondary\{background:#fff;color:var\(--due\);border-color:var\(--due-line\)\}/
+  );
+  assert.match(
+    css,
+    /\.dark \.read-only-banner \.secondary\{background:transparent;color:var\(--due\);border-color:var\(--due-line\)\}/
   );
 });

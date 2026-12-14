@@ -3,7 +3,7 @@ export function reservePdfPreviewWindow(filename: string) {
   if (!target) return null;
   target.opener = null;
   target.document.title = `${filename} Preview`;
-  target.document.body.style.cssText = 'margin:0;padding:24px;font:16px system-ui;background:#f4f7f5;color:#173329';
+  target.document.body.style.cssText = 'margin:0;padding:24px;font:16px system-ui;background:#f5f6f7;color:#161b22';
   target.document.body.textContent = 'Opening and validating the PDF…';
   return target;
 }

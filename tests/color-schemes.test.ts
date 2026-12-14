@@ -6,14 +6,18 @@ import {
   allowedHue,
   allowedHueRange,
   applyColorScheme,
-  brandColors,
   colorSchemes,
   customColorScheme,
   defaultColorSchemeId,
+  legacyColorSchemeStorageKey,
+  colorSchemeStorageKey,
+  mainBrandColor,
   parseColorSchemeChoice,
+  rampColors,
   resolveColorScheme,
   schemeColor,
-  schemeVariables
+  schemeVariables,
+  storedColorSchemeChoice
 } from '../app/color-schemes.ts';
 
 const read = (path: string) => readSource(new URL(path, import.meta.url), 'utf8');
@@ -32,40 +36,41 @@ const hue = (hex: string) => {
   return h * 60;
 };
 
-test('every brand color in the stylesheet is a scheme variable that defaults to its original color', () => {
-  const variables = new Set(
-    [...css.matchAll(/var\(--rc-([0-9a-f]{6}),#([0-9a-f]{6})\)/g)].map(match => {
-      assert.equal(match[1], match[2], 'each variable falls back to its own color');
-      return match[1];
-    })
-  );
+test('every color in the stylesheet comes from a ramp, a purpose name, or a fixed status color', () => {
+  const ramps = Object.fromEntries([...css.matchAll(/--((?:brand|tone)-\d+):#([0-9a-f]{6})/g)].map(m => [m[1], m[2]]));
   assert.deepEqual(
-    [...variables].sort(),
-    [...brandColors].sort(),
-    'the scheme module lists exactly the colors the stylesheet uses'
+    ramps,
+    Object.fromEntries(rampColors.map(({name, hex}) => [name, hex])),
+    'the scheme module lists exactly the ramps the stylesheet defines'
   );
-  const unwrapped = [...css.replace(/var\(--rc-[0-9a-f]{6},#[0-9a-f]{6}\)/g, '').matchAll(/#([0-9a-fA-F]{6})\b/g)]
-    .map(match => match[1].toLowerCase())
-    .filter(hex => (brandColors as readonly string[]).includes(hex));
-  assert.deepEqual(unwrapped, [], 'no brand color is left hard-coded');
-  for (const status of ['b9554e', 'd4a62b', '8b312a', 'd6a526'])
-    assert.ok(css.includes(`#${status}`) && !css.includes(`--rc-${status}`), `status color ${status} never changes`);
+  assert.doesNotMatch(css, /--rc-/, 'the old per-color scheme variables are gone');
+  // Outside the token block, a color is white, a black or white shade, or a named variable.
+  const rules = css.slice(css.indexOf('.hero{--focus'));
+  const literals = [...rules.matchAll(/#([0-9a-fA-F]{3,8})\b/g)].map(m => m[1].toLowerCase());
+  for (const hex of literals) assert.match(hex, /^(fff|ffffff[0-9a-f]{0,2}|000[0-9a-f]?)$/, `#${hex} is a named color`);
+  for (const used of new Set([...css.matchAll(/var\(--((?:brand|tone)-\d+)\)/g)].map(m => m[1])))
+    assert.ok(used in ramps, `--${used} is defined`);
+  for (const status of ['ok', 'due', 'bad', 'exc'])
+    assert.match(css, new RegExp(`--${status}:#[0-9a-f]{6};`), `status color --${status} is fixed, not on a ramp`);
+  assert.match(css, /\.primary\{background:var\(--action\);border-color:var\(--action\);color:var\(--on-action\)\}/);
+  assert.match(css, /--action:var\(--brand-700\)/, 'the main action is navy, not gold');
 });
 
-test('a scheme moves brand colors to its hue and keeps their lightness; the original sets nothing', () => {
+test('a scheme moves the ramps to its hue and keeps their lightness; the default navy sets nothing', () => {
+  assert.equal(defaultColorSchemeId, 'navy');
   assert.deepEqual(schemeVariables(resolveColorScheme({id: defaultColorSchemeId})), {});
-  const navy = colorSchemes.find(scheme => scheme.id === 'navy')!,
-    variables = schemeVariables(navy);
-  assert.equal(Object.keys(variables).length, brandColors.length);
-  for (const brand of ['277457', '1e5848', 'eaf1ed', '56675f']) {
-    const shifted = schemeColor(navy, brand);
+  const green = colorSchemes.find(scheme => scheme.id === 'green')!,
+    variables = schemeVariables(green);
+  assert.equal(Object.keys(variables).length, rampColors.length);
+  for (const brand of [mainBrandColor, '42699a', 'ebedef', '535b65']) {
+    const shifted = schemeColor(green, brand);
     assert.ok(Math.abs(lightness(shifted) - lightness(brand)) < 0.01, `${brand} keeps its lightness`);
   }
-  assert.ok(Math.abs(hue(schemeColor(navy, '277457')) - 214) < 2, 'the main brand color takes the scheme hue');
+  assert.ok(Math.abs(hue(schemeColor(green, mainBrandColor)) - 157) < 2, 'the main brand color takes the scheme hue');
   const slate = colorSchemes.find(scheme => scheme.id === 'slate')!;
-  assert.ok(Math.abs(lightness(schemeColor(slate, '277457')) - lightness('277457')) < 0.01);
+  assert.ok(Math.abs(lightness(schemeColor(slate, mainBrandColor)) - lightness(mainBrandColor)) < 0.01);
   for (const scheme of colorSchemes) {
-    const h = hue(schemeColor(scheme, '277457'));
+    const h = hue(schemeColor(scheme, mainBrandColor));
     assert.ok(h >= 70 && h <= 300, `${scheme.label} avoids the red and gold status hues`);
   }
 });
@@ -83,7 +88,7 @@ test('a custom color, a saved choice, and applying a scheme are all safe', () =>
   );
   for (const color of ['#cc0000', '#d4a62b', '#ff6600', '#ff0080']) {
     const scheme = customColorScheme(color)!,
-      shown = hue(schemeColor(scheme, '277457'));
+      shown = hue(schemeColor(scheme, mainBrandColor));
     assert.ok(
       shown >= allowedHueRange.from - 2 && shown <= allowedHueRange.to + 2,
       `${color} never becomes a red or gold scheme`
@@ -97,12 +102,22 @@ test('a custom color, a saved choice, and applying a scheme are all safe', () =>
   assert.equal(
     resolveColorScheme({id: 'custom', custom: 'bad'}).id,
     defaultColorSchemeId,
-    'a damaged custom value falls back to the original colors'
+    'a damaged custom value falls back to the default navy'
   );
   assert.equal(resolveColorScheme({id: 'unknown'}).id, defaultColorSchemeId);
   assert.deepEqual(parseColorSchemeChoice('{oops'), {id: defaultColorSchemeId});
   assert.deepEqual(parseColorSchemeChoice(null), {id: defaultColorSchemeId});
   assert.deepEqual(parseColorSchemeChoice('{"id":"navy"}'), {id: 'navy'});
+  // Version 1 saved the old green default on every start, so only a scheme someone picked is carried over.
+  const stored = (values: Record<string, string>) => storedColorSchemeChoice(key => values[key] ?? null);
+  assert.deepEqual(stored({}), {id: 'navy'});
+  assert.deepEqual(stored({[legacyColorSchemeStorageKey]: '{"id":"raptor"}'}), {id: 'navy'});
+  assert.deepEqual(stored({[legacyColorSchemeStorageKey]: '{"id":"teal"}'}), {id: 'teal'});
+  assert.deepEqual(
+    stored({[legacyColorSchemeStorageKey]: '{"id":"teal"}', [colorSchemeStorageKey]: '{"id":"green"}'}),
+    {id: 'green'},
+    'a version 2 choice wins'
+  );
   const properties = new Map<string, string>(),
     root = {
       style: {
@@ -119,7 +134,7 @@ test('a custom color, a saved choice, and applying a scheme are all safe', () =>
     colorSchemes.find(scheme => scheme.id === 'teal')!,
     root
   );
-  assert.equal(properties.size, brandColors.length);
+  assert.equal(properties.size, rampColors.length);
   applyColorScheme(resolveColorScheme({id: defaultColorSchemeId}), root);
   assert.equal(properties.size, 0, 'restoring the original removes every override');
 });
@@ -142,7 +157,7 @@ test('Color Scheme is in System Tools for everyone and the choice is applied and
     page,
     /\{modal==='colors'&&<Suspense fallback=\{null\}><ColorSchemeModal choice=\{colorScheme\} onChoose=\{setColorScheme\}\/><\/Suspense>\}/
   );
-  assert.match(page, /setColorScheme\(parseColorSchemeChoice\(localStorage\.getItem\(colorSchemeStorageKey\)\)\)/);
+  assert.match(page, /setColorScheme\(storedColorSchemeChoice\(key=>localStorage\.getItem\(key\)\)\)/);
   assert.match(
     page,
     /if\(!hydrated\)return;applyColorScheme\(resolveColorScheme\(colorScheme\),document\.documentElement\);try\{localStorage\.setItem\(colorSchemeStorageKey,JSON\.stringify\(colorScheme\)\)\}catch\{\}/,
@@ -150,7 +165,7 @@ test('Color Scheme is in System Tools for everyone and the choice is applied and
   );
   assert.match(
     page,
-    /useLayoutEffect\(\(\)=>\{try\{applyColorScheme\(resolveColorScheme\(parseColorSchemeChoice\(localStorage\.getItem\(colorSchemeStorageKey\)\)\),document\.documentElement\)\}catch\{\}\},\[\]\);/,
+    /useLayoutEffect\(\(\)=>\{try\{applyColorScheme\(resolveColorScheme\(storedColorSchemeChoice\(key=>localStorage\.getItem\(key\)\)\),document\.documentElement\)\}catch\{\}\},\[\]\);/,
     'a saved scheme is applied before the first paint'
   );
   assert.match(
@@ -164,5 +179,15 @@ test('Color Scheme is in System Tools for everyone and the choice is applied and
     'a choice is saved at once, so closing the window never asks about unsaved changes'
   );
   assert.match(read('../app/components/AccessibleModal.tsx'), /!target\.closest\('\[data-ignore-unsaved\]'\)/);
-  assert.match(modal, /Restore Original Colors/);
+  assert.match(modal, /Restore Default Colors/);
+});
+
+test('dark mode gives plain buttons and N/A badges their own dark colors', () => {
+  assert.match(
+    css,
+    /\.dark button:not\(\[class\]\),\.dark button\[class=''\]\{background:var\(--tone-850\);color:var\(--tone-100\);border-color:var\(--tone-700\)\}/
+  );
+  assert.match(css, /\.status\.not-applicable\{background:var\(--na-bg\);color:var\(--na\)\}/);
+  assert.match(css, /\.dark\{--paper:var\(--tone-950\);--ink:var\(--tone-100\);--ink-muted:var\(--tone-300\);/);
+  assert.doesNotMatch(css, /^\s*color:var\(--tone-600\)/m, 'muted text uses --ink-muted, which flips in dark mode');
 });
