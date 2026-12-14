@@ -1,4 +1,5 @@
 import type {StorageHealth} from '../tracker-workflow-types';
+import {SessionChangeIndicator, type SessionChangeSummary} from './SessionChangeIndicator';
 
 const title = (status: StorageHealth['status']) =>
   status === 'healthy'
@@ -13,11 +14,14 @@ const title = (status: StorageHealth['status']) =>
 const when = (value?: string) => (value ? new Date(value).toLocaleString() : '—');
 
 /**
- * Mapped-folder storage status. An organization snapshot has no storage,
- * backups, or Sync, so it gets one plain explanation instead.
+ * The dashboard's status line: local changes waiting to be committed, then the
+ * mapped folder's storage status, times and tools. An organization snapshot has
+ * no local changes, storage, backups, or Sync, so it gets one plain explanation
+ * instead.
  */
 export function StorageHealthCard({
   health,
+  changes,
   snapshot,
   canVerify,
   verifyDisabled,
@@ -26,6 +30,7 @@ export function StorageHealthCard({
   onRecovery
 }: {
   health: StorageHealth;
+  changes: SessionChangeSummary;
   snapshot: boolean;
   canVerify: boolean;
   verifyDisabled: boolean;
@@ -51,7 +56,8 @@ export function StorageHealthCard({
       ? 'Map this system folder to enable protected storage.'
       : 'Database, Checksum, and Backup Status');
   return (
-    <section className={`storage-health ${health.status}`}>
+    <section className={`storage-health status-line ${health.status}`} aria-label="Status">
+      <SessionChangeIndicator summary={changes} />
       <div className="health-summary">
         <span className="health-dot" />
         <div>

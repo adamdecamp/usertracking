@@ -11,7 +11,7 @@
 .guide header {
   background: var(--brand-700);
   color: white;
-  border-radius: 20px;
+  border-radius: var(--radius);
   padding: 28px 32px;
   margin-top: 20px;
 }
@@ -46,7 +46,7 @@
   background: white;
   border: 1px solid var(--tone-200);
   padding: 8px 12px;
-  border-radius: 20px;
+  border-radius: var(--radius);
   color: var(--brand-600);
   text-decoration: none;
   font-size: var(--text-xs);
@@ -55,7 +55,7 @@
 .guide section {
   background: white;
   border: 1px solid var(--tone-200);
-  border-radius: 16px;
+  border-radius: var(--radius);
   padding: 24px 28px;
   margin-top: 14px;
 }
@@ -71,7 +71,7 @@
   background: var(--tone-100);
   border-left: 4px solid var(--brand-500);
   padding: 14px 16px;
-  border-radius: 8px;
+  border-radius: var(--radius);
 }
 .formats {
   display: grid;
@@ -92,7 +92,7 @@
 .guide p code {
   background: var(--tone-100);
   padding: 9px 11px;
-  border-radius: 7px;
+  border-radius: var(--radius);
   color: var(--brand-700);
 }
 .guide footer {

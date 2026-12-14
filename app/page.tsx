@@ -7293,6 +7293,7 @@ export default function Home() {
       />
       <StorageHealthCard
         health={health}
+        changes={displayedSessionSummary}
         snapshot={snapshotView}
         canVerify={canWrite}
         verifyDisabled={!rootFor(effectiveSelected) || health.status === 'saving' || health.status === 'checking'}

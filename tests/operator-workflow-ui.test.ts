@@ -37,7 +37,11 @@ test('routine actions are separated from administration, reporting, and system t
 });
 
 test('local changes and the last five operations remain visible', () => {
-  assert.match(chrome, /<SessionChangeIndicator summary=\{props\.sessionChanges\}/);
+  assert.match(
+    readSource('app/components/StorageHealthCard.tsx', 'utf8'),
+    /<SessionChangeIndicator summary=\{changes\}\/>/
+  );
+  assert.match(page, /<StorageHealthCard health=\{health\} changes=\{displayedSessionSummary\}/);
   assert.match(page, /<LiveProcessingStatus source=\{processingLive\} history=\{operationHistory\}/);
   assert.match(history, /\.slice\(0,5\)/);
   assert.match(page, /'workspace-status'/);
