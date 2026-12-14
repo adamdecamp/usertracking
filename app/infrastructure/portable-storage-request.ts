@@ -1,4 +1,5 @@
 import {
+  PortableRequestTimeoutError,
   PortableStorageBusyError,
   SessionLeaseLostError,
   portableErrorMessage,
@@ -18,7 +19,49 @@ type StorageRequestOptions = {
   reconciliationPollDelayMs?: number;
   /** How long one lease renewal attempt may take; tests shorten it. */
   leaseRenewTimeoutMs?: number;
+  /** How long to keep asking whether a timed-out change was applied; tests shorten it. */
+  confirmationWaitMs?: number;
+  /** Replaces every quick step's per-attempt limit; tests shorten it. */
+  quickStepTimeoutMs?: number;
 };
+
+/**
+ * Per-attempt limits for steps that normally answer within a second. A stalled attempt is retried on a fresh request
+ * rather than holding the screen for the general five minutes. Steps that read from memory or the local disk get
+ * 20 seconds (45 when they can wait up to 30 seconds behind other work for the system); steps that read the shared
+ * folder get 60.
+ */
+export const quickStepTimeouts: Readonly<Record<string, {method: 'GET' | 'POST'; timeoutMs: number}>> = {
+  'lease-acquire': {method: 'POST', timeoutMs: 60_000},
+  organizations: {method: 'GET', timeoutMs: 60_000},
+  'last-logon': {method: 'GET', timeoutMs: 60_000},
+  'last-results': {method: 'GET', timeoutMs: 45_000},
+  'sync-job': {method: 'GET', timeoutMs: 20_000},
+  operators: {method: 'GET', timeoutMs: 20_000},
+  'workspace-progress': {method: 'GET', timeoutMs: 20_000}
+};
+
+/**
+ * After a change times out, the page keeps asking the launcher this long whether it was applied, because the
+ * launcher may still finish it (for example once the work ahead of it is done).
+ */
+export const timedOutChangeConfirmationMs = 2 * 60 * 1000;
+const timeoutStem = (error: PortableRequestTimeoutError) =>
+  error.message.replace(/ The request was stopped in the browser.*$/, '');
+/** A timed-out read or lease step changed no records, so the operator can simply try again. */
+export function nothingSavedTimeout(error: PortableRequestTimeoutError) {
+  return new PortableRequestTimeoutError(`${timeoutStem(error)} Nothing was saved, so it is safe to try again.`);
+}
+/** A timed-out change the launcher never confirmed: it may still be applied, so the operator checks before redoing it. */
+export function unconfirmedChangeTimeout(error: PortableRequestTimeoutError, waitedMs: number) {
+  const waited =
+    waitedMs >= 60_000
+      ? `${Math.round(waitedMs / 60_000)} more minute${Math.round(waitedMs / 60_000) === 1 ? '' : 's'}`
+      : `${Math.round(waitedMs / 1000)} more seconds`;
+  return new PortableRequestTimeoutError(
+    `${timeoutStem(error)} The launcher had not confirmed the change after ${waited} either, so it may still be applied. Reopen the record to see whether it took before trying again.`
+  );
+}
 
 /**
  * A lease renewal is answered from the launcher's memory, so it finishes in milliseconds. Each attempt gets this
@@ -59,14 +102,21 @@ export async function portableStorageRequest(options: StorageRequestOptions) {
       onStart,
       onFinish,
       reconciliationPollDelayMs = 1000,
-      leaseRenewTimeoutMs = leaseRenewAttemptTimeoutMs
+      leaseRenewTimeoutMs = leaseRenewAttemptTimeoutMs,
+      confirmationWaitMs = timedOutChangeConfirmationMs,
+      quickStepTimeoutMs
     } = options,
     method = (init?.method ?? 'GET').toUpperCase(),
     stage = action.split('?')[0],
     leaseRenewal = method === 'POST' && stage === 'lease-renew',
-    // Renewing only updates the time the lease was last seen, so sending it again is harmless.
+    quickStep =
+      Object.hasOwn(quickStepTimeouts, stage) && quickStepTimeouts[stage].method === method
+        ? quickStepTimeouts[stage]
+        : undefined,
+    // Renewing or acquiring the same session's lease again is harmless, and the quick steps are reads.
     retrySafe =
       leaseRenewal ||
+      !!quickStep ||
       (method === 'GET' &&
         /^(?:manifest|scan|locations|backups|verify|audit-view|last-logon|recovery|catalog-recovery|workspace-progress|file|organizations|evidence-status|evidence-pdf-status|evidence-exists)(?:[?]|$)/.test(
           action
@@ -76,26 +126,28 @@ export async function portableStorageRequest(options: StorageRequestOptions) {
   headers.set('X-Tracker-Operation-Id', operationId);
   const timeoutMs = leaseRenewal
       ? leaseRenewTimeoutMs
-      : stage === 'scan' || stage === 'rework-retention' || stage === 'sync-pipeline' || stage === 'workspace-publish'
-        ? 4 * 60 * 60 * 1000
-        : stage === 'select' ||
-            stage === 'select-readonly' ||
-            stage.startsWith('unarchive-select') ||
-            stage === 'restore'
-          ? 15 * 60 * 1000
-          : stage === 'manifest' ||
-              stage === 'csv' ||
-              stage === 'state-commit' ||
-              stage === 'audit-batch' ||
-              stage === 'organize-batch' ||
-              stage === 'normalize-batch' ||
-              stage === 'evidence-batch'
-            ? networkWriteTimeoutMs
-            : stage === 'evidence' || stage === 'evidence-pdf' || stage === 'file'
-              ? 5 * 60 * 1000
-              : stage === 'evidence-status' || stage === 'evidence-pdf-status'
-                ? 90_000
-                : 5 * 60 * 1000,
+      : quickStep
+        ? (quickStepTimeoutMs ?? quickStep.timeoutMs)
+        : stage === 'scan' || stage === 'rework-retention' || stage === 'sync-pipeline' || stage === 'workspace-publish'
+          ? 4 * 60 * 60 * 1000
+          : stage === 'select' ||
+              stage === 'select-readonly' ||
+              stage.startsWith('unarchive-select') ||
+              stage === 'restore'
+            ? 15 * 60 * 1000
+            : stage === 'manifest' ||
+                stage === 'csv' ||
+                stage === 'state-commit' ||
+                stage === 'audit-batch' ||
+                stage === 'organize-batch' ||
+                stage === 'normalize-batch' ||
+                stage === 'evidence-batch'
+              ? networkWriteTimeoutMs
+              : stage === 'evidence' || stage === 'evidence-pdf' || stage === 'file'
+                ? 5 * 60 * 1000
+                : stage === 'evidence-status' || stage === 'evidence-pdf-status'
+                  ? 90_000
+                  : 5 * 60 * 1000,
     requestInit = {credentials: 'same-origin' as const, cache: 'no-store' as const, ...init, headers};
   onStart(operationId, stage.replaceAll('-', ' '));
   try {
@@ -116,9 +168,16 @@ export async function portableStorageRequest(options: StorageRequestOptions) {
         !['select', 'select-readonly'].includes(stage) &&
         !stage.startsWith('lease-') &&
         !init?.signal?.aborted;
-      if (!mayHaveCompleted) throw error;
+      if (!mayHaveCompleted)
+        throw error instanceof PortableRequestTimeoutError && !init?.signal?.aborted
+          ? nothingSavedTimeout(error)
+          : error;
       const durablePublication = stage === 'workspace-publish' || stage === 'audit-batch',
-        detectionDeadline = Date.now() + 10_000;
+        // A lost connection is checked for ten seconds; a timeout keeps asking longer, since the launcher may still be
+        // working through the change.
+        timedOut = error instanceof PortableRequestTimeoutError,
+        confirmationStarted = Date.now(),
+        detectionDeadline = confirmationStarted + (timedOut && !durablePublication ? confirmationWaitMs : 10_000);
       let observedRunning = false,
         recoveryDeadline = durablePublication ? Date.now() + timeoutMs : Date.now();
       do {
@@ -168,13 +227,16 @@ export async function portableStorageRequest(options: StorageRequestOptions) {
         }
         if (backgroundFailure) throw backgroundFailure;
         if (
-          !durablePublication ||
-          (!observedRunning && Date.now() >= detectionDeadline) ||
-          (observedRunning && Date.now() >= recoveryDeadline)
+          durablePublication
+            ? (!observedRunning && Date.now() >= detectionDeadline) ||
+              (observedRunning && Date.now() >= recoveryDeadline)
+            : !timedOut || Date.now() >= detectionDeadline
         )
           break;
         await reconciliationDelay(reconciliationPollDelayMs, init?.signal);
       } while (true);
+      if (timedOut && !durablePublication)
+        throw unconfirmedChangeTimeout(error as PortableRequestTimeoutError, Date.now() - confirmationStarted);
       throw error;
     }
     if (!response.ok) {
