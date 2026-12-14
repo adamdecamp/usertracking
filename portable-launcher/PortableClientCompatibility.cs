@@ -4,7 +4,7 @@ using System.IO;
 
 internal sealed partial class PortableStorage
 {
-    internal const string CurrentApplicationVersion = "1.9.4";
+    internal const string CurrentApplicationVersion = "1.9.5";
 
     internal static bool ValidApplicationVersion(string value)
     {
