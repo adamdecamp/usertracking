@@ -155,6 +155,11 @@ button:disabled {
   background: transparent;
   color: inherit;
 }
+.system-select h2.system-name {
+  margin: 0;
+  font-family: inherit;
+  line-height: 1.25;
+}
 .system-select span {
   align-self: center;
   color: var(--rc-56675f, #56675f);
@@ -179,8 +184,9 @@ button:disabled {
 }
 .stats article strong {
   font:
-    700 30px Georgia,
-    serif;
+    700 30px Arial,
+    Helvetica,
+    sans-serif;
   display: block;
   margin: 5px 0;
 }
@@ -614,8 +620,9 @@ td small,
 }
 .stats .stat-card strong {
   font:
-    700 30px Georgia,
-    serif;
+    700 30px Arial,
+    Helvetica,
+    sans-serif;
   display: block;
   margin: 5px 0;
 }
@@ -668,21 +675,27 @@ td small,
     flex: 1;
   }
 }
-.mode-switch {
-  max-width: 1500px;
-  margin: 18px auto 0;
+/* The access badge and, in Full Access, the switch to Read-Only share one line at the top of the header actions. */
+.access-mode-row {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
 }
-.mode-switch .secondary {
-  background: #fff;
-  color: var(--rc-17654f, #17654f);
-  border-color: var(--rc-80a397, #80a397);
+.access-mode-row .access-mode-badge {
+  flex: 1;
 }
-.dark .mode-switch .secondary {
-  background: var(--rc-19231f, #19231f);
-  color: var(--rc-85d7bb, #85d7bb);
-  border-color: var(--rc-4d7769, #4d7769);
+/* A quiet text link beside the badge, so the header keeps its rows of real buttons. */
+.access-mode-switch {
+  padding: 2px 4px;
+  font-size: 12px;
+  font-weight: 700;
+  background: transparent;
+  color: var(--rc-bdf0dc, #bdf0dc);
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
 }
 .session-lock {
   position: fixed;
@@ -1185,13 +1198,15 @@ td small,
 .health-summary small {
   display: block;
 }
+/* Up to two lines, so the storage message is read in full instead of stopping mid-word. */
 .health-summary small {
   color: var(--rc-56675f, #56675f);
   font-size: 11px;
   margin-top: 2px;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 .health-dot {
   width: 11px;
@@ -1237,6 +1252,12 @@ td small,
 .storage-health button {
   font-size: 12px;
 }
+.health-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
 @media (max-width: 950px) {
   .storage-health {
     grid-template-columns: 1fr auto;
@@ -1268,6 +1289,24 @@ td small,
 }
 .stats .overdue-card {
   border-top: 4px solid #b9554e;
+}
+.dark .stats .due-soon {
+  border-top-color: #d4a62b;
+}
+.dark .stats .overdue-card {
+  border-top-color: #d06a62;
+}
+/* The counts use the page's sans-serif face: Georgia draws old-style figures, where 0 looks like the letter o, and
+   Windows' Georgia ignores lining-nums. */
+.stats strong {
+  font-variant-numeric: tabular-nums;
+}
+/* Every card starts its label at the top, whether it is a plain card or a button, with or without a colored edge. */
+.stats .stat-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
 }
 .status.due {
   background: #fff0cb;
@@ -2809,6 +2848,8 @@ summary:focus-visible,
   min-width: 0;
   max-width: 100%;
   grid-template-columns: minmax(0, auto) auto;
+  justify-content: start;
+  align-items: baseline;
 }
 .system-select select {
   min-width: 0;
@@ -2974,11 +3015,8 @@ summary:focus-visible,
     padding-top: 8px;
     padding-bottom: 8px;
   }
-  .mode-switch {
-    margin-top: 10px;
-  }
 }
-@media (min-width: 1200px) {
+@media (min-width: 1000px) {
   .stats {
     grid-template-columns: repeat(6, 1fr);
     gap: 10px;
@@ -3137,6 +3175,10 @@ summary:focus-visible,
   background: #fff;
   color: var(--rc-1e5848, #1e5848);
 }
+.quick-views .reset-filters {
+  margin-left: auto;
+  border-radius: 10px;
+}
 .quick-views button[aria-pressed='true'] {
   background: var(--rc-1e5848, #1e5848);
   border-color: var(--rc-1e5848, #1e5848);
@@ -3197,6 +3239,15 @@ summary:focus-visible,
   padding-left: 18px;
   display: grid;
   gap: 3px;
+  font-size: 14px;
+}
+.user-next-steps .hint {
+  margin: 4px 0 0;
+}
+.exception-details > summary {
+  cursor: pointer;
+  font-weight: 700;
+  margin: 4px 0 10px;
 }
 .filters button.active {
   border-color: var(--rc-1e5848, #1e5848);
@@ -3610,4 +3661,121 @@ label {
   background: transparent;
   color: #ffe29a;
   border-color: #8d742d;
+}
+
+/* A short laptop window (125% or 150% scaling): a slimmer header so the summary and the directory start sooner. */
+@media (min-width: 901px) and (max-height: 700px) {
+  .hero {
+    padding: 12px 24px;
+    gap: 18px;
+  }
+  .hero .brand-logo {
+    width: 52px;
+    height: 52px;
+  }
+  .hero h1 {
+    font-size: 30px;
+  }
+  .hero .subtitle {
+    margin: 4px 0 2px;
+  }
+  .hero .brand-tagline {
+    display: none;
+  }
+  .hero-actions {
+    gap: 6px;
+  }
+  .hero-actions button {
+    padding: 7px 12px;
+  }
+  .toolbar {
+    padding: 10px 16px;
+  }
+}
+/* More Filters fills whole rows instead of leaving one filter alone on a row. */
+.directory-head .more-filters {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.directory-head .more-filters > select {
+  grid-column: auto;
+}
+.sideways-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 14px 0 -8px;
+  padding: 8px 12px;
+  border: 1px dashed var(--rc-80a397, #80a397);
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--rc-1e5848, #1e5848);
+}
+.sideways-hint button {
+  padding: 6px 12px;
+  font-size: 12px;
+}
+.dark .sideways-hint {
+  color: var(--rc-a7b8b0, #a7b8b0);
+  border-color: var(--rc-4d7769, #4d7769);
+}
+/* Plain buttons on dark cards: dark with light text, never bright white. Primary, selected and active ones keep theirs. */
+.dark
+  :is(
+    .storage-health,
+    .compliance-trend,
+    .sideways-hint,
+    .directory-actions,
+    .directory-head .filters,
+    .directory-pagination,
+    .action-menu > div
+  )
+  button:not(.primary, .selected, .active) {
+  background: var(--rc-19231f, #19231f);
+  color: var(--rc-d8e7e1, #d8e7e1);
+  border-color: var(--rc-405049, #405049);
+}
+.role-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.role-checks legend {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 800;
+}
+.role-checks label {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.role-checks input {
+  width: auto;
+  margin: 0;
+}
+/* A checkbox with its label on one line, lined up with the text around it (Batch by Organization and others). */
+label.checkbox {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 4px;
+  font-size: 14px;
+  font-weight: 700;
+}
+label.checkbox input {
+  width: auto;
+  margin: 0;
+  flex: none;
 }

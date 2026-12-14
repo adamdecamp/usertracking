@@ -18,7 +18,7 @@ export function ExtractionProvenancePanel({
   if (snapshot)
     return (
       <section className="change-box">
-        <strong>Extraction Provenance</strong>
+        <strong>Where the Details Came From</strong>
         <p className="hint">Organization snapshots do not include source metadata.</p>
       </section>
     );
@@ -30,7 +30,7 @@ export function ExtractionProvenancePanel({
   ).filter((entry): entry is [keyof UserExtractionProvenance, NonNullable<(typeof entry)[1]>] => !!entry[1]);
   return (
     <section className="change-box">
-      <strong>Extraction Provenance</strong>
+      <strong>Where the Details Came From</strong>
       {entries.length ? (
         <div className="record-meta">
           {entries.map(([field, item]) => (
@@ -46,7 +46,7 @@ export function ExtractionProvenancePanel({
         </div>
       ) : (
         <p className="hint">
-          No source metadata is available for this legacy record. The next verified Sync or operator edit will add it.
+          No source is recorded for these details yet. The next Sync or edit of this record will add it.
         </p>
       )}
     </section>

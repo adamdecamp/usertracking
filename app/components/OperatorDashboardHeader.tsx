@@ -99,13 +99,26 @@ export function OperatorDashboardHeader(props: Props) {
           </div>
         </div>
         <div className="hero-actions daily-actions">
-          <span className={`access-mode-badge ${props.accessMode}`}>
-            {props.accessMode === 'read-only'
-              ? 'Read-Only Access'
-              : props.accessMode === 'full'
-                ? 'Full Access'
-                : 'Choose Access'}
-          </span>
+          <div className="access-mode-row">
+            <span className={`access-mode-badge ${props.accessMode}`}>
+              {props.accessMode === 'read-only'
+                ? 'Read-Only Access'
+                : props.accessMode === 'full'
+                  ? 'Full Access'
+                  : 'Choose Access'}
+            </span>
+            {/* Read-Only Access offers Switch to Full Access in its banner below the header. */}
+            {props.accessMode === 'full' && !snapshot && props.onSwitchAccess && (
+              <button
+                type="button"
+                className="access-mode-switch"
+                disabled={props.switchAccessDisabled}
+                onClick={props.onSwitchAccess}
+              >
+                Switch to Read-Only Access
+              </button>
+            )}
+          </div>
           {!snapshot && (
             <button
               className="secondary"
@@ -183,7 +196,7 @@ export function OperatorDashboardHeader(props: Props) {
       <section className="toolbar">
         <div className="system-select">
           <label>Information System</label>
-          <strong className="system-name">{props.system?.name ?? 'No System Set Up'}</strong>
+          <h2 className="system-name">{props.system?.name ?? 'No System Set Up'}</h2>
           <span>
             {props.system?.type ??
               (props.accessMode === 'full'

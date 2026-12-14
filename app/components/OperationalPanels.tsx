@@ -1,4 +1,12 @@
 import type {AuditEntry} from '../audit-utils';
+import {
+  recoveryAction,
+  recoveryDetail,
+  recoveryNeedsRetry,
+  recoveryRunState,
+  recoveryStage,
+  recoveryTime
+} from '../application/recovery-wording';
 import type {ReconciliationIssue} from '../workflow-utils';
 import type {OperatorDirectoryEntry} from '../infrastructure/portable-contracts';
 import type {CatalogRecoveryStatus, RecoveryCenterController, RecoveryStatus} from './useRecoveryCenter';
@@ -46,8 +54,8 @@ export function RecoveryCenterModal({
       <p className="eyebrow">Crash-Safe Operations</p>
       <h2>Recovery Center</h2>
       <p className="hint">
-        Shows protected local operation state, failed actions grouped by organization, and verified current/previous
-        database catalog heads. Recovery never deletes evidence automatically.
+        Shows the last protected operation, any actions waiting to be retried, and whether an earlier copy of the
+        database can be restored. Recovery never deletes evidence.
       </p>
       {loading && <div className="empty">Reading Protected Recovery State…</div>}
       {error && (
@@ -59,31 +67,31 @@ export function RecoveryCenterModal({
         <>
           <div className="audit-summary">
             <span>
-              <b>{status.recoveryRun?.state ?? 'None'}</b>Latest Run
+              <b>{recoveryRunState(status.recoveryRun?.state)}</b>Last Operation
             </span>
             <span>
-              <b>{pending.length}</b>Pending Retries
+              <b>{pending.length}</b>Waiting to Retry
             </span>
             <span>
-              <b>{catalog?.previous ? 'Available' : 'Not Yet Available'}</b>Previous Catalog
+              <b>{catalog?.previous ? 'Available' : 'Not Yet Available'}</b>Earlier Database Copy
             </span>
           </div>
           {status.recoveryRun && (
             <div className="provenance-grid">
               <span>
-                Action<b>{status.recoveryRun.action ?? 'Unknown'}</b>
+                Operation<b>{recoveryAction(status.recoveryRun.action)}</b>
               </span>
               <span>
-                Stage<b>{status.recoveryRun.stage ?? 'Unknown'}</b>
+                Stage<b>{recoveryStage(status.recoveryRun.stage)}</b>
               </span>
               <span>
                 Organization<b>{status.recoveryRun.organization || 'System-Wide'}</b>
               </span>
               <span>
-                Updated UTC<b>{status.recoveryRun.updatedAtUtc ?? 'Unknown'}</b>
+                Last Updated<b>{recoveryTime(status.recoveryRun.updatedAtUtc)}</b>
               </span>
               <span className="span2">
-                Recovery Detail<small>{status.recoveryRun.message ?? 'No detail recorded.'}</small>
+                Detail<small>{recoveryDetail(status.recoveryRun.state, status.recoveryRun.message)}</small>
               </span>
             </div>
           )}
@@ -101,7 +109,7 @@ export function RecoveryCenterModal({
                     .filter(item => (item.organization || 'System-Wide') === organization)
                     .map(item => (
                       <p key={item.key}>
-                        {item.action}: {item.message}{' '}
+                        {recoveryAction(item.action)}: {item.message}{' '}
                         {canWrite && (
                           <button type="button" onClick={() => onDefer(item.key)}>
                             Defer
@@ -114,19 +122,24 @@ export function RecoveryCenterModal({
             </div>
           )}
           <div className="message-actions">
-            <button type="button" className="primary" disabled={!canWrite} onClick={onRetrySync}>
+            <button
+              type="button"
+              className={recoveryNeedsRetry(status.recoveryRun?.state, pending.length) ? 'primary' : undefined}
+              disabled={!canWrite}
+              onClick={onRetrySync}
+            >
               Retry Through Sync
             </button>
             <button type="button" disabled={!canWrite || !catalog?.previous} onClick={onRestorePrevious}>
-              Restore Previous Catalog
+              Restore Earlier Database Copy
             </button>
             <button type="button" onClick={onDownload}>
               Download Recovery Report
             </button>
           </div>
           <p className="hint">
-            Restoring a previous catalog is operator initiated and does not move or delete evidence. Retry through Sync
-            reuses existing journals and unchanged-file indexes.
+            Restoring the earlier database copy never moves or deletes evidence. Retry Through Sync picks up where any
+            unfinished actions stopped, reusing the work already done.
           </p>
         </>
       )}
@@ -136,21 +149,15 @@ export function RecoveryCenterModal({
 export function RecoveryCenterLayer({
   recovery,
   canWrite,
-  disabled,
   onRetrySync
 }: {
   recovery: RecoveryCenterController;
   canWrite: boolean;
-  disabled: boolean;
   onRetrySync: () => void;
 }) {
+  // The Recovery Center button sits in the storage status row; this layer only shows the window.
   return (
     <>
-      <section className="mode-switch">
-        <button className="secondary" disabled={disabled} onClick={() => void recovery.show()}>
-          Recovery Center
-        </button>
-      </section>
       {recovery.open && (
         <AccessibleModal label="Recovery Center" onClose={recovery.close}>
           <RecoveryCenterModal

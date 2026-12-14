@@ -14,7 +14,7 @@ const page = readPageSource(),
 
 test('the header names the one system and offers Set Up or Edit, never a system picker or archive view', () => {
   assert.doesNotMatch(header, /<select aria-label="Information System"/);
-  assert.match(header, /<strong className="system-name">\{props\.system\?\.name\?\?'No System Set Up'\}<\/strong>/);
+  assert.match(header, /<h2 className="system-name">\{props\.system\?\.name\?\?'No System Set Up'\}<\/h2>/);
   assert.match(header, /\{props\.system\?'Edit System':'Set Up System'\}/);
   assert.doesNotMatch(header, /Archived Systems|onSelectSystem|onArchivedSystems/);
   assert.match(header, /Unarchive Evidence/, 'restoring archived evidence is a different feature and stays');

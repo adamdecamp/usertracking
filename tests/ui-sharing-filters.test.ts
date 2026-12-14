@@ -14,7 +14,7 @@ const page = readPageSource(),
 test('the User Record shows the contacts for the user’s organization', () => {
   assert.match(
     page,
-    /<UserOrganizationContacts contacts=\{system\.organizationContacts\?\?\[\]\} organization=\{draft\.organization\}\/><ExtractionProvenancePanel/
+    /<UserOrganizationContacts contacts=\{system\.organizationContacts\?\?\[\]\} organization=\{draft\.organization\}\/>/
   );
   assert.match(
     contacts,

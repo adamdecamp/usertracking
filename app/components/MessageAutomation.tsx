@@ -507,11 +507,9 @@ export function MessageAutomation({
             {state} {selectedKind}
           </h3>
           <p className="hint">
-            One email to every user with {stateDescription} {selectedKind}, using the filters above. Recipients are
-            split into safe-size BCC batches, and the System Name appears in every subject line. Every prepared draft
-            batch receives a separate audit entry and dated entry in each affected User Record. The user-record notice
-            clears automatically when that record or its evidence is updated. Active temporary exceptions remain visible
-            but are excluded from drafts.
+            One email to every user with {stateDescription} {selectedKind}, using the filters above, sent as BCC batches
+            with the system name in each subject. Each draft is noted in the audit log and on each user’s record until
+            that record is updated. Users with an active temporary exception are left out.
             {templateType ? ` Each draft has Template/${templateFilename} attached.` : ''}
           </p>
           <div className="message-summary" aria-live="polite">

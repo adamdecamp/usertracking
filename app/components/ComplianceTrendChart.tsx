@@ -136,7 +136,7 @@ export function ComplianceTrendChart({
           </small>
         </div>
         <div className="compliance-trend-controls">
-          {!collapsed && (
+          {!collapsed && plotted.length > 1 && (
             <div className="compliance-trend-range" role="group" aria-label="Months Shown">
               {trendRanges.map(value => (
                 <button
@@ -166,46 +166,52 @@ export function ComplianceTrendChart({
         </div>
       </div>
       <div id="compliance-trend-body" ref={body} hidden={collapsed}>
-        <svg
-          viewBox={`0 0 ${width} ${height}`}
-          role="slider"
-          tabIndex={0}
-          aria-orientation="horizontal"
-          aria-label={`Percent of users compliant over the last ${months} months, by week. Use the left and right arrow keys to move between weeks.`}
-          aria-valuemin={plotted.length ? 1 : 0}
-          aria-valuemax={plotted.length}
-          aria-valuenow={activePosition}
-          aria-valuetext={active ? describe(active) : 'No data.'}
-          onMouseMove={nearest}
-          onMouseLeave={() => setSelected(null)}
-          onKeyDown={step}
-        >
-          {[0, 50, 100].map(value => (
-            <g key={value}>
-              <line className="trend-grid" x1={left} x2={width - right} y1={y(value)} y2={y(value)} />
-              <text className="trend-axis" x={left - 8} y={y(value) + 4} textAnchor="end">
-                {value}%
-              </text>
-            </g>
-          ))}
-          {monthTicks
-            .filter((_, index) => index % tickStep === 0)
-            .map(tick => (
-              <text key={tick.day} className="trend-axis" x={x(tick.day)} y={height - 8} textAnchor="middle">
-                {tick.label}
-              </text>
+        {/* One recorded week is a dot, not a trend: keep the space for the directory until there is a line. */}
+        {plotted.length > 1 && (
+          <svg
+            viewBox={`0 0 ${width} ${height}`}
+            role="slider"
+            tabIndex={0}
+            aria-orientation="horizontal"
+            aria-label={`Percent of users compliant over the last ${months} months, by week. Use the left and right arrow keys to move between weeks.`}
+            aria-valuemin={plotted.length ? 1 : 0}
+            aria-valuemax={plotted.length}
+            aria-valuenow={activePosition}
+            aria-valuetext={active ? describe(active) : 'No data.'}
+            onMouseMove={nearest}
+            onMouseLeave={() => setSelected(null)}
+            onKeyDown={step}
+          >
+            {[0, 50, 100].map(value => (
+              <g key={value}>
+                <line className="trend-grid" x1={left} x2={width - right} y1={y(value)} y2={y(value)} />
+                <text className="trend-axis" x={left - 8} y={y(value) + 4} textAnchor="end">
+                  {value}%
+                </text>
+              </g>
             ))}
-          {plotted.length > 1 && <path className="trend-line" d={path} />}
-          {active && active.percent !== undefined && (
-            <>
-              <line className="trend-cursor" x1={x(active.day)} x2={x(active.day)} y1={top} y2={top + plotHeight} />
-              <circle className="trend-dot" cx={x(active.day)} cy={y(active.percent)} r={4} />
-            </>
-          )}
-        </svg>
+            {monthTicks
+              .filter((_, index) => index % tickStep === 0)
+              .map(tick => (
+                <text key={tick.day} className="trend-axis" x={x(tick.day)} y={height - 8} textAnchor="middle">
+                  {tick.label}
+                </text>
+              ))}
+            {plotted.length > 1 && <path className="trend-line" d={path} />}
+            {active && active.percent !== undefined && (
+              <>
+                <line className="trend-cursor" x1={x(active.day)} x2={x(active.day)} y1={top} y2={top + plotHeight} />
+                <circle className="trend-dot" cx={x(active.day)} cy={y(active.percent)} r={4} />
+              </>
+            )}
+          </svg>
+        )}
         <p className="compliance-trend-readout" aria-live="polite">
           {active ? describe(active) : 'Add users to see their compliance over time.'}
         </p>
+        {plotted.length === 1 && !statusFile && (
+          <p className="hint">The chart draws a line once two weeks of status have been recorded.</p>
+        )}
         {historyNote && <p className="hint">{historyNote}</p>}
         <details className="compliance-trend-table">
           <summary>Show the Numbers</summary>

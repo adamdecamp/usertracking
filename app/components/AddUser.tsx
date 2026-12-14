@@ -1,6 +1,7 @@
 'use client';
 
 import {useEffect, useRef, useState} from 'react';
+import {RoleChecks} from './RoleChecks';
 import {existingOrganizationName} from '../organization-name';
 import {EvidenceFilePicker} from './EvidenceFilePicker';
 import {isDateRecordedKind} from '../domain/training-completions';
@@ -426,13 +427,7 @@ export function AddUser({
             that SAAR field is blank or invalid.
           </small>
         </label>
-        <label>
-          Access Roles
-          <select multiple value={u.roles} onChange={e => setRoles(Array.from(e.target.selectedOptions, o => o.value))}>
-            <option>General</option>
-            <option>Privileged</option>
-          </select>
-        </label>
+        <RoleChecks value={u.roles} onChange={setRoles} />
         <label>
           Privileged Username(s)
           <input

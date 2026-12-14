@@ -125,10 +125,8 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
   return (
     <div className="directory-head">
       <div className="directory-title-row">
-        <div>
-          <p className="eyebrow">User Directory</p>
-          <h2>{props.title ?? 'No Information System Set Up'}</h2>
-        </div>
+        {/* The system's name is already in the bar above, so the heading names the list instead. */}
+        <h2>{props.title ? 'User Directory' : 'No Information System Set Up'}</h2>
         {/* Organization Contacts is one click away for every session, including read-only ones. */}
         <div className="directory-actions">
           <button disabled={!props.hasSystem} onClick={props.onContacts}>
@@ -165,12 +163,15 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             {view.label}
           </button>
         ))}
+        <button type="button" className="reset-filters" disabled={!anyActive} onClick={props.onReset}>
+          Reset Filters
+        </button>
       </div>
       <div className="filters">
         <input
           aria-label="Search User Directory"
           className={on(!!props.query.trim())}
-          placeholder="Search Users, Usernames, Email, Storage Org, Agency, or Contractor…"
+          placeholder="Search name, username, email, or organization…"
           value={props.query}
           onChange={change(props.setQuery)}
         />
@@ -230,9 +231,9 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             value={props.accountFilter}
             onChange={change(props.setAccountFilter)}
           >
-            <option>Active users</option>
-            <option>Disabled users</option>
-            <option>All users</option>
+            <option value="Active users">Active Users</option>
+            <option value="Disabled users">Disabled Users</option>
+            <option value="All users">All Users</option>
           </select>
           <select
             aria-label="Artifact Filter"
@@ -278,9 +279,9 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             value={props.saarFilter}
             onChange={change(props.setSaarFilter)}
           >
-            <option>All SAAR statuses</option>
-            <option>SAAR missing</option>
-            <option>SAAR present</option>
+            <option value="All SAAR statuses">All SAAR Statuses</option>
+            <option value="SAAR missing">SAAR Missing</option>
+            <option value="SAAR present">SAAR Present</option>
           </select>
           <select
             aria-label="Official Email Filter"
@@ -288,9 +289,9 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             value={props.emailFilter}
             onChange={change(props.setEmailFilter)}
           >
-            <option>All email statuses</option>
-            <option>Official Email missing</option>
-            <option>Official Email present</option>
+            <option value="All email statuses">All Email Statuses</option>
+            <option value="Official Email missing">Official Email Missing</option>
+            <option value="Official Email present">Official Email Present</option>
           </select>
           <select
             aria-label="Affiliated Organization Filter"
@@ -328,9 +329,6 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             </button>
           )}
         </div>
-        <button type="button" disabled={!anyActive} onClick={props.onReset}>
-          Reset Filters
-        </button>
       </div>
     </div>
   );

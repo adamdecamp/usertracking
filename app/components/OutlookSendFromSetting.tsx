@@ -103,9 +103,9 @@ export function OutlookSendFromSetting({request}: {request?: OutlookIntakeReques
         </div>
       )}
       <p className="hint">
-        Every Outlook draft from R.A.P.T.O.R. on this computer opens from this mailbox, and you still review and send
-        it. Your Exchange account needs Send As or Send on Behalf permission for a group mailbox. If classic Outlook is
-        unavailable, no draft opens rather than one from your personal address.
+        Drafts open in classic Outlook from this mailbox, and you review and send each one. A group mailbox needs Send
+        As or Send on Behalf permission. Without classic Outlook, no draft opens, so nothing goes from your personal
+        address by mistake.
       </p>
       {error && (
         <p className="restore-warning" role="alert">

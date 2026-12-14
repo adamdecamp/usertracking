@@ -173,7 +173,7 @@ test('a color scheme applies at once, closes without a prompt, and is remembered
   expect(await brandColor()).toBe('');
 });
 
-test('the compliance trend chart offers 3, 6, 9, and 12 months and reflects an organization status file', async ({
+test('the compliance trend chart reflects an organization status file and waits for a line before drawing', async ({
   page
 }) => {
   const statusPackage = await createOrganizationStatusPackage(snapshotPayload);
@@ -191,12 +191,10 @@ test('the compliance trend chart offers 3, 6, 9, and 12 months and reflects an o
   await expect(trend.getByText(/% Compliant Today$/)).toBeVisible();
   await expect(trend.getByText(/of 1 user\)/)).toBeVisible();
   await expect(trend.getByText(/An Organization Status File holds today.s status only/)).toBeVisible();
-  await expect(trend.getByRole('button', {name: '6 Months'})).toHaveAttribute('aria-pressed', 'true');
-  for (const months of [3, 9, 12]) {
-    await trend.getByRole('button', {name: `${months} Months`}).click();
-    await expect(trend.getByRole('button', {name: `${months} Months`})).toHaveAttribute('aria-pressed', 'true');
-    await expect(trend.getByRole('slider')).toHaveAttribute('aria-label', new RegExp(`over the last ${months} months`));
-  }
+  // One day of status is a dot, not a trend: the chart and its month choices wait until there is a line to draw.
+  await expect(trend.getByRole('slider')).toHaveCount(0);
+  await expect(trend.getByRole('button', {name: '6 Months'})).toHaveCount(0);
+  await expect(trend.getByText('The chart draws a line once two weeks')).toHaveCount(0);
   await trend.getByText('Show the Numbers').click();
   await expect(trend.getByRole('columnheader', {name: 'Week Of'})).toBeVisible();
   await page.getByRole('textbox', {name: 'Search User Directory'}).fill('no-match');
