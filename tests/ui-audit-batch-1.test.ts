@@ -24,7 +24,14 @@ test('Commit Session fills in while changes are waiting for the shared folder', 
     /commitReady=Boolean\(props\.sessionChanges\.databaseChangePending\|\|props\.sessionChanges\.pendingEvidenceCount\)/
   );
   assert.match(header, /className=\{commitReady\?'secondary commit-ready':'secondary'\}/);
-  assert.match(css, /\.hero \.commit-ready\{background:#fff;/);
+  assert.match(
+    css,
+    /\.hero \.commit-ready\{background:var\(--brand-500\);border-color:var\(--brand-500\);color:#fff\}/
+  );
+  assert.match(
+    css,
+    /\.hero\{--focus:var\(--due-line\);--action:#fff;--action-hover:var\(--brand-100\);--on-action:var\(--brand-800\)\}/
+  );
 });
 
 test('Dark Mode and Log Off are quiet links below the daily buttons', () => {
@@ -65,7 +72,7 @@ test('each clickable card says what clicking does', () => {
 
 test('the access badge is readable and small links are at least 24 pixels tall', () => {
   assert.match(css, /\.access-mode-badge\{font-size:12px;/);
-  assert.match(css, /\.access-mode-badge\.full\{color:#0b2a1f\}/);
+  assert.match(css, /\.access-mode-badge\.full\{color:var\(--brand-800\)\}/);
   assert.match(css, /\.compliance-trend-table>summary,\.user-link\{min-height:24px\}/);
   assert.match(css, /\.daily-actions \.hero-utility \.hero-link\{min-height:24px;/);
   assert.match(css, /\.guide-link\{display:inline-block;min-height:24px;/);

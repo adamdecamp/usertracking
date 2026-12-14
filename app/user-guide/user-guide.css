@@ -2,14 +2,14 @@
   max-width: 960px;
   margin: auto;
   padding: 40px 28px 80px;
-  color: #18332a;
+  color: var(--brand-800);
 }
 .guide > a {
-  color: #17654f;
+  color: var(--brand-700);
   font-weight: 700;
 }
 .guide header {
-  background: #174b3d;
+  background: var(--brand-700);
   color: white;
   border-radius: 20px;
   padding: 28px 32px;
@@ -30,7 +30,7 @@
   text-transform: uppercase;
   letter-spacing: 0.12em;
   font-size: 11px;
-  color: #add2c6;
+  color: var(--tone-300);
 }
 .guide h1 {
   font:
@@ -46,17 +46,17 @@
 }
 .guide nav a {
   background: white;
-  border: 1px solid #d4dfda;
+  border: 1px solid var(--tone-200);
   padding: 8px 12px;
   border-radius: 20px;
-  color: #315c50;
+  color: var(--brand-600);
   text-decoration: none;
   font-size: 12px;
   font-weight: 700;
 }
 .guide section {
   background: white;
-  border: 1px solid #d9e2de;
+  border: 1px solid var(--tone-200);
   border-radius: 16px;
   padding: 24px 28px;
   margin-top: 14px;
@@ -72,8 +72,8 @@
   line-height: 1.65;
 }
 .guide aside {
-  background: #e7f2ed;
-  border-left: 4px solid #4d9a79;
+  background: var(--tone-100);
+  border-left: 4px solid var(--brand-500);
   padding: 14px 16px;
   border-radius: 8px;
 }
@@ -90,18 +90,18 @@
 .formats span {
   font-size: 12px;
   font-weight: 800;
-  color: #64786f;
+  color: var(--tone-500);
 }
 .formats code,
 .guide p code {
-  background: #edf3f0;
+  background: var(--tone-100);
   padding: 9px 11px;
   border-radius: 7px;
-  color: #1c5947;
+  color: var(--brand-700);
 }
 .guide footer {
   padding: 24px;
-  color: #667a72;
+  color: var(--tone-500);
   font-size: 12px;
 }
 @media (max-width: 620px) {

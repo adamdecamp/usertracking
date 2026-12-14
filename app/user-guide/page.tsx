@@ -165,8 +165,9 @@ export default function Guide() {
             computer for your Windows account.
           </li>
           <li>
-            Red and gold keep their meaning (problems and warnings) in every scheme. <b>Restore Original Colors</b>{' '}
-            returns to the default. Dark Mode is set separately.
+            Red and gold keep their meaning (problems and warnings) in every scheme. The default is Official Navy; the
+            earlier forest green is still available as R.A.P.T.O.R. Green. <b>Restore Default Colors</b> returns to the
+            default. Dark Mode is set separately.
           </li>
         </ul>
       </section>
