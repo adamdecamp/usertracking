@@ -104,10 +104,10 @@ test('layout fixes keep form text readable and menus and sections usable', () =>
   const css = read('../app/globals.css');
   assert.match(
     css,
-    /label :is\(input,select,textarea\)\{font-size:14px;font-weight:500/,
+    /label :is\(input,select,textarea\)\{font-size:var\(--text-sm\);font-weight:400/,
     'typed values are not inherited as tiny extra-bold label text'
   );
-  assert.match(css, /label :is\(small,\.hint\)\{font-weight:500/, 'helper text under a field is readable');
+  assert.match(css, /label :is\(small,\.hint\)\{font-weight:400/, 'helper text under a field is readable');
   assert.match(
     css,
     /\.change-box>:not\(label\)\{grid-column:1\/-1\}/,

@@ -71,7 +71,7 @@ test('each clickable card says what clicking does', () => {
 });
 
 test('the access badge is readable and small links are at least 24 pixels tall', () => {
-  assert.match(css, /\.access-mode-badge\{font-size:12px;/);
+  assert.match(css, /\.access-mode-badge\{font-size:var\(--text-xs\);/);
   assert.match(css, /\.access-mode-badge\.full\{color:var\(--brand-800\)\}/);
   assert.match(css, /\.compliance-trend-table>summary,\.user-link\{min-height:24px\}/);
   assert.match(css, /\.daily-actions \.hero-utility \.hero-link\{min-height:24px;/);

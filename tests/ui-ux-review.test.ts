@@ -27,8 +27,8 @@ const read = (path: string) => readSource(new URL(path, import.meta.url), 'utf8'
   chart = read('../app/components/ComplianceTrendChart.tsx');
 
 test('dashboard numbers use lining figures, so 0 never looks like the letter o', () => {
-  assert.match(css, /\.stats article strong\{font:700 30px Arial,Helvetica,sans-serif;/);
-  assert.match(css, /\.stats \.stat-card strong\{font:700 30px Arial,Helvetica,sans-serif;/);
+  assert.match(css, /\.stats article strong\{font:700 var\(--text-xl\) var\(--font-ui\);/);
+  assert.match(css, /\.stats \.stat-card strong\{font:700 var\(--text-xl\) var\(--font-ui\);/);
   assert.doesNotMatch(css, /\.stats[^{]*strong\{font:[^;]*Georgia/);
   assert.match(
     css,
@@ -115,7 +115,7 @@ test('the User Record puts what to do first and reference material last', () => 
   assert.ok(modal.indexOf('<ExtractionProvenancePanel') > modal.indexOf('Temporary Exceptions'));
   assert.match(modal, /<details className="exception-details"><summary>Record a Temporary Exception<\/summary>/);
   assert.match(read('../app/components/ExtractionProvenancePanel.tsx'), /Where the Details Came From/);
-  assert.match(css, /\.user-next-steps ul\{[^}]*font-size:14px\}/);
+  assert.match(css, /\.user-next-steps ul\{[^}]*font-size:var\(--text-sm\)\}/);
 });
 
 test('filters read the same way, sit together, and fill whole rows', () => {

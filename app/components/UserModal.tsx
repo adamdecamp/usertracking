@@ -903,9 +903,15 @@ export function UserModal({
               )}
               {!isDateRecordedKind(k) && (
                 <small>
-                  {uploads[k]?.name
-                    ? `${uploads[k].name} · Ready to Validate and Store`
-                    : a?.filename || 'No Matching File'}
+                  {uploads[k]?.name ? (
+                    <>
+                      <span className="file-name">{uploads[k].name}</span> · Ready to Validate and Store
+                    </>
+                  ) : a?.filename ? (
+                    <span className="file-name">{a.filename}</span>
+                  ) : (
+                    'No Matching File'
+                  )}
                   {changeKinds.includes(k) && !uploads[k] ? ' · Will Remain Missing After the Role Change' : ''}
                   {reactivating && !uploads[k] && !accessOverride ? ' · Required to Re-enable User' : ''}
                 </small>
