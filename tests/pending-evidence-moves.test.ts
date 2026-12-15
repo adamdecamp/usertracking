@@ -56,7 +56,7 @@ class LeaseLost extends Error {}
 function operations(overrides: Partial<PendingEvidenceOperations> = {}) {
   const calls: string[] = [];
   const ops: PendingEvidenceOperations = {
-    archive: async (owner, artifact) => {
+    archive: async (_owner, artifact) => {
       calls.push(`archive ${artifact.path}`);
       if (artifact.filename.includes('MISSING')) throw new MissingFile('gone');
       if (artifact.filename.includes('BUSY')) throw new Error('The shared folder is busy.');

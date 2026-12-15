@@ -241,7 +241,7 @@ export function DocumentRenamerModal({
             renamerReadConcurrency,
             candidate => analyzeRenamerPdf(candidate, users, root.name, aliases),
             {
-              onCompleted: (completed, total, index) =>
+              onCompleted: (completed, _total, index) =>
                 onProcessing({
                   title: 'Document Renamer',
                   phase: 'Reading Names and Signed Dates',

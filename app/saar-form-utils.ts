@@ -127,6 +127,7 @@ export function officialEmailFromText(text: string) {
       continue;
     return match.value;
   }
+  return undefined;
 }
 
 export function firstEmailFromText(text: string) {
@@ -178,6 +179,7 @@ function fieldKind(name: string): 'name' | 'organization' | 'email' | 'requestDa
     normalized === 'TYPE REQUEST DATE'
   )
     return 'requestDate';
+  return undefined;
 }
 
 function emailFieldPriority(name: string) {
@@ -315,6 +317,7 @@ function xmlValue(xml: string, names: string[]) {
       if (value) return value;
     }
   }
+  return undefined;
 }
 function designationFromValues(values: Partial<Record<SaarDesignation, boolean>>) {
   const selected = (['MIL', 'CIV', 'CTR'] as const).filter(value => values[value]);
@@ -330,6 +333,7 @@ function designationKind(name: string): SaarDesignation | undefined {
   if (normalized === 'MILITARY' || normalized === 'MIL' || normalized === 'MIL9') return 'MIL';
   if (normalized === 'CIVILIAN' || normalized === 'CIV' || normalized === 'CIV9') return 'CIV';
   if (normalized === 'CONTRACTOR' || normalized === 'CTR' || normalized === 'CTR9') return 'CTR';
+  return undefined;
 }
 /** DD2875 email fields that belong to the people who approve the request, not the requester, whatever packet holds them. */
 const approverEmailFieldName = (name: string) => /^EMAIL(?:14|17|19)$/i.test(name);
@@ -466,6 +470,7 @@ function xfaEmailFallback(xml: string) {
     if (/SUPERVISOR|SPONSOR|SECURITY|MANAGER|APPROV|SIGNER/i.test(tag) || approverEmailFieldName(tag)) continue;
     return match.value;
   }
+  return undefined;
 }
 
 function xfaDatasets(pdf: PDFDocument) {
