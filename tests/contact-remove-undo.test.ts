@@ -24,10 +24,10 @@ test('Undo restores the same contact and is offered only until the next change',
     contacts,
     /const undoRemove=\(\)=>\{if\(!removed\|\|contacts\.some\(item=>item\.id===removed\.id\)\)return;void save\(\[\.\.\.contacts,removed\],`Restored \$\{removed\.position\} \$\{removed\.name\} to \$\{removed\.organization\}\.`\)\}/
   );
-  // Any later save, Add Contact or Edit withdraws the offer; a failed removal never makes one.
+  // Any later saved change, Add Contact or Edit withdraws the offer; a failed save (removal or Undo) changes nothing.
   assert.match(
     contacts,
-    /setStatus\(''\);setRemoved\(undefined\);try\{await onSave\(sortContacts\(next\)\);[\s\S]*?return true\}catch/
+    /try\{await onSave\(sortContacts\(next\)\);setRemoved\(undefined\);[\s\S]*?return true\}catch/
   );
   assert.match(contacts, /const startAdd=\(\)=>\{setError\(''\);setStatus\(''\);setRemoved\(undefined\);/);
   assert.match(

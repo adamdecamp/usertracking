@@ -58,13 +58,14 @@ export function OrganizationContacts({
     );
   const shown = sortContacts(contacts.filter(contact => filter === 'all' || contact.organization === filter)),
     groups = Array.from(new Set(shown.map(contact => contact.organization)));
+  // A saved change ends any Undo offer; a failed save leaves it in place.
   const save = async (next: OrganizationContact[], done: string) => {
     setBusy(true);
     setError('');
     setStatus('');
-    setRemoved(undefined);
     try {
       await onSave(sortContacts(next));
+      setRemoved(undefined);
       markSaved(formRef.current);
       setDraft(undefined);
       setStatus(done);
