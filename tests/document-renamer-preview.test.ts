@@ -118,8 +118,8 @@ test('disabled users retain supporting-artifact status for reactivation review',
   assert.doesNotMatch(page, /if\(u\.disabled\)continue/);
   assert.match(page, /if\(u\.disabled&&kind==='SAAR'\)continue/);
   assert.match(page, /reactivationSaarEligibility\(existing,filename\)/);
-  assert.match(page, /Reactivation Approval Required/);
-  assert.match(page, /Approve Reactivation/);
+  assert.match(page, /Re-enable Approval Required/);
+  assert.match(page, /Approve Re-enable/);
   assert.match(page, /pending\.candidates\.filter\(candidate=>!reactivationCandidateIdSet\.has\(candidate\.id\)\)/);
   assert.match(page, /successfulReactivationIds/);
 });
@@ -163,15 +163,15 @@ test('incremental Sync uses a validation-only cache version and reports fast-pat
   );
   assert.match(
     page,
-    /\$\{modeLabel\}: \$\{scanResult\.scanned\} discovered in \$\{scopeLabel\} in \$\{\(scanDurationMs\/1000\)\.toFixed\(1\)\} seconds; \$\{scanResult\.unchanged\}/
+    /\$\{modeLabel\} \(\$\{scopeLabel\}\): \$\{scanResult\.scanned\} file\$\{scanResult\.scanned===1\?'':'s'\} found in \$\{\(scanDurationMs\/1000\)\.toFixed\(1\)\} seconds; \$\{scanResult\.unchanged\}/
   );
-  assert.match(page, /Daily Archive preflight already completed;/);
+  assert.match(page, /The daily Archive check already ran;/);
 });
 
 test('dashboard reports user-level compliance and age never removes overdue evidence', () => {
   assert.match(page, /Compliant Users/);
   assert.match(page, /Non-Compliant Users/);
-  assert.doesNotMatch(page, /Current Records/);
+  assert.doesNotMatch(page, />Current Records</);
   assert.match(
     readSource(new URL('../app/application/dashboard-stats.ts', import.meta.url), 'utf8'),
     /if\(userIsCompliant\(user,asOf\)\)compliantUsers\+\+/

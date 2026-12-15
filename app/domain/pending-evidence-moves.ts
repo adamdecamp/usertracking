@@ -191,7 +191,7 @@ export function queuePendingEvidenceMove(
   if (duplicate) return next;
   if (next.length >= pendingEvidenceMoveLimit)
     throw new Error(
-      `More than ${pendingEvidenceMoveLimit} file moves are waiting. Run Session Commit before making more changes.`
+      `More than ${pendingEvidenceMoveLimit} file moves are waiting. Choose Commit Session before making more changes.`
     );
   return [...next, move];
 }

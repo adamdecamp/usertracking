@@ -128,7 +128,7 @@ export function AccessModeGate({
           </button>
           <button type="button" className="primary" disabled={!interactive} onClick={onFull}>
             <strong>Full Access</strong>
-            <span>Add, change and Sync records. One person at a time. Checks the database first.</span>
+            <span>Add, change and Sync records. One person at a time. Checks the records first.</span>
           </button>
           <label className="access-import">
             <strong>Open Organization Status File</strong>
@@ -146,7 +146,7 @@ export function AccessModeGate({
           </label>
         </div>
         <small>
-          If the database check finds a problem, you can still open the system in Read-Only Access and use the Recovery
+          If the records check finds a problem, you can still open the system in Read-Only Access and use the Recovery
           Center.
         </small>
       </div>
@@ -182,9 +182,7 @@ export function SessionLock({
       aria-labelledby="session-lock-title"
     >
       <div>
-        <p className="eyebrow">
-          {accessMode === 'read-only' ? 'Read-Only Session' : 'Exclusive Shared-System Session'}
-        </p>
+        <p className="eyebrow">{accessMode === 'read-only' ? 'Read-Only Session' : 'Full Access Session'}</p>
         <h2 id="session-lock-title">
           {state === 'idle'
             ? 'Are You Still Active?'
@@ -211,10 +209,10 @@ export function SessionLock({
           {closing
             ? 'Reopen the executable to start a new session. Folder mappings will be restored automatically.'
             : state === 'blocked'
-              ? 'Ending the session preserves the protected local recovery workspace and releases the editor lock when possible.'
+              ? 'Ending the session keeps the protected local copy for recovery and releases Full Access when possible.'
               : accessMode === 'read-only'
-                ? 'This session cannot modify the authoritative database.'
-                : 'The Windows launcher permits only one writer for each mapped system folder.'}
+                ? 'This session cannot change the records.'
+                : 'The Windows launcher permits only one writer for each system folder.'}
         </small>
       </div>
     </div>

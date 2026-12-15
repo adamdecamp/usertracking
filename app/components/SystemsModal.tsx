@@ -93,7 +93,7 @@ export function SystemsModal({
     setName('');
     setType('');
     setOrg('');
-    setMessage(`${cleanName} was set up. Map its shared folder next.`);
+    setMessage(`${cleanName} was set up. Map its system folder next.`);
   }
   if (!system)
     return (
@@ -101,8 +101,8 @@ export function SystemsModal({
         <p className="eyebrow">Administration</p>
         <h2>Set Up Your Information System</h2>
         <p className="hint">
-          R.A.P.T.O.R. tracks one information system. Enter it once, then map its shared folder. To open a system that
-          already has a shared folder, close this window and choose <b>Map System Folder</b> instead.
+          R.A.P.T.O.R. tracks one information system. Enter it once, then map its system folder. To open a system that
+          already has a system folder, close this window and choose <b>Map System Folder</b> instead.
         </p>
         <div className="form-grid add-system" ref={addRef}>
           <input
@@ -143,7 +143,7 @@ export function SystemsModal({
       <h2>Edit System</h2>
       <p className="hint">
         R.A.P.T.O.R. tracks one information system. Change its name, type, organization, or time zone here, or map its
-        shared folder again if the folder moved. To work on a different system, choose{' '}
+        system folder again if the folder moved. To work on a different system, choose{' '}
         <b>Use a Different System Folder</b>; it replaces this one on this computer.
       </p>
       {message && (
@@ -208,7 +208,7 @@ export function SystemsModal({
               </div>
               <div className="system-actions">
                 <button disabled={busy} onClick={() => onMap(system.id)}>
-                  Map Folder
+                  Map System Folder
                 </button>
                 <button disabled={busy} onClick={() => beginEdit(system)}>
                   Edit

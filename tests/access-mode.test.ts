@@ -43,7 +43,7 @@ test('startup requires an explicit Read-Only or Full Access choice', () => {
     sessionPanels,
     /Look up users and compliance\. Others can view at the same time\. Closes after 15 idle minutes\./
   );
-  assert.match(sessionPanels, /Add, change and Sync records\. One person at a time\. Checks the database first\./);
+  assert.match(sessionPanels, /Add, change and Sync records\. One person at a time\. Checks the records first\./);
   assert.doesNotMatch(sessionPanels, /checksum|audit chain|exclusive editor/);
 });
 
@@ -177,7 +177,7 @@ test('Read-Only mapping avoids shared-folder initialization and all session boun
 });
 
 test('the dashboard opens the selected protected local workspace in File Explorer', () => {
-  assert.match(dashboard, /Open Local Workspace/);
+  assert.match(dashboard, /Open Local Copy Folder/);
   assert.match(page, /portableRequest\(root,'workspace-open',\{method:'POST'\}\)/);
   assert.match(
     launcher,

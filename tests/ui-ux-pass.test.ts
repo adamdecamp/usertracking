@@ -24,7 +24,7 @@ test('Add User explains every reason its button is still disabled', () => {
   assert.deepEqual(addUserBlockers(ready), []);
   assert.deepEqual(addUserBlockers({...ready, last: ' ', organization: '', emailValid: false}), [
     'Last Name',
-    'Storage Organization',
+    'Organization',
     'a valid Official Email'
   ]);
   assert.deepEqual(addUserBlockers({...ready, unnameableKinds: ['SAAR']}), [

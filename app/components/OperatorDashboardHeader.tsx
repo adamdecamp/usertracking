@@ -310,7 +310,7 @@ export function OperatorDashboardHeader(props: Props) {
             <div>
               {props.canWrite && props.portableHost && (
                 <button disabled={props.syncRunning || !mapped} onClick={() => runMenuAction(props.onOpenWorkspace)}>
-                  Open Local Workspace
+                  Open Local Copy Folder
                 </button>
               )}
               {props.canWrite && (

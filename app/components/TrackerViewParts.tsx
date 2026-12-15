@@ -29,15 +29,15 @@ export function SyncScopeModal({
         Sync never starts automatically. For normal operations, place new evidence directly in the applicable
         organization folder and leave evidence that needs correction there with REWORK_ at the start of its filename,
         then use Daily Sync. Choose Legacy Import only when onboarding an unmanaged evidence collection or repairing
-        historical files. Routine Sync uses the local JSON database and workspace. Select Full Rescan to include network
-        folders. Scan the mapped information system or one immediate folder beneath <b>Organizations</b>; deeper
-        subfolders cannot be selected as a separate scope.
+        historical files. Without Full Rescan, Sync uses the local copy. Select Full Rescan to include network folders.
+        Scan the mapped information system or one immediate folder beneath <b>Organizations</b>; deeper subfolders
+        cannot be selected as a separate scope.
       </p>
       {hasPendingResults && (
         <p className="restore-warning">
           <b>Fresh Result Set:</b> Starting another Sync closes the previous review and starts a new result set. User
-          and evidence updates already applied to the local database remain available for Session Commit. Unresolved
-          files that still require action can be found again by the new scan.
+          and evidence updates already applied to the local copy remain available for the next Commit. Unresolved files
+          that still require action can be found again by the new scan.
         </p>
       )}
       <div className="form-grid">

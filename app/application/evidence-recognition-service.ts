@@ -284,7 +284,7 @@ export function recognizeEvidence(input: EvidenceRecognitionInput): RecognitionD
   if (parsed.reason) reasons.push(parsed.reason);
   if (filenameIdentity) reasons.push(`Filename identity: ${filenameIdentity.last}, ${filenameIdentity.first}.`);
   if (organization) reasons.push(`Authoritative organization: ${organization}.`);
-  if (filenameKinds.length) reasons.push(`Filename artifact markers: ${filenameKinds.join(', ')}.`);
+  if (filenameKinds.length) reasons.push(`Filename document type markers: ${filenameKinds.join(', ')}.`);
   if (filenameDate) reasons.push(`Filename date: ${filenameDate}.`);
   const contentKinds = Array.from(new Set(input.pdfArtifactKinds ?? [])),
     allKinds = Array.from(new Set([...filenameKinds, ...contentKinds]));
@@ -301,7 +301,7 @@ export function recognizeEvidence(input: EvidenceRecognitionInput): RecognitionD
   const ambiguousDate = ambiguousNumericDateToken(input.filename);
   if (ambiguousDate) vetoes.push(`Ambiguous numeric date ${ambiguousDate} requires operator review.`);
   if (filenameKinds.length > 1 || contentKinds.length > 1 || allKinds.length > 1)
-    vetoes.push(`Multiple artifact types were detected: ${allKinds.join(', ')}.`);
+    vetoes.push(`Multiple document types were detected: ${allKinds.join(', ')}.`);
   if (filenameIdentity && input.pdfIdentity && !sameIdentity(filenameIdentity, input.pdfIdentity)) {
     vetoes.push(
       `Filename identity ${filenameIdentity.last}, ${filenameIdentity.first} conflicts with PDF identity ${input.pdfIdentity.last}, ${input.pdfIdentity.first}.`
@@ -346,7 +346,7 @@ export function recognizeEvidence(input: EvidenceRecognitionInput): RecognitionD
   if (input.encryptedPdf && !strictGate)
     vetoes.push('The encrypted PDF cannot be content-validated and does not already pass the strict canonical gate.');
   if (!identity) vetoes.push('Identity is unresolved.');
-  if (!artifactKind) vetoes.push('Artifact type is unresolved.');
+  if (!artifactKind) vetoes.push('Document type is unresolved.');
   if (!date) vetoes.push('Evidence date is unresolved.');
   const proposal: RecognitionProposal = {
     identity,

@@ -117,7 +117,7 @@ test('opens an integrity-checked organization snapshot as a populated read-only 
     buffer: Buffer.from(JSON.stringify(statusPackage))
   });
   await expect(page.getByRole('dialog', {name: 'Choose Your Access'})).toBeHidden();
-  await expect(page.getByRole('heading', {name: 'E2E Information System — GOV Snapshot'})).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'E2E Information System — GOV Status File'})).toBeVisible();
   await expect(page.getByText('Shaw, Vivian A')).toBeVisible();
   await expect(page.getByText('vivian.shaw@example.test')).toBeVisible();
   await expect(page.getByText(organizationStatusTrustNote(false))).toBeVisible();
@@ -140,7 +140,7 @@ test('rejects a tampered organization snapshot and keeps the access gate closed'
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(statusPackage))
   });
-  const notification = page.getByRole('alert').filter({hasText: 'Organization status file could not be opened'});
+  const notification = page.getByRole('alert').filter({hasText: 'Organization Status File could not be opened'});
   await expect(notification).toBeVisible();
   await expect(notification).toContainText(/failed.*integrity check|integrity check.*failed/i);
   await expect(page.getByRole('dialog', {name: 'Choose Your Access'})).toBeVisible();

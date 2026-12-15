@@ -54,8 +54,8 @@ export function RecoveryCenterModal({
       <p className="eyebrow">Crash-Safe Operations</p>
       <h2>Recovery Center</h2>
       <p className="hint">
-        Shows the last protected operation, any actions waiting to be retried, and whether an earlier copy of the
-        database can be restored. Recovery never deletes evidence.
+        Shows the last protected operation, any actions waiting to be retried, and whether a previous backup of the
+        records can be restored. Recovery never deletes evidence.
       </p>
       {loading && <div className="empty">Reading Protected Recovery State…</div>}
       {error && (
@@ -73,7 +73,7 @@ export function RecoveryCenterModal({
               <b>{pending.length}</b>Waiting to Retry
             </span>
             <span>
-              <b>{catalog?.previous ? 'Available' : 'Not Yet Available'}</b>Earlier Database Copy
+              <b>{catalog?.previous ? 'Available' : 'Not Yet Available'}</b>Previous Backup
             </span>
           </div>
           {status.recoveryRun && (
@@ -131,14 +131,14 @@ export function RecoveryCenterModal({
               Retry Through Sync
             </button>
             <button type="button" disabled={!canWrite || !catalog?.previous} onClick={onRestorePrevious}>
-              Restore Earlier Database Copy
+              Restore Previous Backup
             </button>
             <button type="button" onClick={onDownload}>
               Download Recovery Report
             </button>
           </div>
           <p className="hint">
-            Restoring the earlier database copy never moves or deletes evidence. Retry Through Sync picks up where any
+            Restoring the previous backup never moves or deletes evidence. Retry Through Sync picks up where any
             unfinished actions stopped, reusing the work already done.
           </p>
         </>
@@ -202,10 +202,10 @@ export function ReconciliationModal({
   const high = issues.filter(issue => issue.severity === 'High').length;
   return (
     <>
-      <p className="eyebrow">Mapped-Folder Integrity</p>
+      <p className="eyebrow">System Folder Integrity</p>
       <h2>Reconciliation Center</h2>
       <p className="hint">
-        Reviews database-recorded evidence for file collisions, duplicate records, changed content, and conflicting
+        Reviews evidence listed in the records for file collisions, duplicate records, changed content, and conflicting
         identity, account-state, or organization data. Missing compliance requirements stay in normal reporting.
         Unrecorded files, REWORK files, and anything in Archive are ignored. No files or records are changed.
       </p>

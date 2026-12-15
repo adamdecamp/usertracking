@@ -69,8 +69,8 @@ export function ReadOnlyRecoveryPanel({
           </button>
         </div>
         <small>
-          Recovery never bypasses database, audit-chain, application-version, or exclusive-editor protections. No
-          evidence files are deleted.
+          Recovery never bypasses records, audit-chain, application-version, or Full Access protections. No evidence
+          files are deleted.
         </small>
       </div>
     </div>

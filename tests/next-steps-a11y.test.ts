@@ -101,7 +101,7 @@ test('a missing Official Email, an exception, and a disabled user each get their
   );
   assert.deepEqual(userNextSteps(user('h', 'Gone', [], {disabled: true}), asOf), {
     summary: 'This user is disabled.',
-    steps: ['No compliance action is needed unless the user is reactivated.']
+    steps: ['No compliance action is needed unless the user is re-enabled.']
   });
 });
 

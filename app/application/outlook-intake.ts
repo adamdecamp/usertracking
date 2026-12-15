@@ -116,7 +116,12 @@ export function outlookIntakeRows(result: OutlookIntakeResult): OutlookIntakeRow
     duplicates = result.skipped.filter(file => !file.held && !file.recorded && file.duplicate),
     other = result.skipped.filter(file => !file.held && !file.recorded && !file.duplicate);
   return [
-    {key: 'copied', label: 'Copied to Intake', meaning: 'Waiting for your review in Daily Sync.', files: result.saved},
+    {
+      key: 'copied',
+      label: 'Copied to Organization Folder',
+      meaning: 'Waiting for your review in Daily Sync.',
+      files: result.saved
+    },
     {
       key: 'recorded',
       label: 'Already Recorded',
@@ -234,7 +239,7 @@ export function outlookHeldFilename(
   const user = users.find(candidate => candidate.id === draft.userId);
   if (!user) return {problem: 'Choose the user this file belongs to.'};
   if (!draft.organization) return {problem: 'Choose the organization.'};
-  if (!draft.kind) return {problem: 'Choose the artifact type.'};
+  if (!draft.kind) return {problem: 'Choose the document type.'};
   if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.date)) return {problem: 'Enter the document date.'};
   if (evidenceDateIsInFuture(new Date(`${draft.date}T00:00:00Z`)))
     return {problem: 'The document date cannot be in the future.'};

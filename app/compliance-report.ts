@@ -308,15 +308,15 @@ export async function createComplianceSnapshotPdf(input: ComplianceReportInput, 
   onProgress?.('Building Privileged Type Breakdown', 6, progressTotal);
   await yieldToBrowser();
   table('Breakdown by Privileged User Type', summary.byPrivilegedType);
-  onProgress?.('Building Artifact Breakdown', 7, progressTotal);
+  onProgress?.('Building Document Breakdown', 7, progressTotal);
   await yieldToBrowser();
-  table('Breakdown by Artifact', summary.byArtifact);
+  table('Breakdown by Document Type', summary.byArtifact);
   section('Methodology and Limitations');
   text(
     `Statuses were calculated as of ${input.reportingDate} using rule set ${input.ruleSetVersion}. SAAR records are labeled Present or Missing and do not expire; Present SAARs are included in Current requirement totals. Other required artifacts become Overdue one year after the valid DDMMMYYYY filename date. Active exceptions are counted separately and do not alter the underlying Missing or Overdue status.`
   );
   text(
-    'This report is an administrative evidence snapshot. It supports audit and inspection evidence gathering but does not independently establish that technical or organizational controls are effective.',
+    'This report is an administrative evidence summary. It supports audit and inspection evidence gathering but does not independently establish that technical or organizational controls are effective.',
     9,
     {gap: 5}
   );
@@ -332,7 +332,7 @@ export async function createComplianceSnapshotPdf(input: ComplianceReportInput, 
   }
   document.setTitle(`Compliance Snapshot ${input.reportId}`);
   document.setAuthor(ascii(input.operator));
-  document.setSubject('Administrative user access and training evidence snapshot');
+  document.setSubject('Administrative user access and training evidence report');
   document.setCreator(`R.A.P.T.O.R. ${input.applicationVersion}`);
   document.setCreationDate(new Date(input.generatedAtUtc));
   onProgress?.('Finalizing PDF', 8, progressTotal);

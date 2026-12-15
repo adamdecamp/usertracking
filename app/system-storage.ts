@@ -127,7 +127,7 @@ export function trackedBackupWrite<T>(
         {
           timeoutMs,
           maxTimeoutMs: timeoutMs,
-          message: `The database and backup operation did not finish within ${limit}. The write queue was released; verify storage before making another change.`,
+          message: `The records and backup operation did not finish within ${limit}. The write queue was released; verify storage before making another change.`,
           signal: externalSignal
         }
       )
@@ -150,7 +150,7 @@ export async function releaseLease(root: StorageRoot, sessionId: string, signal?
 export function warnAuditFailure(ok: boolean) {
   if (!ok)
     notify(
-      `The action completed, but the tamper-evident audit log could not be verified or extended. Stop making changes and check the mapped shared folder.${lastAuditError ? `\n\nDetails: ${lastAuditError}` : ''}`,
+      `The action completed, but the tamper-evident audit log could not be verified or extended. Stop making changes and check the system folder.${lastAuditError ? `\n\nDetails: ${lastAuditError}` : ''}`,
       'error',
       'Audit Log Needs Attention'
     );
@@ -347,7 +347,7 @@ export async function readVerifiedBackup(root: FileSystemDirectoryHandle, filena
   const envelope = await verifyStoredBackupSnapshot(bytes, filename, expected),
     normalized = decodeTrackerManifest(envelope.database);
   if (!normalized || normalized.systems.length !== 1 || normalized.systems[0].id !== systemId)
-    throw new Error('The backup does not contain a valid snapshot for the selected information system.');
+    throw new Error('The backup does not contain valid records for the selected information system.');
   return {created: envelope.created, contentHash: envelope.contentHash, data: stripDemoData(normalized)};
 }
 export async function listRestoreCandidates(root: FileSystemDirectoryHandle, systemId: string) {

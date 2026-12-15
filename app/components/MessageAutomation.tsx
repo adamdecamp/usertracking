@@ -331,7 +331,7 @@ export function MessageAutomation({
       notify(
         `Map the system folder before opening this draft so its audit record can be written: ${unmapped.map(systemId => systems.find(system => system.id === systemId)?.name ?? systemId).join(', ')}.`,
         'warning',
-        'Mapped Folder Required'
+        'System Folder Required'
       );
       return;
     }
@@ -359,7 +359,7 @@ export function MessageAutomation({
         const root = rootFor(systemId)!;
         if (!sessionId)
           throw new Error(
-            `${systems.find(system => system.id === systemId)?.name ?? systemId} cannot be locked without an active session.`
+            `${systems.find(system => system.id === systemId)?.name ?? systemId} cannot take Full Access without an active session.`
           );
         const lease = await acquireLease(root, sessionId);
         if (!lease.acquired)
@@ -425,7 +425,7 @@ export function MessageAutomation({
       for (const lease of temporaryLeases.reverse())
         await releaseLease(lease.root, sessionId).catch(async error => {
           const reported = await reportOperationalError(
-            `Temporary notification lease release failed for ${lease.systemId}.`,
+            `Temporary Full Access for ${lease.systemId} could not be released after the notification draft.`,
             error,
             lease.systemId
           );
@@ -470,7 +470,7 @@ export function MessageAutomation({
           </select>
         </label>
         <label>
-          Artifact Type
+          Document Type
           <select value={selectedKind} disabled={view === 'all'} onChange={e => setKind(e.target.value)}>
             {availableKinds.map(k => (
               <option key={k}>{k}</option>
@@ -541,7 +541,7 @@ export function MessageAutomation({
           </label>
           <p className="hint">
             {allDocuments
-              ? 'Each batch and notice covers every overdue or missing document of each user, not only the artifact type selected above. Documents under an active exception are left out.'
+              ? 'Each batch and notice covers every overdue or missing document of each user, not only the document type selected above. Documents under an active exception are left out.'
               : `Each batch and notice covers only ${stateDescription} ${selectedKind}.`}
           </p>
           <section className="change-box" aria-label="Email Each Organization's Users">
@@ -611,8 +611,8 @@ export function MessageAutomation({
             <section className="change-box">
               <strong>Share Status with Organization Contacts</strong>
               <p className="hint">
-                Email each organization its Compliance Snapshot, spreadsheet, or status file, addressed to its ISSM and
-                ISSO, or to its group email when it has one.
+                Email each organization its Compliance Snapshot, spreadsheet, or Organization Status File, addressed to
+                its ISSM and ISSO, or to its group email when it has one.
               </p>
               <div className="message-actions">
                 <button type="button" onClick={onShareWithOrganizations}>

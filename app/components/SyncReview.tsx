@@ -358,11 +358,11 @@ export function SyncReview({
       )}
       {pending.reactivationCandidates.length > 0 && (
         <>
-          <h3>Reactivation Approval Required</h3>
+          <h3>Re-enable Approval Required</h3>
           <p className="hint">
             Sync found an active SAAR dated later than the account&apos;s recorded disabled SAAR. The user remains
-            Disabled unless an operator selects Approve Reactivation. Supporting-document updates are independent and
-            may still update the disabled user&apos;s compliance dates.
+            Disabled unless an operator selects Approve Re-enable. Supporting-document updates are independent and may
+            still update the disabled user&apos;s compliance dates.
           </p>
           <div className="sync-review-list">
             {pending.reactivationCandidates.map(item => (
@@ -373,7 +373,7 @@ export function SyncReview({
                   onChange={event => toggleReactivation(item, event.target.checked)}
                 />
                 <span>
-                  <strong>Approve Reactivation · {item.userLabel}</strong>
+                  <strong>Approve Re-enable · {item.userLabel}</strong>
                   <small>
                     {item.filename}
                     <br />
@@ -697,10 +697,9 @@ export function SyncReview({
         <>
           <h3>Loose PDF Compression Selection</h3>
           <p className="hint">
-            A validated loose PDF entering the User Directory database is compressed automatically and cannot be
-            deselected. Other valid loose PDFs remain optional. REWORK files and Archive folders are excluded. Each
-            created ZIP is validated before its original PDF is deleted; a failed validation leaves the original PDF
-            unchanged.
+            A validated loose PDF entering the records is compressed automatically and cannot be deselected. Other valid
+            loose PDFs remain optional. REWORK files and Archive folders are excluded. Each created ZIP is validated
+            before its original PDF is deleted; a failed validation leaves the original PDF unchanged.
           </p>
           <div className="message-actions">
             <button disabled={!zipPageIds.length} onClick={togglePageZips}>
@@ -730,7 +729,7 @@ export function SyncReview({
                       {automatic && (
                         <>
                           <br />
-                          Automatic: this validated PDF is being entered into the database.
+                          Automatic: this validated PDF is being entered into the records.
                         </>
                       )}
                     </small>
@@ -821,11 +820,11 @@ export function SyncReview({
       )}
       {pending.externalSharedAdditions.length > 0 && (
         <>
-          <h3>Shared-Drive Additions Require Review</h3>
+          <h3>System Folder Additions Require Review</h3>
           <p className="restore-warning">
-            These files were found directly on the shared drive without a matching R.A.P.T.O.R. publication receipt.
-            They were preserved and validated, but the operator should confirm who added them and whether they belong in
-            the system record.
+            These files were found directly in the system folder without a matching R.A.P.T.O.R. Commit receipt. They
+            were preserved and validated, but the operator should confirm who added them and whether they belong in the
+            system record.
           </p>
           <div className="unmatched-list">
             {externalIssuePage.items.map(item => (
@@ -839,7 +838,7 @@ export function SyncReview({
       )}
       {hasIssues && issueView === 'menu' && (
         <p className="cleanup-menu-hint">
-          Select a Sync issue category to view its details. Shared-drive additions are listed above because they always
+          Select a Sync issue category to view its details. System folder additions are listed above because they always
           require operator awareness.
         </p>
       )}
@@ -847,7 +846,7 @@ export function SyncReview({
         <>
           <h3>Identity Conflicts — Automatic Matching Blocked</h3>
           <p className="hint">
-            These identities are intentionally excluded from automatic user creation and artifact matching. Reconcile
+            These identities are intentionally excluded from automatic user creation and document matching. Reconcile
             the duplicate or conflicting records, then run Sync again.
           </p>
           <div className="reconciliation-list">
@@ -915,7 +914,7 @@ export function SyncReview({
           <CleanupPagination {...saarIssuePage} onPage={setIssuePage} />
         </>
       )}
-      <h3>Matched Artifact Updates</h3>
+      <h3>Matched Document Updates</h3>
       <div className="sync-review-list">
         {matchedPage.items.map(candidate => {
           const user = userById.get(candidate.userId),
@@ -944,7 +943,7 @@ export function SyncReview({
               />
               <span>
                 <strong>
-                  Matched User Profile: {user?.last}, {user?.first} · {user?.organization} ·{' '}
+                  Matched User Record: {user?.last}, {user?.first} · {user?.organization} ·{' '}
                   {user?.email || 'Official Email Missing'} · {candidate.kind}
                 </strong>
                 <small>
@@ -958,14 +957,14 @@ export function SyncReview({
             </label>
           );
         })}
-        {matchedCandidates.length === 0 && <div className="empty">No new matched artifact updates were found.</div>}
+        {matchedCandidates.length === 0 && <div className="empty">No new matched document updates were found.</div>}
       </div>
       {matchedPage.pageCount > 1 && <CleanupPagination {...matchedPage} onPage={setMatchedListPage} />}
       {issueView === 'unmatched' && pending.unmatched.length > 0 && (
         <>
           <h3>Unmatched Supporting Evidence Files</h3>
           <p className="hint">
-            These files could not seed a user because a valid Last_First identity, recognized artifact type, date, or
+            These files could not seed a user because a valid Last_First identity, recognized document type, date, or
             unambiguous organization folder was unavailable.
           </p>
           <div className="unmatched-list">
@@ -989,7 +988,7 @@ export function SyncReview({
           <h3>Timed Out or Bypassed Files</h3>
           <p className="hint">
             Network delay or a per-file safety limit prevented these files from completing validation. They were not
-            added to the database and were not silently ignored. Review the path and run a targeted organization Sync to
+            added to the records and were not silently ignored. Review the path and run a targeted organization Sync to
             retry them.
           </p>
           <div className="unmatched-list">
@@ -1006,7 +1005,7 @@ export function SyncReview({
         <>
           <h3>Rejected Files</h3>
           <p className="hint">
-            Rejected files are not added to the database. Replace them with a readable PDF or a safe ZIP containing
+            Rejected files are not added to the records. Replace them with a readable PDF or a safe ZIP containing
             exactly one PDF.
           </p>
           <div className="unmatched-list">

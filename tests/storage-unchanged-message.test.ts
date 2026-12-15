@@ -10,6 +10,6 @@ test('a save with nothing new does not suggest that saved changes were published
   assert.ok(!page.includes("'Local working database is unchanged.'"));
   assert.match(
     page,
-    /result\.unchanged\?'No new changes to save\. Changes already saved locally are published by Commit Session or Log Off\.'/
+    /result\.unchanged\?'No new changes to save\. Changes already saved on this computer reach the system folder at Commit Session or Log Off\.'/
   );
 });

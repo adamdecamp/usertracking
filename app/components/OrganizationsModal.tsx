@@ -110,7 +110,7 @@ function OrganizationsModal({
   }
   return (
     <>
-      <p className="eyebrow">Mapped Folder Administration</p>
+      <p className="eyebrow">System Folder Administration</p>
       <h2>Manage Organizations</h2>
       <p className="hint">
         Organization folders are stored under <b>Organizations</b> in this information system. Document-type folders

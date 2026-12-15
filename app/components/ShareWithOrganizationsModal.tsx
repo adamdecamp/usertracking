@@ -93,7 +93,7 @@ export function ShareWithOrganizationsModal({
   /** Opens one Outlook draft per organization with its own attachment; each is audited before it opens. */
   async function emailEach(kind: 'csv' | 'status') {
     if (!services.mapped(system.id)) {
-      setMessage('Map this information system folder before emailing organizations so each export can be audited.');
+      setMessage('Map the system folder before emailing organizations so each export can be audited.');
       return;
     }
     setBusy(true);
@@ -252,7 +252,7 @@ export function ShareWithOrganizationsModal({
         <section className="change-box">
           <strong>Organization Status File</strong>
           <p className="hint">
-            A read-only file for an organization&apos;s ISSO to open in R.A.P.T.O.R. without access to the shared
+            A read-only file for an organization&apos;s ISSO to open in R.A.P.T.O.R. without access to the system
             folder. Email it to give each organization its own file, addressed to its ISSM and ISSO; to encrypt a file
             with a passphrase, create it for one organization.{emailHint}
             {groupHint}

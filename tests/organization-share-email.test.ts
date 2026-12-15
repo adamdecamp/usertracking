@@ -148,7 +148,7 @@ test('each organization gets its own Status File with its active and disabled us
     payload.generatedAtUtc,
     false
   );
-  assert.equal(email.subject, 'For Review — Test System — User Status Snapshot — GOV');
+  assert.equal(email.subject, 'For Review — Test System — Organization Status File — GOV');
   assert.match(email.body, /contains 3 user records \(2 active and 1 disabled\)/);
   assert.doesNotMatch(email.body, /passphrase/);
   assert.match(

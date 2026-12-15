@@ -145,7 +145,7 @@ export function RenamerReviewCard({
       )}
       {!!item.candidates?.length && (
         <fieldset className="renamer-evidence">
-          <legend>Top Candidate Profiles</legend>
+          <legend>Top Candidate User Records</legend>
           {item.candidates.slice(0, 3).map((candidate, index) => (
             <label key={candidate.userId}>
               <input
@@ -254,13 +254,13 @@ export function RecognitionAliasPanel() {
             }
           />
           <select
-            aria-label={`Artifact type for ${alias.originalFilename}`}
+            aria-label={`Document type for ${alias.originalFilename}`}
             value={alias.artifactKind ?? ''}
             onChange={event =>
               onEdit(alias, {organization: alias.organization, artifactKind: event.target.value, userId: alias.userId})
             }
           >
-            <option value="">No Artifact Type</option>
+            <option value="">No Document Type</option>
             {artifactKinds.map(kind => (
               <option key={kind}>{kind}</option>
             ))}

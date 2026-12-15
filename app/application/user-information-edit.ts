@@ -82,7 +82,7 @@ export function userInformationEditNotice(
   renameQueued = false
 ) {
   const queued = renameQueued
-    ? 'The user information is saved. Associated evidence files are renamed to match at the next Session Commit.'
+    ? 'The user information is saved. Associated evidence files are renamed to match at the next Commit.'
     : '';
   if (issueCount || duplicateDetail)
     return {

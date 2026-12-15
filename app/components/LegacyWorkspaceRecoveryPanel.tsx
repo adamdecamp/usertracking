@@ -48,7 +48,7 @@ export function LegacyWorkspaceRecoveryPanel({
     try {
       await onRecovered(await resetLegacyWorkspaceRecovery(storageId, logicalSystemId));
     } catch (value) {
-      setError(value instanceof Error ? value.message : 'The protected workspace could not be recovered.');
+      setError(value instanceof Error ? value.message : 'The protected local copy could not be recovered.');
     } finally {
       setBusy('');
     }
@@ -59,7 +59,7 @@ export function LegacyWorkspaceRecoveryPanel({
     try {
       await onContinueReadOnly();
     } catch (value) {
-      setError(value instanceof Error ? value.message : 'R.A.P.T.O.R. could not continue in Read-Only mode.');
+      setError(value instanceof Error ? value.message : 'R.A.P.T.O.R. could not continue in Read-Only Access.');
     } finally {
       setBusy('');
     }
@@ -75,10 +75,10 @@ export function LegacyWorkspaceRecoveryPanel({
         aria-labelledby="legacy-recovery-title"
       >
         <p className="eyebrow">Protected Local Recovery</p>
-        <h2 id="legacy-recovery-title">Recover Legacy Workspace</h2>
+        <h2 id="legacy-recovery-title">Recover Legacy Local Copy</h2>
         <p>
           This computer has unsent local changes from an older R.A.P.T.O.R. release, and another operator has since
-          updated the verified shared master. R.A.P.T.O.R. blocked a stale overwrite.
+          updated the verified records in the system folder. R.A.P.T.O.R. blocked a stale overwrite.
         </p>
         <div className="notice">
           <strong>{status.systemName}</strong>
@@ -86,15 +86,17 @@ export function LegacyWorkspaceRecoveryPanel({
           {status.userCount} local user record{status.userCount === 1 ? '' : 's'} · Last local save{' '}
           {status.savedAtUtc ? new Date(status.savedAtUtc).toLocaleString() : 'Unknown'}
           <br />
-          <small>Shared database and evidence files will not be changed by either recovery option.</small>
+          <small>
+            The records and evidence files in the system folder will not be changed by either recovery option.
+          </small>
         </div>
         <h3>1. Preserve For Review</h3>
         <p>
-          Create a SHA-256-verified local ZIP containing the stale local database and recovery details. Evidence remains
-          preserved in the protected local workspace.
+          Create a SHA-256-verified local ZIP containing the stale local copy and recovery details. Evidence remains
+          preserved in protected local storage on this computer.
         </p>
         <button type="button" disabled={!!busy} onClick={() => void runExport()}>
-          {busy === 'export' ? 'Creating Review Package…' : 'Export Preserved Workspace For Review'}
+          {busy === 'export' ? 'Creating Review Package…' : 'Export Preserved Local Copy For Review'}
         </button>
         {reviewPackage && (
           <p className="success">
@@ -105,9 +107,9 @@ export function LegacyWorkspaceRecoveryPanel({
         )}
         <h3>2. Back Up And Reset</h3>
         <p>
-          This creates another verified review package, moves the entire stale workspace into the protected local
-          recovery archive, and initializes a fresh workspace from the newest verified shared master. No files are
-          automatically deleted.
+          This creates another verified review package, moves the entire stale local copy into the protected local
+          recovery archive, and creates a fresh local copy from the newest verified records in the system folder. No
+          files are automatically deleted.
         </p>
         <label>
           Type <strong>BACK UP AND RESET</strong> to continue
@@ -133,12 +135,12 @@ export function LegacyWorkspaceRecoveryPanel({
             disabled={!!busy || confirmation !== 'BACK UP AND RESET'}
             onClick={() => void runReset()}
           >
-            {busy === 'reset' ? 'Recovering Workspace…' : 'Back Up And Discard Stale Workspace'}
+            {busy === 'reset' ? 'Recovering Local Copy…' : 'Back Up And Discard Stale Local Copy'}
           </button>
         </div>
         <small>
-          The exclusive Full Access lock remains held while this recovery panel is open. The action is recorded in the
-          shared tamper-evident audit log.
+          Full Access remains held while this recovery panel is open. The action is recorded in the shared
+          tamper-evident audit log.
         </small>
       </div>
     </div>

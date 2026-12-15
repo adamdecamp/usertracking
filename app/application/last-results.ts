@@ -241,7 +241,7 @@ export function syncReviewCounts(review: SavedSyncReviewBody) {
     ['Evidence Matches', review.candidates.length],
     ['New Users', review.newUsers.length],
     ['Disables From SAAR Status', review.disabledStatusUpdates.length],
-    ['Reactivations', review.reactivationCandidates.length],
+    ['Re-enable Approval Required', review.reactivationCandidates.length],
     ['Archive', review.archiveCandidates.length],
     ['Compress', review.zipCandidates.length],
     ['Rework', review.reworkCandidates.length],
@@ -253,7 +253,7 @@ export function syncReviewCounts(review: SavedSyncReviewBody) {
 export const syncReviewItemCount = (review: SavedSyncReviewBody) =>
   syncReviewCounts(review).reduce((total, [label, value]) => (label === 'Rejected Files' ? total : total + value), 0);
 export const savedResultLabel = (review: SavedSyncReviewBody) =>
-  review.fullRescan ? 'Full Scan Review' : 'Sync Review';
+  review.fullRescan ? 'Full Rescan Review' : 'Sync Review';
 const savedTime = (value: string) => new Date(value).toLocaleString([], {dateStyle: 'short', timeStyle: 'short'});
 
 /** One logon notice describing what can be reopened; empty when nothing is saved. */

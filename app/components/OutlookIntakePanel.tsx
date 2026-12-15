@@ -110,7 +110,7 @@ export function OutlookIntakePanel({
     <section className="outlook-intake" aria-label="Evidence from Outlook">
       <h3>Evidence from Outlook</h3>
       <p className="hint">
-        Copies correctly named PDF attachments from the period you choose into organization intake, only from senders
+        Copies correctly named PDF attachments from the period you choose into organization folders, only from senders
         whose Official Email belongs to a user in this system. Anything that does not match is listed under Needs
         Attention for you to correct or dismiss. Outlook is only read: nothing is moved, deleted, or sent. Requires
         classic desktop Outlook.

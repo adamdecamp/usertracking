@@ -230,7 +230,7 @@ export function DocumentRenamerModal({
             total: candidates.length,
             unit: 'files',
             state: 'complete',
-            detail: 'The resumable queue is stored in the mapped system folder.'
+            detail: 'The resumable queue is stored in the system folder.'
           });
           return;
         }

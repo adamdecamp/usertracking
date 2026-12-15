@@ -39,7 +39,7 @@ test('offers only entire-system or immediate-organization Sync scope', () => {
   );
   assert.match(syncUi, /Full Rescan — Inspect Active Document Folders and Ignore Cached Validation/);
   assert.match(page, /dailyIncomingOnly=!legacyImport&&!forceFull/);
-  assert.match(page, /Checking organization-root intake files, including REWORK files/);
+  assert.match(page, /Checking new files at the top of each organization folder, including REWORK files/);
   assert.doesNotMatch(page, /onClick=\{\(\)=>void sync\(true\)\}/);
 });
 
@@ -90,7 +90,10 @@ test('Daily Sync retains renaming while same-year supporting discovery applies t
     /syncRenamerCandidates=scanResult\.evidence\.filter\(item=>shouldReadPdfForFilenameNormalization\(syncMode,item\.unchanged\)/
   );
   assert.match(syncFlow, /saarPreparations=legacyImport\?/);
-  assert.match(syncFlow, /sameYearSupportingEvidenceEligible\(item\.filename,scanDate,complianceTimeZoneFor\(sourceSystem\.id\)\)/);
+  assert.match(
+    syncFlow,
+    /sameYearSupportingEvidenceEligible\(item\.filename,scanDate,complianceTimeZoneFor\(sourceSystem\.id\)\)/
+  );
   assert.doesNotMatch(syncFlow, /if\(legacyImport\)\{for\(const item of activeEvidence\)/);
   assert.match(syncFlow, /requiresSaarFormClassification\(item\.filename\)&&\(legacyImport\|\|!item\.unchanged/);
 });

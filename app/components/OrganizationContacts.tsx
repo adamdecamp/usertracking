@@ -126,7 +126,7 @@ export function OrganizationContacts({
     if (
       await requestConfirmation({
         title: `Remove ${contact.position} ${contact.name}?`,
-        summary: `${contact.name} is removed from the ${contact.organization} contacts. The removal is saved to the database and audited.`,
+        summary: `${contact.name} is removed from the ${contact.organization} contacts. The removal is saved to the local copy and audited.`,
         confirmLabel: 'Remove Contact',
         danger: true
       })
@@ -156,8 +156,8 @@ export function OrganizationContacts({
       ) : (
         <p className="hint">
           Record who to contact for each organization. Choose a standard position or <b>Other</b> to create your own;
-          custom positions are offered for every organization in this system. Changes are saved to the database,
-          audited, and included in the next Session Commit.
+          custom positions are offered for every organization in this system. Changes are saved to the local copy,
+          audited, and included in the next Commit.
         </p>
       )}
       <div className="directory-actions">

@@ -92,7 +92,7 @@ export function ComplianceReportModal({
       const missingMappings = systemIds.filter(systemId => !rootFor(systemId));
       if (missingMappings.length)
         throw new Error(
-          `Map the shared folder for: ${missingMappings.map(id => systems.find(system => system.id === id)?.name ?? id).join(', ')}.`
+          `Map the system folder for: ${missingMappings.map(id => systems.find(system => system.id === id)?.name ?? id).join(', ')}.`
         );
       const {createComplianceSnapshotPdf} = await import('../compliance-report'),
         systemsById = new Map(systems.map(system => [system.id, system])),

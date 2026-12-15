@@ -15,7 +15,7 @@ test('Verified Sync isolates per-file provenance failures and commits successful
   );
   assert.match(apply, /remainingNewUsers=\[\.\.\.newDiscoveries\.filter/);
   assert.match(apply, /\.\.\.matchedDiscoveryRemaining/);
-  assert.match(apply, /current Sync review and Clean Up actions were preserved/);
+  assert.match(apply, /Your Sync review and Clean Up actions were kept/);
 });
 
 test('a partial verification failure leaves the scan index retryable', () => {
@@ -30,7 +30,7 @@ test('Sync reads SAAR designation for every existing record and applies a missin
     page,
     /read\.designation\?withSaarDesignationAffiliation\(existing\.affiliatedOrganizations,read\.designation\)/
   );
-  assert.match(page, /Official Email belongs to another User Directory record/);
+  assert.match(page, /Official Email belongs to another user record/);
   assert.match(page, /\.\.\.\(detectedEmail\?\{email:detectedEmail\}:\{\}\)/);
   assert.match(apply, /email=matches\.find\(match=>match\.email\)\?\.email\?\?user\.email/);
   assert.match(page, /Official Email Detected/);

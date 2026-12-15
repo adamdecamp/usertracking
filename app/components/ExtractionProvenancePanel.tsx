@@ -2,7 +2,7 @@ import type {UserExtractionProvenance} from '../domain/tracker-models';
 
 const labels: Record<keyof UserExtractionProvenance, string> = {
   identity: 'Name',
-  organization: 'Storage Organization',
+  organization: 'Organization',
   officialEmail: 'Official Email',
   designation: 'Designation',
   accountType: 'Account Type'
@@ -24,7 +24,7 @@ export function ExtractionProvenancePanel({
     return (
       <section className={boxClass}>
         {heading}
-        <p className="hint">Organization snapshots do not include source metadata.</p>
+        <p className="hint">Organization Status Files do not include source metadata.</p>
       </section>
     );
   const entries = (

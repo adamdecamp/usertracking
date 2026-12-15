@@ -3,10 +3,10 @@ import type {StorageVerificationResponse} from '../infrastructure/portable-contr
 export function verificationSessionNotice(result: StorageVerificationResponse) {
   return [
     result.workspaceRebased
-      ? 'This computer’s protected non-conflicting changes were reconciled with the latest shared master before Full Access opened.'
+      ? 'This computer’s protected changes that did not conflict were combined with the latest records in the system folder before Full Access opened.'
       : '',
     result.workspaceResumed && !result.workspaceRebased
-      ? 'The protected local Full Access workspace was resumed after verification.'
+      ? 'The protected local copy from the last Full Access session was resumed after verification.'
       : '',
     result.backupRecoveryWarning ?? ''
   ]

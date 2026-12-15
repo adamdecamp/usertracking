@@ -106,7 +106,7 @@ export function userInformationEditConflicts(
     : undefined;
   const messages = [
     identity
-      ? `Another User Record already has this name and storage organization (${identity.last}, ${identity.first} · ${identity.organization}).`
+      ? `Another User Record already has this name and organization (${identity.last}, ${identity.first} · ${identity.organization}).`
       : undefined,
     emailOwner
       ? `Another User Record already uses this Official Email (${emailOwner.last}, ${emailOwner.first} · ${emailOwner.organization}).`
@@ -211,7 +211,7 @@ export function possibleDuplicateUserIssues(users: UserRecord[]): Reconciliation
       category: 'Duplicate Identity',
       severity: 'High',
       summary: `${group[0].last}, ${group[0].first} has ${group.length} records in ${group[0].organization}`,
-      detail: `Exact Last Name, First Name, and storage organization match. Records: ${group.map(user => `${user.email || 'Official Email Missing'} · ${user.disabled ? 'Disabled' : 'Active'}`).join(' | ')}. Operator review is required; Reconciliation made no changes.`
+      detail: `Exact Last Name, First Name, and Organization match. Records: ${group.map(user => `${user.email || 'Official Email Missing'} · ${user.disabled ? 'Disabled' : 'Active'}`).join(' | ')}. Operator review is required; Reconciliation made no changes.`
     }));
   const exactEmail = Array.from(emailGroups.entries())
     .filter(([, group]) => group.length > 1)
@@ -230,7 +230,7 @@ export function possibleDuplicateUserIssues(users: UserRecord[]): Reconciliation
     category: 'Possible Duplicate User',
     severity: 'Medium',
     summary: `${finding.left.last}, ${finding.left.first} may be the same person as ${finding.right.last}, ${finding.right.first}`,
-    detail: `${finding.reason}. Profile 1: ${finding.left.organization} · ${finding.left.email || 'Official Email Missing'} · ${finding.left.disabled ? 'Disabled' : 'Active'}. Profile 2: ${finding.right.organization} · ${finding.right.email || 'Official Email Missing'} · ${finding.right.disabled ? 'Disabled' : 'Active'}. Operator confirmation is required; Reconciliation made no changes.`
+    detail: `${finding.reason}. User record 1: ${finding.left.organization} · ${finding.left.email || 'Official Email Missing'} · ${finding.left.disabled ? 'Disabled' : 'Active'}. User record 2: ${finding.right.organization} · ${finding.right.email || 'Official Email Missing'} · ${finding.right.disabled ? 'Disabled' : 'Active'}. Operator confirmation is required; Reconciliation made no changes.`
   }));
   return [...exactIdentity, ...exactEmail, ...possible];
 }

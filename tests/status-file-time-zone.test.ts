@@ -57,7 +57,10 @@ test('a status file from a system without its own zone is unchanged, and a damag
   const created = await createOrganizationStatusPackage(organizationStatusPayload(system, users, 'GOV', asOf));
   const zoned = structuredClone(created) as {payload: {system: {timeZone: unknown}}};
   zoned.payload.system.timeZone = 'Not/AZone';
-  await assert.rejects(parseOrganizationStatusPackage(JSON.stringify(zoned)), /time zone in this snapshot is invalid/);
+  await assert.rejects(
+    parseOrganizationStatusPackage(JSON.stringify(zoned)),
+    /time zone in this status file is invalid/
+  );
   const edited = structuredClone(created) as {payload: {system: {timeZone: string}}};
   edited.payload.system.timeZone = 'UTC';
   await assert.rejects(

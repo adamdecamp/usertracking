@@ -14,7 +14,7 @@ const matchApplication = readSource(
 
 test('Sync requires operator review before a similar identity can create or update a profile', () => {
   assert.match(page, /possibleExistingUserMatches\(item\.record,sourceUsers\)/);
-  assert.match(identityReview, /Select An Existing Profile Or Confirm A New User/);
+  assert.match(identityReview, /Select an Existing User Record or Confirm a New User/);
   assert.match(identityReview, /None Of These — Create A New User/);
   assert.match(identityReview, /Nothing is matched automatically; an operator must choose/);
   assert.match(workflowTypes, /possibleMatches\?:PossibleExistingUserMatch\[\]/);
@@ -24,8 +24,8 @@ test('Sync requires operator review before a similar identity can create or upda
 test('operator-confirmed identity matching relabels evidence and displays the destination profile', () => {
   assert.match(page, /applyConfirmedUserMatches/);
   assert.match(matchApplication, /relabel\(item\.record,\{\.\.\.target,roles:item\.record\.roles/);
-  assert.match(identityReview, /Matched User Profile:/);
-  assert.match(page, /operator-confirmed existing profile match/);
+  assert.match(identityReview, /Matched User Record:/);
+  assert.match(page, /confirmed user record match/);
 });
 
 test('Reconciliation includes possible duplicate-user analysis without changing records', () => {

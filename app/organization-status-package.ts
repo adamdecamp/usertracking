@@ -23,8 +23,8 @@ export const organizationStatusKdfIterations = 600_000;
  */
 export function organizationStatusTrustNote(encrypted: boolean) {
   return encrypted
-    ? 'Encrypted snapshot; its passphrase also confirms it was not altered. Evidence files are not included.'
-    : 'Snapshot checked for file damage. It does not prove who created it; use an encrypted snapshot when that matters. Evidence files are not included.';
+    ? 'Encrypted status file; its passphrase also confirms it was not altered. Evidence files are not included.'
+    : 'Status file checked for file damage. It does not prove who created it; use an encrypted status file when that matters. Evidence files are not included.';
 }
 
 export type OrganizationStatusArtifact = {kind: string; filename: string};
@@ -175,7 +175,7 @@ export async function parseOrganizationStatusPackage(
   try {
     input = JSON.parse(text);
   } catch {
-    throw new Error('The selected file is not valid JSON.');
+    throw new Error('The selected file is not a readable organization status file.');
   }
   if (!input || typeof input !== 'object')
     throw new Error('The selected file is not a R.A.P.T.O.R. organization status package.');
@@ -243,12 +243,12 @@ export async function parseOrganizationStatusPackage(
       artifacts = Array.isArray(user.artifacts)
         ? user.artifacts.slice(0, 100).map((artifact, artifactIndex) => {
             if (!artifact || typeof artifact !== 'object')
-              throw new Error(`Artifact ${artifactIndex + 1} for user ${index + 1} is invalid.`);
+              throw new Error(`Document ${artifactIndex + 1} for user ${index + 1} is invalid.`);
             const evidence = artifact as Record<string, unknown>,
               kind = clean(evidence.kind, 100),
               filename = clean(evidence.filename, 500);
             if (!kind || !filename)
-              throw new Error(`Artifact ${artifactIndex + 1} for user ${index + 1} is incomplete.`);
+              throw new Error(`Document ${artifactIndex + 1} for user ${index + 1} is incomplete.`);
             return {kind, filename};
           })
         : [],
@@ -309,7 +309,7 @@ export async function parseOrganizationStatusPackage(
     actual = clean(record.contentSha256, 64).toLowerCase();
   if (actual !== expected)
     throw new Error(
-      'The organization status file failed its SHA-256 integrity check. Export it again from the authoritative R.A.P.T.O.R. database.'
+      'The organization status file failed its SHA-256 integrity check. Export it again from the authoritative R.A.P.T.O.R. records.'
     );
   return {payload, contentSha256: actual};
 }
@@ -318,6 +318,6 @@ export async function parseOrganizationStatusPackage(
 function statusSystemTimeZone(system: Record<string, unknown>): Pick<OrganizationStatusSystem, 'timeZone'> {
   if (system.timeZone === undefined) return {};
   if (!isValidTimeZone(system.timeZone))
-    throw new Error('The information system’s time zone in this snapshot is invalid.');
+    throw new Error('The information system’s time zone in this status file is invalid.');
   return {timeZone: system.timeZone};
 }

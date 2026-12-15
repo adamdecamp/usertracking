@@ -43,9 +43,9 @@ export function RestoreModal({
       <p className="eyebrow">Verified Recovery</p>
       <h2>Restore Backup</h2>
       <p className="hint">
-        Select a full database snapshot. Its SHA-256 checksum and internal content hash are verified again immediately
-        before restoration. Run the non-destructive drill first to reconstruct and validate the snapshot entirely in
-        memory without changing live records.
+        Select a full backup. Its SHA-256 checksum and internal content hash are verified again immediately before
+        restoration. Run the non-destructive drill first to reconstruct and validate the backup entirely in memory
+        without changing live records.
       </p>
       {loading ? (
         <div className="empty">Verifying Available Backups…</div>
@@ -99,8 +99,8 @@ export function RestoreModal({
         {drillLoading ? 'Running Non-Destructive Drill…' : 'Run Non-Destructive Restore Drill'}
       </button>
       <p className="restore-warning">
-        Restoring replaces the selected system&apos;s current database records with the chosen snapshot. Evidence files
-        are not deleted.
+        Restoring replaces the selected system&apos;s current records with the chosen backup. Evidence files are not
+        deleted.
       </p>
       <button
         className="primary full"

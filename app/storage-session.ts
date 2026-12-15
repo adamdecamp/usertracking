@@ -102,7 +102,7 @@ export async function waitForPortableStorageIdle(
     if (!storageWorkInProgress(local.activeStorageRequests, launcher)) return;
     if (Date.now() - started >= timeoutMs)
       throw new OperationTimeoutError(
-        `The active storage operation did not finish within ${Math.ceil(timeoutMs / 60000)} minutes. The protected local workspace remains available for recovery on the next launch.`
+        `The active storage operation did not finish within ${Math.ceil(timeoutMs / 60000)} minutes. The protected local copy remains available for recovery on the next launch.`
       );
     onWaiting(launcher.activeOperation || local.activeOperation || 'verified storage operation');
     await new Promise(resolve => window.setTimeout(resolve, 2000));
@@ -209,7 +209,7 @@ export async function readLease(root: StorageRoot) {
     const directory = await browserOperationalDirectory(root),
       handle = await directory.getFileHandle(leaseFile),
       file = await handle.getFile();
-    if (file.size > 16 * 1024) throw new Error('Session lease exceeds the size limit.');
+    if (file.size > 16 * 1024) throw new Error('The Full Access session file exceeds the size limit.');
     const value = JSON.parse(await file.text()) as Partial<SessionLease>;
     if (
       typeof value.sessionId === 'string' &&

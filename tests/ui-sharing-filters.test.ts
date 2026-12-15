@@ -52,12 +52,12 @@ test('quick views start from the default filters and the less-used filters sit u
     'Search User Directory',
     'User Compliance Filter',
     'Compliance Status Filter',
-    'Storage Organization Filter'
+    'Organization Filter'
   ])
     assert.ok(visible.includes(`aria-label="${label}"`), `${label} is always visible`);
   for (const label of [
     'User Status Filter',
-    'Artifact Filter',
+    'Document Filter',
     'Role Filter',
     'Privileged User Type Filter',
     'SAAR Status Filter',
