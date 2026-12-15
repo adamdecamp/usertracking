@@ -133,7 +133,7 @@ test('Sync organizes and renames through the batch endpoints', () => {
   );
   assert.match(
     page,
-    /normalizeEvidenceDateBatch\(h,batch\.map\(item=>\(\{candidate:item,target:plan\.targets\.get\(item\.id\)!\}\)\),signal\)/
+    /normalizeEvidenceDateBatch\(h,batch\.map\(item=>\(\{candidate:item,target:requiredMapValue\(plan\.targets,item\.id,'The rename target'\)\}\)\),signal\)/
   );
   assert.equal((page.match(/beforeBatch:\(\)=>throwIfSyncCancelled\(controller\.signal\)/g) ?? []).length, 3);
   assert.doesNotMatch(page, /withStorageMutationTimeout\(`\$\{fromRework\?'Promoting corrected':'Organizing'\}/);

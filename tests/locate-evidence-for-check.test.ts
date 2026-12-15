@@ -20,7 +20,7 @@ test('Reconciliation and the deleted-user archive use the operator-started listi
   assert.match(page, /async function openReconciliation[\s\S]*?await locateEvidenceForCheck\(root,/);
   assert.match(
     page,
-    /archiveAllUserEvidence\(root, user as unknown as UserRecord, systemUsers, locateEvidenceForCheck\)/
+    /archiveAllUserEvidence\(root, user as UserRecord, systemUsers, locateEvidenceForCheck\)/
   );
   assert.doesNotMatch(page, /archiveAllUserEvidence\([^)]*target =>\s*refreshEvidenceLocations\(target\)/);
 });
