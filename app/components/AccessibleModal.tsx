@@ -72,8 +72,14 @@ export function AccessibleModal({
       if (event.isTrusted && target instanceof HTMLElement && !target.closest('[data-ignore-unsaved]'))
         changed.current.add(target);
     };
+    // A button that chooses a pending change (data-marks-unsaved) counts as an entry too, like the checkbox it replaced.
+    const markChoice = (event: Event) => {
+      const choice = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-marks-unsaved]') : null;
+      if (event.isTrusted && choice) changed.current.add(choice);
+    };
     dialog?.addEventListener('input', markDirty);
     dialog?.addEventListener('change', markDirty);
+    dialog?.addEventListener('click', markChoice);
     const keydown = (event: KeyboardEvent) => {
       if (modalStack.at(-1) !== id) return;
       if (event.key === 'Escape' && !closeDisabled) {
@@ -110,6 +116,7 @@ export function AccessibleModal({
     return () => {
       dialog?.removeEventListener('input', markDirty);
       dialog?.removeEventListener('change', markDirty);
+      dialog?.removeEventListener('click', markChoice);
       document.removeEventListener('keydown', keydown);
       const index = modalStack.lastIndexOf(id);
       if (index >= 0) modalStack.splice(index, 1);

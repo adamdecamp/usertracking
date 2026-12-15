@@ -26,7 +26,11 @@ test('dashboard sections sit on the page, divided by rules, in light and dark', 
     css,
     /:is\(\.toolbar,\.directory,\.compliance-trend,\.stats\),\.storage-health:not\(\.snapshot\)\{background:transparent;border:0;border-radius:0;box-shadow:none\}/
   );
-  assert.doesNotMatch(css, /:is\([^)]*\.storage-health:not\(/, "a :not() inside the reset would outrank each section's own rule");
+  assert.doesNotMatch(
+    css,
+    /:is\([^)]*\.storage-health:not\(/,
+    "a :not() inside the reset would outrank each section's own rule"
+  );
   assert.match(css, /\.toolbar\{margin-top:22px;padding:0 0 14px;border-bottom:1px solid var\(--rule\)\}/);
   assert.match(css, /\.app\{background:var\(--paper\);color:var\(--ink\)\}/);
   // Dark mode sets only the rule color, so a section's own border-bottom still draws.

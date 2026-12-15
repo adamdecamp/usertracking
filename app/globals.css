@@ -4188,3 +4188,170 @@ label.checkbox input {
   background: var(--tone-800);
   color: var(--tone-100);
 }
+/* ---------------------------------------------------------------------------------------------------------------
+   User Record. The person stays at the top and the one main button stays at the bottom while the record scrolls;
+   in between, Requirements, Follow-Up, Account Changes and History are sections divided by rules.
+   --------------------------------------------------------------------------------------------------------------- */
+.modal .record-name {
+  position: sticky;
+  top: -28px;
+  z-index: 1;
+  margin: 14px -28px 0;
+  padding: 14px 64px 14px 28px;
+  background: #fff;
+  border-radius: 0;
+  border-bottom: 1px solid var(--rule);
+  gap: 16px;
+}
+.dark .modal .record-name {
+  background: var(--tone-900);
+}
+.modal .record-name strong .status {
+  display: inline-block;
+  margin: 0 0 0 8px;
+  vertical-align: 2px;
+}
+/* The header's own rule opens the first section. */
+.modal .record-name + .record-section,
+.modal .identity-edit + .record-section {
+  margin-top: 10px;
+  border-top: 0;
+}
+.record-name .record-facts,
+.record-name .record-progress {
+  font-size: var(--text-sm);
+}
+.record-name .record-progress {
+  color: var(--ink);
+  font-weight: 600;
+}
+.link-button {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--link);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+.dark .link-button {
+  background: none;
+  color: var(--link);
+}
+.record-section {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+.record-section > h3 {
+  margin: 0 0 12px;
+}
+.record-section h4 {
+  margin: 18px 0 8px;
+  font-size: var(--text-md);
+}
+/* Follow-Up: the advice, the contacts and the draft read as one section, not three boxed notices. */
+.follow-up .user-next-steps,
+.follow-up .user-organization-contacts {
+  margin: 0 0 12px;
+}
+.follow-up .user-next-steps > strong {
+  display: none;
+}
+.follow-up .user-organization-contacts > strong {
+  font-size: var(--text-sm);
+}
+.follow-up .user-organization-contacts > .hint {
+  display: inline;
+  margin-left: 6px;
+}
+.follow-up .prepare-draft {
+  margin-top: 4px;
+}
+/* Account Changes: three plain choices; the chosen one shows as pressed and opens its form below. */
+.account-change-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.account-change-choices button[aria-pressed='true'] {
+  background: var(--brand-50);
+  border-color: var(--action);
+  box-shadow: inset 0 0 0 1px var(--action);
+}
+.dark .account-change-choices button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--brand-500) 22%, transparent);
+  border-color: var(--brand-300);
+  box-shadow: inset 0 0 0 1px var(--brand-300);
+  color: var(--tone-100);
+}
+.account-change-choices .delete-choice {
+  color: var(--bad);
+}
+.account-change-choices .delete-choice[aria-pressed='true'] {
+  background: var(--bad-bg);
+  border-color: var(--bad-line);
+  box-shadow: inset 0 0 0 1px var(--bad-line);
+}
+/* Delete has a class, so it misses the dark rule for plain buttons; give it the same dark surface. */
+.dark .account-change-choices .delete-choice {
+  background: var(--tone-850);
+  border-color: var(--tone-700);
+  color: var(--bad);
+}
+.dark .account-change-choices .delete-choice[aria-pressed='true'] {
+  background: var(--bad-bg);
+  border-color: var(--bad-line);
+  color: var(--bad);
+}
+.account-changes .danger-zone {
+  margin-top: 14px;
+}
+/* History: closed until needed. */
+.record-history {
+  border-bottom: 1px solid var(--rule);
+}
+.record-history > summary {
+  padding: 10px 0;
+  min-height: 24px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.record-history[open] > summary {
+  margin-bottom: 4px;
+}
+.record-history > :not(summary) {
+  margin-bottom: 12px;
+}
+/* The one main button, always in view at the bottom of the window. */
+.record-actions {
+  position: sticky;
+  bottom: -28px;
+  z-index: 1;
+  display: flex;
+  justify-content: flex-end;
+  margin: 22px -28px -28px;
+  padding: 14px 28px;
+  background: #fff;
+  border-top: 1px solid var(--rule);
+}
+.dark .record-actions {
+  background: var(--tone-900);
+}
+.danger-zone > .hint:first-child {
+  margin-top: 0;
+}
+/* Keyboard focus never lands hidden under the pinned header or action bar: the window scrolls a control clear of them.
+   On short windows the header scrolls away with the record instead, so the record keeps room to work in. */
+.modal:has(> .record-name) {
+  scroll-padding: 170px 0 90px;
+}
+@media (max-height: 640px) {
+  .modal .record-name {
+    position: static;
+  }
+  .modal:has(> .record-name) {
+    scroll-padding: 0 0 90px;
+  }
+}

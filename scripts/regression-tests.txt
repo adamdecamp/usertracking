@@ -197,3 +197,4 @@ tests/ui-ux-review.test.ts
 tests/ui-audit-batch-1.test.ts
 tests/type-scale.test.ts
 tests/register-layout.test.ts
+tests/user-record-layout.test.ts

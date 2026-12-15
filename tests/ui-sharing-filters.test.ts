@@ -23,7 +23,7 @@ test('the User Record shows the contacts for the user’s organization', () => {
   );
   assert.match(contacts, /sortContacts\(/, 'standard positions are listed first');
   assert.match(contacts, /mailto:\$\{value\}/);
-  assert.match(contacts, /No contacts are recorded for \{organization\}/);
+  assert.match(contacts, /None recorded\. Add them in Organization Contacts above the User Directory\./);
 });
 
 test('quick views start from the default filters and the less-used filters sit under More Filters', () => {
