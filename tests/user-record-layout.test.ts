@@ -23,7 +23,7 @@ test('the sections come in working order: Requirements, Follow-Up, Account Chang
     at
   );
   assert.match(modal, /<h3 id="record-requirements">Requirements<\/h3>/);
-  assert.match(modal, /<h4>Temporary Exceptions<\/h4>/);
+  assert.match(modal, /<table className="requirements-table">/);
   assert.doesNotMatch(modal, /className="record-meta"/, 'the facts moved into the header line');
 });
 
@@ -106,4 +106,61 @@ test('the button counts what Submit stores, and a closed change form keeps no Up
 test('keyboard focus is scrolled clear of the pinned header and action bar', () => {
   assert.match(css, /\.modal:has\(>\.record-name\)\{scroll-padding:170px 0 90px\}/);
   assert.match(css, /@media \(max-height:640px\)\{\.modal \.record-name\{position:static\}/);
+});
+
+test('requirements are one ruled row per item: item, status, file or date, actions', () => {
+  assert.match(modal, /<th scope="col">Item<\/th><th scope="col">Status<\/th><th scope="col">File or Date<\/th>/);
+  assert.match(modal, /<span className="visually-hidden">Actions<\/span>/);
+  assert.match(modal, /<th scope="row">\{k\}<\/th>/);
+  // An active exception shows on its own row, with who approved it, why, and Revoke.
+  assert.match(modal, /Exception through \{calendarDateLabel\(exception\.expiresOn\)\}/);
+  assert.match(
+    modal,
+    /<small className="exception-note">Approved by \{exception\.approvedBy\} · \{exception\.reason\}<\/small>/
+  );
+  assert.match(
+    modal,
+    /\{exception&&!systemArchived&&<button type="button" aria-label=\{`Revoke \$\{k\} Exception`\} disabled=\{saving\} onClick=\{\(\)=>void revokeException\(exception\)\}>Revoke Exception<\/button>/
+  );
+  assert.match(modal, /canExcept=!systemArchived&&exceptionKinds\.includes\(k\)/);
+  assert.match(
+    modal,
+    /closeExceptionForm\(item\.artifact,`Revoke \$\{item\.artifact\} Exception`\)\}catch/,
+    'a recorded exception closes its form'
+  );
+  assert.match(css, /\.requirements-table\{width:100%;min-width:0;/);
+  assert.match(css, /\.requirements-table tr\.dragging>\*\{/);
+});
+
+test('the exception form names its item, never leaves stale unsaved fields, and hands focus back to the row', () => {
+  assert.match(
+    modal,
+    /role="group" aria-labelledby="requirement-exception-title"><strong className="span2" id="requirement-exception-title">Temporary Exception for \{k\}<\/strong>/
+  );
+  assert.match(modal, /aria-label=\{`Record \$\{k\} Exception`\} aria-expanded=\{exceptionOpen===k\}/);
+  assert.match(modal, /aria-label=\{`Revoke \$\{k\} Exception`\}/);
+  // Closing marks the form's fields saved while they are still on screen, then clears them.
+  assert.match(
+    modal,
+    /function closeExceptionForm\(kind:string,focusAction:string\)\{markSaved\(exceptionRef\.current\);setExceptionReason\(''\);setExceptionApprover\(''\);setExceptionOpen\(null\);/
+  );
+  assert.match(modal, /if\(exceptionOpen\)markSaved\(exceptionRef\.current\);/);
+  assert.match(modal, /closeExceptionForm\(item\.artifact,`Revoke \$\{item\.artifact\} Exception`\)/);
+  assert.match(modal, /focusRow\.current=\{kind:item\.artifact,action:`Record \$\{item\.artifact\} Exception`\}/);
+  assert.match(
+    modal,
+    /\(buttons\.find\(button=>button\.getAttribute\('aria-label'\)===target\.action\)\?\?buttons\[0\]\)\.focus\(\)/
+  );
+});
+
+test('warnings and exception notes in a requirement row keep their colours', () => {
+  assert.match(
+    css,
+    /\.evidence-picker p small\.evidence-name-warning,\.requirement-file small\.evidence-name-warning\{/
+  );
+  assert.match(
+    css,
+    /\.dark \.evidence-picker p small\.evidence-name-warning,\.dark \.requirement-file small\.evidence-name-warning\{/
+  );
+  assert.match(css, /\.requirement-file small\.exception-note\{color:var\(--exc\)\}/);
 });

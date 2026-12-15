@@ -122,8 +122,10 @@ test('checkbox labels line up with their text', () => {
 });
 
 test('the User Record puts what to do first and reference material last', () => {
-  assert.ok(modal.indexOf('<ExtractionProvenancePanel') > modal.indexOf('Temporary Exceptions'));
-  assert.match(modal, /<details className="exception-details"><summary>Record a Temporary Exception<\/summary>/);
+  assert.ok(modal.indexOf('<ExtractionProvenancePanel') > modal.indexOf('className="requirements-table"'));
+  // Exceptions are recorded from the item's own row; the form opens under that row.
+  assert.match(modal, /aria-expanded=\{exceptionOpen===k\}/);
+  assert.match(modal, /\{canExcept&&exceptionOpen===k&&<tr className="requirement-detail">/);
   assert.match(read('../app/components/ExtractionProvenancePanel.tsx'), /Where the Details Came From/);
   assert.match(css, /\.user-next-steps ul\{[^}]*font-size:var\(--text-sm\)\}/);
 });

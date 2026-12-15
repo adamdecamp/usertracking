@@ -1,11 +1,11 @@
 'use client';
 
-import {useEffect, useRef, useState} from 'react';
+import {Fragment, useEffect, useRef, useState} from 'react';
 import {RoleChecks} from './RoleChecks';
 import {requirementProgress, submitLabel} from '../application/user-record-actions';
 import {useMarkSaved} from './AccessibleModal';
 import {ExtractionProvenancePanel} from './ExtractionProvenancePanel';
-import {EvidenceFilePicker} from './EvidenceFilePicker';
+import {EvidenceFilePicker, EvidenceSelectionNotes, selectEvidenceFile} from './EvidenceFilePicker';
 import {TrainingCompletionEntry} from './TrainingCompletionEntry';
 import {isDateRecordedKind, withTrainingCompletion} from '../domain/training-completions';
 import {privilegedTypeTextFor, withAccessOf} from '../application/user-access-pending';
@@ -130,6 +130,12 @@ export function UserModal({
     [exceptionReason, setExceptionReason] = useState(''),
     [exceptionApprover, setExceptionApprover] = useState(''),
     [exceptionExpires, setExceptionExpires] = useState(defaultExpiry),
+    // The requirement row whose Record Exception form is open, and the row a file is being dragged over.
+    [exceptionOpen, setExceptionOpen] = useState<string | null>(null),
+    // After Record, Revoke or Cancel the pressed button is gone; focus moves to this item's row instead of the page.
+    focusRow = useRef<{kind: string; action: string} | null>(null),
+    requirementRows = useRef<Record<string, HTMLTableRowElement | null>>({}),
+    [dragKind, setDragKind] = useState<string | null>(null),
     markSaved = useMarkSaved(),
     identityRef = useRef<HTMLDivElement>(null),
     exceptionRef = useRef<HTMLDivElement>(null),
@@ -286,6 +292,17 @@ export function UserModal({
     }
   }
   const usedInitialSaar = useRef(false);
+  // Runs after each render; the actions that set focusRow also change state, so the row has its new buttons by then.
+  useEffect(() => {
+    const target = focusRow.current;
+    if (!target) return;
+    const buttons = Array.from(
+      requirementRows.current[target.kind]?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []
+    );
+    if (!buttons.length) return;
+    focusRow.current = null;
+    (buttons.find(button => button.getAttribute('aria-label') === target.action) ?? buttons[0]).focus();
+  });
   useEffect(() => {
     if (initialSaar && !usedInitialSaar.current) {
       usedInitialSaar.current = true;
@@ -359,6 +376,29 @@ export function UserModal({
       setSaving(false);
     }
   }
+  /**
+   * Closes the exception form. Its fields are cleared and marked saved while still on screen, so a closed form
+   * never leaves the window asking about unsaved entries; Cancel means the typed text is not wanted.
+   */
+  function closeExceptionForm(kind: string, focusAction: string) {
+    markSaved(exceptionRef.current);
+    setExceptionReason('');
+    setExceptionApprover('');
+    setExceptionOpen(null);
+    focusRow.current = {kind, action: focusAction};
+  }
+  function toggleExceptionForm(kind: string) {
+    if (exceptionOpen === kind) {
+      closeExceptionForm(kind, `Record ${kind} Exception`);
+      return;
+    }
+    // Moving the form to another item keeps nothing typed for the previous one.
+    if (exceptionOpen) markSaved(exceptionRef.current);
+    setExceptionReason('');
+    setExceptionApprover('');
+    setExceptionArtifact(kind);
+    setExceptionOpen(kind);
+  }
   async function addException() {
     const reason = oneLine(exceptionReason),
       approvedBy = oneLine(exceptionApprover),
@@ -402,8 +442,7 @@ export function UserModal({
       markSaved(exceptionRef.current);
       setStored(updated);
       setDraft(current => withAccessOf(updated, current));
-      setExceptionReason('');
-      setExceptionApprover('');
+      closeExceptionForm(item.artifact, `Revoke ${item.artifact} Exception`);
     } catch (error) {
       await showOperationalError(
         `Compliance exception update failed for ${draft.last}, ${draft.first}.`,
@@ -470,6 +509,7 @@ export function UserModal({
       );
       setStored(updated);
       setDraft(current => withAccessOf(updated, current));
+      focusRow.current = {kind: item.artifact, action: `Record ${item.artifact} Exception`};
     } catch (error) {
       await showOperationalError(
         `Compliance exception revocation failed for ${draft.last}, ${draft.first}.`,
@@ -684,10 +724,7 @@ export function UserModal({
       setDeleteStatus('');
     }
   }
-  const activeExceptions = newRequired
-      .map(kind => exceptionFor(draft, kind))
-      .filter((item): item is ComplianceException => !!item),
-    notificationHistory = (draft.changes ?? []).filter(isComplianceNotificationChange),
+  const notificationHistory = (draft.changes ?? []).filter(isComplianceNotificationChange),
     administrativeChanges = (draft.changes ?? []).filter(change => !isComplianceNotificationChange(change));
   return (
     <>
@@ -840,148 +877,219 @@ export function UserModal({
       )}
       <section className="record-section requirements" aria-labelledby="record-requirements">
         <h3 id="record-requirements">Requirements</h3>
-        <div className="artifact-list">
-          {newRequired.map(k => {
-            const a = newestArtifactFor(draft, k),
-              exception = exceptionFor(draft, k);
-            return (
-              <div className="artifact-card" key={k}>
-                <div className="artifact-heading">
-                  <strong>{k}</strong>
-                  <div>
-                    <Status kind={k} value={statusFor(draft, k)} />
-                    {exception && (
-                      <span className="status exception">
-                        Exception through {calendarDateLabel(exception.expiresOn)}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                {isDateRecordedKind(k) ? (
-                  <TrainingCompletionEntry
-                    kind={k}
-                    completions={draft.trainingCompletions ?? []}
-                    today={calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId))}
-                    suggestedDate={a ? parseDate(a.filename)?.toISOString().slice(0, 10) : undefined}
-                    suggestedFrom={a?.filename}
-                    disabled={systemArchived || saving}
-                    locked={modify || statusChange}
-                    onRecord={completedOn => recordTrainingCompletion(k, completedOn)}
-                  />
-                ) : (
-                  <EvidenceFilePicker
-                    kind={k}
-                    file={uploads[k]}
-                    canonicalName={uploadTargets[k]}
-                    nameWarning={k === 'SAAR' ? directSaarLabelChange : undefined}
-                    disabled={systemArchived}
-                    required={reactivating && !accessOverride}
-                    onFile={file => selectEvidenceUpload(k, file)}
-                  />
-                )}
-                {!isDateRecordedKind(k) && (
-                  <small>
-                    {uploads[k]?.name ? (
-                      <>
-                        <span className="file-name">{uploads[k].name}</span> · Ready to Validate and Store
-                      </>
-                    ) : a?.filename ? (
-                      <span className="file-name">{a.filename}</span>
-                    ) : (
-                      'No Matching File'
-                    )}
-                    {changeKinds.includes(k) && !uploads[k] ? ' · Will Remain Missing After the Role Change' : ''}
-                    {reactivating && !uploads[k] && !accessOverride ? ' · Required to Re-enable User' : ''}
-                  </small>
-                )}
-                {a && (system.archived || !systemArchived) && (
-                  <button type="button" onClick={() => onPreview(draft, a)}>
-                    Open File Location
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-        {!systemArchived && (
-          <>
-            <h4>Temporary Exceptions</h4>
-            {activeExceptions.length > 0 && (
-              <div className="exception-list">
-                {activeExceptions.map(item => (
-                  <article key={item.id}>
-                    <div>
-                      <strong>{item.artifact}</strong>
-                      <button disabled={saving} onClick={() => void revokeException(item)}>
-                        Revoke
-                      </button>
-                    </div>
-                    <small>
-                      Through {calendarDateLabel(item.expiresOn)} · Approved by {item.approvedBy}
-                      <br />
-                      {item.reason}
-                    </small>
-                  </article>
-                ))}
-              </div>
-            )}
-            {exceptionKinds.length ? (
-              // Closed until needed: most records never get an exception, and the open form filled a whole screen.
-              <details className="exception-details">
-                <summary>Record a Temporary Exception</summary>
-                <div className="change-box exception-form" ref={exceptionRef}>
-                  <label>
-                    Artifact
-                    <select value={selectedExceptionArtifact} onChange={e => setExceptionArtifact(e.target.value)}>
-                      {exceptionKinds.map(kind => (
-                        <option key={kind}>{kind}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Expiration
-                    <input
-                      type="date"
-                      min={calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId))}
-                      max={calendarDateYearsLater(
-                        calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId)),
-                        exceptionMaximumYears
+        {/* One row per required item: its status, its file or date, and what can be done about it. A file can be
+            dropped anywhere on its row. */}
+        <table className="requirements-table">
+          <thead>
+            <tr>
+              <th scope="col">Item</th>
+              <th scope="col">Status</th>
+              <th scope="col">File or Date</th>
+              <th scope="col">
+                <span className="visually-hidden">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {newRequired.map(k => {
+              const a = newestArtifactFor(draft, k),
+                exception = exceptionFor(draft, k),
+                dated = isDateRecordedKind(k),
+                takesFiles = !systemArchived && !dated,
+                canExcept = !systemArchived && exceptionKinds.includes(k);
+              return (
+                <Fragment key={k}>
+                  <tr
+                    ref={row => {
+                      requirementRows.current[k] = row;
+                    }}
+                    className={dragKind === k ? 'dragging' : undefined}
+                    onDragEnter={takesFiles ? event => (event.preventDefault(), setDragKind(k)) : undefined}
+                    onDragOver={
+                      takesFiles
+                        ? event => {
+                            event.preventDefault();
+                            event.dataTransfer.dropEffect = 'copy';
+                            setDragKind(k);
+                          }
+                        : undefined
+                    }
+                    onDragLeave={
+                      takesFiles
+                        ? event => {
+                            if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragKind(null);
+                          }
+                        : undefined
+                    }
+                    onDrop={
+                      takesFiles
+                        ? event => {
+                            event.preventDefault();
+                            setDragKind(null);
+                            selectEvidenceFile(k, event.dataTransfer.files?.[0], file => selectEvidenceUpload(k, file));
+                          }
+                        : undefined
+                    }
+                  >
+                    <th scope="row">{k}</th>
+                    <td>
+                      <Status kind={k} value={statusFor(draft, k)} />
+                      {exception && (
+                        <span className="status exception">
+                          Exception through {calendarDateLabel(exception.expiresOn)}
+                        </span>
                       )}
-                      value={exceptionExpires}
-                      onChange={e => setExceptionExpires(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    Approver
-                    <input
-                      maxLength={200}
-                      value={exceptionApprover}
-                      onChange={e => setExceptionApprover(e.target.value)}
-                      placeholder="Approving official"
-                    />
-                  </label>
-                  <label className="span2">
-                    Justification
-                    <textarea
-                      maxLength={500}
-                      value={exceptionReason}
-                      onChange={e => setExceptionReason(e.target.value)}
-                      placeholder="Document the temporary operational justification"
-                    />
-                  </label>
-                  <button type="button" disabled={saving} onClick={() => void addException()}>
-                    Record Exception
-                  </button>
-                </div>
-              </details>
-            ) : (
-              <p className="hint">
-                {newRequired.some(kind => statusFor(draft, kind) !== 'Current')
-                  ? 'Every required item that is not current already has an active exception.'
-                  : 'All required artifacts are current; no exception is available to record.'}
-              </p>
-            )}
-          </>
+                    </td>
+                    <td className="requirement-file">
+                      {dated ? (
+                        <small>{k} is recorded by completion date.</small>
+                      ) : uploads[k]?.name ? (
+                        <>
+                          <span className="file-name">{uploads[k].name}</span> · Ready to Validate and Store
+                        </>
+                      ) : a?.filename ? (
+                        <span className="file-name">{a.filename}</span>
+                      ) : (
+                        'No Matching File'
+                      )}
+                      {!dated && changeKinds.includes(k) && !uploads[k]
+                        ? ' · Will Remain Missing After the Role Change'
+                        : ''}
+                      {!dated && reactivating && !uploads[k] && !accessOverride ? ' · Required to Re-enable User' : ''}
+                      {!dated && (
+                        <EvidenceSelectionNotes
+                          file={uploads[k]}
+                          canonicalName={uploadTargets[k]}
+                          nameWarning={k === 'SAAR' ? directSaarLabelChange : undefined}
+                        />
+                      )}
+                      {exception && (
+                        <small className="exception-note">
+                          Approved by {exception.approvedBy} · {exception.reason}
+                        </small>
+                      )}
+                    </td>
+                    <td className="requirement-actions">
+                      {takesFiles && (
+                        <EvidenceFilePicker
+                          compact
+                          kind={k}
+                          file={uploads[k]}
+                          disabled={systemArchived}
+                          onFile={file => selectEvidenceUpload(k, file)}
+                        />
+                      )}
+                      {a && (system.archived || !systemArchived) && (
+                        <button type="button" onClick={() => onPreview(draft, a)}>
+                          Open File Location
+                        </button>
+                      )}
+                      {canExcept && (
+                        <button
+                          type="button"
+                          aria-label={`Record ${k} Exception`}
+                          aria-expanded={exceptionOpen === k}
+                          aria-controls={exceptionOpen === k ? 'requirement-exception-form' : undefined}
+                          onClick={() => toggleExceptionForm(k)}
+                        >
+                          Record Exception
+                        </button>
+                      )}
+                      {exception && !systemArchived && (
+                        <button
+                          type="button"
+                          aria-label={`Revoke ${k} Exception`}
+                          disabled={saving}
+                          onClick={() => void revokeException(exception)}
+                        >
+                          Revoke Exception
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                  {dated && (
+                    <tr className="requirement-detail">
+                      <td colSpan={4}>
+                        <TrainingCompletionEntry
+                          kind={k}
+                          completions={draft.trainingCompletions ?? []}
+                          today={calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId))}
+                          suggestedDate={a ? parseDate(a.filename)?.toISOString().slice(0, 10) : undefined}
+                          suggestedFrom={a?.filename}
+                          disabled={systemArchived || saving}
+                          locked={modify || statusChange}
+                          onRecord={completedOn => recordTrainingCompletion(k, completedOn)}
+                        />
+                      </td>
+                    </tr>
+                  )}
+                  {canExcept && exceptionOpen === k && (
+                    <tr className="requirement-detail">
+                      <td colSpan={4}>
+                        <div
+                          className="change-box exception-form"
+                          ref={exceptionRef}
+                          id="requirement-exception-form"
+                          role="group"
+                          aria-labelledby="requirement-exception-title"
+                        >
+                          <strong className="span2" id="requirement-exception-title">
+                            Temporary Exception for {k}
+                          </strong>
+                          <label>
+                            Expiration
+                            <input
+                              type="date"
+                              min={calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId))}
+                              max={calendarDateYearsLater(
+                                calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId)),
+                                exceptionMaximumYears
+                              )}
+                              value={exceptionExpires}
+                              onChange={e => setExceptionExpires(e.target.value)}
+                            />
+                          </label>
+                          <label>
+                            Approver
+                            <input
+                              maxLength={200}
+                              value={exceptionApprover}
+                              onChange={e => setExceptionApprover(e.target.value)}
+                              placeholder="Approving official"
+                            />
+                          </label>
+                          <label className="span2">
+                            Justification
+                            <textarea
+                              maxLength={500}
+                              value={exceptionReason}
+                              onChange={e => setExceptionReason(e.target.value)}
+                              placeholder="Document the temporary operational justification"
+                            />
+                          </label>
+                          <div className="exception-form-actions span2">
+                            <button type="button" onClick={() => closeExceptionForm(k, `Record ${k} Exception`)}>
+                              Cancel
+                            </button>
+                            <button type="button" disabled={saving} onClick={() => void addException()}>
+                              Record Exception
+                            </button>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+        {!systemArchived && !exceptionKinds.length && (
+          <p className="hint">
+            {newRequired.some(kind => statusFor(draft, kind) !== 'Current')
+              ? 'Every required item that is not current already has an active exception.'
+              : 'All required artifacts are current; no exception is available to record.'}
+          </p>
         )}
       </section>
       <section className="record-section follow-up" aria-labelledby="record-follow-up">
