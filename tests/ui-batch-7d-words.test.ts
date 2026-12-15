@@ -158,3 +158,8 @@ test('batch 7d: the launcher sends the same backup-rebuilt sentence as the brows
     /"The backup set contained no usable snapshot\. A new checked backup was made from the checked records after the audit log passed its check\."/
   );
 });
+
+test('batch 7d: the pending count and Sync intro say documents', () => {
+  assert.match(read('../app/components/SessionChangeIndicator.tsx'), /pendingEvidenceCount\?\?0\} document\$\{/);
+  assert.match(read('../app/components/TrackerViewParts.tsx'), /an unmanaged collection of documents/);
+});

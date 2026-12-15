@@ -23,7 +23,7 @@ export function SessionChangeIndicator({summary}: {summary: SessionChangeSummary
   const detail =
     summary.message ??
     (summary.state === 'pending'
-      ? `${summary.databaseChangePending ? 'Record changes pending' : 'Records unchanged'} · ${summary.pendingEvidenceCount ?? 0} evidence file${summary.pendingEvidenceCount === 1 ? '' : 's'} pending`
+      ? `${summary.databaseChangePending ? 'Record changes pending' : 'Records unchanged'} · ${summary.pendingEvidenceCount ?? 0} document${summary.pendingEvidenceCount === 1 ? '' : 's'} pending`
       : summary.state === 'clean' && summary.lastCommittedAt
         ? `Committed ${new Date(summary.lastCommittedAt).toLocaleString()}`
         : '');

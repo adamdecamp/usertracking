@@ -28,9 +28,9 @@ export function SyncScopeModal({
       <p className="hint">
         Sync never starts automatically. For normal work, put new documents directly in their organization folder, leave
         any file that needs correction there with REWORK_ at the start of its name, then use Daily Sync. Use Legacy
-        Import only to bring in an unmanaged evidence collection or repair historical files. Without Full Rescan, Sync
-        uses the local copy; select Full Rescan to include network folders. You can scan the whole information system or
-        one folder directly under <b>Organizations</b>, not a deeper subfolder.
+        Import only to bring in an unmanaged collection of documents or repair historical files. Without Full Rescan,
+        Sync uses the local copy; select Full Rescan to include network folders. You can scan the whole information
+        system or one folder directly under <b>Organizations</b>, not a deeper subfolder.
       </p>
       {hasPendingResults && (
         <p className="restore-warning">
