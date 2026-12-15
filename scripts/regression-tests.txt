@@ -204,3 +204,4 @@ tests/ui-batch-7b-dialogs.test.ts
 tests/ui-batch-7b-a11y.test.ts
 tests/ui-batch-7c-directory.test.ts
 tests/ui-batch-7d-words.test.ts
+tests/typescript-config.test.ts
