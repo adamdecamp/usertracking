@@ -132,6 +132,9 @@ export function UserModal({
     [exceptionExpires, setExceptionExpires] = useState(defaultExpiry),
     // The requirement row whose Record Exception form is open, and the row a file is being dragged over.
     [exceptionOpen, setExceptionOpen] = useState<string | null>(null),
+    // After Record, Revoke or Cancel the pressed button is gone; focus moves to this item's row instead of the page.
+    focusRow = useRef<{kind: string; action: string} | null>(null),
+    requirementRows = useRef<Record<string, HTMLTableRowElement | null>>({}),
     [dragKind, setDragKind] = useState<string | null>(null),
     markSaved = useMarkSaved(),
     identityRef = useRef<HTMLDivElement>(null),
@@ -289,6 +292,17 @@ export function UserModal({
     }
   }
   const usedInitialSaar = useRef(false);
+  // Runs after each render; the actions that set focusRow also change state, so the row has its new buttons by then.
+  useEffect(() => {
+    const target = focusRow.current;
+    if (!target) return;
+    const buttons = Array.from(
+      requirementRows.current[target.kind]?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []
+    );
+    if (!buttons.length) return;
+    focusRow.current = null;
+    (buttons.find(button => button.getAttribute('aria-label') === target.action) ?? buttons[0]).focus();
+  });
   useEffect(() => {
     if (initialSaar && !usedInitialSaar.current) {
       usedInitialSaar.current = true;
@@ -362,6 +376,29 @@ export function UserModal({
       setSaving(false);
     }
   }
+  /**
+   * Closes the exception form. Its fields are cleared and marked saved while still on screen, so a closed form
+   * never leaves the window asking about unsaved entries; Cancel means the typed text is not wanted.
+   */
+  function closeExceptionForm(kind: string, focusAction: string) {
+    markSaved(exceptionRef.current);
+    setExceptionReason('');
+    setExceptionApprover('');
+    setExceptionOpen(null);
+    focusRow.current = {kind, action: focusAction};
+  }
+  function toggleExceptionForm(kind: string) {
+    if (exceptionOpen === kind) {
+      closeExceptionForm(kind, `Record ${kind} Exception`);
+      return;
+    }
+    // Moving the form to another item keeps nothing typed for the previous one.
+    if (exceptionOpen) markSaved(exceptionRef.current);
+    setExceptionReason('');
+    setExceptionApprover('');
+    setExceptionArtifact(kind);
+    setExceptionOpen(kind);
+  }
   async function addException() {
     const reason = oneLine(exceptionReason),
       approvedBy = oneLine(exceptionApprover),
@@ -405,9 +442,7 @@ export function UserModal({
       markSaved(exceptionRef.current);
       setStored(updated);
       setDraft(current => withAccessOf(updated, current));
-      setExceptionReason('');
-      setExceptionApprover('');
-      setExceptionOpen(null);
+      closeExceptionForm(item.artifact, `Revoke ${item.artifact} Exception`);
     } catch (error) {
       await showOperationalError(
         `Compliance exception update failed for ${draft.last}, ${draft.first}.`,
@@ -474,6 +509,7 @@ export function UserModal({
       );
       setStored(updated);
       setDraft(current => withAccessOf(updated, current));
+      focusRow.current = {kind: item.artifact, action: `Record ${item.artifact} Exception`};
     } catch (error) {
       await showOperationalError(
         `Compliance exception revocation failed for ${draft.last}, ${draft.first}.`,
@@ -864,6 +900,9 @@ export function UserModal({
               return (
                 <Fragment key={k}>
                   <tr
+                    ref={row => {
+                      requirementRows.current[k] = row;
+                    }}
                     className={dragKind === k ? 'dragging' : undefined}
                     onDragEnter={takesFiles ? event => (event.preventDefault(), setDragKind(k)) : undefined}
                     onDragOver={
@@ -948,17 +987,21 @@ export function UserModal({
                       {canExcept && (
                         <button
                           type="button"
+                          aria-label={`Record ${k} Exception`}
                           aria-expanded={exceptionOpen === k}
-                          onClick={() => {
-                            setExceptionArtifact(k);
-                            setExceptionOpen(current => (current === k ? null : k));
-                          }}
+                          aria-controls={exceptionOpen === k ? 'requirement-exception-form' : undefined}
+                          onClick={() => toggleExceptionForm(k)}
                         >
                           Record Exception
                         </button>
                       )}
                       {exception && !systemArchived && (
-                        <button type="button" disabled={saving} onClick={() => void revokeException(exception)}>
+                        <button
+                          type="button"
+                          aria-label={`Revoke ${k} Exception`}
+                          disabled={saving}
+                          onClick={() => void revokeException(exception)}
+                        >
                           Revoke Exception
                         </button>
                       )}
@@ -986,8 +1029,13 @@ export function UserModal({
                         <div
                           className="change-box exception-form"
                           ref={exceptionRef}
-                          aria-label={`Record a Temporary Exception for ${k}`}
+                          id="requirement-exception-form"
+                          role="group"
+                          aria-labelledby="requirement-exception-title"
                         >
+                          <strong className="span2" id="requirement-exception-title">
+                            Temporary Exception for {k}
+                          </strong>
                           <label>
                             Expiration
                             <input
@@ -1020,7 +1068,7 @@ export function UserModal({
                             />
                           </label>
                           <div className="exception-form-actions span2">
-                            <button type="button" onClick={() => setExceptionOpen(null)}>
+                            <button type="button" onClick={() => closeExceptionForm(k, `Record ${k} Exception`)}>
                               Cancel
                             </button>
                             <button type="button" disabled={saving} onClick={() => void addException()}>

@@ -120,10 +120,47 @@ test('requirements are one ruled row per item: item, status, file or date, actio
   );
   assert.match(
     modal,
-    /\{exception&&!systemArchived&&<button type="button" disabled=\{saving\} onClick=\{\(\)=>void revokeException\(exception\)\}>Revoke Exception<\/button>/
+    /\{exception&&!systemArchived&&<button type="button" aria-label=\{`Revoke \$\{k\} Exception`\} disabled=\{saving\} onClick=\{\(\)=>void revokeException\(exception\)\}>Revoke Exception<\/button>/
   );
   assert.match(modal, /canExcept=!systemArchived&&exceptionKinds\.includes\(k\)/);
-  assert.match(modal, /setExceptionOpen\(null\)\}catch/, 'a recorded exception closes its form');
+  assert.match(
+    modal,
+    /closeExceptionForm\(item\.artifact,`Revoke \$\{item\.artifact\} Exception`\)\}catch/,
+    'a recorded exception closes its form'
+  );
   assert.match(css, /\.requirements-table\{width:100%;min-width:0;/);
   assert.match(css, /\.requirements-table tr\.dragging>\*\{/);
+});
+
+test('the exception form names its item, never leaves stale unsaved fields, and hands focus back to the row', () => {
+  assert.match(
+    modal,
+    /role="group" aria-labelledby="requirement-exception-title"><strong className="span2" id="requirement-exception-title">Temporary Exception for \{k\}<\/strong>/
+  );
+  assert.match(modal, /aria-label=\{`Record \$\{k\} Exception`\} aria-expanded=\{exceptionOpen===k\}/);
+  assert.match(modal, /aria-label=\{`Revoke \$\{k\} Exception`\}/);
+  // Closing marks the form's fields saved while they are still on screen, then clears them.
+  assert.match(
+    modal,
+    /function closeExceptionForm\(kind:string,focusAction:string\)\{markSaved\(exceptionRef\.current\);setExceptionReason\(''\);setExceptionApprover\(''\);setExceptionOpen\(null\);/
+  );
+  assert.match(modal, /if\(exceptionOpen\)markSaved\(exceptionRef\.current\);/);
+  assert.match(modal, /closeExceptionForm\(item\.artifact,`Revoke \$\{item\.artifact\} Exception`\)/);
+  assert.match(modal, /focusRow\.current=\{kind:item\.artifact,action:`Record \$\{item\.artifact\} Exception`\}/);
+  assert.match(
+    modal,
+    /\(buttons\.find\(button=>button\.getAttribute\('aria-label'\)===target\.action\)\?\?buttons\[0\]\)\.focus\(\)/
+  );
+});
+
+test('warnings and exception notes in a requirement row keep their colours', () => {
+  assert.match(
+    css,
+    /\.evidence-picker p small\.evidence-name-warning,\.requirement-file small\.evidence-name-warning\{/
+  );
+  assert.match(
+    css,
+    /\.dark \.evidence-picker p small\.evidence-name-warning,\.dark \.requirement-file small\.evidence-name-warning\{/
+  );
+  assert.match(css, /\.requirement-file small\.exception-note\{color:var\(--exc\)\}/);
 });

@@ -3516,7 +3516,8 @@ label :is(small, .hint) {
   margin-top: 4px;
   overflow-wrap: anywhere;
 }
-.evidence-picker p small.evidence-name-warning {
+.evidence-picker p small.evidence-name-warning,
+.requirement-file small.evidence-name-warning {
   margin-top: 6px;
   padding: 7px 9px;
   border-radius: var(--radius);
@@ -3524,7 +3525,8 @@ label :is(small, .hint) {
   color: var(--due);
   font-weight: 700;
 }
-.dark .evidence-picker p small.evidence-name-warning {
+.dark .evidence-picker p small.evidence-name-warning,
+.dark .requirement-file small.evidence-name-warning {
   background: var(--due-bg);
   color: var(--due);
 }
@@ -4459,4 +4461,10 @@ label.checkbox input {
 /* The section rule below closes the table. */
 .requirements-table tbody tr:last-child > * {
   border-bottom: 0;
+}
+.requirement-file small.exception-note {
+  color: var(--exc);
+}
+.requirement-detail .exception-form > strong {
+  font-size: var(--text-sm);
 }
