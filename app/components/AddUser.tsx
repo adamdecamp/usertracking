@@ -274,9 +274,9 @@ export function AddUser({
     const root = rootFor(system.id);
     if (!root) {
       notify(
-        `Map the shared folder for ${system.name} before adding a user. Details: evidence cannot be stored without its mapped system folder. Audit: no mapped system audit log is available.`,
+        `Map the system folder for ${system.name} before adding a user. Details: evidence cannot be stored without its system folder. Audit: no mapped system audit log is available.`,
         'warning',
-        'Mapped Folder Required'
+        'System Folder Required'
       );
       return;
     }
@@ -293,11 +293,11 @@ export function AddUser({
         throw new InputError(
           decision.missingKinds.includes('SAAR')
             ? 'A completed SAAR is required to create a user record and cannot be overridden.'
-            : 'Select every required supporting artifact or authorize the missing evidence with an override and justification.'
+            : 'Select every required supporting document or authorize the missing evidence with an override and justification.'
         );
       if (!saar) throw new InputError('A completed SAAR is required to create a user record and cannot be overridden.');
       if (disabledSaarFilename(saar.name))
-        throw new InputError('A SAAR marked DISABLED is archive-only and cannot be attached to a new user profile.');
+        throw new InputError('A SAAR marked DISABLED is archive-only and cannot be attached to a new user record.');
       if (existingEmails.some(value => value.trim().toLowerCase() === u.email.trim().toLowerCase()))
         throw new InputError(
           'That Official Email is already assigned to another user record. Open that user to update it instead of adding a second record.'
@@ -369,7 +369,7 @@ export function AddUser({
   }
   return (
     <>
-      <p className="eyebrow">New Access Record</p>
+      <p className="eyebrow">New User Record</p>
       <h2>Add User</h2>
       {/* The SAAR comes first: reading it fills in the details below, so there is less to type. */}
       <h3>1. Add the Signed SAAR</h3>
@@ -404,7 +404,7 @@ export function AddUser({
           <input maxLength={1} value={u.middle} onChange={e => set('middle', e.target.value)} />
         </label>
         <label>
-          Storage Organization
+          Organization
           <input
             maxLength={200}
             list="add-user-organizations"
@@ -519,8 +519,8 @@ export function AddUser({
         </div>
       )}
       <p className="hint">
-        Destination: {system.name} mapped folder / Organizations / storage organization / user. ZIP filenames preserve
-        the evidence name so Missing and Overdue checks continue to work.
+        Destination: {system.name} system folder / Organizations / organization / user. ZIP filenames preserve the
+        evidence name so Missing and Overdue checks continue to work.
       </p>
       {!saving && (!complete || saarPrefill?.state === 'reading') && (
         <p className="add-user-blockers" role="status">

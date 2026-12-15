@@ -85,7 +85,7 @@ export function OrganizationNoticePolicies({
     if (
       await requestConfirmation({
         title: `Email ${policy.organization} users directly again?`,
-        summary: `Notices for ${policy.organization} users will go to each user's Official Email instead of ${policy.groupEmails.join(', ')}. The change is saved to the database and audited.`,
+        summary: `Notices for ${policy.organization} users will go to each user's Official Email instead of ${policy.groupEmails.join(', ')}. The change is saved to the local copy and audited.`,
         confirmLabel: 'Email Users Directly',
         danger: true
       })

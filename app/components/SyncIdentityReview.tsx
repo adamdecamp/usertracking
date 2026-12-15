@@ -114,7 +114,7 @@ export function SyncIdentityReview({
                     }))
                   }
                 >
-                  <option value="">Select An Existing Profile Or Confirm A New User</option>
+                  <option value="">Select an Existing User Record or Confirm a New User</option>
                   {item.possibleMatches.map(match => (
                     <option key={match.userId} value={`match:${match.userId}`}>
                       {match.label} — {match.reason}
@@ -187,7 +187,7 @@ export function SyncIdentityReview({
             </div>
             {matchedUser && (
               <small className="renamer-message">
-                Matched User Profile: {matchedUser.last}, {matchedUser.first} · {matchedUser.organization} ·{' '}
+                Matched User Record: {matchedUser.last}, {matchedUser.first} · {matchedUser.organization} ·{' '}
                 {matchedUser.email || 'Official Email Missing'} · {matchedUser.disabled ? 'Disabled' : 'Active'}
               </small>
             )}

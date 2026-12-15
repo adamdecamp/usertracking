@@ -702,7 +702,7 @@ export async function restoreDisabledSaarForReactivation(root: StorageRoot, user
   if (!candidate)
     return {
       error:
-        'No dated disabled SAAR is associated with this user record. Upload a newer active SAAR or retain the documented reactivation override.'
+        'No dated disabled SAAR is associated with this user record. Upload a newer active SAAR or retain the documented re-enable override.'
     };
   const own = saarLabelFromFilename(candidate.filename),
     role = own?.role ?? (user.roles.includes('Privileged') ? 'PRIV' : 'GEN'),
@@ -1639,7 +1639,7 @@ export async function compressLooseEvidence(root: StorageRoot, candidate: ZipCan
     return result.compressed;
   }
   throw new Error(
-    'Loose-PDF compression is available only in the protected local workspace. Shared-drive evidence is never compressed or removed by the browser.'
+    'Loose-PDF compression is available only in the protected local copy. Evidence in the system folder is never compressed or removed by the browser.'
   );
 }
 export type FlattenedSaarArchiveResult = {
@@ -1813,7 +1813,7 @@ export async function refreshEvidenceLocations(
   }
   if (!fullRescan)
     throw new Error(
-      'Folder discovery requires an explicit Full Rescan. Use the portable app local JSON database for routine status.'
+      'Folder discovery requires an explicit Full Rescan. Use the local copy in the portable app for routine status.'
     );
   const scope = organization ? await browserOrganizationScope(root, organization) : {directory: root, path: ''},
     pending: {directory: FileSystemDirectoryHandle; path: string; depth: number}[] = [

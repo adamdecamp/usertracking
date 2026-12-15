@@ -122,7 +122,7 @@ test('startup uses a protected verified local cache while shared verification ru
   assert.match(storage, /ProtectedData\.Protect[\s\S]*?DataProtectionScope\.CurrentUser/);
   assert.match(storage, /ReadLocalManifestCache/);
   assert.match(page, /readMappings\(true\)/);
-  assert.match(page, /Showing the protected local read cache while the selected shared folder is verified/);
+  assert.match(page, /Showing the local copy while the system folder is checked/);
   assert.match(page, /accessModeCanWrite\(accessMode\)&&sessionState==='active'/);
 });
 
@@ -140,7 +140,7 @@ test('VPN startup reads only the selected system and reuses its verified manifes
     startup,
     /if\(verification\.manifest\)await applyVerifiedSystemManifest\(target,verification\.manifest\)/
   );
-  assert.match(startup, /unrelated system folders were not opened/);
+  assert.match(startup, /Read-Only status refreshed from the records in the system folder\./);
   assert.match(
     storage,
     /SaveLocalManifestCache\(Root\(systemId\), json\.Serialize\(manifestDatabase\), manifestSha256\)/
@@ -266,7 +266,7 @@ test('startup reuses a recently fully verified audit checkpoint; explicit checks
   );
   for (const explicit of [
     'async function verifyStorage',
-    "updateProcessing('Verifying Restored Database And Audit Chain'"
+    "updateProcessing('Verifying Restored Records and Audit Chain'"
   ]) {
     const start = page.indexOf(explicit);
     assert.ok(start >= 0, explicit);

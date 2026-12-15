@@ -405,7 +405,7 @@ export function UserModal({
       today = calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId));
     if (!selectedExceptionArtifact || !reason || !approvedBy || exceptionExpires < today) {
       notify(
-        'Select a missing or overdue artifact, enter the approver and justification, and choose a future expiration date.',
+        'Select a missing or overdue document, enter the approver and justification, and choose a future expiration date.',
         'warning',
         'Exception Details Required'
       );
@@ -547,9 +547,9 @@ export function UserModal({
     const root = rootFor(system.id);
     if (!root) {
       notify(
-        `Map the shared folder for ${system.name} before updating evidence or access. Details: evidence cannot be stored without its mapped system folder. Audit: no mapped system audit log is available.`,
+        `Map the system folder for ${system.name} before updating evidence or access. Details: evidence cannot be stored without the system folder. Audit: no system folder audit log is available.`,
         'warning',
-        'Mapped Folder Required'
+        'System Folder Required'
       );
       return;
     }
@@ -557,15 +557,15 @@ export function UserModal({
       (statusChange || modify) &&
       !(await requestConfirmation({
         title: statusChange ? (user.disabled ? 'Re-enable User' : 'Disable User') : 'Modify User Privileges',
-        summary: `Review the requested change for ${user.last}, ${user.first} before files or database records are updated.`,
+        summary: `Review the requested change for ${user.last}, ${user.first} before files or records are updated.`,
         items: [
           `Account status: ${user.disabled ? 'Disabled' : 'Active'}${statusChange ? ` → ${user.disabled ? 'Active' : 'Disabled'}` : ' (unchanged)'}`,
           `Roles: ${user.roles.join(', ') || 'None'}${modify ? ` → ${draft.roles.join(', ') || 'None'}` : ' (unchanged)'}`,
           `Evidence files selected: ${Object.keys(uploads).length + (saar ? 1 : 0)}`,
           statusChange && !user.disabled
-            ? `${user.artifacts.length} associated evidence file${user.artifacts.length === 1 ? '' : 's'} will move to Archive at the next Session Commit`
+            ? `${user.artifacts.length} associated evidence file${user.artifacts.length === 1 ? '' : 's'} will move to Archive at the next Commit`
             : statusChange && !saar
-              ? 'The disabled SAAR returns to the active SAAR folder at the next Session Commit'
+              ? 'The disabled SAAR returns to the active SAAR folder at the next Commit'
               : 'No evidence files move',
           accessOverride ? `Documented override: ${oneLine(accessOverrideComment)}` : 'No evidence override selected'
         ],
@@ -607,10 +607,9 @@ export function UserModal({
               ? 'disabled user without updated SAAR under documented override'
               : 'disabled user'
         );
-      if (disabling)
-        actionParts.push('queued its evidence files for the organization Archive at the next Session Commit');
+      if (disabling) actionParts.push('queued its evidence files for the organization Archive at the next Commit');
       if (restoreQueued)
-        actionParts.push('queued the disabled SAAR to return to the active SAAR folder at the next Session Commit');
+        actionParts.push('queued the disabled SAAR to return to the active SAAR folder at the next Commit');
       if (modify)
         actionParts.push(
           `changed roles from ${user.roles.join(', ') || 'none'} to ${draft.roles.join(', ') || 'none'}`
@@ -678,9 +677,9 @@ export function UserModal({
     }
     if (!root) {
       notify(
-        `Map the shared folder for ${system.name} before deleting this user. Details: associated evidence must be archived before the record can be removed.`,
+        `Map the system folder for ${system.name} before deleting this user. Details: associated evidence must be archived before the record can be removed.`,
         'warning',
-        'Mapped Folder Required'
+        'System Folder Required'
       );
       return;
     }
@@ -688,9 +687,9 @@ export function UserModal({
       !(await requestConfirmation({
         title: `Delete ${user.last}, ${user.first}?`,
         summary:
-          'The User Directory record is removed now. Its evidence files move to the organization Archive at the next Session Commit. Reversal requires restoration from a verified backup.',
+          'The User Directory record is removed now. Its evidence files move to the organization Archive at the next Commit. Reversal requires restoration from a verified backup.',
         items: [
-          `Storage organization: ${user.organization}`,
+          `Organization: ${user.organization}`,
           `Roles: ${user.roles.join(', ') || 'None'}`,
           `Associated evidence records: ${user.artifacts.length}`,
           `Justification: ${justification}`,
@@ -729,7 +728,7 @@ export function UserModal({
   return (
     <>
       <p className="eyebrow">
-        {system.archived ? 'Archived · Read Only' : systemArchived ? 'Read Only' : 'Access Record'}
+        {system.archived ? 'Archived · Read Only' : systemArchived ? 'Read Only' : 'User Directory'}
       </p>
       <h2>User Record</h2>
       <div className="record-name">
@@ -820,7 +819,7 @@ export function UserModal({
             />
           </label>
           <label className="span2">
-            Storage Organization
+            Organization
             <input
               required
               maxLength={200}
@@ -851,7 +850,7 @@ export function UserModal({
           </label>
           {draft.disabled && (
             <p className="hint span2">
-              Disabled names and storage organizations remain locked as historical identities. Re-enable the user before
+              Disabled names and organizations remain locked as historical identities. Re-enable the user before
               changing those fields. Affiliations can still be corrected.
             </p>
           )}
@@ -1088,7 +1087,7 @@ export function UserModal({
           <p className="hint">
             {newRequired.some(kind => statusFor(draft, kind) !== 'Current')
               ? 'Every required item that is not current already has an active exception.'
-              : 'All required artifacts are current; no exception is available to record.'}
+              : 'All required documents are current; no exception is available to record.'}
           </p>
         )}
       </section>
@@ -1188,8 +1187,8 @@ export function UserModal({
               )}{' '}
               {reactivating && (
                 <p className="hint span2">
-                  Upload a new SAAR and every other required artifact above, or use the documented override for an
-                  authorized inactivity reactivation. Without a replacement SAAR, the newest dated disabled SAAR will be
+                  Upload a new SAAR and every other required document above, or use the documented override to re-enable
+                  a user after authorized inactivity. Without a replacement SAAR, the newest dated disabled SAAR will be
                   restored from the permanent SAAR Archive and renamed without the DISABLED marker.
                 </p>
               )}
@@ -1202,7 +1201,7 @@ export function UserModal({
                         checked={accessOverride}
                         onChange={e => setAccessOverride(e.target.checked)}
                       />{' '}
-                      Override {reactivating ? 'Reactivation Evidence' : 'Updated SAAR'} Requirement
+                      Override {reactivating ? 'Re-enable Evidence' : 'Updated SAAR'} Requirement
                     </span>
                   </label>
                   {accessOverride && (

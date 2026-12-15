@@ -61,7 +61,7 @@ export function addUserBlockers(input: {
     supporting = input.missingKinds.filter(kind => kind !== 'SAAR');
   if (!input.last.trim()) blockers.push('Last Name');
   if (!input.first.trim()) blockers.push('First Name');
-  if (!input.organization.trim()) blockers.push('Storage Organization');
+  if (!input.organization.trim()) blockers.push('Organization');
   if (!input.emailValid) blockers.push('a valid Official Email');
   if (input.privilegedNeeded && !input.privilegedValid)
     blockers.push('a Privileged Username ending in its type, such as name_admin');

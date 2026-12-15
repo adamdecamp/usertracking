@@ -23,10 +23,10 @@ export function SessionChangeIndicator({summary}: {summary: SessionChangeSummary
   const detail =
     summary.message ??
     (summary.state === 'pending'
-      ? `${summary.databaseChangePending ? 'Database changes pending' : 'Database unchanged'} · ${summary.pendingEvidenceCount ?? 0} evidence file${summary.pendingEvidenceCount === 1 ? '' : 's'} pending`
+      ? `${summary.databaseChangePending ? 'Record changes pending' : 'Records unchanged'} · ${summary.pendingEvidenceCount ?? 0} evidence file${summary.pendingEvidenceCount === 1 ? '' : 's'} pending`
       : summary.state === 'clean' && summary.lastCommittedAt
         ? `Committed ${new Date(summary.lastCommittedAt).toLocaleString()}`
-        : 'Protected local workspace status');
+        : 'Protected local copy status');
   return (
     <div className={`session-change-indicator ${summary.state}`} role="status">
       <span />

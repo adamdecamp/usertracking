@@ -200,12 +200,12 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
           <option>Current</option>
         </select>
         <select
-          aria-label="Storage Organization Filter"
+          aria-label="Organization Filter"
           className={on(props.organizationFilter !== 'All organizations')}
           value={props.organizationFilter}
           onChange={change(props.setOrganizationFilter)}
         >
-          <option value="All organizations">All Storage Orgs</option>
+          <option value="All organizations">All Organizations</option>
           {props.organizations.map(value => (
             <option key={value}>{value}</option>
           ))}
@@ -236,12 +236,12 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             <option value="All users">All Users</option>
           </select>
           <select
-            aria-label="Artifact Filter"
+            aria-label="Document Filter"
             className={on(props.artifactFilter !== 'All artifacts')}
             value={props.artifactFilter}
             onChange={change(props.setArtifactFilter)}
           >
-            <option value="All artifacts">All Artifacts</option>
+            <option value="All artifacts">All Documents</option>
             {props.artifactKinds.map(value => (
               <option key={value}>{value}</option>
             ))}
@@ -307,7 +307,7 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
         </div>
       )}
       <div className="directory-subbar">
-        <div className="column-chips" role="group" aria-label="Requirement Columns">
+        <div className="column-chips" role="group" aria-label="Document Columns">
           <span>Columns</span>
           {props.directoryColumns.map(([label, kind]) => (
             <button

@@ -87,14 +87,14 @@ test('shutdown never interrupts active publication and retains local-first recov
   assert.match(wait, /Date\.now\(\)-started>=timeoutMs/);
   assert.match(wait, /OperationTimeoutError/);
   assert.match(page, /shutdownPublicationTimeoutMs=4\*60\*60\*1000/);
-  assert.match(page, /protected local workspace (?:remains|was retained)/i);
+  assert.match(page, /(?:older local copy is kept on this computer|changes are kept in the local copy for recovery)/i);
 });
 
 test('operator logoff arms launcher shutdown before final network publication', () => {
   const logoff = page.slice(page.indexOf('async function logOff()'), page.indexOf('async function reconnect'));
   assert.ok(logoff.indexOf("'/api/logoff'") < logoff.indexOf('publishForShutdown'));
   assert.match(logoff, /syncAbort\.current\?\.abort\(\)/);
-  assert.match(logoff, /You may close this window; R\.A\.P\.T\.O\.R\. will finish publishing in the system tray/);
+  assert.match(logoff, /You may close this window; R\.A\.P\.T\.O\.R\. will finish the Commit in the system tray/);
   assert.match(launcher, /\/api\/logoff[\s\S]*?SetLongOperation\(true\);RequestShutdown\("operator-logoff"\)/);
   assert.match(logoff, /finally\{[\s\S]*?shutdown-ready/);
 });
@@ -249,7 +249,10 @@ test('evidence that fails canonical folder routing cannot enter database matchin
 
 test('same-year supporting evidence can propose a missing-SAAR user in either Sync mode', () => {
   const sync = page.slice(page.indexOf('async function syncMapped'), page.indexOf('async function sync(forceFull'));
-  assert.match(sync, /sameYearSupportingEvidenceEligible\(item\.filename,scanDate,complianceTimeZoneFor\(sourceSystem\.id\)\)/);
+  assert.match(
+    sync,
+    /sameYearSupportingEvidenceEligible\(item\.filename,scanDate,complianceTimeZoneFor\(sourceSystem\.id\)\)/
+  );
   assert.doesNotMatch(sync, /if\(legacyImport\)\{for\(const item of activeEvidence\)/);
 });
 
@@ -277,10 +280,10 @@ test('lease loss stops active work and preserves the current Sync review', () =>
   const apply = page.slice(page.indexOf('async function applyVerifiedSync'), page.indexOf('function resetFilters'));
   assert.match(apply, /if\(error instanceof SessionLeaseLostError\)throw error/g);
   assert.match(apply, /pendingSyncBySystem\.current\.set\(failedSystemId,pendingSync\)/);
-  assert.match(apply, /Verified Sync Paused/);
+  assert.match(apply, /Sync Paused/);
   assert.match(
     page,
-    /Sync paused after the editor session changed; the database was not replaced\.[\s\S]*?\{audit:false/
+    /Sync paused because Full Access was lost\. The saved records were not replaced\.[\s\S]*?\{audit:false/
   );
 });
 
@@ -288,7 +291,7 @@ test('a recoverable verified Sync error preserves review and cleanup actions', (
   const apply = page.slice(page.indexOf('async function applyVerifiedSync'), page.indexOf('function resetFilters'));
   assert.match(apply, /pendingSyncBySystem\.current\.set\(failedSystemId,pendingSync\);setPendingSync\(pendingSync\)/);
   assert.match(apply, /setModal\('sync-review'\)/);
-  assert.match(apply, /current Sync review and Clean Up actions were preserved/);
+  assert.match(apply, /Your Sync review and Clean Up actions were kept/);
   assert.doesNotMatch(apply, /pendingSyncBySystem\.current\.delete\(failedSystemId\)/);
 });
 
@@ -356,7 +359,7 @@ test('successful disable and delete operations keep missing evidence in the audi
   assert.doesNotMatch(userSubmit, /Disable user completed with missing evidence files/);
   assert.match(
     userSubmit,
-    /queued its evidence files for the organization Archive at the next Session Commit/,
+    /queued its evidence files for the organization Archive at the next Commit/,
     'disabling records the archive for Session Commit instead of moving files'
   );
 });

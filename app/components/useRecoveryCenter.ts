@@ -171,16 +171,16 @@ export function useRecoveryCenter(options: Options) {
       !options.request ||
       !options.canWrite ||
       !(await requestConfirmation({
-        title: 'Restore the Earlier Database Copy?',
+        title: 'Restore the Earlier Records?',
         summary:
-          'The earlier verified copy of the database will replace the current one. Evidence files will not be moved or deleted.',
+          'The records saved before the latest Commit or restore will replace the current records. Evidence files will not be moved or deleted.',
         items: [
-          `Current copy: ${catalog?.current?.file ?? 'Unavailable'}`,
-          `Earlier copy: ${catalog?.previous?.file ?? 'Unavailable'}`,
+          `Current records: ${catalog?.current?.file ?? 'Unavailable'}`,
+          `Earlier records: ${catalog?.previous?.file ?? 'Unavailable'}`,
           'Evidence files: unchanged',
           'Action: recorded in the audit log'
         ],
-        confirmLabel: 'Restore Earlier Copy',
+        confirmLabel: 'Restore Earlier Records',
         danger: true
       }))
     )

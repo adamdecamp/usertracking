@@ -77,7 +77,7 @@ export async function verifyAuditText(
     try {
       value = JSON.parse(line) as Partial<AuditEntry>;
     } catch {
-      throw new Error('The audit log contains invalid JSON.');
+      throw new Error('The audit log contains an entry that cannot be read.');
     }
     if (
       value.version !== auditVersion ||

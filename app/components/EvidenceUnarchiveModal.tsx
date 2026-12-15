@@ -197,8 +197,7 @@ export function EvidenceUnarchiveModal({
                 <span>
                   <strong>{item.filename}</strong>
                   <small>
-                    {item.folder || 'Mapped System Root'} · {Math.max(1, Math.ceil(item.size / 1024)).toLocaleString()}{' '}
-                    KB
+                    {item.folder || 'System Folder'} · {Math.max(1, Math.ceil(item.size / 1024)).toLocaleString()} KB
                     {item.error ? (
                       <>
                         <br />

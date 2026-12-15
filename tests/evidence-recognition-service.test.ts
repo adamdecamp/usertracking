@@ -64,7 +64,7 @@ test('vetoes cross-organization names, ambiguous dates, conflicting PDF values, 
   assert.match(result.vetoes.join(' '), /ambiguous numeric date/i);
   assert.match(result.vetoes.join(' '), /same identity exists/i);
   assert.match(result.vetoes.join(' '), /conflicts with PDF identity/i);
-  assert.match(result.vetoes.join(' '), /multiple artifact types/i);
+  assert.match(result.vetoes.join(' '), /multiple document types/i);
 });
 
 test('uses same-organization fuzzy candidates first and exposes the top three with reasons', () => {

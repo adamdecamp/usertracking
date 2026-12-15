@@ -9,7 +9,7 @@ export function offlineSnapshotRecords(payload: OrganizationStatusPayload) {
   const systemId = `offline-${payload.system.id}-${payload.organization}`;
   const system: SystemRecord = {
     id: systemId,
-    name: `${payload.system.name} — ${payload.organization} Snapshot`,
+    name: `${payload.system.name} — ${payload.organization} Status File`,
     type: payload.system.type,
     organization: payload.organization,
     archived: false,

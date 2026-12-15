@@ -692,7 +692,7 @@ export function validateNewUserSaarFilename(
   if (disabledSaarFilename(filename) && !fallback?.allowDisabled)
     return {
       valid: false,
-      reason: 'A SAAR marked DISABLED is an archive record and cannot create or update an active user profile.'
+      reason: 'A SAAR marked DISABLED is an archive record and cannot create or update an active user record.'
     };
   const filenameIdentity = identityFromFilename(filename),
     reservedIdentityTokens = new Set([

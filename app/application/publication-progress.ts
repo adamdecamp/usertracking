@@ -1,15 +1,15 @@
 export const publicationPhaseLabel = (phase: string) =>
   phase === 'prepared'
-    ? 'Preparing Shared Publication'
+    ? 'Preparing Commit'
     : phase === 'evidence-copy'
-      ? 'Copying Evidence to Shared Drive'
+      ? 'Copying Evidence to System Folder'
       : phase === 'evidence-verified'
-        ? 'Verifying Published Evidence'
+        ? 'Verifying Copied Evidence'
         : phase === 'manifest-committed'
-          ? 'Publishing Database'
+          ? 'Saving Records to System Folder'
           : phase === 'local-completion'
             ? 'Moving Local Files to Complete'
-            : 'Publishing to Shared Drive';
+            : 'Committing to System Folder';
 
 export function publicationPollDelay(signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {

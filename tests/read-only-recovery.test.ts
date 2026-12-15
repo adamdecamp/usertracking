@@ -76,7 +76,7 @@ test('forced read-only mode presents retry, verified-backup, and continue option
   assert.match(panel, /Protected Read-Only Recovery/);
   assert.match(panel, /Restore Verified Backup/);
   assert.match(panel, /Continue In Read-Only/);
-  assert.match(panel, /never bypasses database, audit-chain, application-version, or exclusive-editor protections/);
+  assert.match(panel, /never bypasses records, audit-chain, application-version, or Full Access protections/);
   assert.match(page, /activateReadOnlyRecovery\(target,'Startup storage verification failed\.'/);
   assert.match(page, /activateReadOnlyRecovery\(mappedSystemId,'Mapped-folder startup storage verification failed\.'/);
   assert.doesNotMatch(
@@ -94,6 +94,6 @@ test('backup inspection is read-only but restoration still requires Full Access 
   assert.match(policy, /action, "backups"[\s\S]*?StringComparison\.Ordinal/);
   assert.doesNotMatch(policy, /action, "restore"[\s\S]{0,100}return true/);
   assert.match(page, /if\(recovering\)[\s\S]*?upgradeLauncherSession\(\)[\s\S]*?acquireLease\(root,sessionId\)/);
-  assert.match(page, /Verifying Restored Database And Audit Chain/);
+  assert.match(page, /Verifying Restored Records and Audit Chain/);
   assert.match(page, /if\(recoveryLease\)await releaseLease/);
 });

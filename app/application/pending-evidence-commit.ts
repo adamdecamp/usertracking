@@ -146,7 +146,7 @@ export async function runPendingEvidenceMoves(
           next = change(
             next,
             'Archive Disabled User Evidence',
-            `Session Commit archived ${moved.length} file${moved.length === 1 ? '' : 's'} queued when the user was disabled${missing.length ? `; ${missing.length} already missing` : ''}${failed.length ? `; ${failed.length} kept for the next commit` : ''}.`,
+            `Commit Session archived ${moved.length} file${moved.length === 1 ? '' : 's'} queued when the user was disabled${missing.length ? `; ${missing.length} already missing` : ''}${failed.length ? `; ${failed.length} kept for the next commit` : ''}.`,
             moved.map(basename)
           );
         replaceUser(next);
@@ -186,7 +186,7 @@ export async function runPendingEvidenceMoves(
             change(
               {...user, artifacts: [...user.artifacts.filter(artifact => artifact.kind !== 'SAAR'), restored.artifact]},
               'Restore Disabled SAAR',
-              `Session Commit restored the disabled SAAR to the active SAAR folder as ${restored.artifact.filename}.`,
+              `Commit Session restored the disabled SAAR to the active SAAR folder as ${restored.artifact.filename}.`,
               [restored.artifact.filename]
             )
           );

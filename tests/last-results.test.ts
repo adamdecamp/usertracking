@@ -163,7 +163,7 @@ test('the logon notice names each saved result and flags a summary-only Sync rev
     reconciliation = savedReconciliation('sys-1', [], 10, 'Operator One', now);
   assert.match(
     lastResultsNotice({sync, reconciliation}, true),
-    /Full Scan Review from .*\(2 items\); Reconciliation from .*\(0 issues\)\. Open them from Reports & Oversight, Last Results\./
+    /Full Rescan Review from .*\(2 items\); Reconciliation from .*\(0 issues\)\. Open them from Reports & Oversight, Last Results\./
   );
   assert.match(lastResultsNotice({sync, reconciliation: null}, false), /summary only because records changed/);
   assert.equal(lastResultsNotice({sync: null, reconciliation: null}, true), '');

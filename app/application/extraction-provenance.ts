@@ -38,7 +38,7 @@ export function saarExtractionProvenance(
     result: UserExtractionProvenance = {
       organization: extractionField(
         'Organization Folder',
-        `Storage organization derived from the mapped organization folder ${folderOrganization}.`,
+        `Organization taken from the organization folder ${folderOrganization}.`,
         filename,
         verifiedAtUtc
       )
@@ -88,11 +88,7 @@ export function filenameExtractionProvenance(
 ): UserExtractionProvenance {
   return {
     identity: extractionField('Filename', identityDetail, filename),
-    organization: extractionField(
-      'Organization Folder',
-      'Storage organization derived from the mapped organization folder.',
-      filename
-    ),
+    organization: extractionField('Organization Folder', 'Organization taken from the organization folder.', filename),
     accountType: extractionField('Filename', accountDetail, filename)
   };
 }

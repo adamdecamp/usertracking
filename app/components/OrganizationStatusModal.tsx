@@ -50,7 +50,7 @@ export function OrganizationStatusModal({
     disabledCount = organizationUsers.length - activeCount;
   async function packageText() {
     const payload = organizationStatusPayload(system, users, organization);
-    if (protect && passphrase !== confirmation) throw new Error('The snapshot passphrases do not match.');
+    if (protect && passphrase !== confirmation) throw new Error('The passphrases do not match.');
     return JSON.stringify(
       protect
         ? await createEncryptedOrganizationStatusPackage(payload, passphrase)
@@ -90,10 +90,10 @@ export function OrganizationStatusModal({
     } catch (error) {
       setMessage(
         await services.report(
-          'Organization status snapshot export failed.',
+          'Organization Status File export failed.',
           error,
           system.id,
-          'The organization snapshot could not be generated.'
+          'The Organization Status File could not be generated.'
         )
       );
     } finally {
@@ -106,7 +106,7 @@ export function OrganizationStatusModal({
       return;
     }
     if (!services.mapped(system.id)) {
-      setMessage('Map this information system folder before preparing the ISSO email so the export can be audited.');
+      setMessage('Map the system folder before preparing the ISSO email so the export can be audited.');
       return;
     }
     setBusy(true);
@@ -134,7 +134,7 @@ export function OrganizationStatusModal({
       });
       if (operationId !== null)
         setMessage(
-          `Outlook draft queued with the ${protect ? 'encrypted' : 'integrity-protected'} snapshot attached${operationId ? ` · Operation ${operationId}` : ''}. Review it before sending.`
+          `Outlook draft queued with the ${protect ? 'encrypted' : 'integrity-protected'} Organization Status File attached${operationId ? ` · Operation ${operationId}` : ''}. Review it before sending.`
         );
       else {
         download(text);
@@ -142,16 +142,16 @@ export function OrganizationStatusModal({
           `mailto:${encodeURIComponent(issoEmail.trim())}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
         );
         setMessage(
-          'The snapshot was downloaded and the email draft was opened. Attach the downloaded snapshot before sending; browsers cannot attach files automatically.'
+          'The Organization Status File was downloaded and the email draft was opened. Attach the downloaded file before sending; browsers cannot attach files automatically.'
         );
       }
     } catch (error) {
       setMessage(
         await services.report(
-          'ISSO organization snapshot email failed.',
+          'ISSO Organization Status File email failed.',
           error,
           system.id,
-          'The snapshot or Outlook draft could not be prepared.'
+          'The Organization Status File or Outlook draft could not be prepared.'
         )
       );
     } finally {
@@ -163,11 +163,11 @@ export function OrganizationStatusModal({
       <p className="eyebrow">Organization Update</p>
       <h2>Organization Status File</h2>
       <p className="hint">
-        Make a read-only status file (.raptor-status.json) for one organization, to send to its ISSO. They open it in
-        R.A.P.T.O.R. without access to the shared folder. For a PDF report, use Compliance Snapshot (PDF) under Reports
-        &amp; Oversight. Active and disabled users are included. Evidence files, file paths, audit logs, and every other
-        organization are excluded. A SHA-256 check catches file damage; encrypt the snapshot so the recipient can also
-        trust it was not edited.
+        Make a read-only Organization Status File (.raptor-status.json) for one organization, to send to its ISSO. They
+        open it in R.A.P.T.O.R. without access to the system folder. For a PDF report, use Compliance Snapshot (PDF)
+        under Reports &amp; Oversight. Active and disabled users are included. Evidence files, file paths, audit logs,
+        and every other organization are excluded. A SHA-256 check catches file damage; encrypt the file so the
+        recipient can also trust it was not edited.
       </p>
       <div className="form-grid">
         <label>
@@ -204,7 +204,7 @@ export function OrganizationStatusModal({
             setMessage('');
           }}
         />
-        Encrypt Snapshot With a Passphrase
+        Encrypt Organization Status File With a Passphrase
       </label>
       {protect && (
         <div className="form-grid">

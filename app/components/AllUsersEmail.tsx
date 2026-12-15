@@ -49,7 +49,7 @@ export function AllUsersEmail({
     return (
       <section className="outlook-intake" aria-label="Email All Active Users">
         <h3>Email All Active Users</h3>
-        <p className="hint">Map the information system&apos;s folder to email all of its active users.</p>
+        <p className="hint">Map the system folder to email all of this system&apos;s active users.</p>
       </section>
     );
   const policies = system.organizationNoticePolicies ?? [],

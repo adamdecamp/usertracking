@@ -89,7 +89,7 @@ export async function applyConfirmedUserMatches({
     const target = users.find(user => user.id === item.matchToUserId);
     if (!target) {
       failures.push(
-        `${item.record.last}, ${item.record.first}: the selected existing User Profile is no longer available.`
+        `${item.record.last}, ${item.record.first}: the selected existing user record is no longer available.`
       );
       remaining.push({...item, matchToUserId: undefined, confirmedNewUser: false});
       onProgress?.(item);

@@ -276,7 +276,7 @@ test('each mismatch is prefilled from the filename and sender so only the failin
     {userId: 'u1', organization: 'GOV', kind: '', date: '', role: '', privilegedType: ''},
     'the sender identifies the user when the filename cannot'
   );
-  assert.deepEqual(outlookHeldFilename(scanDraft, people), {problem: 'Choose the artifact type.'});
+  assert.deepEqual(outlookHeldFilename(scanDraft, people), {problem: 'Choose the document type.'});
   assert.deepEqual(outlookHeldFilename({...scanDraft, kind: 'User Agreement', date: '2099-01-01'}, people), {
     problem: 'The document date cannot be in the future.'
   });

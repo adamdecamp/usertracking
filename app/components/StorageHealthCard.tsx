@@ -45,7 +45,7 @@ export function StorageHealthCard({
           <span className="health-dot" />
           <div>
             <strong>Organization Status File · Read Only</strong>
-            <small>{health.message} To work with live records, Log Off and map the information system folder.</small>
+            <small>{health.message} To work with live records, Log Off and map the system folder.</small>
           </div>
         </div>
       </section>
@@ -54,7 +54,7 @@ export function StorageHealthCard({
     health.message ??
     (health.status === 'unmapped'
       ? 'Map this system folder to enable protected storage.'
-      : 'Database, Checksum, and Backup Status');
+      : 'Records, Checksum, and Backup Status');
   return (
     <section className={`storage-health status-line ${health.status}`} aria-label="Status">
       <SessionChangeIndicator summary={changes} />
