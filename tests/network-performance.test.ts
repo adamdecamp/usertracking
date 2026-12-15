@@ -310,7 +310,7 @@ test('authoritative database is organization-sharded while the launcher preserve
   assert.match(storage, /userShards/);
   assert.match(storage, /hash\.Substring\(0, 24\)/);
   assert.match(storage, /if \(File\.Exists\(path\)\)/);
-  assert.match(storage, /A database organization shard failed its SHA-256 integrity check/);
+  assert.match(storage, /A records section failed its SHA-256 integrity check/);
   assert.match(storage, /SaveLocalManifestCache\(root, logical, actualHash\)/);
 });
 

@@ -496,7 +496,7 @@ internal sealed partial class PortableStorage
                     received,
                     "Already recorded for "
                         + recordedFor
-                        + ". This exact PDF is already in the database, so it was not copied."
+                        + ". This exact PDF is already in the records, so it was not copied."
                 );
                 duplicate["recorded"] = true;
                 skipped.Add(duplicate);

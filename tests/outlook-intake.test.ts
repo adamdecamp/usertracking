@@ -401,7 +401,7 @@ test('PDFs already recorded in the database are reported separately and never co
     ...skipped,
     filename: 'renamed copy.pdf',
     reason:
-      'Already recorded for Shaw, Vivian (DTA Training). This exact PDF is already in the database, so it was not copied.',
+      'Already recorded for Shaw, Vivian (DTA Training). This exact PDF is already in the records, so it was not copied.',
     recorded: true as const
   };
   const decoded = decodeOutlookIntakeResult({...result, alreadyRecorded: 1, skipped: [skipped, duplicate]});

@@ -5915,7 +5915,7 @@ internal static class PortableStorageTests
             newerWriteRefused = true;
         }
         Assert(
-            newerRefusal == "The sharded database catalog uses an unsupported version."
+            newerRefusal == "The records catalog uses an unsupported version."
                 && newerWriteRefused
                 && File.ReadAllBytes(catalogPath).SequenceEqual(newerCatalog),
             "A shared database in a newer format must be refused, never opened and overwritten."
