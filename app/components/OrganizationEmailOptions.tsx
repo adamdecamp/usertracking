@@ -37,11 +37,11 @@ export function OrganizationEmailOptions({
           disabled={!available}
           onChange={event => onEnabled(event.target.checked)}
         />
-        Email each organization its own Compliance Snapshot
+        Email Each Organization Its Own Compliance Snapshot
       </label>
       {!available && (
         <p className="hint">
-          Emailing each organization needs the R.A.P.T.O.R. portable application and Microsoft Outlook.
+          Emailing each organization needs R.A.P.T.O.R. opened from its Windows launcher, and Microsoft Outlook.
         </p>
       )}
       {enabled && (

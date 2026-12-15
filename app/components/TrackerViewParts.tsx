@@ -26,7 +26,7 @@ export function SyncScopeModal({
       <p className="eyebrow">Sync</p>
       <h2>Choose Sync Mode and Scope</h2>
       <p className="hint">
-        Sync never starts automatically. For normal work, put new evidence directly in its organization folder, leave
+        Sync never starts automatically. For normal work, put new documents directly in their organization folder, leave
         any file that needs correction there with REWORK_ at the start of its name, then use Daily Sync. Use Legacy
         Import only to bring in an unmanaged evidence collection or repair historical files. Without Full Rescan, Sync
         uses the local copy; select Full Rescan to include network folders. You can scan the whole information system or
@@ -35,7 +35,7 @@ export function SyncScopeModal({
       {hasPendingResults && (
         <p className="restore-warning">
           <b>Fresh Result Set:</b> Starting another Sync closes the previous review and starts a new result set. User
-          and evidence updates already applied to the local copy remain available for the next Commit. The new scan can
+          and document updates already applied to the local copy remain available for the next Commit. The new scan can
           find unresolved files again.
         </p>
       )}
@@ -85,7 +85,7 @@ export function SyncScopeModal({
       </p>
       <label className="checkbox" data-ignore-unsaved>
         <input type="checkbox" checked={forceFull} onChange={event => setForceFull(event.target.checked)} />
-        Full Rescan — Inspect Active Document Folders and Ignore Cached Validation
+        Full Rescan — Check Every Active File Again, Including Network Folders
       </label>
       {!organizations.length && (
         <p className="hint">

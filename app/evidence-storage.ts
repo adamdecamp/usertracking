@@ -1813,7 +1813,7 @@ export async function refreshEvidenceLocations(
   }
   if (!fullRescan)
     throw new Error(
-      'Folder discovery requires an explicit Full Rescan. Use the local copy in the portable app for routine status.'
+      'Folder discovery requires an explicit Full Rescan. For routine status, use the local copy in R.A.P.T.O.R. opened from its Windows launcher.'
     );
   const scope = organization ? await browserOrganizationScope(root, organization) : {directory: root, path: ''},
     pending: {directory: FileSystemDirectoryHandle; path: string; depth: number}[] = [

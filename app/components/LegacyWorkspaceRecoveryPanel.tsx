@@ -74,8 +74,8 @@ export function LegacyWorkspaceRecoveryPanel({
         aria-modal="true"
         aria-labelledby="legacy-recovery-title"
       >
-        <p className="eyebrow">Protected Local Recovery</p>
-        <h2 id="legacy-recovery-title">Recover Changes From an Older Version</h2>
+        <p className="eyebrow">Start-Up</p>
+        <h2 id="legacy-recovery-title">Recover Changes from an Older Version</h2>
         <p>
           This computer has unsent changes from an older version of R.A.P.T.O.R., and another operator has since updated
           the records in the system folder. R.A.P.T.O.R. stopped the older changes from overwriting theirs.
@@ -90,7 +90,7 @@ export function LegacyWorkspaceRecoveryPanel({
             The records and evidence files in the system folder will not be changed by either recovery option.
           </small>
         </div>
-        <h3>1. Preserve For Review</h3>
+        <h3>1. Preserve for Review</h3>
         <p>
           Save a ZIP on this computer with the older local copy and recovery details, for review. Evidence stays in
           protected storage on this computer.
@@ -105,7 +105,7 @@ export function LegacyWorkspaceRecoveryPanel({
             <small>SHA-256: {reviewPackage.sha256}</small>
           </p>
         )}
-        <h3>2. Back Up And Reset</h3>
+        <h3>2. Back Up and Reset</h3>
         <p>
           This saves another review ZIP, moves the whole older local copy into the recovery archive on this computer,
           and makes a fresh local copy from the newest records in the system folder. No files are automatically deleted.
@@ -126,7 +126,7 @@ export function LegacyWorkspaceRecoveryPanel({
         )}
         <div className="form-actions">
           <button type="button" disabled={!!busy} onClick={() => void runReadOnly()}>
-            {busy === 'readonly' ? 'Opening Read-Only…' : 'Continue In Read-Only'}
+            {busy === 'readonly' ? 'Opening Read-Only Access…' : 'Continue in Read-Only Access'}
           </button>
           <button
             type="button"
@@ -134,7 +134,7 @@ export function LegacyWorkspaceRecoveryPanel({
             disabled={!!busy || confirmation !== 'BACK UP AND RESET'}
             onClick={() => void runReset()}
           >
-            {busy === 'reset' ? 'Backing Up And Resetting…' : 'Back Up And Reset'}
+            {busy === 'reset' ? 'Backing Up and Resetting…' : 'Back Up and Reset'}
           </button>
         </div>
         <small>You keep Full Access while this window is open. Each recovery step is recorded in the audit log.</small>

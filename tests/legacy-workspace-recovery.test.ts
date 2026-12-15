@@ -90,7 +90,7 @@ test('guided recovery remains lease-protected, audited, explicit, and non-deleti
     policy = readSource(new URL('../portable-launcher/LauncherPolicy.cs', import.meta.url), 'utf8');
   assert.match(component, /BACK UP AND RESET/);
   assert.match(component, /No files are automatically deleted/);
-  assert.match(component, /Continue In Read-Only/);
+  assert.match(component, /Continue in Read-Only Access/);
   assert.match(storage, /CreateLegacyWorkspaceReviewPackage/);
   assert.match(storage, /RelocateProtectedWorkspaceFiles\(state\.WorkspaceRoot, archivedWorkspace\)/);
   assert.match(storage, /TryFileHash\(target\)/);

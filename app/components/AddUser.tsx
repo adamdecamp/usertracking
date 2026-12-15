@@ -274,7 +274,7 @@ export function AddUser({
     const root = rootFor(system.id);
     if (!root) {
       notify(
-        `Map the system folder for ${system.name} before adding a user. Evidence and the audit log are kept in that folder.`,
+        `Map the system folder for ${system.name} before adding a user. Documents and the audit log are kept in that folder.`,
         'warning',
         'System Folder Required'
       );
@@ -293,7 +293,7 @@ export function AddUser({
         throw new InputError(
           decision.missingKinds.includes('SAAR')
             ? 'A completed SAAR is required to create a user record and cannot be overridden.'
-            : 'Add every other required document, or check Override Missing Supporting Evidence and enter a justification.'
+            : 'Add every other required document, or check Override Missing Supporting Documents and enter a justification.'
         );
       if (!saar) throw new InputError('A completed SAAR is required to create a user record and cannot be overridden.');
       if (disabledSaarFilename(saar.name))
@@ -423,7 +423,7 @@ export function AddUser({
               <option key={value} value={value} />
             ))}
           </datalist>
-          <small>Sets this user&apos;s evidence folder and file names.</small>
+          <small>Sets this user&apos;s document folder and file names.</small>
         </label>
         <label className="span2">
           Affiliated Organization(s)
@@ -438,7 +438,7 @@ export function AddUser({
           />
           <small>
             Optional. Separate multiple values with commas or semicolons. These values are searchable and do not move
-            evidence files.
+            documents.
           </small>
         </label>
         <label className="span2">
@@ -515,7 +515,7 @@ export function AddUser({
                   if (!e.target.checked) setOverrideJustification('');
                 }}
               />{' '}
-              Override Missing Supporting Evidence
+              Override Missing Supporting Documents
             </span>
             <small>
               Create the user now and leave these requirements marked Missing: {missingSupportingKinds.join(', ')}. A
@@ -530,7 +530,7 @@ export function AddUser({
                 maxLength={500}
                 value={overrideJustification}
                 onChange={e => setOverrideJustification(e.target.value)}
-                placeholder="Explain why the user must be added before the missing evidence is available."
+                placeholder="Explain why the user must be added before the missing documents are available."
               />
             </label>
           )}

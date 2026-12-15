@@ -40,7 +40,7 @@ export function ReadOnlyRecoveryPanel({
       aria-labelledby="read-only-recovery-title"
     >
       <div>
-        <p className="eyebrow">Protected Read-Only Recovery</p>
+        <p className="eyebrow">Start-Up</p>
         <h2 id="read-only-recovery-title">{recovery.title}</h2>
         <p>{recovery.guidance}</p>
         <div className="restore-warning">
@@ -65,7 +65,7 @@ export function ReadOnlyRecoveryPanel({
             </button>
           )}
           <button type="button" disabled={busy !== null} onClick={onContinue}>
-            Continue In Read-Only
+            Continue in Read-Only Access
           </button>
         </div>
         <small>

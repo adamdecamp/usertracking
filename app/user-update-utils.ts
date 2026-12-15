@@ -67,7 +67,7 @@ export function addUserBlockers(input: {
     blockers.push('a Privileged Username ending in its type, such as name_admin');
   if (input.missingKinds.includes('SAAR')) blockers.push('the SAAR (it cannot be overridden)');
   if (supporting.length && !input.overrideSelected)
-    blockers.push(`${supporting.join(', ')}, or check Override Missing Supporting Evidence`);
+    blockers.push(`${supporting.join(', ')}, or check Override Missing Supporting Documents`);
   if (supporting.length && input.overrideSelected && !input.overrideComment.trim())
     blockers.push('an Override Justification');
   if (input.saarReading) blockers.push('the SAAR to finish reading');

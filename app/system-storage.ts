@@ -631,7 +631,7 @@ export async function verifyBrowserStorageHealth(
     skippedBackupCount === 0 && !backupRebuilt
       ? undefined
       : backupRebuilt
-        ? 'The backup set contained no usable snapshot. A new verified backup was created from the checksum-verified records file after the audit chain passed.'
+        ? 'The backup set contained no usable snapshot. A new checked backup was made from the checked records after the audit log passed its check.'
         : `${skippedBackupCount} newer or invalid backup snapshot(s) were skipped; the newest valid verified backup was used.`;
   return {
     saved: new Date(manifestFile.lastModified).toISOString(),

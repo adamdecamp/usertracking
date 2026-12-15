@@ -323,7 +323,7 @@ export function SyncReview({
           <b>{pending.unchanged}</b>Unchanged, Skipped
         </span>
         <span>
-          <b>{pending.ignored}</b>Not Evidence, Ignored
+          <b>{pending.ignored}</b>Not a Document, Ignored
         </span>
       </div>
       <p className="hint">
@@ -331,7 +331,7 @@ export function SyncReview({
         {pending.scanDurationMs < 1000 ? 'under a second' : `${(pending.scanDurationMs / 1000).toFixed(1)} seconds`}.
       </p>
       <details className="hint sync-rules">
-        <summary>How Sync checked these files</summary>Sync checked loose files at the top level of each organization it
+        <summary>How Sync Checked These Files</summary>Sync checked loose files at the top level of each organization it
         covered, plus the active document-type folders and REWORK files. It accepts only readable PDFs and ZIPs that
         hold exactly one readable PDF. A supporting document from the same year can propose a new user, with SAAR and
         Official Email marked Missing.{' '}
@@ -457,7 +457,7 @@ export function SyncReview({
       )}
       {cleanupView === 'collision' && pending.collisionCandidates.length > 0 && (
         <>
-          <h3>Evidence File Collision Reconciliation</h3>
+          <h3>File Collisions</h3>
           <p className="hint">
             Each incoming file below would take a filename or location (including its ZIP name) already in use. It needs
             review; it is not rejected. Exact duplicates are preset to keep the organized copy and archive the incoming
@@ -483,18 +483,24 @@ export function SyncReview({
                     {candidate.stage}
                     <br />
                     Destination: {candidate.targetPath}
-                    {candidate.hashError && (
+                    {candidate.classification !== 'Hash Unavailable' ? (
                       <>
                         <br />
-                        SHA-256 Note: {candidate.hashError}
+                        {exact ? 'Same content as the organized copy' : 'Different content'}
                       </>
+                    ) : (
+                      candidate.hashError && (
+                        <>
+                          <br />
+                          Could not compare: {candidate.hashError}
+                        </>
+                      )
                     )}
                   </small>
                   <div className="collision-files">
                     <section>
                       <b>Incoming Copy</b>
                       <span>{candidate.incoming.path}</span>
-                      <code>PDF SHA-256 {candidate.incomingSha256 ?? 'Unavailable'}</code>
                       <button type="button" onClick={() => void showCollisionPreview(candidate.incoming)}>
                         Open Incoming PDF
                       </button>
@@ -502,7 +508,6 @@ export function SyncReview({
                     <section>
                       <b>Already Organized Copy</b>
                       <span>{candidate.existing.path}</span>
-                      <code>PDF SHA-256 {candidate.existingSha256 ?? 'Unavailable'}</code>
                       <button type="button" onClick={() => void showCollisionPreview(candidate.existing)}>
                         Open Organized PDF
                       </button>
@@ -572,7 +577,7 @@ export function SyncReview({
                 className="collision-preview-dialog"
                 role="dialog"
                 aria-modal="true"
-                aria-label={`PDF Preview: ${collisionPreview.filename ?? 'Evidence'}`}
+                aria-label={`PDF Preview: ${collisionPreview.filename ?? 'Document'}`}
               >
                 <div className="collision-preview-heading">
                   <div>
@@ -599,7 +604,7 @@ export function SyncReview({
       )}
       {cleanupView === 'rework' && pending.reworkCandidates.length > 0 && (
         <>
-          <h3>Evidence Correction Selection</h3>
+          <h3>Rework Corrections</h3>
           <p className="hint">
             Select files that need correcting. Each stays in its organization folder with REWORK_ added to the front of
             its name. A selected ZIP is unzipped to a REWORK_ PDF; the ZIP is removed only after that PDF passes its
@@ -642,7 +647,7 @@ export function SyncReview({
       )}
       {cleanupView === 'archive' && pending.archiveCandidates.length > 0 && (
         <>
-          <h3>Duplicate or Superseded Archive Selection</h3>
+          <h3>Duplicate or Superseded Files</h3>
           <p className="hint">
             Select duplicate or superseded files to move into their organization&apos;s Archive folder. Only a file with
             a full, valid date can be archived; a file with a missing, year-only or invalid date stays a Rework
@@ -696,7 +701,7 @@ export function SyncReview({
       )}
       {cleanupView === 'zip' && pending.zipCandidates.length > 0 && (
         <>
-          <h3>Loose PDF Compression Selection</h3>
+          <h3>ZIP Loose PDFs</h3>
           <p className="hint">
             A loose PDF whose update or new user you approve is zipped automatically; its box cannot be cleared. Zipping
             other loose PDFs is optional. REWORK files and Archive folders are left out. Each new ZIP is checked before
@@ -788,7 +793,7 @@ export function SyncReview({
               disabled={!pending.unmatched.length}
               onClick={() => selectIssueView('unmatched')}
             >
-              <strong>Unmatched Evidence</strong>
+              <strong>Unmatched Documents</strong>
               <span>{pending.unmatched.length}</span>
             </button>
             <button
@@ -818,7 +823,7 @@ export function SyncReview({
       )}
       {pending.externalSharedAdditions.length > 0 && (
         <>
-          <h3>System Folder Additions Require Review</h3>
+          <h3>Files Added Outside R.A.P.T.O.R.</h3>
           <p className="restore-warning">
             These files were found directly in the system folder without a matching R.A.P.T.O.R. Commit receipt. They
             were preserved and validated, but the operator should confirm who added them and whether they belong in the
@@ -875,18 +880,14 @@ export function SyncReview({
                   <strong>{group.files.length} Identical PDF Copies</strong>
                   <span className="status due">Review</span>
                 </div>
-                <small>
-                  {group.files.map(file => file.path).join(' · ')}
-                  <br />
-                  <code>SHA-256 {group.sha256}</code>
-                </small>
+                <small>{group.files.map(file => file.path).join(' · ')}</small>
               </article>
             ))}
           </div>
           <CleanupPagination {...contentIssuePage} onPage={setIssuePage} />
         </>
       )}
-      <h3>New Users Discovered from Evidence</h3>
+      <h3>New Users Found in Documents</h3>
       <SyncIdentityReview
         items={discovered}
         users={pending.users}
@@ -959,7 +960,7 @@ export function SyncReview({
       {matchedPage.pageCount > 1 && <CleanupPagination {...matchedPage} onPage={setMatchedListPage} />}
       {issueView === 'unmatched' && pending.unmatched.length > 0 && (
         <>
-          <h3>Unmatched Supporting Evidence Files</h3>
+          <h3>Unmatched Supporting Documents</h3>
           <p className="hint">
             These files could not seed a user because a valid Last_First identity, recognized document type, date, or
             unambiguous organization folder was unavailable.

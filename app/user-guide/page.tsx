@@ -85,8 +85,8 @@ export default function Guide() {
             <b>Full Access:</b> Requires verified storage. Only one operator can hold Full Access at a time.
           </li>
           <li>
-            Read-Only Access is identified by a persistent banner and gold frame. Choose <b>Switch to Full Access</b> in
-            the banner to make changes.
+            Read-Only Access is identified by a persistent amber banner and frame. Choose <b>Switch to Full Access</b>{' '}
+            in the banner to make changes.
           </li>
           <li>
             Keyboard users can press Tab once after the page loads and choose <b>Skip to User Directory</b>. Windows
@@ -162,12 +162,12 @@ export default function Guide() {
             highlights. It is available in Read-Only and Full Access.
           </li>
           <li>
-            Pick one of the listed schemes or a custom color. Red and gold mean problems and warnings, so a red or gold
-            custom color is moved to the nearest other color. The choice applies at once and is remembered on this
+            Pick one of the listed schemes or a custom color. Red and amber mean problems and warnings, so a red or
+            amber custom color is moved to the nearest other color. The choice applies at once and is remembered on this
             computer for your Windows account.
           </li>
           <li>
-            Red and gold keep their meaning (problems and warnings) in every scheme. The default is Official Navy; the
+            Red and amber keep their meaning (problems and warnings) in every scheme. The default is Official Navy; the
             earlier forest green is still available as R.A.P.T.O.R. Green. <b>Restore Default Colors</b> returns to the
             default. Dark Mode is set separately.
           </li>
@@ -408,7 +408,7 @@ export default function Guide() {
             <b>Add the returned SAARs.</b> Choose <b>Add Returned SAARs</b> and pick every completed PDF that came back,
             up to 50 at a time. Each goes to the open request with the same official email on the form; any that cannot
             be matched are listed. SAARs that Sync files for the person, including copies from Outlook, are linked
-            automatically, or with <b>Check Ingested SAARs</b>.
+            automatically, or with <b>Check Filed SAARs</b>.
           </li>
           <li>
             <b>File and close.</b> When a request shows <b>Ready to close out</b>, choose <b>File Completed SAAR</b>. It
@@ -558,11 +558,11 @@ export default function Guide() {
             DECEMEBER—are recognized only when they form a valid date.
           </li>
           <li>
-            Ambiguous short numeric and Julian dates are interpreted only when the result is deterministic; otherwise
-            the file keeps its REWORK_ prefix for operator correction.
+            Short numeric and Julian dates are used only when they can mean just one date; otherwise the file keeps its
+            REWORK_ prefix for operator correction.
           </li>
           <li>The immediate organization folder is authoritative and replaces an incorrect filename organization.</li>
-          <li>Files must pass the complete filename gate before entering a managed document folder.</li>
+          <li>A file goes into a document folder only after its whole name passes every naming rule.</li>
         </ul>
         <div className="formats">
           {formats.map(([label, format]) => (
@@ -590,22 +590,22 @@ export default function Guide() {
             rejected.
           </li>
         </ul>
-        <h3>Automatic Normalization</h3>
+        <h3>Automatic Renaming</h3>
         <ul>
-          <li>Filename normalization runs during Sync; there is no separate Document Renamer button.</li>
-          <li>Canonical unchanged files stay on the metadata-only fast path.</li>
-          <li>New, changed, loose, or corrected REWORK PDFs receive full applicable validation.</li>
+          <li>Sync gives files their standard names; there is no separate Document Renamer button.</li>
+          <li>Unchanged files that already have their standard name are not opened again.</li>
+          <li>New, changed, loose, and corrected REWORK PDFs get every check that applies to them.</li>
           <li>
             SAAR, DD Form 2875, Form 2875, Access Request, System Access Request, and System Authorization Access
-            Request indicators map to <code>SAAR</code>.
+            Request in a filename are named <code>SAAR</code>.
           </li>
           <li>
-            DoD Cyber, DoW Cyber, Cyber Cert, Cyber Certificate, Cyber Awareness, and Awareness Challenge normalize to{' '}
+            DoD Cyber, DoW Cyber, Cyber Cert, Cyber Certificate, Cyber Awareness, and Awareness Challenge are named{' '}
             <code>DoD_Cyber_Cert</code>.
           </li>
           <li>
-            User Agreement, General Agreement, Privileged Agreement, combined agreements, and Acceptable Use normalize
-            to <code>User_Agreement</code>.
+            User Agreement, General Agreement, Privileged Agreement, combined agreements, and Acceptable Use are named{' '}
+            <code>User_Agreement</code>.
           </li>
           <li>
             8140 Cert, 8140 Certification, 8140 Memo, 8140 Letter, Cert Memo, Certification Memo, Cert Letter,
@@ -637,10 +637,10 @@ export default function Guide() {
             organization, and document type.
           </li>
           <li>
-            Approved recognition aliases are audited and can be listed, edited, or revoked. Revocation flags affected
-            evidence for review and never silently routes it elsewhere.
+            Approved filename patterns are audited and can be listed, edited, or revoked. Revocation flags affected
+            documents for review and never silently routes them elsewhere.
           </li>
-          <li>No automatic proposal or approved alias bypasses the complete filename storage gate.</li>
+          <li>No automatic proposal or approved filename pattern skips the complete filename storage gate.</li>
           <li>Archive trees are historical and excluded from automatic renaming.</li>
         </ul>
         <h3>Unarchive for Correction</h3>
@@ -675,7 +675,7 @@ export default function Guide() {
             <b>Sync Scope — Entire Information System:</b> Processes every organization in the selected system.
           </li>
           <li>
-            <b>Full Rescan:</b> Ignores cached validation and inspects all active in-scope evidence.
+            <b>Full Rescan:</b> Checks every active file again, including network folders.
           </li>
           <li>Document-type subfolders cannot be selected as independent Sync scopes.</li>
         </ul>
@@ -878,14 +878,18 @@ export default function Guide() {
         <h3>Backups and Recovery</h3>
         <ul>
           <li>
-            The app maintains checksum-protected daily backups under <code>System/backup</code>.
+            The app keeps a daily backup under <code>System/backup</code>. Backups are checked at start-up and before a
+            restore.
           </li>
           <li>
             Use <b>Restore Backup</b> to verify and restore a selected backup.
           </li>
           <li>A restore backs up the current records first and never deletes evidence files.</li>
           <li>The Recovery Center offers reconnect, remap, verify, refresh, restore, retry, or safe logoff.</li>
-          <li>Storage-integrity errors may restrict editing, but recovery actions remain available.</li>
+          <li>
+            If the records, backup, or audit log fail a check, editing may be limited, but recovery actions remain
+            available.
+          </li>
           <li>Idle shutdown begins only after active processing finishes.</li>
         </ul>
       </section>
@@ -968,13 +972,13 @@ export default function Guide() {
             required breakdowns.
           </li>
           <li>
-            A checksum-protected copy is stored under <code>System/Reports</code>.
+            A copy is stored under <code>System/Reports</code>.
           </li>
         </ul>
         <h3>Email Each Organization Its Compliance Snapshot</h3>
         <ul>
           <li>
-            In <b>Compliance Snapshot</b>, check <b>Email each organization its own Compliance Snapshot</b>, then check
+            In <b>Compliance Snapshot</b>, check <b>Email Each Organization Its Own Compliance Snapshot</b>, then check
             the contact positions to address, such as <b>ISSM</b> and <b>ISSO</b>.
           </li>
           <li>
@@ -991,8 +995,8 @@ export default function Guide() {
           </li>
           <li>Drafts open one at a time. Review each draft before sending. R.A.P.T.O.R. never sends email.</li>
           <li>
-            This needs the R.A.P.T.O.R. portable application and Microsoft Outlook. If Outlook asks whether to allow
-            access, choose <b>Allow</b>.
+            This needs R.A.P.T.O.R. opened from its Windows launcher, and Microsoft Outlook. If Outlook asks whether to
+            allow access, choose <b>Allow</b>.
           </li>
         </ul>
         <h3>CSV Export</h3>

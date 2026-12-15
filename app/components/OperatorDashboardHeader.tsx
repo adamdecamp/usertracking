@@ -187,7 +187,7 @@ export function OperatorDashboardHeader(props: Props) {
           {/* Settings and leaving sit apart from the daily work, as quiet links. */}
           <div className="hero-utility">
             <small>
-              Version {props.version} · {props.folderName ? `Folder: ${props.folderName}` : 'No Folder Mapped'}
+              Version {props.version} · {props.folderName ? `Folder: ${props.folderName}` : 'Folder Not Mapped'}
             </small>
             <button type="button" className="hero-link theme" aria-pressed={props.dark} onClick={props.onToggleTheme}>
               Dark Mode

@@ -548,7 +548,7 @@ export function UserModal({
     const root = rootFor(system.id);
     if (!root) {
       notify(
-        `Map the system folder for ${system.name} before updating evidence or access. Evidence and the audit log are kept in that folder.`,
+        `Map the system folder for ${system.name} before updating documents or access. Documents and the audit log are kept in that folder.`,
         'warning',
         'System Folder Required'
       );
@@ -562,13 +562,13 @@ export function UserModal({
         items: [
           `Account status: ${user.disabled ? 'Disabled' : 'Active'}${statusChange ? ` → ${user.disabled ? 'Active' : 'Disabled'}` : ' (unchanged)'}`,
           `Roles: ${user.roles.join(', ') || 'None'}${modify ? ` → ${draft.roles.join(', ') || 'None'}` : ' (unchanged)'}`,
-          `Evidence files selected: ${Object.keys(uploads).length + (saar ? 1 : 0)}`,
+          `Documents selected: ${Object.keys(uploads).length + (saar ? 1 : 0)}`,
           statusChange && !user.disabled
-            ? `${user.artifacts.length} associated evidence file${user.artifacts.length === 1 ? '' : 's'} will move to Archive at the next Commit`
+            ? `${user.artifacts.length} associated document${user.artifacts.length === 1 ? '' : 's'} will move to Archive at the next Commit`
             : statusChange && !saar
               ? 'The disabled SAAR returns to the active SAAR folder at the next Commit'
-              : 'No evidence files move',
-          accessOverride ? `Documented override: ${oneLine(accessOverrideComment)}` : 'No evidence override selected'
+              : 'No documents move',
+          accessOverride ? `Documented override: ${oneLine(accessOverrideComment)}` : 'No document override selected'
         ],
         confirmLabel: submitLabel({statusChange, modifyPrivileges: modify, disabled: user.disabled}),
         danger: statusChange && !user.disabled
@@ -663,7 +663,7 @@ export function UserModal({
       onSaved();
     } catch (error) {
       await showOperationalError(`User update failed for ${user.last}, ${user.first}.`, error, system.id, {
-        fallback: 'Unable to store the updated evidence.'
+        fallback: 'Unable to store the updated documents.'
       });
     } finally {
       setSaving(false);
@@ -678,7 +678,7 @@ export function UserModal({
     }
     if (!root) {
       notify(
-        `Map the system folder for ${system.name} before deleting this user. Their evidence is archived in that folder at the next Commit.`,
+        `Map the system folder for ${system.name} before deleting this user. Their documents are archived in that folder at the next Commit.`,
         'warning',
         'System Folder Required'
       );
@@ -688,13 +688,13 @@ export function UserModal({
       !(await requestConfirmation({
         title: `Delete ${user.last}, ${user.first}?`,
         summary:
-          'The User Directory record is removed now. Its evidence files move to the organization Archive at the next Commit. Reversal requires restoration from a verified backup.',
+          'The User Directory record is removed now. Its documents move to the organization Archive at the next Commit. Reversal requires restoration from a verified backup.',
         items: [
           `Organization: ${user.organization}`,
           `Roles: ${user.roles.join(', ') || 'None'}`,
-          `Associated evidence records: ${user.artifacts.length}`,
+          `Associated documents: ${user.artifacts.length}`,
           `Justification: ${justification}`,
-          'SAAR evidence is retained permanently; other located evidence moves to the organization Archive.'
+          'SAARs are kept permanently; other located documents move to the organization Archive.'
         ],
         confirmLabel: 'Delete User',
         danger: true
@@ -847,7 +847,7 @@ export function UserModal({
               value={identityDraft.organization}
               onChange={e => setIdentityDraft({...identityDraft, organization: e.target.value})}
             />
-            <small>Sets this user&apos;s evidence folder and file names.</small>
+            <small>Sets this user&apos;s document folder and file names.</small>
             <datalist id={`organization-options-${user.id}`}>
               {organizations.map(value => (
                 <option key={value} value={value} />
@@ -864,7 +864,7 @@ export function UserModal({
             />
             <small>
               Optional. Separate multiple values with commas or semicolons. These values are searchable and do not move
-              evidence files.
+              documents.
             </small>
           </label>
           {draft.disabled && (
@@ -1222,7 +1222,7 @@ export function UserModal({
               {reactivating && (
                 <p className="hint span2">
                   Upload a new SAAR and every other required document above, or, if re-enabling after inactivity is
-                  authorized, check Override Re-enable Evidence Requirement and enter a justification. Without a new
+                  authorized, check Override Re-enable Document Requirement and enter a justification. Without a new
                   SAAR, the newest dated disabled SAAR will be restored from the permanent SAAR Archive at the next
                   Commit and renamed without the DISABLED marker.
                 </p>
@@ -1236,7 +1236,7 @@ export function UserModal({
                         checked={accessOverride}
                         onChange={e => setAccessOverride(e.target.checked)}
                       />{' '}
-                      Override {reactivating ? 'Re-enable Evidence' : 'Updated SAAR'} Requirement
+                      Override {reactivating ? 'Re-enable Document' : 'Updated SAAR'} Requirement
                     </span>
                   </label>
                   {accessOverride && (
@@ -1247,7 +1247,7 @@ export function UserModal({
                         maxLength={500}
                         value={accessOverrideComment}
                         onChange={e => setAccessOverrideComment(e.target.value)}
-                        placeholder="Explain why the access change is authorized without the required evidence."
+                        placeholder="Explain why the access change is authorized without the required documents."
                       />
                     </label>
                   )}
@@ -1273,7 +1273,7 @@ export function UserModal({
                       required
                       value={description}
                       onChange={e => setDescription(e.target.value)}
-                      placeholder="Describe Privileges Added or Removed"
+                      placeholder="Describe the privileges added or removed."
                     />
                   </label>
                   {changeKinds.length > 0 && (
@@ -1290,7 +1290,7 @@ export function UserModal({
             <section className="danger-zone" aria-label="Delete User">
               <p className="hint">
                 This removes the user from the User Directory now. At the next Commit, their SAARs move to the
-                organization SAAR Archive, where they are kept permanently, and other evidence moves to the organization
+                organization SAAR Archive, where they are kept permanently, and other documents move to the organization
                 Archive.
               </p>
               <label>
@@ -1329,8 +1329,8 @@ export function UserModal({
         </details>
         {notificationHistory.length > 0 && (
           <details className="record-history">
-            <summary>Paperwork Notification History ({notificationHistory.length})</summary>
-            <p className="hint">This list clears when the user record or its evidence is updated.</p>
+            <summary>Drafted Email History ({notificationHistory.length})</summary>
+            <p className="hint">This list clears when the user record or its documents are updated.</p>
             <div className="system-list">
               {notificationHistory
                 .slice(-10)

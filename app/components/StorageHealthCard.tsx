@@ -52,9 +52,7 @@ export function StorageHealthCard({
     );
   const message =
     health.message ??
-    (health.status === 'unmapped'
-      ? 'Map the system folder to load and save its records.'
-      : 'Records, Integrity Checks, and Backups');
+    (health.status === 'unmapped' ? 'Map the system folder to load and save its records.' : 'Records and backups.');
   return (
     <section className={`storage-health status-line ${health.status}`} aria-label="Status">
       <SessionChangeIndicator summary={changes} />

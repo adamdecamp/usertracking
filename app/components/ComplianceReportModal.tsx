@@ -242,7 +242,7 @@ export function ComplianceReportModal({
                   })
                 )) === null
               )
-                throw new Error('Emailing each organization requires the R.A.P.T.O.R. portable application.');
+                throw new Error('Emailing each organization requires R.A.P.T.O.R. opened from its Windows launcher.');
               opened++;
             }
           } finally {

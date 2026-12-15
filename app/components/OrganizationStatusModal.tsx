@@ -205,7 +205,7 @@ export function OrganizationStatusModal({
             setMessage('');
           }}
         />
-        Encrypt Organization Status File With a Passphrase
+        Encrypt Organization Status File with a Passphrase
       </label>
       {protect && (
         <div className="form-grid">

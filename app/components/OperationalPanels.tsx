@@ -52,7 +52,7 @@ export function RecoveryCenterModal({
   }
   return (
     <>
-      <p className="eyebrow">Crash-Safe Operations</p>
+      <p className="eyebrow">Status</p>
       <h2>Recovery Center</h2>
       <p className="hint">
         Shows the last operation, any actions waiting to retry, and whether the records saved before the latest Commit

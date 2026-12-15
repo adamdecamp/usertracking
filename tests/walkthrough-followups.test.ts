@@ -20,7 +20,7 @@ test('Review Sync Results leads with counts and folds the rule explanation away'
     /<div className="audit-summary sync-summary"><span><b>\{pending\.scanned\}<\/b>Files Scanned<\/span>/
   );
   assert.match(page, /finished in \{pending\.scanDurationMs<1000\?'under a second':/);
-  assert.match(page, /<details className="hint sync-rules"><summary>How Sync checked these files<\/summary>/);
+  assert.match(page, /<details className="hint sync-rules"><summary>How Sync Checked These Files<\/summary>/);
 });
 
 test('an unreadable SAAR is described in plain words, not as an internal parser fault', () => {

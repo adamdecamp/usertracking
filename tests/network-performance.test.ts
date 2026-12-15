@@ -266,7 +266,7 @@ test('startup reuses a recently fully verified audit checkpoint; explicit checks
   );
   for (const explicit of [
     'async function verifyStorage',
-    "updateProcessing('Verifying Restored Records and Audit Chain'"
+    "updateProcessing('Checking the Restored Records and Audit Log'"
   ]) {
     const start = page.indexOf(explicit);
     assert.ok(start >= 0, explicit);

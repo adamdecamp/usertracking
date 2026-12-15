@@ -292,7 +292,7 @@ export function recognizeEvidence(input: EvidenceRecognitionInput): RecognitionD
     artifactKind = alias?.artifactKind ?? (allKinds.length === 1 ? allKinds[0] : undefined);
   const date = input.pdfDate ?? filenameDate;
   if (alias) {
-    reasons.push(`Operator-approved alias ${alias.id} matched this normalized filename pattern.`);
+    reasons.push(`Approved filename pattern ${alias.id} matched this filename.`);
     const aliasUser = alias.userId ? input.users.find(user => user.id === alias.userId) : undefined;
     if (aliasUser) identity = {last: aliasUser.last, first: aliasUser.first};
     artifactKind = alias.artifactKind || artifactKind;

@@ -313,7 +313,7 @@ test('Full Access links ingested SAARs when SAAR Requests opens and on request; 
     /useEffect\(\(\)=>\{if\(!map\|\|linkedOnOpen\.current\)return;linkedOnOpen\.current=true;[\s\S]*?else void linkIngested\(false\);?\s*\}\);/
   );
   assert.match(component, /if\(!send\|\|!readEvidence\|\|!map\|\|!canWrite\)return;/, 'Read-Only Access never links');
-  assert.match(component, />Check Ingested SAARs<\/button>\}/);
+  assert.match(component, />Check Filed SAARs<\/button>\}/);
   assert.match(validation, /OptionalBoundedString\(copy, "evidence", 260, "SAAR request copy"\);/);
 });
 
