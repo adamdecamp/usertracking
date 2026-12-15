@@ -47,7 +47,8 @@ export function OrganizationContacts({
     [removed, setRemoved] = useState<OrganizationContact>(),
     markSaved = useMarkSaved(),
     formRef = useRef<HTMLDivElement>(null),
-    undoRef = useRef<HTMLButtonElement>(null);
+    undoRef = useRef<HTMLButtonElement>(null),
+    statusRef = useRef<HTMLParagraphElement>(null);
   // The Remove button is gone once its row is, so keyboard focus moves to Undo.
   useEffect(() => {
     if (removed) undoRef.current?.focus();
@@ -62,7 +63,6 @@ export function OrganizationContacts({
   const save = async (next: OrganizationContact[], done: string) => {
     setBusy(true);
     setError('');
-    setStatus('');
     try {
       await onSave(sortContacts(next));
       markSaved(formRef.current);
@@ -144,9 +144,11 @@ export function OrganizationContacts({
     )
       setRemoved(contact);
   };
-  const undoRemove = () => {
+  // The Undo button leaves once the contact is back, so focus moves to the status line that says so.
+  const undoRemove = async () => {
     if (!removed || contacts.some(item => item.id === removed.id)) return;
-    void save([...contacts, removed], `Restored ${removed.position} ${removed.name} to ${removed.organization}.`);
+    if (await save([...contacts, removed], `Restored ${removed.position} ${removed.name} to ${removed.organization}.`))
+      statusRef.current?.focus();
   };
   const update = (change: Partial<Draft>) => setDraft(current => current && {...current, ...change});
   const updateMethod = (index: number, change: Partial<ContactMethod>) =>
@@ -324,12 +326,12 @@ export function OrganizationContacts({
         </div>
       )}
       {status && (
-        <p className="renamer-message" aria-live="polite">
+        <p className="renamer-message" aria-live="polite" ref={statusRef} tabIndex={-1}>
           {status}
           {removed && !readOnly && (
             <>
               {' '}
-              <button type="button" ref={undoRef} disabled={busy} onClick={undoRemove}>
+              <button type="button" ref={undoRef} disabled={busy} onClick={() => void undoRemove()}>
                 Undo
               </button>
             </>

@@ -259,8 +259,9 @@ export default function Guide() {
             record names them by position and name.
           </li>
           <li>
-            Contacts can be edited or removed at any time. Positions are not required, so an organization without a
-            contact is not flagged.
+            Contacts can be edited or removed at any time. Remove takes effect at once; select Undo in the message that
+            follows to put the contact back. Undo is offered until the next contact change, Add Contact, or Edit, or
+            until the window closes. Positions are not required, so an organization without a contact is not flagged.
           </li>
           <li>
             Contacts are saved in the system&apos;s records, included in each Commit and in backups, and every addition,

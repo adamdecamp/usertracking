@@ -22,12 +22,17 @@ test('Remove Contact saves at once and offers Undo instead of asking first', () 
 test('Undo restores the same contact and is offered only until the next change', () => {
   assert.match(
     contacts,
-    /const undoRemove=\(\)=>\{if\(!removed\|\|contacts\.some\(item=>item\.id===removed\.id\)\)return;void save\(\[\.\.\.contacts,removed\],`Restored \$\{removed\.position\} \$\{removed\.name\} to \$\{removed\.organization\}\.`\)\}/
+    /const undoRemove=async\(\)=>\{if\(!removed\|\|contacts\.some\(item=>item\.id===removed\.id\)\)return;if\(await save\(\[\.\.\.contacts,removed\],`Restored \$\{removed\.position\} \$\{removed\.name\} to \$\{removed\.organization\}\.`\)\)statusRef\.current\?\.focus\(\)\}/
   );
   // Any later saved change, Add Contact or Edit withdraws the offer; a failed save (removal or Undo) changes nothing.
   assert.match(
     contacts,
     /try\{await onSave\(sortContacts\(next\)\);markSaved\(formRef\.current\);setRemoved\(undefined\);[\s\S]*?return true\}catch/
+  );
+  // The status line (and its Undo button) stays up while a save runs and after it fails.
+  assert.match(
+    contacts,
+    /const save=async\(next:OrganizationContact\[\],done:string\)=>\{setBusy\(true\);setError\(''\);try\{/
   );
   assert.match(contacts, /const startAdd=\(\)=>\{setError\(''\);setStatus\(''\);setRemoved\(undefined\);/);
   assert.match(
@@ -43,8 +48,9 @@ test('Undo restores the same contact and is offered only until the next change',
 test('Undo is never offered in Read-Only Access and takes keyboard focus', () => {
   assert.match(
     contacts,
-    /\{removed&&!readOnly&&<> <button type="button" ref=\{undoRef\} disabled=\{busy\} onClick=\{undoRemove\}>Undo<\/button><\/>\}/
+    /\{removed&&!readOnly&&<> <button type="button" ref=\{undoRef\} disabled=\{busy\} onClick=\{\(\)=>void undoRemove\(\)\}>Undo<\/button><\/>\}/
   );
+  assert.match(contacts, /<p className="renamer-message" aria-live="polite" ref=\{statusRef\} tabIndex=\{-1\}>/);
   assert.match(contacts, /useEffect\(\(\)=>\{if\(removed\)undoRef\.current\?\.focus\(\)\},\[removed\]\)/);
 });
 
