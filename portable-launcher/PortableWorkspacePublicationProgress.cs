@@ -108,7 +108,7 @@ internal sealed partial class PortableStorage
         string path = LocalWorkspacePublicationProgressPath(workspaceRoot);
         var info = new FileInfo(path);
         if (info.Exists && info.Length + line.LongLength > JournalLimit)
-            throw new InvalidDataException("The local publication progress journal exceeds its safety limit.");
+            throw new InvalidDataException("The local Commit progress journal exceeds its safety limit.");
         using (
             var stream = OpenCompatibleFileStream(
                 path,

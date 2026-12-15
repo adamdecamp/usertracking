@@ -83,7 +83,7 @@ internal sealed partial class PortableStorage
                 long copiedBytes;
                 string streamedHash = StreamVerifiedEvidenceCopy(item.Source, temporary, out copiedBytes);
                 if (copiedBytes > EvidenceLimit)
-                    throw new InvalidDataException("A staged evidence file exceeds the publication size limit.");
+                    throw new InvalidDataException("A staged evidence file exceeds the Commit size limit.");
                 if (!String.Equals(streamedHash, item.SourceSha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException(
                         "A locally prepared evidence file changed before transfer. The local session was preserved."
