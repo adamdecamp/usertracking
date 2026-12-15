@@ -69,14 +69,21 @@ const issueCategories = new Set([
   'Rejected Evidence'
 ]);
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
 function record(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  return isRecord(value) ? value : null;
+}
+/** Callers check Array.isArray first; the empty fallback only keeps the type honest. */
+function items(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
 }
 function text(value: unknown, limit: number) {
   return typeof value === 'string' && value.length <= limit;
 }
 function count(value: unknown) {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 function header(value: Record<string, unknown>, kind: LastResultKind, systemId: string) {
   return (
@@ -100,8 +107,8 @@ function refsBelongTo(review: Record<string, unknown>, storageId: string) {
     'reworkCandidates',
     'rejected'
   ] as const)
-    for (const item of review[key] as unknown[]) refs.push(record(item)?.ref);
-  for (const item of review.collisionCandidates as unknown[]) {
+    for (const item of items(review[key])) refs.push(record(item)?.ref);
+  for (const item of items(review.collisionCandidates)) {
     const candidate = record(item);
     refs.push(record(candidate?.incoming)?.ref, record(candidate?.existing)?.ref);
   }
@@ -118,41 +125,43 @@ function refsBelongTo(review: Record<string, unknown>, storageId: string) {
   });
 }
 
-export function decodeSavedSyncReview(value: unknown, systemId: string, storageId: string): SavedSyncReview | null {
-  const saved = record(value);
+/** Checks the fields a reopened review relies on; nested records were written by this app and are trusted. */
+function isSavedSyncReview(saved: unknown, systemId: string, storageId: string): saved is SavedSyncReview {
   if (
-    !saved ||
+    !isRecord(saved) ||
     !header(saved, 'sync', systemId) ||
     !text(saved.baseStateHash, 64) ||
     !sha256.test(String(saved.baseStateHash))
   )
-    return null;
+    return false;
   const review = record(saved.review);
   if (!review || review.systemId !== systemId || typeof review.fullRescan !== 'boolean' || !text(review.mode, 100))
-    return null;
+    return false;
   if (!reviewArrays.every(key => Array.isArray(review[key])) || !reviewNumbers.every(key => count(review[key])))
-    return null;
-  if (!(review.syncRunIds as unknown[]).every(id => text(id, 100))) return null;
+    return false;
+  if (!items(review.syncRunIds).every(id => text(id, 100))) return false;
   if (
-    (review.systems as unknown[]).some(item => record(item)?.id !== systemId) ||
-    (review.users as unknown[]).some(item => record(item)?.systemId !== systemId)
+    items(review.systems).some(item => record(item)?.id !== systemId) ||
+    items(review.users).some(item => record(item)?.systemId !== systemId)
   )
-    return null;
-  if (!refsBelongTo(review, storageId)) return null;
-  return saved as unknown as SavedSyncReview;
+    return false;
+  return refsBelongTo(review, storageId);
 }
 
-export function decodeSavedReconciliation(value: unknown, systemId: string): SavedReconciliation | null {
-  const saved = record(value);
+export function decodeSavedSyncReview(value: unknown, systemId: string, storageId: string): SavedSyncReview | null {
+  return isSavedSyncReview(value, systemId, storageId) ? value : null;
+}
+
+function isSavedReconciliation(saved: unknown, systemId: string): saved is SavedReconciliation {
   if (
-    !saved ||
+    !isRecord(saved) ||
     !header(saved, 'reconciliation', systemId) ||
     !count(saved.scanned) ||
     !Array.isArray(saved.issues) ||
     saved.issues.length > 100000
   )
-    return null;
-  const valid = saved.issues.every(item => {
+    return false;
+  return saved.issues.every(item => {
     const issue = record(item);
     return (
       !!issue &&
@@ -165,7 +174,10 @@ export function decodeSavedReconciliation(value: unknown, systemId: string): Sav
       (issue.userId === undefined || text(issue.userId, 200))
     );
   });
-  return valid ? (saved as unknown as SavedReconciliation) : null;
+}
+
+export function decodeSavedReconciliation(value: unknown, systemId: string): SavedReconciliation | null {
+  return isSavedReconciliation(value, systemId) ? value : null;
 }
 
 export function lastResultExpired(savedAtUtc: string, now = Date.now()) {
@@ -201,15 +213,20 @@ export async function recordsFingerprint(
   return hash(canonicalJson({system, users: scopedUsers, recognitionAliases: scopedAliases}));
 }
 
+/** The review without its live root handle and save generation, which must never be persisted. */
+function savedSyncReviewBody(review: PendingSync): SavedSyncReviewBody {
+  const {handle, baseSaveGeneration, ...body} = review;
+  void handle;
+  void baseSaveGeneration;
+  return body;
+}
+
 export function savedSyncReview(
   review: PendingSync,
   baseStateHash: string,
   savedBy: string,
   now = new Date().toISOString()
 ): SavedSyncReview {
-  const body: Record<string, unknown> = {...review};
-  delete body.handle;
-  delete body.baseSaveGeneration;
   return {
     version: lastResultsVersion,
     kind: 'sync',
@@ -217,7 +234,7 @@ export function savedSyncReview(
     savedAtUtc: now,
     savedBy,
     baseStateHash,
-    review: body as SavedSyncReviewBody
+    review: savedSyncReviewBody(review)
   };
 }
 
