@@ -37,7 +37,7 @@ export function LegacyWorkspaceRecoveryPanel({
     try {
       setReviewPackage(await exportLegacyWorkspaceRecovery(storageId, logicalSystemId));
     } catch (value) {
-      setError(value instanceof Error ? value.message : 'The protected review package could not be created.');
+      setError(value instanceof Error ? value.message : 'The review ZIP could not be created.');
     } finally {
       setBusy('');
     }

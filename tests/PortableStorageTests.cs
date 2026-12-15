@@ -4633,7 +4633,7 @@ internal static class PortableStorageTests
             Assert(
                 File.Exists(unindexedZipPath)
                     && !File.Exists(Path.Combine(shared, "Organizations", "GOV", unindexedZipName))
-                    && guardedWarnings.Contains("not associated with a user artifact"),
+                    && guardedWarnings.Contains("not associated with a Document in the user records"),
                 "One-time legacy recovery must keep an unassociated ZIP local for Sync review instead of publishing it at the shared organization root."
             );
             File.Delete(unindexedZipPath);

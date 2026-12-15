@@ -227,7 +227,7 @@ internal sealed partial class PortableStorage
             }
             string hash = TryFileHash(temporary);
             if (!IsSha256(hash))
-                throw new IOException("The protected recovery package could not be verified.");
+                throw new IOException("The review ZIP could not be verified.");
             File.Move(temporary, destination);
             AtomicWrite(
                 destination + ".sha256",

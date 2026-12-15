@@ -1518,7 +1518,7 @@ export default function Home() {
     lastActivity.current = Date.now();
     setSessionState('active');
     setSessionMessage(
-      `Recovery complete. The older local copy and its review package are kept on this computer. Full Access now uses the latest records in the system folder.`
+      `Recovery complete. The older local copy and its review ZIP are kept on this computer. Full Access now uses the latest records in the system folder.`
     );
     updateHealth(systemId, {
       status: 'healthy',

@@ -1978,7 +1978,7 @@ internal sealed partial class PortableStorage : IDisposable
                     );
                 if (!manifestAlreadyCommitted)
                     throw new InvalidDataException(
-                        "The records file in the system folder changed during this session. No local records were published. Reopen the system and reconcile the newer shared copy before retrying."
+                        "The records file in the system folder changed during this session. No local records were committed. Reopen the system and reconcile the newer records in the system folder before retrying."
                     );
             }
             WritePublicationJournal(workspaceRoot, "prepared", state.BaseSharedSha256, requestedStateHash, staged, 0);
@@ -2083,7 +2083,7 @@ internal sealed partial class PortableStorage : IDisposable
                 {
                     if (!File.Exists(item.Source))
                         throw new FileNotFoundException(
-                            "The verified local publication copy was no longer available for transfer to Complete.",
+                            "The verified local Commit copy was no longer available for transfer to Complete.",
                             item.Source
                         );
                     string relative = Relative(workspaceRoot, item.Source);
