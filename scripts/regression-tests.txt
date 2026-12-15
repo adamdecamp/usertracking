@@ -207,4 +207,5 @@ tests/ui-batch-7d-words.test.ts
 tests/typescript-config.test.ts
 tests/launcher-response-decoders.test.ts
 tests/ts-escapes-page.test.ts
+tests/ts-escapes-manifest-service.test.ts
 tests/ts-escapes-evidence-storage.test.ts
