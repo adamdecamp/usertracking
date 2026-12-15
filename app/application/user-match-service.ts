@@ -178,7 +178,7 @@ export function possibleDuplicateUsers(users: UserRecord[]): PossibleDuplicateUs
   const findings: PossibleDuplicateUser[] = [];
   const usersById = new Map(users.map(user => [user.id, user]));
   for (let index = 0; index < users.length; index++) {
-    const left = users[index]!;
+    const left = users[index];
     for (const match of possibleExistingUserMatches(left, users.slice(index + 1), users.length)) {
       // Exact email and exact name-and-organization pairs are their own Duplicate Email and Duplicate Identity issues.
       // The same name in another organization is in neither group, so it stays a possible duplicate.

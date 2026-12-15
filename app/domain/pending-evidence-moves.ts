@@ -111,7 +111,7 @@ function decodeDeletedUser(value: unknown): DeletedUserEvidence | undefined {
     artifacts.push({
       kind: item.kind,
       filename: item.filename,
-      ...(item.path !== undefined ? {path: item.path as string} : {}),
+      ...(item.path !== undefined ? {path: item.path} : {}),
       ...(item.sha256 !== undefined ? {sha256: item.sha256 as string} : {})
     });
   }

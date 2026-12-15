@@ -60,26 +60,25 @@ const saar = (filename: string, storedAt: string): Artifact => ({
   storedAt,
   source: 'Manual Add'
 });
-const user = (artifacts: Artifact[], extra: Partial<UserRecord> = {}): UserRecord =>
-  ({
-    id: 'u-1',
-    systemId: 'sys',
-    organization: 'Example Org',
-    affiliatedOrganizations: [],
-    last: 'Rivera',
-    first: 'Ana',
-    middle: '',
-    email: 'ana.rivera@example.test',
-    disabled: false,
-    roles: ['General'],
-    privilegedUsernames: [],
-    privilegedTypes: [],
-    artifacts,
-    changes: [],
-    exceptions: [],
-    extractionProvenance: {},
-    ...extra
-  }) as UserRecord;
+const user = (artifacts: Artifact[], extra: Partial<UserRecord> = {}): UserRecord => ({
+  id: 'u-1',
+  systemId: 'sys',
+  organization: 'Example Org',
+  affiliatedOrganizations: [],
+  last: 'Rivera',
+  first: 'Ana',
+  middle: '',
+  email: 'ana.rivera@example.test',
+  disabled: false,
+  roles: ['General'],
+  privilegedUsernames: [],
+  privilegedTypes: [],
+  artifacts,
+  changes: [],
+  exceptions: [],
+  extractionProvenance: {},
+  ...extra
+});
 
 test('the completed copy is the one with Part IV signed', () => {
   assert.equal(completedSaarCopy(complete)?.filename, '02.pdf');

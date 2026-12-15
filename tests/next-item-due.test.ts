@@ -24,7 +24,7 @@ const file = (kind: string, date: string) => ({
   kind,
   filename: `Shaw_Vivian_GOV_${kind.replace(/[^A-Za-z0-9]+/g, '_')}_${date}.pdf`
 });
-const user = {...base, artifacts: requiredKinds(base).map(kind => file(kind, '01JUN2026'))} as UserRecord;
+const user = {...base, artifacts: requiredKinds(base).map(kind => file(kind, '01JUN2026'))};
 
 test('the fixture has every required item current and none due within 30 days', () => {
   for (const kind of requiredKinds(user)) {

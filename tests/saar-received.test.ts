@@ -38,26 +38,25 @@ const map: SaarFieldMap = {
   accountCreated: signatureNames[5]
 };
 const receivedSigned = signatureNames.slice(0, 3);
-const user = (id: string, email: string, extra: Partial<UserRecord> = {}): UserRecord =>
-  ({
-    id,
-    systemId: 'sys',
-    organization: 'Example Org',
-    affiliatedOrganizations: [],
-    last: 'Chen',
-    first: 'Li',
-    middle: '',
-    email,
-    disabled: false,
-    roles: ['General'],
-    privilegedUsernames: [],
-    privilegedTypes: [],
-    artifacts: [],
-    changes: [],
-    exceptions: [],
-    extractionProvenance: {},
-    ...extra
-  }) as UserRecord;
+const user = (id: string, email: string, extra: Partial<UserRecord> = {}): UserRecord => ({
+  id,
+  systemId: 'sys',
+  organization: 'Example Org',
+  affiliatedOrganizations: [],
+  last: 'Chen',
+  first: 'Li',
+  middle: '',
+  email,
+  disabled: false,
+  roles: ['General'],
+  privilegedUsernames: [],
+  privilegedTypes: [],
+  artifacts: [],
+  changes: [],
+  exceptions: [],
+  extractionProvenance: {},
+  ...extra
+});
 
 async function makeSaar(
   signed: readonly string[],

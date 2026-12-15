@@ -18,23 +18,22 @@ import {recordOrganizationNoticeHistory, isComplianceNotificationChange} from '.
 import type {SystemRecord, UserRecord} from '../app/domain/tracker-models.ts';
 
 const system: SystemRecord = {id: 's1', name: 'Synthetic System', type: 'Test', organization: 'GOV', archived: false},
-  person = (id: string, last: string, first: string, organization = 'LM'): UserRecord =>
-    ({
-      id,
-      systemId: 's1',
-      organization,
-      last,
-      first,
-      middle: '',
-      email: `${first}.${last}@example.test`.toLowerCase(),
-      disabled: false,
-      roles: ['General'],
-      privilegedUsernames: [],
-      privilegedTypes: [],
-      affiliatedOrganizations: [],
-      artifacts: [],
-      changes: []
-    }) as unknown as UserRecord,
+  person = (id: string, last: string, first: string, organization = 'LM'): UserRecord => ({
+    id,
+    systemId: 's1',
+    organization,
+    last,
+    first,
+    middle: '',
+    email: `${first}.${last}@example.test`.toLowerCase(),
+    disabled: false,
+    roles: ['General'],
+    privilegedUsernames: [],
+    privilegedTypes: [],
+    affiliatedOrganizations: [],
+    artifacts: [],
+    changes: []
+  }),
   reyes = person('u2', 'Reyes', 'Mateo'),
   lindqvist = person('u1', 'Lindqvist', 'Sofia'),
   input = (

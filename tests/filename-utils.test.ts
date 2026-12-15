@@ -82,7 +82,7 @@ test('uses the selected role when canonicalizing manually assigned SAAR evidence
   assert.equal(disabled, 'Brown_Jacob_(LM)_PRIV_DTA_SAAR_DISABLED_26AUG2026.pdf.zip');
   assert.equal(
     canonicalManualEvidenceFilename({
-      filename: disabled!,
+      filename: disabled,
       kind: 'SAAR',
       last: 'Brown',
       first: 'Jacob',

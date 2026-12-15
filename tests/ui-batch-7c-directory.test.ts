@@ -68,10 +68,10 @@ test('a document column sorts Overdue (most days first), Missing, Due, then Curr
   const asOf = new Date('2026-11-22T18:00:00.000Z'),
     saar = (date: string) => [{kind: 'DoD Cyber Cert', filename: `X_Test_(GOV)_DoD_Cyber_Cert_${date}.pdf`}],
     people = [
-      user('current', 'Current', 'a', '', {artifacts: saar('01OCT2026')} as Partial<UserRecord>),
-      user('soon', 'Soon', 'a', '', {artifacts: saar('01DEC2025')} as Partial<UserRecord>),
-      user('late', 'Late', 'a', '', {artifacts: saar('01MAR2025')} as Partial<UserRecord>),
-      user('later', 'Later', 'a', '', {artifacts: saar('01JAN2025')} as Partial<UserRecord>),
+      user('current', 'Current', 'a', '', {artifacts: saar('01OCT2026')}),
+      user('soon', 'Soon', 'a', '', {artifacts: saar('01DEC2025')}),
+      user('late', 'Late', 'a', '', {artifacts: saar('01MAR2025')}),
+      user('later', 'Later', 'a', '', {artifacts: saar('01JAN2025')}),
       user('none', 'None', 'a')
     ];
   assert.deepEqual(

@@ -243,7 +243,7 @@ export async function reconcilePortableEvidenceWrite(
       const response = await portableRequest(root, query, {signal}),
         result = await decodeJsonResponse(response, 'Evidence status', decodeEvidenceStatusResponse);
       if (result.stored && result.filename === filename && result.sha256.toLowerCase() === sha256.toLowerCase())
-        return {filename: result.filename, path: result.path, sha256: result.sha256} as StoredEvidenceResult;
+        return {filename: result.filename, path: result.path, sha256: result.sha256};
     } catch (error) {
       if (error instanceof SessionLeaseLostError) throw error;
     }
@@ -266,7 +266,7 @@ export async function reconcilePortablePdfEvidenceWrite(
       const response = await portableRequest(root, query, {signal}),
         result = await decodeJsonResponse(response, 'PDF evidence status', decodeEvidenceStatusResponse);
       if (result.stored && result.filename === filename && result.pdfSha256?.toLowerCase() === pdfSha256.toLowerCase())
-        return {filename: result.filename, path: result.path, sha256: result.sha256} as StoredEvidenceResult;
+        return {filename: result.filename, path: result.path, sha256: result.sha256};
     } catch (error) {
       if (error instanceof SessionLeaseLostError) throw error;
     }
@@ -2030,7 +2030,7 @@ export async function archiveArtifactsBatch(
                 path: item.value.path,
                 currentFilename: artifacts[index].filename,
                 ref: item.value.ref
-              } as ArchiveCandidate
+              }
             }
           ]
         : []

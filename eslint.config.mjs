@@ -20,7 +20,9 @@ const eslintConfig = defineConfig([
       ],
       '@typescript-eslint/no-misused-promises': 'error',
       '@typescript-eslint/await-thenable': 'error',
-      '@typescript-eslint/switch-exhaustiveness-check': 'error'
+      '@typescript-eslint/switch-exhaustiveness-check': 'error',
+      // An assertion the compiler says changes nothing only hides the real type.
+      '@typescript-eslint/no-unnecessary-type-assertion': 'error'
     }
   },
   globalIgnores([

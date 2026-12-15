@@ -58,7 +58,7 @@ test('creates a full-fidelity, timestamped backup and checksum', async () => {
   const verified = await verifyBackupText(snapshot.text, snapshot.integrityHash);
   assert.deepEqual(verified.database.systems, database.systems);
   assert.deepEqual(verified.database.users, database.users);
-  assert.deepEqual((verified.database.users[0] as (typeof database.users)[0]).changes, database.users[0].changes);
+  assert.deepEqual(verified.database.users[0].changes, database.users[0].changes);
 });
 
 test('rejects a backup whose JSON was changed', async () => {

@@ -102,5 +102,5 @@ test('Session Commit records a long SAAR restore error within the limit', async 
   const result = await runPendingEvidenceMoves(system, [user], ops),
     change = result.users[0].changes?.at(-1);
   assert.equal(change?.action, 'Restore Disabled SAAR Exception');
-  assert.ok(change!.description.length <= 500, `${change!.description.length} characters`);
+  assert.ok(change.description.length <= 500, `${change.description.length} characters`);
 });

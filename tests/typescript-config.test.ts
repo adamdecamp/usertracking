@@ -25,7 +25,13 @@ test('lint applies the type-aware rules that catch promise and switch mistakes',
   for (const file of ['app/page.tsx', 'tests/example.test.ts', 'scripts/example.mts']) {
     const config = await eslint.calculateConfigForFile(file);
     assert.equal(config.languageOptions.parserOptions.projectService, true, `${file}: projectService`);
-    for (const rule of ['no-floating-promises', 'no-misused-promises', 'await-thenable', 'switch-exhaustiveness-check'])
+    for (const rule of [
+      'no-floating-promises',
+      'no-misused-promises',
+      'await-thenable',
+      'switch-exhaustiveness-check',
+      'no-unnecessary-type-assertion'
+    ])
       assert.equal(config.rules[`@typescript-eslint/${rule}`]?.[0], 2, `${file}: ${rule} must stay an error`);
     // Only node:test's own calls are exempt from no-floating-promises.
     assert.deepEqual(config.rules['@typescript-eslint/no-floating-promises'][1].allowForKnownSafeCalls, [

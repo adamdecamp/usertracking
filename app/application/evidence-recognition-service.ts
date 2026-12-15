@@ -314,7 +314,7 @@ export function recognizeEvidence(input: EvidenceRecognitionInput): RecognitionD
   const identityOccurrences = identity
     ? input.users.filter(
         user =>
-          comparable(user.last) === comparable(identity!.last) && comparable(user.first) === comparable(identity!.first)
+          comparable(user.last) === comparable(identity.last) && comparable(user.first) === comparable(identity.first)
       )
     : [];
   if (new Set(identityOccurrences.map(user => user.organization.trim().toUpperCase())).size > 1)
