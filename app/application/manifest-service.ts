@@ -6,7 +6,7 @@ import {decodeSaarRequests} from '../domain/saar-requests';
 import {decodeOrganizationNoticePolicies} from '../domain/organization-notice-policy';
 import {decodeComplianceLog} from '../domain/compliance-log';
 import {decodeTrainingCompletions} from '../domain/training-completions';
-import {artifactKinds, canonicalArtifactKind} from '../filename-utils';
+import {canonicalArtifactKind, isArtifactKind} from '../filename-utils';
 import {validManifestArtifactPath} from '../manifest-validation';
 import {normalizePrivilegedTypes} from '../privileged-type-utils';
 import {normalizeAffiliatedOrganizations} from '../affiliated-organization-utils';
@@ -237,7 +237,7 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
                 objectLike(exception) &&
                 boundedString(exception.id, 100) &&
                 boundedString(exception.artifact, 100) &&
-                artifactKinds.includes(canonicalArtifactKind(exception.artifact)) &&
+                isArtifactKind(canonicalArtifactKind(exception.artifact)) &&
                 boundedString(exception.reason, 500) &&
                 boundedString(exception.approvedBy, 200) &&
                 boundedString(exception.createdAt, 50) &&

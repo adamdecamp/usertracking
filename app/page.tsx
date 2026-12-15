@@ -39,7 +39,7 @@ import {PassphrasePrompt} from './components/PassphrasePrompt';
 import {ConfirmationCenter, requestConfirmation} from './components/ConfirmationCenter';
 import {NotificationCenter, notify} from './components/NotificationCenter';
 import type {SessionChangeSummary} from './components/SessionChangeIndicator';
-import {OperatorDashboardHeader} from './components/OperatorDashboardHeader';
+import {OperatorDashboardHeader, type SyncButtonLabel} from './components/OperatorDashboardHeader';
 import {configureRecognitionAliasBridge} from './components/RenamerReview';
 import type {RestoreCandidate, RestoreDrillResult} from './components/RecoveryPanel';
 import {DirectoryPagination, SyncScopeModal} from './components/TrackerViewParts';
@@ -96,6 +96,7 @@ import {
 } from './evidence-validation';
 import {
   artifactKindFromFilename,
+  type ArtifactKind,
   artifactKinds,
   artifactStorageFolder,
   canRecoverNewUserSaarFromForm,
@@ -215,6 +216,15 @@ import {DirectoryRow} from './components/DirectoryRow';
 import {ShareWithOrganizationsModal} from './components/ShareWithOrganizationsModal';
 import type {ContactView} from './components/MessageAutomation';
 import {complianceFilterAll, complianceLabels, matchesComplianceFilter} from './application/user-compliance';
+import {
+  type AccountFilter,
+  type ArtifactFilter,
+  type EmailFilter,
+  restoredFixedDirectoryFilters,
+  type RoleFilter,
+  type SaarFilter,
+  type StatusFilter
+} from './application/directory-filters';
 import {
   defaultDirectorySort,
   nextDirectorySort,
@@ -534,23 +544,23 @@ export default function Home() {
     [recognitionAliases, setRecognitionAliases] = useState<RecognitionAlias[]>([]),
     [selected, setSelected] = useState(''),
     [query, setQuery] = useState(''),
-    [accountFilter, setAccountFilter] = useState('Active users'),
-    [roleFilter, setRoleFilter] = useState('All roles'),
+    [accountFilter, setAccountFilter] = useState<AccountFilter>('Active users'),
+    [roleFilter, setRoleFilter] = useState<RoleFilter>('All roles'),
     [privTypeFilterChoice, setPrivTypeFilter] = useState('All privileged user types'),
     [orgFilterChoice, setOrgFilter] = useState('All organizations'),
     [affiliationFilterChoice, setAffiliationFilter] = useState('All affiliated organizations'),
-    [statusFilter, setStatusFilter] = useState('All statuses'),
+    [statusFilter, setStatusFilter] = useState<StatusFilter>('All statuses'),
     [complianceFilter, setComplianceFilter] = useState<string>(complianceFilterAll),
     [reportPreset, setReportPreset] = useState<ReportPreset>(),
     [statusOrganization, setStatusOrganization] = useState(''),
-    [artifactFilter, setArtifactFilter] = useState('All artifacts'),
+    [artifactFilter, setArtifactFilter] = useState<ArtifactFilter>('All artifacts'),
     [directoryPageIndex, setDirectoryPageIndex] = useState(0),
     // Kept for this session only; the directory opens A-Z by name.
     [directorySort, setDirectorySort] = useState<DirectorySort>(defaultDirectorySort),
     [directoryRowsPerPage, setDirectoryRowsPerPage] = useState(defaultDirectoryPageSize),
     [visibleColumnKinds, setVisibleColumnKinds] = useState<string[]>(directoryColumns.map(([, kind]) => kind));
-  const [emailFilter, setEmailFilter] = useState('All email statuses'),
-    [saarFilter, setSaarFilter] = useState('All SAAR statuses');
+  const [emailFilter, setEmailFilter] = useState<EmailFilter>('All email statuses'),
+    [saarFilter, setSaarFilter] = useState<SaarFilter>('All SAAR statuses');
   const directoryTable = useRef<HTMLDivElement>(null),
     directoryTopPager = useRef<HTMLDivElement>(null);
   const [handoffSaar, setHandoffSaar] = useState<File>(),
@@ -603,7 +613,7 @@ export default function Home() {
     [dark, setDark] = useState(false),
     [colorScheme, setColorScheme] = useState<ColorSchemeChoice>({id: defaultColorSchemeId}),
     [folderNames, setFolderNames] = useState<Record<string, string>>({}),
-    [syncText, setSyncText] = useState('Sync'),
+    [syncText, setSyncText] = useState<SyncButtonLabel>('Sync'),
     [hydrated, setHydrated] = useState(false);
   // Only the Add User or user window opened by File Completed SAAR returns to SAAR Requests; closing it any other way forgets that.
   const [saarReturnModal, setSaarReturnModal] = useState(modal);
@@ -681,15 +691,17 @@ export default function Home() {
         if (value) {
           const text = (key: string, fallback: string) =>
             typeof value[key] === 'string' && String(value[key]).length <= 400 ? String(value[key]) : fallback;
-          setAccountFilter(text('accountFilter', 'Active users'));
-          setEmailFilter(text('emailFilter', 'All email statuses'));
-          setSaarFilter(text('saarFilter', 'All SAAR statuses'));
+          // Fixed-choice filters restore only a choice that still exists; anything else returns to its default.
+          const fixed = restoredFixedDirectoryFilters(value);
+          setAccountFilter(fixed.accountFilter);
+          setEmailFilter(fixed.emailFilter);
+          setSaarFilter(fixed.saarFilter);
           setOrgFilter(text('orgFilter', 'All organizations'));
           setAffiliationFilter(text('affiliationFilter', 'All affiliated organizations'));
-          setRoleFilter(text('roleFilter', 'All roles'));
+          setRoleFilter(fixed.roleFilter);
           setPrivTypeFilter(text('privTypeFilter', 'All privileged user types'));
-          setStatusFilter(text('statusFilter', 'All statuses'));
-          setArtifactFilter(text('artifactFilter', 'All artifacts'));
+          setStatusFilter(fixed.statusFilter);
+          setArtifactFilter(fixed.artifactFilter);
           setDirectoryRowsPerPage(directoryPageSize(Number(value.rowsPerPage)));
           const allowed = new Set<string>(directoryColumns.map(([, kind]) => kind)),
             columns = Array.isArray(value.visibleColumnKinds)
@@ -3866,7 +3878,7 @@ export default function Home() {
             return folder && canonicalFolder ? {item, kind: kind, folder, canonicalFolder} : undefined;
           })
           .filter(
-            (entry): entry is {item: ScannedEvidence; kind: string; folder: string; canonicalFolder: string} =>
+            (entry): entry is {item: ScannedEvidence; kind: ArtifactKind; folder: string; canonicalFolder: string} =>
               !!entry &&
               entry.item.path.replaceAll('\\', '/').split('/').slice(0, -1).at(-1)?.toUpperCase() !==
                 entry.canonicalFolder.toUpperCase()

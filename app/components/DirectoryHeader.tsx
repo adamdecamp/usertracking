@@ -1,5 +1,20 @@
 import {useState, type Dispatch, type SetStateAction} from 'react';
 import {complianceFilterAll, complianceFilterChoices, complianceLabels} from '../application/user-compliance';
+import {
+  type AccountFilter,
+  type ArtifactFilter,
+  accountFilters,
+  artifactFilters,
+  type EmailFilter,
+  emailFilters,
+  isOneOf,
+  type RoleFilter,
+  roleFilters,
+  type SaarFilter,
+  saarFilters,
+  type StatusFilter,
+  statusFilters
+} from '../application/directory-filters';
 
 type Setter = Dispatch<SetStateAction<string>>;
 
@@ -10,15 +25,15 @@ type DirectoryHeaderProps = {
   hasUsers: boolean;
   hasVisibleUsers: boolean;
   query: string;
-  accountFilter: string;
-  emailFilter: string;
-  saarFilter: string;
+  accountFilter: AccountFilter;
+  emailFilter: EmailFilter;
+  saarFilter: SaarFilter;
   organizationFilter: string;
   affiliationFilter: string;
-  roleFilter: string;
+  roleFilter: RoleFilter;
   privilegedTypeFilter: string;
-  artifactFilter: string;
-  statusFilter: string;
+  artifactFilter: ArtifactFilter;
+  statusFilter: StatusFilter;
   complianceFilter: string;
   organizations: string[];
   affiliatedOrganizations: string[];
@@ -27,15 +42,15 @@ type DirectoryHeaderProps = {
   directoryColumns: readonly (readonly [string, string])[];
   visibleColumnKinds: string[];
   setQuery: Setter;
-  setAccountFilter: Setter;
-  setEmailFilter: Setter;
-  setSaarFilter: Setter;
+  setAccountFilter: (value: AccountFilter) => void;
+  setEmailFilter: (value: EmailFilter) => void;
+  setSaarFilter: (value: SaarFilter) => void;
   setOrganizationFilter: Setter;
   setAffiliationFilter: Setter;
-  setRoleFilter: Setter;
+  setRoleFilter: (value: RoleFilter) => void;
   setPrivilegedTypeFilter: Setter;
-  setArtifactFilter: Setter;
-  setStatusFilter: Setter;
+  setArtifactFilter: (value: ArtifactFilter) => void;
+  setStatusFilter: (value: StatusFilter) => void;
   setComplianceFilter: Setter;
   setVisibleColumnKinds: (value: string[]) => void;
   onFiltersChanged: () => void;
@@ -92,6 +107,14 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
     setter(event.target.value);
     props.onFiltersChanged();
   };
+  // Fixed-choice filters accept only their listed choices, which are exactly the options their selects render.
+  function choose<T extends string>(options: readonly T[], setter: (value: T) => void) {
+    return (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const value = event.target.value;
+      if (isOneOf(options, value)) setter(value);
+      props.onFiltersChanged();
+    };
+  }
   // Highlight any filter that is narrowing the list, so nothing filters silently.
   const on = (active: boolean) => (active ? 'active' : undefined);
   const shownActive = [
@@ -191,7 +214,7 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
           aria-label="Compliance Status Filter"
           className={on(props.statusFilter !== 'All statuses')}
           value={props.statusFilter}
-          onChange={change(props.setStatusFilter)}
+          onChange={choose(statusFilters, props.setStatusFilter)}
         >
           <option value="All statuses">All Statuses</option>
           <option>Missing</option>
@@ -230,7 +253,7 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             aria-label="User Status Filter"
             className={on(props.accountFilter !== 'Active users')}
             value={props.accountFilter}
-            onChange={change(props.setAccountFilter)}
+            onChange={choose(accountFilters, props.setAccountFilter)}
           >
             <option value="Active users">Active Users</option>
             <option value="Disabled users">Disabled Users</option>
@@ -240,7 +263,7 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             aria-label="Document Filter"
             className={on(props.artifactFilter !== 'All artifacts')}
             value={props.artifactFilter}
-            onChange={change(props.setArtifactFilter)}
+            onChange={choose(artifactFilters, props.setArtifactFilter)}
           >
             <option value="All artifacts">All Documents</option>
             {props.artifactKinds.map(value => (
@@ -252,8 +275,9 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             className={on(props.roleFilter !== 'All roles')}
             value={props.roleFilter}
             onChange={event => {
-              props.setRoleFilter(event.target.value);
-              if (event.target.value === 'General') props.setPrivilegedTypeFilter('All privileged user types');
+              const value = event.target.value;
+              if (isOneOf(roleFilters, value)) props.setRoleFilter(value);
+              if (value === 'General') props.setPrivilegedTypeFilter('All privileged user types');
               props.onFiltersChanged();
             }}
           >
@@ -278,7 +302,7 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             aria-label="SAAR Status Filter"
             className={on(props.saarFilter !== 'All SAAR statuses')}
             value={props.saarFilter}
-            onChange={change(props.setSaarFilter)}
+            onChange={choose(saarFilters, props.setSaarFilter)}
           >
             <option value="All SAAR statuses">All SAAR Statuses</option>
             <option value="SAAR missing">SAAR Missing</option>
@@ -288,7 +312,7 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             aria-label="Official Email Filter"
             className={on(props.emailFilter !== 'All email statuses')}
             value={props.emailFilter}
-            onChange={change(props.setEmailFilter)}
+            onChange={choose(emailFilters, props.setEmailFilter)}
           >
             <option value="All email statuses">All Email Statuses</option>
             <option value="Official Email missing">Official Email Missing</option>

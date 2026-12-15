@@ -1,4 +1,5 @@
 import {
+  type ArtifactKind,
   artifactKindFromFilename,
   evidenceFilenamePassesStorageGate,
   identityFromFilename,
@@ -208,7 +209,7 @@ export function normalizeFilenameOrganization(filename: string, organization: st
   return {normalized: normalizedFilename, organization: safeOrganization, changed: normalizedFilename !== filename};
 }
 
-const kindRules: [string, RegExp[]][] = [
+const kindRules: [ArtifactKind, RegExp[]][] = [
   ['SAAR', [/\bDD\s*FORM\s*2875\b/i, /\bSYSTEM(?:\s+AUTHORIZATION)?\s+ACCESS\s+REQUEST\b/i, /\bSAAR\b/i]],
   ['User Agreement', [/\bAGREEMENTS?\b/i, /\bACCEPTABLE\s+USE(?:\s+POLICY)?\b/i]],
   [

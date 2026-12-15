@@ -7,6 +7,9 @@ import type {SessionChangeSummary} from './SessionChangeIndicator';
 import {SlowLauncherNotice} from './SlowLauncherNotice';
 import {isOfflineSnapshotSystem} from '../application/offline-snapshot';
 
+/** The only labels the Sync button shows: idle, while scanning, and while a stop is in progress. */
+export type SyncButtonLabel = 'Sync' | 'Scanning…' | 'Stopping…';
+
 type Props = {
   dark: boolean;
   onToggleTheme: () => void;
@@ -19,7 +22,7 @@ type Props = {
   selectedSystemId: string;
   folderName?: string;
   version: string;
-  syncText: string;
+  syncText: SyncButtonLabel;
   pendingCleanupCount: number;
   /** Sync updates and new users still waiting in an unfinished Sync review. */
   pendingReviewCount: number;

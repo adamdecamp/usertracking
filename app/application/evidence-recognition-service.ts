@@ -1,4 +1,5 @@
 import {
+  type ArtifactKind,
   artifactKindFromFilename,
   evidenceFilenamePassesStorageGate,
   organizationFrom,
@@ -139,7 +140,7 @@ export function artifactKindCandidates(filename: string) {
   const source = tokens(filename),
     set = new Set(source),
     compact = source.join(''),
-    matches: string[] = [];
+    matches: ArtifactKind[] = [];
   for (const rule of artifactRecognitionRules) {
     const any = rule.any?.some(value => set.has(value)) ?? false;
     const all = rule.all?.some(group => group.every(value => set.has(value))) ?? false;

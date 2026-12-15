@@ -1,6 +1,8 @@
+import {assertNever} from './assert-never.ts';
 import {normalizePrivilegedType} from './privileged-type-utils.ts';
 
 export const agreementArtifactKind = 'User Agreement';
+/** The evidence kinds the app tracks, in display order. Stored records may still hold legacy names: see canonicalArtifactKind. */
 export const artifactKinds = [
   'SAAR',
   'DoD Cyber Cert',
@@ -8,7 +10,11 @@ export const artifactKinds = [
   '8140 Cert Memo',
   'Privileged User Training Cert',
   'DTA Training'
-];
+] as const;
+export type ArtifactKind = (typeof artifactKinds)[number];
+const artifactKindSet: ReadonlySet<string> = new Set(artifactKinds);
+/** True only for an exact tracked kind; legacy names and other spellings go through canonicalArtifactKind first. */
+export const isArtifactKind = (value: string): value is ArtifactKind => artifactKindSet.has(value);
 const legacyAgreementKinds = new Set(['GEN USER AGREEMENT', 'GEN AND PRIV AGREEMENT']);
 export const canonicalArtifactKind = (kind: string) => {
   const normalized = kind.trim().toUpperCase();
@@ -18,21 +24,30 @@ export const canonicalArtifactKind = (kind: string) => {
   if (normalized === 'PRIVILEGED USER TRAINING') return 'Privileged User Training Cert';
   return artifactKinds.find(value => value.toUpperCase() === normalized) ?? kind;
 };
-export function artifactStorageFolder(kind: string) {
+/** The tracked kind a stored or typed name stands for (legacy names included), or undefined when it is not one. */
+export function knownArtifactKind(kind: string): ArtifactKind | undefined {
   const canonical = canonicalArtifactKind(kind);
-  return canonical === 'SAAR'
-    ? 'SAAR'
-    : canonical === 'DoD Cyber Cert'
-      ? 'DoD Cyber Cert'
-      : canonical === agreementArtifactKind
-        ? 'User Agreement'
-        : canonical === '8140 Cert Memo'
-          ? '8140 Certification Memo'
-          : canonical === 'Privileged User Training Cert'
-            ? 'Privileged User Training'
-            : canonical === 'DTA Training'
-              ? 'DTA Training'
-              : undefined;
+  return isArtifactKind(canonical) ? canonical : undefined;
+}
+export function artifactStorageFolder(kind: string) {
+  const canonical = knownArtifactKind(kind);
+  if (canonical === undefined) return undefined;
+  switch (canonical) {
+    case 'SAAR':
+      return 'SAAR';
+    case 'DoD Cyber Cert':
+      return 'DoD Cyber Cert';
+    case agreementArtifactKind:
+      return 'User Agreement';
+    case '8140 Cert Memo':
+      return '8140 Certification Memo';
+    case 'Privileged User Training Cert':
+      return 'Privileged User Training';
+    case 'DTA Training':
+      return 'DTA Training';
+    default:
+      return assertNever(canonical);
+  }
 }
 const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const monthSpellings = [
@@ -94,7 +109,7 @@ const filenameCacheLimit = 100000,
   compactCache = new Map<string, string>(),
   organizationCache = new Map<string, string | null>(),
   identityCache = new Map<string, {last: string; first: string} | null>(),
-  artifactKindCache = new Map<string, string | null>();
+  artifactKindCache = new Map<string, ArtifactKind | null>();
 // At the limit the oldest entry is dropped (a Map keeps insertion order), so a full pass never empties the cache.
 function remember<K, V>(cache: Map<K, V>, key: K, value: V) {
   if (cache.size >= filenameCacheLimit) cache.delete(cache.keys().next().value as K);
@@ -412,7 +427,7 @@ export function artifactKindFromFilename(filename: string) {
       compact.includes('AGREEMENTDTA')) &&
     !has('USER') &&
     !compact.includes('USERAGREEMENT');
-  let result: string | undefined;
+  let result: ArtifactKind | undefined;
   if (hasSaarMarker(filename)) result = 'SAAR';
   else if (
     !retiredDtaAgreement &&
@@ -470,8 +485,7 @@ export function canonicalManualEvidenceFilename(input: {
     last = canonicalFilePart(input.last),
     first = canonicalFilePart(input.first),
     organization = canonicalFilePart(input.organization);
-  if (!date || evidenceDateIsInFuture(date) || !artifactKinds.includes(kind) || !last || !first || !organization)
-    return;
+  if (!date || evidenceDateIsInFuture(date) || !isArtifactKind(kind) || !last || !first || !organization) return;
   let artifact = kind.replaceAll(' ', '_');
   if (kind === 'DTA Training') artifact = 'DTA_Training';
   if (kind === 'SAAR') {
