@@ -36,8 +36,7 @@ export function EvidenceSelectionNotes({
       )}
       {file && canonicalName === undefined && (
         <small>
-          No stored name can be made for this file from the details entered. Check the name, organization, and Access
-          Roles.
+          A file name cannot be built from the details entered. Check the name, organization, and Access Roles.
         </small>
       )}
       {nameWarning && (

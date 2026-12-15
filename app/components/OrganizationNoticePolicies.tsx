@@ -137,7 +137,7 @@ export function OrganizationNoticePolicies({
         <div className="organization-contact-form" ref={formRef}>
           <div className="form-grid">
             <label>
-              Group email for {draft.organization}
+              Group Email for {draft.organization}
               <input
                 value={draft.emails}
                 placeholder="org-accounts@example.mil"

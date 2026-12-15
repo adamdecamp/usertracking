@@ -150,8 +150,8 @@ export function OrganizationContacts({
       <h3>Organization Contacts</h3>
       {readOnly ? (
         <p className="hint">
-          This session is read-only, so contacts can be viewed but not changed. Select an email address or phone number
-          to contact them.
+          Contacts can be viewed but not changed without active Full Access. Select an email address or phone number to
+          contact that person.
         </p>
       ) : (
         <p className="hint">

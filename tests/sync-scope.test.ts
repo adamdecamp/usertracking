@@ -32,10 +32,13 @@ test('offers only entire-system or immediate-organization Sync scope', () => {
   assert.match(syncUi, /<option value="legacy">Legacy Import — Historical Recovery<\/option>/);
   assert.match(syncUi, /<option value="system">Entire Information System<\/option>/);
   assert.match(syncUi, /<option value="organization"[^>]*>One Organization<\/option>/);
-  assert.match(syncUi, /deeper subfolders cannot be selected as a separate scope/);
   assert.match(
     syncUi,
-    /place new evidence directly in the applicable organization folder and leave evidence that needs correction there with REWORK_ at the start of its filename/
+    /You can scan the whole information system or one folder directly under <b>Organizations<\/b>, not a deeper subfolder/
+  );
+  assert.match(
+    syncUi,
+    /put new evidence directly in its organization folder, leave any file that needs correction there with REWORK_ at the start of its name/
   );
   assert.match(syncUi, /Full Rescan — Inspect Active Document Folders and Ignore Cached Validation/);
   assert.match(page, /dailyIncomingOnly=!legacyImport&&!forceFull/);

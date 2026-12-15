@@ -110,11 +110,11 @@ function OrganizationsModal({
   }
   return (
     <>
-      <p className="eyebrow">System Folder Administration</p>
+      <p className="eyebrow">Administration</p>
       <h2>Manage Organizations</h2>
       <p className="hint">
-        Organization folders are stored under <b>Organizations</b> in this information system. Document-type folders
-        such as SAAR are created inside an organization and are never treated as organizations.
+        Each organization is a folder under <b>Organizations</b> in the system folder. Document folders such as SAAR go
+        inside an organization folder and are never treated as organizations.
       </p>
       <div className="form-grid add-system" ref={addRef}>
         <input

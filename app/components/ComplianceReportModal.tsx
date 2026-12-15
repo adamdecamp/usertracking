@@ -81,7 +81,7 @@ export function ComplianceReportModal({
     setResult(null);
     onProcessing({
       title: 'Compliance Snapshot',
-      phase: 'Preparing Report Scope',
+      phase: 'Preparing Report',
       processed: 0,
       total: 9,
       unit: 'steps',
@@ -102,7 +102,7 @@ export function ComplianceReportModal({
         active = trackerWindow().__activeSystemId,
         draftSystem = active && systemIds.includes(active) ? active : systemIds[0],
         persisted = new Set<string>();
-      if (!sessionId) throw new Error('The current tracker session is unavailable.');
+      if (!sessionId) throw new Error('No active R.A.P.T.O.R. session was found. Reopen R.A.P.T.O.R. and try again.');
       // Emailing gives each organization its own report, stored and audited like any other, attached to a draft for its contacts.
       const scopes = emailing
         ? emailable.map(item => ({organizations: [item.organization], recipients: item.recipients}))
@@ -286,7 +286,7 @@ export function ComplianceReportModal({
             ? `${opened} organization draft${opened === 1 ? ' was' : 's were'} opened before this stopped. `
             : '') +
           (/failed to fetch/i.test(raw)
-            ? 'The local Windows launcher stopped responding while the Compliance Snapshot was being stored. No unverified report was recorded. Reopen the tracker and try again.'
+            ? 'R.A.P.T.O.R. stopped responding while storing the Compliance Snapshot. No unverified report was recorded. Reopen R.A.P.T.O.R. and try again.'
             : raw);
       const mapped = systemIds.filter(systemId => !!rootFor(systemId)),
         reports = await Promise.all(
@@ -314,8 +314,8 @@ export function ComplianceReportModal({
       <p className="eyebrow">Audit Reporting</p>
       <h2>Compliance Snapshot</h2>
       <p className="hint">
-        Select the evidence scope. Disabled users are excluded. The PDF is downloaded and a checksum-protected copy is
-        stored in the system&apos;s Reports folder.
+        Choose the reporting date and organizations. Disabled users are left out. Each PDF is stored with its SHA-256
+        checksum in the system&apos;s Reports folder and, unless you email each organization, also downloaded.
       </p>
       <div className="form-grid">
         <label>
@@ -364,7 +364,7 @@ export function ComplianceReportModal({
       />
       <div className="message-summary">
         <strong>
-          {usersInScope.length} Active User{usersInScope.length === 1 ? '' : 's'} in Scope
+          {usersInScope.length} Active User{usersInScope.length === 1 ? '' : 's'} Included
         </strong>
         <span>
           {systems.find(system => system.id === systemIds[0])?.name ?? 'No System'} · {selectedOrganizations.length}{' '}

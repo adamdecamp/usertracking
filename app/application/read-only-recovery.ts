@@ -110,7 +110,7 @@ export function readOnlyRecoveryFor(systemId: string, context: string, error: un
       category: 'database-integrity',
       title: 'Records Integrity Requires Recovery',
       guidance:
-        'Retry verification first. If it still fails, select a verified backup and run the restore drill before restoring it with Full Access.',
+        'Retry verification first. If it still fails, select a verified backup and run Test Restore before restoring it with Full Access.',
       retryLabel: 'Verify And Retry Full Access',
       backupRestoreAvailable: true
     };

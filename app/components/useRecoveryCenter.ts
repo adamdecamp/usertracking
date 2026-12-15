@@ -148,9 +148,7 @@ export function useRecoveryCenter(options: Options) {
       setStatus(await decodeJsonResponse(runResponse, 'Recovery Center', decodeRecoveryStatus, 2 * 1024 * 1024));
       setCatalog(await decodeJsonResponse(catalogResponse, 'Catalog recovery', decodeCatalogRecovery, 512 * 1024));
     } catch (cause) {
-      setError(
-        await options.onError('Recovery Center status failed.', cause, 'Protected recovery state could not be loaded.')
-      );
+      setError(await options.onError('Recovery Center status failed.', cause, 'Recovery status could not be loaded.'));
     } finally {
       setLoading(false);
     }
@@ -196,11 +194,7 @@ export function useRecoveryCenter(options: Options) {
       await refresh();
     } catch (cause) {
       setError(
-        await options.onError(
-          'Previous catalog restoration failed.',
-          cause,
-          'The previous verified catalog was not restored.'
-        )
+        await options.onError('Previous catalog restoration failed.', cause, 'The earlier records were not restored.')
       );
     } finally {
       setLoading(false);

@@ -70,8 +70,8 @@ export function ProcessingPanel({status, onDismiss}: {status: ProcessingStatus; 
     count = hasTotal
       ? `${Math.min(status.processed, status.total!)} of ${status.total} ${status.unit} processed`
       : status.processed > 0
-        ? `${status.processed} ${status.unit} processed · Total still being discovered`
-        : 'Workload total is still being discovered';
+        ? `${status.processed} ${status.unit} processed · total not yet known`
+        : `Counting ${status.unit}…`;
   return (
     <section className={`processing-panel ${status.state}`} role="status" aria-live="polite">
       <div className="processing-heading">

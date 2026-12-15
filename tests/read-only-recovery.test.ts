@@ -76,7 +76,10 @@ test('forced read-only mode presents retry, verified-backup, and continue option
   assert.match(panel, /Protected Read-Only Recovery/);
   assert.match(panel, /Restore Verified Backup/);
   assert.match(panel, /Continue In Read-Only/);
-  assert.match(panel, /never bypasses records, audit-chain, application-version, or Full Access protections/);
+  assert.match(
+    panel,
+    /Recovery still runs the records, audit log, and app version checks, and still requires Full Access/
+  );
   assert.match(page, /activateReadOnlyRecovery\(target,'Startup storage verification failed\.'/);
   assert.match(page, /activateReadOnlyRecovery\(mappedSystemId,'Mapped-folder startup storage verification failed\.'/);
   assert.doesNotMatch(

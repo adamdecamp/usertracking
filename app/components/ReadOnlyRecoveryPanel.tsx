@@ -69,8 +69,8 @@ export function ReadOnlyRecoveryPanel({
           </button>
         </div>
         <small>
-          Recovery never bypasses records, audit-chain, application-version, or Full Access protections. No evidence
-          files are deleted.
+          Recovery still runs the records, audit log, and app version checks, and still requires Full Access. No
+          evidence files are deleted.
         </small>
       </div>
     </div>

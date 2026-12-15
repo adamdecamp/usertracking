@@ -525,7 +525,7 @@ export function UserModal({
   async function prepareNotification() {
     if (notificationBusy || !notificationIssues.length) return;
     setNotificationBusy(true);
-    setNotificationStatus('Preparing and auditing the individual Outlook draft…');
+    setNotificationStatus('Preparing the Outlook draft…');
     try {
       const result = await onPrepareNotification(draft, notificationIssues, ccContactIds);
       setStored(result.user);
@@ -547,7 +547,7 @@ export function UserModal({
     const root = rootFor(system.id);
     if (!root) {
       notify(
-        `Map the system folder for ${system.name} before updating evidence or access. Details: evidence cannot be stored without the system folder. Audit: no system folder audit log is available.`,
+        `Map the system folder for ${system.name} before updating evidence or access. Evidence and the audit log are kept in that folder.`,
         'warning',
         'System Folder Required'
       );
@@ -569,7 +569,7 @@ export function UserModal({
               : 'No evidence files move',
           accessOverride ? `Documented override: ${oneLine(accessOverrideComment)}` : 'No evidence override selected'
         ],
-        confirmLabel: 'Apply Verified Change',
+        confirmLabel: submitLabel({statusChange, modifyPrivileges: modify, disabled: user.disabled}),
         danger: statusChange && !user.disabled
       }))
     )
@@ -677,7 +677,7 @@ export function UserModal({
     }
     if (!root) {
       notify(
-        `Map the system folder for ${system.name} before deleting this user. Details: associated evidence must be archived before the record can be removed.`,
+        `Map the system folder for ${system.name} before deleting this user. Their evidence is archived in that folder at the next Commit.`,
         'warning',
         'System Folder Required'
       );
@@ -828,7 +828,7 @@ export function UserModal({
               value={identityDraft.organization}
               onChange={e => setIdentityDraft({...identityDraft, organization: e.target.value})}
             />
-            <small>Controls evidence folder placement and filename routing.</small>
+            <small>Sets this user&apos;s evidence folder and file names.</small>
             <datalist id={`organization-options-${user.id}`}>
               {organizations.map(value => (
                 <option key={value} value={value} />
@@ -850,8 +850,8 @@ export function UserModal({
           </label>
           {draft.disabled && (
             <p className="hint span2">
-              Disabled names and organizations remain locked as historical identities. Re-enable the user before
-              changing those fields. Affiliations can still be corrected.
+              Last Name, First Name, and Organization are locked while the user is disabled. Re-enable the user to
+              change them. Affiliated Organization(s) can still be edited.
             </p>
           )}
           <div className="identity-edit-actions span2">
@@ -869,7 +869,7 @@ export function UserModal({
               }
               onClick={() => void saveIdentity()}
             >
-              {saving ? 'Saving Verified Update…' : 'Save User Information'}
+              {saving ? 'Saving User Information…' : 'Save User Information'}
             </button>
           </div>
         </div>
@@ -1063,7 +1063,7 @@ export function UserModal({
                               maxLength={500}
                               value={exceptionReason}
                               onChange={e => setExceptionReason(e.target.value)}
-                              placeholder="Document the temporary operational justification"
+                              placeholder="Explain why the temporary exception is needed."
                             />
                           </label>
                           <div className="exception-form-actions span2">
@@ -1087,7 +1087,7 @@ export function UserModal({
           <p className="hint">
             {newRequired.some(kind => statusFor(draft, kind) !== 'Current')
               ? 'Every required item that is not current already has an active exception.'
-              : 'All required documents are current; no exception is available to record.'}
+              : 'Every required item is current, so no exception is needed.'}
           </p>
         )}
       </section>
@@ -1129,21 +1129,21 @@ export function UserModal({
           </button>
         )}
         {draft.disabled && (
-          <p className="hint">
-            The user is disabled. Compliance status remains visible, but follow-up drafts are not prepared until the
-            account is active.
-          </p>
+          <p className="hint">This user is disabled. Re-enable the user to prepare follow-up drafts.</p>
         )}
         {!draft.disabled && !notificationIssues.length && (
-          <p className="hint">No missing, due-within-30-days, or overdue requirements need a follow-up draft.</p>
+          <p className="hint">
+            No follow-up draft is needed. Nothing is missing, overdue, or due within 30 days, other than items under an
+            active exception.
+          </p>
         )}
         {!draft.disabled && notificationIssues.length > 0 && !noticePolicy && !validEmail(draft.email.trim()) && (
           <p className="hint">Add a valid Official Email before preparing a draft.</p>
         )}
         {notificationTemplateCount > 0 && !systemArchived && (
           <p className="hint">
-            {notificationTemplateCount} applicable Template-folder document
-            {notificationTemplateCount === 1 ? ' will' : 's will'} be attached automatically.
+            {notificationTemplateCount} document{notificationTemplateCount === 1 ? '' : 's'} from the Template folder
+            will be attached.
           </p>
         )}
         {notificationStatus && (
@@ -1187,9 +1187,10 @@ export function UserModal({
               )}{' '}
               {reactivating && (
                 <p className="hint span2">
-                  Upload a new SAAR and every other required document above, or use the documented override to re-enable
-                  a user after authorized inactivity. Without a replacement SAAR, the newest dated disabled SAAR will be
-                  restored from the permanent SAAR Archive and renamed without the DISABLED marker.
+                  Upload a new SAAR and every other required document above, or, if re-enabling after inactivity is
+                  authorized, check Override Re-enable Evidence Requirement and enter a justification. Without a new
+                  SAAR, the newest dated disabled SAAR will be restored from the permanent SAAR Archive at the next
+                  Commit and renamed without the DISABLED marker.
                 </p>
               )}
               {accessOverrideAvailable && overrideNeeded && (
@@ -1243,8 +1244,8 @@ export function UserModal({
                   </label>
                   {changeKinds.length > 0 && (
                     <p className="hint span2">
-                      Optional now: upload newly required role evidence above ({changeKinds.join(', ')}). Any item not
-                      supplied will remain Missing and will not block this account upgrade.
+                      The new roles also require {changeKinds.join(', ')}. Add them above now or later; anything not
+                      added stays Missing and does not block this change.
                     </p>
                   )}
                 </>
@@ -1254,9 +1255,9 @@ export function UserModal({
           {deleteRequested && (
             <section className="danger-zone" aria-label="Delete User">
               <p className="hint">
-                This removes the user from the User Directory only after every matching active PDF or ZIP is archived.
-                SAARs are retained permanently in the organization SAAR Archive; other evidence moves to the
-                organization Archive.
+                This removes the user from the User Directory now. At the next Commit, their SAARs move to the
+                organization SAAR Archive, where they are kept permanently, and other evidence moves to the organization
+                Archive.
               </p>
               <label>
                 Deletion Justification
@@ -1275,7 +1276,7 @@ export function UserModal({
                 disabled={saving || !oneLine(deleteJustification)}
                 onClick={() => void deleteRecord()}
               >
-                {saving ? 'Archiving and Removing…' : 'Delete User and Archive Files'}
+                {saving ? 'Deleting…' : 'Delete User Record'}
               </button>
             </section>
           )}
@@ -1295,10 +1296,7 @@ export function UserModal({
         {notificationHistory.length > 0 && (
           <details className="record-history">
             <summary>Paperwork Notification History ({notificationHistory.length})</summary>
-            <p className="hint">
-              These Outlook draft-preparation dates clear automatically when this user record or its evidence is
-              updated.
-            </p>
+            <p className="hint">This list clears when the user record or its evidence is updated.</p>
             <div className="system-list">
               {notificationHistory
                 .slice(-10)

@@ -36,7 +36,7 @@ export function EvidenceUnarchiveModal({
     selected = items.filter(item => item.selected);
   async function choose(action: 'unarchive-select-folder' | 'unarchive-select-files') {
     if (!isPortableRoot(root)) {
-      setMessage('Native folder and multi-file selection requires the portable Windows launcher.');
+      setMessage('Choose Folder and Choose ZIP Files work only in the R.A.P.T.O.R. Windows application.');
       return;
     }
     setBusy(true);
@@ -147,13 +147,13 @@ export function EvidenceUnarchiveModal({
       <p className="eyebrow">Operator-Initiated Correction</p>
       <h2>Unarchive Evidence</h2>
       <p className="hint">
-        Choose any folder within <b>{system.name}</b> to find ZIP evidence recursively, or select individual ZIP files
-        in Windows File Explorer. Each ZIP must contain exactly one readable PDF. The ZIP remains in place after the
-        extracted PDF and SHA-256 integrity are verified. Run Sync after making corrections.
+        Choose a folder in <b>{system.name}</b> to find every ZIP in it and its subfolders, or choose ZIP files one by
+        one. Each ZIP must hold exactly one readable PDF. The PDF is unzipped beside it and checked by SHA-256; the ZIP
+        is kept. Run Sync after making corrections.
       </p>
       {!isPortableRoot(root) && (
         <p className="renamer-message">
-          Open this tracker with the portable Windows executable to use native file selection.
+          Choose Folder and Choose ZIP Files work only in the R.A.P.T.O.R. Windows application.
         </p>
       )}
       <div className="message-actions">
