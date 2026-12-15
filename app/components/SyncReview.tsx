@@ -338,7 +338,7 @@ export function SyncReview({
         {legacyMode
           ? 'Legacy Import also accepted looser filenames, read SAAR fields from the PDF when a filename fell short, and rechecked every REWORK file.'
           : pending.fullRescan
-            ? 'Full Rescan standardized recognizable filenames and read every file again, including REWORK files that had not changed.'
+            ? 'Daily Sync with Full Rescan standardized recognizable filenames and checked every file again, including REWORK files that had not changed.'
             : 'Daily Sync standardized recognizable filenames and read new or changed PDFs to help rename them. REWORK files that had not changed were not checked again.'}
       </details>
       {pending.disabledStatusUpdates.length > 0 && (

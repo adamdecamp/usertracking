@@ -518,9 +518,9 @@ export function AddUser({
         </div>
       )}
       <p className="hint">
-        Files are stored in the {system.name} system folder under Organizations / organization, in that
-        organization&apos;s folder for each document type (for example, &lt;organization&gt; SAAR). ZIP file names keep
-        the evidence name so Missing and Overdue checks keep working.
+        Files go to the {system.name} system folder under Organizations / organization, in that organization&apos;s
+        folder for each document type (for example, &lt;organization&gt; SAAR), under the standard name shown for each
+        file.
       </p>
       {!saving && (!complete || saarPrefill?.state === 'reading') && (
         <p className="add-user-blockers" role="status">
