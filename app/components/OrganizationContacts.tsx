@@ -65,8 +65,8 @@ export function OrganizationContacts({
     setStatus('');
     try {
       await onSave(sortContacts(next));
-      setRemoved(undefined);
       markSaved(formRef.current);
+      setRemoved(undefined);
       setDraft(undefined);
       setStatus(done);
       return true;

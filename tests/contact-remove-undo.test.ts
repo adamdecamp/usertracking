@@ -27,7 +27,7 @@ test('Undo restores the same contact and is offered only until the next change',
   // Any later saved change, Add Contact or Edit withdraws the offer; a failed save (removal or Undo) changes nothing.
   assert.match(
     contacts,
-    /try\{await onSave\(sortContacts\(next\)\);setRemoved\(undefined\);[\s\S]*?return true\}catch/
+    /try\{await onSave\(sortContacts\(next\)\);markSaved\(formRef\.current\);setRemoved\(undefined\);[\s\S]*?return true\}catch/
   );
   assert.match(contacts, /const startAdd=\(\)=>\{setError\(''\);setStatus\(''\);setRemoved\(undefined\);/);
   assert.match(
