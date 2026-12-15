@@ -3,7 +3,7 @@
 import {useEffect, useRef, useState} from 'react';
 import type {SystemRecord} from '../domain/tracker-models';
 import type {AccessMode} from '../session-utils';
-import {SessionChangeIndicator, type SessionChangeSummary} from './SessionChangeIndicator';
+import type {SessionChangeSummary} from './SessionChangeIndicator';
 import {SlowLauncherNotice} from './SlowLauncherNotice';
 import {isOfflineSnapshotSystem} from '../application/offline-snapshot';
 
@@ -328,7 +328,6 @@ export function OperatorDashboardHeader(props: Props) {
           </details>
         </div>
       </section>
-      {!snapshot && <SessionChangeIndicator summary={props.sessionChanges} />}
     </>
   );
 }
