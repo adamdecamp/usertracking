@@ -76,12 +76,16 @@ test('history is closed until needed, with counts', () => {
 });
 
 test('one main button, in an action bar at the bottom, hidden while Delete is open', () => {
-  assert.equal(modal.match(/className="primary"/g)?.length, 2, 'Save User Information and the action bar');
+  assert.equal(
+    modal.match(/className="primary"/g)?.length,
+    3,
+    'Save User Information, Record Exception in its form, and the action bar'
+  );
   assert.match(
     modal,
-    /\{!systemArchived&&!deleteRequested&&<div className="record-actions"><button className="primary" disabled=\{!complete\|\|saving\}/
+    /\{!systemArchived&&!deleteRequested&&<div className="dialog-actions"><button className="primary" disabled=\{!complete\|\|saving\}/
   );
-  assert.match(css, /\.record-actions\{position:sticky;bottom:-28px;/);
+  assert.match(css, /\.dialog-actions\{position:sticky;bottom:-28px;/);
 });
 
 test('choosing an account change counts as unsaved work, like the checkboxes it replaced', () => {

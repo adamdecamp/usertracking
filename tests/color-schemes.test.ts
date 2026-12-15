@@ -93,7 +93,7 @@ test('a custom color, a saved choice, and applying a scheme are all safe', () =>
       shown >= allowedHueRange.from - 2 && shown <= allowedHueRange.to + 2,
       `${color} never becomes a red or gold scheme`
     );
-    assert.match(scheme.description, /moved off red and gold/);
+    assert.match(scheme.description, /moved off red and amber/);
   }
   assert.doesNotMatch(customColorScheme('#808080')!.description, /moved/, 'a gray has no hue to move');
   assert.doesNotMatch(custom.description, /moved/);

@@ -30,14 +30,15 @@ export const DirectoryRow = memo(function DirectoryRow({
   const asOf = new Date(asOfMinute * 60_000);
   return (
     <tr>
-      <td>
+      {/* The user's cell heads the row, so a screen reader names the user with each status in it. */}
+      <th scope="row">
         <button className="user-link" onClick={() => onOpen(u)}>
           {u.last}, {u.first} {u.middle}
         </button>
         <small>
           {u.email || <span className="status missing">Official Email Missing · Manual Entry Required</span>}
         </small>
-      </td>
+      </th>
       <td>
         <span className={`status ${u.disabled ? 'missing' : 'current'}`}>{u.disabled ? 'Disabled' : 'Active'}</span>
       </td>

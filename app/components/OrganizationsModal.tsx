@@ -10,6 +10,7 @@ import {OrganizationNoticePolicies} from './OrganizationNoticePolicies';
 import type {OrganizationNoticePolicy} from '../domain/organization-notice-policy';
 import {useMarkSaved} from './AccessibleModal';
 import type {OrganizationServices} from './organization-services';
+import {DialogMessage, useDialogMessage} from './DialogMessage';
 
 const byName = (left: string, right: string) => left.localeCompare(right);
 
@@ -17,7 +18,7 @@ const byName = (left: string, right: string) => left.localeCompare(right);
 function useOrganizationNames(system: SystemRecord, users: UserRecord[], services: OrganizationServices) {
   const [organizations, setOrganizations] = useState<string[]>([]),
     [loading, setLoading] = useState(true),
-    [message, setMessage] = useState('');
+    [message, setMessage] = useDialogMessage();
   useEffect(() => {
     let active = true;
     const recorded = users.map(user => user.organization);
@@ -38,7 +39,7 @@ function useOrganizationNames(system: SystemRecord, users: UserRecord[], service
         );
         if (active) {
           setOrganizations(Array.from(new Set(recorded.filter(validOrganizationFolderName))).sort(byName));
-          setMessage(reported);
+          setMessage(reported, 'error');
         }
       })
       .finally(() => {
@@ -47,7 +48,7 @@ function useOrganizationNames(system: SystemRecord, users: UserRecord[], service
     return () => {
       active = false;
     };
-  }, [services, system.id, users]);
+  }, [services, setMessage, system.id, users]);
   return {organizations, setOrganizations, loading, message, setMessage};
 }
 
@@ -68,20 +69,21 @@ function OrganizationsModal({
     [name, setName] = useState(''),
     [saving, setSaving] = useState(false),
     markSaved = useMarkSaved(),
-    addRef = useRef<HTMLDivElement>(null),
+    addRef = useRef<HTMLFormElement>(null),
     creating = useRef(false);
   async function create() {
     if (creating.current) return;
     const requested = oneLine(name);
     if (!validOrganizationFolderName(requested)) {
       setMessage(
-        'Enter a valid organization name. Document types such as SAAR are reserved and cannot be organizations.'
+        'Enter a valid organization name. Document types such as SAAR are reserved and cannot be organizations.',
+        'error'
       );
       return;
     }
     const existing = organizations.find(value => value.toUpperCase() === requested.toUpperCase());
     if (existing) {
-      setMessage(`${existing} already exists in the Organizations folder.`);
+      setMessage(`${existing} already exists in the Organizations folder.`, 'error');
       return;
     }
     creating.current = true;
@@ -101,7 +103,8 @@ function OrganizationsModal({
           error,
           system.id,
           'The organization folder could not be created.'
-        )
+        ),
+        'error'
       );
     } finally {
       creating.current = false;
@@ -110,32 +113,38 @@ function OrganizationsModal({
   }
   return (
     <>
-      <p className="eyebrow">Administration</p>
+      <p className="eyebrow">User Administration</p>
       <h2>Manage Organizations</h2>
       <p className="hint">
         Each organization is a folder under <b>Organizations</b> in the system folder. Document folders such as SAAR go
         inside an organization folder and are never treated as organizations.
       </p>
-      <div className="form-grid add-system" ref={addRef}>
-        <input
-          maxLength={80}
-          placeholder="Organization Name"
-          aria-label="New Organization Name"
-          value={name}
-          onChange={event => setName(event.target.value)}
-          onKeyDown={event => {
-            if (event.key === 'Enter') void create();
-          }}
-        />
-        <button className="primary" disabled={saving || !name.trim()} onClick={() => void create()}>
+      <form
+        noValidate
+        className="form-grid add-system"
+        ref={addRef}
+        onSubmit={event => {
+          event.preventDefault();
+          void create();
+        }}
+      >
+        <label>
+          <span>
+            New Organization Name<span className="required-marker">(required)</span>
+          </span>
+          <input
+            maxLength={80}
+            aria-label="New Organization Name"
+            aria-required="true"
+            value={name}
+            onChange={event => setName(event.target.value)}
+          />
+        </label>
+        <button type="submit" className="primary" disabled={saving || !name.trim()}>
           {saving ? 'Creating…' : 'Create Organization'}
         </button>
-      </div>
-      {message && (
-        <p className="renamer-message" aria-live="polite">
-          {message}
-        </p>
-      )}
+      </form>
+      <DialogMessage message={message} />
       <div className="system-list">
         {organizations.map(organization => (
           <div key={organization}>
@@ -191,13 +200,9 @@ function ContactsOnly({system, users, services, canWrite, onContacts, onNoticePo
   const {organizations, loading, message} = useOrganizationNames(system, users, services);
   return (
     <>
-      <p className="eyebrow">{system.name}</p>
+      <p className="eyebrow">User Administration</p>
       <h2>Organization Contacts</h2>
-      {message && (
-        <p className="renamer-message" aria-live="polite">
-          {message}
-        </p>
-      )}
+      <DialogMessage message={message} />
       {loading ? (
         <div className="empty">Reading Organizations…</div>
       ) : (

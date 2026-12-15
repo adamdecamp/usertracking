@@ -65,8 +65,16 @@ test('Add User asks for the SAAR first, then the details it fills in, then the o
 });
 
 test('each clickable card says what clicking does', () => {
-  assert.equal((page.match(/<em className="stat-action">Show in Directory →<\/em>/g) ?? []).length, 2);
-  assert.equal((page.match(/<em className="stat-action">Contact These Users →<\/em>/g) ?? []).length, 3);
+  assert.equal(
+    (page.match(/<em className="stat-action">Show in Directory <span aria-hidden="true">→<\/span><\/em>/g) ?? [])
+      .length,
+    2
+  );
+  assert.equal(
+    (page.match(/<em className="stat-action">Contact These Users <span aria-hidden="true">→<\/span><\/em>/g) ?? [])
+      .length,
+    3
+  );
   assert.match(page, /Every Required Item Current/);
 });
 

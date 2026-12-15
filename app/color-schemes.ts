@@ -98,7 +98,7 @@ export function customColorScheme(color: string): ColorScheme | undefined {
   return {
     id: 'custom',
     label: 'Custom',
-    description: hue !== picked && s > 0 ? `Built from #${hex}, moved off red and gold.` : `Built from #${hex}.`,
+    description: hue !== picked && s > 0 ? `Built from #${hex}, moved off red and amber.` : `Built from #${hex}.`,
     hue,
     saturation: Math.max(0, Math.min(1.6, s / brandSaturation))
   };

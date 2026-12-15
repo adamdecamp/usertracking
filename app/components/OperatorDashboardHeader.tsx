@@ -49,6 +49,12 @@ type Props = {
   switchAccessDisabled?: boolean;
 };
 
+/** Focuses the button of the toolbar menu that holds focus, so hiding the menu does not drop focus to the page. */
+function focusOpenMenuSummary() {
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  active?.closest('details.action-menu')?.querySelector<HTMLElement>(':scope > summary')?.focus();
+}
+
 export function OperatorDashboardHeader(props: Props) {
   const mapped = Boolean(props.selectedSystemId && props.folderName),
     active = props.sessionState === 'active',
@@ -61,7 +67,10 @@ export function OperatorDashboardHeader(props: Props) {
       if (!menuGroup.current?.contains(event.target as Node)) setOpenMenu(null);
     }
     function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape') setOpenMenu(null);
+      if (event.key !== 'Escape') return;
+      // Escape hides the focused menu item, so focus moves to that menu's button first instead of being lost.
+      if (menuGroup.current?.contains(document.activeElement)) focusOpenMenuSummary();
+      setOpenMenu(null);
     }
     document.addEventListener('pointerdown', outside);
     document.addEventListener('focusin', outside);
@@ -77,6 +86,8 @@ export function OperatorDashboardHeader(props: Props) {
       setOpenMenu(current => (current === menu ? null : menu));
     },
     runMenuAction = (action: () => void) => {
+      // A dialog returns focus to whatever had it when it opened: give it the menu's button, which stays on screen.
+      focusOpenMenuSummary();
       setOpenMenu(null);
       action();
     };
@@ -95,7 +106,8 @@ export function OperatorDashboardHeader(props: Props) {
             <p className="subtitle">Role-Based Access Personnel Tracking &amp; Oversight - RockNet</p>
             <p className="brand-tagline">NIST SP 800-53-Aligned Administrative Tracking</p>
             <a href="/user-guide" className="guide-link" target="_blank" rel="noopener noreferrer">
-              Open the User Guide →
+              Open the User Guide <span aria-hidden="true">→</span>
+              <span className="visually-hidden"> (opens in a new window)</span>
             </a>
           </div>
         </div>
@@ -171,7 +183,7 @@ export function OperatorDashboardHeader(props: Props) {
               Version {props.version} · {props.folderName ? `Folder: ${props.folderName}` : 'No Folder Mapped'}
             </small>
             <button type="button" className="hero-link theme" aria-pressed={props.dark} onClick={props.onToggleTheme}>
-              {props.dark ? 'Light Mode' : 'Dark Mode'}
+              Dark Mode
             </button>
             <button
               type="button"

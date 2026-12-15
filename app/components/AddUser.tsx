@@ -369,7 +369,7 @@ export function AddUser({
   }
   return (
     <>
-      <p className="eyebrow">New User Record</p>
+      <p className="eyebrow">User Directory</p>
       <h2>Add User</h2>
       {/* The SAAR comes first: reading it fills in the details below, so there is less to type. */}
       <h3>1. Add the Signed SAAR</h3>
@@ -392,20 +392,27 @@ export function AddUser({
       <h3>2. Check the Details</h3>
       <div className="form-grid">
         <label>
-          Last Name
-          <input maxLength={100} value={u.last} onChange={e => set('last', e.target.value)} />
+          <span>
+            Last Name<span className="required-marker">(required)</span>
+          </span>
+          <input aria-required="true" maxLength={100} value={u.last} onChange={e => set('last', e.target.value)} />
         </label>
         <label>
-          First Name
-          <input maxLength={100} value={u.first} onChange={e => set('first', e.target.value)} />
+          <span>
+            First Name<span className="required-marker">(required)</span>
+          </span>
+          <input aria-required="true" maxLength={100} value={u.first} onChange={e => set('first', e.target.value)} />
         </label>
         <label>
           Middle Initial
           <input maxLength={1} value={u.middle} onChange={e => set('middle', e.target.value)} />
         </label>
         <label>
-          Organization
+          <span>
+            Organization<span className="required-marker">(required)</span>
+          </span>
           <input
+            aria-required="true"
             maxLength={200}
             list="add-user-organizations"
             value={u.organization}
@@ -435,17 +442,29 @@ export function AddUser({
           </small>
         </label>
         <label className="span2">
-          Official Email
-          <input maxLength={254} type="email" value={u.email} onChange={e => set('email', e.target.value)} />
+          <span>
+            Official Email<span className="required-marker">(required)</span>
+          </span>
+          <input
+            aria-required="true"
+            maxLength={254}
+            type="email"
+            value={u.email}
+            onChange={e => set('email', e.target.value)}
+          />
           <small>
             Read from the SAAR when its email field is filled in. Type it here if that field is blank or invalid.
           </small>
         </label>
         <RoleChecks value={u.roles} onChange={setRoles} />
         <label>
-          Privileged Username(s)
+          <span>
+            Privileged Username(s)
+            {needsPrivilegedAccount && <span className="required-marker">(required)</span>}
+          </span>
           <input
             maxLength={2000}
+            aria-required={needsPrivilegedAccount}
             disabled={!needsPrivilegedAccount}
             placeholder="username_admin, username_dta"
             value={privilegedAccountText}
@@ -522,32 +541,34 @@ export function AddUser({
         folder for each document type (for example, &lt;organization&gt; SAAR), under the standard name shown for each
         file.
       </p>
-      {!saving && (!complete || saarPrefill?.state === 'reading') && (
-        <p className="add-user-blockers" role="status">
-          Still needed to add this user:{' '}
-          {addUserBlockers({
-            last: u.last,
-            first: u.first,
-            organization: u.organization,
-            emailValid: validEmail(u.email),
-            privilegedNeeded: needsPrivilegedAccount,
-            privilegedValid: u.privilegedUsernames.length > 0 && u.privilegedUsernames.every(validPrivilegedUsername),
-            missingKinds: evidenceGate.missingKinds,
-            overrideSelected: missingEvidenceOverride,
-            overrideComment: overrideJustification,
-            saarReading: saarPrefill?.state === 'reading',
-            unnameableKinds
-          }).join('; ')}
-          .
-        </p>
-      )}
-      <button
-        className="primary full"
-        disabled={!complete || saving || saarPrefill?.state === 'reading'}
-        onClick={() => void submit()}
-      >
-        {saving ? 'Validating and Storing…' : 'Add User'}
-      </button>
+      <div className="dialog-actions">
+        {!saving && (!complete || saarPrefill?.state === 'reading') && (
+          <p className="add-user-blockers" role="status">
+            Still needed to add this user:{' '}
+            {addUserBlockers({
+              last: u.last,
+              first: u.first,
+              organization: u.organization,
+              emailValid: validEmail(u.email),
+              privilegedNeeded: needsPrivilegedAccount,
+              privilegedValid: u.privilegedUsernames.length > 0 && u.privilegedUsernames.every(validPrivilegedUsername),
+              missingKinds: evidenceGate.missingKinds,
+              overrideSelected: missingEvidenceOverride,
+              overrideComment: overrideJustification,
+              saarReading: saarPrefill?.state === 'reading',
+              unnameableKinds
+            }).join('; ')}
+            .
+          </p>
+        )}
+        <button
+          className="primary full"
+          disabled={!complete || saving || saarPrefill?.state === 'reading'}
+          onClick={() => void submit()}
+        >
+          {saving ? 'Validating and Storing…' : 'Add User'}
+        </button>
+      </div>
     </>
   );
 }

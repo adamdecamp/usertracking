@@ -1,7 +1,8 @@
 'use client';
 
-import {useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {useMarkSaved} from './AccessibleModal';
+import {DialogMessage, useDialogMessage} from './DialogMessage';
 import {oneLineText as oneLine} from '../error-utils';
 import type {SystemRecord} from '../domain/tracker-models';
 import {timeZoneLabel} from '../compliance-time-zone';
@@ -38,10 +39,21 @@ export function SystemsModal({
     [editOrg, setEditOrg] = useState(''),
     [editTimeZone, setEditTimeZone] = useState(''),
     [busy, setBusy] = useState(false),
-    [message, setMessage] = useState(''),
+    [message, setMessage] = useDialogMessage(),
     markSaved = useMarkSaved(),
-    addRef = useRef<HTMLDivElement>(null),
-    editRef = useRef<HTMLDivElement>(null);
+    addRef = useRef<HTMLFormElement>(null),
+    editRef = useRef<HTMLFormElement>(null),
+    editButton = useRef<HTMLButtonElement>(null),
+    focusAfterEdit = useRef(false);
+  // Opening the edit form puts the keyboard in its first field; closing it hands the keyboard back to Edit.
+  useEffect(() => {
+    if (editing) {
+      const first = editRef.current?.querySelector<HTMLInputElement>('input');
+      first?.focus();
+      first?.scrollIntoView?.({block: 'nearest'});
+    } else if (focusAfterEdit.current) editButton.current?.focus();
+    focusAfterEdit.current = false;
+  }, [editing]);
   function beginEdit(current: SystemRecord) {
     setEditing(true);
     setEditName(current.name);
@@ -63,6 +75,7 @@ export function SystemsModal({
       });
       markSaved(editRef.current);
       setEditing(false);
+      focusAfterEdit.current = true;
       setMessage(
         changed === false ? `${oneLine(editName)} has no changes to save.` : `${oneLine(editName)} was updated.`
       );
@@ -72,7 +85,8 @@ export function SystemsModal({
           await reportOperationalError('Information system update failed.', error, current.id, {
             fallback: 'The information system could not be updated.'
           })
-        ).message
+        ).message,
+        'error'
       );
     } finally {
       setBusy(false);
@@ -98,70 +112,89 @@ export function SystemsModal({
   if (!system)
     return (
       <>
-        <p className="eyebrow">Administration</p>
+        <p className="eyebrow">User Administration</p>
         <h2>Set Up Your Information System</h2>
         <p className="hint">
           R.A.P.T.O.R. tracks one information system. Enter it once, then map its system folder. To open a system that
           already has a system folder, close this window and choose <b>Map System Folder</b> instead.
         </p>
-        <div className="form-grid add-system" ref={addRef}>
-          <input
-            maxLength={200}
-            placeholder="System Name"
-            aria-label="System Name"
-            value={name}
-            onChange={e => setName(e.target.value)}
-          />
-          <input
-            maxLength={200}
-            placeholder="System Type"
-            aria-label="System Type"
-            value={type}
-            onChange={e => setType(e.target.value)}
-          />
-          <input
-            maxLength={200}
-            placeholder="Organization"
-            aria-label="System Organization"
-            value={org}
-            onChange={e => setOrg(e.target.value)}
-          />
-          <button className="primary" disabled={!oneLine(name) || !oneLine(type)} onClick={setUp}>
+        <form
+          noValidate
+          className="form-grid add-system"
+          ref={addRef}
+          onSubmit={event => {
+            event.preventDefault();
+            setUp();
+          }}
+        >
+          <label>
+            <span>
+              System Name<span className="required-marker">(required)</span>
+            </span>
+            <input maxLength={200} aria-required="true" value={name} onChange={e => setName(e.target.value)} />
+          </label>
+          <label>
+            <span>
+              System Type<span className="required-marker">(required)</span>
+            </span>
+            <input maxLength={200} aria-required="true" value={type} onChange={e => setType(e.target.value)} />
+          </label>
+          <label>
+            Organization
+            <input maxLength={200} value={org} onChange={e => setOrg(e.target.value)} />
+          </label>
+          <button type="submit" className="primary" disabled={!oneLine(name) || !oneLine(type)}>
             Set Up System
           </button>
-        </div>
-        {message && (
-          <p className="renamer-message" aria-live="polite">
-            {message}
-          </p>
-        )}
+        </form>
+        <DialogMessage message={message} />
       </>
     );
   return (
     <>
-      <p className="eyebrow">Administration</p>
+      <p className="eyebrow">User Administration</p>
       <h2>Edit System</h2>
       <p className="hint">
         R.A.P.T.O.R. tracks one information system. Change its name, type, organization, or time zone here, or map its
         system folder again if the folder moved. To work on a different system, choose{' '}
         <b>Use a Different System Folder</b>; it replaces this one on this computer.
       </p>
-      {message && (
-        <p className="renamer-message" aria-live="polite">
-          {message}
-        </p>
-      )}
+      <DialogMessage message={message} />
       <div className="system-list">
         <div>
           {editing ? (
-            <div className="form-grid system-edit" ref={editRef}>
+            <form
+              noValidate
+              className="form-grid system-edit"
+              ref={editRef}
+              onSubmit={event => {
+                event.preventDefault();
+                if (!busy && oneLine(editName) && oneLine(editType)) void saveEdit(system);
+              }}
+            >
               <label>
-                System Name
-                <input required maxLength={200} value={editName} onChange={event => setEditName(event.target.value)} />
+                <span>
+                  System Name<span className="required-marker">(required)</span>
+                </span>
+                <input
+                  required
+                  aria-required="true"
+                  maxLength={200}
+                  value={editName}
+                  onChange={event => setEditName(event.target.value)}
+                />
               </label>
               <label>
-                System Type
-                <input required maxLength={200} value={editType} onChange={event => setEditType(event.target.value)} />
+                <span>
+                  System Type<span className="required-marker">(required)</span>
+                </span>
+                <input
+                  required
+                  aria-required="true"
+                  maxLength={200}
+                  value={editType}
+                  onChange={event => setEditType(event.target.value)}
+                />
               </label>
               <label>
                 Organization
@@ -177,23 +210,21 @@ export function SystemsModal({
               </label>
               <div className="system-actions">
                 <button
+                  type="button"
                   disabled={busy}
                   onClick={() => {
+                    focusAfterEdit.current = true;
                     markSaved(editRef.current);
                     setEditing(false);
                   }}
                 >
                   Cancel
                 </button>
-                <button
-                  className="primary"
-                  disabled={busy || !oneLine(editName) || !oneLine(editType)}
-                  onClick={() => void saveEdit(system)}
-                >
+                <button type="submit" className="primary" disabled={busy || !oneLine(editName) || !oneLine(editType)}>
                   {busy ? 'Saving…' : 'Save Changes'}
                 </button>
               </div>
-            </div>
+            </form>
           ) : (
             <>
               <div>
@@ -210,7 +241,7 @@ export function SystemsModal({
                 <button disabled={busy} onClick={() => onMap(system.id)}>
                   Map System Folder
                 </button>
-                <button disabled={busy} onClick={() => beginEdit(system)}>
+                <button ref={editButton} disabled={busy} onClick={() => beginEdit(system)}>
                   Edit
                 </button>
                 <button disabled={busy} onClick={() => onReplace(system.id)}>

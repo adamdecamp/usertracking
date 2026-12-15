@@ -289,6 +289,9 @@ export function OutlookNeedsAttention({
                 )}
                 {editing && (
                   <>
+                    <button type="button" disabled={!!busy} onClick={() => setOpen('')}>
+                      Cancel
+                    </button>
                     <button
                       type="button"
                       className="primary"
@@ -300,9 +303,6 @@ export function OutlookNeedsAttention({
                       onClick={() => fix(item)}
                     >
                       {busy === item.id ? 'Copying…' : 'Copy to Organization Folder'}
-                    </button>
-                    <button type="button" disabled={!!busy} onClick={() => setOpen('')}>
-                      Cancel
                     </button>
                   </>
                 )}

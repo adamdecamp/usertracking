@@ -42,7 +42,7 @@ export function SidewaysScrollHint({target}: {target: RefObject<HTMLElement | nu
           target.current?.scrollBy({left: Math.round(target.current.clientWidth * 0.8), behavior: 'smooth'})
         }
       >
-        Show More Columns →
+        Show More Columns <span aria-hidden="true">→</span>
       </button>
     </div>
   );

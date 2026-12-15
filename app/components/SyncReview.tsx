@@ -301,7 +301,7 @@ export function SyncReview({
       pending.rejected.length > 0;
   return (
     <>
-      <p className="eyebrow">Manual Verification Required</p>
+      <p className="eyebrow">Sync</p>
       <h2>Review Sync Results</h2>
       <div className="message-actions">
         <button
@@ -1014,23 +1014,25 @@ export function SyncReview({
           <CleanupPagination {...rejectedIssuePage} onPage={setIssuePage} />
         </>
       )}
-      <button
-        className="primary full"
-        disabled={!validDiscovered || busy}
-        onClick={() =>
-          onApply(
-            approved,
-            reactivationApproved,
-            selectedDiscovered,
-            archiveSelected,
-            effectiveZipSelected,
-            reworkSelected,
-            collisionResolutions
-          )
-        }
-      >
-        {busy ? 'Finishing Review…' : actionLabel}
-      </button>
+      <div className="dialog-actions">
+        <button
+          className="primary full"
+          disabled={!validDiscovered || busy}
+          onClick={() =>
+            onApply(
+              approved,
+              reactivationApproved,
+              selectedDiscovered,
+              archiveSelected,
+              effectiveZipSelected,
+              reworkSelected,
+              collisionResolutions
+            )
+          }
+        >
+          {busy ? 'Finishing Review…' : actionLabel}
+        </button>
+      </div>
     </>
   );
 }

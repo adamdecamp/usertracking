@@ -35,6 +35,7 @@ import {ReadOnlyRecoveryPanel} from './components/ReadOnlyRecoveryPanel';
 import {DirectoryHeader} from './components/DirectoryHeader';
 
 import {AccessibleModal} from './components/AccessibleModal';
+import {PassphrasePrompt} from './components/PassphrasePrompt';
 import {ConfirmationCenter, requestConfirmation} from './components/ConfirmationCenter';
 import {NotificationCenter, notify} from './components/NotificationCenter';
 import type {SessionChangeSummary} from './components/SessionChangeIndicator';
@@ -609,6 +610,10 @@ export default function Home() {
     [reconciliationReportStatus, setReconciliationReportStatus] = useState(''),
     [reconciliationSavedAt, setReconciliationSavedAt] = useState(''),
     [lastResults, setLastResults] = useState<LastResultsState | null>(null);
+  const [passphraseRequest, setPassphraseRequest] = useState<{
+    text: string;
+    resolve: (parsed: Awaited<ReturnType<typeof parseOrganizationStatusPackage>> | null) => void;
+  } | null>(null);
   const [legacyRecovery, setLegacyRecovery] = useState<{
     storageId: string;
     logicalSystemId: string;
@@ -1419,17 +1424,17 @@ export default function Home() {
   }
   async function openOrganizationStatusFile(file: File) {
     try {
-      await openLauncherSession('read-only');
       const text = await file.text(),
-        requiresPassphrase = organizationStatusPackageRequiresPassphrase(text),
-        entered = requiresPassphrase
-          ? window.prompt(
-              'This Organization Status File is encrypted. Enter the passphrase that was provided separately.'
-            )
-          : '';
-      if (requiresPassphrase && entered === null) return;
-      const parsed = await parseOrganizationStatusPackage(text, entered ?? ''),
-        payload = parsed.payload,
+        requiresPassphrase = organizationStatusPackageRequiresPassphrase(text);
+      // The passphrase is asked before the session opens, so Cancel leaves the access choice as it was.
+      const parsed = requiresPassphrase
+        ? await new Promise<Awaited<ReturnType<typeof parseOrganizationStatusPackage>> | null>(resolve =>
+            setPassphraseRequest({text, resolve})
+          )
+        : await parseOrganizationStatusPackage(text, '');
+      if (!parsed) return;
+      await openLauncherSession('read-only');
+      const payload = parsed.payload,
         {systemId: offlineSystemId, system: offlineSystem, users: offlineUsers} = offlineSnapshotRecords(payload);
       mappingRestoreStarted.current = true;
       systemRoots().clear();
@@ -1770,6 +1775,10 @@ export default function Home() {
     () => paginateItems(visible, directoryPageIndex, directoryPageSize(directoryRowsPerPage)),
     [visible, directoryPageIndex, directoryRowsPerPage]
   );
+  // The User Directory's empty line; the top pager reads it out when nothing is listed.
+  const directoryEmptyMessage = system
+    ? 'No users match these filters.'
+    : 'Set up the system (User Administration → Set Up System) or map its folder to begin.';
   // Tiles summarize the whole selected system so directory filters never change them.
   const stats = useMemo(
     () => dashboardStats(systemUsers.filter(u => !u.disabled && !systemsById.get(u.systemId)?.archived)),
@@ -5873,6 +5882,8 @@ export default function Home() {
   function showCompliance(value: string) {
     resetFilters();
     setComplianceFilter(value);
+    // Move to the list that just changed, so a keyboard or screen-reader user knows where the result is.
+    document.getElementById('user-directory')?.focus();
   }
   function changeDirectoryPageSize(value: number) {
     setDirectoryRowsPerPage(directoryPageSize(value));
@@ -7193,7 +7204,9 @@ export default function Home() {
         : sessionChangeSummary;
   const modalLabel =
     modal === 'systems'
-      ? 'Manage Information Systems'
+      ? system
+        ? 'Edit System'
+        : 'Set Up Your Information System'
       : modal === 'organizations'
         ? 'Manage Organizations'
         : modal === 'contacts'
@@ -7215,7 +7228,7 @@ export default function Home() {
                         : modal === 'unarchive'
                           ? 'Unarchive Evidence'
                           : modal === 'reconciliation'
-                            ? 'Reconciliation'
+                            ? 'Reconciliation Center'
                             : modal === 'sync-review'
                               ? 'Review Sync Results'
                               : modal === 'last-results'
@@ -7319,31 +7332,41 @@ export default function Home() {
           <span>Compliant Users</span>
           <strong>{stats.compliantUsers}</strong>
           <small>Every Required Item Current</small>
-          <em className="stat-action">Show in Directory →</em>
+          <em className="stat-action">
+            Show in Directory <span aria-hidden="true">→</span>
+          </em>
         </button>
         <button className="stat-card bad" onClick={() => showCompliance(complianceLabels.notCompliant)}>
           <span>Non-Compliant Users</span>
           <strong>{stats.nonCompliantUsers}</strong>
           <small>An Item Missing or Overdue</small>
-          <em className="stat-action">Show in Directory →</em>
+          <em className="stat-action">
+            Show in Directory <span aria-hidden="true">→</span>
+          </em>
         </button>
         <button className="stat-card due-soon" onClick={() => openMessages('Due Within 30 Days')}>
           <span>Users Due Within 30 Days</span>
           <strong>{stats.due.users}</strong>
           <small>{issueItemsLabel(stats.due, 'due')}</small>
-          <em className="stat-action">Contact These Users →</em>
+          <em className="stat-action">
+            Contact These Users <span aria-hidden="true">→</span>
+          </em>
         </button>
         <button className="stat-card overdue-card" onClick={() => openMessages('Overdue')}>
           <span>Users Overdue</span>
           <strong>{stats.overdue.users}</strong>
           <small>{issueItemsLabel(stats.overdue, 'overdue')}</small>
-          <em className="stat-action">Contact These Users →</em>
+          <em className="stat-action">
+            Contact These Users <span aria-hidden="true">→</span>
+          </em>
         </button>
         <button className="stat-card bad" onClick={() => openMessages('Missing')}>
           <span>Users Missing Items</span>
           <strong>{stats.missing.users}</strong>
           <small>{issueItemsLabel(stats.missing, 'missing')}</small>
-          <em className="stat-action">Contact These Users →</em>
+          <em className="stat-action">
+            Contact These Users <span aria-hidden="true">→</span>
+          </em>
         </button>
       </section>
       <ComplianceTrendChart
@@ -7401,18 +7424,23 @@ export default function Home() {
             pageSize={directoryRowsPerPage}
             onPage={setDirectoryPageIndex}
             onPageSize={changeDirectoryPageSize}
+            announce
+            emptyMessage={directoryEmptyMessage}
           />
           <table className={shownColumns.length > 3 ? 'wide-directory' : ''}>
+            <caption className="visually-hidden">User Directory</caption>
             <thead>
               <tr>
-                <th>User</th>
-                <th>Account Status</th>
-                <th>Compliance</th>
-                <th>Organization</th>
-                <th>Role</th>
-                {roleFilter !== 'General' && <th>Privileged User Type</th>}
+                <th scope="col">User</th>
+                <th scope="col">Account Status</th>
+                <th scope="col">Compliance</th>
+                <th scope="col">Organization</th>
+                <th scope="col">Role</th>
+                {roleFilter !== 'General' && <th scope="col">Privileged User Type</th>}
                 {shownColumns.map(([label, kind]) => (
-                  <th key={kind}>{label}</th>
+                  <th scope="col" key={kind}>
+                    {label}
+                  </th>
                 ))}
               </tr>
             </thead>
@@ -7429,23 +7457,30 @@ export default function Home() {
               ))}
             </tbody>
           </table>
-          {!visible.length && (
-            <div className="empty">
-              {system
-                ? 'No users match these filters.'
-                : 'Set up the system (User Administration → Set Up System) or map its folder to begin.'}
-            </div>
-          )}
+          {!visible.length && <div className="empty">{directoryEmptyMessage}</div>}
           <DirectoryPagination
             {...directoryPage}
             pageSize={directoryRowsPerPage}
             onPage={setDirectoryPageIndex}
             onPageSize={changeDirectoryPageSize}
+            onPaged={step => {
+              // The table scrolls inside its own box, so both the page and the box go back to the first rows, and
+              // the keyboard moves to the same button in the top pager, which is now in view.
+              const wrap = directoryTable.current;
+              if (!wrap) return;
+              wrap.scrollIntoView?.({block: 'start'});
+              wrap.scrollTop = 0;
+              const top = wrap.querySelector('.directory-pagination');
+              (
+                top?.querySelector<HTMLButtonElement>(`[data-page-step="${step}"]:not([disabled])`) ??
+                top?.querySelector<HTMLButtonElement>('[data-page-step]:not([disabled])')
+              )?.focus();
+            }}
           />
         </div>
       </section>
       {canWrite && syncScopeOpen && (
-        <AccessibleModal label="Choose Sync Scope" onClose={() => setSyncScopeOpen(false)}>
+        <AccessibleModal label="Choose Sync Mode and Scope" onClose={() => setSyncScopeOpen(false)}>
           <SyncScopeModal
             organizations={syncOrganizations}
             hasPendingResults={!!pendingSync}
@@ -7469,6 +7504,7 @@ export default function Home() {
       ) : (
         accessMode === 'unselected' && (
           <AccessModeGate
+            blocked={!!passphraseRequest}
             onReadOnly={() => chooseAccessMode('read-only')}
             onFull={() => chooseAccessMode('full')}
             onOpenSnapshot={openOrganizationStatusFile}
@@ -7481,7 +7517,9 @@ export default function Home() {
           onClose={() => setModal(null)}
           closeDisabled={restoreSaving}
           backdropClassName={modal === 'evidence' ? 'evidence-backdrop' : ''}
-          contentClassName={modal === 'evidence' || modal === 'renamer' ? 'evidence-modal' : ''}
+          contentClassName={
+            modal === 'evidence' ? 'evidence-modal' : modal === 'renamer' ? 'evidence-modal renamer-modal' : ''
+          }
         >
           {system && (
             <SystemTimeZoneGate
@@ -7778,6 +7816,27 @@ export default function Home() {
             </Suspense>
           )}
         </AccessibleModal>
+      )}
+      {passphraseRequest && (
+        <PassphrasePrompt
+          onSubmit={async passphrase => {
+            try {
+              const parsed = await parseOrganizationStatusPackage(passphraseRequest.text, passphrase);
+              passphraseRequest.resolve(parsed);
+              setPassphraseRequest(null);
+              return true;
+            } catch (error) {
+              // Only a passphrase that does not decrypt the file asks for it again; any other reason is shown as it is.
+              if (error instanceof Error && /could not be opened\. Confirm the passphrase/.test(error.message))
+                return false;
+              return error instanceof Error ? error.message : 'Organization Status File could not be opened.';
+            }
+          }}
+          onCancel={() => {
+            passphraseRequest.resolve(null);
+            setPassphraseRequest(null);
+          }}
+        />
       )}
       <NotificationCenter />
       <ConfirmationCenter />

@@ -21,7 +21,7 @@ test('the User Guide walks through SAAR Requests with the names the app uses', (
     assert.ok(list.includes(label), `${label} is still a button in SAAR Requests`);
   }
   assert.ok(
-    guide.includes('<b>Send for Account Creation</b>') && send.includes('<h4>Send for Account Creation</h4>'),
+    guide.includes('<b>Send for Account Creation</b>') && send.includes('<h3>Send for Account Creation</h3>'),
     'the guide and the panel use the same name'
   );
   assert.match(guide, /R\.A\.P\.T\.O\.R\. never signs/);

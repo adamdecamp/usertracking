@@ -32,7 +32,7 @@ test('AccessibleModal asks only about changed fields and lets its windows mark e
   assert.match(source, /changed\.current\.add\(target\)/, 'each changed field is remembered');
   assert.match(
     source,
-    /if\(changed\.current\.size>0&&!window\.confirm\(unsavedChangesPrompt\)\)return;/,
+    /if\(changed\.current\.size>0\)\{asking\.current=true;const discard=await requestConfirmation\(/,
     'the prompt stays for unsaved entries'
   );
   assert.match(source, /forgetSavedEntries\(changed\.current,section\)/);

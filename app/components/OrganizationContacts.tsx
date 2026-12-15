@@ -46,13 +46,29 @@ export function OrganizationContacts({
     // The contact just removed, offered back until the next contact change or until the window closes.
     [removed, setRemoved] = useState<OrganizationContact>(),
     markSaved = useMarkSaved(),
-    formRef = useRef<HTMLDivElement>(null),
+    formRef = useRef<HTMLFormElement>(null),
     undoRef = useRef<HTMLButtonElement>(null),
-    statusRef = useRef<HTMLParagraphElement>(null);
+    statusRef = useRef<HTMLParagraphElement>(null),
+    opener = useRef<HTMLElement | null>(null),
+    draftOpen = !!draft,
+    draftWasOpen = useRef(false);
   // The Remove button is gone once its row is, so keyboard focus moves to Undo.
   useEffect(() => {
     if (removed) undoRef.current?.focus();
   }, [removed]);
+  // Opening the contact form puts the keyboard in its first field; closing it hands the keyboard back to the button
+  // that opened it (Add Contact or the row's Edit), or to the status line when that button is gone.
+  useEffect(() => {
+    if (draftOpen) {
+      const first = formRef.current?.querySelector<HTMLElement>('select, input');
+      first?.focus();
+      formRef.current?.scrollIntoView?.({block: 'nearest'});
+    } else if (draftWasOpen.current) (opener.current?.isConnected ? opener.current : statusRef.current)?.focus();
+    draftWasOpen.current = draftOpen;
+  }, [draftOpen]);
+  const rememberOpener = () => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  };
   const choices = contactPositionChoices(contacts),
     allOrganizations = Array.from(new Set([...organizations, ...contacts.map(contact => contact.organization)])).sort(
       (left, right) => left.localeCompare(right)
@@ -78,6 +94,7 @@ export function OrganizationContacts({
     }
   };
   const startAdd = () => {
+    rememberOpener();
     setError('');
     setStatus('');
     setRemoved(undefined);
@@ -91,6 +108,7 @@ export function OrganizationContacts({
     });
   };
   const startEdit = (contact: OrganizationContact) => {
+    rememberOpener();
     setError('');
     setStatus('');
     setRemoved(undefined);
@@ -204,12 +222,23 @@ export function OrganizationContacts({
         <p className="hint">Create an organization before adding its contacts.</p>
       )}
       {draft && (
-        <div className="organization-contact-form" ref={formRef}>
+        <form
+          noValidate
+          className="organization-contact-form"
+          ref={formRef}
+          onSubmit={event => {
+            event.preventDefault();
+            if (!busy) submit();
+          }}
+        >
           <div className="form-grid">
             <label>
-              <span>Organization</span>
+              <span>
+                Organization<span className="required-marker">(required)</span>
+              </span>
               <select
                 aria-label="Contact Organization"
+                aria-required="true"
                 value={draft.organization}
                 onChange={event => update({organization: event.target.value})}
               >
@@ -220,9 +249,12 @@ export function OrganizationContacts({
               </select>
             </label>
             <label>
-              <span>Position</span>
+              <span>
+                Position<span className="required-marker">(required)</span>
+              </span>
               <select
                 aria-label="Position"
+                aria-required="true"
                 value={draft.position}
                 onChange={event => update({position: event.target.value})}
               >
@@ -235,9 +267,12 @@ export function OrganizationContacts({
             </label>
             {draft.position === otherPosition && (
               <label>
-                <span>New Position</span>
+                <span>
+                  New Position<span className="required-marker">(required)</span>
+                </span>
                 <input
                   aria-label="New Position"
+                  aria-required="true"
                   value={draft.customPosition}
                   maxLength={contactLimits.position}
                   placeholder="Security Officer"
@@ -246,9 +281,12 @@ export function OrganizationContacts({
               </label>
             )}
             <label>
-              <span>Name</span>
+              <span>
+                Name<span className="required-marker">(required)</span>
+              </span>
               <input
                 aria-label="Contact Name"
+                aria-required="true"
                 value={draft.name}
                 maxLength={contactLimits.name}
                 onChange={event => update({name: event.target.value})}
@@ -308,9 +346,6 @@ export function OrganizationContacts({
             >
               Add Email or Phone
             </button>
-            <button type="button" className="primary" disabled={busy} onClick={submit}>
-              {busy ? 'Saving…' : 'Save Contact'}
-            </button>
             <button
               type="button"
               disabled={busy}
@@ -322,24 +357,26 @@ export function OrganizationContacts({
             >
               Cancel
             </button>
+            <button type="submit" className="primary" disabled={busy}>
+              {busy ? 'Saving…' : 'Save Contact'}
+            </button>
           </div>
-        </div>
+        </form>
       )}
-      {status && (
-        <p className="renamer-message" aria-live="polite" ref={statusRef} tabIndex={-1}>
-          {status}
-          {removed && !readOnly && (
-            <>
-              {' '}
-              <button type="button" ref={undoRef} disabled={busy} onClick={() => void undoRemove()}>
-                Undo
-              </button>
-            </>
-          )}
-        </p>
-      )}
+      {/* Always on the page, empty until there is news, so a screen reader hears the line when it is filled. */}
+      <p className="dialog-message ok" role="status" ref={statusRef} tabIndex={-1}>
+        {status}
+        {status && removed && !readOnly && (
+          <>
+            {' '}
+            <button type="button" ref={undoRef} disabled={busy} onClick={() => void undoRemove()}>
+              Undo
+            </button>
+          </>
+        )}
+      </p>
       {error && (
-        <p className="restore-warning" role="alert">
+        <p className="dialog-message error" role="alert">
           {error}
         </p>
       )}

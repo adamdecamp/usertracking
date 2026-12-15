@@ -47,6 +47,17 @@ export function formatProcessingDuration(seconds: number) {
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${secs}` : `${minutes}:${secs}`;
 }
 
+/**
+ * What screen readers hear about a running operation: only its stage and outcome. The timers, count and file names
+ * change every second and stay out of the live region, so a screen reader is not interrupted all through a Sync.
+ */
+export function processingAnnouncement(status: ProcessingStatus | null) {
+  if (!status) return '';
+  return status.state === 'running'
+    ? `${status.title}: ${status.phase}`
+    : `${status.title}: ${status.phase}. ${status.state === 'complete' ? 'Complete' : 'Attention'}`;
+}
+
 export function ProcessingPanel({status, onDismiss}: {status: ProcessingStatus; onDismiss: () => void}) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -73,7 +84,7 @@ export function ProcessingPanel({status, onDismiss}: {status: ProcessingStatus; 
         ? `${status.processed} ${status.unit} processed · total not yet known`
         : `Counting ${status.unit}…`;
   return (
-    <section className={`processing-panel ${status.state}`} role="status" aria-live="polite">
+    <section className={`processing-panel ${status.state}`}>
       <div className="processing-heading">
         <div>
           <p className="eyebrow">Processing Status</p>

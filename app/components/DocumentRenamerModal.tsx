@@ -3,6 +3,7 @@
 import {useEffect, useRef, useState} from 'react';
 import type {ProcessingStatus} from './ProcessingPanel';
 import {AccessibleModal} from './AccessibleModal';
+import {DialogMessage, useDialogMessage} from './DialogMessage';
 import {recognitionAliasSnapshot, RecognitionAliasPanel, RenamerReviewCard} from './RenamerReview';
 import {mapWithConcurrency} from '../concurrency-utils';
 import {analyzeDocumentText, organizationFromFolderPath} from '../document-renamer-utils';
@@ -55,7 +56,7 @@ export function DocumentRenamerModal({
   const [items, setItems] = useState<RenamerItem[]>([]),
     [loading, setLoading] = useState(true),
     [applying, setApplying] = useState(false),
-    [message, setMessage] = useState(''),
+    [message, setMessage] = useDialogMessage(),
     [stats, setStats] = useState<RenamerStats>({
       renamed: 0,
       needsInput: 0,
@@ -295,7 +296,7 @@ export function DocumentRenamerModal({
       const reported = await reportOperationalError('Document Renamer analysis failed.', error, system.id, {
         fallback: 'The PDFs could not be analyzed.'
       });
-      setMessage(reported.message);
+      setMessage(reported.message, 'error');
       onProcessing({
         title: 'Document Renamer',
         phase: 'Analysis Failed',
@@ -418,7 +419,7 @@ export function DocumentRenamerModal({
       const reported = await reportOperationalError('Document Renamer rename pass failed.', error, system.id, {
         fallback: 'The selected PDFs could not be renamed.'
       });
-      setMessage(reported.message);
+      setMessage(reported.message, 'error');
       onProcessing({
         title: 'Document Renamer',
         phase: 'Rename Pass Failed',
@@ -454,7 +455,6 @@ export function DocumentRenamerModal({
   }
   return (
     <>
-      <p className="eyebrow">Local Batch Preparation</p>
       <h2>Document Renamer</h2>
       <p className="hint">
         Document Renamer reads only loose PDFs whose names do not yet follow the R.A.P.T.O.R. naming rules. Unique
@@ -498,7 +498,7 @@ export function DocumentRenamerModal({
           </span>
         </div>
       </div>
-      {message && <p className="renamer-message">{message}</p>}
+      <DialogMessage message={message} />
       <div className="renamer-list">
         {collisionItems.length > 0 && (
           <section className="renamer-group">
