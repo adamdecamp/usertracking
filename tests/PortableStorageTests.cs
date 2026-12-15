@@ -5239,6 +5239,7 @@ internal static class PortableStorageTests
         RunLocalDatabaseScanBoundary(Path.GetDirectoryName(root));
         RunLegacyWorkspaceRecovery(Path.GetDirectoryName(root));
         RunLocalWorkflowLayout(Path.GetDirectoryName(root));
+        RunChangedRecordedEvidenceCommit(Path.GetDirectoryName(root));
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));
         RunPublicationRecovery(Path.GetDirectoryName(root));
@@ -8904,6 +8905,513 @@ internal static class PortableStorageTests
 
         Console.WriteLine("Portable storage integration tests passed.");
         return 0;
+    }
+
+    // A recorded PDF whose local file no longer matches its record must not block the
+    // whole Commit: that artifact is left as recorded, the changed file stays local and
+    // unpublished, and the rest of the Commit publishes.
+    private static void RunChangedRecordedEvidenceCommit(string parent)
+    {
+        byte[] recordedBytes = PdfBytes(),
+            changedBytes = Encoding.ASCII.GetBytes(
+                "%PDF-1.4\n% replaced copy\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+            );
+        const string changedName = "Test_User_(GOV)_DoD_Cyber_Cert_26MAR2026.pdf",
+            otherName = "Test_User_(GOV)_Priv_User_Training_26MAR2026.pdf",
+            changedPath = "Organizations/GOV/GOV DoD Cyber Cert/" + changedName,
+            otherPath = "Organizations/GOV/GOV Privileged User Training/" + otherName;
+        string warning = PortableStorage.ChangedRecordedEvidenceWarning("GOV", changedName);
+
+        // (A) A recorded loose PDF whose bytes were replaced with a different valid PDF.
+        string shared;
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, "changed-a", out shared))
+        {
+            string organizationRoot = Path.Combine(storage.LocalWorkspacePath("changed-a"), "Organizations", "GOV"),
+                changedLocal = Path.Combine(organizationRoot, changedName);
+            File.WriteAllBytes(changedLocal, changedBytes);
+            File.WriteAllBytes(Path.Combine(organizationRoot, otherName), recordedBytes);
+            byte[] request = ChangedEvidenceRequest(
+                new Dictionary<string, object>
+                {
+                    { "kind", "DoD Cyber Cert" },
+                    { "filename", changedName },
+                    { "path", changedPath },
+                    { "sha256", Sha256(recordedBytes) },
+                },
+                new Dictionary<string, object>
+                {
+                    { "kind", "Privileged User Training" },
+                    { "filename", otherName },
+                    { "path", otherPath },
+                    { "sha256", Sha256(recordedBytes) },
+                }
+            );
+            // Later Commits with no local file activity in between must still check the
+            // file and repeat the warning until the file or the record is fixed.
+            for (int commit = 0; commit < 4; commit++)
+            {
+                if (commit >= 2)
+                    Thread.Sleep(1500);
+                var result =
+                    (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("changed-a", request));
+                object[] artifacts = (object[])
+                    (
+                        (Dictionary<string, object>)
+                            ((object[])((Dictionary<string, object>)result["manifest"])["users"])[0]
+                    )["artifacts"];
+                var changed = (Dictionary<string, object>)artifacts[0];
+                var other = (Dictionary<string, object>)artifacts[1];
+                string[] warnings = ((object[])result["completionErrors"])
+                    .Select(item => Convert.ToString(item))
+                    .ToArray();
+                Assert(
+                    Convert.ToString(changed["filename"]) == changedName
+                        && Convert.ToString(changed["path"]) == changedPath
+                        && Convert.ToString(changed["sha256"]) == Sha256(recordedBytes),
+                    "A recorded artifact whose local file changed must keep its recorded filename, path and SHA-256."
+                );
+                Assert(
+                    warnings.Count(item => item == warning) == 1
+                        && warnings[0] == warning
+                        && !Convert.ToBoolean(result["evidenceFastPath"]),
+                    "Each Commit must check the changed file and return its warning first, exactly once; got: "
+                        + String.Join(" | ", warnings)
+                );
+                Assert(
+                    File.Exists(changedLocal)
+                        && File.ReadAllBytes(changedLocal).SequenceEqual(changedBytes)
+                        && !File.Exists(changedLocal + ".zip"),
+                    "The changed local file must stay in the local copy untouched and uncompressed."
+                );
+                Assert(
+                    !ShareHoldsPdf(shared, changedBytes)
+                        && !Directory
+                            .EnumerateFiles(
+                                Path.Combine(shared, "Organizations"),
+                                changedName + "*",
+                                SearchOption.AllDirectories
+                            )
+                            .Any(),
+                    "No file whose content differs from its record may reach the system folder."
+                );
+                if (commit == 0)
+                    Assert(
+                        Convert.ToInt32(result["publishedFiles"]) == 1
+                            && Convert.ToString(other["filename"]) == otherName + ".zip"
+                            && File.Exists(
+                                Path.Combine(
+                                    shared,
+                                    Convert.ToString(other["path"]).Replace('/', Path.DirectorySeparatorChar)
+                                )
+                            ),
+                        "The rest of the Commit must publish when one recorded file changed locally."
+                    );
+                request = ChangedEvidenceRequest(changed, other);
+            }
+            string sharedManifest = storage.ReadManifest("changed-a");
+            Assert(
+                sharedManifest.Contains(changedName) && sharedManifest.Contains(Sha256(recordedBytes)),
+                "The shared records must keep the original reference for the skipped file."
+            );
+            var status =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.WorkspaceStatus(
+                            "changed-a",
+                            Encoding.UTF8.GetBytes("{\"stateHash\":\"" + Sha256(recordedBytes) + "\"}")
+                        )
+                    );
+            string audit = storage.ReadAuditLogs("changed-a");
+            Assert(
+                Convert.ToBoolean(status["evidenceWorkPending"])
+                    && !Convert.ToBoolean(status["noChanges"])
+                    && audit.Contains("COMMIT EVIDENCE LEFT AS RECORDED: " + changedName + " (GOV)"),
+                "A skipped changed file must keep evidence work pending and be written to the audit log by the launcher."
+            );
+            // Once the changed file is gone, the next Commit has nothing to skip and the fast path returns.
+            File.Delete(changedLocal);
+            var cleared =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("changed-a", request));
+            Assert(
+                !((object[])cleared["completionErrors"]).Any(item => Convert.ToString(item) == warning)
+                    && !File.Exists(
+                        Path.Combine(storage.LocalWorkspacePath("changed-a"), "System", "workspace-changed-evidence.v1")
+                    ),
+                "When the changed file is gone, the warning must stop and the pending marker must be removed."
+            );
+        }
+
+        // (B) Dormant: the record had no local file, then a different same-named PDF appeared.
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, "changed-b", out shared))
+        {
+            string workspace = storage.LocalWorkspacePath("changed-b"),
+                changedLocal = Path.Combine(workspace, "Organizations", "GOV", changedName);
+            byte[] request = ChangedEvidenceRequest(
+                new Dictionary<string, object>
+                {
+                    { "kind", "DoD Cyber Cert" },
+                    { "filename", changedName },
+                    { "path", changedPath },
+                    { "sha256", Sha256(recordedBytes) },
+                }
+            );
+            var dormant =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("changed-b", request));
+            Assert(
+                !((object[])dormant["completionErrors"]).Any(),
+                "A recorded PDF with no local file must commit without a warning."
+            );
+            File.WriteAllBytes(changedLocal, changedBytes);
+            File.WriteAllText(Path.Combine(workspace, "System", "workspace-review-required.flag"), "changed");
+            var result =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("changed-b", request));
+            var changed =
+                (Dictionary<string, object>)
+                    (
+                        (object[])
+                            (
+                                (Dictionary<string, object>)
+                                    ((object[])((Dictionary<string, object>)result["manifest"])["users"])[0]
+                            )["artifacts"]
+                    )[0];
+            Assert(
+                !Convert.ToBoolean(result["evidenceFastPath"])
+                    && ((object[])result["completionErrors"]).Count(item => Convert.ToString(item) == warning) == 1
+                    && Convert.ToString(changed["filename"]) == changedName
+                    && Convert.ToString(changed["sha256"]) == Sha256(recordedBytes)
+                    && File.ReadAllBytes(changedLocal).SequenceEqual(changedBytes)
+                    && !ShareHoldsPdf(shared, changedBytes),
+                "A different same-named PDF that appears later must be left local with a warning instead of blocking every Commit."
+            );
+        }
+
+        // (C) Two same-named files, one matching the record: the matching one publishes as before.
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, "changed-c", out shared))
+        {
+            string organizationRoot = Path.Combine(storage.LocalWorkspacePath("changed-c"), "Organizations", "GOV"),
+                incoming = Path.Combine(organizationRoot, "GOV Incoming"),
+                changedLocal = Path.Combine(organizationRoot, changedName);
+            Directory.CreateDirectory(incoming);
+            File.WriteAllBytes(changedLocal, changedBytes);
+            File.WriteAllBytes(Path.Combine(incoming, changedName), recordedBytes);
+            var result =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.PublishWorkspace(
+                            "changed-c",
+                            ChangedEvidenceRequest(
+                                new Dictionary<string, object>
+                                {
+                                    { "kind", "DoD Cyber Cert" },
+                                    { "filename", changedName },
+                                    { "path", changedPath },
+                                    { "sha256", Sha256(recordedBytes) },
+                                }
+                            )
+                        )
+                    );
+            var published =
+                (Dictionary<string, object>)
+                    (
+                        (object[])
+                            (
+                                (Dictionary<string, object>)
+                                    ((object[])((Dictionary<string, object>)result["manifest"])["users"])[0]
+                            )["artifacts"]
+                    )[0];
+            Assert(
+                Convert.ToInt32(result["publishedFiles"]) == 1
+                    && Convert.ToString(published["filename"]) == changedName + ".zip"
+                    && ShareHoldsPdf(shared, recordedBytes)
+                    && !ShareHoldsPdf(shared, changedBytes)
+                    && File.ReadAllBytes(changedLocal).SequenceEqual(changedBytes)
+                    && !((object[])result["completionErrors"]).Any(item => Convert.ToString(item) == warning),
+                "When one of two same-named files matches the record, that file must publish as before."
+            );
+        }
+
+        // (E) The recorded version was already published as a ZIP (local receipt), then a
+        // different same-named PDF appeared. The stale reference is pointed at the published
+        // copy of the recorded version; the changed file stays local and unpublished.
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, "changed-e", out shared))
+        {
+            string workspace = storage.LocalWorkspacePath("changed-e"),
+                changedLocal = Path.Combine(workspace, "Organizations", "GOV", changedName);
+            File.WriteAllBytes(changedLocal, recordedBytes);
+            Func<Dictionary<string, object>> stale = () =>
+                new Dictionary<string, object>
+                {
+                    { "kind", "DoD Cyber Cert" },
+                    { "filename", changedName },
+                    { "path", changedPath },
+                    { "sha256", Sha256(recordedBytes) },
+                };
+            var first =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.PublishWorkspace("changed-e", ChangedEvidenceRequest(stale())));
+            Assert(
+                Convert.ToString(ChangedEvidenceArtifact(first, 0)["filename"]) == changedName + ".zip"
+                    && ShareHoldsPdf(shared, recordedBytes),
+                "The receipt scenario needs the recorded version published first."
+            );
+            File.WriteAllBytes(changedLocal, changedBytes);
+            File.WriteAllText(Path.Combine(workspace, "System", "workspace-review-required.flag"), "changed");
+            var result =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.PublishWorkspace("changed-e", ChangedEvidenceRequest(stale())));
+            Dictionary<string, object> reconciled = ChangedEvidenceArtifact(result, 0);
+            Assert(
+                ((object[])result["completionErrors"]).Count(item => Convert.ToString(item) == warning) == 1
+                    && Convert.ToString(reconciled["path"]) == changedPath + ".zip"
+                    && File.Exists(
+                        Path.Combine(shared, (changedPath + ".zip").Replace('/', Path.DirectorySeparatorChar))
+                    )
+                    && File.ReadAllBytes(changedLocal).SequenceEqual(changedBytes)
+                    && !File.Exists(changedLocal + ".zip")
+                    && !ShareHoldsPdf(shared, changedBytes),
+                "A stale reference must point at the published recorded version while the changed file stays local, with a warning."
+            );
+        }
+
+        // (F) A PDF R.A.P.T.O.R. organized (pending map entry at the recorded path) that still
+        // matches its own entry but not the user record is left local with a warning.
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, "changed-f", out shared))
+        {
+            string workspace = storage.LocalWorkspacePath("changed-f");
+            File.WriteAllBytes(Path.Combine(workspace, "Organizations", "GOV", changedName), changedBytes);
+            string organized = Convert.ToString(
+                ((Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.OrganizeEvidence("changed-f", "Organizations/GOV/" + changedName, "DoD Cyber Cert")
+                    ))["organized"]
+            );
+            string local = Directory
+                .EnumerateFiles(Path.Combine(workspace, "Organizations"), changedName, SearchOption.AllDirectories)
+                .Single();
+            var result =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.PublishWorkspace(
+                            "changed-f",
+                            ChangedEvidenceRequest(
+                                new Dictionary<string, object>
+                                {
+                                    { "kind", "DoD Cyber Cert" },
+                                    { "filename", changedName },
+                                    { "path", organized },
+                                    { "sha256", Sha256(recordedBytes) },
+                                }
+                            )
+                        )
+                    );
+            Assert(
+                organized == changedPath
+                    && ((object[])result["completionErrors"]).Count(item => Convert.ToString(item) == warning) == 1
+                    && Convert.ToInt32(result["deferredLocalPdfs"]) >= 1
+                    && Convert.ToString(ChangedEvidenceArtifact(result, 0)["sha256"]) == Sha256(recordedBytes)
+                    && File.ReadAllBytes(local).SequenceEqual(changedBytes)
+                    && !File.Exists(local + ".zip")
+                    && !ShareHoldsPdf(shared, changedBytes),
+                "An organized PDF that differs from the user record must stay local with a warning; organized "
+                    + organized
+            );
+        }
+
+        // (G) A PDF R.A.P.T.O.R. organized and registered, then changed outside it, is
+        // left local and unpublished with a warning; the Commit succeeds (the field case).
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, "changed-g", out shared))
+        {
+            string workspace = storage.LocalWorkspacePath("changed-g");
+            File.WriteAllBytes(Path.Combine(workspace, "Organizations", "GOV", changedName), recordedBytes);
+            string organized = Convert.ToString(
+                ((Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.OrganizeEvidence("changed-g", "Organizations/GOV/" + changedName, "DoD Cyber Cert")
+                    ))["organized"]
+            );
+            string local = Directory
+                .EnumerateFiles(Path.Combine(workspace, "Organizations"), changedName, SearchOption.AllDirectories)
+                .Single();
+            File.WriteAllBytes(local, changedBytes);
+            var result =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.PublishWorkspace(
+                            "changed-g",
+                            ChangedEvidenceRequest(
+                                new Dictionary<string, object>
+                                {
+                                    { "kind", "DoD Cyber Cert" },
+                                    { "filename", changedName },
+                                    { "path", organized },
+                                    { "sha256", Sha256(recordedBytes) },
+                                }
+                            )
+                        )
+                    );
+            Assert(
+                ((object[])result["completionErrors"]).Count(item => Convert.ToString(item) == warning) == 1
+                    && Convert.ToInt32(result["deferredLocalPdfs"]) >= 1
+                    && Convert.ToString(ChangedEvidenceArtifact(result, 0)["sha256"]) == Sha256(recordedBytes)
+                    && File.ReadAllBytes(local).SequenceEqual(changedBytes)
+                    && !File.Exists(local + ".zip")
+                    && !ShareHoldsPdf(shared, changedBytes),
+                "An organized PDF that changed after it was registered must stay local and unpublished, with a warning, without failing the Commit."
+            );
+        }
+
+        // (H) The changed PDF sits at its recorded path during the one-time recovery scan.
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, "changed-h", out shared))
+        {
+            string workspace = storage.LocalWorkspacePath("changed-h"),
+                changedLocal = Path.Combine(workspace, changedPath.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(changedLocal));
+            File.WriteAllBytes(changedLocal, changedBytes);
+            File.Delete(Path.Combine(workspace, "System", "workspace-evidence-map.v2"));
+            var result =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.PublishWorkspace(
+                            "changed-h",
+                            ChangedEvidenceRequest(
+                                new Dictionary<string, object>
+                                {
+                                    { "kind", "DoD Cyber Cert" },
+                                    { "filename", changedName },
+                                    { "path", changedPath },
+                                    { "sha256", Sha256(recordedBytes) },
+                                }
+                            )
+                        )
+                    );
+            Assert(
+                ((object[])result["completionErrors"]).Count(item => Convert.ToString(item) == warning) == 1
+                    && Convert.ToInt32(result["deferredLocalPdfs"]) >= 1
+                    && File.ReadAllBytes(changedLocal).SequenceEqual(changedBytes)
+                    && !File.Exists(changedLocal + ".zip")
+                    && !ShareHoldsPdf(shared, changedBytes),
+                "A changed PDF at its recorded path must stay local with a warning during the recovery scan."
+            );
+        }
+
+        // The warning stays inside the browser's 500-character limit for the longest inputs.
+        Assert(
+            PortableStorage.ChangedRecordedEvidenceWarning(new string('O', 80), new string('F', 496) + ".pdf").Length
+                < 500,
+            "The changed-file warning must stay under 500 characters."
+        );
+
+        // (D) A ZIP that R.A.P.T.O.R. staged and recorded, then changed, still fails the Commit.
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, "changed-d", out shared))
+        {
+            string zipName = otherName + ".zip",
+                zipLocal = Path.Combine(storage.LocalWorkspacePath("changed-d"), "Organizations", "GOV", zipName);
+            byte[] zipBytes = EvidenceZip(otherName, recordedBytes);
+            File.WriteAllBytes(zipLocal, zipBytes);
+            var organized =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.OrganizeEvidence(
+                            "changed-d",
+                            "Organizations/GOV/" + zipName,
+                            "Privileged User Training"
+                        )
+                    );
+            File.WriteAllBytes(zipLocal, EvidenceZip(otherName, changedBytes));
+            string failure = null;
+            try
+            {
+                storage.PublishWorkspace(
+                    "changed-d",
+                    ChangedEvidenceRequest(
+                        new Dictionary<string, object>
+                        {
+                            { "kind", "Privileged User Training" },
+                            { "filename", zipName },
+                            { "path", organized["organized"] },
+                            { "sha256", Sha256(zipBytes) },
+                        }
+                    )
+                );
+            }
+            catch (InvalidDataException error)
+            {
+                failure = error.Message;
+            }
+            Assert(
+                failure != null
+                    && failure.StartsWith(
+                        "A locally prepared evidence file changed before Commit",
+                        StringComparison.Ordinal
+                    )
+                    && !ShareHoldsPdf(shared, changedBytes)
+                    && File.Exists(zipLocal),
+                "A locally prepared ZIP that changed after staging must still fail the Commit; got: " + failure
+            );
+        }
+    }
+
+    private static Dictionary<string, object> ChangedEvidenceArtifact(Dictionary<string, object> result, int index)
+    {
+        return (Dictionary<string, object>)
+            (
+                (object[])
+                    ((Dictionary<string, object>)((object[])((Dictionary<string, object>)result["manifest"])["users"])[0])[
+                        "artifacts"
+                    ]
+            )[index];
+    }
+
+    private static PortableStorage ChangedEvidenceStorage(string parent, string systemId, out string shared)
+    {
+        shared = Path.Combine(parent, systemId + "-share");
+        Directory.CreateDirectory(shared);
+        var storage = new PortableStorage("DOMAIN\\" + systemId, Path.Combine(parent, systemId, "mappings.json"));
+        Assert(
+            storage.MapForFullSession(systemId, shared, systemId + "-session"),
+            "The changed-evidence test requires its own isolated editor lease."
+        );
+        storage.PublishWorkspace(systemId, ChangedEvidenceRequest());
+        return storage;
+    }
+
+    private static byte[] ChangedEvidenceRequest(params object[] artifacts)
+    {
+        var database = (Dictionary<string, object>)Json.DeserializeObject(Database("changed@example.mil"));
+        var user = (Dictionary<string, object>)((object[])database["users"])[0];
+        user["last"] = "Test";
+        user["first"] = "User";
+        user["artifacts"] = artifacts;
+        return Encoding.UTF8.GetBytes(
+            Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "changed" } })
+        );
+    }
+
+    // True when any file in the system folder's organization tree holds these PDF bytes, loose or zipped.
+    private static bool ShareHoldsPdf(string shared, byte[] pdf)
+    {
+        string organizations = Path.Combine(shared, "Organizations"),
+            expected = Sha256(pdf);
+        if (!Directory.Exists(organizations))
+            return false;
+        foreach (string file in Directory.EnumerateFiles(organizations, "*", SearchOption.AllDirectories))
+        {
+            byte[] bytes = File.ReadAllBytes(file);
+            if (Sha256(bytes) == expected)
+                return true;
+            if (!file.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                continue;
+            using (var archive = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read))
+                foreach (ZipArchiveEntry entry in archive.Entries)
+                    using (Stream input = entry.Open())
+                    using (var copy = new MemoryStream())
+                    {
+                        input.CopyTo(copy);
+                        if (Sha256(copy.ToArray()) == expected)
+                            return true;
+                    }
+        }
+        return false;
     }
 }
 
