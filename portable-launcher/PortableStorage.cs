@@ -1727,7 +1727,8 @@ internal sealed partial class PortableStorage : IDisposable
             && !pendingEvidence
             && !interruptedPublication
             && !interruptedFileOperation
-            && !unindexedAssociatedEvidence;
+            && !unindexedAssociatedEvidence
+            && !ChangedRecordedEvidencePending(initialWorkspaceRoot);
         if (!databaseChangePending && evidenceFastPath)
         {
             CompleteLocalWorkspaceReview(workspaceReview);
@@ -1764,6 +1765,9 @@ internal sealed partial class PortableStorage : IDisposable
         var hashCache = new PublicationHashCache();
         var preparationWarnings = new List<string>();
         var isolatedEvidenceFilenames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Recorded artifacts whose local file differs from the record. They stay as recorded,
+        // the files stay local and unpublished, and the later checks pass them by.
+        var skips = new ChangedEvidenceSkips();
         int compressedForPublication = 0;
         Dictionary<string, string> renamedPdfs = evidenceFastPath
             ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -1773,6 +1777,7 @@ internal sealed partial class PortableStorage : IDisposable
                 hashCache,
                 preparationWarnings,
                 isolatedEvidenceFilenames,
+                skips,
                 out compressedForPublication
             );
         requestEnvelope["csv"] = PublicationCsvFilenames(
@@ -1849,7 +1854,12 @@ internal sealed partial class PortableStorage : IDisposable
                 }
                 if (!source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (associatedPaths.Contains(relative))
+                    // A recorded PDF whose local file no longer matches the record was skipped
+                    // (left as recorded, warned and audited), even when R.A.P.T.O.R. registered
+                    // it itself: it stays here unpublished as a deferred local PDF rather than
+                    // failing every Commit.
+                    bool skippedSource = skips.Sources.Contains(Path.GetFullPath(source));
+                    if (associatedPaths.Contains(relative) && !skippedSource)
                         throw new InvalidDataException(
                             "A locally associated evidence PDF must be compressed before Commit: "
                                 + Path.GetFileName(source)
@@ -1903,7 +1913,10 @@ internal sealed partial class PortableStorage : IDisposable
                         continue;
                     if (localFile.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (associatedPaths.Contains(relative))
+                        if (
+                            associatedPaths.Contains(relative)
+                            && !skips.Sources.Contains(Path.GetFullPath(localFile))
+                        )
                             throw new InvalidDataException(
                                 "A locally associated evidence PDF must be compressed before Commit: "
                                     + Path.GetFileName(localFile)
@@ -1954,6 +1967,8 @@ internal sealed partial class PortableStorage : IDisposable
                 })
                 .Concat(staged)
                 .ToArray();
+            // A skipped artifact may still be pointed at an already-published copy of its
+            // recorded version (same PDF SHA-256); its changed local file stays unpublished.
             ReconcilePublicationReferences(requestedDatabase, references, reconciledNames);
             requestEnvelope["csv"] = PublicationCsvFilenames(
                 Convert.ToString(requestEnvelope["csv"], CultureInfo.InvariantCulture) ?? "",
@@ -2074,7 +2089,10 @@ internal sealed partial class PortableStorage : IDisposable
                 ObjectDictionary(json.DeserializeObject(json.Serialize(requestedDatabase))),
                 publishedHash
             );
-            var completionErrors = new List<string>(preparationWarnings);
+            // Changed-file warnings come first so they are never cut from a shortened list.
+            var completionErrors = new List<string>(skips.Warnings);
+            completionErrors.AddRange(preparationWarnings);
+            completionErrors.AddRange(AuditChangedRecordedEvidence(systemId, skips));
             int completedFiles = 0,
                 finalizationProcessed = 0;
             foreach (PublicationEvidence item in staged)
@@ -2218,6 +2236,8 @@ internal sealed partial class PortableStorage : IDisposable
                     SystemFile(workspaceRoot, LocalWorkspaceEvidenceRecoveryMarkerFilename),
                     Encoding.ASCII.GetBytes("2" + Environment.NewLine)
                 );
+            if (!evidenceFastPath)
+                UpdateChangedRecordedEvidenceMarker(workspaceRoot, skips);
             DeletePublicationJournal(workspaceRoot);
             CompleteLocalWorkspaceReview(workspaceReview);
             Dictionary<string, object> result = ObjectDictionary(json.DeserializeObject(resultText));
@@ -9286,6 +9306,7 @@ internal sealed partial class PortableStorage : IDisposable
         PublicationHashCache hashCache,
         List<string> warnings,
         HashSet<string> isolatedEvidenceFilenames,
+        ChangedEvidenceSkips skips,
         out int compressed
     )
     {
@@ -9348,66 +9369,58 @@ internal sealed partial class PortableStorage : IDisposable
                     string zipCanonical = canonical.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
                             ? canonical
                             : canonical + ".zip",
-                        lookup = String.IsNullOrWhiteSpace(previous) ? canonical : previous,
-                        source = FindLocalPublicationSource(root, organization, filename, expected);
-                    Dictionary<string, object> mapped;
+                        lookup = String.IsNullOrWhiteSpace(previous) ? canonical : previous;
+                    LocalPublicationSource found = FindLocalPublicationSource(root, organization, filename, expected);
                     // Prefer a newly staged Incoming copy over an older Published Evidence
                     // receipt. This lets an idempotent Session Commit verify and drain a
                     // duplicate that was added after the original evidence was published.
-                    if (String.IsNullOrWhiteSpace(source) && records.TryGetValue(zipCanonical, out mapped))
-                    {
-                        string candidate = SafeRelativePath(
-                            root,
-                            Convert.ToString(mapped["localPath"], CultureInfo.InvariantCulture)
-                        );
-                        if (
-                            Convert.ToBoolean(mapped["pending"], CultureInfo.InvariantCulture)
-                            || !IsFinalCompleteLocalEvidencePath(root, candidate)
-                        )
-                            source = candidate;
-                    }
-                    else if (String.IsNullOrWhiteSpace(source) && records.TryGetValue(lookup, out mapped))
-                    {
-                        string candidate = SafeRelativePath(
-                            root,
-                            Convert.ToString(mapped["localPath"], CultureInfo.InvariantCulture)
-                        );
-                        if (
-                            Convert.ToBoolean(mapped["pending"], CultureInfo.InvariantCulture)
-                            || !IsFinalCompleteLocalEvidencePath(root, candidate)
-                        )
-                            source = candidate;
-                    }
-                    else if (String.IsNullOrWhiteSpace(source))
-                        source = SafeRelativePath(root, lookup);
+                    string source = found.Path ?? MappedPublicationSource(records, root, zipCanonical, lookup);
                     if (String.IsNullOrWhiteSpace(source) || !File.Exists(source))
-                        continue;
-                    string sourceExpectedHash =
-                        source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && recordedZip
-                            ? hashCache.Container(source)
-                        : source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? hashCache.Pdf(source)
-                        : hashCache.Container(source);
-                    bool expectedMatches =
-                        !IsSha256(expected)
-                        || String.Equals(expected, sourceExpectedHash, StringComparison.OrdinalIgnoreCase);
-                    if (!expectedMatches && recordedZip && source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                     {
-                        Dictionary<string, object> receipt;
-                        string incomingPdfHash = hashCache.Pdf(source);
-                        expectedMatches =
-                            records.TryGetValue(zipCanonical, out receipt)
-                            && !Convert.ToBoolean(receipt["pending"], CultureInfo.InvariantCulture)
-                            && receipt.ContainsKey("pdfSha256")
-                            && String.Equals(
-                                incomingPdfHash,
-                                Convert.ToString(receipt["pdfSha256"], CultureInfo.InvariantCulture),
-                                StringComparison.OrdinalIgnoreCase
-                            );
+                        if (found.SameNamedFilesDiffer)
+                            SkipChangedRecordedEvidence(organization, filename, found, null, skips);
+                        continue;
+                    }
+                    bool expectedMatches = RecordedPublicationSourceMatches(
+                        source,
+                        expected,
+                        recordedZip,
+                        zipCanonical,
+                        records,
+                        hashCache
+                    );
+                    if (!expectedMatches && found.Path != null)
+                    {
+                        // The only same-named file differs from the record; a mapped copy
+                        // or the recorded location may still hold the recorded version.
+                        string mappedSource = TryMappedPublicationSource(records, root, zipCanonical, lookup);
+                        if (
+                            !String.IsNullOrWhiteSpace(mappedSource)
+                            && !String.Equals(mappedSource, source, StringComparison.OrdinalIgnoreCase)
+                            && File.Exists(mappedSource)
+                            && RecordedPublicationSourceMatches(
+                                mappedSource,
+                                expected,
+                                recordedZip,
+                                zipCanonical,
+                                records,
+                                hashCache
+                            )
+                        )
+                        {
+                            // The differing same-named file stays local and unpublished.
+                            skips.Sources.Add(Path.GetFullPath(source));
+                            source = mappedSource;
+                            expectedMatches = true;
+                        }
                     }
                     if (!expectedMatches)
-                        throw new InvalidDataException(
-                            "A recorded local evidence file changed before Commit: " + filename
-                        );
+                    {
+                        // Never publish content that differs from its record, and never drop the
+                        // record: leave the artifact and the changed local file exactly as they are.
+                        SkipChangedRecordedEvidence(organization, filename, found, source, skips);
+                        continue;
+                    }
                     string zip = source;
                     bool compressedSource = source.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
                     if (compressedSource)
@@ -9491,55 +9504,6 @@ internal sealed partial class PortableStorage : IDisposable
                 WriteLocalEvidenceMap(systemId, records);
         }
         return renamed;
-    }
-
-    private string FindLocalPublicationSource(
-        string workspaceRoot,
-        string organization,
-        string filename,
-        string expectedHash
-    )
-    {
-        string organizationRoot = Path.Combine(workspaceRoot, "Organizations", organization),
-            incoming = Path.Combine(organizationRoot, SafePart(organization, 80) + " Incoming", filename),
-            loose = Path.Combine(organizationRoot, filename);
-        var candidates = new List<string>();
-        foreach (string candidate in new[] { loose, incoming })
-            if (File.Exists(candidate) && !candidates.Contains(candidate, StringComparer.OrdinalIgnoreCase))
-                candidates.Add(candidate);
-        if (Directory.Exists(organizationRoot))
-        {
-            foreach (
-                string directory in Directory.EnumerateDirectories(organizationRoot, "*", SearchOption.TopDirectoryOnly)
-            )
-            {
-                string name = Path.GetFileName(directory);
-                if (IsReworkStorageDirectory(name) || IsCompleteStorageDirectory(name))
-                    continue;
-                string candidate = Path.Combine(directory, filename);
-                if (File.Exists(candidate) && !candidates.Contains(candidate, StringComparer.OrdinalIgnoreCase))
-                    candidates.Add(candidate);
-            }
-        }
-        if (candidates.Count == 1)
-            return candidates[0];
-        if (IsSha256(expectedHash))
-        {
-            string[] verified = candidates
-                .Where(candidate =>
-                    String.Equals(
-                        expectedHash,
-                        candidate.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-                            ? EvidencePdfSha256(candidate)
-                            : TryFileHash(candidate),
-                        StringComparison.OrdinalIgnoreCase
-                    )
-                )
-                .ToArray();
-            if (verified.Length == 1)
-                return verified[0];
-        }
-        return null;
     }
 
     private static string PublicationCsvFilenames(

@@ -29,7 +29,7 @@ test('local Complete evidence is never treated as a publication source', () => {
   assert.match(storage, /IsFinalCompleteLocalEvidencePath\(workspaceRoot, source\)/);
   assert.match(storage, /local Complete copy was excluded from publication/);
   assert.match(
-    storage,
+    recovery,
     /Convert\.ToBoolean\(mapped\["pending"\][\s\S]*?\|\| !IsFinalCompleteLocalEvidencePath\(root, candidate\)/
   );
   assert.match(recovery, /FindVerifiedMovedLocalEvidence\(workspaceRoot, item, hashCache, true\)/);

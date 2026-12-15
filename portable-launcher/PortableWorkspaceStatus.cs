@@ -82,7 +82,8 @@ internal sealed partial class PortableStorage
                 || pendingEvidenceCount > 0
                 || interruptedRecovery
                 || localFolderChange
-                || legacyRecovery;
+                || legacyRecovery
+                || ChangedRecordedEvidencePending(workspaceRoot);
             return json.Serialize(
                 new Dictionary<string, object>
                 {
