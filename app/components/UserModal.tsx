@@ -677,7 +677,7 @@ export function UserModal({
     }
     if (!root) {
       notify(
-        `Map the system folder for ${system.name} before deleting this user. The deletion is saved in that folder.`,
+        `Map the system folder for ${system.name} before deleting this user. Their evidence is archived in that folder at the next Commit.`,
         'warning',
         'System Folder Required'
       );

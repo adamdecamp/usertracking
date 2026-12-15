@@ -648,7 +648,10 @@ export default function Guide() {
           <li>Select a folder or individual ZIP files.</li>
           <li>Review 20 results at a time and select the page or all discovered files.</li>
           <li>Extraction never overwrites an existing PDF.</li>
-          <li>The source ZIP remains until the extracted PDF passes SHA-256 verification.</li>
+          <li>
+            The source ZIP is kept. The extracted PDF is checked by SHA-256; delete the ZIP by hand if you no longer
+            need it.
+          </li>
         </ul>
       </section>
 

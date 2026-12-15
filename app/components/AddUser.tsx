@@ -176,7 +176,7 @@ export function AddUser({
         setSaarPrefill({
           state: 'error',
           message:
-            'This SAAR is marked DISABLED and cannot be used to add a user. To keep it, place it in the system folder and run Sync, which moves it to the SAAR Archive.'
+            'This SAAR is marked DISABLED and cannot be used to add a user. To keep it, place it at the top of its organization folder and run Sync, which moves it to the SAAR Archive.'
         });
         return;
       }
@@ -518,7 +518,9 @@ export function AddUser({
         </div>
       )}
       <p className="hint">
-        Files are stored in the {system.name} system folder under Organizations / organization / user.
+        Files are stored in the {system.name} system folder under Organizations / organization, in that
+        organization&apos;s folder for each document type (for example, &lt;organization&gt; SAAR). ZIP file names keep
+        the evidence name so Missing and Overdue checks keep working.
       </p>
       {!saving && (!complete || saarPrefill?.state === 'reading') && (
         <p className="add-user-blockers" role="status">

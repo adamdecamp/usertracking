@@ -172,10 +172,12 @@ export function RenamerReviewCard({
         {item.evidence.map((entry, index) => (
           <small key={index}>{entry}</small>
         ))}
-        <small>
-          Renaming this file also approves its filename pattern for similar files later (see Recognition Aliases). Those
-          files must still meet every naming rule.
-        </small>
+        {item.normalizedPattern && item.decisionSource !== 'automatic' && item.decisionSource !== 'alias' && (
+          <small>
+            Renaming this file also approves its filename pattern for similar files later (see Recognition Aliases).
+            Those files must still meet every naming rule.
+          </small>
+        )}
         {similarCount > 1 && (
           <button type="button" onClick={onApplySimilar}>
             Apply to {similarCount} Similar Files
