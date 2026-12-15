@@ -405,13 +405,13 @@ export async function verifyBrowserManifestChecksum(
   try {
     const handle = await directory.getFileHandle(manifestChecksumFilename),
       file = await handle.getFile();
-    if (file.size <= 0 || file.size > 1024) throw new Error('The live database integrity checksum file is invalid.');
+    if (file.size <= 0 || file.size > 1024) throw new Error('The integrity checksum file for the records is invalid.');
     const expected = checksumFromText(await file.text(), manifestFilename);
-    if (!expected) throw new Error('The live database integrity checksum file is invalid.');
+    if (!expected) throw new Error('The integrity checksum file for the records is invalid.');
     const actual = await sha256Hex(text);
     if (actual !== expected)
       throw new Error(
-        'The live database failed its SHA-256 integrity check. Full Access is blocked until an operator restores a verified backup.'
+        'The records file failed its SHA-256 integrity check. Full Access is blocked until an operator restores a verified backup.'
       );
     return actual;
   } catch (error) {
@@ -437,10 +437,10 @@ export async function hydrateBrowserManifest(directory: FileSystemDirectoryHandl
     expectedTotal < 0 ||
     expectedTotal > 100000
   )
-    throw new Error('The sharded database catalog is invalid.');
+    throw new Error('The records catalog is invalid.');
   const positionedUsers = new Map<number, unknown>();
   for (const value of references) {
-    if (!value || typeof value !== 'object') throw new Error('A database organization-shard reference is invalid.');
+    if (!value || typeof value !== 'object') throw new Error('A records section reference is invalid.');
     const reference = value as Record<string, unknown>,
       organization = String(reference.organization ?? ''),
       path = String(reference.file ?? ''),
@@ -455,7 +455,7 @@ export async function hydrateBrowserManifest(directory: FileSystemDirectoryHandl
       expectedRecords < 0 ||
       expectedRecords > 100000
     )
-      throw new Error('A database organization-shard reference is invalid.');
+      throw new Error('A records section reference is invalid.');
     let parent = directory;
     const segments = path.split('/');
     for (const segment of segments.slice(0, -1)) parent = await parent.getDirectoryHandle(segment);
@@ -465,7 +465,7 @@ export async function hydrateBrowserManifest(directory: FileSystemDirectoryHandl
       throw new Error('A database organization shard is empty or exceeds the safety limit.');
     const bytes = new Uint8Array(await file.arrayBuffer());
     if ((await sha256Bytes(bytes)) !== expectedHash.toLowerCase())
-      throw new Error('A database organization shard failed its SHA-256 integrity check.');
+      throw new Error('A records section failed its SHA-256 integrity check.');
     const shard = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes)) as Record<string, unknown>,
       shardUsers = Array.isArray(shard.users) ? shard.users : [],
       positions = Array.isArray(shard.positions) ? shard.positions : [];
@@ -475,7 +475,7 @@ export async function hydrateBrowserManifest(directory: FileSystemDirectoryHandl
       shardUsers.length !== expectedRecords ||
       positions.length !== expectedRecords
     )
-      throw new Error('A database organization shard has an invalid envelope.');
+      throw new Error('A records section has an invalid envelope.');
     for (let index = 0; index < shardUsers.length; index++) {
       const position = Number(positions[index]),
         user = shardUsers[index] as Record<string, unknown>,
@@ -487,12 +487,12 @@ export async function hydrateBrowserManifest(directory: FileSystemDirectoryHandl
         positionedUsers.has(position) ||
         userOrganization.toUpperCase() !== organization.toUpperCase()
       )
-        throw new Error('A database organization shard has an invalid record position or organization.');
+        throw new Error('A records section has an invalid record position or organization.');
       positionedUsers.set(position, user);
     }
   }
   if (positionedUsers.size !== expectedTotal)
-    throw new Error('The sharded database catalog user count does not match its organization shards.');
+    throw new Error('The records catalog user count does not match its records sections.');
   const users = Array.from({length: expectedTotal}, (_, index) => positionedUsers.get(index));
   const recognitionAliases = Number(raw.version) >= 4 ? raw.recognitionAliases : [],
     logical = {
@@ -509,7 +509,7 @@ export async function hydrateBrowserManifest(directory: FileSystemDirectoryHandl
       ? {systems: logical.systems, users: logical.users, recognitionAliases}
       : {systems: logical.systems, users: logical.users};
   if ((await sha256Hex(JSON.stringify(hashedLogical))) !== String(raw.stateHash).toLowerCase())
-    throw new Error('The sharded database catalog content hash does not match its records.');
+    throw new Error('The records catalog content hash does not match its records.');
   return logical;
 }
 export async function readManifest(root: StorageRoot, signal?: AbortSignal, localOnly = false) {
@@ -576,7 +576,7 @@ export async function verifyBrowserStorageHealth(
     manifestHandle = await operational.getFileHandle(manifestFilename),
     manifestFile = await manifestHandle.getFile();
   if (manifestFile.size <= 0 || manifestFile.size > 50 * 1024 * 1024)
-    throw new Error('The current database manifest is empty or exceeds the 50 MB safety limit.');
+    throw new Error('The current records file is empty or exceeds the 50 MB safety limit.');
   const text = await manifestFile.text(),
     raw = (await hydrateBrowserManifest(operational, text)) as BackupDatabase,
     normalized = decodeTrackerManifest(raw);
@@ -611,17 +611,17 @@ export async function verifyBrowserStorageHealth(
   if (!latest)
     throw new Error(
       manifestSha256
-        ? 'A replacement backup could not be verified after the live database and audit chain passed integrity checks.'
-        : 'No verified backup snapshot is available. The live database checksum cannot be initialized safely without a matching verified backup.'
+        ? 'A replacement backup could not be verified after the records file and audit chain passed integrity checks.'
+        : 'No verified backup snapshot is available. The checksum for the records file cannot be initialized safely without a matching verified backup.'
     );
   if (!manifestSha256) {
-    if (!allowChecksumBootstrap) throw new Error('The live database integrity checksum is missing.');
+    if (!allowChecksumBootstrap) throw new Error('The records file integrity checksum is missing.');
     const currentContentHash = await sha256Hex(
       JSON.stringify({systems: raw.systems, users: raw.users, recognitionAliases: raw.recognitionAliases ?? []})
     );
     if (currentContentHash !== latest.contentHash)
       throw new Error(
-        'The live database has no integrity checksum and does not match the newest verified backup. Full Access is blocked until an operator restores a verified backup.'
+        'The records file has no integrity checksum and does not match the newest verified backup. Full Access is blocked until an operator restores a verified backup.'
       );
     manifestSha256 = await sha256Hex(text);
     await writeTextFile(operational, manifestChecksumFilename, `${manifestSha256}  ${manifestFilename}\n`);
@@ -631,7 +631,7 @@ export async function verifyBrowserStorageHealth(
     skippedBackupCount === 0 && !backupRebuilt
       ? undefined
       : backupRebuilt
-        ? 'The backup set contained no usable snapshot. A new verified backup was created from the checksum-verified live database after the audit chain passed.'
+        ? 'The backup set contained no usable snapshot. A new verified backup was created from the checksum-verified records file after the audit chain passed.'
         : `${skippedBackupCount} newer or invalid backup snapshot(s) were skipped; the newest valid verified backup was used.`;
   return {
     saved: new Date(manifestFile.lastModified).toISOString(),

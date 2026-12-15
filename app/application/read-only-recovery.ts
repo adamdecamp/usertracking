@@ -101,7 +101,9 @@ export function readOnlyRecoveryFor(systemId: string, context: string, error: un
       backupRestoreAvailable: false
     };
   if (
-    /database|manifest|checksum|sha-?256|snapshot|backup|content hash|integrity|malformed|invalid data/i.test(combined)
+    /database|manifest|records file|records catalog|records section|checksum|sha-?256|snapshot|backup|content hash|integrity|malformed|invalid data/i.test(
+      combined
+    )
   )
     return {
       systemId,

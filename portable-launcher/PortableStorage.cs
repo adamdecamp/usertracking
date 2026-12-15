@@ -622,8 +622,9 @@ internal sealed partial class PortableStorage : IDisposable
             );
         string manifestPath = Path.Combine(full, SystemDirectoryName, ManifestFilename);
         if (!File.Exists(manifestPath))
-            throw new FileNotFoundException(
-                "The selected folder does not contain an initialized R.A.P.T.O.R. system database."
+            // InvalidDataException, not FileNotFoundException: the launcher adds a stale-Sync hint to the latter.
+            throw new InvalidDataException(
+                "The selected folder does not contain an initialized R.A.P.T.O.R. records file."
             );
         bool manifestCacheHit;
         string manifestText = ReadManifestOptimized(full, manifestPath, out manifestCacheHit);
@@ -1042,7 +1043,7 @@ internal sealed partial class PortableStorage : IDisposable
         string actualHash = Sha256Bytes(bytes);
         if (IsSha256(expectedHash) && !String.Equals(expectedHash, actualHash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException(
-                "The live database failed its SHA-256 integrity check. Full Access is blocked until an operator restores a verified backup."
+                "The records file failed its SHA-256 integrity check. Full Access is blocked until an operator restores a verified backup."
             );
         string text;
         try
@@ -1051,7 +1052,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (DecoderFallbackException)
         {
-            throw new InvalidDataException("The live database is not valid UTF-8 text.");
+            throw new InvalidDataException("The records file is not valid UTF-8 text.");
         }
         Dictionary<string, object> logicalDatabase = ReadDatabaseManifest(root, text);
         string logical = json.Serialize(logicalDatabase);
@@ -1068,7 +1069,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (Exception)
         {
-            throw new InvalidDataException("The database manifest is invalid JSON.");
+            throw new InvalidDataException("The records file contains invalid JSON.");
         }
         string storageFormat = stored.ContainsKey("storageFormat")
             ? Convert.ToString(stored["storageFormat"], CultureInfo.InvariantCulture)
@@ -1082,16 +1083,16 @@ internal sealed partial class PortableStorage : IDisposable
             || !stored.ContainsKey("stateHash")
             || !stored.ContainsKey("userCount")
         )
-            throw new InvalidDataException("The sharded database catalog is invalid.");
+            throw new InvalidDataException("The records catalog is invalid.");
         int catalogVersion = Convert.ToInt32(stored["version"], CultureInfo.InvariantCulture);
         if (catalogVersion < 2 || catalogVersion > 7)
-            throw new InvalidDataException("The sharded database catalog uses an unsupported version.");
+            throw new InvalidDataException("The records catalog uses an unsupported version.");
         int expectedTotal = Convert.ToInt32(stored["userCount"], CultureInfo.InvariantCulture);
         if (expectedTotal < 0 || expectedTotal > 100000)
-            throw new InvalidDataException("The sharded database catalog user count is invalid.");
+            throw new InvalidDataException("The records catalog user count is invalid.");
         object[] shardReferences = ObjectArray(stored["userShards"]);
         if (shardReferences.Length > 1000)
-            throw new InvalidDataException("The sharded database catalog exceeds its organization limit.");
+            throw new InvalidDataException("The records catalog exceeds its organization limit.");
         string systemDirectory = Path.Combine(root, SystemDirectoryName),
             shardRoot = Path.Combine(systemDirectory, ManifestShardDirectoryName),
             shardRootPrefix =
@@ -1108,7 +1109,7 @@ internal sealed partial class PortableStorage : IDisposable
                 || !reference.ContainsKey("sha256")
                 || !reference.ContainsKey("records")
             )
-                throw new InvalidDataException("A database organization-shard reference is invalid.");
+                throw new InvalidDataException("A records section reference is invalid.");
             string organization = Convert.ToString(reference["organization"], CultureInfo.InvariantCulture),
                 relative = Convert.ToString(reference["file"], CultureInfo.InvariantCulture),
                 expectedHash = Convert.ToString(reference["sha256"], CultureInfo.InvariantCulture);
@@ -1122,17 +1123,17 @@ internal sealed partial class PortableStorage : IDisposable
                 || expectedRecords < 0
                 || expectedRecords > 100000
             )
-                throw new InvalidDataException("A database organization-shard reference is invalid.");
+                throw new InvalidDataException("A records section reference is invalid.");
             string path = Path.GetFullPath(
                 Path.Combine(systemDirectory, relative.Replace('/', Path.DirectorySeparatorChar))
             );
             if (!path.StartsWith(shardRootPrefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
                 throw new InvalidDataException(
-                    "A required database organization shard is missing or outside managed storage."
+                    "A required records section is missing or outside managed storage."
                 );
             byte[] bytes = ReadAllBytesWithRetry(path, ManifestLimit);
             if (!String.Equals(Sha256Bytes(bytes), expectedHash, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("A database organization shard failed its SHA-256 integrity check.");
+                throw new InvalidDataException("A records section failed its SHA-256 integrity check.");
             Dictionary<string, object> shard;
             try
             {
@@ -1140,7 +1141,7 @@ internal sealed partial class PortableStorage : IDisposable
             }
             catch (Exception)
             {
-                throw new InvalidDataException("A database organization shard contains invalid JSON.");
+                throw new InvalidDataException("A records section contains invalid JSON.");
             }
             if (
                 !shard.ContainsKey("version")
@@ -1154,19 +1155,19 @@ internal sealed partial class PortableStorage : IDisposable
                     StringComparison.OrdinalIgnoreCase
                 )
             )
-                throw new InvalidDataException("A database organization shard has an invalid envelope.");
+                throw new InvalidDataException("A records section has an invalid envelope.");
             object[] shardUsers = ObjectArray(shard["users"]),
                 positions = ObjectArray(shard["positions"]);
             if (shardUsers.Length != expectedRecords || positions.Length != expectedRecords)
                 throw new InvalidDataException(
-                    "A database organization shard record count does not match its catalog."
+                    "The record count in a records section does not match the records catalog."
                 );
             for (int index = 0; index < shardUsers.Length; index++)
             {
                 int position = Convert.ToInt32(positions[index], CultureInfo.InvariantCulture);
                 if (position < 0 || position >= expectedTotal || !seenPositions.Add(position))
                     throw new InvalidDataException(
-                        "A database organization shard contains an invalid or duplicate record position."
+                        "A records section contains an invalid or duplicate record position."
                     );
                 Dictionary<string, object> user = ObjectDictionary(shardUsers[index]);
                 string userOrganization = user.ContainsKey("organization")
@@ -1182,12 +1183,12 @@ internal sealed partial class PortableStorage : IDisposable
                     throw new InvalidDataException("A user record is stored in the wrong organization shard.");
                 positionedUsers.Add(Tuple.Create(position, (object)user));
                 if (positionedUsers.Count > 100000)
-                    throw new InvalidDataException("The database manifest exceeds its user-record limit.");
+                    throw new InvalidDataException("The records file exceeds its user-record limit.");
             }
         }
         if (positionedUsers.Count != expectedTotal)
             throw new InvalidDataException(
-                "The sharded database catalog user count does not match its organization shards."
+                "The records catalog user count does not match its records sections."
             );
         object[] users = positionedUsers.OrderBy(value => value.Item1).Select(value => value.Item2).ToArray();
         var storedLogical = new Dictionary<string, object>
@@ -1220,7 +1221,7 @@ internal sealed partial class PortableStorage : IDisposable
                 StringComparison.OrdinalIgnoreCase
             )
         )
-            throw new InvalidDataException("The sharded database catalog content hash does not match its records.");
+            throw new InvalidDataException("The records catalog content hash does not match its records.");
         return MigrateDatabaseObject(storedLogical);
     }
 
@@ -1266,7 +1267,7 @@ internal sealed partial class PortableStorage : IDisposable
             };
             byte[] bytes = Encoding.UTF8.GetBytes(json.Serialize(envelope));
             if (bytes.LongLength > ManifestLimit)
-                throw new InvalidDataException("A database organization shard exceeds the 50 MB safety limit.");
+                throw new InvalidDataException("A records section exceeds the 50 MB safety limit.");
             string hash = Sha256Bytes(bytes),
                 filename =
                     "org-"
@@ -1280,14 +1281,14 @@ internal sealed partial class PortableStorage : IDisposable
             {
                 if (!String.Equals(TryFileHash(path), hash, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException(
-                        "An existing database organization shard failed its SHA-256 integrity check."
+                        "An existing records section failed its SHA-256 integrity check."
                     );
             }
             else
             {
                 AtomicWrite(path, bytes);
                 if (!String.Equals(TryFileHash(path), hash, StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("A database organization shard failed post-write SHA-256 verification.");
+                    throw new IOException("A records section failed SHA-256 verification after it was written.");
             }
             references.Add(
                 new Dictionary<string, object>
@@ -1314,7 +1315,7 @@ internal sealed partial class PortableStorage : IDisposable
         };
         byte[] catalogBytes = Encoding.UTF8.GetBytes(json.Serialize(catalog));
         if (catalogBytes.LongLength > ManifestLimit)
-            throw new InvalidDataException("The sharded database catalog exceeds the 50 MB safety limit.");
+            throw new InvalidDataException("The records catalog exceeds the 50 MB safety limit.");
         return catalogBytes;
     }
 
@@ -1356,12 +1357,13 @@ internal sealed partial class PortableStorage : IDisposable
         {
             if (allowMissing)
                 return null;
-            throw new FileNotFoundException("The live database integrity checksum is missing.");
+            // InvalidDataException so it reads as a records-integrity problem, not a stale Sync reference.
+            throw new InvalidDataException("The records file integrity checksum is missing.");
         }
         string checksum = ReadText(checksumPath, 1024).Trim();
         Match match = Regex.Match(checksum, "^([a-fA-F0-9]{64})\\s{2}" + Regex.Escape(ManifestFilename) + "$");
         if (!match.Success)
-            throw new InvalidDataException("The live database integrity checksum file is invalid.");
+            throw new InvalidDataException("The integrity checksum file for the records is invalid.");
         return match.Groups[1].Value.ToLowerInvariant();
     }
 
@@ -1377,7 +1379,7 @@ internal sealed partial class PortableStorage : IDisposable
         string expectedHash = ReadManifestChecksumHash(manifestPath, allowMissingChecksum);
         if (IsSha256(expectedHash) && !String.Equals(expectedHash, catalogHash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException(
-                "The live database failed its SHA-256 integrity check. Full Access is blocked until an operator restores a verified backup."
+                "The records file failed its SHA-256 integrity check. Full Access is blocked until an operator restores a verified backup."
             );
         string text;
         try
@@ -1386,7 +1388,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (DecoderFallbackException)
         {
-            throw new InvalidDataException("The live database is not valid UTF-8 text.");
+            throw new InvalidDataException("The records file is not valid UTF-8 text.");
         }
         return ReadDatabaseManifest(root, text);
     }
@@ -1976,7 +1978,7 @@ internal sealed partial class PortableStorage : IDisposable
                     );
                 if (!manifestAlreadyCommitted)
                     throw new InvalidDataException(
-                        "The shared master database changed during this session. No local records were published. Reopen the system and reconcile the newer shared copy before retrying."
+                        "The records file in the system folder changed during this session. No local records were published. Reopen the system and reconcile the newer shared copy before retrying."
                     );
             }
             WritePublicationJournal(workspaceRoot, "prepared", state.BaseSharedSha256, requestedStateHash, staged, 0);
@@ -2589,7 +2591,7 @@ internal sealed partial class PortableStorage : IDisposable
         string manifestPath = SystemFile(Root(systemId), ManifestFilename),
             directory = SupportDirectory(Root(systemId), "backup");
         if (!File.Exists(manifestPath))
-            throw new FileNotFoundException("The current database manifest is missing.");
+            throw new FileNotFoundException("The current records file is missing.");
         string fullyVerifiedCatalogHash;
         Dictionary<string, object> manifestDatabase = ReadManifestFullyVerified(
             Root(systemId),
@@ -2625,19 +2627,19 @@ internal sealed partial class PortableStorage : IDisposable
             backupRebuilt = true;
             if (!TryLatestVerifiedSnapshot(directory, logicalSystemId, out latest, out envelope, rejectedBackups))
                 throw new InvalidDataException(
-                    "A replacement backup could not be verified after the live database and audit chain passed integrity checks."
+                    "A replacement backup could not be verified after the records file and audit chain passed integrity checks."
                 );
         }
         if (!hasVerifiedBackup && !backupRebuilt && manifestSha256 == null)
             throw new FileNotFoundException(
-                "No verified backup snapshot is available. The live database checksum cannot be initialized safely without a matching verified backup."
+                "No verified backup snapshot is available. The checksum for the records file cannot be initialized safely without a matching verified backup."
             );
         Dictionary<string, object> database = ObjectDictionary(envelope["database"]);
         if (manifestSha256 == null)
         {
             if (!String.Equals(StateHash(manifestDatabase), StateHash(database), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException(
-                    "The live database has no integrity checksum and does not match the newest verified backup. Full Access is blocked until an operator restores a verified backup."
+                    "The records file has no integrity checksum and does not match the newest verified backup. Full Access is blocked until an operator restores a verified backup."
                 );
             manifestSha256 = fullyVerifiedCatalogHash;
             WriteManifestChecksum(manifestPath, manifestSha256);
@@ -2695,7 +2697,7 @@ internal sealed partial class PortableStorage : IDisposable
                 ? ""
                 : (
                     backupRebuilt
-                        ? "The backup set contained no usable snapshot. A new verified backup was created from the checksum-verified live database after the audit chain passed."
+                        ? "The backup set contained no usable snapshot. A new verified backup was created from the checksum-verified records file after the audit chain passed."
                         : rejectedBackups.Count.ToString(CultureInfo.InvariantCulture)
                             + " newer or invalid backup snapshot(s) were skipped; the newest valid verified backup was used."
                 );
@@ -8152,7 +8154,7 @@ internal sealed partial class PortableStorage : IDisposable
         string actual = Sha256Bytes(ReadAllBytesWithRetry(manifestPath, ManifestLimit));
         if (!String.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException(
-                "The live database failed its SHA-256 integrity check. Full Access is blocked until an operator restores a verified backup."
+                "The records file failed its SHA-256 integrity check. Full Access is blocked until an operator restores a verified backup."
             );
         return actual;
     }
@@ -8160,7 +8162,7 @@ internal sealed partial class PortableStorage : IDisposable
     private Dictionary<string, object> ValidateDatabase(string text)
     {
         if (Encoding.UTF8.GetByteCount(text) > ManifestLimit)
-            throw new InvalidDataException("The database manifest exceeds the 50 MB safety limit.");
+            throw new InvalidDataException("The records file exceeds the 50 MB safety limit.");
         Dictionary<string, object> value;
         try
         {
@@ -8168,7 +8170,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (Exception)
         {
-            throw new InvalidDataException("The database manifest is invalid JSON.");
+            throw new InvalidDataException("The records file is invalid JSON.");
         }
         return MigrateDatabaseObject(value);
     }
@@ -8181,7 +8183,7 @@ internal sealed partial class PortableStorage : IDisposable
         if (version == 1)
         {
             if (!value.ContainsKey("systems") || !value.ContainsKey("users"))
-                throw new InvalidDataException("The database manifest format is invalid.");
+                throw new InvalidDataException("The records file format is invalid.");
             value["version"] = 2;
             version = 2;
         }
@@ -8250,10 +8252,10 @@ internal sealed partial class PortableStorage : IDisposable
             || !value.ContainsKey("recognitionAliases")
         )
             throw new InvalidDataException(
-                "The database manifest format is invalid or uses a newer unsupported schema."
+                "The records file format is invalid or uses a newer unsupported schema."
             );
-        string minimumVersion = RequiredBoundedString(value, "minimumApplicationVersion", 40, false, "database"),
-            lastWriterVersion = RequiredBoundedString(value, "lastWriterVersion", 40, false, "database");
+        string minimumVersion = RequiredBoundedString(value, "minimumApplicationVersion", 40, false, "records file"),
+            lastWriterVersion = RequiredBoundedString(value, "lastWriterVersion", 40, false, "records file");
         if (CompareApplicationVersions(minimumVersion, CurrentApplicationVersion) > 0)
             throw new InvalidDataException(
                 "This shared system requires R.A.P.T.O.R. "
@@ -8261,11 +8263,11 @@ internal sealed partial class PortableStorage : IDisposable
                     + " or newer. Install the current approved release before opening this system."
             );
         if (!ValidApplicationVersion(lastWriterVersion))
-            throw new InvalidDataException("The database manifest contains an invalid writer version.");
+            throw new InvalidDataException("The records file contains an invalid writer version.");
         object[] systems = ObjectArray(value["systems"]),
             users = ObjectArray(value["users"]);
         if (systems.Length > 1000 || users.Length > 100000)
-            throw new InvalidDataException("The database manifest exceeds its record limits.");
+            throw new InvalidDataException("The records file exceeds its record limits.");
         var systemIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (object raw in systems)
         {
@@ -8282,7 +8284,7 @@ internal sealed partial class PortableStorage : IDisposable
             ValidateSystemOrganizationNoticePolicies(system);
             if (!systemIds.Add(id))
                 throw new InvalidDataException(
-                    "The database contains a duplicate system ID: " + CleanLine(id, 100) + "."
+                    "The records file contains a duplicate system ID: " + CleanLine(id, 100) + "."
                 );
             if (String.IsNullOrWhiteSpace(name))
                 throw new InvalidDataException("A system name cannot be blank.");
@@ -8320,7 +8322,7 @@ internal sealed partial class PortableStorage : IDisposable
                 systemId = RequiredBoundedString(user, "systemId", 100, false, "user");
             if (!userIds.Add(id))
                 throw new InvalidDataException(
-                    "The database contains a duplicate user ID: " + CleanLine(id, 100) + "."
+                    "The records file contains a duplicate user ID: " + CleanLine(id, 100) + "."
                 );
             if (!systemIds.Contains(systemId))
                 throw new InvalidDataException("A user references an unknown information system.");
@@ -8354,7 +8356,7 @@ internal sealed partial class PortableStorage : IDisposable
             ValidateUserComplianceLog(user);
             ValidateUserTrainingCompletions(user);
         }
-        object[] aliases = RequiredArray(value, "recognitionAliases", 100000, "database");
+        object[] aliases = RequiredArray(value, "recognitionAliases", 100000, "records file");
         var aliasIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (object raw in aliases)
         {
@@ -8394,14 +8396,18 @@ internal sealed partial class PortableStorage : IDisposable
     {
         object raw;
         if (!record.TryGetValue(key, out raw) || !(raw is string))
-            throw new InvalidDataException("A " + label + " record has an invalid " + key + " field.");
+            throw new InvalidDataException(
+                (label == "records file" ? "The records file" : "A " + label + " record") + " has an invalid " + key + " field."
+            );
         string value = (string)raw;
         if (
             value.Length > maximum
             || value.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0
             || (!allowEmpty && String.IsNullOrWhiteSpace(value))
         )
-            throw new InvalidDataException("A " + label + " record has an invalid " + key + " field.");
+            throw new InvalidDataException(
+                (label == "records file" ? "The records file" : "A " + label + " record") + " has an invalid " + key + " field."
+            );
         return value;
     }
 
@@ -8427,10 +8433,14 @@ internal sealed partial class PortableStorage : IDisposable
     {
         object raw;
         if (!record.TryGetValue(key, out raw))
-            throw new InvalidDataException("A " + label + " record is missing " + key + ".");
+            throw new InvalidDataException(
+                (label == "records file" ? "The records file" : "A " + label + " record") + " is missing " + key + "."
+            );
         object[] values = ObjectArray(raw);
         if (values.Length > maximum)
-            throw new InvalidDataException("A " + label + " record exceeds the " + key + " limit.");
+            throw new InvalidDataException(
+                (label == "records file" ? "The records file" : "A " + label + " record") + " exceeds the " + key + " limit."
+            );
         return values;
     }
 

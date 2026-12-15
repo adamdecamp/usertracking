@@ -17,7 +17,7 @@ internal sealed partial class PortableStorage
         Version first,
             second;
         if (!Version.TryParse(left, out first) || !Version.TryParse(right, out second))
-            throw new InvalidDataException("The database client-version policy is invalid.");
+            throw new InvalidDataException("The records file's client-version policy is invalid.");
         return first.CompareTo(second);
     }
 }

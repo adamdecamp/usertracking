@@ -125,7 +125,7 @@ export function outlookIntakeRows(result: OutlookIntakeResult): OutlookIntakeRow
     {
       key: 'recorded',
       label: 'Already Recorded',
-      meaning: 'This exact PDF is already in the database, so it was not copied.',
+      meaning: 'This exact PDF is already in the records, so it was not copied.',
       files: recorded
     },
     {

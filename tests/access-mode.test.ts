@@ -223,7 +223,7 @@ test('the live JSON database has an independently verified SHA-256 sidecar', () 
   assert.match(storage, /ManifestChecksumFilename = ManifestFilename \+ "\.sha256"/);
   assert.match(storage, /WriteManifestChecksum\(manifest, destinationHash\)/);
   assert.match(storage, /VerifyManifestChecksum\(manifestPath, false\)/);
-  assert.match(storage, /live database failed its SHA-256 integrity check/i);
+  assert.match(storage, /records file failed its SHA-256 integrity check/i);
 });
 
 test('the local working database is Windows-user protected and publication is journaled', () => {

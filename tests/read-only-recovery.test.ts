@@ -1,6 +1,7 @@
 import {readSource} from './support/read-source.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 
 import {readOnlyRecoveryFor} from '../app/application/read-only-recovery.ts';
 
@@ -46,12 +47,12 @@ test('a shared database in a newer format is refused as needing an update, never
   const storage = readSource(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8');
   assert.match(
     storage,
-    /if \(catalogVersion < 2 \|\| catalogVersion > 7\) throw new InvalidDataException\("The sharded database catalog uses an unsupported version\."\);/
+    /if \(catalogVersion < 2 \|\| catalogVersion > 7\) throw new InvalidDataException\("The records catalog uses an unsupported version\."\);/
   );
   const recovery = readOnlyRecoveryFor(
     's',
     'Startup verification',
-    new Error('The sharded database catalog uses an unsupported version.')
+    new Error('The records catalog uses an unsupported version.')
   );
   assert.equal(recovery.category, 'compatibility');
   assert.equal(recovery.backupRestoreAvailable, false);
@@ -99,4 +100,32 @@ test('backup inspection is read-only but restoration still requires Full Access 
   assert.match(page, /if\(recovering\)[\s\S]*?upgradeLauncherSession\(\)[\s\S]*?acquireLease\(root,sessionId\)/);
   assert.match(page, /Verifying Restored Records and Audit Chain/);
   assert.match(page, /if\(recoveryLease\)await releaseLease/);
+});
+
+test('records-file wording from the launcher still opens the records integrity recovery', () => {
+  for (const message of [
+    'Storage operation verify failed. InvalidDataException: The records file failed its SHA-256 integrity check.',
+    'Storage operation verify failed. InvalidDataException: The records catalog is invalid.',
+    'Storage operation verify failed. InvalidDataException: A records section is missing.'
+  ])
+    assert.equal(
+      readOnlyRecoveryFor('s', 'Startup verification', new Error(message)).category,
+      'database-integrity',
+      message
+    );
+});
+
+test('a missing records checksum is an integrity problem, not a stale Sync reference or an offline folder', () => {
+  const launcher = readFileSync(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8');
+  // FileNotFoundException would get the launcher's "stale Sync reference ... not a network failure" hint,
+  // which sent this to the System Folder Is Unavailable panel.
+  assert.match(
+    launcher,
+    /throw new InvalidDataException\("The (?:live database|records file) integrity checksum is missing\."\)/
+  );
+  assert.match(launcher, /throw new InvalidDataException\(\s*"The selected folder does not contain/);
+  assert.doesNotMatch(
+    launcher,
+    /throw new FileNotFoundException\("The (?:live database|records file) integrity checksum is missing/
+  );
 });
