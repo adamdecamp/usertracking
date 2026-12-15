@@ -209,6 +209,12 @@ export function UserModal({
     notificationTemplateCount = new Set(
       notificationIssues.map(issue => notificationTemplateFor(issue.state, issue.requirement)).filter(Boolean)
     ).size;
+  // The Updated SAAR belongs to the change form; once neither change is chosen the form is gone, and so is its file.
+  function dropUpdatedSaarUnless(stillOpen: boolean) {
+    if (stillOpen) return;
+    setSaar(null);
+    setSaarSource(null);
+  }
   function toggleStatusChange() {
     const next = !statusChange;
     setStatusChange(next);
@@ -216,6 +222,7 @@ export function UserModal({
       setAccessOverride(false);
       setAccessOverrideComment('');
     }
+    dropUpdatedSaarUnless(next || modify);
   }
   function toggleModify() {
     const next = !modify;
@@ -228,6 +235,7 @@ export function UserModal({
       setDraft(current => withAccessOf(current, stored));
       setPrivilegedTypeText(privilegedTypeTextFor(stored));
     }
+    dropUpdatedSaarUnless(next || statusChange);
   }
   function toggleDelete() {
     const next = !deleteRequested;
@@ -1041,16 +1049,17 @@ export function UserModal({
         <section className="record-section account-changes" aria-labelledby="record-account-changes">
           <h3 id="record-account-changes">Account Changes</h3>
           <div className="account-change-choices">
-            <button type="button" aria-pressed={statusChange} onClick={toggleStatusChange}>
+            <button type="button" aria-pressed={statusChange} data-marks-unsaved onClick={toggleStatusChange}>
               {user.disabled ? 'Re-enable User' : 'Disable User'}
             </button>
-            <button type="button" aria-pressed={modify} onClick={toggleModify}>
+            <button type="button" aria-pressed={modify} data-marks-unsaved onClick={toggleModify}>
               Modify Privileges
             </button>
             <button
               type="button"
               className="delete-choice"
               aria-pressed={deleteRequested}
+              data-marks-unsaved
               disabled={saving}
               onClick={toggleDelete}
             >
@@ -1235,7 +1244,7 @@ export function UserModal({
                   statusChange,
                   modifyPrivileges: modify,
                   disabled: user.disabled,
-                  files: Object.keys(uploads).length + (saar ? 1 : 0),
+                  files: Object.keys(uploads).filter(kind => !(saar && kind === 'SAAR')).length + (saar ? 1 : 0),
                   emailUpdate: emailUpdateReady
                 })}
           </button>

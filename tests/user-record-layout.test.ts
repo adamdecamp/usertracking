@@ -50,12 +50,15 @@ test('Follow-Up holds the advice, the contacts and the draft, with no boxes and 
 });
 
 test('account changes are three plain choices that open their forms', () => {
-  assert.match(modal, /<button type="button" aria-pressed=\{statusChange\} onClick=\{toggleStatusChange\}>/);
   assert.match(
     modal,
-    /<button type="button" aria-pressed=\{modify\} onClick=\{toggleModify\}>Modify Privileges<\/button>/
+    /<button type="button" aria-pressed=\{statusChange\} data-marks-unsaved onClick=\{toggleStatusChange\}>/
   );
-  assert.match(modal, /className="delete-choice" aria-pressed=\{deleteRequested\}/);
+  assert.match(
+    modal,
+    /<button type="button" aria-pressed=\{modify\} data-marks-unsaved onClick=\{toggleModify\}>Modify Privileges<\/button>/
+  );
+  assert.match(modal, /className="delete-choice" aria-pressed=\{deleteRequested\} data-marks-unsaved/);
   assert.match(
     modal,
     /\{deleteRequested&&<section className="danger-zone" aria-label="Delete User"><p className="hint">/
@@ -79,4 +82,28 @@ test('one main button, in an action bar at the bottom, hidden while Delete is op
     /\{!systemArchived&&!deleteRequested&&<div className="record-actions"><button className="primary" disabled=\{!complete\|\|saving\}/
   );
   assert.match(css, /\.record-actions\{position:sticky;bottom:-28px;/);
+});
+
+test('choosing an account change counts as unsaved work, like the checkboxes it replaced', () => {
+  const accessible = read('../app/components/AccessibleModal.tsx');
+  assert.match(accessible, /closest<HTMLElement>\('\[data-marks-unsaved\]'\)/);
+  assert.match(accessible, /if\(event\.isTrusted&&choice\)changed\.current\.add\(choice\)/);
+  assert.match(accessible, /dialog\?\.addEventListener\('click',markChoice\)/);
+  assert.match(accessible, /dialog\?\.removeEventListener\('click',markChoice\)/);
+  assert.equal(modal.match(/data-marks-unsaved/g)?.length, 3);
+});
+
+test('the button counts what Submit stores, and a closed change form keeps no Updated SAAR', () => {
+  assert.match(modal, /files:Object\.keys\(uploads\)\.filter\(kind=>!\(saar&&kind==='SAAR'\)\)\.length\+\(saar\?1:0\)/);
+  assert.match(modal, /dropUpdatedSaarUnless\(next\|\|modify\)/);
+  assert.match(modal, /dropUpdatedSaarUnless\(next\|\|statusChange\)/);
+  assert.match(
+    modal,
+    /function dropUpdatedSaarUnless\(stillOpen:boolean\)\{if\(stillOpen\)return;setSaar\(null\);setSaarSource\(null\)\}/
+  );
+});
+
+test('keyboard focus is scrolled clear of the pinned header and action bar', () => {
+  assert.match(css, /\.modal:has\(>\.record-name\)\{scroll-padding:170px 0 90px\}/);
+  assert.match(css, /@media \(max-height:640px\)\{\.modal \.record-name\{position:static\}/);
 });

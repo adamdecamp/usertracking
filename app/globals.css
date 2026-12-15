@@ -4342,3 +4342,16 @@ label.checkbox input {
 .danger-zone > .hint:first-child {
   margin-top: 0;
 }
+/* Keyboard focus never lands hidden under the pinned header or action bar: the window scrolls a control clear of them.
+   On short windows the header scrolls away with the record instead, so the record keeps room to work in. */
+.modal:has(> .record-name) {
+  scroll-padding: 170px 0 90px;
+}
+@media (max-height: 640px) {
+  .modal .record-name {
+    position: static;
+  }
+  .modal:has(> .record-name) {
+    scroll-padding: 0 0 90px;
+  }
+}

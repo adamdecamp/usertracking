@@ -98,7 +98,7 @@ test('the User Record button says what it will do', () => {
   assert.equal(label(false, false, false, 0, true), 'Save Official Email');
   assert.match(
     modal,
-    /submitLabel\(\{statusChange,modifyPrivileges:modify,disabled:user\.disabled,files:Object\.keys\(uploads\)\.length\+\(saar\?1:0\),emailUpdate:emailUpdateReady\}\)/
+    /submitLabel\(\{statusChange,modifyPrivileges:modify,disabled:user\.disabled,files:Object\.keys\(uploads\)\.filter\(kind=>!\(saar&&kind==='SAAR'\)\)\.length\+\(saar\?1:0\),emailUpdate:emailUpdateReady\}\)/
   );
 });
 
