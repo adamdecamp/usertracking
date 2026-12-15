@@ -20,6 +20,7 @@ import type {DirectoryWithEntries, PortableRoot, StorageRoot} from './tracker-wo
 import {createKeyedSerialQueue, writeBatchesWithBusyRetry} from './application/keyed-serial-queue';
 import {browserFileExists} from './browser-rework';
 import {decodeJsonResponse} from './infrastructure/runtime-decoders';
+import {decodeErrorReportReceipt} from './infrastructure/launcher-response-decoders';
 import {portableStorageRequest} from './infrastructure/portable-storage-request';
 import {launcherHeaders, readLauncherControl} from './infrastructure/launcher-session-client';
 import {
@@ -436,7 +437,7 @@ export async function writeErrorReport(context: string, detail: string, systemId
       headers: {'Content-Type': 'text/plain; charset=utf-8'},
       body
     });
-    const result = (await response.json()) as {saved?: string};
+    const result = await decodeJsonResponse(response, 'Error report', decodeErrorReportReceipt);
     return result.saved ?? `System/Error Reports/${filename}`;
   }
   const directory = await browserSupportDirectory(root, 'Error Reports'),

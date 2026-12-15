@@ -314,6 +314,15 @@ import {
 import {runPendingEvidenceMoves} from './application/pending-evidence-commit';
 
 import {decodeJsonResponse} from './infrastructure/runtime-decoders';
+import {
+  decodeAuditViewResponse,
+  decodeOperatorProfileResponse,
+  decodeRestoreCandidates,
+  decodeRestoreDrillResponse,
+  decodeStateCommitResponse,
+  decodeSyncPipelineResponse,
+  launcherSerializerByteLimit
+} from './infrastructure/launcher-response-decoders';
 
 import {
   downgradeLauncherSession,
@@ -1301,14 +1310,8 @@ export default function Home() {
     });
     if (!response.ok)
       throw new Error((await response.text()).slice(0, 500) || 'Your operator name could not be saved.');
-    const result = (await response.json()) as {user?: unknown; fullName?: unknown; actor?: unknown};
-    if (
-      typeof result.user !== 'string' ||
-      result.user !== trackerWindow().__windowsUser ||
-      typeof result.fullName !== 'string' ||
-      result.fullName !== validation.value ||
-      typeof result.actor !== 'string'
-    )
+    const result = await decodeJsonResponse(response, 'Operator profile', decodeOperatorProfileResponse);
+    if (result.user !== trackerWindow().__windowsUser || result.fullName !== validation.value)
       throw new Error('Your operator name could not be confirmed. Try again.');
     trackerWindow().__operatorFullName = result.fullName;
     setOperatorFullName(result.fullName);
@@ -1874,7 +1877,7 @@ export default function Home() {
                 body: JSON.stringify({database, csv}),
                 signal: operationSignal
               }),
-              saved = (await commitResponse.json()) as {saved: string; backup?: string; unchanged?: boolean},
+              saved = await decodeJsonResponse(commitResponse, 'Records save', decodeStateCommitResponse),
               unchanged = !!saved.unchanged;
             committedStateHashes.current.set(systemId, stateHash);
             return {
@@ -3185,11 +3188,12 @@ export default function Home() {
         await requireActiveLease(h);
         const query = `sync-pipeline?rules=${encodeURIComponent(evidenceValidationCacheVersion)}&full=${forceFull ? '1' : '0'}&legacy=${legacyImport ? '1' : '0'}${organization ? `&organization=${encodeURIComponent(organization)}` : ''}`,
           response = await portableRequest(h, query, {method: 'POST', signal: controller.signal}),
-          pipeline = (await response.json()) as {
-            retention: ReworkRetentionResult;
-            scan: unknown;
-            diagnostics?: Record<string, unknown>;
-          };
+          pipeline = await decodeJsonResponse(
+            response,
+            'Sync pipeline',
+            decodeSyncPipelineResponse,
+            launcherSerializerByteLimit
+          );
         retention = pipeline.retention;
         portablePipelineScan = pipeline.scan;
         portablePipelineDiagnostics = pipeline.diagnostics;
@@ -6945,7 +6949,7 @@ export default function Home() {
     try {
       if (isPortableRoot(root)) {
         const response = await portableRequest(root, `backups?logical=${encodeURIComponent(systemId)}`);
-        setRestoreCandidates((await response.json()) as RestoreCandidate[]);
+        setRestoreCandidates(await decodeJsonResponse(response, 'Backup listing', decodeRestoreCandidates));
       } else setRestoreCandidates(await listRestoreCandidates(root, systemId));
     } catch (error) {
       await showOperationalError('Backup listing failed.', error, systemId, {
@@ -6970,7 +6974,7 @@ export default function Home() {
           `restore-drill?logical=${encodeURIComponent(systemId)}&file=${encodeURIComponent(filename)}`,
           {method: 'POST'}
         );
-        result = (await response.json()) as RestoreDrillResult;
+        result = await decodeJsonResponse(response, 'Restore drill', decodeRestoreDrillResponse);
       } else {
         const verified = await readVerifiedBackup(root, filename, systemId),
           roundTrip = decodeTrackerManifest(JSON.parse(JSON.stringify(verified.data)));
@@ -7142,7 +7146,7 @@ export default function Home() {
     try {
       if (isPortableRoot(root)) {
         const response = await portableRequest(root, 'audit-view');
-        setAuditView((await response.json()) as AuditView);
+        setAuditView(await decodeJsonResponse(response, 'Audit log view', decodeAuditViewResponse));
       } else {
         const result = await verifyBrowserAudit(await browserSupportDirectory(root, 'Audit Logs'));
         setAuditView({

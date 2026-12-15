@@ -18,8 +18,8 @@ type AuditView = {
   entries: number;
   files: number;
   legacyFiles: number;
-  firstTimestamp?: string;
-  lastTimestamp?: string;
+  firstTimestamp?: string | null;
+  lastTimestamp?: string | null;
   headHash: string;
   recent: AuditEntry[];
 };

@@ -11,7 +11,13 @@ export type AuditAnchorRecord = {
   applicationVersion: string;
   ruleSetVersion: string;
   system: {id: string; name: string};
-  audit: {entries: number; files: number; firstTimestamp?: string; lastTimestamp?: string; headHash: string};
+  audit: {
+    entries: number;
+    files: number;
+    firstTimestamp?: string | null;
+    lastTimestamp?: string | null;
+    headHash: string;
+  };
   storageInstruction: string;
 };
 
@@ -30,7 +36,13 @@ export async function createAuditAnchorReceipt(input: {
   applicationVersion: string;
   ruleSetVersion: string;
   system: {id: string; name: string};
-  audit: {entries: number; files: number; firstTimestamp?: string; lastTimestamp?: string; headHash: string};
+  audit: {
+    entries: number;
+    files: number;
+    firstTimestamp?: string | null;
+    lastTimestamp?: string | null;
+    headHash: string;
+  };
 }): Promise<AuditAnchorReceipt> {
   const generatedAtUtc = input.generatedAtUtc ?? new Date().toISOString();
   if (!generatedAtUtc.endsWith('Z') || !Number.isFinite(Date.parse(generatedAtUtc)))

@@ -4,6 +4,8 @@ import {canonicalArtifactKind, canonicalManualEvidenceFilename} from '../filenam
 import {normalizePrivilegedType} from '../privileged-type-utils.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
 import {saarRequestUser} from './saar-ingest-link.ts';
+import {decodeSaarCopyCleanupResponse} from '../infrastructure/launcher-response-decoders.ts';
+import {decodeJsonResponse} from '../infrastructure/runtime-decoders.ts';
 
 /** The copy with Part IV "Created By" signed: the newest one, since a request is complete only once that stage is signed. */
 export function completedSaarCopy(request: SaarRequest): SaarRequestCopy | undefined {
@@ -130,8 +132,7 @@ export async function removeEndedSaarCopies(send: SaarFormRequest): Promise<numb
   try {
     const response = await send('saar-copy-cleanup', {method: 'POST'});
     if (!response.ok) return 0;
-    const body = (await response.json()) as {removed?: unknown};
-    return typeof body.removed === 'number' ? body.removed : 0;
+    return (await decodeJsonResponse(response, 'SAAR copy cleanup', decodeSaarCopyCleanupResponse)).removed;
   } catch {
     return 0;
   }

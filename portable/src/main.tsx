@@ -4,6 +4,11 @@ import Home from '../../app/page';
 import Guide from '../../app/user-guide/page';
 import '../../app/globals.css';
 import '../../app/user-guide/user-guide.css';
+import {
+  decodeLauncherShutdownControl,
+  decodeSessionUserResponse
+} from '../../app/infrastructure/launcher-response-decoders';
+import {decodeJsonResponse} from '../../app/infrastructure/runtime-decoders';
 
 type PortableWindow = Window & {
   __windowsUser?: string;
@@ -71,7 +76,11 @@ function installPortableLifecycle() {
             headers: sessionHeaders()
           });
           if (!response.ok) return;
-          const control = (await response.json()) as {shutdownRequested?: boolean; reason?: string};
+          const control = await decodeJsonResponse(
+            response,
+            'Launcher shutdown control',
+            decodeLauncherShutdownControl
+          );
           if (!control.shutdownRequested) {
             handlingShutdown = false;
             return;
@@ -105,7 +114,7 @@ async function readSessionUser(): Promise<{user?: string; fullName?: string} | '
         cache: 'no-store',
         headers: sessionHeaders()
       });
-      if (response.ok) return (await response.json()) as {user?: string; fullName?: string};
+      if (response.ok) return await decodeJsonResponse(response, 'Session user', decodeSessionUserResponse);
       if (response.status < 500) return 'refused';
     } catch {}
     if (attempt < sessionUserAttempts) await new Promise(resolve => setTimeout(resolve, sessionUserRetryMs * attempt));
