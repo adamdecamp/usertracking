@@ -82,7 +82,7 @@ internal sealed partial class PortableStorage
     {
         ValidateDatabaseObject(database);
         if (!IsSha256(sharedSha256))
-            throw new InvalidDataException("The local workspace base has an invalid shared-master hash.");
+            throw new InvalidDataException("The saved starting point for the local copy has an invalid records file hash.");
         string path = LocalWorkspaceBasePath(workspaceRoot),
             clear = json.Serialize(
                 new Dictionary<string, object>
@@ -92,7 +92,7 @@ internal sealed partial class PortableStorage
                 }
             );
         if (System.Text.Encoding.UTF8.GetByteCount(clear) > ManifestLimit * 2)
-            throw new InvalidDataException("The local workspace reconciliation base exceeds the safety limit.");
+            throw new InvalidDataException("The saved starting point for reconciling the local copy exceeds the safety limit.");
         WriteProtectedLocalJson(path, "workspace-base-database", clear);
         byte[] protectedBytes = File.ReadAllBytes(path);
         AtomicWrite(
@@ -163,11 +163,11 @@ internal sealed partial class PortableStorage
             );
         if (conflicts.Count > 0)
             throw new InvalidDataException(
-                "The shared master and this computer changed the same "
+                "The records file in the system folder and the local copy on this computer changed the same "
                     + conflicts.Count.ToString(CultureInfo.InvariantCulture)
                     + " record(s): "
                     + String.Join(", ", conflicts.Take(20).ToArray())
-                    + ". The exclusive session lock prevented a stale overwrite; reconcile these records before publishing."
+                    + ". Exclusive Full Access prevented a stale overwrite; reconcile these records before the next Commit."
             );
         Dictionary<string, object> merged = ObjectDictionary(json.DeserializeObject(json.Serialize(sharedDatabase)));
         merged["systems"] = mergedSystems;

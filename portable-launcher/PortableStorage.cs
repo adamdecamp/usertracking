@@ -1530,7 +1530,7 @@ internal sealed partial class PortableStorage : IDisposable
                 string sharedManifest = SystemFile(Root(systemId), ManifestFilename);
                 if (File.Exists(sharedManifest))
                     throw new InvalidDataException(
-                        "The local workspace has not been initialized from the verified shared master database. Reopen the mapped system before saving changes."
+                        "The local copy has not been initialized from the verified records in the system folder. Reopen the mapped system before saving changes."
                     );
                 WriteLocalWorkspaceState(
                     workspaceRoot,
@@ -1548,7 +1548,7 @@ internal sealed partial class PortableStorage : IDisposable
             }
             if (state == null || !IsSha256(state.BaseSharedSha256))
                 throw new InvalidDataException(
-                    "The local workspace has not been initialized from a verified shared master database."
+                    "The local copy has not been initialized from verified records in the system folder."
                 );
             string stateHash = StateHash(database),
                 existingHash = null;
@@ -1794,7 +1794,7 @@ internal sealed partial class PortableStorage : IDisposable
             MigrateLegacyRetainedEvidence(systemId, workspaceRoot);
             LocalWorkspaceState state = ReadLocalWorkspaceState(workspaceRoot);
             if (state == null)
-                throw new InvalidDataException("The local workspace state is missing.");
+                throw new InvalidDataException("The local copy state is missing.");
             string currentSharedHash = File.Exists(sharedManifest)
                 ? ReadManifestChecksumHash(sharedManifest, false)
                 : AbsentSharedManifestHash;
@@ -1978,7 +1978,7 @@ internal sealed partial class PortableStorage : IDisposable
                     );
                 if (!manifestAlreadyCommitted)
                     throw new InvalidDataException(
-                        "The records file in the system folder changed during this session. No local records were published. Reopen the system and reconcile the newer shared copy before retrying."
+                        "The records file in the system folder changed during this session. No local records were committed. Reopen the system and reconcile the newer records in the system folder before retrying."
                     );
             }
             WritePublicationJournal(workspaceRoot, "prepared", state.BaseSharedSha256, requestedStateHash, staged, 0);
@@ -2083,7 +2083,7 @@ internal sealed partial class PortableStorage : IDisposable
                 {
                     if (!File.Exists(item.Source))
                         throw new FileNotFoundException(
-                            "The verified local publication copy was no longer available for transfer to Complete.",
+                            "The verified local Commit copy was no longer available for transfer to Complete.",
                             item.Source
                         );
                     string relative = Relative(workspaceRoot, item.Source);
@@ -2096,7 +2096,7 @@ internal sealed partial class PortableStorage : IDisposable
                         || !String.Equals(parts[0], "Organizations", StringComparison.OrdinalIgnoreCase)
                     )
                         throw new InvalidDataException(
-                            "The verified local publication copy was outside its organization workspace and could not be transferred to Complete."
+                            "The verified local Commit copy was outside its organization folder and could not be transferred to Complete."
                         );
                     string organization = parts[1],
                         completeRoot = Path.Combine(
@@ -6268,7 +6268,7 @@ internal sealed partial class PortableStorage : IDisposable
             string normalized = Relative(root, source);
             if (!IsLocalWorkspaceRoot(systemId, root))
                 throw new InvalidOperationException(
-                    "Loose PDFs are compressed only in the protected local workspace. Shared-drive evidence is never modified by the compression workflow."
+                    "Loose PDFs are compressed only in the protected local copy. Evidence in the system folder is never modified by the compression workflow."
                 );
             if (ContainsManagedStorageDirectory(normalized))
                 throw new InvalidDataException("Only active evidence files can be compressed.");
@@ -6508,7 +6508,7 @@ internal sealed partial class PortableStorage : IDisposable
             )
         )
             throw new InvalidOperationException(
-                "Compressed source PDFs may be removed only from the protected local workspace."
+                "Compressed source PDFs may be removed only from the protected local copy."
             );
         string validationError;
         if (
@@ -6916,7 +6916,7 @@ internal sealed partial class PortableStorage : IDisposable
                 return json.Serialize(
                     new Dictionary<string, object>
                     {
-                        { "saved", "Protected Local Workspace/System/" + ErrorReportsDirectoryName + "/" + dailyName },
+                        { "saved", "Protected Local Copy/System/" + ErrorReportsDirectoryName + "/" + dailyName },
                         { "localFallback", true },
                     }
                 );
@@ -8258,7 +8258,7 @@ internal sealed partial class PortableStorage : IDisposable
             lastWriterVersion = RequiredBoundedString(value, "lastWriterVersion", 40, false, "records file");
         if (CompareApplicationVersions(minimumVersion, CurrentApplicationVersion) > 0)
             throw new InvalidDataException(
-                "This shared system requires R.A.P.T.O.R. "
+                "This system requires R.A.P.T.O.R. "
                     + CleanLine(minimumVersion, 40)
                     + " or newer. Install the current approved release before opening this system."
             );
@@ -9052,16 +9052,16 @@ internal sealed partial class PortableStorage : IDisposable
         string path = LocalWorkspaceManifestPath(workspaceRoot),
             checksumPath = path + ".sha256";
         if (!File.Exists(path) || !File.Exists(checksumPath))
-            throw new FileNotFoundException("The local working database is missing or incomplete.");
+            throw new FileNotFoundException("The local copy is missing or incomplete.");
         byte[] bytes = File.ReadAllBytes(path);
         if (bytes.LongLength <= 0 || bytes.LongLength > ManifestLimit * 2)
             throw new InvalidDataException(
-                "The protected local working database is empty or exceeds the safety limit."
+                "The protected local copy is empty or exceeds the safety limit."
             );
         string expected = ReadText(checksumPath, 1024).Trim(),
             actual = Sha256Bytes(bytes);
         if (!IsSha256(expected) || !String.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("The local working database failed its SHA-256 integrity check.");
+            throw new InvalidDataException("The local copy failed its SHA-256 integrity check.");
         string text = ReadProtectedLocalJsonBytes(bytes, "workspace-database", ManifestLimit);
         return ValidateDatabase(text);
     }
@@ -9078,7 +9078,7 @@ internal sealed partial class PortableStorage : IDisposable
         database["updated"] = now;
         string clear = json.Serialize(database);
         if (Encoding.UTF8.GetByteCount(clear) > ManifestLimit)
-            throw new InvalidDataException("The local working database exceeds the 50 MB safety limit.");
+            throw new InvalidDataException("The local copy exceeds the 50 MB safety limit.");
         LocalWorkspaceState previous = ReadLocalWorkspaceState(workspaceRoot);
         LocalWorkspaceState writing =
             previous
@@ -9167,7 +9167,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (Exception)
         {
-            throw new InvalidDataException("A protected local workspace record has an invalid envelope.");
+            throw new InvalidDataException("A protected local copy file has an invalid envelope.");
         }
         if (
             !envelope.ContainsKey("version")
@@ -9183,7 +9183,7 @@ internal sealed partial class PortableStorage : IDisposable
                 StringComparison.Ordinal
             )
         )
-            throw new InvalidDataException("A protected local workspace record uses an invalid protection context.");
+            throw new InvalidDataException("A protected local copy file uses an invalid protection context.");
         byte[] protectedBytes,
             clear;
         try
@@ -9200,13 +9200,13 @@ internal sealed partial class PortableStorage : IDisposable
         catch (Exception error)
         {
             throw new InvalidDataException(
-                "The protected local workspace record could not be decrypted for the current Windows user. "
+                "The protected local copy file could not be decrypted for the current Windows user. "
                     + CleanLine(error.Message, 200)
             );
         }
         if (clear.LongLength <= 0 || clear.LongLength > clearLimit)
             throw new InvalidDataException(
-                "The protected local workspace record is empty or exceeds its safety limit."
+                "The protected local copy file is empty or exceeds its safety limit."
             );
         try
         {
@@ -9214,7 +9214,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (DecoderFallbackException)
         {
-            throw new InvalidDataException("The protected local workspace record is not valid UTF-8 JSON.");
+            throw new InvalidDataException("The protected local copy file is not valid UTF-8 text.");
         }
     }
 
@@ -9223,7 +9223,7 @@ internal sealed partial class PortableStorage : IDisposable
         SecurityIdentifier current = WindowsIdentity.GetCurrent().User;
         if (current == null)
             throw new UnauthorizedAccessException(
-                "The active Windows identity has no security identifier for local workspace protection."
+                "The active Windows account has no security identifier for local copy protection."
             );
         var security = new DirectorySecurity();
         security.SetAccessRuleProtection(true, false);

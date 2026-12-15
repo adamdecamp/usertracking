@@ -51,7 +51,7 @@ test('launcher failures and unavailable shares retain a daily error report', () 
   assert.match(launcher, /Windows launcher request failure/);
   assert.match(launcher, /ErrorReportDetail\(ex\)/);
   assert.match(storage, /Error-report shared-folder fallback/);
-  assert.match(storage, /Protected Local Workspace\/System\//);
+  assert.match(storage, /Protected Local Copy\/System\//);
   assert.match(storage, /Deferred backup or CSV flush failure/);
   assert.match(page, /installGlobalErrorReporting/);
   assert.match(page, /pendingErrorReports/);

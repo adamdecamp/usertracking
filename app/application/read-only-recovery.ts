@@ -60,7 +60,11 @@ export function readOnlyRecoveryFor(systemId: string, context: string, error: un
       retryLabel: 'Retry After Updating',
       backupRestoreAvailable: false
     };
-  if (/another operator|exclusive|editor lease|lease.*(?:owned|held|acquire)|in use/i.test(combined))
+  if (
+    /another operator|exclusive|editor lease|lease.*(?:owned|held|acquire)|in use|full access (?:hold|fencing)/i.test(
+      combined
+    )
+  )
     return {
       systemId,
       context,
@@ -72,7 +76,7 @@ export function readOnlyRecoveryFor(systemId: string, context: string, error: un
       retryLabel: 'Retry Full Access',
       backupRestoreAvailable: false
     };
-  if (/protected local|local workspace|decrypt|windows account|dpapi|local working database/i.test(combined))
+  if (/protected local|local workspace|local copy|decrypt|windows account|dpapi|local working database/i.test(combined))
     return {
       systemId,
       context,
