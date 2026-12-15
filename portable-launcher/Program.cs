@@ -553,7 +553,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                         503,
                         "text/plain; charset=utf-8",
                         Encoding.UTF8.GetBytes(
-                            "The launcher entered Read-Only Access, but an active verified storage operation is still finishing. Its exclusive lease was retained and will be released safely after the operation completes or expires."
+                            "The launcher entered Read-Only Access, but an active verified storage operation is still finishing. Its Full Access hold was retained and will be released safely after the operation completes or expires."
                         ),
                         false,
                         "no-store"
@@ -849,7 +849,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                         stream,
                         403,
                         "text/plain; charset=utf-8",
-                        Encoding.UTF8.GetBytes("Only Full Access can manage the exclusive editor lease."),
+                        Encoding.UTF8.GetBytes("Only a Full Access session can manage the Full Access hold."),
                         false,
                         "no-store"
                     );
@@ -867,7 +867,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                             stream,
                             403,
                             "text/plain; charset=utf-8",
-                            Encoding.UTF8.GetBytes("The lease session identity is invalid."),
+                            Encoding.UTF8.GetBytes("The Full Access session identity is invalid."),
                             false,
                             "no-store"
                         );

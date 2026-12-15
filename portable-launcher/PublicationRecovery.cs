@@ -107,7 +107,7 @@ internal sealed partial class PortableStorage
         }
         if (!String.Equals(hashCache.Container(item.Destination), item.Sha256, StringComparison.OrdinalIgnoreCase))
             throw new IOException(
-                "A shared evidence copy failed post-transfer SHA-256 verification. The shared master database was not changed."
+                "An evidence copy in the system folder failed SHA-256 verification after transfer. The records file was not changed."
             );
         return transferred;
     }
@@ -255,7 +255,7 @@ internal sealed partial class PortableStorage
                                 ? ": the pending local evidence was absent at " + localRelative
                                 : ": a final local Complete copy was retained but was not resubmitted"
                         )
-                        + " and no verified shared copy existed at "
+                        + " and no verified copy existed in the system folder at "
                         + expectedShared
                         + ". "
                         + removedReferences.ToString(CultureInfo.InvariantCulture)
@@ -263,7 +263,7 @@ internal sealed partial class PortableStorage
                     : filename
                         + ": a stale unreferenced publication entry was removed because no file existed at "
                         + localRelative
-                        + " or the expected shared location "
+                        + " or the expected system folder location "
                         + expectedShared
                         + "."
             );
@@ -621,14 +621,14 @@ internal sealed partial class PortableStorage
             return candidates.Single();
         if (candidates.Count > 1)
             throw new InvalidDataException(
-                "The staged ZIP matches more than one user artifact. Resolve the record association before publication."
+                "The staged ZIP matches more than one Document in the user records. Resolve which Document it belongs to before the next Commit."
             );
         if (parts.Length == 4 && IsArtifactStorageDirectory(parts[2]))
             return normalized;
         throw new InvalidDataException(
             "The staged ZIP "
                 + stagedFilename
-                + " is not associated with a user artifact. It was kept locally for Sync review and was not copied to an active shared organization folder."
+                + " is not associated with a Document in the user records. It was kept on this computer for Sync review and was not copied to an active organization folder in the system folder."
         );
     }
 }

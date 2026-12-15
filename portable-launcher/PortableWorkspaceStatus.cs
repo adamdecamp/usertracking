@@ -45,7 +45,7 @@ internal sealed partial class PortableStorage
     public string WorkspaceStatus(string systemId, byte[] bytes)
     {
         if (bytes == null || bytes.LongLength <= 0 || bytes.LongLength > 4096)
-            throw new InvalidDataException("The workspace status request is empty or exceeds its size limit.");
+            throw new InvalidDataException("The local copy status request is empty or exceeds its size limit.");
         Dictionary<string, object> request;
         try
         {
@@ -53,13 +53,13 @@ internal sealed partial class PortableStorage
         }
         catch (Exception)
         {
-            throw new InvalidDataException("The workspace status request is invalid JSON.");
+            throw new InvalidDataException("The local copy status request is invalid JSON.");
         }
         string requestedStateHash = request.ContainsKey("stateHash")
             ? Convert.ToString(request["stateHash"], CultureInfo.InvariantCulture)
             : "";
         if (!IsSha256(requestedStateHash))
-            throw new InvalidDataException("The workspace status request is missing a valid state hash.");
+            throw new InvalidDataException("The local copy status request is missing a valid state hash.");
         lock (RootLock(systemId))
         {
             string workspaceRoot = LocalWorkspaceRoot(systemId),

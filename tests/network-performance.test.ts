@@ -89,7 +89,7 @@ test('launcher discovery reuses one directory enumeration with file metadata', (
 test('compression stays in the protected local workspace and deletes its source only after ZIP verification', () => {
   assert.match(
     storage,
-    /if \(!IsLocalWorkspaceRoot\(systemId, root\)\) throw new InvalidOperationException\("Loose PDFs are compressed only in the protected local workspace/
+    /if \(!IsLocalWorkspaceRoot\(systemId, root\)\) throw new InvalidOperationException\("Loose PDFs are compressed only in the protected local copy/
   );
   const compression = storage.slice(
     storage.indexOf(
