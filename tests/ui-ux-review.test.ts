@@ -109,10 +109,8 @@ test('the storage message wraps to two lines, and the search hint fits its box',
 });
 
 test('dark mode keeps the storage, chart and hint buttons dark, and the due and overdue card edges visible', () => {
-  assert.match(
-    css,
-    /\.dark:is\(\.storage-health,\.compliance-trend,\.sideways-hint,\.directory-actions,\.directory-head \.filters,\.directory-pagination,\.action-menu>div\)button:not\(\.primary,\.selected,\.active\)\{background:var\(--tone-900\)/
-  );
+  assert.match(css, /\}button\{border:1px solid var\(--control-border\);background:var\(--control-bg\);/);
+  assert.match(css, /\.dark\{[^}]*--control-bg:var\(--tone-850\);/);
   assert.match(css, /\.dark \.stats \.due-soon\{border-top-color:var\(--due-line\)\}/);
   assert.match(css, /\.dark \.stats \.overdue-card\{border-top-color:var\(--bad-line\)\}/);
 });

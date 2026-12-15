@@ -30,7 +30,7 @@ test('Commit Session fills in while changes are waiting for the shared folder', 
   );
   assert.match(
     css,
-    /\.hero\{--focus:var\(--due-line\);--action:#fff;--action-hover:var\(--brand-100\);--on-action:var\(--brand-800\)\}/
+    /\.hero\{--focus:var\(--brand-200\);--action:#fff;--action-hover:var\(--brand-100\);--on-action:var\(--brand-800\)\}/
   );
 });
 
