@@ -19,6 +19,7 @@ import {
 import type {OutlookDraftSubjectTag} from '../notification-utils';
 import {batchLabel} from '../application/organization-batches';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
+import {StatusLine} from './StatusLine';
 
 type DraftRequest = (action: 'outlook-draft', init?: RequestInit) => Promise<Response>;
 
@@ -196,11 +197,7 @@ export function AllUsersEmail({
         ))}
       </div>
       {!batches.length && <p className="hint">No active user of {system.name} has a valid Official Email.</p>}
-      {status && (
-        <p className="renamer-message" aria-live="polite">
-          {status}
-        </p>
-      )}
+      <StatusLine message={status} />
       {error && (
         <p className="restore-warning" role="alert">
           {error}

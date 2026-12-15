@@ -57,6 +57,7 @@ import {newPendingEvidenceMove, type PendingEvidenceMove} from '../domain/pendin
 import {appendAudit, currentActor, rootFor, trackerWindow} from '../storage-session';
 import {storeEvidenceArtifact, validateManualEvidenceSelection} from '../evidence-storage';
 import {baseKinds, showOperationalError, uid, validEmail} from '../page-helpers';
+import {StatusLine} from './StatusLine';
 
 export function UserModal({
   user,
@@ -137,8 +138,8 @@ export function UserModal({
     requirementRows = useRef<Record<string, HTMLTableRowElement | null>>({}),
     [dragKind, setDragKind] = useState<string | null>(null),
     markSaved = useMarkSaved(),
-    identityRef = useRef<HTMLDivElement>(null),
-    exceptionRef = useRef<HTMLDivElement>(null),
+    identityRef = useRef<HTMLFormElement>(null),
+    exceptionRef = useRef<HTMLFormElement>(null),
     systemArchived = system.archived || trackerWindow().__trackerAccessMode === 'read-only',
     originalRequired = requiredKinds(user),
     newRequired = requiredKinds(draft),
@@ -779,11 +780,23 @@ export function UserModal({
         )}
       </div>
       {editingInfo && (
-        <div className="change-box identity-edit" ref={identityRef}>
+        <form
+          noValidate
+          className="change-box identity-edit"
+          ref={identityRef}
+          onSubmit={event => {
+            event.preventDefault();
+            if (!saving && identityDraft.last.trim() && identityDraft.first.trim() && identityDraft.organization.trim())
+              void saveIdentity();
+          }}
+        >
           <label>
-            Last Name
+            <span>
+              Last Name<span className="required-marker">(required)</span>
+            </span>
             <input
               required
+              aria-required="true"
               maxLength={100}
               disabled={draft.disabled}
               value={identityDraft.last}
@@ -791,9 +804,12 @@ export function UserModal({
             />
           </label>
           <label>
-            First Name
+            <span>
+              First Name<span className="required-marker">(required)</span>
+            </span>
             <input
               required
+              aria-required="true"
               maxLength={100}
               disabled={draft.disabled}
               value={identityDraft.first}
@@ -819,9 +835,12 @@ export function UserModal({
             />
           </label>
           <label className="span2">
-            Organization
+            <span>
+              Organization<span className="required-marker">(required)</span>
+            </span>
             <input
               required
+              aria-required="true"
               maxLength={200}
               list={`organization-options-${user.id}`}
               disabled={draft.disabled}
@@ -855,11 +874,17 @@ export function UserModal({
             </p>
           )}
           <div className="identity-edit-actions span2">
-            <button type="button" onClick={() => setEditingInfo(false)}>
+            <button
+              type="button"
+              onClick={() => {
+                markSaved(identityRef.current);
+                setEditingInfo(false);
+              }}
+            >
               Cancel
             </button>
             <button
-              type="button"
+              type="submit"
               className="primary"
               disabled={
                 saving ||
@@ -867,12 +892,11 @@ export function UserModal({
                 !identityDraft.first.trim() ||
                 !identityDraft.organization.trim()
               }
-              onClick={() => void saveIdentity()}
             >
               {saving ? 'Saving User Information…' : 'Save User Information'}
             </button>
           </div>
-        </div>
+        </form>
       )}
       <section className="record-section requirements" aria-labelledby="record-requirements">
         <h3 id="record-requirements">Requirements</h3>
@@ -1025,9 +1049,14 @@ export function UserModal({
                   {canExcept && exceptionOpen === k && (
                     <tr className="requirement-detail">
                       <td colSpan={4}>
-                        <div
+                        <form
+                          noValidate
                           className="change-box exception-form"
                           ref={exceptionRef}
+                          onSubmit={event => {
+                            event.preventDefault();
+                            if (!saving) void addException();
+                          }}
                           id="requirement-exception-form"
                           role="group"
                           aria-labelledby="requirement-exception-title"
@@ -1036,9 +1065,12 @@ export function UserModal({
                             Temporary Exception for {k}
                           </strong>
                           <label>
-                            Expiration
+                            <span>
+                              Expiration<span className="required-marker">(required)</span>
+                            </span>
                             <input
                               type="date"
+                              aria-required="true"
                               min={calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId))}
                               max={calendarDateYearsLater(
                                 calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId)),
@@ -1049,8 +1081,11 @@ export function UserModal({
                             />
                           </label>
                           <label>
-                            Approver
+                            <span>
+                              Approver<span className="required-marker">(required)</span>
+                            </span>
                             <input
+                              aria-required="true"
                               maxLength={200}
                               value={exceptionApprover}
                               onChange={e => setExceptionApprover(e.target.value)}
@@ -1058,8 +1093,11 @@ export function UserModal({
                             />
                           </label>
                           <label className="span2">
-                            Justification
+                            <span>
+                              Justification<span className="required-marker">(required)</span>
+                            </span>
                             <textarea
+                              aria-required="true"
                               maxLength={500}
                               value={exceptionReason}
                               onChange={e => setExceptionReason(e.target.value)}
@@ -1070,11 +1108,11 @@ export function UserModal({
                             <button type="button" onClick={() => closeExceptionForm(k, `Record ${k} Exception`)}>
                               Cancel
                             </button>
-                            <button type="button" disabled={saving} onClick={() => void addException()}>
+                            <button type="submit" className="primary" disabled={saving}>
                               Record Exception
                             </button>
                           </div>
-                        </div>
+                        </form>
                       </td>
                     </tr>
                   )}
@@ -1146,11 +1184,7 @@ export function UserModal({
             will be attached.
           </p>
         )}
-        {notificationStatus && (
-          <p className="renamer-message" aria-live="polite">
-            {notificationStatus}
-          </p>
-        )}
+        <StatusLine message={notificationStatus} />
       </section>
       {!systemArchived && (
         <section className="record-section account-changes" aria-labelledby="record-account-changes">
@@ -1341,7 +1375,7 @@ export function UserModal({
       </section>
       {/* One main button for the whole record, always in view, saying exactly what it will do. */}
       {!systemArchived && !deleteRequested && (
-        <div className="record-actions">
+        <div className="dialog-actions">
           <button className="primary" disabled={!complete || saving} onClick={() => void submit()}>
             {saving
               ? 'Validating and Storing…'

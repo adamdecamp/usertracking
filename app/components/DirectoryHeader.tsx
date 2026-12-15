@@ -217,6 +217,7 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
           aria-controls="more-directory-filters"
           disabled={moreActive > 0}
           title={moreActive > 0 ? 'Clear these filters or choose Reset Filters to hide them.' : undefined}
+          aria-describedby={moreActive > 0 ? 'more-filters-reason' : undefined}
           onClick={() => setMoreOpen(value => !value)}
         >
           {showMore ? 'Fewer Filters' : 'More Filters'}
@@ -305,6 +306,12 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             ))}
           </select>
         </div>
+      )}
+      {/* Shown on screen as well as in the tooltip, because a disabled button cannot be reached by keyboard. */}
+      {moreActive > 0 && (
+        <p className="hint more-filters-reason" id="more-filters-reason">
+          Clear these filters or choose Reset Filters to hide them.
+        </p>
       )}
       <div className="directory-subbar">
         <div className="column-chips" role="group" aria-label="Document Columns">

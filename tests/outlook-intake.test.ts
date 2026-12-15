@@ -348,7 +348,7 @@ test('the Outlook check lives in the operator-started Sync window and only in th
     /outlook=\{<OutlookIntakePanel systemId=\{effectiveSelected\} users=\{users\} noticePolicies=\{systems\.find\(item=>item\.id===effectiveSelected\)\?\.organizationNoticePolicies\} request=\{outlookRequest\(effectiveSelected\)\}\/>\}/
   );
   assert.match(page, /return root&&isPortableRoot\(root\)\?/);
-  assert.match(parts, /\{outlook\}<button className="primary full"/);
+  assert.match(parts, /:`Start \$\{syncModeLabel\(syncMode\)\}`\}<\/button>\{outlook\}<\/>/);
   const launcher = readSource(new URL('../portable-launcher/OutlookIntake.cs', import.meta.url), 'utf8');
   for (const forbidden of ['"Delete"', '"Move"', '"Send"', '"UnRead"', '"Save"'])
     assert.equal(

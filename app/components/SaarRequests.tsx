@@ -42,6 +42,8 @@ import {
 } from '../domain/saar-requests';
 import {saarStageLabels, type SaarFieldMap} from '../domain/saar-stages';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
+import {StatusLine} from './StatusLine';
+import {useMarkSaved} from './AccessibleModal';
 
 const failure = (caught: unknown, fallback: string) => (caught instanceof Error ? caught.message : fallback);
 const designations: SaarDesignationCode[] = ['MIL', 'CIV', 'CTR'];
@@ -166,7 +168,8 @@ export function SaarRequests({
       }
     })();
   };
-  const [showEnded, setShowEnded] = useState(false),
+  const markSaved = useMarkSaved(),
+    [showEnded, setShowEnded] = useState(false),
     [draft, setDraft] = useState<NewSaarRequest>(),
     [privilegedText, setPrivilegedText] = useState(''),
     [cancelling, setCancelling] = useState<{id: string; reason: string}>(),
@@ -213,6 +216,22 @@ export function SaarRequests({
           : []
     },
     problems = candidate ? newSaarRequestProblems(candidate) : [];
+  // Opening the start form puts the keyboard in its first field; closing it hands the keyboard back to the button
+  // that opened it, so focus never drops to the page behind the window.
+  const startForm = useRef<HTMLFormElement>(null),
+    startButton = useRef<HTMLButtonElement>(null),
+    draftOpen = !!draft,
+    draftWasOpen = useRef(false),
+    cancelRow = useRef<HTMLSpanElement>(null),
+    batchForm = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (draftOpen) {
+      const first = startForm.current?.querySelector<HTMLElement>('select, input, textarea');
+      first?.focus();
+      startForm.current?.scrollIntoView?.({block: 'nearest'});
+    } else if (draftWasOpen.current) startButton.current?.focus();
+    draftWasOpen.current = draftOpen;
+  }, [draftOpen]);
   const setPerson = (change: Partial<NewSaarRequest['person']>) =>
     setDraft(current => current && {...current, person: {...current.person, ...change}});
   const chooseUser = (id: string) => {
@@ -338,6 +357,7 @@ export function SaarRequests({
         });
         const started = result.outcomes.filter(item => item.started).length;
         setReceivedOutcomes(result.outcomes);
+        markSaved(batchForm.current);
         setReceivedBatch(undefined);
         setMessage(
           `Started ${started} of ${result.outcomes.length} SAAR request${result.outcomes.length === 1 ? '' : 's'}.`
@@ -349,7 +369,9 @@ export function SaarRequests({
       }
     })();
   };
+  // The start form is done once it is started or cancelled, so its fields no longer count as unsaved entries.
   const closeDraft = () => {
+    markSaved(startForm.current);
     setDraft(undefined);
     setReceived(undefined);
     setPrivilegedText('');
@@ -479,22 +501,27 @@ export function SaarRequests({
         `SAAR REQUEST CANCELLED: ${saarRequestLabel(ended)}; ${ended.endReason}`,
         `The SAAR request for ${saarRequestLabel(ended)} is cancelled.`
       )
-    )
+    ) {
+      markSaved(cancelRow.current);
       setCancelling(undefined);
+    }
   };
   return (
     <section className="saar-requests" aria-label="SAAR Requests">
+      <p className="eyebrow">User Administration</p>
+      <h2>SAAR Requests</h2>
       <p className="hint">
         Each SAAR request shows the signature it waits on and for how long. Signers sign in their own PDF reader; RAPTOR
         never signs. When another organization creates the account, the request waits for that organization to return
         the completed SAAR.
       </p>
-      {canWrite && send && formProblem && <p className="hint">{formProblem}</p>}
-      {message && (
-        <p className="hint" role="status">
-          {message}
+      {/* Also the reason the SAAR file buttons are disabled, which their tooltip alone cannot give a keyboard user. */}
+      {canWrite && send && formProblem && (
+        <p className="hint" id="saar-form-problem">
+          {formProblem}
         </p>
       )}
+      <StatusLine className="hint" message={message} />
       {error && (
         <p className="restore-warning" role="alert">
           {error}
@@ -521,6 +548,7 @@ export function SaarRequests({
       <div className="directory-actions">
         {canWrite && !draft && (
           <button
+            ref={startButton}
             type="button"
             className="primary"
             disabled={busy}
@@ -553,6 +581,7 @@ export function SaarRequests({
                   ? 'Choose one or more SAARs that reached you signed; several open a review of all of them'
                   : 'Set up the DD 2875 form in System Tools first'
               }
+              aria-describedby={!map && formProblem ? 'saar-form-problem' : undefined}
               onClick={() => receivedInput.current?.click()}
             >
               Start from Received SAAR…
@@ -579,6 +608,7 @@ export function SaarRequests({
                   ? 'Choose one or more signed SAARs; each goes to the open request with its email'
                   : 'Set up the DD 2875 form in System Tools first'
               }
+              aria-describedby={!map && formProblem ? 'saar-form-problem' : undefined}
               onClick={() => returnedInput.current?.click()}
             >
               Add Returned SAARs…
@@ -590,13 +620,14 @@ export function SaarRequests({
             Check Ingested SAARs
           </button>
         )}
-        <label>
+        <label data-ignore-unsaved>
           <input type="checkbox" checked={showEnded} onChange={event => setShowEnded(event.target.checked)} /> Show
           closed and cancelled
         </label>
       </div>
       {canWrite && draft && (
         <form
+          ref={startForm}
           className="saar-request-start"
           aria-label="Start SAAR Request"
           onSubmit={event => {
@@ -604,7 +635,7 @@ export function SaarRequests({
             void start();
           }}
         >
-          <h4>{received ? 'Start from Received SAAR' : 'Start SAAR Request'}</h4>
+          <h3>{received ? 'Start from Received SAAR' : 'Start SAAR Request'}</h3>
           {received && (
             <p className="hint">
               {received.filename}: signed{' '}
@@ -643,16 +674,22 @@ export function SaarRequests({
               </select>
             </label>
             <label>
-              <span>Last Name</span>
+              <span>
+                Last Name<span className="required-marker">(required)</span>
+              </span>
               <input
+                aria-required="true"
                 value={draft.person.last}
                 maxLength={100}
                 onChange={event => setPerson({last: event.target.value})}
               />
             </label>
             <label>
-              <span>First Name</span>
+              <span>
+                First Name<span className="required-marker">(required)</span>
+              </span>
               <input
+                aria-required="true"
                 value={draft.person.first}
                 maxLength={100}
                 onChange={event => setPerson({first: event.target.value})}
@@ -667,9 +704,12 @@ export function SaarRequests({
               />
             </label>
             <label>
-              <span>Organization</span>
+              <span>
+                Organization<span className="required-marker">(required)</span>
+              </span>
               <select
                 aria-label="Organization"
+                aria-required="true"
                 value={draft.person.organization}
                 onChange={event => setPerson({organization: event.target.value})}
               >
@@ -682,8 +722,11 @@ export function SaarRequests({
               </select>
             </label>
             <label>
-              <span>Official Email</span>
+              <span>
+                Official Email<span className="required-marker">(required)</span>
+              </span>
               <input
+                aria-required="true"
                 type="email"
                 value={draft.person.email}
                 maxLength={254}
@@ -692,9 +735,12 @@ export function SaarRequests({
               />
             </label>
             <label>
-              <span>MIL / CIV / CTR</span>
+              <span>
+                MIL / CIV / CTR<span className="required-marker">(required)</span>
+              </span>
               <select
                 aria-label="MIL / CIV / CTR"
+                aria-required="true"
                 value={draft.person.designation}
                 onChange={event => setPerson({designation: event.target.value as SaarDesignationCode})}
               >
@@ -721,9 +767,12 @@ export function SaarRequests({
             </label>
             {draft.accountType === 'Privileged' && (
               <label>
-                <span>Privileged Types</span>
+                <span>
+                  Privileged Types<span className="required-marker">(required)</span>
+                </span>
                 <input
                   aria-label="Privileged Types"
+                  aria-required="true"
                   placeholder="Admin, CM"
                   value={privilegedText}
                   maxLength={2000}
@@ -749,9 +798,12 @@ export function SaarRequests({
             </label>
             {draft.delegatedTo && (
               <label>
-                <span>Delegated Organization</span>
+                <span>
+                  Delegated Organization<span className="required-marker">(required)</span>
+                </span>
                 <select
                   aria-label="Delegated Organization"
+                  aria-required="true"
                   value={draft.delegatedTo.organization}
                   onChange={event =>
                     setDraft({
@@ -777,9 +829,12 @@ export function SaarRequests({
             )}
             {draft.delegatedTo && (
               <label>
-                <span>Return Email</span>
+                <span>
+                  Return Email<span className="required-marker">(required)</span>
+                </span>
                 <input
                   aria-label="Return Email"
+                  aria-required="true"
                   type="email"
                   value={draft.delegatedTo.email}
                   maxLength={254}
@@ -794,9 +849,12 @@ export function SaarRequests({
             )}
           </div>
           <label className="wide">
-            <span>Justification for Access</span>
+            <span>
+              Justification for Access<span className="required-marker">(required)</span>
+            </span>
             <textarea
               aria-label="Justification for Access"
+              aria-required="true"
               value={draft.justification}
               maxLength={2000}
               rows={3}
@@ -810,12 +868,12 @@ export function SaarRequests({
               ))}
             </ul>
           )}
-          <div className="directory-actions">
-            <button type="submit" className="primary" disabled={busy || problems.length > 0}>
-              {busy ? 'Saving…' : 'Start Request'}
-            </button>
+          <div className="form-actions">
             <button type="button" disabled={busy} onClick={closeDraft}>
               Cancel
+            </button>
+            <button type="submit" className="primary" disabled={busy || problems.length > 0}>
+              {busy ? 'Saving…' : 'Start Request'}
             </button>
           </div>
         </form>
@@ -828,7 +886,11 @@ export function SaarRequests({
           contacts={system.organizationContacts ?? []}
           busy={busy}
           onStart={startBatch}
-          onCancel={() => setReceivedBatch(undefined)}
+          onCancel={() => {
+            markSaved(batchForm.current);
+            setReceivedBatch(undefined);
+          }}
+          formRef={batchForm}
         />
       )}
       {canWrite && send && map && !receivedBatch && (
@@ -867,7 +929,7 @@ export function SaarRequests({
               <th scope="col">Started</th>
               {canWrite && (
                 <th scope="col">
-                  <span className="sr-only">Actions</span>
+                  <span className="visually-hidden">Actions</span>
                 </th>
               )}
             </tr>
@@ -956,7 +1018,7 @@ export function SaarRequests({
                         ))}
                       {request.status === 'open' &&
                         (cancelling?.id === request.id ? (
-                          <span className="directory-actions">
+                          <span className="directory-actions" ref={cancelRow}>
                             <input
                               aria-label={`Reason for cancelling ${saarRequestLabel(request)}`}
                               placeholder="Reason"
@@ -966,22 +1028,32 @@ export function SaarRequests({
                             />
                             <button
                               type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                markSaved(cancelRow.current);
+                                setCancelling(undefined);
+                              }}
+                            >
+                              Keep Request
+                            </button>
+                            <button
+                              type="button"
                               disabled={busy || !cancelling.reason.trim()}
                               onClick={() => void cancel()}
                             >
                               Cancel Request
-                            </button>
-                            <button type="button" disabled={busy} onClick={() => setCancelling(undefined)}>
-                              Keep
                             </button>
                           </span>
                         ) : (
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => setCancelling({id: request.id, reason: ''})}
+                            onClick={() => {
+                              markSaved(cancelRow.current);
+                              setCancelling({id: request.id, reason: ''});
+                            }}
                           >
-                            Cancel…
+                            Cancel Request…
                           </button>
                         ))}
                     </td>

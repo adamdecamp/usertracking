@@ -18,6 +18,7 @@ import {
 import {warnAuditFailure} from '../system-storage';
 import {unarchiveEvidenceBatch} from '../evidence-storage';
 import {CleanupPagination} from './CleanupPagination';
+import {StatusLine} from './StatusLine';
 
 export function EvidenceUnarchiveModal({
   system,
@@ -144,7 +145,7 @@ export function EvidenceUnarchiveModal({
   }
   return (
     <>
-      <p className="eyebrow">Operator-Initiated Correction</p>
+      <p className="eyebrow">User Administration</p>
       <h2>Unarchive Evidence</h2>
       <p className="hint">
         Choose a folder in <b>{system.name}</b> to find every ZIP in it and its subfolders, or choose ZIP files one by
@@ -210,15 +211,15 @@ export function EvidenceUnarchiveModal({
             ))}
           </div>
           <CleanupPagination {...paged} onPage={setPage} />
+        </>
+      )}
+      <StatusLine message={message} />
+      {items.length > 0 && (
+        <div className="dialog-actions">
           <button className="primary full" disabled={busy || !selected.length} onClick={() => void apply()}>
             {busy ? 'Working…' : `Unarchive ${selected.length} Selected File${selected.length === 1 ? '' : 's'}`}
           </button>
-        </>
-      )}
-      {message && (
-        <p className="renamer-message" aria-live="polite">
-          {message}
-        </p>
+        </div>
       )}
     </>
   );

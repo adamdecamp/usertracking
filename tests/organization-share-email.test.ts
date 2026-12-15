@@ -159,13 +159,10 @@ test('each organization gets its own Status File with its active and disabled us
 
 test('Share with Organizations emails each organization the CSV or Status File as its own audited draft', () => {
   const share = read('../app/components/ShareWithOrganizationsModal.tsx');
-  assert.equal(
-    (share.match(/>Email Each Organization<\/button>/g) ?? []).length,
-    3,
-    'PDF, CSV, and Status File each offer it'
-  );
-  assert.match(share, /onClick=\{\(\)=>void emailEach\('csv'\)\}>Email Each Organization/);
-  assert.match(share, /onClick=\{\(\)=>void emailEach\('status'\)\}>Email Each Organization/);
+  // PDF, CSV, and Status File each offer it, and each button names what it sends.
+  assert.match(share, /onClick=\{\(\)=>onPdf\(chosen,true\)\}>Email PDF to Each Organization<\/button>/);
+  assert.match(share, /onClick=\{\(\)=>void emailEach\('csv'\)\}>Email CSV to Each Organization<\/button>/);
+  assert.match(share, /onClick=\{\(\)=>void emailEach\('status'\)\}>Email Status File to Each Organization<\/button>/);
   assert.match(share, /const emailPositions=\['ISSM','ISSO'\]/);
   assert.match(
     share,

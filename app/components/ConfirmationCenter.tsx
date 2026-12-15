@@ -3,7 +3,14 @@
 import {useEffect, useState} from 'react';
 import {AccessibleModal} from './AccessibleModal';
 
-type ConfirmationRequest = {title: string; summary: string; items?: string[]; confirmLabel?: string; danger?: boolean};
+type ConfirmationRequest = {
+  title: string;
+  summary: string;
+  items?: string[];
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+};
 type PendingConfirmation = ConfirmationRequest & {resolve: (value: boolean) => void};
 type Listener = (request: PendingConfirmation) => void;
 const listeners = new Set<Listener>();
@@ -47,7 +54,7 @@ export function ConfirmationCenter() {
       )}
       <div className="confirmation-actions">
         <button type="button" onClick={() => finish(false)}>
-          Cancel
+          {pending.cancelLabel ?? 'Cancel'}
         </button>
         <button type="button" className={pending.danger ? 'danger-button' : 'primary'} onClick={() => finish(true)}>
           {pending.confirmLabel ?? 'Continue'}

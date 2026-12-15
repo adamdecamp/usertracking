@@ -105,6 +105,8 @@ export function SaarFormSetup({
     problems = chosen ? saarFieldMapProblems(map, fieldNames) : [];
   return (
     <section className="saar-form-setup" aria-label="DD 2875 Form">
+      <p className="eyebrow">System Tools</p>
+      <h2>DD 2875 Form</h2>
       <p className="hint">
         RAPTOR attaches this blank DD 2875 to the first draft of a SAAR request, checks that returned copies are this
         form, and tracks each signature stage from the signature field chosen for it. Use the current official form.
@@ -165,7 +167,7 @@ export function SaarFormSetup({
           </div>
           {chosen && (
             <>
-              <h4>Signature Fields in {chosen.name}</h4>
+              <h3>Signature Fields in {chosen.name}</h3>
               <p className="hint">
                 Choose the signature field each stage signs. Suggestions come from your form&apos;s field names; check
                 each one against the form. Signing order follows the form, with Part IV last.
@@ -206,7 +208,10 @@ export function SaarFormSetup({
                   ))}
                 </ul>
               )}
-              <div className="directory-actions">
+              <div className="form-actions">
+                <button type="button" disabled={busy} onClick={() => setChosen(undefined)}>
+                  Cancel
+                </button>
                 <button
                   type="button"
                   className="primary"
@@ -214,9 +219,6 @@ export function SaarFormSetup({
                   onClick={() => void save()}
                 >
                   {busy ? 'Saving…' : 'Save DD 2875 Form'}
-                </button>
-                <button type="button" disabled={busy} onClick={() => setChosen(undefined)}>
-                  Cancel
                 </button>
               </div>
             </>

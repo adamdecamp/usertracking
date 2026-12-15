@@ -94,16 +94,19 @@ export function OperatorIdentityGate({
 export function AccessModeGate({
   onReadOnly,
   onFull,
-  onOpenSnapshot
+  onOpenSnapshot,
+  blocked = false
 }: {
   onReadOnly: () => void;
   onFull: () => void;
   onOpenSnapshot: (file: File) => void | Promise<void>;
+  /** A window open above this screen (the status file passphrase) holds the keyboard until it closes. */
+  blocked?: boolean;
 }) {
   const firstAction = useRef<HTMLButtonElement>(null),
     screen = useRef<HTMLDivElement>(null),
     interactive = useInteractive();
-  useFocusTrap(screen);
+  useFocusTrap(screen, !blocked);
   useEffect(() => {
     if (interactive) firstAction.current?.focus();
   }, [interactive]);

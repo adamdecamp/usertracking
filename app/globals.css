@@ -418,6 +418,7 @@ td {
   color: var(--brand-300);
 }
 td small,
+.directory .table-wrap tbody th[scope='row'] small,
 .system-list small,
 .record-name span,
 .archive-card small {
@@ -546,6 +547,7 @@ td small,
 }
 .add-system {
   grid-template-columns: 1fr 1fr;
+  align-items: end;
 }
 .archive-card {
   border: 1px solid var(--tone-150);
@@ -857,6 +859,10 @@ td small,
 .session-lock small {
   display: block;
   color: var(--ink-muted);
+}
+/* The status file passphrase opens from the access screen, so it sits above that screen. */
+.passphrase-backdrop {
+  z-index: 75;
 }
 .access-mode-gate {
   position: fixed;
@@ -1810,6 +1816,20 @@ td small,
   overflow: hidden;
   padding: 16px;
   border-radius: 0;
+}
+/* Document Renamer fills the window: the list takes what room is left, so its Rename button always stays on screen. */
+.renamer-modal {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.renamer-modal > * {
+  flex: none;
+}
+.renamer-modal > .renamer-list {
+  flex: 1 1 auto;
+  min-height: 120px;
+  max-height: none;
 }
 .evidence-modal > .close {
   position: absolute;
@@ -3092,6 +3112,7 @@ summary:focus-visible,
     .operation-history-list article > span,
     .audit-list code,
     td small,
+    .directory .table-wrap tbody th[scope='row'] small,
     .directory-pagination span
   ) {
   color: var(--tone-300);
@@ -3166,7 +3187,8 @@ summary:focus-visible,
 .system-time-zone select {
   width: 100%;
 }
-.time-zone-field {
+.time-zone-field,
+.passphrase-field {
   display: block;
   margin: 18px 0 6px;
   font-weight: 700;
@@ -3307,6 +3329,9 @@ summary:focus-visible,
 }
 .more-filters {
   margin-top: 8px;
+}
+.more-filters-reason {
+  margin: 6px 0 0;
 }
 .share-options {
   display: grid;
@@ -3553,12 +3578,25 @@ label {
 .status {
   white-space: nowrap;
 }
+/* The user's cell heads its row for screen readers (th scope=row) but looks like the other cells. */
+.directory .table-wrap tbody th[scope='row'] {
+  padding: 15px 12px;
+  border-bottom: 1px solid var(--tone-100);
+  vertical-align: top;
+  text-align: left;
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
+}
 @media (max-width: 1280px) {
   .directory .table-wrap th {
     padding: 10px 8px;
     letter-spacing: 0.04em;
   }
-  .directory .table-wrap td {
+  .directory .table-wrap td,
+  .directory .table-wrap tbody th[scope='row'] {
     padding: 11px 8px;
   }
   .directory .table-wrap th:nth-child(1),
@@ -4332,20 +4370,83 @@ label.checkbox input {
 .record-history > :not(summary) {
   margin-bottom: 12px;
 }
-/* The one main button, always in view at the bottom of the window. */
-.record-actions {
+/* The one main button, always in view at the bottom of a long window, with any line that says what it still needs.
+   It is the window's last child; the surface token gives it the window's own background in both schemes. */
+.dialog-actions {
   position: sticky;
   bottom: -28px;
   z-index: 1;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
+  gap: 10px;
   margin: 22px -28px -28px;
   padding: 14px 28px;
-  background: #fff;
+  background: var(--surface);
   border-top: 1px solid var(--rule);
 }
-.dark .record-actions {
-  background: var(--tone-900);
+.dialog-actions > .add-user-blockers {
+  flex-basis: 100%;
+  margin: 0;
+}
+/* Buttons of a form or a choice: secondary first, the main one last, at the right, as in the confirmation window. */
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+/* The result of a button in a window: a success reads as a status, a failure as an alert in the Overdue colour. */
+.dialog-message {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border-left: 4px solid var(--rule);
+  font-size: var(--text-xs);
+  color: var(--ink);
+  background: var(--tone-50);
+}
+.dialog-message.ok {
+  border-left-color: var(--ok-line);
+  background: var(--ok-bg);
+}
+.dialog-message.error {
+  border-left-color: var(--bad-line);
+  background: var(--bad-bg);
+  color: var(--bad);
+}
+.dark .dialog-message {
+  background: var(--tone-950);
+}
+.dark .dialog-message.ok {
+  background: var(--ok-bg);
+}
+.dark .dialog-message.error {
+  background: var(--bad-bg);
+}
+/* An empty status line stays on the page, because screen readers watch it for its next message, but takes no room. */
+.renamer-message:empty,
+.hint[aria-live]:empty,
+.dialog-message:empty {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+/* Marks a field that must be filled in before the form can be saved. */
+.required-marker {
+  margin-left: 4px;
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+.field-problem {
+  display: block;
+  margin-top: 4px;
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--bad);
 }
 .danger-zone > .hint:first-child {
   margin-top: 0;

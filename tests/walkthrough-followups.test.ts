@@ -46,9 +46,10 @@ test('the user list fits more columns at laptop width and keeps status badges on
 });
 
 test('fields that had no accessible name are named for screen readers', () => {
-  assert.match(page, /placeholder="System Name" aria-label="System Name"/);
-  assert.match(page, /placeholder="System Type" aria-label="System Type"/);
-  assert.match(page, /placeholder="Organization" aria-label="System Organization"/);
+  // The set-up fields have visible labels, like the Edit System form, instead of placeholders that vanish on typing.
+  assert.match(page, /<label><span>System Name<span className="required-marker">\(required\)<\/span><\/span><input/);
+  assert.match(page, /<label><span>System Type<span className="required-marker">\(required\)<\/span><\/span><input/);
+  assert.match(page, /<label>Organization<input maxLength=\{200\} value=\{org\}/);
   assert.match(read('../app/components/OrganizationsModal.tsx'), /aria-label="New Organization Name"/);
   assert.match(
     read('../app/components/OperatorDashboardHeader.tsx'),

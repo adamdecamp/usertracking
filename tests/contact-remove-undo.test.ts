@@ -34,10 +34,13 @@ test('Undo restores the same contact and is offered only until the next change',
     contacts,
     /const save=async\(next:OrganizationContact\[\],done:string\)=>\{setBusy\(true\);setError\(''\);try\{/
   );
-  assert.match(contacts, /const startAdd=\(\)=>\{setError\(''\);setStatus\(''\);setRemoved\(undefined\);/);
   assert.match(
     contacts,
-    /const startEdit=\(contact:OrganizationContact\)=>\{setError\(''\);setStatus\(''\);setRemoved\(undefined\);/
+    /const startAdd=\(\)=>\{rememberOpener\(\);setError\(''\);setStatus\(''\);setRemoved\(undefined\);/
+  );
+  assert.match(
+    contacts,
+    /const startEdit=\(contact:OrganizationContact\)=>\{rememberOpener\(\);setError\(''\);setStatus\(''\);setRemoved\(undefined\);/
   );
   assert.match(
     contacts,
@@ -48,9 +51,9 @@ test('Undo restores the same contact and is offered only until the next change',
 test('Undo is never offered in Read-Only Access and takes keyboard focus', () => {
   assert.match(
     contacts,
-    /\{removed&&!readOnly&&<> <button type="button" ref=\{undoRef\} disabled=\{busy\} onClick=\{\(\)=>void undoRemove\(\)\}>Undo<\/button><\/>\}/
+    /\{status&&removed&&!readOnly&&<> <button type="button" ref=\{undoRef\} disabled=\{busy\} onClick=\{\(\)=>void undoRemove\(\)\}>Undo<\/button><\/>\}/
   );
-  assert.match(contacts, /<p className="renamer-message" aria-live="polite" ref=\{statusRef\} tabIndex=\{-1\}>/);
+  assert.match(contacts, /<p className="dialog-message ok" role="status" ref=\{statusRef\} tabIndex=\{-1\}>/);
   assert.match(contacts, /useEffect\(\(\)=>\{if\(removed\)undoRef\.current\?\.focus\(\)\},\[removed\]\)/);
 });
 

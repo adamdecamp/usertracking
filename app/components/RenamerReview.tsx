@@ -212,7 +212,11 @@ function AliasOrganizationInput({alias, onSave}: {alias: RecognitionAlias; onSav
       onBlur={commit}
       onKeyDown={event => {
         if (event.key === 'Enter') event.currentTarget.blur();
-        else if (event.key === 'Escape') setDraft(alias.organization);
+        else if (event.key === 'Escape') {
+          // Escape undoes this field only; stopping it here keeps the Document Renamer window from closing too.
+          event.stopPropagation();
+          setDraft(alias.organization);
+        }
       }}
     />
   );

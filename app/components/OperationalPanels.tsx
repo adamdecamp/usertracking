@@ -11,6 +11,7 @@ import type {ReconciliationIssue} from '../workflow-utils';
 import type {OperatorDirectoryEntry} from '../infrastructure/portable-contracts';
 import type {CatalogRecoveryStatus, RecoveryCenterController, RecoveryStatus} from './useRecoveryCenter';
 import {AccessibleModal} from './AccessibleModal';
+import {StatusLine} from './StatusLine';
 
 type AuditView = {
   healthy: boolean;
@@ -202,7 +203,7 @@ export function ReconciliationModal({
   const high = issues.filter(issue => issue.severity === 'High').length;
   return (
     <>
-      <p className="eyebrow">System Folder Integrity</p>
+      <p className="eyebrow">Reports &amp; Oversight</p>
       <h2>Reconciliation Center</h2>
       <p className="hint">
         Checks evidence listed in the records for the same filename in more than one place, duplicate users or email
@@ -244,11 +245,7 @@ export function ReconciliationModal({
           <button type="button" className="primary full" disabled={reportGenerating} onClick={onGenerateReport}>
             {reportGenerating ? 'Generating Reconciliation Report…' : 'Generate PDF Report'}
           </button>
-          {reportStatus && (
-            <p className="renamer-message" aria-live="polite">
-              {reportStatus}
-            </p>
-          )}
+          <StatusLine message={reportStatus} />
           <div className="reconciliation-list">
             {issues.map(issue => (
               <article key={issue.id} className={issue.severity.toLowerCase()}>
@@ -291,7 +288,7 @@ export function AuditLogModal({
 }) {
   return (
     <>
-      <p className="eyebrow">Read-Only Audit Evidence</p>
+      <p className="eyebrow">Reports &amp; Oversight</p>
       <h2>Audit Log</h2>
       <p className="hint">
         The whole log is checked for tampering before entries are shown. Viewing the log does not add an audit entry.
@@ -362,7 +359,7 @@ export function OperatorDirectoryModal({
 }) {
   return (
     <>
-      <p className="eyebrow">Verified Operator Identities</p>
+      <p className="eyebrow">User Administration</p>
       <h2>Operator Directory</h2>
       <p className="hint">
         Names and Windows IDs come from this system&apos;s verified audit log. This list cannot be edited.

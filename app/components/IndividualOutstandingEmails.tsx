@@ -4,6 +4,7 @@ import {useState} from 'react';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
 import type {NotificationIssue} from '../notification-utils';
 import {individualOutstandingDrafts} from '../application/outstanding-requirements';
+import {StatusLine} from './StatusLine';
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
@@ -109,11 +110,7 @@ export function IndividualOutstandingEmails({
             : ''}
         </p>
       )}
-      {status && (
-        <p className="renamer-message" aria-live="polite">
-          {status}
-        </p>
-      )}
+      <StatusLine message={status} />
     </section>
   );
 }

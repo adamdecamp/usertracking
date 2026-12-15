@@ -1,6 +1,6 @@
 'use client';
 
-import {useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {useMarkSaved} from './AccessibleModal';
 import {requestConfirmation} from './ConfirmationCenter';
 import {
@@ -34,7 +34,20 @@ export function OrganizationNoticePolicies({
     [error, setError] = useState(''),
     [status, setStatus] = useState(''),
     markSaved = useMarkSaved(),
-    formRef = useRef<HTMLDivElement>(null);
+    formRef = useRef<HTMLFormElement>(null),
+    statusRef = useRef<HTMLParagraphElement>(null),
+    opener = useRef<HTMLElement | null>(null),
+    draftOpen = !!draft,
+    draftWasOpen = useRef(false);
+  // The form opens below the whole list, so it is scrolled to and its field takes the keyboard; closing it hands
+  // the keyboard back to the organization's button, or to the status line when that button is gone.
+  useEffect(() => {
+    if (draftOpen) {
+      formRef.current?.querySelector<HTMLInputElement>('input')?.focus();
+      formRef.current?.scrollIntoView?.({block: 'nearest'});
+    } else if (draftWasOpen.current) (opener.current?.isConnected ? opener.current : statusRef.current)?.focus();
+    draftWasOpen.current = draftOpen;
+  }, [draftOpen]);
   const allOrganizations = Array.from(new Set([...organizations, ...policies.map(policy => policy.organization)])).sort(
     (left, right) => left.localeCompare(right)
   );
@@ -55,6 +68,7 @@ export function OrganizationNoticePolicies({
   };
   const start = (organization: string) => {
     const policy = noticePolicyFor(policies, organization);
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setError('');
     setStatus('');
     setDraft({organization, emails: policy?.groupEmails.join('; ') ?? '', existing: !!policy});
@@ -134,11 +148,23 @@ export function OrganizationNoticePolicies({
         })}
       </div>
       {draft && !readOnly && (
-        <div className="organization-contact-form" ref={formRef}>
+        <form
+          noValidate
+          className="organization-contact-form"
+          ref={formRef}
+          onSubmit={event => {
+            event.preventDefault();
+            if (!busy) submit();
+          }}
+        >
           <div className="form-grid">
             <label>
-              Group Email for {draft.organization}
+              <span>
+                Group Email for {draft.organization}
+                <span className="required-marker">(required)</span>
+              </span>
               <input
+                aria-required="true"
                 value={draft.emails}
                 placeholder="org-accounts@example.mil"
                 maxLength={noticePolicyLimits.emails * (noticePolicyLimits.email + 2)}
@@ -149,23 +175,29 @@ export function OrganizationNoticePolicies({
               </small>
             </label>
           </div>
-          <div className="directory-actions">
-            <button type="button" disabled={busy} onClick={() => setDraft(undefined)}>
+          <div className="form-actions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                markSaved(formRef.current);
+                setDraft(undefined);
+              }}
+            >
               Cancel
             </button>
-            <button type="button" className="primary" disabled={busy} onClick={submit}>
+            <button type="submit" className="primary" disabled={busy}>
               {draft.existing ? 'Save Group Email' : 'Stop Direct Email'}
             </button>
           </div>
-        </div>
+        </form>
       )}
-      {status && (
-        <p className="renamer-message" aria-live="polite">
-          {status}
-        </p>
-      )}
+      {/* Always on the page, empty until there is news, so a screen reader hears the line when it is filled. */}
+      <p className="dialog-message ok" role="status" ref={statusRef} tabIndex={-1}>
+        {status}
+      </p>
       {error && (
-        <p className="restore-warning" role="alert">
+        <p className="dialog-message error" role="alert">
           {error}
         </p>
       )}

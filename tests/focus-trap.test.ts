@@ -84,7 +84,7 @@ test('the focus trap keeps Tab and focus on the newest screen and its notificati
   );
   assert.match(
     modal,
-    /const area=document\.querySelector<HTMLElement>\('\.notification-center'\),active=document\.activeElement,inNotes=!!area&&area\.contains\(active\);if\(!dialog\.contains\(active\)&&!inNotes\)return;/
+    /const area=document\.querySelector<HTMLElement>\('\.notification-center'\),active=document\.activeElement,inNotes=!!area&&area\.contains\(active\);(?:\/\/[^\n]*\n)?if\(active instanceof HTMLElement&&active!==document\.body&&!dialog\.contains\(active\)&&active\.closest\('\[aria-modal="true"\]'\)\)return;if\(!dialog\.contains\(active\)&&!inNotes\)\{const own=visibleControls\(dialog\);event\.preventDefault\(\);\(\(event\.shiftKey\?own\.at\(-1\):own\[0\]\)\?\?dialog\)\.focus\(\);return\}/
   );
   assert.match(
     modal,
@@ -117,7 +117,13 @@ test('the focus trap keeps Tab and focus on the newest screen and its notificati
     'LegacyWorkspaceRecoveryPanel.tsx',
     'ReadOnlyRecoveryPanel.tsx'
   ])
-    assert.doesNotMatch(read(name), /useFocusTrap\(\w+,[^)]/, `${name} must be answered, so Escape does nothing there`);
+    // A screen may pause its trap while a window above it is open (the access gate under the passphrase window), but
+    // it never gets an Escape action, the third argument.
+    assert.doesNotMatch(
+      read(name),
+      /useFocusTrap\(\w+,[^,)]*,/,
+      `${name} must be answered, so Escape does nothing there`
+    );
   assert.match(
     trap,
     /if\(!inScreen&&!inNotes\)\{stay\(event\.shiftKey\?items\[items\.length-1\]:items\[0\]\);return\}/,

@@ -9,6 +9,6 @@ test('a duplicate organization name is reported with the existing folder name', 
   // Typing "gov" when GOV exists said "gov already exists"; the message names the folder the operator will find.
   assert.match(
     modal,
-    /const existing=organizations\.find\(value=>value\.toUpperCase\(\)===requested\.toUpperCase\(\)\);if\(existing\)\{setMessage\(`\$\{existing\} already exists in the Organizations folder\.`\);return\}/
+    /const existing=organizations\.find\(value=>value\.toUpperCase\(\)===requested\.toUpperCase\(\)\);if\(existing\)\{setMessage\(`\$\{existing\} already exists in the Organizations folder\.`,'error'\);return\}/
   );
 });

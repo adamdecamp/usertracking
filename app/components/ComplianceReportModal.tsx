@@ -10,6 +10,7 @@ import {daysOverdueFor, exceptionFor, requiredKinds, statusFor} from '../user-st
 import {applicationVersion, complianceRuleSetVersion} from '../version';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
 import {OrganizationEmailOptions} from './OrganizationEmailOptions';
+import {useMarkSaved} from './AccessibleModal';
 import {
   organizationEmailPlan,
   organizationReportBody,
@@ -53,6 +54,7 @@ export function ComplianceReportModal({
     [reportingDate, setReportingDate] = useState(today),
     [generating, setGenerating] = useState(false),
     [result, setResult] = useState<{filename: string; sha256: string; drafts?: number} | null>(null),
+    markSaved = useMarkSaved(),
     [emailing, setEmailing] = useState(preset?.emailing ?? false),
     [positions, setPositions] = useState(['ISSM', 'ISSO']),
     availableOrganizations = Array.from(
@@ -270,6 +272,8 @@ export function ComplianceReportModal({
         }
       }
       setResult({filename, sha256: reportHash, ...(emailing ? {drafts: opened} : {})});
+      // The report is made from every choice in this window, so nothing in it is left unsaved.
+      markSaved();
       onProcessing({
         title: 'Compliance Snapshot',
         phase: 'Report Complete',
@@ -311,13 +315,14 @@ export function ComplianceReportModal({
   }
   return (
     <>
-      <p className="eyebrow">Audit Reporting</p>
+      <p className="eyebrow">Reports &amp; Oversight</p>
       <h2>Compliance Snapshot</h2>
       <p className="hint">
         Choose the reporting date and organizations. Disabled users are left out. Each PDF is stored with its SHA-256
         checksum in the system&apos;s Reports folder and, unless you email each organization, also downloaded.
       </p>
-      <div className="form-grid">
+      {/* The date and organizations choose what the report covers; they are not entries that closing would lose. */}
+      <div className="form-grid" data-ignore-unsaved>
         <label>
           Reporting Date
           <input
@@ -341,7 +346,7 @@ export function ComplianceReportModal({
           Clear
         </button>
       </div>
-      <div className="check-grid" role="group" aria-label="Organizations to Report">
+      <div className="check-grid" role="group" aria-label="Organizations to Report" data-ignore-unsaved>
         {availableOrganizations.map(organization => (
           <label key={organization}>
             <input
@@ -371,24 +376,6 @@ export function ComplianceReportModal({
           Organization{selectedOrganizations.length === 1 ? '' : 's'}
         </span>
       </div>
-      <button
-        className="primary full"
-        disabled={
-          generating ||
-          !systemIds.length ||
-          !selectedOrganizations.length ||
-          !usersInScope.length ||
-          !reportingDate ||
-          (emailing && !emailable.length)
-        }
-        onClick={() => void generate()}
-      >
-        {generating
-          ? 'Generating and Storing…'
-          : emailing
-            ? `Generate and Open ${emailable.length} Outlook Draft${emailable.length === 1 ? '' : 's'}`
-            : 'Generate Compliance Snapshot'}
-      </button>
       {result &&
         (result.drafts === undefined ? (
           <p className="hint">
@@ -404,6 +391,26 @@ export function ComplianceReportModal({
             Review each draft before sending. Every organization&apos;s report is stored in the Reports folder.
           </p>
         ))}
+      <div className="dialog-actions">
+        <button
+          className="primary full"
+          disabled={
+            generating ||
+            !systemIds.length ||
+            !selectedOrganizations.length ||
+            !usersInScope.length ||
+            !reportingDate ||
+            (emailing && !emailable.length)
+          }
+          onClick={() => void generate()}
+        >
+          {generating
+            ? 'Generating and Storing…'
+            : emailing
+              ? `Generate and Open ${emailable.length} Outlook Draft${emailable.length === 1 ? '' : 's'}`
+              : 'Generate Compliance Snapshot'}
+        </button>
+      </div>
     </>
   );
 }

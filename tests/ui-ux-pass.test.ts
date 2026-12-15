@@ -86,14 +86,14 @@ test('closing a window with unsaved input asks first, for Escape, outside clicks
   const modal = read('../app/components/AccessibleModal.tsx');
   assert.match(
     modal,
-    /const requestClose=\(\)=>\{if\(changed\.current\.size>0&&!window\.confirm\(unsavedChangesPrompt\)\)return;closeRef\.current\(\)\}/
+    /const requestClose=async\(\)=>\{if\(asking\.current\)return;if\(changed\.current\.size>0\)\{asking\.current=true;const discard=await requestConfirmation\(\{title:unsavedChangesTitle,summary:unsavedChangesSummary,confirmLabel:'Discard and Close',cancelLabel:'Keep Editing'\}\);asking\.current=false;if\(!discard\)return\}closeRef\.current\(\)\}/
   );
   assert.match(
     modal,
-    /event\.key==='Escape'&&!closeDisabled\)\{event\.preventDefault\(\);requestCloseRef\.current\(\)/
+    /event\.key==='Escape'&&!closeDisabled\)\{event\.preventDefault\(\);void requestCloseRef\.current\(\)/
   );
-  assert.match(modal, /event\.target===event\.currentTarget&&!closeDisabled\)requestClose\(\)/);
-  assert.match(modal, /className="close"[^>]*onClick=\{requestClose\}/);
+  assert.match(modal, /event\.target===event\.currentTarget&&!closeDisabled\)void requestClose\(\)/);
+  assert.match(modal, /className="close"[^>]*onClick=\{\(\)=>void requestClose\(\)\}/);
   assert.match(
     modal,
     /dialog\?\.addEventListener\('input',markDirty\);dialog\?\.addEventListener\('change',markDirty\)/

@@ -67,7 +67,7 @@ test('one compliance rule: every required item current, due soon still counts, d
 test('the User Directory shows a Compliance column, filters by it, and the dashboard tiles open that filter', () => {
   const page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8'),
     header = readSource(new URL('../app/components/DirectoryHeader.tsx', import.meta.url), 'utf8');
-  assert.match(page, /<th>Account Status<\/th><th>Compliance<\/th>/);
+  assert.match(page, /<th scope="col">Account Status<\/th><th scope="col">Compliance<\/th>/);
   assert.match(
     readSource(new URL('../app/components/DirectoryRow.tsx', import.meta.url), 'utf8'),
     /<td><ComplianceBadge user=\{u\} asOf=\{asOf\}\/><\/td>/

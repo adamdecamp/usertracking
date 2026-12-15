@@ -43,6 +43,7 @@ import {noticePolicyFor} from '../domain/organization-notice-policy';
 import type {OrganizationNoticeEntry} from '../application/organization-notice';
 import {directOverdueOrMissing, overdueOrMissingNotices} from '../application/outstanding-requirements';
 import {batchByOrganization, batchLabel} from '../application/organization-batches';
+import {StatusLine} from './StatusLine';
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 /** "3 users · 5 documents" for a notice that covers every overdue or missing document. */
@@ -642,11 +643,7 @@ export function MessageAutomation({
           <BatchButtons batches={batches} busyKey={draftBusyKey} disabled={!!noticeBusy} onOpen={openOutlook} />
         </>
       )}
-      {draftStatus && view !== 'all' && (
-        <p className="renamer-message" aria-live="polite">
-          {draftStatus}
-        </p>
-      )}
+      <StatusLine message={view !== 'all' ? draftStatus : ''} />
       {view === 'individual' && (
         <>
           <div key={resultKey} className="message-list" aria-live="polite">

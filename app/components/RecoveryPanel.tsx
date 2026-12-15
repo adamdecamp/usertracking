@@ -40,7 +40,7 @@ export function RestoreModal({
     chosen = candidates.find(item => item.filename === selected && item.valid);
   return (
     <>
-      <p className="eyebrow">Verified Recovery</p>
+      <p className="eyebrow">System Tools</p>
       <h2>Restore Backup</h2>
       <p className="hint">
         Select a backup. It is checked again for damage or changes just before it is restored. Run Test Restore first:
@@ -101,13 +101,15 @@ export function RestoreModal({
         Restoring replaces the selected system&apos;s current records with the chosen backup. Evidence files are not
         deleted.
       </p>
-      <button
-        className="primary full"
-        disabled={!chosen || saving || drillLoading}
-        onClick={() => chosen && onRestore(chosen.filename)}
-      >
-        {saving ? 'Backing Up Current Data and Restoring…' : 'Restore Selected Backup'}
-      </button>
+      <div className="dialog-actions">
+        <button
+          className="primary full"
+          disabled={!chosen || saving || drillLoading}
+          onClick={() => chosen && onRestore(chosen.filename)}
+        >
+          {saving ? 'Backing Up Current Data and Restoring…' : 'Restore Selected Backup'}
+        </button>
+      </div>
     </>
   );
 }

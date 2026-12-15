@@ -43,7 +43,7 @@ export function ColorSchemeModal({
       <p className="eyebrow">System Tools</p>
       <h2>Color Scheme</h2>
       <p className="hint">
-        Choose the colors for headers, buttons, and highlights. Red and gold keep their meaning (problems and warnings)
+        Choose the colors for headers, buttons, and highlights. Red and amber keep their meaning (problems and warnings)
         in every scheme. Light or dark mode is still set with the Dark Mode button.
       </p>
       {/* A choice applies and is saved at once, so closing never needs the unsaved-changes prompt. */}
@@ -75,7 +75,7 @@ export function ColorSchemeModal({
           <span>
             <strong>Custom</strong>
             <small>
-              Pick any color; the app uses its hue and strength. A red or gold is moved to the nearest other color.
+              Pick any color; the app uses its hue and strength. A red or amber is moved to the nearest other color.
             </small>
           </span>
           <input

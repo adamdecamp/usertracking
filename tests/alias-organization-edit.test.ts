@@ -36,6 +36,6 @@ test('the alias Organization box saves on leaving it, not on every keystroke', (
   );
   assert.match(
     review,
-    /if\(event\.key==='Enter'\)event\.currentTarget\.blur\(\);else if\(event\.key==='Escape'\)setDraft\(alias\.organization\)/
+    /if\(event\.key==='Enter'\)event\.currentTarget\.blur\(\);else if\(event\.key==='Escape'\)\{[^}]*event\.stopPropagation\(\);setDraft\(alias\.organization\)\}/
   );
 });

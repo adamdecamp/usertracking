@@ -13,6 +13,7 @@ import {
   organizationStatusPayload
 } from '../application/organization-share-email';
 import type {OrganizationServices} from './organization-services';
+import {StatusLine} from './StatusLine';
 
 const validEmail = (value: string) => value.length <= 254 && /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(value);
 /**
@@ -160,7 +161,7 @@ export function OrganizationStatusModal({
   }
   return (
     <>
-      <p className="eyebrow">Organization Update</p>
+      <p className="eyebrow">User Directory</p>
       <h2>Organization Status File</h2>
       <p className="hint">
         Makes a read-only file (.raptor-status.json) for one organization&apos;s ISSO, who opens it in R.A.P.T.O.R.
@@ -269,11 +270,7 @@ export function OrganizationStatusModal({
           {busy ? 'Preparing…' : 'Open Outlook Email to ISSO'}
         </button>
       </div>
-      {message && (
-        <p className="renamer-message" aria-live="polite">
-          {message}
-        </p>
-      )}
+      <StatusLine message={message} />
     </>
   );
 }
