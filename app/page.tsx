@@ -79,6 +79,13 @@ import {
 import {errorAuditAction, errorDetail, isMissingEvidenceError, oneLineText as oneLine} from './error-utils';
 import {changeDescription} from './domain/change-description';
 import {installGlobalErrorReporting} from './error-report-events';
+import {
+  isDirectoryHandle,
+  isFileHandle,
+  requiredMapValue,
+  shutdownRequestReason,
+  storedDirectoryPreferences
+} from './page-type-guards';
 import {downloadJsonFile} from './file-download';
 import {emptyLastLogonRecord} from './last-logon-utils';
 import {
@@ -511,6 +518,7 @@ function identityOrganizationKey(last: string, first: string, organization: stri
   return `${identityKey(last, first)}\u0000${oneLine(organization).toUpperCase()}`;
 }
 export default function Home() {
+  // The cast below stays: lib.dom types requestIdleCallback as always present, but some WebViews lack it.
   useEffect(() => {
     const idle = (globalThis as {requestIdleCallback?: (callback: () => void, options?: {timeout: number}) => number})
       .requestIdleCallback;
@@ -669,10 +677,10 @@ export default function Home() {
         setDark(localStorage.getItem('isut-theme') === 'dark');
         setColorScheme(storedColorSchemeChoice(key => localStorage.getItem(key)));
         const raw = localStorage.getItem(directoryPreferencesKey);
-        if (raw) {
-          const value = JSON.parse(raw) as Record<string, unknown>,
-            text = (key: string, fallback: string) =>
-              typeof value[key] === 'string' && String(value[key]).length <= 400 ? String(value[key]) : fallback;
+        const value = raw ? storedDirectoryPreferences(JSON.parse(raw)) : null;
+        if (value) {
+          const text = (key: string, fallback: string) =>
+            typeof value[key] === 'string' && String(value[key]).length <= 400 ? String(value[key]) : fallback;
           setAccountFilter(text('accountFilter', 'Active users'));
           setEmailFilter(text('emailFilter', 'All email statuses'));
           setSaarFilter(text('saarFilter', 'All SAAR statuses'));
@@ -773,7 +781,7 @@ export default function Home() {
   useEffect(() => {
     if (hydrated && sessionState === 'active' && accessModeCanWrite(accessMode))
       void loadLastResults(selected, true).catch(() => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loadLastResults is redefined every render; as a dependency it would reload the saved review on every render
   }, [hydrated, selected, sessionState, accessMode]);
   async function loadLastResults(systemId: string, announce: boolean) {
     const root = rootFor(systemId),
@@ -888,7 +896,7 @@ export default function Home() {
       document.removeEventListener('wheel', activity);
       clearInterval(timer);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- disconnectForInactivity is redefined every render; as a dependency it would restart the idle and lease timers on every render
   }, [accessMode, sessionId, sessionState, systems, users]);
   // Processing time never counts as idle time: the idle clock restarts when a long process finishes.
   useEffect(() => {
@@ -938,9 +946,10 @@ export default function Home() {
           names[stored.id] = mapping.folderName;
         }
         if (!nextSystems.length) return null;
-        const target = nextSystems.some(system => system.id === cached.lastSystemId && !system.archived)
-          ? cached.lastSystemId!
-          : (nextSystems.find(system => !system.archived)?.id ?? '');
+        const target =
+          nextSystems.find(system => system.id === cached.lastSystemId && !system.archived)?.id ??
+          nextSystems.find(system => !system.archived)?.id ??
+          '';
         setSystems(nextSystems);
         setUsers(nextUsers);
         setRecognitionAliases(nextAliases);
@@ -1133,7 +1142,7 @@ export default function Home() {
         setSessionMessage(reported.message);
       }
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the restore helpers are redefined every render; as dependencies they would re-run the folder restore on every render
   }, [accessMode, hydrated, sessionId]);
   // Persist only the actively leased system.
   useEffect(() => {
@@ -1182,7 +1191,7 @@ export default function Home() {
       if (timer !== undefined) window.clearTimeout(timer);
     };
     // writeSystemManifest is component-scoped; the explicit state inputs below define when a background save is required.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- writeSystemManifest is redefined every render; as a dependency it would schedule an automatic save on every render
   }, [accessMode, hydrated, systems, users, recognitionAliases, sessionState, selected, syncRunning]);
   useEffect(() => {
     if (hydrated)
@@ -2139,10 +2148,13 @@ export default function Home() {
     progress?: (done: number, total: number, label: string) => void
   ) {
     const system = systems.find(item => item.id === systemId);
-    if (!system?.pendingEvidenceMoves?.length) return {systems, users, warnings: [] as string[]};
+    const noWarnings: string[] = [];
+    if (!system?.pendingEvidenceMoves?.length) return {systems, users, warnings: noWarnings};
     const result = await runPendingEvidenceMoves(system, users, {
       archiveMany: (owner, artifacts) => archiveArtifactsBatch(root, owner, artifacts),
       archive: async (owner, artifact) => {
+        // The cast stays: artifactEvidenceReference types its user as UserRecord but reads only last, first and
+        // organization, which every owner has; its parameter type belongs to evidence-storage.ts.
         const located = await artifactEvidenceReference(root, owner as UserRecord, artifact);
         return withStorageMutationTimeout(`Archiving ${artifact.filename}`, signal =>
           archiveEvidence(
@@ -2172,8 +2184,10 @@ export default function Home() {
         return {user: reconciledRecord, issues: relabeled.issues.length, detail: issueDetails};
       },
       restoreSaar: user => restoreDisabledSaarForReactivation(root, user),
+      // The cast stays: archiveAllUserEvidence types its user as UserRecord but reads only the DeletedUserEvidence
+      // fields (id, names, organization, disabled, artifacts); its parameter type belongs to evidence-storage.ts.
       archiveDeletedUser: (user, systemUsers) =>
-        archiveAllUserEvidence(root, user as unknown as UserRecord, systemUsers, locateEvidenceForCheck),
+        archiveAllUserEvidence(root, user as UserRecord, systemUsers, locateEvidenceForCheck),
       isArchived: insideArchiveTree,
       isMissing: isMissingEvidenceError,
       isFatal: error => error instanceof SessionLeaseLostError,
@@ -2337,7 +2351,7 @@ export default function Home() {
   useEffect(() => {
     const requested = (event: Event) => {
         event.preventDefault();
-        void prepareShutdown((event as CustomEvent<{reason?: string}>).detail?.reason || 'idle');
+        void prepareShutdown(shutdownRequestReason(event));
       },
       closing = () => {
         void prepareShutdown('browser window closed');
@@ -2348,7 +2362,7 @@ export default function Home() {
       window.removeEventListener('tracker-shutdown-request', requested);
       window.removeEventListener('pagehide', closing);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- prepareShutdown is redefined every render; as a dependency it would re-register the listeners on every render
   }, [accessMode, systems, users, recognitionAliases, sessionId, sessionState]);
   /**
    * Maps the system folder. R.A.P.T.O.R. keeps one information system per computer: `replace` opens another system's folder
@@ -2522,13 +2536,15 @@ export default function Home() {
         await confirmFolder();
         mappedSystemId = current.id;
       }
-      const mappedLease = readOnly ? {acquired: true} : await acquireLease(h, sessionId);
+      const mappedLease = readOnly ? {acquired: true} : await acquireLease(h, sessionId),
+        // h is not assigned again after confirmFolder above, so its name is final here.
+        mappedFolderName = h.name;
       if (!mappedLease.acquired) {
         const holder = leaseHolderMessage(mappedLease),
           error = new SessionLeaseLostError(holder);
         systemRoots().set(mappedSystemId, h);
         trackerWindow().__activeSystemId = mappedSystemId;
-        setFolderNames(names => ({...names, [mappedSystemId]: h!.name}));
+        setFolderNames(names => ({...names, [mappedSystemId]: mappedFolderName}));
         presentLastLogon(await readLastLogon(h).catch(() => emptyLastLogonRecord()), mappedSystemId, nextSystems);
         await activateReadOnlyRecovery(
           mappedSystemId,
@@ -2549,7 +2565,7 @@ export default function Home() {
       systemRoots().set(mappedSystemId, h);
       trackerWindow().__activeSystemId = mappedSystemId;
       void flushPendingErrorReports(mappedSystemId);
-      setFolderNames(names => ({...names, [mappedSystemId]: h!.name}));
+      setFolderNames(names => ({...names, [mappedSystemId]: mappedFolderName}));
       if (!readOnly) {
         try {
           if (!existing) {
@@ -2807,6 +2823,7 @@ export default function Home() {
     if (depth > 25) throw new Error('Folder nesting limit exceeded');
     const historicalSaarDirectory = insidePermanentSaarArchive(relativeDirectory);
     const dailyIncomingOnly = !legacyImport && !forceFull;
+    // The cast stays: entries() is declared in lib dom.asynciterable, which tsconfig's lib list does not include.
     for await (const [name, entry] of (dir as DirectoryWithEntries).entries()) {
       throwIfSyncCancelled(signal);
       if (counter.value >= 100000) throw new Error('File scan limit exceeded');
@@ -2824,7 +2841,7 @@ export default function Home() {
         )
           continue;
       }
-      if (entry.kind === 'file') {
+      if (isFileHandle(entry)) {
         if (historicalSaarDirectory && (!acceptsEvidenceExtension(name) || !filenameMatchesKind(name, 'SAAR')))
           continue;
         if (browserRootControlFilename(name)) continue;
@@ -2838,7 +2855,7 @@ export default function Home() {
             path,
             name: cleanName,
             parent: dir,
-            handle: entry as FileSystemFileHandle
+            handle: entry
           };
         try {
           const file = await ref.handle.getFile(),
@@ -2965,9 +2982,9 @@ export default function Home() {
         } finally {
           onProgress?.(counter.value, undefined, cleanName);
         }
-      } else
+      } else if (isDirectoryHandle(entry))
         await scan(
-          entry as FileSystemDirectoryHandle,
+          entry,
           onProgress,
           signal,
           found,
@@ -3011,7 +3028,7 @@ export default function Home() {
       unchanged: browserCache.unchanged,
       validated: browserCache.validated,
       ignored: browserCache.ignored,
-      runId: undefined as string | undefined
+      runId: undefined
     };
   }
   function duplicateArchiveCandidates(
@@ -3568,13 +3585,16 @@ export default function Home() {
               signal =>
                 normalizeEvidenceDateBatch(
                   h,
-                  batch.map(item => ({candidate: item, target: plan.targets.get(item.id)!})),
+                  batch.map(item => ({
+                    candidate: item,
+                    target: requiredMapValue(plan.targets, item.id, 'The rename target')
+                  })),
                   signal
                 ),
               controller.signal
             ),
           (item, outcome, index) => {
-            const target = plan.targets.get(item.id)!,
+            const target = requiredMapValue(plan.targets, item.id, 'The rename target'),
               previousPath = item.path;
             try {
               if (!outcome.ok) throw outcome.error;
@@ -4080,7 +4100,7 @@ export default function Home() {
           }
         );
         for (const result of hashResults)
-          if ('sha256' in result) collisionHashes.set(scanPathKey(result.item.path), result.sha256!);
+          if (result.sha256 !== undefined) collisionHashes.set(scanPathKey(result.item.path), result.sha256);
           else
             collisionHashErrors.set(
               scanPathKey(result.item.path),
@@ -4246,7 +4266,11 @@ export default function Home() {
         const key = identityOrganizationKey(user.last, user.first, user.organization),
           email = user.email.trim().toUpperCase(),
           selected = saarAccountSelections.get(key),
-          state = selected && newestSaarAccountState(saarAccountGroups.get(key)!.map(item => item.filename));
+          state =
+            selected &&
+            newestSaarAccountState(
+              requiredMapValue(saarAccountGroups, key, 'The SAAR account group').map(item => item.filename)
+            );
         if (
           sourceIdentityCounts.get(key) !== 1 ||
           (email && sourceEmailCounts.get(email) !== 1) ||
@@ -4643,7 +4667,9 @@ export default function Home() {
         );
       }
       for (const [key, selected] of saarAccountSelections) {
-        const state = newestSaarAccountState(saarAccountGroups.get(key)!.map(item => item.filename));
+        const state = newestSaarAccountState(
+          requiredMapValue(saarAccountGroups, key, 'The SAAR account group').map(item => item.filename)
+        );
         if (
           !state?.disabled ||
           existingIdentityScopes.has(key) ||
@@ -4820,21 +4846,11 @@ export default function Home() {
               ref: item.evidence.ref
             })),
           ...incompleteActivePdfCorrections,
-          ...scanResult.rejected
-            .filter(
-              item =>
-                item.filename.toLowerCase().endsWith('.pdf') &&
-                !!item.path &&
-                !insideOrganizationRework(item.path) &&
-                !!item.ref
-            )
-            .map(item => ({
-              id: `rework:${item.path}`,
-              filename: item.filename,
-              path: item.path!,
-              reason: item.reason,
-              ref: item.ref!
-            }))
+          ...scanResult.rejected.flatMap(({filename, path, reason, ref}) =>
+            filename.toLowerCase().endsWith('.pdf') && path && !insideOrganizationRework(path) && ref
+              ? [{id: `rework:${path}`, filename, path, reason, ref}]
+              : []
+          )
         ],
         archiveCandidates = distinctByPath(duplicateCandidates).filter(
           candidate => !inUsePaths.has(scanPathKey(candidate.path))
@@ -4901,8 +4917,8 @@ export default function Home() {
           }
         );
         for (const result of hashResults)
-          if ('sha256' in result)
-            hashedEvidence.push({filename: result.item.filename, path: result.item.path, sha256: result.sha256!});
+          if (result.sha256 !== undefined)
+            hashedEvidence.push({filename: result.item.filename, path: result.item.path, sha256: result.sha256});
           else
             normalizationAudits.push(
               errorAuditAction(
@@ -5260,7 +5276,7 @@ export default function Home() {
         collisionWinners = new Map<string, {kind: string; filename: string; path: string; incoming: boolean}>(),
         collisionEvidenceResults = new Map<string, {filename: string; path: string}>();
       for (const candidate of selectedCollisions) {
-        const keep = collisionChoices.get(candidate.id)!;
+        const keep = requiredMapValue(collisionChoices, candidate.id, 'The collision choice');
         try {
           const result = await withStorageMutationTimeout(
             `Resolving collision for ${candidate.incoming.filename}`,
@@ -6562,9 +6578,9 @@ export default function Home() {
           }
         ),
         hashes = new Map(
-          hashResults
-            .filter(result => 'sha256' in result)
-            .map(result => [scanPathKey(result.item.path), result.sha256!])
+          hashResults.flatMap((result): [string, string][] =>
+            result.sha256 === undefined ? [] : [[scanPathKey(result.item.path), result.sha256]]
+          )
         ),
         hashFailures: ScanRejection[] = hashResults
           .filter(result => 'error' in result)
@@ -7301,6 +7317,8 @@ export default function Home() {
                                           : modal === 'saar-requests'
                                             ? 'SAAR Requests'
                                             : 'R.A.P.T.O.R. Dialog';
+  // Read once per render, so the JSX below can narrow it.
+  const windowsUser = trackerWindow().__windowsUser;
   return (
     <main
       className={['app', dark ? 'dark' : '', accessMode === 'read-only' ? 'read-only-mode' : '']
@@ -7604,8 +7622,8 @@ export default function Home() {
           />
         </AccessibleModal>
       )}
-      {trackerWindow().__portableHost && trackerWindow().__windowsUser && !operatorFullName ? (
-        <OperatorIdentityGate windowsUser={trackerWindow().__windowsUser!} onSave={saveOperatorIdentity} />
+      {trackerWindow().__portableHost && windowsUser && !operatorFullName ? (
+        <OperatorIdentityGate windowsUser={windowsUser} onSave={saveOperatorIdentity} />
       ) : (
         accessMode === 'unselected' && (
           <AccessModeGate
@@ -7766,23 +7784,23 @@ export default function Home() {
               />
             </Suspense>
           )}{' '}
-          {modal === 'renamer' && system && rootFor(effectiveSelected) && (
+          {modal === 'renamer' && system && recoveryRoot && (
             <Suspense fallback={null}>
               <DocumentRenamerModal
                 key={effectiveSelected}
                 system={system}
                 users={systemUsers}
-                root={rootFor(effectiveSelected)!}
+                root={recoveryRoot}
                 onProcessing={setProcessing}
               />
             </Suspense>
           )}{' '}
-          {modal === 'unarchive' && system && rootFor(effectiveSelected) && (
+          {modal === 'unarchive' && system && recoveryRoot && (
             <Suspense fallback={null}>
               <EvidenceUnarchiveModal
                 key={effectiveSelected}
                 system={system}
-                root={rootFor(effectiveSelected)!}
+                root={recoveryRoot}
                 onProcessing={setProcessing}
               />
             </Suspense>
