@@ -359,7 +359,7 @@ test('successful disable and delete operations keep missing evidence in the audi
   assert.doesNotMatch(userSubmit, /Disable user completed with missing evidence files/);
   assert.match(
     userSubmit,
-    /queued its evidence files for the organization Archive at the next Session Commit/,
+    /queued its evidence files for the organization Archive at the next Commit/,
     'disabling records the archive for Session Commit instead of moving files'
   );
 });

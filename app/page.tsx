@@ -738,7 +738,9 @@ export default function Home() {
         if (!job || !job.recoverable || activeSyncJobs.has(systemId)) return;
         activeSyncJobs.set(systemId, job);
         setSessionMessage(
-          current => current || `The last Sync stopped during ${job.stage}. Run Sync to continue where it stopped.`
+          current =>
+            current ||
+            `The last Sync stopped during ${job.stage}. Run Sync again: file changes it had already recorded are recovered, and the scan starts over.`
         );
       })
       .catch(() => undefined);
@@ -1330,7 +1332,7 @@ export default function Home() {
         setAccessMode('read-only');
         lastActivity.current = Date.now();
         setSessionState('active');
-        setSessionMessage('Read-Only Access is active. You can look up status and view evidence; changes are off.');
+        setSessionMessage('Read-Only Access is active. You can look up status; changes are off.');
         warnAuditFailure(
           await appendAudit(
             'ACCESS MODE SWITCH: Full Access changed to Read-Only Access after verified publication and editor-lease release',
@@ -1923,7 +1925,7 @@ export default function Home() {
         }
       } catch (error) {
         if (signal.aborted) return;
-        console.debug('Session Commit progress update was temporarily unavailable.', error);
+        console.debug('Commit progress update was temporarily unavailable.', error);
       }
       try {
         await publicationPollDelay(signal);
@@ -6165,7 +6167,7 @@ export default function Home() {
               }
             })
           ];
-          destination = `${located.path} (Archive at the next Session Commit)`;
+          destination = `${located.path} (Archive at the next Commit)`;
         }
         released.push({ownerId: owner.id, ownerLabel: `${owner.last}, ${owner.first}`, artifact, destination});
       }
@@ -6311,7 +6313,7 @@ export default function Home() {
           actor: currentActor(),
           action: 'Edit User Information',
           description: changeDescription(
-            [...details, identityChanged ? 'Evidence files are renamed at the next Session Commit.' : '']
+            [...details, identityChanged ? 'Evidence files are renamed at the next Commit.' : '']
               .filter(Boolean)
               .join('; ')
           ),
@@ -6736,7 +6738,9 @@ export default function Home() {
         return;
       }
       setSessionMessage(
-        'Log Off started. You may close this window; R.A.P.T.O.R. will finish the Commit in the system tray.'
+        accessMode === 'read-only'
+          ? 'Log Off started. You may close this window; R.A.P.T.O.R. will finish closing in the system tray.'
+          : 'Log Off started. You may close this window; R.A.P.T.O.R. will finish the Commit in the system tray.'
       );
       setSessionState('logged-off');
       setModal(null);

@@ -24,7 +24,7 @@ const actions: Readonly<Record<string, string>> = {
   organizations: 'Saving organizations',
   'last-logon': 'Recording last logon',
   'sync-job': 'Sync',
-  'catalog-restore-previous': 'Restoring the previous backup'
+  'catalog-restore-previous': 'Restoring the earlier records'
 };
 const words = (value: string) => value.replace(/[-_]+/g, ' ').replace(/^\w/, letter => letter.toUpperCase());
 

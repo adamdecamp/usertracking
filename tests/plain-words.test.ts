@@ -24,7 +24,12 @@ const banned: [RegExp, string][] = [
   [/Matched User Profile/, 'Matched User Record'],
   [/Earlier Database Copy/i, 'Previous Backup'],
   [/Shared Publication|to Shared Drive|Publishing Database/i, 'Commit Session / system folder'],
-  [/Read-Only mode/, 'Read-Only Access']
+  [/Read-Only mode/, 'Read-Only Access'],
+  [/Session Commit/, 'Commit Session (the button) or the next Commit'],
+  [
+    /Restore Previous Backup|Previous backup:/,
+    'Earlier Records (the previous Commit), or Restore Backup (daily backups)'
+  ]
 ];
 
 /** String literals and JSX text in a source file, with the line each starts on. */

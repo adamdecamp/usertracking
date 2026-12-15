@@ -82,7 +82,7 @@ test('manual disable stores a disabled-name SAAR now and archives it with the ot
     /if\(saar\)replacements\.set\('SAAR',await storeEvidenceArtifact\(root,draft,'SAAR',saar,'Manual Update',disabling\)\)/
   );
   assert.match(page, /moves=disabling\?\[newPendingEvidenceMove\('archive-user',draft,currentActor\(\)\)\]/);
-  assert.match(page, /queued its evidence files for the organization Archive at the next Session Commit/);
+  assert.match(page, /queued its evidence files for the organization Archive at the next Commit/);
 });
 
 test('manual re-enable queues the newest disabled SAAR to return to the active folder at Session Commit', () => {

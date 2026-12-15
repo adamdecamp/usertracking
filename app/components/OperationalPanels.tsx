@@ -54,8 +54,8 @@ export function RecoveryCenterModal({
       <p className="eyebrow">Crash-Safe Operations</p>
       <h2>Recovery Center</h2>
       <p className="hint">
-        Shows the last protected operation, any actions waiting to be retried, and whether a previous backup of the
-        records can be restored. Recovery never deletes evidence.
+        Shows the last protected operation, any actions waiting to be retried, and whether the records as they were at
+        the previous Commit can be restored. Recovery never deletes evidence.
       </p>
       {loading && <div className="empty">Reading Protected Recovery State…</div>}
       {error && (
@@ -73,7 +73,7 @@ export function RecoveryCenterModal({
               <b>{pending.length}</b>Waiting to Retry
             </span>
             <span>
-              <b>{catalog?.previous ? 'Available' : 'Not Yet Available'}</b>Previous Backup
+              <b>{catalog?.previous ? 'Available' : 'Not Yet Available'}</b>Earlier Records
             </span>
           </div>
           {status.recoveryRun && (
@@ -131,14 +131,14 @@ export function RecoveryCenterModal({
               Retry Through Sync
             </button>
             <button type="button" disabled={!canWrite || !catalog?.previous} onClick={onRestorePrevious}>
-              Restore Previous Backup
+              Restore Earlier Records
             </button>
             <button type="button" onClick={onDownload}>
               Download Recovery Report
             </button>
           </div>
           <p className="hint">
-            Restoring the previous backup never moves or deletes evidence. Retry Through Sync picks up where any
+            Restoring the earlier records never moves or deletes evidence. Retry Through Sync picks up where any
             unfinished actions stopped, reusing the work already done.
           </p>
         </>

@@ -607,10 +607,9 @@ export function UserModal({
               ? 'disabled user without updated SAAR under documented override'
               : 'disabled user'
         );
-      if (disabling)
-        actionParts.push('queued its evidence files for the organization Archive at the next Session Commit');
+      if (disabling) actionParts.push('queued its evidence files for the organization Archive at the next Commit');
       if (restoreQueued)
-        actionParts.push('queued the disabled SAAR to return to the active SAAR folder at the next Session Commit');
+        actionParts.push('queued the disabled SAAR to return to the active SAAR folder at the next Commit');
       if (modify)
         actionParts.push(
           `changed roles from ${user.roles.join(', ') || 'none'} to ${draft.roles.join(', ') || 'none'}`
