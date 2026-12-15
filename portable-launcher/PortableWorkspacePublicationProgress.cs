@@ -173,7 +173,7 @@ internal sealed partial class PortableStorage
                 || processed > total
                 || String.IsNullOrWhiteSpace(phase)
             )
-                throw new InvalidDataException("The Session Commit progress record is invalid.");
+                throw new InvalidDataException("The Commit progress record is invalid.");
             return json.Serialize(
                 new Dictionary<string, object>
                 {

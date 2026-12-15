@@ -2258,7 +2258,7 @@ internal sealed partial class PortableStorage : IDisposable
             && String.Equals(publicationParts[0], "Organizations", StringComparison.OrdinalIgnoreCase)
         )
             throw new InvalidDataException(
-                "Evidence cannot be published at an organization root. Associate it with a user and document type through Sync so it can be routed directly to its final shared folder."
+                "Evidence cannot be published at an organization root. Associate it with a user and document type through Sync so it can be routed directly to its final folder in the system folder."
             );
         string validationError;
         if (!TryValidateEvidenceFile(source, out validationError))
@@ -2669,7 +2669,7 @@ internal sealed partial class PortableStorage : IDisposable
                     )
                 )
                     throw new InvalidDataException(
-                        "The shared master database changed after this computer created its local working copy. The earlier workspace predates safe cross-computer reconciliation, so publishing remains blocked. Preserve or discard that local session before continuing."
+                        "The records file in the system folder changed after this computer created its local working copy. The earlier workspace predates safe cross-computer reconciliation, so publishing remains blocked. Preserve or discard that local session before continuing."
                     );
                 Dictionary<string, object> latestSharedDatabase = ObjectDictionary(
                     json.DeserializeObject(json.Serialize(manifestDatabase))
@@ -6446,7 +6446,7 @@ internal sealed partial class PortableStorage : IDisposable
                 )
             )
                 throw new IOException(
-                    "The locally compressed evidence failed verification after transfer to the shared folder. The source PDF was preserved."
+                    "The locally compressed evidence failed verification after transfer to its folder in the local copy. The source PDF was preserved."
                 );
             string transaction = BeginTransaction(
                 root,
@@ -6911,7 +6911,7 @@ internal sealed partial class PortableStorage : IDisposable
             {
                 string workspace = LocalWorkspaceRoot(systemId),
                     path = Path.Combine(SupportDirectory(workspace, ErrorReportsDirectoryName), dailyName),
-                    warning = "Error-report shared-folder fallback: " + CleanLine(sharedError.Message, 500) + "\r\n";
+                    warning = "Error-report system-folder fallback: " + CleanLine(sharedError.Message, 500) + "\r\n";
                 AppendErrorReportBytes(path, Encoding.UTF8.GetBytes(warning + entry));
                 return json.Serialize(
                     new Dictionary<string, object>
@@ -8462,24 +8462,24 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static void ValidateArtifactRecord(Dictionary<string, object> artifact)
     {
-        RequiredBoundedString(artifact, "kind", 100, false, "artifact");
-        string filename = RequiredBoundedString(artifact, "filename", 500, false, "artifact");
-        string hash = OptionalBoundedString(artifact, "sha256", 64, "artifact"),
-            path = OptionalBoundedString(artifact, "path", 32767, "artifact"),
-            source = OptionalBoundedString(artifact, "source", 30, "artifact");
-        OptionalBoundedString(artifact, "storedAt", 50, "artifact");
-        OptionalBoundedString(artifact, "storedBy", 500, "artifact");
-        OptionalBoundedString(artifact, "recognitionAliasId", 100, "artifact");
+        RequiredBoundedString(artifact, "kind", 100, false, "Document");
+        string filename = RequiredBoundedString(artifact, "filename", 500, false, "Document");
+        string hash = OptionalBoundedString(artifact, "sha256", 64, "Document"),
+            path = OptionalBoundedString(artifact, "path", 32767, "Document"),
+            source = OptionalBoundedString(artifact, "source", 30, "Document");
+        OptionalBoundedString(artifact, "storedAt", 50, "Document");
+        OptionalBoundedString(artifact, "storedBy", 500, "Document");
+        OptionalBoundedString(artifact, "recognitionAliasId", 100, "Document");
         if (artifact.ContainsKey("recognitionReviewRequired"))
-            RequiredBoolean(artifact, "recognitionReviewRequired", "artifact");
+            RequiredBoolean(artifact, "recognitionReviewRequired", "Document");
         if (
             !String.Equals(filename, Path.GetFileName(filename), StringComparison.Ordinal)
             || filename == "."
             || filename == ".."
         )
-            throw new InvalidDataException("An artifact contains an invalid stored filename.");
+            throw new InvalidDataException("A Document record contains an invalid stored filename.");
         if (hash != null && !IsSha256(hash))
-            throw new InvalidDataException("An artifact contains an invalid SHA-256 value.");
+            throw new InvalidDataException("A Document record contains an invalid SHA-256 value.");
         if (
             path != null
             && (
@@ -8489,9 +8489,9 @@ internal sealed partial class PortableStorage : IDisposable
                     .Any(part => part == "." || part == "..")
             )
         )
-            throw new InvalidDataException("An artifact contains an invalid stored path.");
+            throw new InvalidDataException("A Document record contains an invalid stored path.");
         if (source != null && source != "Manual Add" && source != "Manual Update" && source != "Sync")
-            throw new InvalidDataException("An artifact contains an unsupported source.");
+            throw new InvalidDataException("A Document record contains an unsupported source.");
     }
 
     private static void ValidateChangeRecord(Dictionary<string, object> change)
@@ -12637,7 +12637,7 @@ internal sealed partial class PortableStorage : IDisposable
                         StringComparison.OrdinalIgnoreCase
                     )
                 )
-                    throw new IOException("The network-share write completed but failed its SHA-256 verification.");
+                    throw new IOException("The write completed but failed its SHA-256 verification.");
                 TryDelete(previous);
                 return;
             }
@@ -12673,7 +12673,7 @@ internal sealed partial class PortableStorage : IDisposable
                     StringComparison.OrdinalIgnoreCase
                 )
             )
-                throw new IOException("The network-share fallback write failed its SHA-256 verification.");
+                throw new IOException("The fallback write failed its SHA-256 verification.");
             TryDelete(temporary);
         }
         catch

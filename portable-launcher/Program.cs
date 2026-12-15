@@ -1001,7 +1001,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                     else if (action == "select-readonly" && parts[0] == "POST")
                     {
                         string selected = await ChooseFolder(
-                            "Select an Existing R.A.P.T.O.R. Information System Folder",
+                            "Select an Existing R.A.P.T.O.R. System Folder",
                             null,
                             false
                         );
@@ -1691,7 +1691,7 @@ internal sealed partial class TrackerContext : ApplicationContext
 
     private Task<string> ChooseFolder()
     {
-        return ChooseFolder("Select the Shared Folder for This Information System", null, true);
+        return ChooseFolder("Select the System Folder for This Information System", null, true);
     }
 
     private Task<string> ChooseFolder(string description, string initialPath, bool allowCreate)

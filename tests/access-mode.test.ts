@@ -243,6 +243,6 @@ test('backend schema validation runs before local or shared database writes', ()
   assert.match(storage, /PublishWorkspace[\s\S]*?ValidateDatabaseObject\(requestedDatabase\)/);
   assert.match(storage, /duplicate system ID/);
   assert.match(storage, /user references an unknown information system/);
-  assert.match(storage, /artifact contains an invalid SHA-256 value/);
-  assert.match(storage, /artifact contains an invalid stored path/);
+  assert.match(storage, /Document record contains an invalid SHA-256 value/);
+  assert.match(storage, /Document record contains an invalid stored path/);
 });
