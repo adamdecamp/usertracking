@@ -17,6 +17,8 @@ import {
 } from '../storage-session';
 import {warnAuditFailure} from '../system-storage';
 import {unarchiveEvidenceBatch} from '../evidence-storage';
+import {decodeUnarchiveSelectionResponse} from '../infrastructure/launcher-response-decoders';
+import {decodeJsonResponse} from '../infrastructure/runtime-decoders';
 import {CleanupPagination} from './CleanupPagination';
 import {StatusLine} from './StatusLine';
 
@@ -45,10 +47,7 @@ export function EvidenceUnarchiveModal({
     try {
       await requireActiveLease(root);
       const response = await portableRequest(root, action, {method: 'POST'}),
-        result = (await response.json()) as {
-          cancelled?: boolean;
-          items?: Omit<UnarchiveCandidate, 'selected' | 'error'>[];
-        };
+        result = await decodeJsonResponse(response, 'Unarchive selection', decodeUnarchiveSelectionResponse);
       if (result.cancelled) {
         setMessage('Selection cancelled.');
         return;

@@ -85,6 +85,14 @@ import {
 import {verifyArchivedEvidenceExists} from './infrastructure/evidence-existence';
 import {decodeJsonResponse} from './infrastructure/runtime-decoders';
 import {
+  decodeActiveEvidenceRecoveryResponse,
+  decodeComplianceReportReceipt,
+  decodeEvidenceExistsResponse,
+  decodeEvidenceLocationsResponse,
+  decodeReworkRetentionResponse,
+  launcherSerializerByteLimit
+} from './infrastructure/launcher-response-decoders';
+import {
   decodeEvidenceFilenameResponse,
   decodeEvidenceStatusResponse,
   decodeOrganizationList,
@@ -618,8 +626,12 @@ export async function archiveEvidence(
         portableArchiveAction(candidate.path, candidate.archiveFilename, allowReworkSource),
         {method: 'POST', signal}
       ),
-      result = (await response.json()) as {archived: string};
-    return result.archived;
+      result = await decodeJsonResponse(
+        response,
+        'Evidence archive',
+        decodePathMutationResponse('archived', 'Evidence archive')
+      );
+    return result.path;
   }
   if (isPortableFile(candidate.ref))
     throw new Error('The selected archive file does not belong to this browser folder.');
@@ -796,7 +808,12 @@ export async function archiveAllUserEvidence(
     blockingErrors: string[] = [],
     portableExistenceChecks = new Map<string, Promise<boolean>>(),
     loadPortableExistence = isPortableRoot(root)
-      ? async (path: string) => (await portableRequest(root, `evidence-exists?path=${encodeURIComponent(path)}`)).json()
+      ? async (path: string) =>
+          decodeJsonResponse(
+            await portableRequest(root, `evidence-exists?path=${encodeURIComponent(path)}`),
+            'Archived evidence verification',
+            decodeEvidenceExistsResponse
+          )
       : undefined;
   const recordArchiveError = (filename: string, error: unknown, fallback: string) => {
     const message = `${filename}: ${errorDetail(error, fallback)}`;
@@ -932,7 +949,12 @@ export async function restoreActiveArchivedEvidence(
         body: JSON.stringify({items: eligible}),
         signal
       });
-      result = (await response.json()) as ActiveEvidenceRecovery;
+      result = await decodeJsonResponse(
+        response,
+        'Active evidence recovery',
+        decodeActiveEvidenceRecoveryResponse,
+        launcherSerializerByteLimit
+      );
     } catch (error) {
       throwIfSyncCancelled(signal);
       result = {
@@ -1071,8 +1093,12 @@ export async function moveEvidenceToRework(root: StorageRoot, candidate: ReworkC
         method: 'POST',
         signal
       }),
-      result = (await response.json()) as {reworked: string};
-    return result.reworked;
+      result = await decodeJsonResponse(
+        response,
+        'Evidence rework',
+        decodePathMutationResponse('reworked', 'Evidence rework')
+      );
+    return result.path;
   }
   if (isPortableFile(candidate.ref))
     throw new Error('The selected correction file does not belong to this browser folder.');
@@ -1119,7 +1145,12 @@ export async function processReworkRetention(
   if (isPortableRoot(root)) {
     const query = `rework-retention?rules=${encodeURIComponent(evidenceValidationCacheVersion)}&full=${forceFull ? '1' : '0'}&legacy=${legacyImport ? '1' : '0'}${organization ? `&organization=${encodeURIComponent(organization)}` : ''}`,
       response = await portableRequest(root, query, {method: 'POST', signal});
-    return response.json() as Promise<ReworkRetentionResult>;
+    return decodeJsonResponse(
+      response,
+      'Archive preflight',
+      decodeReworkRetentionResponse,
+      launcherSerializerByteLimit
+    );
   }
   const fastDaily = !forceFull && !legacyImport,
     scope = organization ? await browserOrganizationScope(root, organization) : {directory: root, path: ''},
@@ -1365,17 +1396,21 @@ export async function organizeEvidence(
         `organize?path=${encodeURIComponent(candidate.path)}&folder=${encodeURIComponent(folder)}`,
         {method: 'POST'}
       ),
-      result = (await response.json()) as {organized: string; collision?: boolean; existing?: string};
+      result = await decodeJsonResponse(
+        response,
+        'Evidence organization',
+        decodePathMutationResponse('organized', 'Evidence organization')
+      );
     return {
-      path: result.organized,
+      path: result.path,
       collisionPath: result.collision ? result.existing : undefined,
       ref: result.collision
         ? undefined
         : {
             kind: 'portable',
             systemId: root.systemId,
-            path: result.organized,
-            name: result.organized.split('/').pop() ?? candidate.filename
+            path: result.path,
+            name: result.path.split('/').pop() ?? candidate.filename
           }
     };
   }
@@ -1437,17 +1472,21 @@ export async function normalizeEvidenceDate(
         `normalize-date?path=${encodeURIComponent(candidate.path)}&filename=${encodeURIComponent(target)}`,
         {method: 'POST'}
       ),
-      result = (await response.json()) as {renamed: string; collision?: boolean; existing?: string};
+      result = await decodeJsonResponse(
+        response,
+        'Evidence filename normalization',
+        decodePathMutationResponse('renamed', 'Evidence filename normalization')
+      );
     return {
-      path: result.renamed,
+      path: result.path,
       collisionPath: result.collision ? result.existing : undefined,
       ref: result.collision
         ? undefined
         : {
             kind: 'portable',
             systemId: root.systemId,
-            path: result.renamed,
-            name: result.renamed.split('/').pop() ?? target
+            path: result.path,
+            name: result.path.split('/').pop() ?? target
           }
     };
   }
@@ -1635,8 +1674,12 @@ export async function compressLooseEvidence(root: StorageRoot, candidate: ZipCan
         method: 'POST',
         signal
       }),
-      result = (await response.json()) as {compressed: string};
-    return result.compressed;
+      result = await decodeJsonResponse(
+        response,
+        'Evidence compression',
+        decodePathMutationResponse('compressed', 'Evidence compression')
+      );
+    return result.path;
   }
   throw new Error(
     'Loose-PDF compression is available only in the protected local copy. Evidence in the system folder is never compressed or removed by the browser.'
@@ -1745,7 +1788,7 @@ export async function storeComplianceReport(root: StorageRoot, filename: string,
       method: 'POST',
       body: new Blob([bytes])
     });
-    return response.json() as Promise<{filename: string; saved: string; sha256: string}>;
+    return decodeJsonResponse(response, 'Report storage', decodeComplianceReportReceipt);
   }
   const directory = await browserSupportDirectory(root, 'Reports'),
     file = await directory.getFileHandle(filename, {create: true}),
@@ -1784,11 +1827,12 @@ export async function refreshEvidenceLocations(
         `locations?full=${fullRescan ? '1' : '0'}${organization ? `&organization=${encodeURIComponent(organization)}` : ''}`,
         {signal}
       ),
-      payload = (await response.json()) as {
-        items: {name: string; path: string; size?: number; lastModifiedUnixMs?: number; error?: string}[];
-        skippedZips?: number;
-        skippedArchives?: number;
-      },
+      payload = await decodeJsonResponse(
+        response,
+        'Evidence locations',
+        decodeEvidenceLocationsResponse,
+        launcherSerializerByteLimit
+      ),
       items = payload.items ?? [];
     onProgress?.(0, items.length);
     for (const [index, item] of items.entries()) {

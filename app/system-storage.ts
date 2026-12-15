@@ -40,6 +40,7 @@ import type {
 import {decodeRenamerQueuePayload} from './application/renamer-queue-service';
 import {decodeSyncJobCheckpoint, type SyncJobCheckpoint} from './application/sync-job-state';
 import {decodeJsonResponse} from './infrastructure/runtime-decoders';
+import {decodeSyncJobEnvelope} from './infrastructure/launcher-response-decoders';
 import {launcherPost} from './infrastructure/launcher-session-client';
 import {
   decodeLastLogonRecord,
@@ -93,7 +94,9 @@ export async function persistSyncJob(root: StorageRoot, job: SyncJobCheckpoint) 
 export async function readSyncJob(root: StorageRoot) {
   if (!isPortableRoot(root)) return null;
   const response = await portableRequest(root, 'sync-job');
-  return decodeSyncJobCheckpoint(((await response.json()) as {checkpoint?: unknown}).checkpoint ?? null);
+  return decodeSyncJobCheckpoint(
+    (await decodeJsonResponse(response, 'Sync checkpoint', decodeSyncJobEnvelope)).checkpoint ?? null
+  );
 }
 export async function portableFile(ref: PortableFileRef, signal?: AbortSignal) {
   const response = await portableRequest(
