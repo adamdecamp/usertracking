@@ -4355,3 +4355,108 @@ label.checkbox input {
     scroll-padding: 0 0 90px;
   }
 }
+/* Text for screen readers only, such as the heading of a column of buttons. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+/* Requirements: one ruled row per required item. A file dropped on a row is chosen for that item. */
+.requirements-table {
+  width: 100%;
+  min-width: 0;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.requirements-table th,
+.requirements-table td {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+  text-align: left;
+}
+.requirements-table thead th {
+  padding-top: 0;
+}
+.requirements-table th:first-child,
+.requirements-table td:first-child {
+  padding-left: 0;
+}
+.requirements-table th:last-child,
+.requirements-table td:last-child {
+  padding-right: 0;
+}
+.requirements-table tbody th {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--ink);
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.requirements-table td .status + .status {
+  margin: 4px 0 0;
+}
+.requirements-table td .status {
+  display: inline-block;
+  white-space: nowrap;
+}
+.requirement-file {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.requirement-file small {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink-muted);
+}
+.requirement-actions {
+  width: 1%;
+}
+.requirement-actions > * {
+  display: block;
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 6px 10px;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.requirement-actions > input {
+  display: none;
+}
+.requirements-table tr.dragging > * {
+  background: color-mix(in srgb, var(--brand-500) 10%, transparent);
+  outline: 2px dashed var(--focus);
+  outline-offset: -2px;
+}
+.requirements-table tr:has(+ .requirement-detail) > * {
+  border-bottom: 0;
+}
+.requirement-detail > td {
+  padding-top: 0;
+}
+.requirement-detail .exception-form {
+  margin: 0;
+}
+.exception-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+/* Steady columns: choosing a file or recording an exception must not shift the table. */
+.requirements-table thead th:nth-child(1) {
+  width: 24%;
+}
+.requirements-table thead th:nth-child(2) {
+  width: 22%;
+}
+/* The section rule below closes the table. */
+.requirements-table tbody tr:last-child > * {
+  border-bottom: 0;
+}

@@ -29,10 +29,15 @@ test('shared evidence picker supports drag and drop plus File Explorer', () => {
 });
 
 test('existing-user evidence replacement uses the shared drag-and-drop picker', () => {
-  assert.match(userModal, /<EvidenceFilePicker kind=\{k\}/);
+  // Each requirement row has a compact Choose File button; a file can also be dropped anywhere on the row.
+  assert.match(userModal, /<EvidenceFilePicker compact kind=\{k\}/);
+  assert.match(
+    userModal,
+    /selectEvidenceFile\(k,event\.dataTransfer\.files\?\.\[0\],file=>selectEvidenceUpload\(k,file\)\)/
+  );
   assert.match(userModal, /file=\{uploads\[k\]\}/);
   assert.match(userModal, /canonicalName=\{uploadTargets\[k\]\}/);
-  assert.match(userModal, /required=\{reactivating&&!accessOverride\}/);
+  assert.match(userModal, /reactivating&&!uploads\[k\]&&!accessOverride\?' · Required to Re-enable User':''/);
   assert.match(userModal, /Will Remain Missing After the Role Change/);
   assert.match(userModal, /newest dated disabled SAAR will be restored from the permanent SAAR Archive/);
   assert.match(userModal, /onFile=\{file=>selectEvidenceUpload\(k,file\)\}/);

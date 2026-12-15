@@ -195,7 +195,7 @@ test('organization snapshots carry recorded dates so shared copies show the same
 test('the User Record records DTA Training by date, audited, in place of the file picker', () => {
   const modal = readSource(new URL('../app/components/UserModal.tsx', import.meta.url), 'utf8'),
     entry = readSource(new URL('../app/components/TrainingCompletionEntry.tsx', import.meta.url), 'utf8');
-  assert.match(modal, /isDateRecordedKind\(k\)\?<TrainingCompletionEntry/);
+  assert.match(modal, /\{dated&&<tr className="requirement-detail"><td colSpan=\{4\}><TrainingCompletionEntry/);
   assert.match(modal, /RECORD TRAINING COMPLETION:/);
   assert.match(modal, /disabled=\{systemArchived\|\|saving\}/);
   assert.match(modal, /allReactivationEvidenceSelected=newRequired\.every\(evidenceReady\)/);

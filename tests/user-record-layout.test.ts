@@ -23,7 +23,7 @@ test('the sections come in working order: Requirements, Follow-Up, Account Chang
     at
   );
   assert.match(modal, /<h3 id="record-requirements">Requirements<\/h3>/);
-  assert.match(modal, /<h4>Temporary Exceptions<\/h4>/);
+  assert.match(modal, /<table className="requirements-table">/);
   assert.doesNotMatch(modal, /className="record-meta"/, 'the facts moved into the header line');
 });
 
@@ -106,4 +106,24 @@ test('the button counts what Submit stores, and a closed change form keeps no Up
 test('keyboard focus is scrolled clear of the pinned header and action bar', () => {
   assert.match(css, /\.modal:has\(>\.record-name\)\{scroll-padding:170px 0 90px\}/);
   assert.match(css, /@media \(max-height:640px\)\{\.modal \.record-name\{position:static\}/);
+});
+
+test('requirements are one ruled row per item: item, status, file or date, actions', () => {
+  assert.match(modal, /<th scope="col">Item<\/th><th scope="col">Status<\/th><th scope="col">File or Date<\/th>/);
+  assert.match(modal, /<span className="visually-hidden">Actions<\/span>/);
+  assert.match(modal, /<th scope="row">\{k\}<\/th>/);
+  // An active exception shows on its own row, with who approved it, why, and Revoke.
+  assert.match(modal, /Exception through \{calendarDateLabel\(exception\.expiresOn\)\}/);
+  assert.match(
+    modal,
+    /<small className="exception-note">Approved by \{exception\.approvedBy\} · \{exception\.reason\}<\/small>/
+  );
+  assert.match(
+    modal,
+    /\{exception&&!systemArchived&&<button type="button" disabled=\{saving\} onClick=\{\(\)=>void revokeException\(exception\)\}>Revoke Exception<\/button>/
+  );
+  assert.match(modal, /canExcept=!systemArchived&&exceptionKinds\.includes\(k\)/);
+  assert.match(modal, /setExceptionOpen\(null\)\}catch/, 'a recorded exception closes its form');
+  assert.match(css, /\.requirements-table\{width:100%;min-width:0;/);
+  assert.match(css, /\.requirements-table tr\.dragging>\*\{/);
 });
