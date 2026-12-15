@@ -631,4 +631,268 @@ internal sealed partial class PortableStorage
                 + " is not associated with a Document in the user records. It was kept on this computer for Sync review and was not copied to an active organization folder in the system folder."
         );
     }
+
+    // What FindLocalPublicationSource saw for one recorded artifact. Path is the
+    // verified same-named file, or, as before, the only same-named file (the caller
+    // still checks it against the record). SameNamedFilesDiffer is true when the
+    // record has a SHA-256, same-named files exist, and none of them matches it.
+    private sealed class LocalPublicationSource
+    {
+        public string Path;
+        public bool Verified;
+        public bool SameNamedFilesDiffer;
+        public readonly List<string> Unmatched = new List<string>();
+    }
+
+    private LocalPublicationSource FindLocalPublicationSource(
+        string workspaceRoot,
+        string organization,
+        string filename,
+        string expectedHash
+    )
+    {
+        var result = new LocalPublicationSource();
+        string organizationRoot = Path.Combine(workspaceRoot, "Organizations", organization),
+            incoming = Path.Combine(organizationRoot, SafePart(organization, 80) + " Incoming", filename),
+            loose = Path.Combine(organizationRoot, filename);
+        var candidates = new List<string>();
+        foreach (string candidate in new[] { loose, incoming })
+            if (File.Exists(candidate) && !candidates.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+                candidates.Add(candidate);
+        if (Directory.Exists(organizationRoot))
+        {
+            foreach (
+                string directory in Directory.EnumerateDirectories(organizationRoot, "*", SearchOption.TopDirectoryOnly)
+            )
+            {
+                string name = Path.GetFileName(directory);
+                if (IsReworkStorageDirectory(name) || IsCompleteStorageDirectory(name))
+                    continue;
+                string candidate = Path.Combine(directory, filename);
+                if (File.Exists(candidate) && !candidates.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+                    candidates.Add(candidate);
+            }
+        }
+        // Only a recorded PDF is judged here. A recorded ZIP can still match a re-zipped copy
+        // through its receipt, which the caller checks, so a ZIP never counts as "differs".
+        if (IsSha256(expectedHash) && filename.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (string candidate in candidates)
+                if (!LocalPublicationCandidateMatches(candidate, expectedHash))
+                    result.Unmatched.Add(candidate);
+            result.SameNamedFilesDiffer = candidates.Count > 0 && result.Unmatched.Count == candidates.Count;
+        }
+        if (candidates.Count == 1)
+        {
+            result.Path = candidates[0];
+            result.Verified =
+                !IsSha256(expectedHash)
+                || (
+                    filename.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
+                        ? result.Unmatched.Count == 0
+                        : LocalPublicationCandidateMatches(candidates[0], expectedHash)
+                );
+            return result;
+        }
+        if (IsSha256(expectedHash))
+        {
+            string[] verified = candidates
+                .Where(candidate =>
+                    String.Equals(
+                        expectedHash,
+                        candidate.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                            ? EvidencePdfSha256(candidate)
+                            : TryFileHash(candidate),
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
+                .ToArray();
+            if (verified.Length == 1)
+            {
+                result.Path = verified[0];
+                result.Verified = true;
+            }
+        }
+        return result;
+    }
+
+    // A same-named file matches its record by its file SHA-256 or, for a ZIP, by the
+    // SHA-256 of the PDF inside it. An unreadable file does not match.
+    private static bool LocalPublicationCandidateMatches(string candidate, string expectedHash)
+    {
+        if (String.Equals(expectedHash, TryFileHash(candidate), StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (!candidate.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            return false;
+        try
+        {
+            return String.Equals(expectedHash, EvidencePdfSha256(candidate), StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    // The local evidence map's copy of a recorded artifact, or its recorded location.
+    private string MappedPublicationSource(
+        Dictionary<string, Dictionary<string, object>> records,
+        string root,
+        string zipCanonical,
+        string lookup
+    )
+    {
+        Dictionary<string, object> mapped;
+        if (!records.TryGetValue(zipCanonical, out mapped) && !records.TryGetValue(lookup, out mapped))
+            return SafeRelativePath(root, lookup);
+        string candidate = SafeRelativePath(root, Convert.ToString(mapped["localPath"], CultureInfo.InvariantCulture));
+        return
+            Convert.ToBoolean(mapped["pending"], CultureInfo.InvariantCulture)
+            || !IsFinalCompleteLocalEvidencePath(root, candidate)
+            ? candidate
+            : null;
+    }
+
+    private string TryMappedPublicationSource(
+        Dictionary<string, Dictionary<string, object>> records,
+        string root,
+        string zipCanonical,
+        string lookup
+    )
+    {
+        try
+        {
+            return MappedPublicationSource(records, root, zipCanonical, lookup);
+        }
+        catch (Exception error)
+        {
+            if (error is InvalidDataException || error is UnauthorizedAccessException || error is IOException)
+                return null;
+            throw;
+        }
+    }
+
+    private static bool RecordedPublicationSourceMatches(
+        string source,
+        string expected,
+        bool recordedZip,
+        string zipCanonical,
+        Dictionary<string, Dictionary<string, object>> records,
+        PublicationHashCache hashCache
+    )
+    {
+        bool sourceZip = source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+        string sourceExpectedHash =
+            sourceZip && recordedZip ? hashCache.Container(source)
+            : sourceZip ? hashCache.Pdf(source)
+            : hashCache.Container(source);
+        if (!IsSha256(expected) || String.Equals(expected, sourceExpectedHash, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (!recordedZip || !sourceZip)
+            return false;
+        Dictionary<string, object> receipt;
+        return records.TryGetValue(zipCanonical, out receipt)
+            && !Convert.ToBoolean(receipt["pending"], CultureInfo.InvariantCulture)
+            && receipt.ContainsKey("pdfSha256")
+            && String.Equals(
+                hashCache.Pdf(source),
+                Convert.ToString(receipt["pdfSha256"], CultureInfo.InvariantCulture),
+                StringComparison.OrdinalIgnoreCase
+            );
+    }
+
+    // A recorded artifact whose local file no longer matches its record is left
+    // exactly as recorded. The changed file is not compressed, moved, renamed,
+    // published or deleted; the rest of the Commit continues.
+    private static void SkipChangedRecordedEvidence(
+        string organization,
+        string filename,
+        LocalPublicationSource found,
+        string changedSource,
+        ChangedEvidenceSkips skips
+    )
+    {
+        if (!String.IsNullOrWhiteSpace(changedSource))
+            skips.Sources.Add(Path.GetFullPath(changedSource));
+        foreach (string candidate in found.Unmatched)
+            skips.Sources.Add(Path.GetFullPath(candidate));
+        string warning = ChangedRecordedEvidenceWarning(organization, filename);
+        if (skips.Warnings.Contains(warning))
+            return;
+        skips.Warnings.Add(warning);
+        skips.AuditLines.Add(
+            "COMMIT EVIDENCE LEFT AS RECORDED: "
+                + CleanLine(filename, ChangedEvidenceFilenameLimit)
+                + " ("
+                + CleanLine(organization, 80)
+                + ") in the local copy no longer matches the recorded version; it was not committed; the user record keeps the recorded version and the local file was not changed"
+        );
+    }
+
+    // Recorded artifacts left as recorded during one Commit because their local file changed.
+    private sealed class ChangedEvidenceSkips
+    {
+        // Full paths of the changed local files. They stay local and unpublished.
+        public readonly HashSet<string> Sources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public readonly List<string> Warnings = new List<string>();
+        public readonly List<string> AuditLines = new List<string>();
+    }
+
+    private const int ChangedEvidenceFilenameLimit = 120;
+
+    // Present while a Commit left a changed file as recorded. It turns off the evidence
+    // fast path and reports evidence work pending, so every later Commit checks the file
+    // again and repeats the warning until the file or the record is fixed.
+    private const string LocalWorkspaceChangedEvidenceMarkerFilename = "workspace-changed-evidence.v1";
+
+    private static bool ChangedRecordedEvidencePending(string workspaceRoot)
+    {
+        return File.Exists(
+            Path.Combine(workspaceRoot, SystemDirectoryName, LocalWorkspaceChangedEvidenceMarkerFilename)
+        );
+    }
+
+    private static void UpdateChangedRecordedEvidenceMarker(string workspaceRoot, ChangedEvidenceSkips skips)
+    {
+        string marker = SystemFile(workspaceRoot, LocalWorkspaceChangedEvidenceMarkerFilename);
+        if (skips.Warnings.Count == 0)
+            TryDelete(marker);
+        else
+            AtomicWrite(
+                marker,
+                System.Text.Encoding.ASCII.GetBytes(
+                    skips.Warnings.Count.ToString(CultureInfo.InvariantCulture) + Environment.NewLine
+                )
+            );
+    }
+
+    // The launcher writes its own audit line for each skipped file, so the record does not
+    // depend on the browser (for example at Log Off) or on its warning count limits.
+    private List<string> AuditChangedRecordedEvidence(string systemId, ChangedEvidenceSkips skips)
+    {
+        var failures = new List<string>();
+        if (skips.AuditLines.Count == 0)
+            return failures;
+        try
+        {
+            AppendAuditBatch(systemId, skips.AuditLines.ToArray());
+        }
+        catch (Exception error)
+        {
+            failures.Add(
+                "The audit log could not record the evidence left as recorded during this Commit: "
+                    + CleanLine(error.Message, 240)
+            );
+        }
+        return failures;
+    }
+
+    // Bounded so the browser accepts it (each warning is limited to 500 characters).
+    internal static string ChangedRecordedEvidenceWarning(string organization, string filename)
+    {
+        return CleanLine(filename, ChangedEvidenceFilenameLimit)
+            + " ("
+            + CleanLine(organization, 80)
+            + "): the local copy no longer matches the recorded version, so it was not committed and the user's record keeps the recorded version. Check the file. To record this version, open the user's record, choose this file for the document and store it. The file stays in the local copy.";
+    }
 }

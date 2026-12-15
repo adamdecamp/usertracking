@@ -237,7 +237,7 @@ import {
   staleSyncReviewTitle,
   syncReviewIsCurrent
 } from './application/sync-review-guard';
-import {SystemCommitPayloadCache} from './application/system-commit-service';
+import {commitWarningsAuditSuffix, SystemCommitPayloadCache} from './application/system-commit-service';
 import {verificationSessionNotice} from './application/storage-verification';
 import {validateOperatorFullName} from './operator-identity';
 import type {
@@ -2224,7 +2224,13 @@ export default function Home() {
           message: 'The final Commit to the system folder is still running.'
         }
       );
-    return {performed: result.noChanges !== true, result};
+    // Warnings (for example a changed local file left as recorded) are added to the shutdown audit line.
+    return {
+      performed: result.noChanges !== true,
+      result,
+      auditSuffix: commitWarningsAuditSuffix(queued.warnings, result.completionErrors),
+      warningCount: queued.warnings.length + (result.completionErrors?.length ?? 0)
+    };
   }
   async function releaseLeaseForShutdown(root: StorageRoot) {
     return withOperationTimeout(signal => releaseLease(root, sessionId, signal), {
@@ -2277,8 +2283,8 @@ export default function Home() {
         if (
           !(await appendAudit(
             publication.performed
-              ? 'FULL ACCESS SESSION IDLE: local workspace published and shared backup completed before operator disconnect'
-              : 'FULL ACCESS SESSION IDLE: protected local status confirmed no pending database, evidence, or recovery changes before operator disconnect',
+              ? `FULL ACCESS SESSION IDLE: local workspace published and shared backup completed before operator disconnect${publication.auditSuffix}`
+              : `FULL ACCESS SESSION IDLE: protected local status confirmed no pending database, evidence, or recovery changes before operator disconnect${publication.auditSuffix}`,
             systemId
           ))
         )
@@ -2344,8 +2350,8 @@ export default function Home() {
           warnAuditFailure(
             await appendAudit(
               publication.performed
-                ? `FULL ACCESS APPLICATION SHUTDOWN: local workspace published, final backup completed; reason ${oneLine(reason)}`
-                : `FULL ACCESS APPLICATION SHUTDOWN: protected local status confirmed no pending database, evidence, or recovery changes; reason ${oneLine(reason)}`,
+                ? `FULL ACCESS APPLICATION SHUTDOWN: local workspace published, final backup completed; reason ${oneLine(reason)}${publication.auditSuffix}`
+                : `FULL ACCESS APPLICATION SHUTDOWN: protected local status confirmed no pending database, evidence, or recovery changes; reason ${oneLine(reason)}${publication.auditSuffix}`,
               systemId
             )
           );
@@ -6833,18 +6839,20 @@ export default function Home() {
       setSessionState('logged-off');
       setModal(null);
     }
-    let finalPublicationComplete = true;
+    let finalPublicationComplete = true,
+      logOffWarnings = 0;
     try {
       if (root && systemId) {
         if (accessMode === 'read-only')
           warnAuditFailure(await appendAudit('READ-ONLY SESSION END: operator logoff', systemId));
         else {
           const publication = await publishForShutdown(root, systemId);
+          logOffWarnings = publication.warningCount;
           warnAuditFailure(
             await appendAudit(
               publication.performed
-                ? 'FULL ACCESS OPERATOR LOG OFF: local workspace published, final shared backup completed, and shared-folder lock released'
-                : 'FULL ACCESS OPERATOR LOG OFF: protected local status confirmed no pending database, evidence, or recovery changes; shared-folder lock released',
+                ? `FULL ACCESS OPERATOR LOG OFF: local workspace published, final shared backup completed, and shared-folder lock released${publication.auditSuffix}`
+                : `FULL ACCESS OPERATOR LOG OFF: protected local status confirmed no pending database, evidence, or recovery changes; shared-folder lock released${publication.auditSuffix}`,
               systemId
             )
           );
@@ -6863,7 +6871,7 @@ export default function Home() {
       setSessionMessage(
         trackerWindow().__portableHost
           ? finalPublicationComplete
-            ? 'Log Off is complete. R.A.P.T.O.R. is closing.'
+            ? `Log Off is complete.${logOffWarnings ? ` ${logOffWarnings} Commit warning${logOffWarnings === 1 ? ' was' : 's were'} written to the audit log for review.` : ''} R.A.P.T.O.R. is closing.`
             : 'The Commit at Log Off was not confirmed. Your changes are kept in the local copy.'
           : `You are logged off. The ${accessMode === 'read-only' ? 'Read-Only' : 'Full Access'} session has ended.`
       );

@@ -156,3 +156,14 @@ export class SystemCommitPayloadCache {
     this.entry = undefined;
   }
 }
+
+/**
+ * Text appended to an existing Commit audit line when the Commit returned warnings, in the
+ * same form as the Commit Session line: "; N publication warnings; <first three details>".
+ * Empty when there is nothing to report, so the original wording is unchanged.
+ */
+export function commitWarningsAuditSuffix(queuedWarnings: readonly string[], completionErrors: readonly string[] = []) {
+  if (!queuedWarnings.length && !completionErrors.length) return '';
+  const details = [...queuedWarnings, ...completionErrors].slice(0, 3).join(' | ');
+  return `; ${completionErrors.length} publication warnings${details ? `; ${details}` : ''}`;
+}

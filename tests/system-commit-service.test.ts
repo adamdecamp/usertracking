@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildSystemCommitPayload, SystemCommitPayloadCache} from '../app/application/system-commit-service.ts';
+import {readFileSync} from 'node:fs';
+import {
+  buildSystemCommitPayload,
+  commitWarningsAuditSuffix,
+  SystemCommitPayloadCache
+} from '../app/application/system-commit-service.ts';
 import type {SystemRecord, UserRecord} from '../app/domain/tracker-models.ts';
 import {applicationVersion} from '../app/version.ts';
 
@@ -121,4 +126,18 @@ test('system commit payload fails closed for an unknown system', async () => {
     buildSystemCommitPayload(systems, users, 'missing', {hashState: async () => '', buildCsv: () => ''}),
     /no longer exists/i
   );
+});
+
+test('shutdown Commit audit lines carry the Commit warnings', () => {
+  assert.equal(commitWarningsAuditSuffix([], []), '');
+  assert.equal(commitWarningsAuditSuffix([], undefined), '');
+  assert.equal(
+    commitWarningsAuditSuffix(['queued move'], ['changed file', 'second', 'third']),
+    '; 3 publication warnings; queued move | changed file | second'
+  );
+  const page = readFileSync(new URL('../app/page.tsx', import.meta.url), 'utf8');
+  const shutdown = page.slice(page.indexOf('async function publishForShutdown'));
+  assert.match(shutdown, /commitWarningsAuditSuffix\(queued\.warnings, result\.completionErrors\)/);
+  // Log Off, idle disconnect (both attempts share one audit line) and application shutdown.
+  assert.equal(page.match(/\$\{publication\.auditSuffix\}/g)?.length, 6);
 });
