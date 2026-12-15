@@ -405,9 +405,9 @@ export async function verifyBrowserManifestChecksum(
   try {
     const handle = await directory.getFileHandle(manifestChecksumFilename),
       file = await handle.getFile();
-    if (file.size <= 0 || file.size > 1024) throw new Error('The integrity checksum file for the records is invalid.');
+    if (file.size <= 0 || file.size > 1024) throw new Error('The records file integrity checksum file is invalid.');
     const expected = checksumFromText(await file.text(), manifestFilename);
-    if (!expected) throw new Error('The integrity checksum file for the records is invalid.');
+    if (!expected) throw new Error('The records file integrity checksum file is invalid.');
     const actual = await sha256Hex(text);
     if (actual !== expected)
       throw new Error(
@@ -462,7 +462,7 @@ export async function hydrateBrowserManifest(directory: FileSystemDirectoryHandl
     const handle = await parent.getFileHandle(segments.at(-1)!),
       file = await handle.getFile();
     if (file.size <= 0 || file.size > 50 * 1024 * 1024)
-      throw new Error('A database organization shard is empty or exceeds the safety limit.');
+      throw new Error('A records section is empty or exceeds the safety limit.');
     const bytes = new Uint8Array(await file.arrayBuffer());
     if ((await sha256Bytes(bytes)) !== expectedHash.toLowerCase())
       throw new Error('A records section failed its SHA-256 integrity check.');
@@ -520,7 +520,7 @@ export async function readManifest(root: StorageRoot, signal?: AbortSignal, loca
     throwIfSyncCancelled(signal);
     if (value === null) return null;
     const normalized = decodeTrackerManifest(value);
-    if (!normalized) throw new Error('The shared tracker manifest is invalid.');
+    if (!normalized) throw new Error('The records file is invalid.');
     return stripDemoData(normalized);
   }
   try {
@@ -528,12 +528,12 @@ export async function readManifest(root: StorageRoot, signal?: AbortSignal, loca
       handle = await directory.getFileHandle(manifestFilename),
       file = await handle.getFile();
     throwIfSyncCancelled(signal);
-    if (file.size > 50 * 1024 * 1024) throw new Error('The shared tracker manifest exceeds the 50 MB safety limit.');
+    if (file.size > 50 * 1024 * 1024) throw new Error('The records file exceeds the 50 MB safety limit.');
     const text = await file.text();
     await verifyBrowserManifestChecksum(directory, text);
     const normalized = decodeTrackerManifest(await hydrateBrowserManifest(directory, text));
     throwIfSyncCancelled(signal);
-    if (!normalized) throw new Error('The shared tracker manifest is invalid.');
+    if (!normalized) throw new Error('The records file is invalid.');
     return stripDemoData(normalized);
   } catch (error) {
     if (error instanceof DOMException && error.name === 'NotFoundError') return null;
@@ -546,11 +546,11 @@ export async function readManifestReadOnly(root: StorageRoot) {
     const directory = await root.getDirectoryHandle('System'),
       handle = await directory.getFileHandle(manifestFilename),
       file = await handle.getFile();
-    if (file.size > 50 * 1024 * 1024) throw new Error('The shared tracker manifest exceeds the 50 MB safety limit.');
+    if (file.size > 50 * 1024 * 1024) throw new Error('The records file exceeds the 50 MB safety limit.');
     const text = await file.text();
     await verifyBrowserManifestChecksum(directory, text);
     const normalized = decodeTrackerManifest(await hydrateBrowserManifest(directory, text));
-    if (!normalized) throw new Error('The shared tracker manifest is invalid.');
+    if (!normalized) throw new Error('The records file is invalid.');
     return stripDemoData(normalized);
   } catch (error) {
     if (error instanceof DOMException && error.name === 'NotFoundError') return null;
@@ -581,7 +581,7 @@ export async function verifyBrowserStorageHealth(
     raw = (await hydrateBrowserManifest(operational, text)) as BackupDatabase,
     normalized = decodeTrackerManifest(raw);
   if (!normalized || normalized.systems.length !== 1 || normalized.systems[0].id !== systemId)
-    throw new Error('The current database manifest is invalid or belongs to another information system.');
+    throw new Error('The current records file is invalid or belongs to another information system.');
   const backupDirectory = await browserSupportDirectory(root, 'backup'),
     names = await snapshotNames(backupDirectory),
     auditDirectory = await browserSupportDirectory(root, 'Audit Logs'),

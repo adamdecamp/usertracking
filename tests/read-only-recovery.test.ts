@@ -121,11 +121,11 @@ test('a missing records checksum is an integrity problem, not a stale Sync refer
   // which sent this to the System Folder Is Unavailable panel.
   assert.match(
     launcher,
-    /throw new InvalidDataException\("The (?:live database|records file) integrity checksum is missing\."\)/
+    /throw new InvalidDataException\("The records file integrity checksum is missing\."\)/
   );
   assert.match(launcher, /throw new InvalidDataException\(\s*"The selected folder does not contain/);
   assert.doesNotMatch(
     launcher,
-    /throw new FileNotFoundException\("The (?:live database|records file) integrity checksum is missing/
+    /throw new FileNotFoundException\("The records file integrity checksum is missing/
   );
 });

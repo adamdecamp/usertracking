@@ -1069,7 +1069,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (Exception)
         {
-            throw new InvalidDataException("The records file contains invalid JSON.");
+            throw new InvalidDataException("The records file is invalid JSON.");
         }
         string storageFormat = stored.ContainsKey("storageFormat")
             ? Convert.ToString(stored["storageFormat"], CultureInfo.InvariantCulture)
@@ -1180,7 +1180,7 @@ internal sealed partial class PortableStorage : IDisposable
                         StringComparison.OrdinalIgnoreCase
                     )
                 )
-                    throw new InvalidDataException("A user record is stored in the wrong organization shard.");
+                    throw new InvalidDataException("A user record is stored in the wrong records section.");
                 positionedUsers.Add(Tuple.Create(position, (object)user));
                 if (positionedUsers.Count > 100000)
                     throw new InvalidDataException("The records file exceeds its user-record limit.");
@@ -1363,7 +1363,7 @@ internal sealed partial class PortableStorage : IDisposable
         string checksum = ReadText(checksumPath, 1024).Trim();
         Match match = Regex.Match(checksum, "^([a-fA-F0-9]{64})\\s{2}" + Regex.Escape(ManifestFilename) + "$");
         if (!match.Success)
-            throw new InvalidDataException("The integrity checksum file for the records is invalid.");
+            throw new InvalidDataException("The records file integrity checksum file is invalid.");
         return match.Groups[1].Value.ToLowerInvariant();
     }
 
@@ -8142,7 +8142,7 @@ internal sealed partial class PortableStorage : IDisposable
     private static void WriteManifestChecksum(string manifestPath, string hash)
     {
         if (String.IsNullOrWhiteSpace(hash) || !Regex.IsMatch(hash, "^[a-fA-F0-9]{64}$"))
-            throw new InvalidDataException("The database manifest SHA-256 value is invalid.");
+            throw new InvalidDataException("The records file SHA-256 value is invalid.");
         AtomicWrite(manifestPath + ".sha256", Encoding.ASCII.GetBytes(ManifestChecksumText(hash)));
     }
 
