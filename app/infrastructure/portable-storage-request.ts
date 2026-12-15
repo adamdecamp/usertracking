@@ -235,8 +235,7 @@ export async function portableStorageRequest(options: StorageRequestOptions) {
           break;
         await reconciliationDelay(reconciliationPollDelayMs, init?.signal);
       } while (true);
-      if (timedOut && !durablePublication)
-        throw unconfirmedChangeTimeout(error as PortableRequestTimeoutError, Date.now() - confirmationStarted);
+      if (timedOut && !durablePublication) throw unconfirmedChangeTimeout(error, Date.now() - confirmationStarted);
       throw error;
     }
     if (!response.ok) {

@@ -1289,9 +1289,7 @@ export default function Home() {
     onError: async (context, error, fallback) =>
       (await reportOperationalError(context, error, effectiveSelected, {audit: false, fallback})).message
   });
-  const health =
-      storageHealth[effectiveSelected] ??
-      ({status: rootFor(effectiveSelected) ? 'healthy' : 'unmapped'} as StorageHealth),
+  const health = storageHealth[effectiveSelected] ?? {status: rootFor(effectiveSelected) ? 'healthy' : 'unmapped'},
     snapshotView = isOfflineSnapshotSystem(effectiveSelected);
   async function saveOperatorIdentity(value: string) {
     const validation = validateOperatorFullName(value);
@@ -2551,7 +2549,7 @@ export default function Home() {
       systemRoots().set(mappedSystemId, h);
       trackerWindow().__activeSystemId = mappedSystemId;
       void flushPendingErrorReports(mappedSystemId);
-      setFolderNames(names => ({...names, [mappedSystemId!]: h!.name}));
+      setFolderNames(names => ({...names, [mappedSystemId]: h!.name}));
       if (!readOnly) {
         try {
           if (!existing) {
@@ -2800,7 +2798,7 @@ export default function Home() {
     const ownsCache = !browserCache;
     if (!browserCache)
       browserCache = {
-        previous: await readBrowserSyncIndex(dir as FileSystemDirectoryHandle, forceFull),
+        previous: await readBrowserSyncIndex(dir, forceFull),
         next: [],
         unchanged: 0,
         validated: 0,
@@ -2839,7 +2837,7 @@ export default function Home() {
             kind: 'browser',
             path,
             name: cleanName,
-            parent: dir as FileSystemDirectoryHandle,
+            parent: dir,
             handle: entry as FileSystemFileHandle
           };
         try {
@@ -2988,7 +2986,7 @@ export default function Home() {
     }
     if (ownsCache)
       try {
-        await writeBrowserSyncIndex(dir as FileSystemDirectoryHandle, browserCache.next);
+        await writeBrowserSyncIndex(dir, browserCache.next);
       } catch (error) {
         void reportOperationalError(
           'Shared Sync index save failed; validated scan results remain usable.',
@@ -3845,7 +3843,7 @@ export default function Home() {
                 : artifactKinds.find(candidate => filenameMatchesKind(item.filename, candidate)),
               folder = kind && artifactStorageFolder(kind),
               canonicalFolder = folder && organizationArtifactStorageFolder(folder, folderOrganization);
-            return folder && canonicalFolder ? {item, kind: kind!, folder, canonicalFolder} : undefined;
+            return folder && canonicalFolder ? {item, kind: kind, folder, canonicalFolder} : undefined;
           })
           .filter(
             (entry): entry is {item: ScannedEvidence; kind: string; folder: string; canonicalFolder: string} =>
@@ -4808,7 +4806,7 @@ export default function Home() {
                 ? `Recognized as ${kind}, but the filename does not follow the required format Last_First_(ORG)_Document_DDMMMYYYY.`
                 : 'Unidentified PDF: the filename does not name a supported document type.',
               ref: item.ref
-            } as ReworkCandidate;
+            };
           });
       const correctionSources: ReworkCandidate[] = [
           ...invalidZipCorrections,
@@ -4827,7 +4825,7 @@ export default function Home() {
               item =>
                 item.filename.toLowerCase().endsWith('.pdf') &&
                 !!item.path &&
-                !insideOrganizationRework(item.path!) &&
+                !insideOrganizationRework(item.path) &&
                 !!item.ref
             )
             .map(item => ({

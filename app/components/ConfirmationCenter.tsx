@@ -17,7 +17,7 @@ const listeners = new Set<Listener>();
 
 export function requestConfirmation(request: ConfirmationRequest) {
   return new Promise<boolean>(resolve => {
-    const listener = listeners.values().next().value as Listener | undefined;
+    const listener = listeners.values().next().value;
     if (!listener) {
       resolve(false);
       return;

@@ -15,29 +15,28 @@ import type {SystemRecord, UserRecord} from '../app/domain/tracker-models.ts';
 
 // Synthetic records only; no operational data.
 const system: SystemRecord = {id: 's1', name: 'Test System', type: 'Test', organization: 'GOV', archived: false};
-const user = (id: string, last: string, organization: string, disabled = false): UserRecord =>
-  ({
-    id,
-    systemId: 's1',
-    organization,
-    affiliatedOrganizations: [],
-    last,
-    first: 'Test',
-    middle: '',
-    email: `${id}@example.test`,
-    disabled,
-    roles: ['General'],
-    privilegedTypes: [],
-    privilegedUsernames: [],
-    artifacts: [
-      {
-        kind: 'SAAR',
-        filename: `${last}_Test_(${organization})_GEN_SAAR_01OCT2026.pdf.zip`,
-        path: `Organizations/${organization}/${organization} SAAR/x.pdf.zip`
-      }
-    ],
-    exceptions: []
-  }) as unknown as UserRecord;
+const user = (id: string, last: string, organization: string, disabled = false): UserRecord => ({
+  id,
+  systemId: 's1',
+  organization,
+  affiliatedOrganizations: [],
+  last,
+  first: 'Test',
+  middle: '',
+  email: `${id}@example.test`,
+  disabled,
+  roles: ['General'],
+  privilegedTypes: [],
+  privilegedUsernames: [],
+  artifacts: [
+    {
+      kind: 'SAAR',
+      filename: `${last}_Test_(${organization})_GEN_SAAR_01OCT2026.pdf.zip`,
+      path: `Organizations/${organization}/${organization} SAAR/x.pdf.zip`
+    }
+  ],
+  exceptions: []
+});
 const users = [
   user('u1', 'Ames', 'GOV'),
   user('u2', 'Birch', 'GOV', true),

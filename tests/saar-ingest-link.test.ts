@@ -58,26 +58,25 @@ const saar = (filename: string, storedAt: string, sha256 = 'a'.repeat(64)): Arti
   storedAt,
   source: 'Sync'
 });
-const user = (id: string, email: string, artifacts: Artifact[], extra: Partial<UserRecord> = {}): UserRecord =>
-  ({
-    id,
-    systemId: 'sys',
-    organization: 'Example Org',
-    affiliatedOrganizations: [],
-    last: 'X',
-    first: 'Y',
-    middle: '',
-    email,
-    disabled: false,
-    roles: ['General'],
-    privilegedUsernames: [],
-    privilegedTypes: [],
-    artifacts,
-    changes: [],
-    exceptions: [],
-    extractionProvenance: {},
-    ...extra
-  }) as UserRecord;
+const user = (id: string, email: string, artifacts: Artifact[], extra: Partial<UserRecord> = {}): UserRecord => ({
+  id,
+  systemId: 'sys',
+  organization: 'Example Org',
+  affiliatedOrganizations: [],
+  last: 'X',
+  first: 'Y',
+  middle: '',
+  email,
+  disabled: false,
+  roles: ['General'],
+  privilegedUsernames: [],
+  privilegedTypes: [],
+  artifacts,
+  changes: [],
+  exceptions: [],
+  extractionProvenance: {},
+  ...extra
+});
 
 const signatureNames = [
   '12 User Signature',

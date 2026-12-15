@@ -201,16 +201,16 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
             (change): change is ChangeRecord =>
               !!change &&
               typeof change === 'object' &&
-              boundedString((change as ChangeRecord).timestamp, 50) &&
-              boundedString((change as ChangeRecord).actor, 500) &&
-              boundedString((change as ChangeRecord).action, 500) &&
-              boundedString((change as ChangeRecord).description, 500) &&
-              stringArray((change as ChangeRecord).rolesBefore) &&
-              (change as ChangeRecord).rolesBefore.length <= 20 &&
-              stringArray((change as ChangeRecord).rolesAfter) &&
-              (change as ChangeRecord).rolesAfter.length <= 20 &&
-              stringArray((change as ChangeRecord).files) &&
-              (change as ChangeRecord).files.length <= 100
+              boundedString(change.timestamp, 50) &&
+              boundedString(change.actor, 500) &&
+              boundedString(change.action, 500) &&
+              boundedString(change.description, 500) &&
+              stringArray(change.rolesBefore) &&
+              change.rolesBefore.length <= 20 &&
+              stringArray(change.rolesAfter) &&
+              change.rolesAfter.length <= 20 &&
+              stringArray(change.files) &&
+              change.files.length <= 100
           )
         : [];
     const exceptions =
@@ -220,18 +220,16 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
               (exception): exception is ComplianceException =>
                 !!exception &&
                 typeof exception === 'object' &&
-                boundedString((exception as ComplianceException).id, 100) &&
-                boundedString((exception as ComplianceException).artifact, 100) &&
-                artifactKinds.includes(canonicalArtifactKind((exception as ComplianceException).artifact)) &&
-                boundedString((exception as ComplianceException).reason, 500) &&
-                boundedString((exception as ComplianceException).approvedBy, 200) &&
-                boundedString((exception as ComplianceException).createdAt, 50) &&
-                boundedString((exception as ComplianceException).createdBy, 500) &&
-                /^\d{4}-\d{2}-\d{2}$/.test((exception as ComplianceException).expiresOn) &&
-                ((exception as ComplianceException).revokedAt === undefined ||
-                  boundedString((exception as ComplianceException).revokedAt, 50)) &&
-                ((exception as ComplianceException).revokedBy === undefined ||
-                  boundedString((exception as ComplianceException).revokedBy, 500))
+                boundedString(exception.id, 100) &&
+                boundedString(exception.artifact, 100) &&
+                artifactKinds.includes(canonicalArtifactKind(exception.artifact)) &&
+                boundedString(exception.reason, 500) &&
+                boundedString(exception.approvedBy, 200) &&
+                boundedString(exception.createdAt, 50) &&
+                boundedString(exception.createdBy, 500) &&
+                /^\d{4}-\d{2}-\d{2}$/.test(exception.expiresOn) &&
+                (exception.revokedAt === undefined || boundedString(exception.revokedAt, 50)) &&
+                (exception.revokedBy === undefined || boundedString(exception.revokedBy, 500))
             )
             .map(exception => ({...exception, artifact: canonicalArtifactKind(exception.artifact)}))
         : [];

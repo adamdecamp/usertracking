@@ -31,9 +31,7 @@ export async function analyzeSaarForm(bytes: Uint8Array): Promise<SaarFormAnalys
 
 /** Only the stages that have a field chosen, so an optional stage left blank is not sent. */
 export function chosenSaarFieldMap(map: SaarFieldMap): SaarFieldMap {
-  return Object.fromEntries(
-    saarStageKeys.filter(stage => !!map[stage]).map(stage => [stage, map[stage]])
-  ) as SaarFieldMap;
+  return Object.fromEntries(saarStageKeys.filter(stage => !!map[stage]).map(stage => [stage, map[stage]]));
 }
 
 export async function readSaarFormStatus(request: SaarFormRequest): Promise<SaarFormStatus> {

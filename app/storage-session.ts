@@ -481,7 +481,7 @@ export async function reportOperationalError(
         `The text error report could not be written within ${persistenceTimeoutMs / 1000} seconds.`
       ).catch(() => {
         queueErrorReport(context, reportDetail);
-        return '' as string;
+        return '';
       })
     : Promise.resolve('');
   const auditPromise =

@@ -6,8 +6,7 @@ import {
   evidenceMoveBatchSize,
   evidenceMoveOutcomes,
   runEvidenceMoveBatches,
-  settleEach,
-  type EvidenceMoveOutcome
+  settleEach
 } from '../app/application/evidence-move-batch.ts';
 import {formatStepDuration, slowestStep, trackProcessingStep, type StepTimeline} from '../app/processing-steps.ts';
 import {SessionLeaseLostError} from '../app/portable-request-utils.ts';
@@ -28,7 +27,7 @@ test('file moves are sent in batches and every file is handled in its original o
     items,
     async batch => {
       sent.push(batch);
-      return batch.map(value => ({ok: true, value: value * 2}) as EvidenceMoveOutcome<number>);
+      return batch.map(value => ({ok: true, value: value * 2}));
     },
     (item, outcome, index) => {
       assert.equal(index, item);
@@ -201,7 +200,7 @@ test('an operation records how long each stage took and reports it when it finis
     {phase: 'Discovering and Validating Files', ms: 1800},
     {phase: 'Organizing Evidence by Document Type', ms: 300}
   ]);
-  assert.deepEqual(slowestStep(finished.steps!), {phase: 'Discovering and Validating Files', ms: 1800});
+  assert.deepEqual(slowestStep(finished.steps), {phase: 'Discovering and Validating Files', ms: 1800});
   assert.equal(
     trackProcessingStep(null, {title: 'Other', phase: 'Done', state: 'complete'}, 5).steps,
     undefined,
