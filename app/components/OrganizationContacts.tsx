@@ -1,8 +1,7 @@
 'use client';
 
-import {useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {useMarkSaved} from './AccessibleModal';
-import {requestConfirmation} from './ConfirmationCenter';
 import {
   contactLimits,
   contactMethodProblem,
@@ -44,8 +43,15 @@ export function OrganizationContacts({
     [error, setError] = useState(''),
     [status, setStatus] = useState(''),
     [filter, setFilter] = useState('all'),
+    // The contact just removed, offered back until the next contact change or until the window closes.
+    [removed, setRemoved] = useState<OrganizationContact>(),
     markSaved = useMarkSaved(),
-    formRef = useRef<HTMLDivElement>(null);
+    formRef = useRef<HTMLDivElement>(null),
+    undoRef = useRef<HTMLButtonElement>(null);
+  // The Remove button is gone once its row is, so keyboard focus moves to Undo.
+  useEffect(() => {
+    if (removed) undoRef.current?.focus();
+  }, [removed]);
   const choices = contactPositionChoices(contacts),
     allOrganizations = Array.from(new Set([...organizations, ...contacts.map(contact => contact.organization)])).sort(
       (left, right) => left.localeCompare(right)
@@ -56,13 +62,16 @@ export function OrganizationContacts({
     setBusy(true);
     setError('');
     setStatus('');
+    setRemoved(undefined);
     try {
       await onSave(sortContacts(next));
       markSaved(formRef.current);
       setDraft(undefined);
       setStatus(done);
+      return true;
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The contacts could not be saved.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -70,6 +79,7 @@ export function OrganizationContacts({
   const startAdd = () => {
     setError('');
     setStatus('');
+    setRemoved(undefined);
     setDraft({
       id: crypto.randomUUID(),
       organization: filter !== 'all' ? filter : allOrganizations.length === 1 ? allOrganizations[0] : '',
@@ -82,6 +92,7 @@ export function OrganizationContacts({
   const startEdit = (contact: OrganizationContact) => {
     setError('');
     setStatus('');
+    setRemoved(undefined);
     setDraft({
       id: contact.id,
       organization: contact.organization,
@@ -122,19 +133,19 @@ export function OrganizationContacts({
       setError(caught instanceof Error ? caught.message : 'The contact is incomplete.');
     }
   };
+  // Removal is saved and audited at once; Undo puts the same contact back (audited as added) instead of asking first.
   const remove = async (contact: OrganizationContact) => {
     if (
-      await requestConfirmation({
-        title: `Remove ${contact.position} ${contact.name}?`,
-        summary: `${contact.name} is removed from the ${contact.organization} contacts. The removal is saved to the local copy and audited.`,
-        confirmLabel: 'Remove Contact',
-        danger: true
-      })
-    )
-      void save(
+      await save(
         contacts.filter(item => item.id !== contact.id),
         `Removed ${contact.position} ${contact.name} from ${contact.organization}.`
-      );
+      )
+    )
+      setRemoved(contact);
+  };
+  const undoRemove = () => {
+    if (!removed || contacts.some(item => item.id === removed.id)) return;
+    void save([...contacts, removed], `Restored ${removed.position} ${removed.name} to ${removed.organization}.`);
   };
   const update = (change: Partial<Draft>) => setDraft(current => current && {...current, ...change});
   const updateMethod = (index: number, change: Partial<ContactMethod>) =>
@@ -314,6 +325,14 @@ export function OrganizationContacts({
       {status && (
         <p className="renamer-message" aria-live="polite">
           {status}
+          {removed && !readOnly && (
+            <>
+              {' '}
+              <button type="button" ref={undoRef} disabled={busy} onClick={undoRemove}>
+                Undo
+              </button>
+            </>
+          )}
         </p>
       )}
       {error && (
