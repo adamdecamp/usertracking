@@ -353,7 +353,7 @@ export function MessageAutomation({
         throw new Error('Each notification draft must contain recipients from exactly one information system.');
       if (templateTypes.length && (!draftRoot || !isPortableRoot(draftRoot)))
         throw new Error(
-          'Attaching the Template-folder document requires the R.A.P.T.O.R. portable application. Open it and try again.'
+          'Attaching the Template-folder document requires R.A.P.T.O.R. opened from its Windows launcher. Open it there and try again.'
         );
       for (const systemId of systemIds) {
         if (systemId === activeSystemId) continue;
@@ -436,7 +436,7 @@ export function MessageAutomation({
     }
     if (!openedByLauncher) {
       setDraftStatus(
-        'Opening the draft in the default email application. Yellow highlighting is available only in the R.A.P.T.O.R. portable application.'
+        'Opening the draft in the default email application. Yellow highlighting is available only when R.A.P.T.O.R. is opened from its Windows launcher.'
       );
       window.location.assign(mailto);
     } else setTimeout(() => setDraftBusyKey(null), 5000);

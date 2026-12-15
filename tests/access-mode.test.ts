@@ -86,7 +86,7 @@ test('Full Access requires startup integrity verification and safely falls back 
   assert.match(page, /verifyMappedStorageHealth\(root,systemId,true,true\)/);
   assert.match(
     page,
-    /Full Access was not opened because startup integrity verification failed\. Read-Only Access remains available\./
+    /Full Access was not opened because the start-up check failed\. Read-Only Access remains available\./
   );
   assert.match(page, /trackerWindow\(\)\.__trackerAccessMode='read-only'/);
 });

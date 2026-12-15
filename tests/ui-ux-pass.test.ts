@@ -37,7 +37,7 @@ test('Add User explains every reason its button is still disabled', () => {
   );
   assert.deepEqual(addUserBlockers({...ready, missingKinds: ['SAAR', 'User Agreement']}), [
     'the SAAR (it cannot be overridden)',
-    'User Agreement, or check Override Missing Supporting Evidence'
+    'User Agreement, or check Override Missing Supporting Documents'
   ]);
   assert.deepEqual(
     addUserBlockers({...ready, missingKinds: ['User Agreement'], overrideSelected: true}),

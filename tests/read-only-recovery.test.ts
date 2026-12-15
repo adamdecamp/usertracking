@@ -74,9 +74,9 @@ test('R.A.P.T.O.R. has no knowledge of other applications', () => {
   assert.doesNotMatch(page, /A\.U\.D\.I\.T|convertedToAudit/);
 });
 test('forced read-only mode presents retry, verified-backup, and continue options', () => {
-  assert.match(panel, /Protected Read-Only Recovery/);
+  assert.match(panel, /<p className="eyebrow">Start-Up<\/p>/);
   assert.match(panel, /Restore Verified Backup/);
-  assert.match(panel, /Continue In Read-Only/);
+  assert.match(panel, /Continue in Read-Only Access/);
   assert.match(
     panel,
     /Recovery still runs the records, audit log, and app version checks, and still requires Full Access/
@@ -98,7 +98,7 @@ test('backup inspection is read-only but restoration still requires Full Access 
   assert.match(policy, /action, "backups"[\s\S]*?StringComparison\.Ordinal/);
   assert.doesNotMatch(policy, /action, "restore"[\s\S]{0,100}return true/);
   assert.match(page, /if\(recovering\)[\s\S]*?upgradeLauncherSession\(\)[\s\S]*?acquireLease\(root,sessionId\)/);
-  assert.match(page, /Verifying Restored Records and Audit Chain/);
+  assert.match(page, /Checking the Restored Records and Audit Log/);
   assert.match(page, /if\(recoveryLease\)await releaseLease/);
 });
 
@@ -119,13 +119,7 @@ test('a missing records checksum is an integrity problem, not a stale Sync refer
   const launcher = readFileSync(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8');
   // FileNotFoundException would get the launcher's "stale Sync reference ... not a network failure" hint,
   // which sent this to the System Folder Is Unavailable panel.
-  assert.match(
-    launcher,
-    /throw new InvalidDataException\("The records file integrity checksum is missing\."\)/
-  );
+  assert.match(launcher, /throw new InvalidDataException\("The records file integrity checksum is missing\."\)/);
   assert.match(launcher, /throw new InvalidDataException\(\s*"The selected folder does not contain/);
-  assert.doesNotMatch(
-    launcher,
-    /throw new FileNotFoundException\("The records file integrity checksum is missing/
-  );
+  assert.doesNotMatch(launcher, /throw new FileNotFoundException\("The records file integrity checksum is missing/);
 });

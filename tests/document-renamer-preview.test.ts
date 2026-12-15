@@ -278,7 +278,7 @@ test('paperwork draft preparation is recorded in the User Record and cleared by 
     page,
     /onRecordNotices\(batch\.notices\.map\(notice=>notice\.user\.id\),state,selectedKind,batch\.number,batch\.total,batch\.allIssues\?new Map\(batch\.notices\.map\(notice=>\[notice\.user\.id,notice\.issues\?\?\[\]\]\)\):undefined\)/
   );
-  assert.match(page, /Paperwork Notification History/);
+  assert.match(page, /Drafted Email History/);
   assert.match(page, /notificationHistory=\(draft\.changes\?\?\[\]\)\.filter\(isComplianceNotificationChange\)/);
   assert.match(page, /u=clearComplianceNotificationHistory\(u\)/);
 });

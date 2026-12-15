@@ -1080,7 +1080,7 @@ export default function Home() {
               status: 'healthy',
               lastSaved: verification.saved,
               lastBackup: verification.backup,
-              message: `Startup check verified the records checksum, ${verification.filename}, and ${verification.auditEntries} audit entries${verification.checksumInitialized ? ' and recorded the first records checksum' : ''}.${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
+              message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked at start-up.${verification.checksumInitialized ? ' First check recorded for these older records.' : ''}${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
             }
           }));
           warnAuditFailure(
@@ -1099,7 +1099,7 @@ export default function Home() {
             target,
             'Startup storage verification failed.',
             error,
-            `Full Access was not opened because startup integrity verification failed. Read-Only Access remains available. ${reported.message}`,
+            `Full Access was not opened because the start-up check failed. Read-Only Access remains available. ${reported.message}`,
             reported.detail
           );
         }
@@ -1853,9 +1853,7 @@ export default function Home() {
   ) {
     updateHealth(systemId, {
       status: 'saving',
-      message: isPortableRoot(h)
-        ? 'Saving changes to the local copy…'
-        : 'Saving records, integrity checksum, and backup…'
+      message: isPortableRoot(h) ? 'Saving changes to the local copy…' : 'Saving records and backup…'
     });
     try {
       const result = await trackedBackupWrite(
@@ -1930,13 +1928,13 @@ export default function Home() {
             : 'Changes are saved on this computer. They reach the system folder at Commit Session or Log Off.'
           : result.unchanged
             ? 'No changes. The records in the system folder and the backup are current.'
-            : 'Records, integrity checksum, and backup are current.'
+            : 'Records and backup are saved.'
       });
       return result;
     } catch (error) {
       updateHealth(systemId, {
         status: 'error',
-        message: error instanceof Error ? error.message : 'Records, checksum, or backup could not be saved.'
+        message: error instanceof Error ? error.message : 'The records or backup could not be saved.'
       });
       throw error;
     }
@@ -2559,7 +2557,7 @@ export default function Home() {
           }
           updateHealth(mappedSystemId, {
             status: 'checking',
-            message: 'Running required startup integrity verification…'
+            message: 'Checking the records, backup and audit log…'
           });
           const verification = await verifyMappedStorageHealth(h, mappedSystemId, true, true);
           verifiedLastLogon = verification.lastLogon;
@@ -2568,7 +2566,7 @@ export default function Home() {
             status: 'healthy',
             lastSaved: verification.saved,
             lastBackup: verification.backup,
-            message: `Startup check verified the records checksum, ${verification.filename}, and ${verification.auditEntries} audit entries${verification.checksumInitialized ? ' and recorded the first records checksum' : ''}.${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
+            message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked at start-up.${verification.checksumInitialized ? ' First check recorded for these older records.' : ''}${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
           });
         } catch (error) {
           if (
@@ -2592,7 +2590,7 @@ export default function Home() {
             mappedSystemId,
             'Mapped-folder startup storage verification failed.',
             error,
-            `Full Access was not opened because startup integrity verification failed. Read-Only Access remains available. ${reported.message}`,
+            `Full Access was not opened because the start-up check failed. Read-Only Access remains available. ${reported.message}`,
             reported.detail
           );
           return {handle: h, systemId: mappedSystemId};
@@ -2658,7 +2656,7 @@ export default function Home() {
     if (depth === 0) syncDigests.current.clear();
     if (!isPortableRoot(dir) && !forceFull)
       throw new Error(
-        'Sync without Full Rescan works only in the portable app. Select Full Rescan to sync this system folder.'
+        'Sync without Full Rescan works only when R.A.P.T.O.R. is opened from its Windows launcher. Select Full Rescan to sync this system folder.'
       );
     if (isPortableRoot(dir)) {
       const query = `scan?rules=${encodeURIComponent(evidenceValidationCacheVersion)}&full=${forceFull ? '1' : '0'}&legacy=${legacyImport ? '1' : '0'}${organization ? `&organization=${encodeURIComponent(organization)}` : ''}`,
@@ -3198,7 +3196,7 @@ export default function Home() {
       } else {
         if (!forceFull)
           throw new Error(
-            'Sync without Full Rescan works only in the portable app. Select Full Rescan to sync this system folder.'
+            'Sync without Full Rescan works only when R.A.P.T.O.R. is opened from its Windows launcher. Select Full Rescan to sync this system folder.'
           );
         retention = await processReworkRetention(h, controller.signal, forceFull, organization, legacyImport);
       }
@@ -6517,7 +6515,7 @@ export default function Home() {
     const root = rootFor(effectiveSelected);
     if (!root) {
       notify(
-        'Map the selected information system folder before running reconciliation. Details: reconciliation requires access to the evidence folder. Audit: no mapped system audit log is available.',
+        `Map ${system ? `the system folder for ${system.name}` : 'the selected system folder'} before running Reconciliation. Its documents are kept in that folder.`,
         'warning',
         'Reconciliation Unavailable'
       );
@@ -6885,7 +6883,7 @@ export default function Home() {
         const lease = await acquireLease(root, sessionId);
         if (!lease.acquired) throw new SessionLeaseLostError(leaseHolderMessage(lease));
         try {
-          updateHealth(systemId, {status: 'checking', message: 'Running required startup integrity verification…'});
+          updateHealth(systemId, {status: 'checking', message: 'Checking the records, backup and audit log…'});
           const verification = await verifyMappedStorageHealth(root, systemId, true, true);
           if (verification.manifest) await applyVerifiedSystemManifest(systemId, verification.manifest);
           recordVerificationRecovery(systemId, verification);
@@ -6893,7 +6891,7 @@ export default function Home() {
             status: 'healthy',
             lastSaved: verification.saved,
             lastBackup: verification.backup,
-            message: `Startup check verified the records checksum, backup ${verification.filename}, and ${verification.auditEntries} audit entries.${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
+            message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked on reconnect.${verification.checksumInitialized ? ' First check recorded for these older records.' : ''}${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
           });
         } catch (error) {
           await releaseLease(root, sessionId);
@@ -6904,7 +6902,7 @@ export default function Home() {
             systemId,
             'Reconnection storage verification failed.',
             error,
-            `Full Access was not reopened because startup integrity verification failed. Read-Only Access remains available. ${reported.message}`,
+            `Full Access was not reopened because the reconnect check failed. Read-Only Access remains available. ${reported.message}`,
             reported.detail
           );
           return;
@@ -6934,7 +6932,7 @@ export default function Home() {
       root = rootFor(systemId);
     if (!root) {
       notify(
-        'Map the selected information system folder before restoring a backup. Details: the backup folder is unavailable without its mapping. Audit: no mapped system audit log is available.',
+        `Map ${system ? `the system folder for ${system.name}` : 'the selected system folder'} before restoring a backup. Backups are kept in that folder.`,
         'warning',
         'Restore Unavailable'
       );
@@ -7051,7 +7049,7 @@ export default function Home() {
         ];
       await writeSystemManifest(root, systemId, restoredSystems, restoredUsers, undefined, restoredAliases);
       if (recovering) {
-        updateProcessing('Verifying Restored Records and Audit Chain', 3, 4, filename, 'steps');
+        updateProcessing('Checking the Restored Records and Audit Log', 3, 4, filename, 'steps');
         const verification = await verifyMappedStorageHealth(root, systemId, true);
         recordVerificationRecovery(systemId, verification);
         setAccessMode('full');
@@ -7063,7 +7061,7 @@ export default function Home() {
           status: 'healthy',
           lastSaved: verification.saved,
           lastBackup: verification.backup,
-          message: 'The restored records, backup, and audit chain passed verification.'
+          message: 'The restored records, backup and audit log were checked.'
         });
       }
       setSystems(restoredSystems);
@@ -7098,11 +7096,11 @@ export default function Home() {
     const systemId = effectiveSelected,
       root = rootFor(systemId);
     if (!root) return;
-    updateHealth(systemId, {status: 'checking', message: 'Verifying records checksum, backup, and audit chain…'});
-    startProcessing('Storage Verification', 'Verifying Records, Backup, and Audit Chain', 3, 'checks');
+    updateHealth(systemId, {status: 'checking', message: 'Checking the records, backup and audit log…'});
+    startProcessing('Storage Verification', 'Checking the Records, Backup and Audit Log', 3, 'checks');
     try {
       const result = await verifyMappedStorageHealth(root, systemId, true),
-        detail = `Verified records SHA-256 ${result.manifestSha256.slice(0, 12)}…, backup ${result.filename}, and ${result.auditEntries} audit entries${result.checksumInitialized ? '; recorded the first checksum for older records' : ''}${result.backupRecoveryWarning ? `; ${result.backupRecoveryWarning}` : ''}`;
+        detail = `Records, backup ${result.filename} and ${result.auditEntries} audit-log entries checked.${result.checksumInitialized ? ' First check recorded for these older records.' : ''}${result.backupRecoveryWarning ? ` ${result.backupRecoveryWarning}` : ''}`;
       recordVerificationRecovery(systemId, result);
       updateProcessing('Recording Verification Result', 2, 3, detail, 'checks');
       updateHealth(systemId, {
@@ -7131,7 +7129,7 @@ export default function Home() {
     const root = rootFor(effectiveSelected);
     if (!root) {
       notify(
-        'Map the selected information system folder before viewing its audit log. Details: the audit directory is unavailable without its mapping. Audit: no mapped system audit log is available.',
+        `Map ${system ? `the system folder for ${system.name}` : 'the selected system folder'} before opening its audit log. The audit log is kept in that folder.`,
         'warning',
         'Audit Log Unavailable'
       );

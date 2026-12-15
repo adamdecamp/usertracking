@@ -13,7 +13,7 @@ test('the User Guide walks through SAAR Requests with the names the app uses', (
   for (const label of [
     'Start from Received SAAR',
     'Add Returned SAARs',
-    'Check Ingested SAARs',
+    'Check Filed SAARs',
     'File Completed SAAR',
     'Close Out'
   ]) {

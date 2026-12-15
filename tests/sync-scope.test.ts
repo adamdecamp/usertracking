@@ -38,9 +38,9 @@ test('offers only entire-system or immediate-organization Sync scope', () => {
   );
   assert.match(
     syncUi,
-    /put new evidence directly in its organization folder, leave any file that needs correction there with REWORK_ at the start of its name/
+    /put new documents directly in their organization folder, leave any file that needs correction there with REWORK_ at the start of its name/
   );
-  assert.match(syncUi, /Full Rescan — Inspect Active Document Folders and Ignore Cached Validation/);
+  assert.match(syncUi, /Full Rescan — Check Every Active File Again, Including Network Folders/);
   assert.match(page, /dailyIncomingOnly=!legacyImport&&!forceFull/);
   assert.match(page, /Checking new files at the top of each organization folder, including REWORK files/);
   assert.doesNotMatch(page, /onClick=\{\(\)=>void sync\(true\)\}/);

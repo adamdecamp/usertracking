@@ -159,7 +159,10 @@ test('preparing a notice stores the report, audits, records history, then opens 
   assert.match(history[0], /via organization group email lm-accounts@example\.test, lm-security@example\.test/);
   assert.match(result.message, /queued to lm-accounts@example\.test/);
 
-  await assert.rejects(prepareOrganizationNotice(input(), {...services, portable: false}), /portable application/);
+  await assert.rejects(
+    prepareOrganizationNotice(input(), {...services, portable: false}),
+    /opened from its Windows launcher/
+  );
   await assert.rejects(
     prepareOrganizationNotice(input(), {...services, audit: async () => false}),
     /audit record could not be written/

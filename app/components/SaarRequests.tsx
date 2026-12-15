@@ -258,7 +258,7 @@ export function SaarRequests({
   const linkIngested = async (announceNothing: boolean) => {
     if (!send || !readEvidence || !map || !canWrite) return;
     if (!ingestedSaarCandidates(requests, users, system.id).length) {
-      if (announceNothing) setMessage('No new ingested SAARs match an open request.');
+      if (announceNothing) setMessage('No new filed SAARs match an open request.');
       return;
     }
     setBusy(true);
@@ -276,10 +276,10 @@ export function SaarRequests({
         actor,
         save: onSave
       });
-      setMessage(result.linked.join(' ') || (announceNothing ? 'No new ingested SAARs match an open request.' : ''));
-      if (result.skipped.length) setError(`Some ingested SAARs were not linked: ${result.skipped.join(' ')}`);
+      setMessage(result.linked.join(' ') || (announceNothing ? 'No new filed SAARs match an open request.' : ''));
+      if (result.skipped.length) setError(`Some filed SAARs were not linked: ${result.skipped.join(' ')}`);
     } catch (caught) {
-      setError(failure(caught, 'Ingested SAARs could not be linked.'));
+      setError(failure(caught, 'Filed SAARs could not be linked.'));
     } finally {
       setBusy(false);
     }
@@ -617,7 +617,7 @@ export function SaarRequests({
         )}
         {canWrite && send && readEvidence && (
           <button type="button" disabled={busy || !map} onClick={() => void linkIngested(true)}>
-            Check Ingested SAARs
+            Check Filed SAARs
           </button>
         )}
         <label data-ignore-unsaved>
@@ -974,7 +974,7 @@ export function SaarRequests({
                           className="saar-follow-up"
                           title={`No reply for ${saarFollowUpDays} days or more since the last draft for this stage`}
                         >
-                          Follow up
+                          Follow Up
                         </small>
                       </>
                     )}

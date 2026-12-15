@@ -273,7 +273,7 @@ export type OrganizationNoticeServices = {
 export async function prepareOrganizationNotice(input: OrganizationNoticeInput, services: OrganizationNoticeServices) {
   if (!services.portable)
     throw new Error(
-      'Organization notices need the R.A.P.T.O.R. portable application to attach the report and spreadsheet.'
+      'Organization notices need R.A.P.T.O.R. opened from its Windows launcher to attach the report and spreadsheet.'
     );
   if (!input.groupEmails.length) throw new Error(`Add a group email for ${input.organization} first.`);
   const entries = organizationNoticeEntries(input.entries);

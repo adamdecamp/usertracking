@@ -20,7 +20,7 @@ const aliasBridge: AliasBridge = {
   users: [],
   operator: '',
   save: async () => {
-    throw new Error('The recognition-alias store is not ready.');
+    throw new Error('The approved filename patterns are not ready.');
   }
 };
 export function configureRecognitionAliasBridge(value: AliasBridge) {
@@ -174,8 +174,8 @@ export function RenamerReviewCard({
         ))}
         {item.normalizedPattern && item.decisionSource !== 'automatic' && item.decisionSource !== 'alias' && (
           <small>
-            Renaming this file also approves its filename pattern for similar files later (see Recognition Aliases).
-            Those files must still meet every naming rule.
+            Renaming this file also approves its filename pattern for similar files later (see Approved Filename
+            Patterns). Those files must still meet every naming rule.
           </small>
         )}
         {similarCount > 1 && (
@@ -240,7 +240,7 @@ export function RecognitionAliasPanel() {
   const active = aliases.filter(alias => !alias.revokedAtUtc);
   return (
     <details className="renamer-group">
-      <summary>Recognition Aliases ({active.length})</summary>
+      <summary>Approved Filename Patterns ({active.length})</summary>
       <p>
         Approved filename patterns are checked first when matching. Edit or revoke them here. Revoking one flags the
         records it matched for review; it never moves evidence on its own.
@@ -297,7 +297,7 @@ export function RecognitionAliasPanel() {
           </button>
         </div>
       ))}
-      {!active.length && <div className="empty">No approved recognition aliases.</div>}
+      {!active.length && <div className="empty">No approved filename patterns.</div>}
     </details>
   );
 }

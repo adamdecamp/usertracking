@@ -10,8 +10,8 @@ export function syncModeLabel(mode: SyncMode) {
 
 export function syncModeDescription(mode: SyncMode) {
   return isLegacyImport(mode)
-    ? 'Recovers local historical evidence through tolerant filename normalization, bounded PDF field extraction, REWORK revalidation, and supporting-evidence-only user proposals. Select Full Rescan to include network folders.'
-    : 'Scans loose evidence directly in each selected local organization folder, including REWORK files, then normalizes and files new or corrected evidence using strict final storage rules. Network folders require explicit Full Rescan.';
+    ? 'For older collections: accepts looser filenames, reads SAAR details from the PDF when a filename falls short, and rechecks every REWORK file. Select Full Rescan to include network folders.'
+    : 'Checks loose files and REWORK files in each selected organization folder, gives recognizable files their standard names, and files them by the strict naming rules. Network folders are included only with Full Rescan.';
 }
 
 export function shouldReadPdfForFilenameNormalization(mode: SyncMode, unchanged?: boolean) {

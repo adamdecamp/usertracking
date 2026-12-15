@@ -118,5 +118,5 @@ test('read-only mode is unmistakable and documented', () => {
   assert.match(chrome, /className="read-only-banner"/);
   assert.match(styles, /\.read-only-mode/);
   assert.match(guide, /Dashboard Navigation and Status/);
-  assert.match(guide, /Read-Only Access is identified by a persistent banner/);
+  assert.match(guide, /Read-Only Access is identified by a persistent amber banner and frame/);
 });

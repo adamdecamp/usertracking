@@ -38,7 +38,7 @@ const brandHue = 213,
 
 export type ColorScheme = {id: string; label: string; description: string; hue: number; saturation: number};
 export const defaultColorSchemeId = 'navy';
-/** Hues avoid red and gold, which mean "problem" and "warning" throughout the app. */
+/** Hues avoid red and amber, which mean "problem" and "warning" throughout the app. */
 export const colorSchemes: readonly ColorScheme[] = [
   {id: 'navy', label: 'Official Navy', description: 'The default colors.', hue: brandHue, saturation: 1},
   {id: 'green', label: 'R.A.P.T.O.R. Green', description: 'The earlier forest green.', hue: 157, saturation: 1.15},
@@ -104,7 +104,7 @@ export function customColorScheme(color: string): ColorScheme | undefined {
   };
 }
 
-/** Red and gold mean "problem" and "warning", so brand colors stay between these hues (yellow-green through magenta). */
+/** Red and amber mean "problem" and "warning", so brand colors stay between these hues (yellow-green through magenta). */
 export const allowedHueRange = {from: 70, to: 300} as const;
 /** The hue itself when allowed; otherwise the nearer edge of the allowed range, measured around the color wheel. */
 export function allowedHue(hue: number) {

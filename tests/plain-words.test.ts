@@ -29,7 +29,13 @@ const banned: [RegExp, string][] = [
   [
     /Restore Previous Backup|Previous backup:/,
     'Earlier Records (the previous Commit), or Restore Backup (daily backups)'
-  ]
+  ],
+  // UI batch 7d: the remaining developer words.
+  [/recognition alias/i, 'Approved Filename Patterns'],
+  [/ingested SAAR/i, 'Check Filed SAARs / filed SAARs'],
+  [/Supporting Evidence|Paperwork/, 'supporting documents'],
+  [/portable app/i, 'R.A.P.T.O.R. opened from its Windows launcher'],
+  [/cached validation|audit chain|integrity checksum/i, 'Full Rescan / records, backup and audit log']
 ];
 
 /** String literals and JSX text in a source file, with the line each starts on. */

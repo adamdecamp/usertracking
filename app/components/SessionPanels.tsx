@@ -56,7 +56,7 @@ export function OperatorIdentityGate({
         }}
       >
         <img className="access-mode-logo" src="/raptor-icon.png" alt="" />
-        <p className="eyebrow">Verified Operator Identity</p>
+        <p className="eyebrow">Start-Up</p>
         <h2 id="operator-identity-title">Enter Your Full Name</h2>
         <p>
           R.A.P.T.O.R. verified your Windows account as <strong>{windowsUser}</strong>. Enter your full name so audit
