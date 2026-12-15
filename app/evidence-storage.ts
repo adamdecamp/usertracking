@@ -64,7 +64,6 @@ import type {
   BrowserFileRef,
   CollisionCandidate,
   DeleteEvidenceScanResult,
-  DirectoryWithEntries,
   EvidenceHandle,
   PortableFileRef,
   PortableRoot,
@@ -74,6 +73,12 @@ import type {
   StorageRoot,
   ZipCandidate
 } from './tracker-workflow-types';
+import {
+  decodeUnarchiveBatchResult,
+  directoryEntries,
+  evidenceBatchPath,
+  type UnarchiveBatchResult
+} from './evidence-storage-helpers';
 import {relabelArtifactsForUserIdentity} from './application/user-information-edit';
 import {hasReworkMarker} from './rework-marker';
 import {
@@ -451,8 +456,9 @@ export async function storeEvidenceArtifact(
   source: 'Manual Add' | 'Manual Update',
   disabledSaar = false
 ) {
-  const stored = await storeEvidence(root, user, kind, file, undefined, disabledSaar);
-  return {kind, ...stored, storedAt: new Date().toISOString(), storedBy: currentActor(), source} as Artifact;
+  const stored = await storeEvidence(root, user, kind, file, undefined, disabledSaar),
+    artifact: Artifact = {kind, ...stored, storedAt: new Date().toISOString(), storedBy: currentActor(), source};
+  return artifact;
 }
 export async function relocateUserEvidenceFile(
   root: StorageRoot,
@@ -687,22 +693,26 @@ export async function archiveEvidence(
 export async function artifactEvidenceReference(root: StorageRoot, user: UserRecord, artifact: Artifact) {
   const legacyFallback = `User Evidence/${safeFilePart(user.organization)}/${safeFilePart(user.last)}_${safeFilePart(user.first)}/${artifact.filename}`,
     path = (artifact.path || legacyFallback).replaceAll('\\', '/'),
-    segments = path.split('/').filter(Boolean);
+    segments = path.split('/').filter(Boolean),
+    name = segments.at(-1);
   if (
     !validManifestArtifactPath(path) ||
-    segments.length < 1 ||
+    name === undefined ||
     segments.some(segment => segment === '.' || segment === '..')
   )
     throw new Error(`The stored path for ${artifact.filename} is invalid.`);
-  if (isPortableRoot(root))
-    return {path, ref: {kind: 'portable', systemId: root.systemId, path, name: segments.at(-1)!} as PortableFileRef};
+  if (isPortableRoot(root)) {
+    const ref: PortableFileRef = {kind: 'portable', systemId: root.systemId, path, name};
+    return {path, ref};
+  }
   let parent = root;
   for (const segment of segments.slice(0, -1)) parent = await parent.getDirectoryHandle(segment);
-  const name = segments.at(-1)!,
-    handle = await parent.getFileHandle(name);
-  return {path, ref: {kind: 'browser', path, name, parent, handle} as BrowserFileRef};
+  const handle = await parent.getFileHandle(name),
+    ref: BrowserFileRef = {kind: 'browser', path, name, parent, handle};
+  return {path, ref};
 }
 export async function restoreDisabledSaarForReactivation(root: StorageRoot, user: UserRecord) {
+  // Kept `!`: the filter only passes filenames parseDate accepts; tests/manual-evidence-storage.test.ts pins this comparator.
   const candidate = user.artifacts
     .filter(
       artifact =>
@@ -766,8 +776,8 @@ export async function archiveAllUserEvidence(
   ) => Promise<DeleteEvidenceScanResult>,
   onProgress?: (processed: number, total?: number, filename?: string) => void
 ) {
-  const ownershipUsers = systemUsers as DeletionEvidenceUser[],
-    deletingUser = user as DeletionEvidenceUser,
+  const ownershipUsers: DeletionEvidenceUser[] = systemUsers,
+    deletingUser: DeletionEvidenceUser = user,
     scanned = await scanEvidence(root, (processed, total) => onProgress?.(processed, total)),
     sources = [
       ...scanned.evidence,
@@ -894,19 +904,18 @@ export async function browserArchiveEvidence(
 ) {
   const scope = await browserOrganizationScope(root, organization),
     pending: {directory: FileSystemDirectoryHandle; path: string; depth: number}[] = [];
-  for await (const [name, entry] of (scope.directory as DirectoryWithEntries).entries())
+  for await (const [name, entry] of directoryEntries(scope.directory))
     if (entry.kind === 'directory' && name.trim().toLowerCase().endsWith(' archive'))
-      pending.push({directory: entry as FileSystemDirectoryHandle, path: `${scope.path}/${name}`, depth: 0});
+      pending.push({directory: entry, path: `${scope.path}/${name}`, depth: 0});
   const result: ScannedEvidence[] = [];
-  while (pending.length) {
+  for (let current = pending.pop(); current; current = pending.pop()) {
     throwIfSyncCancelled(signal);
-    const current = pending.pop()!;
     if (current.depth > 25) throw new Error(`${organization} Archive exceeds the folder nesting limit.`);
-    for await (const [name, entry] of (current.directory as DirectoryWithEntries).entries()) {
+    for await (const [name, entry] of directoryEntries(current.directory)) {
       throwIfSyncCancelled(signal);
       const path = `${current.path}/${name}`;
       if (entry.kind === 'directory') {
-        pending.push({directory: entry as FileSystemDirectoryHandle, path, depth: current.depth + 1});
+        pending.push({directory: entry, path, depth: current.depth + 1});
         continue;
       }
       if (!acceptsEvidenceExtension(name)) continue;
@@ -915,7 +924,7 @@ export async function browserArchiveEvidence(
         id: path,
         path,
         filename: name,
-        ref: {kind: 'browser', path, name, parent: current.directory, handle: entry as FileSystemFileHandle}
+        ref: {kind: 'browser', path, name, parent: current.directory, handle: entry}
       });
     }
   }
@@ -988,11 +997,10 @@ export async function restoreActiveArchivedEvidence(
             .some(part => part.toLowerCase().endsWith(' archive'))
         ) {
           try {
-            const located = await artifactEvidenceReference(
-                root,
-                sourceUsers.find(user => user.id === item.userId)!,
-                item
-              ),
+            const owner = sourceUsers.find(user => user.id === item.userId);
+            // The item came from this user's own artifacts above, so the owner is always found.
+            if (!owner) throw new Error('The active evidence owner was not found.');
+            const located = await artifactEvidenceReference(root, owner, item),
               file = await evidenceFile(located.ref, signal);
             if (file.size >= 0) {
               restored.push({...item, source: located.path, path: located.path, alreadyActive: true});
@@ -1100,9 +1108,9 @@ export async function moveEvidenceToRework(root: StorageRoot, candidate: ReworkC
       );
     return result.path;
   }
-  if (isPortableFile(candidate.ref))
-    throw new Error('The selected correction file does not belong to this browser folder.');
-  return moveEvidenceToReworkInBrowser(root, candidate as ReworkCandidate & {ref: BrowserFileRef}, signal);
+  const ref = candidate.ref;
+  if (isPortableFile(ref)) throw new Error('The selected correction file does not belong to this browser folder.');
+  return moveEvidenceToReworkInBrowser(root, {...candidate, ref}, signal);
 }
 export function browserRootControlFilename(name: string) {
   return [
@@ -1184,15 +1192,14 @@ export async function processReworkRetention(
         insideSaarArchive: false
       }
     ];
-  while (pending.length) {
+  for (let current = pending.pop(); current; current = pending.pop()) {
     throwIfSyncCancelled(signal);
-    const current = pending.pop()!;
     if (current.depth > 25) {
       result.errors.push({path: current.path, message: 'Folder nesting limit exceeded during the Archive preflight.'});
       continue;
     }
     try {
-      for await (const [name, entry] of (current.directory as DirectoryWithEntries).entries()) {
+      for await (const [name, entry] of directoryEntries(current.directory)) {
         throwIfSyncCancelled(signal);
         const originalPath = current.path ? `${current.path}/${name}` : name;
         if (entry.kind === 'directory') {
@@ -1205,7 +1212,7 @@ export async function processReworkRetention(
           if (current.insideArchive || isArchive) {
             if (!fastDaily)
               pending.push({
-                directory: entry as FileSystemDirectoryHandle,
+                directory: entry,
                 path: originalPath,
                 depth: current.depth + 1,
                 insideRework: false,
@@ -1216,7 +1223,7 @@ export async function processReworkRetention(
           } else if (isRework) continue;
           else if (current.insideIncoming || isIncoming)
             pending.push({
-              directory: entry as FileSystemDirectoryHandle,
+              directory: entry,
               path: originalPath,
               depth: current.depth + 1,
               insideRework: false,
@@ -1226,7 +1233,7 @@ export async function processReworkRetention(
             });
           else if (!managedEvidenceDirectory(name) && !isArtifact)
             pending.push({
-              directory: entry as FileSystemDirectoryHandle,
+              directory: entry,
               path: originalPath,
               depth: current.depth + 1,
               insideRework: false,
@@ -1240,7 +1247,7 @@ export async function processReworkRetention(
         if (operatorMarkedIncomplete(name)) {
           result.scanned++;
           try {
-            const file = await (entry as FileSystemFileHandle).getFile(),
+            const file = await entry.getFile(),
               bytes = new Uint8Array(await file.arrayBuffer()),
               sha256 = await sha256Bytes(bytes);
             throwIfSyncCancelled(signal);
@@ -1275,7 +1282,7 @@ export async function processReworkRetention(
             path: originalPath,
             name,
             parent: current.directory,
-            handle: entry as FileSystemFileHandle
+            handle: entry
           };
           try {
             const reworked = await withStorageMutationTimeout(
@@ -1306,7 +1313,7 @@ export async function processReworkRetention(
             path,
             name,
             parent: current.directory,
-            handle: entry as FileSystemFileHandle
+            handle: entry
           };
         const saar = filenameMatchesKind(filename, 'SAAR'),
           disabledSaar = disabledSaarFilename(filename),
@@ -1630,9 +1637,12 @@ export async function resolveEvidenceCollision(
   if (keep === 'existing')
     return {archived, winnerPath: candidate.existing.path, winnerFilename: candidate.existing.filename};
   try {
-    const targetFolder = candidate.targetFolder ?? artifactStorageFolder(candidate.kind);
-    if (candidate.stage === 'Document-Type Organization' && !targetFolder)
-      throw new Error(`No canonical folder is configured for ${candidate.kind}.`);
+    const targetFolder = candidate.targetFolder ?? artifactStorageFolder(candidate.kind),
+      requireTargetFolder = () => {
+        if (!targetFolder) throw new Error(`No canonical folder is configured for ${candidate.kind}.`);
+        return targetFolder;
+      };
+    if (candidate.stage === 'Document-Type Organization') requireTargetFolder();
     const result =
       candidate.stage === 'Filename Normalization'
         ? await normalizeEvidenceDate(root, candidate.incoming, candidate.targetFilename)
@@ -1645,7 +1655,7 @@ export async function resolveEvidenceCollision(
                 ref: candidate.incoming.ref
               })
             }
-          : await organizeEvidence(root, candidate.incoming, targetFolder!);
+          : await organizeEvidence(root, candidate.incoming, requireTargetFolder());
     if (result.collisionPath)
       throw new Error(`The authoritative incoming file still conflicts with ${result.collisionPath}.`);
     applyEvidenceRename(candidate.incoming, result);
@@ -1743,7 +1753,8 @@ export async function archiveFlattenedSaars(
               ),
             signal
           ),
-          compressedName = compressed.split('/').pop()!;
+          // split always returns at least one element, so the fallback is never used.
+          compressedName = compressed.split('/').at(-1) ?? compressed;
         result.compressed.push({source: path, compressed});
         path = compressed;
         filename = compressedName;
@@ -1865,12 +1876,11 @@ export async function refreshEvidenceLocations(
     ];
   let scanned = 0,
     skippedArchives = 0;
-  while (pending.length) {
+  for (let current = pending.pop(); current; current = pending.pop()) {
     throwIfSyncCancelled(signal);
-    const current = pending.pop()!;
     if (current.depth > 25) throw new Error('Folder nesting limit exceeded while refreshing evidence locations.');
     const files: {path: string; filename: string; ref: BrowserFileRef}[] = [];
-    for await (const [name, entry] of (current.directory as DirectoryWithEntries).entries()) {
+    for await (const [name, entry] of directoryEntries(current.directory)) {
       throwIfSyncCancelled(signal);
       const path = current.path ? `${current.path}/${name}` : name;
       if (entry.kind === 'directory') {
@@ -1880,7 +1890,7 @@ export async function refreshEvidenceLocations(
           if (value.endsWith(' archive')) skippedArchives++;
           continue;
         }
-        pending.push({directory: entry as FileSystemDirectoryHandle, path, depth: current.depth + 1});
+        pending.push({directory: entry, path, depth: current.depth + 1});
         continue;
       }
       if ((current.depth === 0 && browserRootControlFilename(name)) || !acceptsEvidenceExtension(name)) continue;
@@ -1890,7 +1900,7 @@ export async function refreshEvidenceLocations(
       files.push({
         path,
         filename,
-        ref: {kind: 'browser', path, name: filename, parent: current.directory, handle: entry as FileSystemFileHandle}
+        ref: {kind: 'browser', path, name: filename, parent: current.directory, handle: entry}
       });
     }
     // A mapped share answers each metadata read slowly, so a folder's files are read several at a time. Results are
@@ -1965,7 +1975,7 @@ export async function archiveEvidenceBatch(
       filename: candidate.archiveFilename ?? '',
       rework: allowReworkSource
     })),
-    value => value.archived as string,
+    evidenceBatchPath('archived', 'Evidence archive'),
     signal
   );
 }
@@ -1978,7 +1988,7 @@ export async function reworkEvidenceBatch(
   return evidenceActionBatch(
     root,
     candidates.map(candidate => ({action: 'rework', path: candidate.path})),
-    value => value.reworked as string,
+    evidenceBatchPath('reworked', 'Evidence rework'),
     signal
   );
 }
@@ -1991,11 +2001,11 @@ export async function compressEvidenceBatch(
   return evidenceActionBatch(
     root,
     candidates.map(candidate => ({action: 'compress', path: candidate.path})),
-    value => value.compressed as string,
+    evidenceBatchPath('compressed', 'Evidence compression'),
     signal
   );
 }
-export type UnarchiveBatchResult = {unarchived: string; sourceRemoved: boolean; sourcePreserved?: boolean};
+export type {UnarchiveBatchResult};
 export async function unarchiveEvidenceBatch(
   root: StorageRoot,
   paths: string[],
@@ -2006,7 +2016,7 @@ export async function unarchiveEvidenceBatch(
   return evidenceActionBatch(
     root,
     paths.map(path => ({action: 'unarchive', path})),
-    value => value as unknown as UnarchiveBatchResult,
+    decodeUnarchiveBatchResult,
     signal
   );
 }
