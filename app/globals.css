@@ -40,6 +40,13 @@
   --on-action: #fff;
   --link: var(--brand-600);
   --focus: var(--brand-500);
+  /* Surfaces. A control is a button without a fill of its own; the surface is a window (dialog) background. The
+     danger fill is the same in both schemes, so white text on it always reads (6.7:1). */
+  --control-bg: #fff;
+  --control-ink: var(--brand-800);
+  --control-border: var(--tone-300);
+  --surface: #fff;
+  --danger-fill: #a8322a;
 
   --ok: #2e6b47;
   --ok-line: #3d8a62;
@@ -80,9 +87,14 @@
   --rule: var(--tone-700);
   --field-border: var(--tone-500);
   --action: var(--brand-500);
-  --action-hover: var(--brand-400);
+  /* A step darker than the main button, so white text on a hovered button stays above 4.5:1 (6.6:1). */
+  --action-hover: color-mix(in srgb, var(--brand-500) 60%, var(--brand-600));
   --link: var(--brand-300);
   --focus: var(--brand-300);
+  --control-bg: var(--tone-850);
+  --control-ink: var(--tone-100);
+  --control-border: var(--tone-700);
+  --surface: var(--tone-900);
   --ok: #7fd1a1;
   --ok-line: #4f9b78;
   --ok-bg: #183324;
@@ -98,9 +110,9 @@
   --na-bg: var(--tone-800);
 }
 /* On the navy header the main button is white with navy text, so it stands out from the header itself, and the
-   focus ring is light so it shows against the dark blue. */
+   focus ring is light so it shows against the dark blue (pale navy, not gold: gold means a warning). */
 .hero {
-  --focus: var(--due-line);
+  --focus: var(--brand-200);
   --action: #fff;
   --action-hover: var(--brand-100);
   --on-action: var(--brand-800);
@@ -109,6 +121,7 @@
   font-family: var(--font-ui);
   color: var(--ink);
   background: var(--paper);
+  accent-color: var(--action);
 }
 * {
   box-sizing: border-box;
@@ -116,7 +129,9 @@
 body {
   margin: 0;
 }
+/* Checkboxes, radios and ranges take the scheme's navy. Set on .app too, so dark mode's own --action applies. */
 .app {
+  accent-color: var(--action);
   min-height: 100vh;
   background: var(--tone-100);
   color: var(--tone-900);
@@ -162,7 +177,7 @@ body {
   color: var(--brand-300);
 }
 .hero h1 {
-  font: 700 clamp(28px, 4vw, 46px) var(--font-display);
+  font: 700 var(--text-2xl) var(--font-display);
   margin: 0;
 }
 .subtitle {
@@ -195,9 +210,9 @@ textarea {
   font: inherit;
 }
 button {
-  border: 1px solid var(--tone-300);
-  background: #fff;
-  color: var(--brand-800);
+  border: 1px solid var(--control-border);
+  background: var(--control-bg);
+  color: var(--control-ink);
   border-radius: var(--radius);
   padding: 10px 14px;
   font-weight: 700;
@@ -206,6 +221,10 @@ button {
 button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+/* Section headings inside windows sit on the size scale rather than the browser's 18.72px. */
+h3 {
+  font-size: var(--text-lg);
 }
 /* The one main action: navy with white text. Gold now means "warning" only. */
 .primary {
@@ -240,8 +259,7 @@ button:disabled {
 }
 .dark .toolbar,
 .dark .directory,
-.dark .stats article,
-.dark .modal {
+.dark .stats article {
   background: var(--tone-900);
   border-color: var(--tone-800);
 }
@@ -348,6 +366,22 @@ textarea {
   color: var(--ink);
   border-color: var(--field-border);
 }
+/* A disabled field is greyed so it never looks live. */
+input:disabled,
+select:disabled,
+textarea:disabled {
+  background: var(--tone-100);
+  color: var(--ink-muted);
+  border-color: var(--rule);
+  cursor: not-allowed;
+}
+.dark input:disabled,
+.dark select:disabled,
+.dark textarea:disabled {
+  background: var(--tone-850);
+  color: var(--tone-300);
+  border-color: var(--tone-700);
+}
 .table-wrap {
   margin-top: 20px;
   overflow: auto;
@@ -444,7 +478,8 @@ td small,
 }
 .modal {
   position: relative;
-  background: #fff;
+  background: var(--surface);
+  color: var(--ink);
   border-radius: var(--radius);
   padding: 28px;
   max-height: 90vh;
@@ -458,7 +493,7 @@ td small,
   top: 14px;
   border: 0;
   background: transparent;
-  font-size: 27px;
+  font-size: var(--text-xl);
 }
 /* A tall window scrolls; the close button stays pinned to its top corner instead of scrolling away. */
 .modal > .close {
@@ -573,23 +608,12 @@ td small,
   padding: 4px;
   border: 0;
 }
-.workflow {
-  display: flex;
-  gap: 20px;
-  background: var(--due-bg);
-  padding: 14px;
-  border-radius: var(--radius);
-  margin-top: 18px;
-}
-.dark .workflow {
-  background: var(--due-bg);
-}
 .change-box {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
   padding: 15px;
-  border: 1px solid var(--due-line);
+  border: 1px solid var(--rule);
   border-radius: var(--radius);
   margin-top: 10px;
 }
@@ -753,7 +777,7 @@ td small,
   font-size: var(--text-xs);
 }
 .upload-list label:has(input[type='file']:valid) > span b {
-  color: var(--brand-700);
+  color: var(--link);
 }
 .directory-title-row {
   display: flex;
@@ -811,8 +835,8 @@ td small,
 }
 .session-lock > div {
   width: min(480px, 100%);
-  background: #fff;
-  color: var(--tone-900);
+  background: var(--surface);
+  color: var(--ink);
   border-radius: var(--radius);
   padding: 30px;
   box-shadow: 0 26px 90px #0008;
@@ -852,8 +876,8 @@ td small,
   padding: 30px;
   border: 1px solid #ffffff24;
   border-radius: var(--radius);
-  background: #fff;
-  color: var(--tone-900);
+  background: var(--surface);
+  color: var(--ink);
   box-shadow: 0 28px 100px #0009;
   text-align: center;
 }
@@ -919,10 +943,6 @@ td small,
   background: var(--brand-100);
   color: var(--brand-800);
   border-color: var(--brand-300);
-}
-.dark .access-mode-card {
-  background: var(--tone-900);
-  color: var(--tone-100);
 }
 .dark .access-mode-card > p:not(.eyebrow),
 .dark .access-mode-card > small {
@@ -994,8 +1014,8 @@ td small,
   padding: 30px;
   border: 1px solid #ffffff24;
   border-radius: var(--radius);
-  background: #fff;
-  color: var(--tone-900);
+  background: var(--surface);
+  color: var(--ink);
   box-shadow: 0 28px 100px #0009;
   text-align: center;
 }
@@ -1055,10 +1075,6 @@ td small,
   display: block;
   color: var(--ink-muted);
 }
-.dark .last-logon-card {
-  background: var(--tone-900);
-  color: var(--tone-100);
-}
 .dark .last-logon-system,
 .dark .last-logon-summary p,
 .dark .last-logon-card > small {
@@ -1071,7 +1087,7 @@ td small,
   border-color: var(--tone-700);
 }
 .dark .last-logon-card dt {
-  color: var(--tone-400);
+  color: var(--ink-muted);
 }
 @media (max-width: 600px) {
   .last-logon-card {
@@ -1439,10 +1455,10 @@ td small,
   max-width: 1500px;
   margin: 12px auto 0;
   padding: 14px 16px;
-  border: 1px solid var(--tone-200);
+  border: 1px solid var(--rule);
   border-left: 5px solid var(--brand-600);
   border-radius: var(--radius);
-  background: #fff;
+  background: var(--surface);
   box-shadow: 0 8px 22px color-mix(in srgb, var(--tone-900) 4%, transparent);
 }
 .processing-panel.running {
@@ -1482,12 +1498,15 @@ td small,
   display: flex;
   align-items: center;
   gap: 9px;
-  color: var(--brand-600);
+  color: var(--link);
   font-weight: 700;
   white-space: nowrap;
 }
 .processing-panel.error .processing-value {
   color: var(--bad);
+}
+.processing-panel.complete .processing-value {
+  color: var(--ok);
 }
 .processing-value button {
   border: 0;
@@ -1569,10 +1588,6 @@ td small,
     transform: translateX(285%);
   }
 }
-.dark .processing-panel {
-  background: var(--tone-900);
-  border-color: var(--tone-800);
-}
 .dark .processing-track {
   background: var(--tone-800);
 }
@@ -1639,7 +1654,7 @@ td small,
 }
 .evidence-picker p {
   margin: 8px 0;
-  color: var(--tone-500);
+  color: var(--ink-muted);
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
@@ -1657,6 +1672,10 @@ td small,
 .saar-prefill.reading {
   background: var(--brand-50);
   color: var(--brand-700);
+}
+.dark .saar-prefill.reading {
+  background: color-mix(in srgb, var(--brand-500) 18%, transparent);
+  color: var(--link);
 }
 .saar-prefill.ready {
   background: var(--ok-bg);
@@ -1901,7 +1920,7 @@ td small,
 }
 .renamer-summary span,
 .renamer-message {
-  color: var(--tone-500);
+  color: var(--ink-muted);
   font-size: var(--text-xs);
 }
 .renamer-message {
@@ -1967,7 +1986,7 @@ td small,
 }
 .renamer-target code {
   margin-top: 4px;
-  color: var(--brand-700);
+  color: var(--link);
 }
 .renamer-target b {
   margin-top: 5px;
@@ -2025,7 +2044,8 @@ td small,
   overflow: hidden;
   padding: 14px;
   border-radius: 0;
-  background: #fff;
+  background: var(--surface);
+  color: var(--ink);
   box-shadow: 0 24px 80px #0008;
 }
 .renamer-preview-dialog > .evidence-frame {
@@ -2072,9 +2092,6 @@ td small,
 }
 .dark .renamer-card.manual {
   border-left-color: var(--bad-line);
-}
-.dark .renamer-preview-dialog {
-  background: var(--tone-900);
 }
 @media (max-width: 650px) {
   .renamer-summary {
@@ -2191,7 +2208,7 @@ td small,
   padding: 12px;
   border-radius: var(--radius);
   background: var(--tone-50);
-  color: var(--tone-500);
+  color: var(--ink-muted);
   font-size: var(--text-xs);
 }
 .dark .cleanup-menu-hint {
@@ -2209,7 +2226,7 @@ td small,
 }
 .cleanup-pagination span {
   font-size: var(--text-xs);
-  color: var(--tone-500);
+  color: var(--ink-muted);
 }
 .cleanup-pagination div {
   display: flex;
@@ -2298,7 +2315,8 @@ td small,
   overflow: hidden;
   padding: 14px;
   border-radius: 0;
-  background: #fff;
+  background: var(--surface);
+  color: var(--ink);
   box-shadow: 0 24px 80px #0008;
 }
 .collision-preview-dialog > .evidence-frame {
@@ -2329,9 +2347,6 @@ td small,
 .dark .collision-list > article,
 .dark .collision-files section {
   border-color: var(--tone-700);
-}
-.dark .collision-preview-dialog {
-  background: var(--tone-900);
 }
 @media (max-width: 650px) {
   .cleanup-action-menu {
@@ -2405,10 +2420,11 @@ td small,
   min-height: 88px;
   resize: vertical;
 }
+/* The fill is --danger-fill, not --bad: --bad turns pale pink in dark mode for danger text, too light under white. */
 .danger-button {
   justify-self: start;
-  background: var(--bad);
-  border-color: var(--bad);
+  background: var(--danger-fill);
+  border-color: var(--danger-fill);
   color: #fff;
 }
 .dark .danger-zone {
@@ -2436,9 +2452,6 @@ td small,
 }
 .dark .record-name {
   background: var(--tone-850);
-}
-.dark .identity-edit {
-  border-color: var(--due-bg);
 }
 @media (max-width: 560px) {
   .record-name {
@@ -2740,21 +2753,14 @@ summary:focus-visible,
   color: var(--bad);
 }
 .operation-history-list article.running > span {
-  color: var(--brand-600);
+  color: var(--link);
 }
 .operation-history-list small {
-  color: var(--tone-500);
+  color: var(--ink-muted);
   overflow-wrap: anywhere;
 }
 .operation-history-list button {
   justify-self: end;
-}
-.dark .operation-history {
-  background: var(--tone-900);
-  border-color: var(--tone-800);
-}
-.dark .operation-history-list article {
-  background: var(--tone-950);
 }
 .notification-center {
   position: fixed;
@@ -2986,14 +2992,16 @@ summary:focus-visible,
 .directory-head .filters input {
   grid-column: span 2;
 }
+/* A narrowing filter is marked in navy, like a pressed choice; amber would read as a Due warning. */
 .directory-head .filters .active {
-  border-color: var(--due);
-  background: var(--due-bg);
-  box-shadow: inset 3px 0 0 var(--due);
+  border-color: var(--action);
+  background: var(--brand-50);
+  box-shadow: inset 3px 0 0 var(--action);
 }
 .dark .directory-head .filters .active {
-  background: var(--due-bg);
-  border-color: var(--due-line);
+  background: color-mix(in srgb, var(--brand-500) 22%, var(--tone-950));
+  border-color: var(--brand-300);
+  box-shadow: inset 3px 0 0 var(--brand-300);
 }
 .directory-subbar {
   display: flex;
@@ -3050,7 +3058,7 @@ summary:focus-visible,
 .dark .column-chips button[aria-pressed='true'] {
   background: var(--brand-500);
   border-color: var(--brand-500);
-  color: var(--brand-900);
+  color: #fff;
 }
 @media (max-width: 560px) {
   .directory-head .filters input {
@@ -3295,7 +3303,7 @@ summary:focus-visible,
 .dark .quick-views button[aria-pressed='true'] {
   background: var(--brand-500);
   border-color: var(--brand-500);
-  color: var(--brand-900);
+  color: #fff;
 }
 .more-filters {
   margin-top: 8px;
@@ -3776,7 +3784,7 @@ label {
     height: 52px;
   }
   .hero h1 {
-    font-size: 30px;
+    font-size: var(--text-xl);
   }
   .hero .subtitle {
     margin: 4px 0 2px;
@@ -3821,22 +3829,6 @@ label {
 .dark .sideways-hint {
   color: var(--tone-300);
   border-color: var(--tone-600);
-}
-/* Plain buttons on dark cards: dark with light text, never bright white. Primary, selected and active ones keep theirs. */
-.dark
-  :is(
-    .storage-health,
-    .compliance-trend,
-    .sideways-hint,
-    .directory-actions,
-    .directory-head .filters,
-    .directory-pagination,
-    .action-menu > div
-  )
-  button:not(.primary, .selected, .active) {
-  background: var(--tone-900);
-  color: var(--tone-150);
-  border-color: var(--tone-700);
 }
 .role-checks {
   display: flex;
@@ -3947,10 +3939,10 @@ label.checkbox input {
 .compliance-trend-table > summary {
   padding: 4px 0;
 }
-/* Plain Add User and Contact Users: the gold button is kept for the one main action. */
+/* Plain Add User and Contact Users: the navy button is kept for the one main action. */
 .directory-actions .add-user-button,
 .toolbar-menus .contact-users-button {
-  color: var(--brand-800);
+  color: var(--control-ink);
 }
 @media (prefers-reduced-motion: reduce) {
   .stats .stat-card,
@@ -3982,16 +3974,6 @@ label.checkbox input {
 .directory-pagination span,
 .evidence-picker p {
   color: var(--ink-muted);
-}
-.dark .column-chips button[aria-pressed='true'] {
-  color: #fff;
-}
-/* Plain buttons (no class) are dark in dark mode everywhere, including inside windows such as the User Record. */
-.dark button:not([class]),
-.dark button[class=''] {
-  background: var(--tone-850);
-  color: var(--tone-100);
-  border-color: var(--tone-700);
 }
 /* Section labels read as plain labels, not shouted capitals. Column headings and the access badge keep their
    small capitals, like the headings of a printed register. */
@@ -4166,6 +4148,36 @@ label.checkbox input {
     padding-right: 0;
   }
 }
+/* Recent Activity and a finished processing result are sections of the page too, closed by a rule; the result says
+   its state in color in its heading. Only the running panel, which floats over the page, keeps a window surface. */
+.operation-history,
+.processing-panel:not(.running) {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  box-shadow: none;
+}
+.processing-panel:not(.running) {
+  margin-top: 0;
+  padding: 12px 0;
+}
+.operation-history {
+  margin-top: 0;
+}
+.operation-history > summary {
+  padding: 11px 0;
+}
+.operation-history-list {
+  gap: 0;
+  padding: 0 0 6px;
+}
+.operation-history-list article {
+  padding: 9px 0;
+  border-radius: 0;
+  background: transparent;
+  border-top: 1px solid var(--rule);
+}
 /* The trend and the directory are sections of the page, each opened by a rule. */
 .compliance-trend {
   margin: 0;
@@ -4283,7 +4295,7 @@ label.checkbox input {
   box-shadow: inset 0 0 0 1px var(--action);
 }
 .dark .account-change-choices button[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--brand-500) 22%, transparent);
+  background: color-mix(in srgb, var(--brand-500) 22%, var(--tone-950));
   border-color: var(--brand-300);
   box-shadow: inset 0 0 0 1px var(--brand-300);
   color: var(--tone-100);
@@ -4295,12 +4307,6 @@ label.checkbox input {
   background: var(--bad-bg);
   border-color: var(--bad-line);
   box-shadow: inset 0 0 0 1px var(--bad-line);
-}
-/* Delete has a class, so it misses the dark rule for plain buttons; give it the same dark surface. */
-.dark .account-change-choices .delete-choice {
-  background: var(--tone-850);
-  border-color: var(--tone-700);
-  color: var(--bad);
 }
 .dark .account-change-choices .delete-choice[aria-pressed='true'] {
   background: var(--bad-bg);
