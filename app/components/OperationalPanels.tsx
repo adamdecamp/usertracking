@@ -54,8 +54,8 @@ export function RecoveryCenterModal({
       <p className="eyebrow">Crash-Safe Operations</p>
       <h2>Recovery Center</h2>
       <p className="hint">
-        Shows the last protected operation, any actions waiting to be retried, and whether the records as they were at
-        the previous Commit can be restored. Recovery never deletes evidence.
+        Shows the last protected operation, any actions waiting to be retried, and whether the records saved before the
+        latest Commit or restore can be brought back. Recovery never deletes evidence.
       </p>
       {loading && <div className="empty">Reading Protected Recovery State…</div>}
       {error && (

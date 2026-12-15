@@ -740,7 +740,7 @@ export default function Home() {
         setSessionMessage(
           current =>
             current ||
-            `The last Sync stopped during ${job.stage}. Run Sync again: file changes it had already recorded are recovered, and the scan starts over.`
+            `The last Sync stopped during ${job.stage}. Run Sync again: it finishes any file changes that were cut off and reuses the files it had already checked. Full Rescan checks every file again.`
         );
       })
       .catch(() => undefined);
@@ -1398,7 +1398,7 @@ export default function Home() {
         setSessionMessage('');
         updateHealth(systemId, {
           status: 'healthy',
-          message: 'Read-Only access is active. Status lookup and evidence viewing are available.'
+          message: 'Read-Only Access is active. You can look up status; changes are off.'
         });
         notify(
           `${error.message} Read-Only Access remains active; choose Switch to Full Access again after they log off.`,
@@ -2557,7 +2557,7 @@ export default function Home() {
       if (readOnly)
         updateHealth(mappedSystemId, {
           status: 'healthy',
-          message: 'Read-Only access is active. Status lookup and evidence viewing are available.'
+          message: 'Read-Only Access is active. You can look up status; changes are off.'
         });
       return {handle: h, systemId: mappedSystemId};
     } catch (error) {
@@ -6738,9 +6738,9 @@ export default function Home() {
         return;
       }
       setSessionMessage(
-        accessMode === 'read-only'
-          ? 'Log Off started. You may close this window; R.A.P.T.O.R. will finish closing in the system tray.'
-          : 'Log Off started. You may close this window; R.A.P.T.O.R. will finish the Commit in the system tray.'
+        accessMode === 'full' && root
+          ? 'Log Off started. You may close this window; R.A.P.T.O.R. will finish the Commit in the system tray.'
+          : 'Log Off started. You may close this window; R.A.P.T.O.R. will finish closing in the system tray.'
       );
       setSessionState('logged-off');
       setModal(null);

@@ -22,7 +22,7 @@ const banned: [RegExp, string][] = [
   [/Verified Sync/, 'Sync'],
   [/Routine Sync/, 'Sync / Full Rescan'],
   [/Matched User Profile/, 'Matched User Record'],
-  [/Earlier Database Copy/i, 'Previous Backup'],
+  [/Earlier Database Copy/i, 'Earlier Records (before the latest Commit), or Restore Backup (daily backups)'],
   [/Shared Publication|to Shared Drive|Publishing Database/i, 'Commit Session / system folder'],
   [/Read-Only mode/, 'Read-Only Access'],
   [/Session Commit/, 'Commit Session (the button) or the next Commit'],

@@ -173,7 +173,7 @@ export function useRecoveryCenter(options: Options) {
       !(await requestConfirmation({
         title: 'Restore the Earlier Records?',
         summary:
-          'The records as they were at the previous Commit will replace the current records. Evidence files will not be moved or deleted.',
+          'The records saved before the latest Commit or restore will replace the current records. Evidence files will not be moved or deleted.',
         items: [
           `Current records: ${catalog?.current?.file ?? 'Unavailable'}`,
           `Earlier records: ${catalog?.previous?.file ?? 'Unavailable'}`,
