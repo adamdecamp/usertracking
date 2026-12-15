@@ -24,7 +24,7 @@ export function ExtractionProvenancePanel({
     return (
       <section className={boxClass}>
         {heading}
-        <p className="hint">Organization Status Files do not include source metadata.</p>
+        <p className="hint">Organization Status Files do not record where these details came from.</p>
       </section>
     );
   const entries = (

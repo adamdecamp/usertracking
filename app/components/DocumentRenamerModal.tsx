@@ -157,8 +157,7 @@ export function DocumentRenamerModal({
           : {
               ...item,
               selected: false,
-              error:
-                'Metadata verification could not find this PDF at its analyzed location. Choose Analyze Again before taking action.'
+              error: 'This PDF is no longer where it was read. Choose Analyze Again before renaming it.'
             };
       });
     for (const fresh of discovery.items) {
@@ -170,7 +169,7 @@ export function DocumentRenamerModal({
         ...analysis,
         organization: folderOrganization,
         selected: false,
-        error: 'Found during metadata verification. Choose Analyze Again to inspect this PDF.'
+        error: 'This PDF appeared after the analysis read the folder. Choose Analyze Again to read it.'
       });
     }
     return reconciled;
@@ -230,7 +229,7 @@ export function DocumentRenamerModal({
             total: candidates.length,
             unit: 'files',
             state: 'complete',
-            detail: 'The resumable queue is stored in the system folder.'
+            detail: 'Progress is saved in the system folder.'
           });
           return;
         }
@@ -281,7 +280,7 @@ export function DocumentRenamerModal({
       });
       const detail = candidates.length
         ? `${automatic.renamed} high-confidence PDF${automatic.renamed === 1 ? ' was' : 's were'} renamed automatically. ${needsInput} need operator input; ${collisions} have collisions.`
-        : 'No nonstandard loose PDF filenames were found in the active evidence folders.';
+        : 'Every loose PDF in the active evidence folders already has a standard name.';
       setMessage(detail);
       onProcessing({
         title: 'Document Renamer',
@@ -458,9 +457,9 @@ export function DocumentRenamerModal({
       <p className="eyebrow">Local Batch Preparation</p>
       <h2>Document Renamer</h2>
       <p className="hint">
-        The first pass reads only loose PDFs that do not already have valid tracker names. Unique high-confidence
-        results are renamed automatically. A second metadata-only pass verifies the current locations without reopening
-        document contents. PDF bytes are never rewritten; every rename is SHA-256 verified and audited.
+        Document Renamer reads only loose PDFs whose names do not yet follow the R.A.P.T.O.R. naming rules. Unique
+        high-confidence results are renamed automatically. It then confirms where each file is without reading it again.
+        File contents are never changed; every rename is checked by SHA-256 and recorded in the audit log.
       </p>
       <RecognitionAliasPanel />
       <div className="renamer-summary">
@@ -495,7 +494,7 @@ export function DocumentRenamerModal({
             <b>{stats.skippedZips}</b> ZIPs Skipped
           </span>
           <span>
-            <b>{stats.skippedArchives}</b> Archive Trees Excluded
+            <b>{stats.skippedArchives}</b> Archive Folders Skipped
           </span>
         </div>
       </div>
@@ -506,7 +505,10 @@ export function DocumentRenamerModal({
             <h3>
               Collisions <span>{collisionItems.length}</span>
             </h3>
-            <p>These PDFs propose the same target name or a target file already exists. Review them individually.</p>
+            <p>
+              Each of these PDFs would take a name already proposed for another PDF or used by an existing file. Review
+              each one.
+            </p>
             {collisionItems.map(renderRenamerItem)}
           </section>
         )}
@@ -515,7 +517,7 @@ export function DocumentRenamerModal({
             <h3>
               Needs Operator Input <span>{needsInputItems.length}</span>
             </h3>
-            <p>Complete or correct the fields, preview when needed, select the rows, and apply the reviewed names.</p>
+            <p>Fill in or correct the fields, open the preview if needed, then select each row and choose Rename.</p>
             {needsInputItems.map(renderRenamerItem)}
           </section>
         )}

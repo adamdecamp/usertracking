@@ -75,10 +75,10 @@ export function LegacyWorkspaceRecoveryPanel({
         aria-labelledby="legacy-recovery-title"
       >
         <p className="eyebrow">Protected Local Recovery</p>
-        <h2 id="legacy-recovery-title">Recover Legacy Local Copy</h2>
+        <h2 id="legacy-recovery-title">Recover Changes From an Older Version</h2>
         <p>
-          This computer has unsent local changes from an older R.A.P.T.O.R. release, and another operator has since
-          updated the verified records in the system folder. R.A.P.T.O.R. blocked a stale overwrite.
+          This computer has unsent changes from an older version of R.A.P.T.O.R., and another operator has since updated
+          the records in the system folder. R.A.P.T.O.R. stopped the older changes from overwriting theirs.
         </p>
         <div className="notice">
           <strong>{status.systemName}</strong>
@@ -92,24 +92,23 @@ export function LegacyWorkspaceRecoveryPanel({
         </div>
         <h3>1. Preserve For Review</h3>
         <p>
-          Create a SHA-256-verified local ZIP containing the stale local copy and recovery details. Evidence remains
-          preserved in protected local storage on this computer.
+          Save a ZIP on this computer with the older local copy and recovery details, for review. Evidence stays in
+          protected storage on this computer.
         </p>
         <button type="button" disabled={!!busy} onClick={() => void runExport()}>
-          {busy === 'export' ? 'Creating Review Package…' : 'Export Preserved Local Copy For Review'}
+          {busy === 'export' ? 'Saving Review ZIP…' : 'Save Review ZIP'}
         </button>
         {reviewPackage && (
           <p className="success">
-            <strong>Review package created:</strong> {reviewPackage.path}
+            <strong>Review ZIP saved:</strong> {reviewPackage.path}
             <br />
             <small>SHA-256: {reviewPackage.sha256}</small>
           </p>
         )}
         <h3>2. Back Up And Reset</h3>
         <p>
-          This creates another verified review package, moves the entire stale local copy into the protected local
-          recovery archive, and creates a fresh local copy from the newest verified records in the system folder. No
-          files are automatically deleted.
+          This saves another review ZIP, moves the whole older local copy into the recovery archive on this computer,
+          and makes a fresh local copy from the newest records in the system folder. No files are automatically deleted.
         </p>
         <label>
           Type <strong>BACK UP AND RESET</strong> to continue
@@ -135,13 +134,10 @@ export function LegacyWorkspaceRecoveryPanel({
             disabled={!!busy || confirmation !== 'BACK UP AND RESET'}
             onClick={() => void runReset()}
           >
-            {busy === 'reset' ? 'Recovering Local Copy…' : 'Back Up And Discard Stale Local Copy'}
+            {busy === 'reset' ? 'Backing Up And Resetting…' : 'Back Up And Reset'}
           </button>
         </div>
-        <small>
-          Full Access remains held while this recovery panel is open. The action is recorded in the shared
-          tamper-evident audit log.
-        </small>
+        <small>You keep Full Access while this window is open. Each recovery step is recorded in the audit log.</small>
       </div>
     </div>
   );

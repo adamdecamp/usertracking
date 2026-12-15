@@ -80,11 +80,11 @@ export function OperatorIdentityGate({
           </p>
         )}
         <button className="primary full" type="submit" disabled={saving}>
-          {saving ? 'Saving Identity…' : 'Continue'}
+          {saving ? 'Saving Name…' : 'Save Name'}
         </button>
         <small>
-          Your full name is stored only in your protected local Windows profile. The verified Windows alias remains part
-          of every recorded identity.
+          Your full name is saved in your Windows profile on this computer. Audit entries always show it with your
+          Windows account.
         </small>
       </form>
     </div>
@@ -207,12 +207,12 @@ export function SessionLock({
         )}
         <small>
           {closing
-            ? 'Reopen the executable to start a new session. Folder mappings will be restored automatically.'
+            ? 'Open R.A.P.T.O.R. again to start a new session. Your folder mappings are kept.'
             : state === 'blocked'
-              ? 'Ending the session keeps the protected local copy for recovery and releases Full Access when possible.'
+              ? 'Ending the session keeps your local copy for recovery and releases Full Access if it can.'
               : accessMode === 'read-only'
                 ? 'This session cannot change the records.'
-                : 'The Windows launcher permits only one writer for each system folder.'}
+                : 'Only one person can have Full Access to a system folder at a time.'}
         </small>
       </div>
     </div>

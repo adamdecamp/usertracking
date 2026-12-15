@@ -176,12 +176,12 @@ export function AddUser({
         setSaarPrefill({
           state: 'error',
           message:
-            'This SAAR filename is marked DISABLED. It cannot create an active user record; place it in the mapped system folder and run Sync so the Archive preflight can retain it.'
+            'This SAAR is marked DISABLED and cannot be used to add a user. To keep it, place it in the system folder and run Sync, which moves it to the SAAR Archive.'
         });
         return;
       }
       const sequence = ++saarReadSequence.current;
-      setSaarPrefill({state: 'reading', message: 'Reading the SAAR filename and fillable PDF fields…'});
+      setSaarPrefill({state: 'reading', message: 'Reading the SAAR…'});
       const read = await readSaarFile(file);
       if (sequence !== saarReadSequence.current) return;
       const prefill = manualSaarPrefill(file.name, read, read.pdfName),
@@ -234,22 +234,22 @@ export function AddUser({
       if (read.error && !read.manualEntryAllowed) {
         setSaarPrefill({
           state: 'error',
-          message: `${populated.length ? `Prepopulated ${populated.join(', ')} where available. ` : ''}${read.error}`
+          message: `${populated.length ? `Filled in ${populated.join(', ')} where available. ` : ''}${read.error}`
         });
         return;
       }
       if (read.manualEntryAllowed) {
         setSaarPrefill({
           state: 'ready',
-          message: `${populated.length ? `Prepopulated ${populated.join(', ')}. ` : ''}Enter Official Email manually because the SAAR field is blank or invalid.`
+          message: `${populated.length ? `Filled in ${populated.join(', ')}. ` : ''}The SAAR email field is blank or invalid. Enter Official Email below.`
         });
         return;
       }
       setSaarPrefill({
         state: 'ready',
         message: populated.length
-          ? `Prepopulated ${populated.join(', ')} from the filename and verified SAAR fields.`
-          : 'The SAAR was read, but no identity, organization, Official Email, or Designation of Person values were available.'
+          ? `Filled in ${populated.join(', ')} from the SAAR and its filename.`
+          : 'The SAAR was read, but no name, organization, Official Email, or Designation of Person could be filled in from it.'
       });
     } catch (error) {
       const reported = await reportOperationalError(
@@ -274,7 +274,7 @@ export function AddUser({
     const root = rootFor(system.id);
     if (!root) {
       notify(
-        `Map the system folder for ${system.name} before adding a user. Details: evidence cannot be stored without its system folder. Audit: no mapped system audit log is available.`,
+        `Map the system folder for ${system.name} before adding a user. Evidence and the audit log are kept in that folder.`,
         'warning',
         'System Folder Required'
       );
@@ -293,7 +293,7 @@ export function AddUser({
         throw new InputError(
           decision.missingKinds.includes('SAAR')
             ? 'A completed SAAR is required to create a user record and cannot be overridden.'
-            : 'Select every required supporting document or authorize the missing evidence with an override and justification.'
+            : 'Add every other required document, or check Override Missing Supporting Evidence and enter a justification.'
         );
       if (!saar) throw new InputError('A completed SAAR is required to create a user record and cannot be overridden.');
       if (disabledSaarFilename(saar.name))
@@ -416,7 +416,7 @@ export function AddUser({
               <option key={value} value={value} />
             ))}
           </datalist>
-          <small>Controls evidence folder placement and filename routing.</small>
+          <small>Sets this user&apos;s evidence folder and file names.</small>
         </label>
         <label className="span2">
           Affiliated Organization(s)
@@ -438,8 +438,7 @@ export function AddUser({
           Official Email
           <input maxLength={254} type="email" value={u.email} onChange={e => set('email', e.target.value)} />
           <small>
-            When present, Official Email is read from the uploaded fillable SAAR. Manual entry remains available when
-            that SAAR field is blank or invalid.
+            Read from the SAAR when its email field is filled in. Type it here if that field is blank or invalid.
           </small>
         </label>
         <RoleChecks value={u.roles} onChange={setRoles} />
@@ -481,8 +480,8 @@ export function AddUser({
       )}
       {dateKinds.length > 0 && (
         <p className="hint">
-          {dateKinds.join(', ')} is recorded by completion date, not by file. After adding the user, open their User
-          Record and record the date; until then it shows Missing.
+          {dateKinds.join(', ')} is recorded by completion date, not by file. After adding the user, enter the date in
+          their User Record. Until then it shows Missing.
         </p>
       )}
       {missingSupportingKinds.length > 0 && (
@@ -519,8 +518,7 @@ export function AddUser({
         </div>
       )}
       <p className="hint">
-        Destination: {system.name} system folder / Organizations / organization / user. ZIP filenames preserve the
-        evidence name so Missing and Overdue checks continue to work.
+        Files are stored in the {system.name} system folder under Organizations / organization / user.
       </p>
       {!saving && (!complete || saarPrefill?.state === 'reading') && (
         <p className="add-user-blockers" role="status">

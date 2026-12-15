@@ -54,10 +54,10 @@ export function RecoveryCenterModal({
       <p className="eyebrow">Crash-Safe Operations</p>
       <h2>Recovery Center</h2>
       <p className="hint">
-        Shows the last protected operation, any actions waiting to be retried, and whether the records saved before the
-        latest Commit or restore can be brought back. Recovery never deletes evidence.
+        Shows the last operation, any actions waiting to retry, and whether the records saved before the latest Commit
+        or restore can be brought back. Recovery never deletes evidence.
       </p>
-      {loading && <div className="empty">Reading Protected Recovery State…</div>}
+      {loading && <div className="empty">Checking Recovery Status…</div>}
       {error && (
         <p className="restore-warning">
           <b>Recovery Status Failed:</b> {error}
@@ -205,9 +205,10 @@ export function ReconciliationModal({
       <p className="eyebrow">System Folder Integrity</p>
       <h2>Reconciliation Center</h2>
       <p className="hint">
-        Reviews evidence listed in the records for file collisions, duplicate records, changed content, and conflicting
-        identity, account-state, or organization data. Missing compliance requirements stay in normal reporting.
-        Unrecorded files, REWORK files, and anything in Archive are ignored. No files or records are changed.
+        Checks evidence listed in the records for the same filename in more than one place, duplicate users or email
+        addresses, changed files, and conflicting account status or organization. Missing requirements are not listed
+        here; normal compliance reporting shows them. Unrecorded files, REWORK files, and anything in Archive are
+        skipped. No files or records are changed.
       </p>
       {savedAt && !loading && (
         <div className="message-actions">
@@ -221,7 +222,7 @@ export function ReconciliationModal({
           )}
         </div>
       )}
-      {loading && <div className="empty">Scanning and reconciling recorded evidence…</div>}
+      {loading && <div className="empty">Checking Recorded Evidence…</div>}
       {error && (
         <p className="restore-warning">
           <b>Reconciliation Failed:</b> {error}
@@ -293,7 +294,7 @@ export function AuditLogModal({
       <p className="eyebrow">Read-Only Audit Evidence</p>
       <h2>Audit Log</h2>
       <p className="hint">
-        The complete hash chain is verified before entries are displayed. Viewing the log does not add an audit entry.
+        The whole log is checked for tampering before entries are shown. Viewing the log does not add an audit entry.
       </p>
       {loading && <div className="empty">Verifying Audit Log…</div>}
       {error && (
@@ -318,8 +319,8 @@ export function AuditLogModal({
             Export Independent Audit Receipt
           </button>
           <p className="hint">
-            Preserve the receipt outside the mapped system folder. Its chain-head hash can later be compared with the
-            live audit log.
+            Keep the receipt outside the system folder. An auditor can later compare it with the audit log to confirm
+            that earlier entries were not changed or removed.
           </p>
           {view.recent.length ? (
             <div className="audit-list">
@@ -364,8 +365,7 @@ export function OperatorDirectoryModal({
       <p className="eyebrow">Verified Operator Identities</p>
       <h2>Operator Directory</h2>
       <p className="hint">
-        Names and Windows IDs are derived from this information system&apos;s verified audit history. The directory is
-        read-only.
+        Names and Windows IDs come from this system&apos;s verified audit log. This list cannot be edited.
       </p>
       {loading && <div className="empty">Verifying Operator Directory…</div>}
       {error && (
@@ -399,8 +399,8 @@ export function OperatorDirectoryModal({
             <div className="empty">No operators have been recorded for this information system.</div>
           )}
           <p className="hint">
-            A Windows ID receives its full-name association the next time that operator launches this version of
-            R.A.P.T.O.R. and completes the identity prompt.
+            A missing name is added the next time that operator opens this version of R.A.P.T.O.R. and enters a full
+            name.
           </p>
         </>
       )}

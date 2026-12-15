@@ -123,7 +123,7 @@ export function OrganizationStatusModal({
         ),
         action = `PREPARE ISSO STATUS SNAPSHOT: organization ${organization}; recipient ${issoEmail.trim()}; ${organizationUsers.length} users including ${disabledCount} disabled; protection ${protect ? 'AES-256-GCM' : 'integrity only'}; attachment ${filename()}`;
       if (!(await services.audit(action, system.id)))
-        throw new Error('The tamper-evident audit record could not be extended. The email draft was not opened.');
+        throw new Error('The audit record could not be written, so the email draft was not opened.');
       const operationId = await services.draft(system.id, {
         to: issoEmail.trim(),
         subject,
@@ -134,7 +134,7 @@ export function OrganizationStatusModal({
       });
       if (operationId !== null)
         setMessage(
-          `Outlook draft queued with the ${protect ? 'encrypted' : 'integrity-protected'} Organization Status File attached${operationId ? ` · Operation ${operationId}` : ''}. Review it before sending.`
+          `Opening the Outlook draft with the ${protect ? 'encrypted' : 'integrity-protected'} Organization Status File attached${operationId ? ` · Operation ${operationId}` : ''}. Review it before sending.`
         );
       else {
         download(text);
@@ -163,11 +163,11 @@ export function OrganizationStatusModal({
       <p className="eyebrow">Organization Update</p>
       <h2>Organization Status File</h2>
       <p className="hint">
-        Make a read-only Organization Status File (.raptor-status.json) for one organization, to send to its ISSO. They
-        open it in R.A.P.T.O.R. without access to the system folder. For a PDF report, use Compliance Snapshot (PDF)
-        under Reports &amp; Oversight. Active and disabled users are included. Evidence files, file paths, audit logs,
-        and every other organization are excluded. A SHA-256 check catches file damage; encrypt the file so the
-        recipient can also trust it was not edited.
+        Makes a read-only file (.raptor-status.json) for one organization&apos;s ISSO, who opens it in R.A.P.T.O.R.
+        without access to the system folder. It includes active and disabled users and leaves out evidence files, file
+        paths, audit logs, and every other organization. A SHA-256 check catches file damage; encrypt the file so the
+        ISSO can also trust it was not edited. For a PDF report, use Compliance Snapshot (PDF) under Reports &amp;
+        Oversight.
       </p>
       <div className="form-grid">
         <label>

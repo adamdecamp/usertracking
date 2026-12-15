@@ -57,7 +57,7 @@ test('active compliance exceptions satisfy newly required privilege evidence', (
   assert.doesNotMatch(userModal, /changeKinds\.every\(kind=>uploads\[kind\]\)/);
   assert.match(userModal, /missingChangeKinds=changeKinds\.filter\(kind=>!evidenceReady\(kind\)\)/);
   assert.match(userModal, /left newly required evidence Missing/);
-  assert.match(userModal, /will remain Missing and will not block this account upgrade/);
+  assert.match(userModal, /anything not added stays Missing and does not block this change/);
 });
 
 test('multiple compliance exceptions accumulate from the current draft instead of replacing one another', () => {

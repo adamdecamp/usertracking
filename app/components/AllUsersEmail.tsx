@@ -86,7 +86,7 @@ export function AllUsersEmail({
           decodeOperationReceipt
         );
         setStatus(
-          `${batch.organization ? `${batch.organization} ` : ''}Batch ${batch.number} of ${batch.total} queued in Outlook with ${batch.emails.length} BCC recipients${result.operationId ? ` · Operation ${result.operationId}` : ''}. Review it before sending.`
+          `${batch.organization ? `${batch.organization} ` : ''}Batch ${batch.number} of ${batch.total} opening in Outlook with ${batch.emails.length} BCC recipients${result.operationId ? ` · Operation ${result.operationId}` : ''}. Review it before sending.`
         );
       } else {
         window.location.assign(

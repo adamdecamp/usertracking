@@ -26,7 +26,7 @@ export function SessionChangeIndicator({summary}: {summary: SessionChangeSummary
       ? `${summary.databaseChangePending ? 'Record changes pending' : 'Records unchanged'} · ${summary.pendingEvidenceCount ?? 0} evidence file${summary.pendingEvidenceCount === 1 ? '' : 's'} pending`
       : summary.state === 'clean' && summary.lastCommittedAt
         ? `Committed ${new Date(summary.lastCommittedAt).toLocaleString()}`
-        : 'Protected local copy status');
+        : 'Changes on this computer');
   return (
     <div className={`session-change-indicator ${summary.state}`} role="status">
       <span />

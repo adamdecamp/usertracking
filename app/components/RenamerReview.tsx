@@ -71,13 +71,12 @@ export function RenamerReviewCard({
         </span>
       </summary>
       <div className="renamer-target">
-        <small>Proposed Tracker Filename</small>
+        <small>Proposed Filename</small>
         <code>{target ?? 'Complete the highlighted fields to create a valid filename.'}</code>
         {duplicate && <b>Duplicate proposed name—review before renaming.</b>}
         {item.score !== undefined && (
           <small>
-            Recognition Score: {Math.round(item.score * 100)}% · Candidate Margin:{' '}
-            {Math.round((item.margin ?? 0) * 100)}%
+            Match Score: {Math.round(item.score * 100)}% · Lead Over Next Match: {Math.round((item.margin ?? 0) * 100)}%
           </small>
         )}
       </div>
@@ -139,13 +138,13 @@ export function RenamerReviewCard({
       </div>
       {item.normalizedPattern && (
         <div className="renamer-evidence">
-          <span>Parsed Filename Tokens</span>
+          <span>Read from Filename</span>
           <small>{item.normalizedPattern.split('|').join(' · ')}</small>
         </div>
       )}
       {!!item.candidates?.length && (
         <fieldset className="renamer-evidence">
-          <legend>Top Candidate User Records</legend>
+          <legend>Closest User Records</legend>
           {item.candidates.slice(0, 3).map((candidate, index) => (
             <label key={candidate.userId}>
               <input
@@ -174,8 +173,8 @@ export function RenamerReviewCard({
           <small key={index}>{entry}</small>
         ))}
         <small>
-          Applying a reviewed correction also approves this normalized pattern for similar future files. The strict
-          filename gate still applies.
+          Renaming this file also approves its filename pattern for similar files later (see Recognition Aliases). Those
+          files must still meet every naming rule.
         </small>
         {similarCount > 1 && (
           <button type="button" onClick={onApplySimilar}>
@@ -237,8 +236,8 @@ export function RecognitionAliasPanel() {
     <details className="renamer-group">
       <summary>Recognition Aliases ({active.length})</summary>
       <p>
-        Operator-approved patterns are checked before automatic matching. Edit or revoke them here; revocation flags
-        associated records for review and never silently reroutes evidence.
+        Approved filename patterns are checked first when matching. Edit or revoke them here. Revoking one flags the
+        records it matched for review; it never moves evidence on its own.
       </p>
       {active.map(alias => (
         <div className="system-actions" key={alias.id}>

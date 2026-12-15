@@ -230,8 +230,8 @@ export function ShareWithOrganizationsModal({
         <section className="change-box">
           <strong>Spreadsheet (CSV)</strong>
           <p className="hint">
-            One row per active user, with Compliance first so it can be filtered in Excel, and what each user still
-            needs. Email it to give each organization a spreadsheet of only its own users, addressed to its ISSM and
+            One row per active user, listing what each user still needs, with the Compliance column first for filtering
+            in Excel. Email it to give each organization a spreadsheet of only its own users, addressed to its ISSM and
             ISSO.{emailHint}
             {groupHint}
           </p>

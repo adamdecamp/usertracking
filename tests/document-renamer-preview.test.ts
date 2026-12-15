@@ -227,7 +227,7 @@ test('Document Renamer automatically applies unique high-confidence names and ve
   assert.match(page, /reconcileMetadata\(automatic\.remaining,verification\)/);
   assert.match(page, /Unique high-confidence results are renamed automatically/);
   assert.match(page, /Needs Operator Input/);
-  assert.match(page, /Archive Trees Excluded/);
+  assert.match(page, /Archive Folders Skipped/);
   assert.match(styles, /\.renamer-stats\{/);
 });
 
@@ -320,7 +320,10 @@ test('User Agreement and 8140 notification templates are launcher-attached and e
   assert.match(launcher, /outlookThread\.SetApartmentState\(ApartmentState\.STA\)/);
   assert.match(launcher, /Interlocked\.CompareExchange\(ref outlookDraftActive/);
   assert.match(launcher, /templateLookup\.Wait\(TimeSpan\.FromMinutes\(5\)\)/);
-  assert.match(page, /A slow network share may take several minutes/);
+  assert.match(
+    page,
+    /On a slow network share, saving notification history and its verified backup can take several minutes/
+  );
   assert.match(page, /isPortableRoot\(h\)\?portableNetworkWriteTimeoutMs:120000/);
   assert.doesNotMatch(page, /Saving the paperwork notification history exceeded the two-minute safety limit/);
   assert.match(launcher, /OutlookHtmlWithSignature\(htmlBody, signatureHtml\)/);
