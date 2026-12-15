@@ -38,10 +38,9 @@ export const DirectoryRow = memo(function DirectoryRow({
         <small>
           {u.email || <span className="status missing">Official Email Missing · Manual Entry Required</span>}
         </small>
+        {/* Only a disabled account is marked; an account state is not a compliance problem, so it is grey. */}
+        {u.disabled && <span className="status not-applicable account-disabled">Disabled</span>}
       </th>
-      <td>
-        <span className={`status ${u.disabled ? 'missing' : 'current'}`}>{u.disabled ? 'Disabled' : 'Active'}</span>
-      </td>
       <td>
         <ComplianceBadge user={u} asOf={asOf} />
       </td>

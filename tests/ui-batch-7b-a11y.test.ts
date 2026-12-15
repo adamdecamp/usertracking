@@ -87,9 +87,9 @@ test('Dark Mode keeps one label and says whether it is on; the Color Scheme hint
 test('the User Directory names its rows and columns for screen readers', () => {
   assert.match(
     page,
-    /<caption className="visually-hidden">User Directory<\/caption><thead><tr><th scope="col">User<\/th>/
+    /<caption className="visually-hidden">User Directory<\/caption>\{visible\.length>0&&<thead><tr><SortableHeading column="user" label="User"/
   );
-  assert.match(page, /<th scope="col" key=\{kind\}>\{label\}<\/th>/);
+  assert.match(component('SortableHeading.tsx'), /<th scope="col" aria-sort=/);
   assert.match(component('DirectoryRow.tsx'), /<tr>\{[^}]*\}<th scope="row"><button className="user-link"/);
   assert.match(
     css,
@@ -133,13 +133,17 @@ test('paging keeps focus, is announced once, and a dashboard tile moves to the l
       .length,
     1
   );
-  assert.match(page, /<div className="empty">\{directoryEmptyMessage\}<\/div>/);
+  assert.match(page, /<div className="empty"><p>\{directoryEmptyMessage\}<\/p>/);
   // The table scrolls inside its own box, so the bottom pager resets that box too and hands the keyboard to the top pager.
   assert.match(
     page,
-    /const wrap=directoryTable\.current;if\(!wrap\)return;wrap\.scrollIntoView\?\.\(\{block:'start'\}\);wrap\.scrollTop=0;const top=wrap\.querySelector\('\.directory-pagination'\);\(top\?\.querySelector<HTMLButtonElement>\(`\[data-page-step="\$\{step\}"\]:not\(\[disabled\]\)`\)\?\?top\?\.querySelector<HTMLButtonElement>\('\[data-page-step\]:not\(\[disabled\]\)'\)\)\?\.focus\(\)/
+    /const wrap=directoryTable\.current,top=directoryTopPager\.current;if\(!wrap\)return;top\?\.scrollIntoView\?\.\(\{block:'start'\}\);wrap\.scrollTop=0;\(top\?\.querySelector<HTMLButtonElement>\(`\[data-page-step="\$\{step\}"\]:not\(\[disabled\]\)`\)\?\?top\?\.querySelector<HTMLButtonElement>\('\[data-page-step\]:not\(\[disabled\]\)'\)\)\?\.focus\(\)/
   );
-  assert.match(page, /setComplianceFilter\(value\);[^}]*document\.getElementById\('user-directory'\)\?\.focus\(\)\}/);
+  assert.match(page, /setComplianceFilter\(value\);revealDirectory\(\)\}/);
+  assert.match(
+    page,
+    /document\.getElementById\('user-directory'\);[^\n]*\ndirectory\?\.focus\(\{preventScroll:true\}\)/
+  );
 });
 
 test('text for screen readers only uses visually-hidden, and SAAR subsections are h3 under the window title', () => {

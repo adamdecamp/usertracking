@@ -98,7 +98,8 @@ test('Read-Only controls expose lookup without mutation workflows', () => {
     /props\.canWrite&&<>[\s\S]{0,200}props\.onSnapshot[\s\S]{0,200}props\.onExport[\s\S]{0,200}props\.onAdd/
   );
   assert.match(page, /system\.archived\|\|trackerWindow\(\)\.__trackerAccessMode==='read-only'/);
-  assert.match(page, /accessMode==='read-only'\)\{setStatusFilter\(state\)/);
+  // The Due, Overdue and Missing figures filter the directory in every access mode; only Full Access can contact.
+  assert.match(page, /function showStatus\(state:NotificationState\)\{resetFilters\(\);setStatusFilter\(state\);/);
 });
 
 test('portable requests carry an authenticated launcher session and the launcher rejects Read-Only mutations', () => {

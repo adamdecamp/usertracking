@@ -21,6 +21,8 @@ type Props = {
   version: string;
   syncText: string;
   pendingCleanupCount: number;
+  /** Sync updates and new users still waiting in an unfinished Sync review. */
+  pendingReviewCount: number;
   storageStatus: string;
   sessionChanges: SessionChangeSummary;
   onMap: () => void;
@@ -165,15 +167,20 @@ export function OperatorDashboardHeader(props: Props) {
                 onClick={props.onCommit}
               >
                 Commit Session
+                {/* Said in words too, so the waiting changes do not rely on the button's colour alone. */}
+                {commitReady && <span className="commit-waiting"> · Changes Waiting</span>}
               </button>
             )}
             {props.canWrite && (
               <button
                 className="secondary"
-                disabled={props.syncRunning || !props.pendingCleanupCount}
+                disabled={props.syncRunning || !(props.pendingCleanupCount || props.pendingReviewCount)}
                 onClick={props.onCleanup}
               >
-                Clean Up{props.pendingCleanupCount ? ` (${props.pendingCleanupCount})` : ''}
+                {/* With no clean-up left, the same button reopens an unfinished Sync review. */}
+                {props.pendingCleanupCount || !props.pendingReviewCount
+                  ? `Clean Up${props.pendingCleanupCount ? ` (${props.pendingCleanupCount})` : ''}`
+                  : `Resume Sync Review (${props.pendingReviewCount})`}
               </button>
             )}
           </div>
@@ -202,8 +209,9 @@ export function OperatorDashboardHeader(props: Props) {
           <div>
             <strong>Read-Only Access</strong>
             <span>
-              You can review, search, filter, report, and export. To change records or files, switch to Full Access.
-              Only one person can have Full Access at a time.
+              You can review, search, and filter, and view the audit log and export its receipt. To export the
+              directory, run reports, or change records, switch to Full Access. Only one person can have Full Access at
+              a time.
             </span>
           </div>
           {props.onSwitchAccess && (

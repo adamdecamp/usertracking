@@ -43,6 +43,7 @@ import {OperatorDashboardHeader} from './components/OperatorDashboardHeader';
 import {configureRecognitionAliasBridge} from './components/RenamerReview';
 import type {RestoreCandidate, RestoreDrillResult} from './components/RecoveryPanel';
 import {DirectoryPagination, SyncScopeModal} from './components/TrackerViewParts';
+import {SortableHeading} from './components/SortableHeading';
 import {OutlookIntakePanel} from './components/OutlookIntakePanel';
 
 import {createAuditAnchorReceipt} from './audit-anchor';
@@ -207,6 +208,12 @@ import {DirectoryRow} from './components/DirectoryRow';
 import {ShareWithOrganizationsModal} from './components/ShareWithOrganizationsModal';
 import type {ContactView} from './components/MessageAutomation';
 import {complianceFilterAll, complianceLabels, matchesComplianceFilter} from './application/user-compliance';
+import {
+  defaultDirectorySort,
+  nextDirectorySort,
+  sortDirectoryUsers,
+  type DirectorySort
+} from './application/directory-sort';
 import {
   SaveGenerations,
   staleSyncReviewMessage,
@@ -521,11 +528,14 @@ export default function Home() {
     [statusOrganization, setStatusOrganization] = useState(''),
     [artifactFilter, setArtifactFilter] = useState('All artifacts'),
     [directoryPageIndex, setDirectoryPageIndex] = useState(0),
+    // Kept for this session only; the directory opens A-Z by name.
+    [directorySort, setDirectorySort] = useState<DirectorySort>(defaultDirectorySort),
     [directoryRowsPerPage, setDirectoryRowsPerPage] = useState(defaultDirectoryPageSize),
     [visibleColumnKinds, setVisibleColumnKinds] = useState<string[]>(directoryColumns.map(([, kind]) => kind));
   const [emailFilter, setEmailFilter] = useState('All email statuses'),
     [saarFilter, setSaarFilter] = useState('All SAAR statuses');
-  const directoryTable = useRef<HTMLDivElement>(null);
+  const directoryTable = useRef<HTMLDivElement>(null),
+    directoryTopPager = useRef<HTMLDivElement>(null);
   const [handoffSaar, setHandoffSaar] = useState<File>(),
     [saarReturn, setSaarReturn] = useState<string>(),
     [closeAfterFiling, setCloseAfterFiling] = useState<string>();
@@ -1771,14 +1781,50 @@ export default function Home() {
     setActiveUser(u);
     setModal('user');
   }, []);
-  const directoryPage = useMemo(
-    () => paginateItems(visible, directoryPageIndex, directoryPageSize(directoryRowsPerPage)),
-    [visible, directoryPageIndex, directoryRowsPerPage]
+  // A document column that is no longer shown stops sorting the list, so the order always matches a heading.
+  const effectiveDirectorySort =
+    ['user', 'compliance', 'organization'].includes(directorySort.column) ||
+    shownColumns.some(([, kind]) => kind === directorySort.column)
+      ? directorySort
+      : defaultDirectorySort;
+  // Only the screen is sorted; the CSV export keeps reading the filtered list as before.
+  const sortedVisible = useMemo(
+    () => sortDirectoryUsers(visible, effectiveDirectorySort, new Date()),
+    [visible, effectiveDirectorySort]
   );
-  // The User Directory's empty line; the top pager reads it out when nothing is listed.
-  const directoryEmptyMessage = system
-    ? 'No users match these filters.'
-    : 'Set up the system (User Administration → Set Up System) or map its folder to begin.';
+  const directoryPage = useMemo(
+    () => paginateItems(sortedVisible, directoryPageIndex, directoryPageSize(directoryRowsPerPage)),
+    [sortedVisible, directoryPageIndex, directoryRowsPerPage]
+  );
+  function sortDirectory(column: string) {
+    setDirectorySort(current => nextDirectorySort(current, column));
+    setDirectoryPageIndex(0);
+  }
+  // The User Directory's empty line; the top pager reads it out when nothing is listed. It is decided from the
+  // users the default filters would list (active users outside archived systems), so a system whose users are
+  // all disabled never blames filters that are already at their defaults.
+  const directoryFiltersSet =
+      accountFilter !== 'Active users' ||
+      emailFilter !== 'All email statuses' ||
+      saarFilter !== 'All SAAR statuses' ||
+      orgFilter !== 'All organizations' ||
+      affiliationFilter !== 'All affiliated organizations' ||
+      roleFilter !== 'All roles' ||
+      privTypeFilter !== 'All privileged user types' ||
+      statusFilter !== 'All statuses' ||
+      artifactFilter !== 'All artifacts' ||
+      complianceFilter !== complianceFilterAll ||
+      query.trim() !== '',
+    directoryListedUsers = systemUsers.filter(u => !systemsById.get(u.systemId)?.archived),
+    hasListableUsers = directoryListedUsers.some(u => !u.disabled),
+    onlyDisabledUsers = !hasListableUsers && directoryListedUsers.length > 0;
+  const directoryEmptyMessage = !system
+    ? 'Set up the system (User Administration → Set Up System) or map its folder to begin.'
+    : hasListableUsers || directoryFiltersSet
+      ? 'No users match these filters.'
+      : onlyDisabledUsers
+        ? 'All users in this system are disabled.'
+        : 'No users yet.';
   // Tiles summarize the whole selected system so directory filters never change them.
   const stats = useMemo(
     () => dashboardStats(systemUsers.filter(u => !u.disabled && !systemsById.get(u.systemId)?.archived)),
@@ -4974,8 +5020,7 @@ export default function Home() {
             sourceSystem.id
           )
         );
-        setSyncText('No Updates');
-        setTimeout(() => setSyncText('Sync'), 2200);
+        setSyncText('Sync');
         finishProcessing(
           'Scan Complete',
           scanResult.scanned,
@@ -4986,7 +5031,7 @@ export default function Home() {
       }
     } catch (error) {
       if (isSyncCancellation(error)) {
-        setSyncText('Sync Stopped');
+        setSyncText('Sync');
         setProcessing(current =>
           current
             ? {
@@ -4997,7 +5042,6 @@ export default function Home() {
               }
             : {title: 'System Sync', phase: 'Sync Stopped by Operator', processed: 0, unit: 'files', state: 'complete'}
         );
-        setTimeout(() => setSyncText('Sync'), 2200);
       } else if (error instanceof SessionLeaseLostError) {
         setSessionState('blocked');
         setSessionMessage(`${error.message} Reconnect, then restart Sync.`);
@@ -5008,7 +5052,7 @@ export default function Home() {
           {audit: false, fallback: 'Full Access was lost during Sync.'}
         );
         updateHealth(systemId, {status: 'error', message: reported.detail});
-        setSyncText('Sync Paused');
+        setSyncText('Sync');
         failProcessing('Sync Paused — Reconnect Required', reported.message);
       } else {
         const reported = await showOperationalError(
@@ -5017,7 +5061,7 @@ export default function Home() {
           systemId
         );
         updateHealth(systemId, {status: 'error', message: reported.detail});
-        setSyncText('Sync Failed');
+        setSyncText('Sync');
         failProcessing('Sync Failed', reported.message);
       }
     } finally {
@@ -5803,10 +5847,7 @@ export default function Home() {
       else pendingSyncBySystem.current.delete(pendingSync.systemId);
       setPendingSync(remainingSync);
       setModal(reopenCleanupReview ? 'sync-review' : null);
-      setSyncText(
-        `Applied ${appliedCandidateCount + appliedExistingMatchCount + appliedNewUserCount + pendingSync.disabledStatusUpdates.length + successfulReactivationIds.size + collisionResolvedIds.size} Updates`
-      );
-      setTimeout(() => setSyncText('Sync'), 2200);
+      setSyncText('Sync');
       const completedCleanUp = reworked.length + compressed.length + moved.length + collisionResolvedIds.size,
         completionPhase = failures.length
           ? 'Completed With Review Items'
@@ -5879,11 +5920,25 @@ export default function Home() {
     setQuery('');
     setDirectoryPageIndex(0);
   }
+  /** Brings the User Directory into view and focus once the filter a figure set has rendered. */
+  function revealDirectory() {
+    requestAnimationFrame(() => {
+      const directory = document.getElementById('user-directory');
+      directory?.scrollIntoView?.({block: 'start'});
+      // Move to the list that just changed, so a keyboard or screen-reader user knows where the result is.
+      directory?.focus({preventScroll: true});
+    });
+  }
   function showCompliance(value: string) {
     resetFilters();
     setComplianceFilter(value);
-    // Move to the list that just changed, so a keyboard or screen-reader user knows where the result is.
-    document.getElementById('user-directory')?.focus();
+    revealDirectory();
+  }
+  /** The Due, Overdue and Missing figures list those users in the directory, the same way in every access mode. */
+  function showStatus(state: NotificationState) {
+    resetFilters();
+    setStatusFilter(state);
+    revealDirectory();
   }
   function changeDirectoryPageSize(value: number) {
     setDirectoryRowsPerPage(directoryPageSize(value));
@@ -5973,19 +6028,13 @@ export default function Home() {
     setSystems(nextSystems);
     return true;
   }
-  function openMessages(state: NotificationState) {
-    if (accessMode === 'read-only') {
-      setStatusFilter(state);
-      setArtifactFilter('All artifacts');
-      setDirectoryPageIndex(0);
-      return;
-    }
-    setMessagePreset(state);
-    setMessageView('individual');
-    setModal('messages');
-  }
+  // A figure's Due, Overdue or Missing list carries into Contact Users; otherwise it opens on Missing.
   function openContactUsers() {
-    setMessagePreset('Missing');
+    setMessagePreset(
+      statusFilter === 'Due Within 30 Days' || statusFilter === 'Overdue' || statusFilter === 'Missing'
+        ? statusFilter
+        : 'Missing'
+    );
     setMessageView('individual');
     setModal('messages');
   }
@@ -7028,8 +7077,7 @@ export default function Home() {
         )
       );
       setModal(null);
-      setSyncText('Backup Restored');
-      setTimeout(() => setSyncText('Sync'), 2500);
+      setSyncText('Sync');
       finishProcessing('Restore Complete', 4, 4, `${data.users.length} user records restored.`, 'steps');
     } catch (error) {
       if (recovering) {
@@ -7196,6 +7244,13 @@ export default function Home() {
         pendingSync.reworkCandidates.length +
         pendingSync.collisionCandidates.length
       : 0,
+    // Updates an unfinished Sync review has not applied yet; the header offers the review again while any remain.
+    pendingReviewCount = pendingSync
+      ? pendingSync.candidates.length +
+        pendingSync.newUsers.length +
+        pendingSync.disabledStatusUpdates.length +
+        pendingSync.reactivationCandidates.length
+      : 0,
     directoryAsOfMinute = Math.floor(Date.now() / 60_000),
     canWrite = accessModeCanWrite(accessMode) && sessionState === 'active',
     displayedSessionSummary: SessionChangeSummary =
@@ -7269,6 +7324,7 @@ export default function Home() {
         version={applicationVersion}
         syncText={syncText}
         pendingCleanupCount={pendingCleanupCount}
+        pendingReviewCount={pendingReviewCount}
         storageStatus={health.status}
         sessionChanges={displayedSessionSummary}
         onMap={() => void mapFolder()}
@@ -7337,35 +7393,35 @@ export default function Home() {
           </em>
         </button>
         <button className="stat-card bad" onClick={() => showCompliance(complianceLabels.notCompliant)}>
-          <span>Non-Compliant Users</span>
+          <span>Not Compliant Users</span>
           <strong>{stats.nonCompliantUsers}</strong>
           <small>An Item Missing or Overdue</small>
           <em className="stat-action">
             Show in Directory <span aria-hidden="true">→</span>
           </em>
         </button>
-        <button className="stat-card due-soon" onClick={() => openMessages('Due Within 30 Days')}>
+        <button className="stat-card due-soon" onClick={() => showStatus('Due Within 30 Days')}>
           <span>Users Due Within 30 Days</span>
           <strong>{stats.due.users}</strong>
           <small>{issueItemsLabel(stats.due, 'due')}</small>
           <em className="stat-action">
-            Contact These Users <span aria-hidden="true">→</span>
+            Show in Directory <span aria-hidden="true">→</span>
           </em>
         </button>
-        <button className="stat-card overdue-card" onClick={() => openMessages('Overdue')}>
+        <button className="stat-card overdue-card" onClick={() => showStatus('Overdue')}>
           <span>Users Overdue</span>
           <strong>{stats.overdue.users}</strong>
           <small>{issueItemsLabel(stats.overdue, 'overdue')}</small>
           <em className="stat-action">
-            Contact These Users <span aria-hidden="true">→</span>
+            Show in Directory <span aria-hidden="true">→</span>
           </em>
         </button>
-        <button className="stat-card bad" onClick={() => openMessages('Missing')}>
+        <button className="stat-card bad" onClick={() => showStatus('Missing')}>
           <span>Users Missing Items</span>
           <strong>{stats.missing.users}</strong>
           <small>{issueItemsLabel(stats.missing, 'missing')}</small>
           <em className="stat-action">
-            Contact These Users <span aria-hidden="true">→</span>
+            Show in Directory <span aria-hidden="true">→</span>
           </em>
         </button>
       </section>
@@ -7417,8 +7473,9 @@ export default function Home() {
           onExport={exportDirectoryCsv}
           onAdd={() => setModal('add')}
         />
-        <SidewaysScrollHint target={directoryTable} />
-        <div className="table-wrap" ref={directoryTable}>
+        {/* The page controls sit outside the table's scroll box, so scrolling the columns sideways keeps them on
+            screen. */}
+        <div ref={directoryTopPager}>
           <DirectoryPagination
             {...directoryPage}
             pageSize={directoryRowsPerPage}
@@ -7427,23 +7484,42 @@ export default function Home() {
             announce
             emptyMessage={directoryEmptyMessage}
           />
+        </div>
+        {/* The column hint sits directly above the table it describes, below the top page controls. */}
+        <SidewaysScrollHint target={directoryTable} />
+        <div className="table-wrap" ref={directoryTable}>
           <table className={shownColumns.length > 3 ? 'wide-directory' : ''}>
             <caption className="visually-hidden">User Directory</caption>
-            <thead>
-              <tr>
-                <th scope="col">User</th>
-                <th scope="col">Account Status</th>
-                <th scope="col">Compliance</th>
-                <th scope="col">Organization</th>
-                <th scope="col">Role</th>
-                {roleFilter !== 'General' && <th scope="col">Privileged User Type</th>}
-                {shownColumns.map(([label, kind]) => (
-                  <th scope="col" key={kind}>
-                    {label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
+            {visible.length > 0 && (
+              <thead>
+                <tr>
+                  <SortableHeading column="user" label="User" sort={effectiveDirectorySort} onSort={sortDirectory} />
+                  <SortableHeading
+                    column="compliance"
+                    label="Compliance"
+                    sort={effectiveDirectorySort}
+                    onSort={sortDirectory}
+                  />
+                  <SortableHeading
+                    column="organization"
+                    label="Organization"
+                    sort={effectiveDirectorySort}
+                    onSort={sortDirectory}
+                  />
+                  <th scope="col">Role</th>
+                  {roleFilter !== 'General' && <th scope="col">Privileged User Type</th>}
+                  {shownColumns.map(([label, kind]) => (
+                    <SortableHeading
+                      key={kind}
+                      column={kind}
+                      label={label}
+                      sort={effectiveDirectorySort}
+                      onSort={sortDirectory}
+                    />
+                  ))}
+                </tr>
+              </thead>
+            )}
             <tbody>
               {directoryPage.items.map(u => (
                 <DirectoryRow
@@ -7457,27 +7533,56 @@ export default function Home() {
               ))}
             </tbody>
           </table>
-          {!visible.length && <div className="empty">{directoryEmptyMessage}</div>}
-          <DirectoryPagination
-            {...directoryPage}
-            pageSize={directoryRowsPerPage}
-            onPage={setDirectoryPageIndex}
-            onPageSize={changeDirectoryPageSize}
-            onPaged={step => {
-              // The table scrolls inside its own box, so both the page and the box go back to the first rows, and
-              // the keyboard moves to the same button in the top pager, which is now in view.
-              const wrap = directoryTable.current;
-              if (!wrap) return;
-              wrap.scrollIntoView?.({block: 'start'});
-              wrap.scrollTop = 0;
-              const top = wrap.querySelector('.directory-pagination');
-              (
-                top?.querySelector<HTMLButtonElement>(`[data-page-step="${step}"]:not([disabled])`) ??
-                top?.querySelector<HTMLButtonElement>('[data-page-step]:not([disabled])')
-              )?.focus();
-            }}
-          />
+          {!visible.length && (
+            <div className="empty">
+              <p>{directoryEmptyMessage}</p>
+              {system && !directoryListedUsers.length && canWrite && (
+                <>
+                  <p>Add a user, or run Sync to find users in the system folder.</p>
+                  <button type="button" className="secondary" onClick={() => setModal('add')}>
+                    + Add User
+                  </button>
+                </>
+              )}
+              {system && directoryFiltersSet && (
+                <button type="button" className="secondary" onClick={resetFilters}>
+                  Reset Filters
+                </button>
+              )}
+              {system && onlyDisabledUsers && !directoryFiltersSet && (
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => {
+                    setAccountFilter('Disabled users');
+                    setDirectoryPageIndex(0);
+                  }}
+                >
+                  Show Disabled Users
+                </button>
+              )}
+            </div>
+          )}
         </div>
+        <DirectoryPagination
+          {...directoryPage}
+          pageSize={directoryRowsPerPage}
+          onPage={setDirectoryPageIndex}
+          onPageSize={changeDirectoryPageSize}
+          onPaged={step => {
+            // The table scrolls inside its own box, so both the page and the box go back to the first rows, and
+            // the keyboard moves to the same button in the top pager, which is now in view.
+            const wrap = directoryTable.current,
+              top = directoryTopPager.current;
+            if (!wrap) return;
+            top?.scrollIntoView?.({block: 'start'});
+            wrap.scrollTop = 0;
+            (
+              top?.querySelector<HTMLButtonElement>(`[data-page-step="${step}"]:not([disabled])`) ??
+              top?.querySelector<HTMLButtonElement>('[data-page-step]:not([disabled])')
+            )?.focus();
+          }}
+        />
       </section>
       {canWrite && syncScopeOpen && (
         <AccessibleModal label="Choose Sync Mode and Scope" onClose={() => setSyncScopeOpen(false)}>

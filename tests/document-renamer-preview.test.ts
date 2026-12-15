@@ -170,7 +170,7 @@ test('incremental Sync uses a validation-only cache version and reports fast-pat
 
 test('dashboard reports user-level compliance and age never removes overdue evidence', () => {
   assert.match(page, /Compliant Users/);
-  assert.match(page, /Non-Compliant Users/);
+  assert.match(page, /Not Compliant Users/);
   assert.doesNotMatch(page, />Current Records</);
   assert.match(
     readSource(new URL('../app/application/dashboard-stats.ts', import.meta.url), 'utf8'),

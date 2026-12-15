@@ -125,7 +125,9 @@ test('opens an integrity-checked organization snapshot as a populated read-only 
 
   await page.getByRole('textbox', {name: 'Search User Directory'}).fill('no-match');
   await expect(page.getByText('Shaw, Vivian A')).toHaveCount(0);
-  await page.getByRole('button', {name: 'Reset Filters'}).click();
+  // The empty directory offers its own Reset Filters next to the header's; both reset the same filters.
+  await expect(page.getByRole('button', {name: 'Reset Filters'})).toHaveCount(2);
+  await page.locator('#user-directory').getByRole('button', {name: 'Reset Filters'}).last().click();
   await expect(page.getByText('Shaw, Vivian A')).toBeVisible();
 });
 
