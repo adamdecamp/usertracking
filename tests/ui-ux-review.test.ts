@@ -84,12 +84,22 @@ test('Recovery Center and Switch to Read-Only Access sit in existing rows, not o
 });
 
 test('the User Record button says what it will do', () => {
-  assert.equal(submitLabel(false, false, false), 'Choose a Change Above');
-  assert.equal(submitLabel(true, false, false), 'Disable User');
-  assert.equal(submitLabel(true, false, true), 'Re-enable User');
-  assert.equal(submitLabel(false, true, false), 'Apply Privilege Change');
-  assert.equal(submitLabel(true, true, false), 'Apply These Changes');
-  assert.match(modal, /submitLabel\(statusChange,modify,user\.disabled\)/);
+  const label = (statusChange: boolean, modifyPrivileges: boolean, disabled: boolean, files = 0, emailUpdate = false) =>
+    submitLabel({statusChange, modifyPrivileges, disabled, files, emailUpdate});
+  assert.equal(label(false, false, false), 'Nothing to Save');
+  assert.equal(label(true, false, false), 'Disable User');
+  assert.equal(label(true, false, true), 'Re-enable User');
+  assert.equal(label(false, true, false), 'Apply Privilege Change');
+  assert.equal(label(true, true, false), 'Apply These Changes');
+  // Choosing a file used to leave the button reading "Choose a Change Above" while it stored the file.
+  assert.equal(label(false, false, false, 1), 'Store 1 File');
+  assert.equal(label(false, false, false, 3), 'Store 3 Files');
+  assert.equal(label(true, false, false, 2), 'Disable User', 'an account change names the change');
+  assert.equal(label(false, false, false, 0, true), 'Save Official Email');
+  assert.match(
+    modal,
+    /submitLabel\(\{statusChange,modifyPrivileges:modify,disabled:user\.disabled,files:Object\.keys\(uploads\)\.length\+\(saar\?1:0\),emailUpdate:emailUpdateReady\}\)/
+  );
 });
 
 test('the storage message wraps to two lines, and the search hint fits its box', () => {
