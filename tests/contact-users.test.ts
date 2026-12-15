@@ -32,14 +32,14 @@ test('Contact Organizations explains how to turn on group email and links to Sha
   assert.match(page, /onShareWithOrganizations=\{system\?\(\)=>setModal\('share'\):undefined\}/);
 });
 
-test('a Contact Users button opens the window for Full Access, and the status cards still open it', () => {
+test('a Contact Users button opens the window for Full Access, on the list a status card chose', () => {
   assert.match(header, /\{props\.canWrite&&<button type="button" className="contact-users-button"/);
   assert.match(header, /props\.onContactUsers\(\)/);
   assert.match(page, /onContactUsers=\{openContactUsers\}/);
   assert.match(
     page,
-    /function openContactUsers\(\)\{setMessagePreset\('Missing'\);setMessageView\('individual'\);setModal\('messages'\)\}/
+    /function openContactUsers\(\)\{setMessagePreset\(statusFilter==='Due Within 30 Days'\|\|statusFilter==='Overdue'\|\|statusFilter==='Missing'\?statusFilter:'Missing'\);setMessageView\('individual'\);setModal\('messages'\)\}/
   );
-  assert.match(page, /onClick=\{\(\)=>openMessages\('Overdue'\)\}/);
+  assert.match(page, /onClick=\{\(\)=>showStatus\('Overdue'\)\}/);
   assert.match(page, /key=\{`\$\{messagePreset\}:\$\{messageView\}:\$\{effectiveSelected\}`\}/);
 });

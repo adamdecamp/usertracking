@@ -77,7 +77,9 @@ export default function Guide() {
         <h3>Access Modes</h3>
         <ul>
           <li>
-            <b>Read-Only:</b> Search, filter, review, report, and export without changing records or evidence.
+            <b>Read-Only:</b> Review, search, and filter, and view the audit log and export its receipt, without
+            changing records or evidence. To export the directory, run reports, or change records, switch to Full
+            Access.
           </li>
           <li>
             <b>Full Access:</b> Requires verified storage. Only one operator can hold Full Access at a time.
@@ -506,7 +508,7 @@ export default function Guide() {
           <li>
             The <b>Compliance</b> column shows <b>Compliant</b>, <b>Not Compliant</b>, or <b>Disabled</b> for each user.
             Use the compliance filter to show only one, or choose the <b>Compliant Users</b> or{' '}
-            <b>Non-Compliant Users</b> tile on the dashboard. The column, filter, tiles, and CSV export all use the same
+            <b>Not Compliant Users</b> tile on the dashboard. The column, filter, tiles, and CSV export all use the same
             rule.
           </li>
           <li>
@@ -1048,9 +1050,9 @@ export default function Guide() {
         </ul>
         <h3>Contact Users</h3>
         <p>
-          With Full Access, select <b>Contact Users</b> beside the dashboard menus, or select Missing, Due Within 30
-          Days, or Overdue on the dashboard. Choose the <b>Organization</b>, <b>Compliance Status</b>, and{' '}
-          <b>Document Type</b> at the top, then how to contact:
+          With Full Access, select <b>Contact Users</b> beside the dashboard menus. If a Missing, Due Within 30 Days, or
+          Overdue figure set the directory&apos;s status filter, Contact Users opens on that status. Choose the{' '}
+          <b>Organization</b>, <b>Compliance Status</b>, and <b>Document Type</b> at the top, then how to contact:
         </p>
         <ul>
           <li>

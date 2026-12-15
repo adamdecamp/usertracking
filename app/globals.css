@@ -462,6 +462,37 @@ td small,
   padding: 45px;
   color: var(--ink-muted);
 }
+.empty p {
+  margin: 0 0 10px;
+}
+/* A sortable User Directory heading looks like the other headings; its arrow shows the order. */
+.sort-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+}
+.sort-heading:hover {
+  color: var(--link);
+}
+.sort-arrow {
+  font-size: 0.8em;
+  opacity: 0.55;
+}
+.sort-arrow.active {
+  opacity: 1;
+}
+.directory .table-wrap tbody th[scope='row'] .account-disabled {
+  margin-top: 6px;
+}
 .theme {
   position: fixed;
   right: 22px;
@@ -2640,10 +2671,10 @@ summary:focus-visible,
   color: var(--tone-100);
   border-color: var(--tone-700);
 }
+/* The banner scrolls away with the page, so it never covers the directory's page controls or column headings; the
+   inset bar on .read-only-mode keeps marking Read-Only Access. */
 .read-only-banner {
-  position: sticky;
-  top: 0;
-  z-index: 7;
+  position: relative;
   max-width: 1500px;
   margin: 12px auto 0;
   padding: 11px 16px;
@@ -2909,6 +2940,7 @@ summary:focus-visible,
   min-width: 220px;
   background: #fff;
 }
+/* The second pinned column is Compliance, beside the user's name. */
 .directory .table-wrap th:nth-child(2),
 .directory .table-wrap td:nth-child(2) {
   position: sticky;
@@ -2937,9 +2969,6 @@ summary:focus-visible,
   }
   .operation-history-list article {
     grid-template-columns: 1fr;
-  }
-  .read-only-banner {
-    position: relative;
   }
   .directory .table-wrap th:nth-child(1),
   .directory .table-wrap td:nth-child(1),
@@ -3607,8 +3636,8 @@ label {
   .directory .table-wrap th:nth-child(2),
   .directory .table-wrap td:nth-child(2) {
     left: 190px;
-    width: 96px;
-    min-width: 96px;
+    width: 116px;
+    min-width: 116px;
   }
   .directory table {
     min-width: 0;

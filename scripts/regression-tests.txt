@@ -202,3 +202,4 @@ tests/plain-words.test.ts
 tests/ui-batch-7a-colour.test.ts
 tests/ui-batch-7b-dialogs.test.ts
 tests/ui-batch-7b-a11y.test.ts
+tests/ui-batch-7c-directory.test.ts

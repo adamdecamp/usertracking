@@ -42,7 +42,7 @@ test('the directory says when columns are past its right edge and can scroll to 
   assert.equal(columnsPastEdge(1000, []), 0);
   assert.match(
     page,
-    /<SidewaysScrollHint target=\{directoryTable\}\/><div className="table-wrap" ref=\{directoryTable\}>/
+    /<div ref=\{directoryTopPager\}><DirectoryPagination[^>]*\/><\/div>\{\/\*[^*]*\*\/\}<SidewaysScrollHint target=\{directoryTable\}\/><div className="table-wrap" ref=\{directoryTable\}>/
   );
 });
 
