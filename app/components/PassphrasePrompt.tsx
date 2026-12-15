@@ -22,6 +22,18 @@ export function PassphrasePrompt({
     input = useRef<HTMLInputElement>(null),
     inputId = useId(),
     errorId = useId();
+  async function submit() {
+    if (busy || !passphrase) return;
+    setBusy(true);
+    setError('');
+    const result = await onSubmit(passphrase);
+    if (result === true) return;
+    setBusy(false);
+    setError(result || 'This file could not be opened with that passphrase. Check it and try again.');
+    // The button pressed was disabled while the file was opened, so the keyboard goes back to the field.
+    input.current?.focus();
+    input.current?.select();
+  }
   // Not closeDisabled={busy}: changing it would make the window record the field, not the opener, as where focus goes
   // back to. While the file is being opened, Escape and × do nothing instead.
   return (
@@ -35,18 +47,9 @@ export function PassphrasePrompt({
     >
       <form
         noValidate
-        onSubmit={async event => {
+        onSubmit={event => {
           event.preventDefault();
-          if (busy || !passphrase) return;
-          setBusy(true);
-          setError('');
-          const result = await onSubmit(passphrase);
-          if (result === true) return;
-          setBusy(false);
-          setError(result || 'This file could not be opened with that passphrase. Check it and try again.');
-          // The button pressed was disabled while the file was opened, so the keyboard goes back to the field.
-          input.current?.focus();
-          input.current?.select();
+          void submit();
         }}
       >
         <p className="eyebrow">Organization Status File</p>

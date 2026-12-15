@@ -54,9 +54,11 @@ export function TrainingCompletionEntry({
           <button
             type="button"
             disabled={!valid}
-            onClick={async () => {
-              if (await onRecord(completedOn)) setCompletedOn('');
-            }}
+            onClick={() =>
+              void onRecord(completedOn).then(recorded => {
+                if (recorded) setCompletedOn('');
+              })
+            }
           >
             Record {kind} Date
           </button>
