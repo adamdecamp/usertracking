@@ -112,9 +112,15 @@ internal sealed partial class PortableStorage
         return transferred;
     }
 
+    // True when a file named like a recorded artifact sits where Commit would look for it,
+    // so the evidence fast path must not skip the full check. Root and Incoming are matched
+    // on every recorded name. Document-type folders are matched only on recorded .pdf names
+    // that have a SHA-256: those are the files Commit can judge as matching or changed, and
+    // leaving .pdf.zip names out keeps the fast path for already published local ZIPs.
     private static bool HasUnindexedAssociatedLocalEvidence(string workspaceRoot, Dictionary<string, object> database)
     {
         var filenames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var hashedPdfFilenames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (object userValue in ObjectArray(database["users"]))
         {
             Dictionary<string, object> user = ObjectDictionary(userValue);
@@ -126,7 +132,15 @@ internal sealed partial class PortableStorage
                 {
                     filenames.Add(filename);
                     if (filename.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+                    {
                         filenames.Add(filename + ".zip");
+                        object sha256;
+                        if (
+                            artifact.TryGetValue("sha256", out sha256)
+                            && IsSha256(Convert.ToString(sha256, CultureInfo.InvariantCulture))
+                        )
+                            hashedPdfFilenames.Add(filename);
+                    }
                 }
             }
         }
@@ -141,7 +155,8 @@ internal sealed partial class PortableStorage
         )
         {
             string organizationDirectory = organizationEntry.Path;
-            foreach (DirectoryScanEntry entry in EnumerateDirectoryEntries(workspaceRoot, organizationDirectory))
+            DirectoryScanEntry[] organizationEntries = EnumerateDirectoryEntries(workspaceRoot, organizationDirectory);
+            foreach (DirectoryScanEntry entry in organizationEntries)
                 if (!entry.IsDirectory && filenames.Contains(Path.GetFileName(entry.Path)))
                     return true;
             string organization = Path.GetFileName(organizationDirectory),
@@ -151,6 +166,26 @@ internal sealed partial class PortableStorage
                 EnsureReparseSafePath(workspaceRoot, incoming);
                 foreach (DirectoryScanEntry entry in EnumerateDirectoryEntries(workspaceRoot, incoming))
                     if (!entry.IsDirectory && filenames.Contains(Path.GetFileName(entry.Path)))
+                        return true;
+            }
+            if (hashedPdfFilenames.Count == 0)
+                continue;
+            // Document-type folders, the same ones FindLocalPublicationSource searches.
+            foreach (
+                DirectoryScanEntry folder in organizationEntries.Where(entry =>
+                    entry.IsDirectory && !entry.IsReparsePoint
+                )
+            )
+            {
+                string name = Path.GetFileName(folder.Path);
+                if (
+                    IsReworkStorageDirectory(name)
+                    || IsCompleteStorageDirectory(name)
+                    || String.Equals(folder.Path, incoming, StringComparison.OrdinalIgnoreCase)
+                )
+                    continue;
+                foreach (DirectoryScanEntry entry in EnumerateDirectoryEntries(workspaceRoot, folder.Path))
+                    if (!entry.IsDirectory && hashedPdfFilenames.Contains(Path.GetFileName(entry.Path)))
                         return true;
             }
         }
