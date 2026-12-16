@@ -1,5 +1,7 @@
 import {withoutReworkMarker} from '../rework-marker.ts';
+import type {UserRecord} from '../domain/tracker-models.ts';
 import type {SyncCandidate} from '../tracker-workflow-types.ts';
+import {newestArtifactFor, requiredKinds} from '../user-status-utils.ts';
 
 /**
  * "Changed since recorded": a file Sync found under the exact filename already recorded for a user, whose bytes differ
@@ -27,30 +29,35 @@ export function changedSinceRecorded(artifact: RecordedArtifact | undefined, dig
   return recorded.toLowerCase() !== digest.containerSha256.toLowerCase();
 }
 
-type RecordedPdfUser = {systemId: string; artifacts: readonly RecordedArtifact[]};
-// Sync matches a file to its record by filename within one system, and reads a marked file under its unmarked name.
-const recheckKey = (systemId: string, filename: string) => `${systemId}|${withoutReworkMarker(filename).toUpperCase()}`;
+// Sync reads a marked file under its unmarked name and flags it only when that name equals the newest record's
+// filename exactly, so the key keeps the filename's case.
+const recheckKey = (systemId: string, filename: string) => `${systemId}|${filename}`;
 
 /**
- * Filenames, per information system, of recorded .pdf evidence with a valid SHA-256: the only records that can be
- * "Changed since recorded". Built once per Sync.
+ * Filenames, per information system, of the newest recorded evidence for each requirement Sync matches for a user,
+ * when that record is a .pdf with a valid SHA-256: the only records Sync can flag "Changed since recorded". An older,
+ * superseded record is left out because Sync compares a file only with the newest record. Built once per Sync.
  */
-export function recordedPdfRecheckKeys(users: readonly RecordedPdfUser[]): ReadonlySet<string> {
+export function recordedPdfRecheckKeys(users: readonly UserRecord[]): ReadonlySet<string> {
   const keys = new Set<string>();
   for (const user of users)
-    for (const artifact of user.artifacts)
-      if (artifact.filename.toLowerCase().endsWith('.pdf') && sha256Pattern.test(artifact.sha256 ?? ''))
+    for (const kind of requiredKinds(user)) {
+      if (user.disabled && kind === 'SAAR') continue;
+      const artifact = newestArtifactFor(user, kind);
+      if (artifact && artifact.filename.toLowerCase().endsWith('.pdf') && sha256Pattern.test(artifact.sha256 ?? ''))
         keys.add(recheckKey(user.systemId, artifact.filename));
+    }
   return keys;
 }
 
 /**
  * True when Sync must read this file even though it looks unchanged since the last Sync. Digests last one Sync, so a
- * skipped file has none and its "Changed since recorded" row would show on one Sync only. Reading every file named
- * like a recorded .pdf with a SHA-256 keeps the row coming back until the operator records or replaces the file.
+ * skipped file has none and its "Changed since recorded" row would show on one Sync only. Reading every file whose
+ * unmarked name is exactly a newest recorded .pdf with a SHA-256 keeps the row coming back until the operator records
+ * or replaces the file.
  */
 export function contentRecheckDue(keys: ReadonlySet<string>, systemId: string, filename: string) {
-  return filename.toLowerCase().endsWith('.pdf') && keys.has(recheckKey(systemId, filename));
+  return filename.toLowerCase().endsWith('.pdf') && keys.has(recheckKey(systemId, withoutReworkMarker(filename)));
 }
 
 /** The candidate's contentChanged value when its file changed since it was recorded, otherwise undefined. */
