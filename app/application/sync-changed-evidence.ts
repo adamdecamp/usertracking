@@ -1,0 +1,88 @@
+import type {SyncCandidate} from '../tracker-workflow-types.ts';
+
+/**
+ * "Changed since recorded": a file Sync found under the exact filename already recorded for a user, whose bytes differ
+ * from the recorded SHA-256. Sync compares only hashes it already holds from this run's content check, so it reads no
+ * file to decide this.
+ */
+export const changedSinceRecordedLabel =
+  'Changed since recorded: same filename, different content. Open the file before you record it.';
+
+type RecordedArtifact = {filename: string; sha256?: string | undefined};
+type CheckedDigest = {containerSha256: string};
+
+const sha256Pattern = /^[a-f0-9]{64}$/i;
+
+/**
+ * True only when the recorded artifact is a .pdf with a valid SHA-256 and this Sync's digest for the file holds a
+ * different file hash. A record without a SHA-256, a file this Sync did not check, and a .zip record (whose recorded
+ * hash is of the archive, not the PDF) are never flagged.
+ */
+export function changedSinceRecorded(artifact: RecordedArtifact | undefined, digest: CheckedDigest | undefined) {
+  if (!artifact || !digest) return false;
+  if (!artifact.filename.toLowerCase().endsWith('.pdf')) return false;
+  const recorded = artifact.sha256 ?? '';
+  if (!sha256Pattern.test(recorded) || !sha256Pattern.test(digest.containerSha256)) return false;
+  return recorded.toLowerCase() !== digest.containerSha256.toLowerCase();
+}
+
+/** The candidate's contentChanged value when its file changed since it was recorded, otherwise undefined. */
+export function contentChangedFrom(
+  artifact: RecordedArtifact | undefined,
+  digest: CheckedDigest | undefined
+): {recordedSha256: string} | undefined {
+  return artifact?.sha256 && changedSinceRecorded(artifact, digest)
+    ? {recordedSha256: artifact.sha256.toLowerCase()}
+    : undefined;
+}
+
+/**
+ * The matched updates a Sync review starts with checked. A "Changed since recorded" row starts unchecked, so keeping
+ * the recorded version is the default, and so does a row that needs a separate Re-enable approval.
+ */
+export function initiallyApprovedCandidateIds(
+  candidates: readonly Pick<SyncCandidate, 'id' | 'contentChanged'>[],
+  reactivationCandidateIds: ReadonlySet<string>
+) {
+  return candidates
+    .filter(candidate => !reactivationCandidateIds.has(candidate.id) && !candidate.contentChanged)
+    .map(candidate => candidate.id);
+}
+
+type RecordedUser = {
+  id: string;
+  organization: string;
+  artifacts: readonly {kind: string; filename: string; sha256?: string | undefined}[];
+};
+
+/**
+ * One audit line for each approved "Changed since recorded" row whose new version was verified and recorded. A row
+ * whose file failed verification, or that turned out to hold the recorded content after all, gets no line.
+ */
+export function changedVersionAuditLines(
+  candidates: readonly SyncCandidate[],
+  approvedIds: ReadonlySet<string>,
+  verifiedArtifactKeys: ReadonlySet<string>,
+  recordedUsers: readonly RecordedUser[],
+  canonicalKind: (kind: string) => string = kind => kind
+) {
+  const usersById = new Map(recordedUsers.map(user => [user.id, user])),
+    lines: string[] = [];
+  for (const candidate of candidates) {
+    const before = candidate.contentChanged?.recordedSha256;
+    if (!before || !approvedIds.has(candidate.id)) continue;
+    if (!verifiedArtifactKeys.has(`${candidate.userId}:${candidate.kind}`)) continue;
+    // The apply may also compress the approved PDF for the database, so the record can now name the .pdf.zip.
+    const names = new Set([candidate.filename.toUpperCase(), `${candidate.filename}.zip`.toUpperCase()]),
+      user = usersById.get(candidate.userId),
+      artifact = user?.artifacts.find(
+        item => canonicalKind(item.kind) === candidate.kind && names.has(item.filename.toUpperCase())
+      ),
+      after = artifact?.sha256?.toLowerCase();
+    if (!user || !after || after === before.toLowerCase()) continue;
+    lines.push(
+      `SYNC RECORDED CHANGED VERSION: ${candidate.filename} (${candidate.organization ?? user.organization}); recorded SHA-256 ${before} replaced by ${after} after operator approval`
+    );
+  }
+  return lines;
+}

@@ -176,6 +176,13 @@ internal sealed partial class PortableStorage : IDisposable
     internal static Action<string> DirectoryEnumerationForTests { get; set; }
     internal static Func<int, int> NetworkRetryDelayForTests { get; set; }
 
+    // Wraps the stream an error-report entry is written through (given the file path), so a test can fail its write or
+    // flush for one file only.
+    internal static Func<string, Stream, Stream> ErrorReportStreamForTests { get; set; }
+
+    // Called with the file path and attempt number before each read-back of an error-report entry; a test can throw.
+    internal static Action<string, int> ErrorReportReadBackForTests { get; set; }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct NativeFindData
     {
@@ -6271,18 +6278,9 @@ internal sealed partial class PortableStorage : IDisposable
             }
             else
             {
-                Dictionary<string, object> zipped;
-                if (ReadLocalEvidenceMap(systemId).TryGetValue(relative.Replace('\\', '/') + ".zip", out zipped))
-                {
-                    root = localRoot;
-                    source = SafeRelativePath(
-                        root,
-                        Convert.ToString(zipped["localPath"], CultureInfo.InvariantCulture)
-                    );
-                    source = source.Substring(0, source.Length - 4);
-                }
-                else
-                    source = ResolveEvidencePath(systemId, relative, out root);
+                string committed = ResolveCompressionSource(systemId, relative, localRoot, out root, out source);
+                if (committed != null)
+                    return committed;
             }
             RecoverTransactions(root);
             string normalized = Relative(root, source);
@@ -6914,25 +6912,59 @@ internal sealed partial class PortableStorage : IDisposable
         {
             string dailyName =
                 "error-report-" + DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".txt";
+            string sharedRoot = null,
+                sharedPath = null;
+            long sharedWrittenAt = -1;
+            byte[] sharedPayload = null;
             try
             {
-                string root = Root(systemId),
-                    path = Path.Combine(SupportDirectory(root, ErrorReportsDirectoryName), dailyName);
-                AppendErrorReportBytes(path, bytes);
+                sharedRoot = Root(systemId);
+                sharedPath = Path.Combine(SupportDirectory(sharedRoot, ErrorReportsDirectoryName), dailyName);
+                AppendErrorReportBytes(sharedPath, bytes, ref sharedWrittenAt, ref sharedPayload);
                 return json.Serialize(
                     new Dictionary<string, object>
                     {
-                        { "saved", Relative(root, path).Replace(Path.DirectorySeparatorChar, '/') },
+                        { "saved", Relative(sharedRoot, sharedPath).Replace(Path.DirectorySeparatorChar, '/') },
                         { "localFallback", false },
                     }
                 );
             }
             catch (Exception sharedError)
             {
+                // The write failed after the entry was handed to the shared daily file. It is read back: when it is
+                // there, a local copy would be a second entry for the same error, so the shared file is reported.
+                bool sharedWriteStarted = sharedWrittenAt >= 0;
+                if (sharedWriteStarted && ErrorReportBytesLanded(sharedPath, sharedWrittenAt, sharedPayload))
+                    return json.Serialize(
+                        new Dictionary<string, object>
+                        {
+                            { "saved", Relative(sharedRoot, sharedPath).Replace(Path.DirectorySeparatorChar, '/') },
+                            { "localFallback", false },
+                        }
+                    );
+                // Otherwise the entry is kept in the Protected Local Copy. When the shared write had started, part or
+                // all of it may still have reached the shared file, so the copy says so; both carry the same Report ID.
                 string workspace = LocalWorkspaceRoot(systemId),
                     path = Path.Combine(SupportDirectory(workspace, ErrorReportsDirectoryName), dailyName),
-                    warning = "Error-report system-folder fallback: " + CleanLine(sharedError.Message, 500) + "\r\n";
-                AppendErrorReportBytes(path, Encoding.UTF8.GetBytes(warning + entry));
+                    warning =
+                        "Error-report system-folder fallback: "
+                        + CleanLine(sharedError.Message, 500)
+                        + "\r\n"
+                        + (
+                            sharedWriteStarted
+                                ? "This entry may also be in the shared daily file in System/"
+                                    + ErrorReportsDirectoryName
+                                    + "; a copy there has the same Report ID or Operation ID.\r\n"
+                                : ""
+                        );
+                long localWrittenAt = -1;
+                byte[] localPayload = null;
+                AppendErrorReportBytes(
+                    path,
+                    Encoding.UTF8.GetBytes(warning + entry),
+                    ref localWrittenAt,
+                    ref localPayload
+                );
                 return json.Serialize(
                     new Dictionary<string, object>
                     {
@@ -6944,7 +6976,10 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
-    private static void AppendErrorReportBytes(string path, byte[] entry)
+    // Retries only while nothing has been written. Once the entry is handed to the file it is never written again,
+    // and the file is never cut back: another RAPTOR instance on the shared folder may have appended in between.
+    // writtenAt is the offset the entry (with its separator, as payload) was appended at, or -1 before any write.
+    private static void AppendErrorReportBytes(string path, byte[] entry, ref long writtenAt, ref byte[] payload)
     {
         for (int attempt = 0; ; attempt++)
         {
@@ -6956,24 +6991,92 @@ internal sealed partial class PortableStorage : IDisposable
                     throw new InvalidDataException(
                         Path.GetFileName(path) + " exceeds the daily error-report size limit."
                     );
+                byte[] bytes = new byte[separator.Length + entry.Length];
+                Buffer.BlockCopy(separator, 0, bytes, 0, separator.Length);
+                Buffer.BlockCopy(entry, 0, bytes, separator.Length, entry.Length);
                 using (
                     var stream = OpenCompatibleFileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read, 4096)
                 )
                 {
-                    if (separator.Length > 0)
-                        stream.Write(separator, 0, separator.Length);
-                    stream.Write(entry, 0, entry.Length);
-                    FlushCompatible(stream);
+                    // FileShare.Read keeps other writers out while the stream is open, so the entry lands here.
+                    payload = bytes;
+                    writtenAt = stream.Position;
+                    Func<string, Stream, Stream> wrap = ErrorReportStreamForTests;
+                    if (wrap == null)
+                    {
+                        stream.Write(bytes, 0, bytes.Length);
+                        FlushCompatible(stream);
+                    }
+                    else
+                    {
+                        Stream target = wrap(path, stream);
+                        target.Write(bytes, 0, bytes.Length);
+                        target.Flush();
+                    }
                 }
                 return;
             }
             catch (IOException)
             {
-                if (attempt >= 2)
+                if (attempt >= 2 || writtenAt >= 0)
                     throw;
                 Thread.Sleep(75 * (attempt + 1));
             }
         }
+    }
+
+    // True when the bytes appended at offset are in the file, read back after a failed write or flush. A share that
+    // just failed a flush may fail the read too, so a read error is retried with the usual network backoff. The answer
+    // is false only when the file was read and the bytes are short or differ, or when every attempt failed.
+    private static bool ErrorReportBytesLanded(string path, long offset, byte[] payload)
+    {
+        if (path == null || payload == null || offset < 0)
+            return false;
+        for (int attempt = 0; attempt < NetworkReadAttempts; attempt++)
+        {
+            try
+            {
+                Action<string, int> readBack = ErrorReportReadBackForTests;
+                if (readBack != null)
+                    readBack(path, attempt);
+                using (
+                    var stream = OpenCompatibleFileStream(
+                        path,
+                        FileMode.Open,
+                        FileAccess.Read,
+                        FileShare.ReadWrite,
+                        4096
+                    )
+                )
+                {
+                    if (stream.Length < offset + payload.Length)
+                        return false;
+                    stream.Seek(offset, SeekOrigin.Begin);
+                    byte[] found = new byte[payload.Length];
+                    int read = 0;
+                    while (read < found.Length)
+                    {
+                        int count = stream.Read(found, read, found.Length - read);
+                        if (count <= 0)
+                            return false;
+                        read += count;
+                    }
+                    for (int index = 0; index < found.Length; index++)
+                        if (found[index] != payload[index])
+                            return false;
+                    return true;
+                }
+            }
+            catch (Exception error)
+            {
+                if (!(error is IOException || error is UnauthorizedAccessException))
+                    return false;
+                if (attempt + 1 >= NetworkReadAttempts)
+                    return false;
+                Thread.Sleep(NetworkRetryDelay(attempt));
+            }
+        }
+        return false;
     }
 
     public string VerifyAuditLogs(string systemId)

@@ -26,6 +26,11 @@ import {LiveProcessingStatus} from './components/LiveProcessingStatus';
 import {SidewaysScrollHint} from './components/SidewaysScrollHint';
 import {useProcessingStatus} from './components/useProcessingStatus';
 import {runEvidenceMoveBatches} from './application/evidence-move-batch';
+import {
+  leaseRenewFailureSuperseded,
+  leaseRenewGraceRemainingMs,
+  leaseRenewalFailureBlocks
+} from './application/lease-renewal';
 import {useRecoveryCenter} from './components/useRecoveryCenter';
 import {AccessModeGate, OperatorIdentityGate, SessionLock} from './components/SessionPanels';
 import {LastLogonNotice} from './components/LastLogonNotice';
@@ -151,7 +156,8 @@ import {verifySyncProvenance} from './provenance-utils';
 import {saarEmailAdmission} from './saar-ingest-utils';
 import {type SaarReadResult} from './application/saar-reader';
 import {saarReadFromFields} from './application/saar-read-result';
-import {createSyncDigests} from './application/sync-file-digests';
+import {createSyncDigests, digestOfCheckedBytes, type FileDigest} from './application/sync-file-digests';
+import {changedVersionAuditLines, contentChangedFrom} from './application/sync-changed-evidence';
 import {
   accessModeCanWrite,
   automaticSaveAllowed,
@@ -378,6 +384,7 @@ import {
   browserSupportDirectory,
   currentActor,
   isPortableRoot,
+  leaseConfirmedAtMs,
   leaseHolderMessage,
   leaseRenewMs,
   manifestChecksumFilename,
@@ -652,6 +659,10 @@ export default function Home() {
   } = useProcessingStatus();
   const [sessionChangeSummary, setSessionChangeSummary] = useState<SessionChangeSummary>({state: 'unavailable'});
   const [storageHealth, setStorageHealth] = useState<Record<string, StorageHealth>>({});
+  // The last lease renewal that timed out or found the launcher busy, and the confirmed lease its grace period runs from.
+  const [leaseRenewFailure, setLeaseRenewFailure] = useState<{error: unknown; confirmedAt: number | undefined} | null>(
+    null
+  );
   const [reconciliationReportGenerating, setReconciliationReportGenerating] = useState(false),
     [reconciliationReportStatus, setReconciliationReportStatus] = useState(''),
     [reconciliationSavedAt, setReconciliationSavedAt] = useState(''),
@@ -855,6 +866,42 @@ export default function Home() {
     if (request) await clearLastResult(request, kind).catch(() => undefined);
     setLastResults(current => current && {...current, [kind]: null});
   }
+  // A renewal that timed out or found the launcher busy ends Full Access once the grace period after the last lease
+  // the launcher accepted runs out, so the page never claims Full Access after the launcher could have dropped it.
+  useEffect(() => {
+    if (!leaseRenewFailure || sessionState !== 'active' || accessMode !== 'full') return;
+    const systemId = trackerWindow().__activeSystemId,
+      root = rootFor(systemId);
+    if (!systemId || !root) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => {
+      // Sync and publication keep launcher requests running, which keeps the lease, as the renewal tick assumes.
+      // Check again shortly so Full Access still ends once they finish, even if no renewal answers.
+      if (syncInProgress.current || publicationBySystem.current.has(systemId)) {
+        timer = setTimeout(check, 1000);
+        return;
+      }
+      // A lease the launcher accepted since the failure (a later renewal, a renewal before a save, or a reconnect after
+      // a block or disconnect) supersedes it, so it never ends a later Full Access session.
+      if (leaseRenewFailureSuperseded(leaseRenewFailure.confirmedAt, leaseConfirmedAtMs(root, sessionId))) {
+        setLeaseRenewFailure(null);
+        return;
+      }
+      const remaining = leaseRenewGraceRemainingMs(leaseRenewFailure.confirmedAt, Date.now());
+      if (remaining > 0) {
+        timer = setTimeout(check, remaining);
+        return;
+      }
+      syncAbort.current?.abort();
+      void reportOperationalError('Full Access could not be renewed.', leaseRenewFailure.error, systemId, {
+        audit: false
+      }).then(reported => setSessionMessage(reported.message));
+      setLeaseRenewFailure(null);
+      setSessionState('blocked');
+    };
+    timer = setTimeout(check, leaseRenewGraceRemainingMs(leaseRenewFailure.confirmedAt, Date.now()));
+    return () => clearTimeout(timer);
+  }, [leaseRenewFailure, accessMode, sessionId, sessionState]);
   // The state values in this dependency list intentionally refresh the lease timer's backup snapshot.
   useEffect(() => {
     trackerWindow().__trackerSessionId = sessionId;
@@ -896,10 +943,17 @@ export default function Home() {
                 audit: false
               }
             );
-          }
+          } else setLeaseRenewFailure(null);
         })
         .catch(async error => {
           if (protectedOperationActive(systemId)) return;
+          // A renewal that timed out or found the launcher busy is retried on the next tick while the launcher still
+          // holds the lease; the launcher checks the lease again before every save.
+          const confirmedAt = leaseConfirmedAtMs(root, sessionId);
+          if (!leaseRenewalFailureBlocks(error, confirmedAt, Date.now())) {
+            setLeaseRenewFailure({error, confirmedAt});
+            return;
+          }
           syncAbort.current?.abort();
           const reported = await reportOperationalError('Full Access could not be renewed.', error, systemId, {
             audit: false
@@ -2912,6 +2966,7 @@ export default function Home() {
             previous = browserCache.previous.get(syncIndexKey(path)),
             reworkEvidence = insideOrganizationRework(path),
             cached = !(legacyImport && reworkEvidence) && !!previous && syncIndexEntryMatches(previous, current);
+          let checkedDigest: FileDigest | undefined;
           if (!supportedEvidence) {
             browserCache.ignored++;
             browserCache.next.push({
@@ -2936,10 +2991,11 @@ export default function Home() {
               if (!acceptsEvidenceExtension(cleanName))
                 throw new Error('Only PDF evidence or a ZIP containing one PDF is accepted.');
               if (file.size > evidenceFileLimit) throw new Error('The file exceeds the 100 MB evidence limit.');
-              current.encryptedPdf = await withReadRetry(
+              const checked = await withReadRetry(
                 async operationSignal => {
                   const retryFile = await ref.handle.getFile(),
-                    inspected = inspectEvidenceBytes(cleanName, new Uint8Array(await retryFile.arrayBuffer())),
+                    bytes = new Uint8Array(await retryFile.arrayBuffer()),
+                    inspected = inspectEvidenceBytes(cleanName, bytes),
                     encryptedPdf = await validateReadableOrStrictEncryptedEvidence(
                       inspected,
                       withoutReworkMarker(cleanName),
@@ -2949,7 +3005,12 @@ export default function Home() {
                       {requireSignature: !isRecordedEvidence(recordedEvidence, effectiveSelected, cleanName, path)}
                     );
                   throwIfSyncCancelled(operationSignal);
-                  return encryptedPdf;
+                  // Hashing the bytes already read gives this Sync its digest (for "Changed since recorded") with no extra read.
+                  const digest = await digestOfCheckedBytes(bytes, inspected, encryptedPdf, {
+                    size: retryFile.size,
+                    lastModifiedUnixMs: retryFile.lastModified
+                  });
+                  return {encryptedPdf, digest};
                 },
                 {
                   timeoutMs: 30000,
@@ -2960,6 +3021,8 @@ export default function Home() {
                 }
               );
               throwIfSyncCancelled(signal);
+              current.encryptedPdf = checked.encryptedPdf;
+              checkedDigest = checked.digest;
               current.accepted = true;
             } catch (error) {
               throwIfSyncCancelled(signal);
@@ -2998,6 +3061,7 @@ export default function Home() {
             });
             continue;
           }
+          if (checkedDigest) syncDigests.current.record(path, checkedDigest);
           found.push(cleanName);
           evidence.push({
             id: path,
@@ -3538,6 +3602,8 @@ export default function Home() {
                 normalizationAudits.push(
                   `NORMALIZE EVIDENCE FILENAME: ${previousPath} renamed to ${result.path}; normalized ${entry.reasons.join(' and ')}; organization ${entry.folderOrganization}`
                 );
+                // A rename keeps the bytes, so the digest follows the file; a later size or time change still means read again.
+                syncDigests.current.move(previousPath, result.path);
                 applyEvidenceRename(entry.item, result);
                 renamedDuringSync++;
                 renamedForVerification.push(entry.item);
@@ -3640,10 +3706,13 @@ export default function Home() {
             try {
               if (!outcome.ok) throw outcome.error;
               const result = outcome.value;
-              syncDigests.current.forget(previousPath);
-              syncDigests.current.forget(result.path);
-              if (result.collisionPath) queueCollision('Filename Normalization', item, result.collisionPath, target);
-              else {
+              if (result.collisionPath) {
+                syncDigests.current.forget(previousPath);
+                syncDigests.current.forget(result.path);
+                queueCollision('Filename Normalization', item, result.collisionPath, target);
+              } else {
+                // The rename is SHA-256 verified, so the digest follows the file to its new name.
+                syncDigests.current.move(previousPath, result.path);
                 normalizedSourcePaths.add(scanPathKey(previousPath));
                 normalizationAudits.push(
                   `SYNC DOCUMENT RENAMER: ${previousPath} renamed to ${result.path}; content-based document type, identity, authoritative organization, and date rules passed; SHA-256 verified`
@@ -3955,6 +4024,8 @@ export default function Home() {
                 );
               } else if (result.path !== source) {
                 promotedSourcePaths.add(scanPathKey(source));
+                // The move is SHA-256 verified, so the file's digest from this Sync follows it to the new path.
+                syncDigests.current.move(source, result.path);
                 applyEvidenceRename(entry.item, result);
                 if (fromRework) {
                   promotedRework++;
@@ -4398,13 +4469,19 @@ export default function Home() {
         for (const kind of requiredKinds(u)) {
           if (u.disabled && kind === 'SAAR') continue;
           const match = newestMatch(possible, kind, item => item.filename),
-            current = newestArtifactFor(u, kind)?.filename ?? '',
+            currentArtifact = newestArtifactFor(u, kind),
+            current = currentArtifact?.filename ?? '',
             organization = match
               ? organizationFromFolderPath(match.path, h.name, {last: u.last, first: u.first})
-              : undefined;
+              : undefined,
+            contentChanged =
+              match && match.filename === current
+                ? contentChangedFrom(currentArtifact, syncDigests.current.find(match))
+                : undefined;
           if (
             match &&
             (match.filename !== current ||
+              contentChanged ||
               (organization && organization.trim().toUpperCase() !== u.organization.trim().toUpperCase()))
           ) {
             const preview = {
@@ -4422,7 +4499,8 @@ export default function Home() {
               filename: match.filename,
               path: match.path,
               status: statusFor(preview, kind),
-              organization
+              organization,
+              ...(contentChanged ? {contentChanged} : {})
             });
           }
         }
@@ -4494,7 +4572,12 @@ export default function Home() {
         if (existing) {
           read ??= await readSaarOnce(evidence, controller.signal, !existing.email.trim());
           saarReads.set(evidence.id, read);
-          const current = newestArtifactFor(existing, 'SAAR')?.filename ?? '',
+          const currentArtifact = newestArtifactFor(existing, 'SAAR'),
+            current = currentArtifact?.filename ?? '',
+            contentChanged =
+              filename === current
+                ? contentChangedFrom(currentArtifact, syncDigests.current.find(evidence))
+                : undefined,
             organization = validation.organization,
             candidateId = `${existing.id}:SAAR`,
             detectedAccount = saarAccountMetadata(validation.role, validation.privilegedTypes),
@@ -4548,7 +4631,7 @@ export default function Home() {
               ? withSaarDesignationAffiliation(existing.affiliatedOrganizations, read.designation)
               : derivedAffiliatedOrganizations({...existing, email: emailForTags}),
             affiliationsChanged = detectedAffiliations.join('\0') !== existing.affiliatedOrganizations.join('\0');
-          if (filename !== current || detectedEmail || accountChanged || affiliationsChanged) {
+          if (filename !== current || contentChanged || detectedEmail || accountChanged || affiliationsChanged) {
             const preview = {
               ...existing,
               roles: detectedAccount.roles,
@@ -4571,7 +4654,8 @@ export default function Home() {
                 privilegedTypes: detectedAccount.privilegedTypes,
                 affiliatedOrganizations: detectedAffiliations,
                 extractionProvenance: saarExtractionProvenance(read, filename, organization),
-                ...(detectedEmail ? {email: detectedEmail} : {})
+                ...(detectedEmail ? {email: detectedEmail} : {}),
+                ...(contentChanged ? {contentChanged} : {})
               });
           }
           if (existing.disabled && reactivation?.eligible && reactivation.activeDate && reactivation.disabledDate)
@@ -5883,6 +5967,14 @@ export default function Home() {
           pendingSync.systemId
         )
       );
+      const changedVersionAudits = changedVersionAuditLines(
+        pendingSync.candidates,
+        approved,
+        verifiedTouchedArtifactKeys,
+        nextUsers,
+        canonicalArtifactKind
+      );
+      if (changedVersionAudits.length) warnAuditFailure(await appendAudits(changedVersionAudits, pendingSync.systemId));
       const remainingSync = remainingReviewCount
           ? {
               ...pendingSync,

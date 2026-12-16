@@ -5,7 +5,7 @@ import type {
   PendingEvidenceMoveWork
 } from '../domain/pending-evidence-moves.ts';
 import {changeDescription} from '../domain/change-description.ts';
-import {disabledSaarFilename} from '../filename-utils.ts';
+import {canonicalArtifactKind, disabledSaarFilename} from '../filename-utils.ts';
 
 /** Storage work the runner needs. page.tsx supplies the real launcher and browser operations. */
 export type PendingEvidenceOperations = {
@@ -172,7 +172,7 @@ export async function runPendingEvidenceMoves(
         if (
           user.artifacts.some(
             artifact =>
-              artifact.kind === 'SAAR' &&
+              canonicalArtifactKind(artifact.kind) === 'SAAR' &&
               !disabledSaarFilename(artifact.filename) &&
               !(artifact.path && ops.isArchived(artifact.path))
           )
@@ -186,7 +186,13 @@ export async function runPendingEvidenceMoves(
         if (restored.artifact) {
           replaceUser(
             change(
-              {...user, artifacts: [...user.artifacts.filter(artifact => artifact.kind !== 'SAAR'), restored.artifact]},
+              {
+                ...user,
+                artifacts: [
+                  ...user.artifacts.filter(artifact => canonicalArtifactKind(artifact.kind) !== 'SAAR'),
+                  restored.artifact
+                ]
+              },
               'Restore Disabled SAAR',
               `Commit Session restored the disabled SAAR to the active SAAR folder as ${restored.artifact.filename}.`,
               [restored.artifact.filename]

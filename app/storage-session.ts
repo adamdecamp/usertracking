@@ -25,7 +25,13 @@ import type {DirectoryWithEntries, PortableRoot, StorageRoot} from './tracker-wo
 import {createKeyedSerialQueue, writeBatchesWithBusyRetry} from './application/keyed-serial-queue';
 import {browserFileExists} from './browser-rework';
 import {decodeJsonResponse} from './infrastructure/runtime-decoders';
-import {decodeErrorReportReceipt} from './infrastructure/launcher-response-decoders';
+import {
+  deliverErrorReport,
+  newErrorReportId,
+  savedErrorReportPath,
+  type ErrorReportDelivery,
+  type QueuedErrorReport
+} from './application/error-report-delivery';
 import {portableStorageRequest} from './infrastructure/portable-storage-request';
 import {launcherHeaders, readLauncherControl} from './infrastructure/launcher-session-client';
 import {
@@ -90,6 +96,14 @@ export const shutdownPublicationTimeoutMs = 4 * 60 * 60 * 1000;
 export const activePortableStorageRequests = new Map<string, string>();
 /** When each launcher session last renewed or acquired its lease, keyed by system and session. */
 const leaseRenewedAt = new Map<string, number>();
+/**
+ * When the last lease request the launcher accepted (an acquisition or renewal) started, keyed by system and session.
+ * The launcher renewed the lease no earlier than that, so the page measures its renewal grace period from it.
+ */
+const leaseConfirmedAt = new Map<string, number>();
+export function leaseConfirmedAtMs(root: StorageRoot, sessionId: string) {
+  return isPortableRoot(root) ? leaseConfirmedAt.get(`${root.systemId}\u0000${sessionId}`) : undefined;
+}
 export function portableStorageActivity() {
   const labels = Array.from(activePortableStorageRequests.values());
   return {activeStorageRequests: labels.length, activeOperation: labels.at(-1) ?? ''};
@@ -211,7 +225,7 @@ export async function portableRequest(root: PortableRoot, action: string, init?:
   }
 }
 export let lastAuditError = '';
-export const pendingErrorReports: {context: string; detail: string}[] = [];
+export const pendingErrorReports: QueuedErrorReport[] = [];
 /** Audit actions for a system whose folder is not mapped yet, such as setting it up; written to its log once it is mapped. */
 export const pendingAudits: {systemId: string; action: string; atUtc: string}[] = [];
 export type SessionLease = {sessionId: string; actor: string; updated: string; released?: boolean};
@@ -249,10 +263,13 @@ export async function writeLease(root: FileSystemDirectoryHandle, lease: Session
 }
 export async function acquireLease(root: StorageRoot, sessionId: string): Promise<LeaseAcquireResponse> {
   if (isPortableRoot(root)) {
-    const response = await portableRequest(root, `lease-acquire?session=${encodeURIComponent(sessionId)}`, {
-      method: 'POST'
-    });
-    return decodeJsonResponse(response, 'Lease acquisition', decodeLeaseAcquireResponse);
+    const started = Date.now(),
+      response = await portableRequest(root, `lease-acquire?session=${encodeURIComponent(sessionId)}`, {
+        method: 'POST'
+      }),
+      result = await decodeJsonResponse(response, 'Lease acquisition', decodeLeaseAcquireResponse);
+    if (result.acquired) leaseConfirmedAt.set(`${root.systemId}\u0000${sessionId}`, started);
+    return result;
   }
   const current = await readLease(root),
     fresh = current && !current.released && Date.now() - Date.parse(current.updated) < leaseStaleMs;
@@ -273,10 +290,12 @@ export function leaseHolderMessage(result: LeaseAcquireResponse) {
 }
 export async function renewLease(root: StorageRoot, sessionId: string) {
   if (isPortableRoot(root)) {
-    const response = await portableRequest(root, `lease-renew?session=${encodeURIComponent(sessionId)}`, {
+    const started = Date.now(),
+      response = await portableRequest(root, `lease-renew?session=${encodeURIComponent(sessionId)}`, {
         method: 'POST'
       }),
       result = await decodeJsonResponse(response, 'Lease renewal', decodeLeaseRenewResponse);
+    if (result.renewed) leaseConfirmedAt.set(`${root.systemId}\u0000${sessionId}`, started);
     return result.renewed;
   }
   const current = await readLease(root);
@@ -420,13 +439,18 @@ export async function appendAuditsNow(actions: string[], systemId = trackerWindo
 }
 export const appendAudit = (action: string, systemId = trackerWindow().__activeSystemId) =>
   appendAudits([action], systemId);
-export async function writeErrorReport(context: string, detail: string, systemId?: string) {
+/** Each entry carries a Report ID; a queued report written later passes the ID it was given, so the two can be matched. */
+export async function writeErrorReport(
+  context: string,
+  detail: string,
+  systemId?: string,
+  reportId = newErrorReportId(new Date().toISOString(), crypto.randomUUID())
+) {
   const root = systemId ? rootFor(systemId) : undefined;
   if (!root) return '';
   const generatedAtUtc = new Date().toISOString(),
     day = generatedAtUtc.slice(0, 10),
     filename = `error-report-${day}.txt`,
-    reportId = `ERR-${generatedAtUtc.replace(/[-:.TZ]/g, '').slice(0, 14)}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
     body = [
       `R.A.P.T.O.R. Error Entry`,
       `Application: Role-Based Access Personnel Tracking & Oversight - RockNet`,
@@ -448,8 +472,8 @@ export async function writeErrorReport(context: string, detail: string, systemId
       headers: {'Content-Type': 'text/plain; charset=utf-8'},
       body
     });
-    const result = await decodeJsonResponse(response, 'Error report', decodeErrorReportReceipt);
-    return result.saved ?? `System/Error Reports/${filename}`;
+    // portableRequest throws on a non-2xx reply; a 2xx reply means the launcher appended the entry.
+    return savedErrorReportPath(response, filename);
   }
   const directory = await browserSupportDirectory(root, 'Error Reports'),
     file = await directory.getFileHandle(filename, {create: true}),
@@ -468,9 +492,18 @@ export async function writeErrorReport(context: string, detail: string, systemId
   }
   return `System/Error Reports/${filename}`;
 }
-export function queueErrorReport(context: string, detail: string) {
-  pendingErrorReports.push({context: oneLine(context), detail: errorReportText(detail)});
+export function queueErrorReport(context: string, detail: string, reportId: string) {
+  pendingErrorReports.push({context: oneLine(context), detail: errorReportText(detail), reportId});
   if (pendingErrorReports.length > 200) pendingErrorReports.shift();
+}
+function errorReportNote(delivery: ErrorReportDelivery, reportId: string, mapped: boolean, timeoutMs: number) {
+  if (delivery.state === 'written') return `\n\nError Report: ${delivery.path}`;
+  if (!mapped) return '\n\nThe error was queued and will be written after an information system is mapped.';
+  if (delivery.state === 'pending')
+    return `\n\nThe text error report was still being written after ${timeoutMs / 1000} seconds. It is queued only if that write fails. Report ID: ${reportId}`;
+  if (delivery.state === 'unconfirmed')
+    return `\n\nThe launcher did not confirm the text error report in time. It may already be in today's file in System/Error Reports, so it was not queued again. Report ID: ${reportId}`;
+  return `\n\nThe error was queued because the text error report could not be written. It is written with the same Report ID when the system folder is mapped or restored. Report ID: ${reportId}`;
 }
 export async function reportOperationalError(
   context: string,
@@ -480,21 +513,21 @@ export async function reportOperationalError(
 ) {
   const detail = errorDetail(error, options?.fallback),
     reportDetail = errorReportDetail(error, options?.fallback),
-    root = systemId ? rootFor(systemId) : undefined;
+    root = systemId ? rootFor(systemId) : undefined,
+    reportId = newErrorReportId(new Date().toISOString(), crypto.randomUUID());
   console.error(context, error);
   const persistenceTimeoutMs = root && isPortableRoot(root) ? 60_000 : 10_000,
     bounded = <T>(operation: () => Promise<T>, message: string) =>
       withOperationTimeout(() => operation(), {timeoutMs: persistenceTimeoutMs, message});
-  if (!root) queueErrorReport(context, reportDetail);
-  const reportPromise = root
-    ? bounded(
-        () => writeErrorReport(context, reportDetail, systemId),
-        `The text error report could not be written within ${persistenceTimeoutMs / 1000} seconds.`
-      ).catch(() => {
-        queueErrorReport(context, reportDetail);
-        return '';
+  if (!root) queueErrorReport(context, reportDetail, reportId);
+  // One write per report, queued only if that write really fails: a slow write may still land in the daily file.
+  const reportPromise: Promise<ErrorReportDelivery> = root
+    ? deliverErrorReport({
+        write: () => writeErrorReport(context, reportDetail, systemId, reportId),
+        queue: () => queueErrorReport(context, reportDetail, reportId),
+        timeoutMs: persistenceTimeoutMs
       })
-    : Promise.resolve('');
+    : Promise.resolve({state: 'queued', path: ''});
   const auditPromise =
     options?.audit !== false && systemId && root
       ? bounded(
@@ -505,15 +538,15 @@ export async function reportOperationalError(
           return false;
         })
       : Promise.resolve(false);
-  const [reportPath, auditOk] = await Promise.all([reportPromise, auditPromise]);
+  const [delivery, auditOk] = await Promise.all([reportPromise, auditPromise]);
   const audit: 'recorded' | 'unavailable' | 'failed' | 'skipped' =
       options?.audit === false ? 'skipped' : !systemId || !root ? 'unavailable' : auditOk ? 'recorded' : 'failed',
     base = detailedErrorMessage(context, detail, audit, audit === 'failed' ? lastAuditError : '');
   return {
     detail,
     audit,
-    errorReport: reportPath,
-    message: `${base}${reportPath ? `\n\nError Report: ${reportPath}` : root ? '\n\nThe error was queued because the text error report could not be written within its safety limit.' : '\n\nThe error was queued and will be written after an information system is mapped.'}`
+    errorReport: delivery.path,
+    message: `${base}${errorReportNote(delivery, reportId, !!root, persistenceTimeoutMs)}`
   };
 }
 export async function browserSystemDirectory(root: FileSystemDirectoryHandle) {

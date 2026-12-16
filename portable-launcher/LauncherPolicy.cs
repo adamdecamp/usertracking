@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Web.Script.Serialization;
 
 /// <summary>
 /// Pure authorization, serialization, and request-size policy for the
@@ -102,7 +105,12 @@ internal static class LauncherPolicy
         // session-boundary actions are deliberately repeatable instead of receipt-replayed.
         return !String.Equals(action, "select", StringComparison.Ordinal)
             && !String.Equals(action, "select-readonly", StringComparison.Ordinal)
-            && !String.Equals(action, "select-confirm", StringComparison.Ordinal);
+            && !String.Equals(action, "select-confirm", StringComparison.Ordinal)
+            // Renewal skips the per-system queue so it answers while a long operation
+            // runs, but a receipt takes the per-system root lock that the operation
+            // holds. Renewal only updates the held lease in memory, so it is repeatable.
+            // Acquisition and release keep their receipts.
+            && !String.Equals(action, "lease-renew", StringComparison.Ordinal);
     }
 
     internal static int StorageQueueWaitMilliseconds(string action, string method)
@@ -235,5 +243,88 @@ internal static class LauncherPolicy
         if (action == "audit")
             return 8L * KiB;
         return 0;
+    }
+
+    // Escapes text for use inside a JSON string literal; the caller writes the surrounding quotes.
+    // Every U+0000-U+001F, quote, backslash, U+2028 and U+2029 is escaped. Everything else,
+    // including '/', is copied unchanged, so ordinary text gives the same bytes as before.
+    internal static string JsonStringContent(string value)
+    {
+        if (String.IsNullOrEmpty(value))
+            return "";
+        StringBuilder result = null;
+        for (int index = 0; index < value.Length; index++)
+        {
+            char character = value[index];
+            string escaped;
+            switch (character)
+            {
+                case '\\':
+                    escaped = "\\\\";
+                    break;
+                case '"':
+                    escaped = "\\\"";
+                    break;
+                case '\b':
+                    escaped = "\\b";
+                    break;
+                case '\f':
+                    escaped = "\\f";
+                    break;
+                case '\n':
+                    escaped = "\\n";
+                    break;
+                case '\r':
+                    escaped = "\\r";
+                    break;
+                case '\t':
+                    escaped = "\\t";
+                    break;
+                default:
+                    escaped =
+                        character < '\u0020' || character == '\u2028' || character == '\u2029'
+                            ? "\\u" + ((int)character).ToString("x4", System.Globalization.CultureInfo.InvariantCulture)
+                            : null;
+                    break;
+            }
+            if (escaped == null)
+            {
+                if (result != null)
+                    result.Append(character);
+                continue;
+            }
+            if (result == null)
+                result = new StringBuilder(value.Length + 16).Append(value, 0, index);
+            result.Append(escaped);
+        }
+        return result == null ? value : result.ToString();
+    }
+
+    // Serialized rather than concatenated: activeOperation comes from the request path, so the
+    // /api/control reply must stay valid JSON whatever characters reach it.
+    internal static string ControlJson(
+        bool shutdownRequested,
+        string reason,
+        bool backupClean,
+        bool shutdownFinalizationActive,
+        bool shutdownFinalizationComplete,
+        int activeStorageRequests,
+        bool longOperationActive,
+        string activeOperation
+    )
+    {
+        return new JavaScriptSerializer { MaxJsonLength = 64 * 1024, RecursionLimit = 2 }.Serialize(
+            new Dictionary<string, object>
+            {
+                { "shutdownRequested", shutdownRequested },
+                { "reason", reason ?? "" },
+                { "backupClean", backupClean },
+                { "shutdownFinalizationActive", shutdownFinalizationActive },
+                { "shutdownFinalizationComplete", shutdownFinalizationComplete },
+                { "activeStorageRequests", activeStorageRequests },
+                { "longOperationActive", longOperationActive },
+                { "activeOperation", activeOperation ?? "" },
+            }
+        );
     }
 }
