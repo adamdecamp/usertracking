@@ -66,7 +66,7 @@ test('requests that write nothing but the local copy make no fence check at all'
   assert.match(owns, /&& LeaseFenceCurrent\(systemId, held\);/);
 });
 
-test('the background Full Access check runs every two minutes off the request path and never calls a failed read lost', () => {
+test('the background Full Access check runs every two minutes off the request path and never calls a failed read or a missing fence lost', () => {
   assert.match(fencing, /DefaultFullAccessWatchInterval = TimeSpan\.FromMinutes\(2\);/);
   const pass = fencing.slice(
     fencing.indexOf('internal void CheckFullAccessNow()'),
@@ -80,8 +80,27 @@ test('the background Full Access check runs every two minutes off the request pa
     fencing.indexOf('internal static readonly TimeSpan DefaultFullAccessWatchInterval')
   );
   assert.equal(read.split('return LeaseFenceState.Lost;').length - 1, 2, 'lock closed or taken over');
-  assert.match(read, /return folderReadable \? LeaseFenceState\.Lost : LeaseFenceState\.Unknown;/);
+  assert.match(
+    read,
+    /reason = Directory\.Exists\(Path\.GetDirectoryName\(path\)\) \? "fence-missing" : "unreachable";\s*return LeaseFenceState\.Unknown;/,
+    'a missing fence is unknown, not lost: File.Exists is also false after a transient share error'
+  );
   assert.equal(read.split('reason = "unreadable";return LeaseFenceState.Unknown;').length - 1, 2);
+  const record = fencing.slice(
+    fencing.indexOf('private void RecordFullAccessWatch'),
+    fencing.indexOf('public string RenewLeaseJson')
+  );
+  assert.match(
+    record,
+    /if \(\s*readStart < watch\.CheckedTick\s*\|\| \(readStart == watch\.CheckedTick && state == LeaseFenceState\.Current && watch\.State == "lost"\)\s*\)\s*return;/,
+    'a result whose read started earlier never replaces a newer one'
+  );
+  assert.equal(fencing.split('long readStart = System.Diagnostics.Stopwatch.GetTimestamp();').length - 1, 2);
+  const refresh = storage.slice(
+    storage.indexOf('private bool RefreshLease('),
+    storage.indexOf('private void WriteLeaseMetadata(')
+  );
+  assert.match(refresh, /if \(!LeaseFenceCurrent\(systemId, held\)\)/, 'a refresh records its fence read');
   assert.match(storage, /heldLeases\[systemId\] = held;StartFullAccessWatch\(\);/);
   assert.match(launcher, /response = storage\.RenewLeaseJson\(systemId, QueryValue\(target, "session"\)\);/);
 });

@@ -52,26 +52,21 @@ internal sealed partial class PortableStorage
         AtomicWrite(path, System.Text.Encoding.UTF8.GetBytes(json.Serialize(next)));
     }
 
-    // True only when the fence on the system folder names this lease. Any failure, transient or not, is false.
-    private bool LeaseFenceMatches(string systemId, HeldLease held)
-    {
-        string reason;
-        return ReadLeaseFence(systemId, held, true, out reason) == LeaseFenceState.Current;
-    }
-
-    // Call under LeaseLock(systemId). Reads the fence on the system folder and records the result for the
-    // Full Access warning.
+    // Call under LeaseLock(systemId). True only when the fence on the system folder names this lease; any failure,
+    // transient or not, is false. Records the result for the Full Access warning.
     private bool LeaseFenceCurrent(string systemId, HeldLease held)
     {
         string reason;
+        long readStart = System.Diagnostics.Stopwatch.GetTimestamp();
         LeaseFenceState state = ReadLeaseFence(systemId, held, true, out reason);
-        RecordFullAccessWatch(held, state, reason);
+        RecordFullAccessWatch(held, state, reason, readStart);
         return state == LeaseFenceState.Current;
     }
 
-    // Lost means certain: the lock handle is closed, the fence names another session or generation, or the
-    // System folder can be read but the fence is gone. A read that fails (share unreachable, file busy, partial
-    // record) is Unknown, never Lost.
+    // Lost means certain: the lock handle is closed, or the fence names another session or generation. A read that
+    // fails (share unreachable, file busy, partial record) is Unknown, never Lost. A missing fence is Unknown too:
+    // File.Exists is also false after a transient share or permission error, and the fence is only ever replaced,
+    // never deleted, so a missing one is not a takeover. Every shared write still refuses it through this read.
     private LeaseFenceState ReadLeaseFence(string systemId, HeldLease held, bool counted, out string reason)
     {
         if (held.Stream == null || !held.Stream.CanWrite)
@@ -88,9 +83,8 @@ internal sealed partial class PortableStorage
             if (!File.Exists(path))
             {
                 // File.Exists is also false when the share cannot be reached.
-                bool folderReadable = Directory.Exists(Path.GetDirectoryName(path));
-                reason = folderReadable ? "fence-missing" : "unreachable";
-                return folderReadable ? LeaseFenceState.Lost : LeaseFenceState.Unknown;
+                reason = Directory.Exists(Path.GetDirectoryName(path)) ? "fence-missing" : "unreachable";
+                return LeaseFenceState.Unknown;
             }
             text = ReadText(path, LeaseFenceLimit);
         }
@@ -196,6 +190,7 @@ internal sealed partial class PortableStorage
             {
                 string reason;
                 LeaseFenceState state;
+                long readStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 try
                 {
                     state = ReadLeaseFence(lease.Key, lease.Value, false, out reason);
@@ -205,7 +200,7 @@ internal sealed partial class PortableStorage
                     state = LeaseFenceState.Unknown;
                     reason = "unreadable";
                 }
-                RecordFullAccessWatch(lease.Value, state, reason);
+                RecordFullAccessWatch(lease.Value, state, reason, readStart);
             }
         }
         catch { }
@@ -216,13 +211,21 @@ internal sealed partial class PortableStorage
     }
 
     // A loss stays reported until a later check finds the fence naming this lease again; an Unknown result does
-    // not clear it.
-    private void RecordFullAccessWatch(HeldLease held, LeaseFenceState state, string reason)
+    // not clear it. Results are ordered by when their read started (a monotonic Stopwatch tick): a result whose read
+    // started before the one already recorded is dropped, so a slow background read cannot wipe a newer loss, and on
+    // a tie a Current result never replaces a Lost one.
+    private void RecordFullAccessWatch(HeldLease held, LeaseFenceState state, string reason, long readStart)
     {
         DateTime now = DateTime.UtcNow;
         lock (mapGate)
         {
             FullAccessWatch watch = held.Watch;
+            if (
+                readStart < watch.CheckedTick
+                || (readStart == watch.CheckedTick && state == LeaseFenceState.Current && watch.State == "lost")
+            )
+                return;
+            watch.CheckedTick = readStart;
             watch.CheckedUtc = now;
             if (state == LeaseFenceState.Current)
             {
@@ -286,6 +289,7 @@ internal sealed class FullAccessWatch
 {
     public string State = "current";
     public DateTime CheckedUtc = DateTime.UtcNow;
+    public long CheckedTick = System.Diagnostics.Stopwatch.GetTimestamp();
     public DateTime? LostUtc;
     public string Reason;
 }

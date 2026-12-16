@@ -41,8 +41,9 @@ export const decodeLeaseAcquireResponse: RuntimeDecoder<LeaseAcquireResponse> = 
  * system folder's Full Access record every two minutes in the background, and every request that writes the system
  * folder, Commit Session included, reads it again first (PortableLeaseFencing.cs).
  * - current: the record names this session.
- * - lost: certain; another session took Full Access, the record is gone, or this computer's lock was closed.
- * - unknown: the last read failed (for example, the share did not answer); it is not reported as a loss.
+ * - lost: certain; another session took Full Access, or this computer's lock was closed.
+ * - unknown: the last read failed (for example, the share did not answer) or found no record (reason
+ *   fence-missing); it is not reported as a loss, and a shared write still refuses it through its own fresh check.
  */
 export type FullAccessWatch = {
   state: 'current' | 'lost' | 'unknown';

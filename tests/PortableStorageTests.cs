@@ -363,8 +363,8 @@ internal static class PortableStorageTests
         );
     }
 
-    // The background Full Access check finds a synthetic takeover within one short interval, reports a failed read as
-    // unknown rather than lost, and never turns an earlier loss back into unknown.
+    // The background Full Access check finds a synthetic takeover within one short interval, reports a failed read or a
+    // missing fence as unknown rather than lost, and never turns an earlier loss back into unknown.
     private static void RunFullAccessWatch(
         PortableStorage storage,
         string fencePath,
@@ -404,6 +404,26 @@ internal static class PortableStorageTests
 
             File.WriteAllText(fencePath, goodFence);
             Assert(waitFor("current", "null"), "The background check reports current once the fence names the lease.");
+            File.Move(fencePath, fencePath + ".away");
+            try
+            {
+                Assert(
+                    waitFor("unknown", "\"fence-missing\""),
+                    "A missing fence is unknown, not lost: File.Exists is also false after a transient share error."
+                );
+                Assert(
+                    !storage.OwnsLease("e2e-system", "e2e-session"),
+                    "A missing fence still fails the fresh check before a shared write."
+                );
+                Assert(
+                    renew().Contains("\"state\":\"unknown\""),
+                    "The refused fresh check does not report a missing fence as lost."
+                );
+            }
+            finally
+            {
+                File.Move(fencePath + ".away", fencePath);
+            }
             using (new FileStream(fencePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
                 Assert(
                     waitFor("unknown", "\"unreadable\""),

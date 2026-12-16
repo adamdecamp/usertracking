@@ -8681,7 +8681,7 @@ internal sealed partial class PortableStorage : IDisposable
         {
             try
             {
-                if (!LeaseFenceMatches(systemId, held))
+                if (!LeaseFenceCurrent(systemId, held))
                     throw new InvalidDataException(
                         "The exclusive editor lease was superseded by a newer fenced session."
                     );
