@@ -5240,6 +5240,8 @@ internal static class PortableStorageTests
         RunLegacyWorkspaceRecovery(Path.GetDirectoryName(root));
         RunLocalWorkflowLayout(Path.GetDirectoryName(root));
         RunChangedRecordedEvidenceCommit(Path.GetDirectoryName(root));
+        RunResubmittedCompletedEvidence(Path.GetDirectoryName(root));
+        RunArchivedAfterCommitCompression(Path.GetDirectoryName(root));
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));
         RunPublicationRecovery(Path.GetDirectoryName(root));
@@ -9349,6 +9351,273 @@ internal static class PortableStorageTests
                 "A locally prepared ZIP that changed after staging must still fail the Commit; got: " + failure
             );
         }
+    }
+
+    // A same-named PDF re-submitted after its first copy was committed (the Complete transfer
+    // left a '<canonical>.zip' receipt pointing into '<Org> Complete') must be compressed.
+    private static void RunResubmittedCompletedEvidence(string parent)
+    {
+        const string name = "Doe_Jane_(GOV)_DoD_Cyber_Cert_01JAN2026.pdf";
+        byte[] first = Encoding.ASCII.GetBytes(
+                "%PDF-1.4\n% first submission\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+            ),
+            second = Encoding.ASCII.GetBytes(
+                "%PDF-1.4\n% second submission\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+            );
+        foreach (bool completeZipPresent in new[] { true, false })
+        {
+            string systemId = completeZipPresent ? "recompress-a" : "recompress-b",
+                shared;
+            using (PortableStorage storage = ChangedEvidenceStorage(parent, systemId, out shared))
+            {
+                string organizationRoot = Path.Combine(storage.LocalWorkspacePath(systemId), "Organizations", "GOV"),
+                    intake = Path.Combine(organizationRoot, name),
+                    completeZip = Path.Combine(organizationRoot, "GOV Complete", name + ".zip");
+                File.WriteAllBytes(intake, first);
+                string canonical = Convert.ToString(
+                    ((Dictionary<string, object>)
+                        Json.DeserializeObject(
+                            storage.OrganizeEvidence(systemId, "Organizations/GOV/" + name, "DoD Cyber Cert")
+                        ))["organized"]
+                );
+                string compressedFirst = storage.CompressEvidence(systemId, canonical);
+                Assert(
+                    canonical == "Organizations/GOV/GOV DoD Cyber Cert/" + name
+                        && !compressedFirst.Contains("alreadyCompleted")
+                        && compressedFirst.Contains("\"compressed\":\"" + canonical + ".zip\"")
+                        && !File.Exists(intake)
+                        && File.Exists(intake + ".zip"),
+                    "The first compression of an organized PDF should create its ZIP; got: " + compressedFirst
+                );
+                string retried = storage.CompressEvidence(systemId, canonical);
+                Assert(
+                    retried.Contains("\"alreadyCompleted\":true")
+                        && retried.Contains("\"compressed\":\"" + canonical + ".zip\""),
+                    "A retried compression should recognize the validated ZIP; got: " + retried
+                );
+                var firstCommit =
+                    (Dictionary<string, object>)
+                        Json.DeserializeObject(
+                            storage.PublishWorkspace(
+                                systemId,
+                                ChangedEvidenceRequest(
+                                    new Dictionary<string, object>
+                                    {
+                                        { "kind", "DoD Cyber Cert" },
+                                        { "filename", name + ".zip" },
+                                        { "path", canonical + ".zip" },
+                                        { "sha256", Sha256(File.ReadAllBytes(intake + ".zip")) },
+                                    }
+                                )
+                            )
+                        );
+                Assert(
+                    Convert.ToInt32(firstCommit["publishedFiles"]) == 1
+                        && File.Exists(completeZip)
+                        && !File.Exists(intake + ".zip")
+                        && ShareHoldsPdf(shared, first),
+                    "The first Commit should publish the ZIP and move the local copy to GOV Complete."
+                );
+                byte[] completeBytes = File.ReadAllBytes(completeZip);
+                string afterCommit = storage.CompressEvidence(systemId, canonical);
+                Assert(
+                    afterCommit.Contains("\"alreadyCompleted\":true")
+                        && afterCommit.Contains("\"compressed\":\"" + canonical + ".zip\"")
+                        && !Convert.ToBoolean(LocalEvidenceRecord(storage, systemId, canonical + ".zip")["pending"])
+                        && File.ReadAllBytes(completeZip).SequenceEqual(completeBytes),
+                    "A compression retried after Commit should report the committed ZIP without marking it pending again; got: "
+                        + afterCommit
+                );
+                if (!completeZipPresent)
+                {
+                    File.Delete(completeZip);
+                    string missing = null;
+                    try
+                    {
+                        storage.CompressEvidence(systemId, canonical);
+                    }
+                    catch (FileNotFoundException error)
+                    {
+                        missing = error.Message;
+                    }
+                    Assert(
+                        missing == "The selected PDF no longer exists.",
+                        "A compression retried after Commit whose Complete ZIP is gone should report the missing PDF; got: "
+                            + (missing ?? "no error")
+                    );
+                }
+
+                File.WriteAllBytes(intake, second);
+                string reorganized = Convert.ToString(
+                    ((Dictionary<string, object>)
+                        Json.DeserializeObject(
+                            storage.OrganizeEvidence(systemId, "Organizations/GOV/" + name, "DoD Cyber Cert")
+                        ))["organized"]
+                );
+                string response = null,
+                    failure = null;
+                try
+                {
+                    response = storage.CompressEvidence(systemId, reorganized);
+                }
+                catch (FileNotFoundException error)
+                {
+                    failure = error.Message;
+                }
+                Assert(
+                    reorganized == canonical
+                        && failure == null
+                        && !response.Contains("alreadyCompleted")
+                        && response.Contains("\"compressed\":\"" + canonical + ".zip\"")
+                        && !File.Exists(intake)
+                        && File.Exists(intake + ".zip")
+                        && ZipHoldsPdf(intake + ".zip", second),
+                    "A re-submitted PDF must be compressed even when an earlier copy was committed (Complete ZIP "
+                        + (completeZipPresent ? "present" : "gone")
+                        + "); got: "
+                        + (failure ?? response)
+                );
+                Assert(
+                    completeZipPresent
+                        ? File.ReadAllBytes(completeZip).SequenceEqual(completeBytes)
+                        : !File.Exists(completeZip),
+                    "Compressing the re-submitted PDF must leave the committed GOV Complete ZIP untouched."
+                );
+                Assert(
+                    LocalEvidenceFile(storage, systemId, canonical + ".zip")
+                        .Equals(intake + ".zip", StringComparison.OrdinalIgnoreCase),
+                    "The record for the compressed path must point at the new ZIP, not the committed one."
+                );
+                string retriedSecond = storage.CompressEvidence(systemId, canonical);
+                Assert(
+                    retriedSecond.Contains("\"alreadyCompleted\":true")
+                        && retriedSecond.Contains("\"compressed\":\"" + canonical + ".zip\"")
+                        && ZipHoldsPdf(intake + ".zip", second),
+                    "A retried compression of the re-submitted PDF should recognize its new ZIP; got: " + retriedSecond
+                );
+                var secondCommit =
+                    (Dictionary<string, object>)
+                        Json.DeserializeObject(
+                            storage.PublishWorkspace(
+                                systemId,
+                                ChangedEvidenceRequest(
+                                    new Dictionary<string, object>
+                                    {
+                                        { "kind", "DoD Cyber Cert" },
+                                        { "filename", name + ".zip" },
+                                        { "path", canonical + ".zip" },
+                                        { "sha256", Sha256(File.ReadAllBytes(intake + ".zip")) },
+                                    }
+                                )
+                            )
+                        );
+                Assert(
+                    Convert.ToInt32(secondCommit["publishedFiles"]) == 1
+                        && ShareHoldsPdf(shared, second)
+                        && ShareHoldsPdf(shared, first),
+                    "Committing the re-submitted ZIP must publish it without replacing the earlier published copy."
+                );
+            }
+        }
+    }
+
+    // A PDF staged for Archive (in '<Org> Complete/Pending Upload') after its same-named copy was
+    // committed is not a live submission: compressing the canonical path must leave it for Archive.
+    private static void RunArchivedAfterCommitCompression(string parent)
+    {
+        const string name = "Doe_Jane_(GOV)_DoD_Cyber_Cert_01JAN2026.pdf";
+        byte[] first = Encoding.ASCII.GetBytes(
+            "%PDF-1.4\n% first submission\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+        );
+        string systemId = "recompress-archived",
+            shared;
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, systemId, out shared))
+        {
+            string organizationRoot = Path.Combine(storage.LocalWorkspacePath(systemId), "Organizations", "GOV"),
+                intake = Path.Combine(organizationRoot, name),
+                completeZip = Path.Combine(organizationRoot, "GOV Complete", name + ".zip"),
+                canonical = "Organizations/GOV/GOV DoD Cyber Cert/" + name;
+            File.WriteAllBytes(intake, first);
+            storage.OrganizeEvidence(systemId, "Organizations/GOV/" + name, "DoD Cyber Cert");
+            storage.CompressEvidence(systemId, canonical);
+            storage.PublishWorkspace(
+                systemId,
+                ChangedEvidenceRequest(
+                    new Dictionary<string, object>
+                    {
+                        { "kind", "DoD Cyber Cert" },
+                        { "filename", name + ".zip" },
+                        { "path", canonical + ".zip" },
+                        { "sha256", Sha256(File.ReadAllBytes(intake + ".zip")) },
+                    }
+                )
+            );
+            byte[] completeBytes = File.ReadAllBytes(completeZip);
+            File.WriteAllBytes(intake, first);
+            storage.OrganizeEvidence(systemId, "Organizations/GOV/" + name, "DoD Cyber Cert");
+            string archived = Convert.ToString(
+                ((Dictionary<string, object>)Json.DeserializeObject(storage.ArchiveEvidence(systemId, canonical)))[
+                    "archived"
+                ]
+            );
+            string staged = LocalEvidenceFile(storage, systemId, archived),
+                result = storage.CompressEvidence(systemId, canonical);
+            Assert(
+                result.Contains("\"alreadyCompleted\":true")
+                    && staged != null
+                    && File.Exists(staged)
+                    && File.ReadAllBytes(staged).SequenceEqual(first)
+                    && LocalEvidenceFile(storage, systemId, archived) == staged
+                    && File.ReadAllBytes(completeZip).SequenceEqual(completeBytes),
+                "Compressing a path whose PDF is staged for Archive must leave the staged copy alone; got: " + result
+            );
+            storage.PublishWorkspace(
+                systemId,
+                ChangedEvidenceRequest(
+                    new Dictionary<string, object>
+                    {
+                        { "kind", "DoD Cyber Cert" },
+                        { "filename", name + ".zip" },
+                        { "path", canonical + ".zip" },
+                        { "sha256", Sha256(completeBytes) },
+                    }
+                )
+            );
+            string archiveFolder = Path.Combine(shared, "Organizations", "GOV", "GOV Archive");
+            Assert(
+                File.ReadAllBytes(completeZip).SequenceEqual(completeBytes)
+                    && !Convert.ToBoolean(LocalEvidenceRecord(storage, systemId, canonical + ".zip")["pending"])
+                    && Directory.Exists(archiveFolder)
+                    && Directory.GetFiles(archiveFolder, "*", SearchOption.AllDirectories).Length == 1,
+                "After the next Commit the archived copy must be published and the committed ZIP kept."
+            );
+        }
+    }
+
+    private static Dictionary<string, object> LocalEvidenceRecord(PortableStorage storage, string systemId, string key)
+    {
+        var records =
+            (Dictionary<string, Dictionary<string, object>>)
+                typeof(PortableStorage)
+                    .GetMethod("ReadLocalEvidenceMap", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(storage, new object[] { systemId });
+        Dictionary<string, object> record;
+        return records.TryGetValue(key, out record) ? record : null;
+    }
+
+    private static bool ZipHoldsPdf(string zipPath, byte[] pdf)
+    {
+        using (ZipArchive archive = ZipFile.OpenRead(zipPath))
+            return archive.Entries.Count == 1
+                && archive.Entries.All(entry =>
+                {
+                    using (Stream input = entry.Open())
+                    using (var copy = new MemoryStream())
+                    {
+                        input.CopyTo(copy);
+                        return copy.ToArray().SequenceEqual(pdf);
+                    }
+                });
     }
 
     private static Dictionary<string, object> ChangedEvidenceArtifact(Dictionary<string, object> result, int index)
