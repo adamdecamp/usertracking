@@ -25,7 +25,11 @@ import {
   reservePdfPreviewWindow,
   showPdfPreviewWindowError
 } from '../application/pdf-preview-window';
-import {changedSinceRecordedLabel, initiallyApprovedCandidateIds} from '../application/sync-changed-evidence';
+import {
+  changedSinceRecordedLabel,
+  committedNamesakeLabel,
+  initiallyApprovedCandidateIds
+} from '../application/sync-changed-evidence';
 import {withReworkMarker} from '../rework-marker';
 import {reportOperationalError} from '../storage-session';
 import {readEvidencePayload} from '../evidence-storage';
@@ -951,6 +955,11 @@ export function SyncReview({
                 </small>
                 {candidate.contentChanged && (
                   <small className="sync-content-changed">{changedSinceRecordedLabel}</small>
+                )}
+                {candidate.committedNamesake && (
+                  <small className="sync-content-changed">
+                    {committedNamesakeLabel(candidate.committedNamesake.recordedFilename)}
+                  </small>
                 )}
               </span>
               <Status kind={candidate.kind} value={candidate.status} />

@@ -81,6 +81,9 @@ internal sealed class OutlookHeldNameCheck
     internal string Corrected,
         Sha256;
     internal OutlookRecordedNameMatch Match;
+
+    // An unexpected error from the check, reported once the locked path has validated the request.
+    internal Exception Failure;
 }
 
 /// <summary>
