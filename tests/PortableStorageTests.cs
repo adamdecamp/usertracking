@@ -6571,6 +6571,7 @@ internal static class PortableStorageTests
         RunArchivedAfterCommitCompression(Path.GetDirectoryName(root));
         RunCommitCompletionReceipt(Path.GetDirectoryName(root));
         RunCommitCompletionReceiptTwoItems(Path.GetDirectoryName(root));
+        RunCommittedEvidenceLocalRead(Path.GetDirectoryName(root));
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));
         RunOutlookIntakeSameName(Path.GetDirectoryName(root));
@@ -11400,6 +11401,187 @@ internal static class PortableStorageTests
                         + names[index]
                         + " at "
                         + (localPath ?? "no record")
+                );
+            }
+        }
+    }
+
+    // A committed Document is read from the verified '<Org> Complete' copy Commit left, with no read of the system
+    // folder file's contents. Any doubt about that copy (changed bytes, receipt hash mismatch, missing copy, a changed
+    // system-folder file, a receipt without sizes and times, or a Read-Only session) reads the system folder as before.
+    private static void RunCommittedEvidenceLocalRead(string parent)
+    {
+        const string name = "Doe_Jane_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf";
+        byte[] pdf = Encoding.ASCII.GetBytes(
+            "%PDF-1.4\n% committed local read\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+        );
+        string canonical = "Organizations/GOV/GOV DoD Cyber Cert/" + name,
+            relative = canonical + ".zip",
+            systemId = "committed-local-read",
+            shared;
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, systemId, out shared))
+        {
+            string organizationRoot = Path.Combine(storage.LocalWorkspacePath(systemId), "Organizations", "GOV"),
+                completeZip = Path.Combine(organizationRoot, "GOV Complete", name + ".zip"),
+                sharedZip = Path.Combine(shared, relative.Replace('/', Path.DirectorySeparatorChar));
+            File.WriteAllBytes(Path.Combine(organizationRoot, name), pdf);
+            storage.OrganizeEvidence(systemId, "Organizations/GOV/" + name, "DoD Cyber Cert");
+            storage.CompressEvidence(systemId, canonical);
+            string zipSha256 = Sha256(File.ReadAllBytes(LocalEvidenceFile(storage, systemId, relative)));
+            storage.PublishWorkspace(
+                systemId,
+                ChangedEvidenceRequest(
+                    new Dictionary<string, object>
+                    {
+                        { "kind", "DoD Cyber Cert" },
+                        { "filename", name + ".zip" },
+                        { "path", relative },
+                        { "sha256", zipSha256 },
+                    }
+                )
+            );
+            byte[] committed = File.ReadAllBytes(sharedZip);
+            DateTime sharedTime = File.GetLastWriteTimeUtc(sharedZip);
+            Assert(
+                File.Exists(completeZip) && File.ReadAllBytes(completeZip).SequenceEqual(committed),
+                "The committed-read fixture needs the same bytes in Complete and in the system folder."
+            );
+            Func<string> lockedRead = () =>
+            {
+                // No other handle may read the system-folder file while it is open this way.
+                using (new FileStream(sharedZip, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    try
+                    {
+                        byte[] read = storage.ReadRelativeFile(systemId, relative);
+                        string exists = storage.EvidenceExists(systemId, relative),
+                            status = storage.VerifyStoredEvidence(
+                                systemId,
+                                "GOV",
+                                "DoD Cyber Cert",
+                                name + ".zip",
+                                zipSha256
+                            ),
+                            pdfStatus = storage.VerifyStoredEvidencePdf(
+                                systemId,
+                                "GOV",
+                                "DoD Cyber Cert",
+                                name + ".zip",
+                                Sha256(pdf)
+                            );
+                        if (!read.SequenceEqual(committed))
+                            return "the bytes read differ from the committed bytes";
+                        if (!exists.Contains("\"exists\":true"))
+                            return "evidence-exists said " + exists;
+                        if (!status.Contains("\"stored\":true"))
+                            return "evidence-status said " + status;
+                        if (!pdfStatus.Contains("\"stored\":true"))
+                            return "evidence-pdf-status said " + pdfStatus;
+                        return null;
+                    }
+                    catch (Exception error)
+                    {
+                        return error.GetType().Name + ": " + error.Message;
+                    }
+                }
+            };
+            string failure = lockedRead();
+            Assert(
+                failure == null,
+                "A committed Document must be read from its verified local copy with no read of the system folder; got "
+                    + failure
+            );
+            Assert(
+                String.Equals(
+                    storage.EvidenceLocation(systemId, relative),
+                    Path.GetFullPath(sharedZip),
+                    StringComparison.OrdinalIgnoreCase
+                ),
+                "Open file location must keep showing the system-folder file."
+            );
+            File.SetLastWriteTimeUtc(completeZip, DateTime.UtcNow.AddHours(1));
+            failure = lockedRead();
+            Assert(
+                failure == null,
+                "A local copy whose time changed but whose bytes still match must be hashed again and used; got " + failure
+            );
+
+            byte[] tampered = (byte[])committed.Clone();
+            tampered[tampered.Length / 2] ^= 0x5A;
+            File.WriteAllBytes(completeZip, tampered);
+            Assert(
+                storage.ReadRelativeFile(systemId, relative).SequenceEqual(committed),
+                "A local copy whose bytes changed must not be served; the system-folder file must be read."
+            );
+            File.WriteAllBytes(completeZip, committed);
+
+            byte[] changedShared = (byte[])committed.Clone();
+            changedShared[changedShared.Length / 3] ^= 0x33;
+            File.WriteAllBytes(sharedZip, changedShared);
+            Assert(
+                storage.ReadRelativeFile(systemId, relative).SequenceEqual(changedShared),
+                "A later change to the system-folder file must be read from there, never hidden by the local copy."
+            );
+            // From here the system-folder file holds other bytes under the size and time Commit recorded, so each
+            // read shows which copy was used.
+            File.SetLastWriteTimeUtc(sharedZip, sharedTime);
+            Assert(
+                storage.ReadRelativeFile(systemId, relative).SequenceEqual(committed),
+                "Control: with a matching receipt the committed local copy must be used."
+            );
+
+            MethodInfo readMap = typeof(PortableStorage).GetMethod(
+                    "ReadLocalEvidenceMap",
+                    BindingFlags.Instance | BindingFlags.NonPublic
+                ),
+                writeMap = typeof(PortableStorage).GetMethod(
+                    "WriteLocalEvidenceMap",
+                    BindingFlags.Instance | BindingFlags.NonPublic
+                );
+            Func<Action<Dictionary<string, object>>, byte[]> readWithEntry = change =>
+            {
+                var records =
+                    (Dictionary<string, Dictionary<string, object>>)readMap.Invoke(storage, new object[] { systemId });
+                var saved = new Dictionary<string, object>(records[relative]);
+                change(records[relative]);
+                writeMap.Invoke(storage, new object[] { systemId, records });
+                try
+                {
+                    return storage.ReadRelativeFile(systemId, relative);
+                }
+                finally
+                {
+                    records[relative] = saved;
+                    writeMap.Invoke(storage, new object[] { systemId, records });
+                }
+            };
+            Assert(
+                readWithEntry(entry => entry["publishedSha256"] = new string('a', 64)).SequenceEqual(changedShared),
+                "A receipt whose local hash differs from the published hash must read the system folder."
+            );
+            Assert(
+                readWithEntry(entry => entry.Remove("sharedLastWriteUtcTicks")).SequenceEqual(changedShared),
+                "A receipt without the system-folder size and time must read the system folder."
+            );
+            string aside = completeZip + ".aside";
+            File.Move(completeZip, aside);
+            Assert(
+                storage.ReadRelativeFile(systemId, relative).SequenceEqual(changedShared),
+                "A missing local copy must read the system folder."
+            );
+            File.Move(aside, completeZip);
+
+            using (
+                var readOnly = new PortableStorage(
+                    "DOMAIN\\" + systemId,
+                    Path.Combine(parent, systemId, "mappings.json")
+                )
+            )
+            {
+                readOnly.MapReadOnly(systemId, shared);
+                Assert(
+                    readOnly.ReadRelativeFile(systemId, relative).SequenceEqual(changedShared),
+                    "A Read-Only session must keep reading committed Documents from the system folder."
                 );
             }
         }

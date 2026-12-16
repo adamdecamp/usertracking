@@ -117,6 +117,7 @@ $compilerArgs.Add((Join-Path $portableRoot "PortableTrainingCompletionValidation
 $compilerArgs.Add((Join-Path $portableRoot "PortableClientCompatibility.cs"))
 $compilerArgs.Add((Join-Path $portableRoot "PortableOperationReceipts.cs"))
 $compilerArgs.Add((Join-Path $portableRoot "PortableCompressionSource.cs"))
+$compilerArgs.Add((Join-Path $portableRoot "PortableCommittedEvidenceReads.cs"))
 $compilerArgs.Add((Join-Path $portableRoot "PortableLeaseFencing.cs"))
 $compilerArgs.Add((Join-Path $portableRoot "PortableRecovery.cs"))
 $compilerArgs.Add((Join-Path $portableRoot "PortableCatalogRecovery.cs"))
