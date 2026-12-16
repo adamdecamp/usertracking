@@ -30,6 +30,15 @@ internal sealed class OutlookRecordedIndex
         StringComparer.OrdinalIgnoreCase
     );
     internal readonly HashSet<string> Referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Every recorded document by its PDF name (a zip's stored name without ".zip").</summary>
+    internal readonly Dictionary<string, List<OutlookRecordedName>> Names = new Dictionary<
+        string,
+        List<OutlookRecordedName>
+    >(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The working database could not be read, so no recorded document is known.</summary>
+    internal bool Unreadable;
     internal string LocalRoot,
         SharedRoot;
     internal Dictionary<string, string> LocalCopies;
@@ -45,8 +54,33 @@ internal sealed class OutlookRecordedZip
         Kind,
         Organization,
         Label,
-        Path;
+        Path,
+        PdfSha256;
     internal bool Done;
+}
+
+/// <summary>A recorded document's PDF hash when known without reading, else the zip to read for it.</summary>
+internal sealed class OutlookRecordedName
+{
+    internal string Label,
+        PdfSha256;
+    internal OutlookRecordedZip Zip;
+}
+
+/// <summary>A recorded document named like an attachment: the same PDF, a different one, or one that could not be compared.</summary>
+internal sealed class OutlookRecordedNameMatch
+{
+    internal string Label;
+    internal bool Same,
+        Compared;
+}
+
+/// <summary>A held attachment's corrected name, checked against recorded documents before RootLock is taken.</summary>
+internal sealed class OutlookHeldNameCheck
+{
+    internal string Corrected,
+        Sha256;
+    internal OutlookRecordedNameMatch Match;
 }
 
 /// <summary>
@@ -70,10 +104,18 @@ internal sealed partial class PortableStorage
 
     internal OutlookRecordedIndex OutlookRecordedEvidence(string systemId)
     {
+        return OutlookRecordedEvidence(systemId, OutlookRecordedHashBudget);
+    }
+
+    private OutlookRecordedIndex OutlookRecordedEvidence(string systemId, TimeSpan budget)
+    {
         var index = new OutlookRecordedIndex();
         Dictionary<string, object> database = ReadWorkingDatabase(systemId);
         if (database == null)
+        {
+            index.Unreadable = true;
             return index;
+        }
         index.LocalRoot = System.IO.Path.GetFullPath(LocalEvidenceRoot(systemId));
         index.SharedRoot = System.IO.Path.GetFullPath(Root(systemId));
         try
@@ -130,12 +172,14 @@ internal sealed partial class PortableStorage
                 bool hasHash = hash != null && hash.Length == 64;
                 if (hasHash && !index.Hashes.ContainsKey(hash))
                     index.Hashes[hash] = label;
-                // A plain PDF's recorded hash is already the PDF hash; only zipped evidence needs its PDF read.
-                if (
-                    String.IsNullOrWhiteSpace(filename)
-                    || !filename.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-                )
+                if (String.IsNullOrWhiteSpace(filename))
                     continue;
+                // A plain PDF's recorded hash is already the PDF hash; only zipped evidence needs its PDF read.
+                if (!filename.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    OutlookRecordedNameAdd(index, filename, label, hasHash ? hash : null, null);
+                    continue;
+                }
                 string cached;
                 if (hasHash)
                 {
@@ -144,6 +188,7 @@ internal sealed partial class PortableStorage
                     {
                         if (!index.Hashes.ContainsKey(cached))
                             index.Hashes[cached] = label;
+                        OutlookRecordedNameAdd(index, filename.Substring(0, filename.Length - 4), label, cached, null);
                         continue;
                     }
                 }
@@ -164,13 +209,14 @@ internal sealed partial class PortableStorage
                 if (!index.PendingByName.TryGetValue(name, out named))
                     index.PendingByName[name] = named = new List<OutlookRecordedZip>();
                 named.Add(zip);
+                OutlookRecordedNameAdd(index, name, label, null, zip);
             }
         }
         index.Pending = pending.Count;
         var clock = Stopwatch.StartNew();
         foreach (OutlookRecordedZip zip in pending)
         {
-            if (clock.Elapsed >= OutlookRecordedHashBudget)
+            if (clock.Elapsed >= budget)
                 break;
             OutlookRecordedHash(index, zip);
         }
@@ -192,6 +238,64 @@ internal sealed partial class PortableStorage
         return null;
     }
 
+    private static void OutlookRecordedNameAdd(
+        OutlookRecordedIndex index,
+        string name,
+        string label,
+        string pdfSha256,
+        OutlookRecordedZip zip
+    )
+    {
+        List<OutlookRecordedName> named;
+        if (!index.Names.TryGetValue(name, out named))
+            index.Names[name] = named = new List<OutlookRecordedName>();
+        named.Add(
+            new OutlookRecordedName
+            {
+                Label = label,
+                PdfSha256 = pdfSha256,
+                Zip = zip,
+            }
+        );
+    }
+
+    /// <summary>
+    /// The recorded document with this PDF name, or null when none has it. A zip not hashed yet is read here,
+    /// at most once per check; one that cannot be read (not on this computer and the shared folder offline, or
+    /// damaged) cannot be compared. The same PDF wins over a different one, and a different one over one that
+    /// could not be compared.
+    /// </summary>
+    internal OutlookRecordedNameMatch OutlookRecordedSameName(
+        OutlookRecordedIndex index,
+        string pdfSha256,
+        string attachmentFilename
+    )
+    {
+        List<OutlookRecordedName> named;
+        if (!index.Names.TryGetValue((attachmentFilename ?? "").Trim(), out named))
+            return null;
+        OutlookRecordedNameMatch different = null,
+            unknown = null;
+        foreach (OutlookRecordedName entry in named)
+        {
+            string hash = entry.PdfSha256;
+            if (hash == null && entry.Zip != null)
+                hash = OutlookRecordedHash(index, entry.Zip);
+            if (hash != null && String.Equals(hash, pdfSha256, StringComparison.OrdinalIgnoreCase))
+                return new OutlookRecordedNameMatch
+                {
+                    Label = entry.Label,
+                    Same = true,
+                    Compared = true,
+                };
+            if (hash != null && different == null)
+                different = new OutlookRecordedNameMatch { Label = entry.Label, Compared = true };
+            if (hash == null && unknown == null)
+                unknown = new OutlookRecordedNameMatch { Label = entry.Label, Compared = false };
+        }
+        return different ?? unknown;
+    }
+
     internal void SaveOutlookRecordedCache(string systemId, OutlookRecordedIndex index)
     {
         if (index == null || !index.Changed)
@@ -210,11 +314,11 @@ internal sealed partial class PortableStorage
         catch (Exception) { }
     }
 
-    // Reads one zip once; returns the PDF hash or null. Cached only when the file still matches its recorded hash.
+    // Reads one zip once; returns the PDF hash (kept for later calls) or null. Cached only when the file still matches its recorded hash.
     private string OutlookRecordedHash(OutlookRecordedIndex index, OutlookRecordedZip zip)
     {
         if (zip.Done)
-            return null;
+            return zip.PdfSha256;
         zip.Done = true;
         string path = OutlookRecordedEvidencePath(zip, index.LocalRoot, index.SharedRoot, index.LocalCopies);
         if (path == null)
@@ -234,6 +338,7 @@ internal sealed partial class PortableStorage
                     pdfHash = Sha256Stream(pdf);
             }
             index.HashedThisCheck++;
+            zip.PdfSha256 = pdfHash;
             if (!index.Hashes.ContainsKey(pdfHash))
                 index.Hashes[pdfHash] = zip.Label;
             if (

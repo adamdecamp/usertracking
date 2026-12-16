@@ -18,7 +18,7 @@ export type OutlookIntakeFile = {
   recorded?: true;
   duplicate?: true;
 };
-export const outlookHeldReasons = ['sender', 'filename', 'organization', 'conflict', 'invalid'] as const;
+export const outlookHeldReasons = ['sender', 'filename', 'organization', 'conflict', 'invalid', 'same-name'] as const;
 export type OutlookHeldReason = (typeof outlookHeldReasons)[number];
 export type OutlookHeldItem = {
   id: string;
