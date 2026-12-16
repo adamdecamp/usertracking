@@ -6,6 +6,68 @@ using System.Linq;
 
 internal sealed partial class PortableStorage
 {
+    // Makes the map rewrite in RestoreCommitCompletionFile fail, so a test can reach the branch that keeps the file in
+    // Complete.
+    internal static bool FailCommitCompletionMapRestoreForTests { get; set; }
+
+    // Commit completion for one staged item failed after its receipt was put in the in-memory map. Put the earlier
+    // entries back, then, when the file moved to Complete, try to move it back. If it stays in Complete, the receipt
+    // goes back into memory too, so a later item's map save keeps the saved receipt pointing at the file in Complete.
+    private void RollBackCommitCompletion(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> localEvidence,
+        PublicationEvidence item,
+        Dictionary<string, object> committedEntry,
+        Dictionary<string, object> originalEntry,
+        Dictionary<string, object> resolvedEntry,
+        string completed
+    )
+    {
+        localEvidence.Remove(item.Relative);
+        if (resolvedEntry != null)
+            localEvidence[item.Relative] = resolvedEntry;
+        if (originalEntry != null)
+            localEvidence[item.OriginalRelative] = originalEntry;
+        if (completed == null)
+            return;
+        // No receipt was built, so the saved map never held one: move the file back as before.
+        if (committedEntry == null)
+        {
+            if (File.Exists(completed) && !File.Exists(item.Source))
+                File.Move(completed, item.Source);
+            return;
+        }
+        if (RestoreCommitCompletionFile(systemId, localEvidence, completed, item.Source))
+            return;
+        localEvidence.Remove(item.OriginalRelative);
+        localEvidence[item.Relative] = committedEntry;
+    }
+
+    // The saved map may already hold the committed receipt, so save the restored map again and move the file back only
+    // when that save worked. Returns false only when that save failed: the file then stays in Complete, where the saved
+    // receipt finds it. Nothing is deleted.
+    private bool RestoreCommitCompletionFile(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> localEvidence,
+        string completed,
+        string source
+    )
+    {
+        try
+        {
+            if (FailCommitCompletionMapRestoreForTests)
+                throw new IOException("Injected failure while restoring the local evidence map.");
+            WriteLocalEvidenceMap(systemId, localEvidence);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+        if (File.Exists(completed) && !File.Exists(source))
+            File.Move(completed, source);
+        return true;
+    }
+
     private int MoveEquivalentCommittedIntakeCopies(
         string workspaceRoot,
         string organization,
@@ -227,10 +289,17 @@ internal sealed partial class PortableStorage
                 string relative = Relative(sharedRoot, recoveredShared).Replace(Path.DirectorySeparatorChar, '/'),
                     sharedHash = hashCache.Container(recoveredShared),
                     pdfHash = hashCache.Pdf(recoveredShared);
+                // The receipt names the local file that holds the published evidence: the Complete copy when one
+                // was found, otherwise the recorded path.
                 var receipt = new Dictionary<string, object>
                 {
                     { "destination", relative },
-                    { "localPath", localRelative },
+                    {
+                        "localPath",
+                        String.IsNullOrWhiteSpace(recoveredComplete)
+                            ? localRelative
+                            : Relative(workspaceRoot, recoveredComplete).Replace(Path.DirectorySeparatorChar, '/')
+                    },
                     { "sha256", Convert.ToString(item["sha256"], CultureInfo.InvariantCulture) },
                     { "publishedSha256", sharedHash },
                     { "pdfSha256", pdfHash },

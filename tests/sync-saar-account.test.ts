@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   accountStateSaarPassesStorageGate,
-  placeSaarCandidate,
   preflightArchivedDisabledSaars,
   preflightArchivedProposalFilenames,
   preflightArchivedSaarArtifacts,
   syncProvenanceEvidence
 } from '../app/application/sync-saar-account.ts';
+import {addSaarCandidate} from '../app/application/sync-changed-evidence.ts';
 import {resolveSyncProvenanceEvidence, verifySyncProvenance} from '../app/provenance-utils.ts';
 import {insideArchiveTree, organizationFromFolderPath} from '../app/document-renamer-utils.ts';
 import {
@@ -49,7 +49,7 @@ test('a new SAAR for an existing user keeps its roles, email, affiliations and p
   const user: {roles: string[]; privilegedTypes: string[]} = {roles: ['General'], privilegedTypes: []},
     detected = saarAccountMetadata('Privileged', ['DEV']),
     account = saarAccountMetadataUpdate(user, detected.roles, detected.privilegedTypes);
-  placeSaarCandidate(candidates, {
+  addSaarCandidate(candidates, {
     ...first(candidates),
     roles: account.roles,
     privilegedTypes: account.privilegedTypes,
@@ -70,7 +70,7 @@ test('a new SAAR for an existing user keeps its roles, email, affiliations and p
   assert.deepEqual(applied.roles, ['General', 'Privileged']);
   assert.deepEqual(applied.privilegedTypes, ['DEV']);
   // The Sync uses this placement rather than skipping a candidate id that is already taken.
-  assert.match(page, /placeSaarCandidate\(candidates,\{id:candidateId,/);
+  assert.match(page, /addSaarCandidate\(candidates,\{id:candidateId,/);
   assert.doesNotMatch(page, /if\(!candidates\.some\(candidate=>candidate\.id===candidateId\)\)/);
 });
 
@@ -85,14 +85,14 @@ test('a SAAR candidate for a different file does not replace the required-docume
       status: 'Complete'
     }
   ];
-  placeSaarCandidate(candidates, {
+  addSaarCandidate(candidates, {
     ...first(candidates),
     path: 'Organizations/EXAMPLE/older.pdf.zip',
     roles: ['General']
   });
   assert.equal(candidates[0]?.path, 'Organizations/EXAMPLE/newer.pdf.zip');
   assert.equal(candidates[0]?.roles, undefined);
-  placeSaarCandidate(candidates, {...first(candidates), id: 'u2:SAAR', userId: 'u2'});
+  addSaarCandidate(candidates, {...first(candidates), id: 'u2:SAAR', userId: 'u2'});
   assert.equal(candidates.length, 2);
 });
 

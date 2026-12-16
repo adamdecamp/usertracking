@@ -8,18 +8,6 @@ import {
 import type {SyncCandidate} from '../tracker-workflow-types.ts';
 
 /**
- * Adds the SAAR candidate Sync built from the SAAR itself (roles, privileged types, Official Email, affiliations and
- * extraction provenance). The required-document pass runs first and may already hold a bare candidate with the same id
- * for the same file; that one is replaced so the SAAR's details are not dropped until the next Sync. A candidate for a
- * different file is left as it is.
- */
-export function placeSaarCandidate(candidates: SyncCandidate[], candidate: SyncCandidate) {
-  const index = candidates.findIndex(item => item.id === candidate.id);
-  if (index < 0) candidates.push(candidate);
-  else if (candidates[index]?.path === candidate.path) candidates[index] = candidate;
-}
-
-/**
  * DISABLED SAARs that this Sync's Archive preflight moved to a SAAR Archive from an organization folder. Sync's
  * account-state check skips the SAAR Archive, so without these a DISABLED SAAR dropped at the organization folder would
  * be archived without Sync ever offering to disable the user. Each entry gives the archived path and the folder path
