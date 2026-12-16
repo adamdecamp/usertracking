@@ -388,8 +388,8 @@ export default function Guide() {
         <h3>SAAR Requests</h3>
         <p>
           User Administration &gt; <b>SAAR Requests</b> tracks each DD 2875 from the first signature until it is filed.
-          Full Access starts, sends and closes requests; Read-Only Access sees the list. Signers sign in their own PDF
-          reader with their CAC; R.A.P.T.O.R. never signs. Each request shows the signature it waits on and its{' '}
+          Full Access starts, sends and closes requests; Read-Only Access sees the status only. Signers sign in their
+          own PDF reader with their CAC; R.A.P.T.O.R. never signs. Each request shows the signature it waits on and its{' '}
           <b>Days at Stage</b>. <b>Follow Up</b> appears once an email for that signature has had no reply for three
           days. When another organization creates the account, the request waits for that organization to return the
           completed SAAR.

@@ -228,6 +228,8 @@ export function SaarRequests({
   const today = now(),
     stageLabel = (stage: keyof typeof saarStageLabels) =>
       stage === 'accountCreated' ? 'Waiting on account creation' : `Waiting on ${saarStageLabels[stage]} signature`,
+    // Read-Only Access sees this text as its Status column, so it holds status only; the delegated Organization counts
+    // as status. tests/saar-window-read-only.test.ts pins that no contact, end or creator details reach it.
     // Before any account creation email, the request waits on the operator, not on the account creator.
     waitingOn = (request: SaarRequest) =>
       request.status === 'open' &&

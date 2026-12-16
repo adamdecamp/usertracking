@@ -29,7 +29,7 @@ export function SaarStatusTable({requests, total, queue, waitingOn, followUpShow
           {queue
             .map(
               line =>
-                `${line.waitingOn} ${line.count}${line.followUps > 0 ? ` (${line.followUps} due a follow-up)` : ''}`
+                `${line.waitingOn}: ${line.count}${line.followUps > 0 ? ` (${line.followUps} due a follow-up)` : ''}`
             )
             .join(' · ')}
         </p>
