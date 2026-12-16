@@ -157,7 +157,15 @@ import {saarEmailAdmission} from './saar-ingest-utils';
 import {type SaarReadResult} from './application/saar-reader';
 import {saarReadFromFields} from './application/saar-read-result';
 import {createSyncDigests, digestOfCheckedBytes, type FileDigest} from './application/sync-file-digests';
-import {changedVersionAuditLines, contentChangedFrom} from './application/sync-changed-evidence';
+import {
+  addSaarCandidate,
+  changedVersionAuditLines,
+  committedNamesakeFrom,
+  contentChangedFrom,
+  contentRecheckDue,
+  preferCommittedNamesake,
+  recordedPdfRecheckKeys
+} from './application/sync-changed-evidence';
 import {
   accessModeCanWrite,
   automaticSaveAllowed,
@@ -221,7 +229,12 @@ import {waitForIdle} from './idle-wait';
 import {DirectoryRow} from './components/DirectoryRow';
 import {ShareWithOrganizationsModal} from './components/ShareWithOrganizationsModal';
 import type {ContactView} from './components/MessageAutomation';
-import {complianceFilterAll, complianceLabels, matchesComplianceFilter} from './application/user-compliance';
+import {
+  complianceFilterAll,
+  complianceFilterOnlyUnderException,
+  complianceLabels,
+  matchesComplianceFilter
+} from './application/user-compliance';
 import {
   type AccountFilter,
   type ArtifactFilter,
@@ -1321,6 +1334,8 @@ export default function Home() {
     );
   // Evidence already recorded for a user stays accepted; Sync applies the digital-signature rule only to new User Agreements and 8140 Cert Memos.
   const recordedEvidence = useMemo(() => recordedEvidenceKeys(users), [users]);
+  // Recorded .pdf files are read on every Sync so a "Changed since recorded" row keeps coming back until resolved.
+  const recordedPdfs = useMemo(() => recordedPdfRecheckKeys(users), [users]);
   // What each file's content check learned during the current Sync, so its analysis does not read the same file from the share again.
   const syncDigests = useRef(createSyncDigests());
   /** A SAAR's fields from this Sync's content check when they are known; otherwise the file is read as before. */
@@ -2802,7 +2817,8 @@ export default function Home() {
             skip =
               !!item.unchanged &&
               !item.encryptedPdf &&
-              !signatureCheckDue(recordedEvidence, dir.systemId, cleanName, cleanPath),
+              !signatureCheckDue(recordedEvidence, dir.systemId, cleanName, cleanPath) &&
+              !contentRecheckDue(recordedPdfs, dir.systemId, cleanName),
             check =
               !insideArchiveTree(cleanPath) &&
               !insidePermanentSaarArchive(cleanPath) &&
@@ -2965,7 +2981,11 @@ export default function Home() {
             },
             previous = browserCache.previous.get(syncIndexKey(path)),
             reworkEvidence = insideOrganizationRework(path),
-            cached = !(legacyImport && reworkEvidence) && !!previous && syncIndexEntryMatches(previous, current);
+            cached =
+              !(legacyImport && reworkEvidence) &&
+              !!previous &&
+              syncIndexEntryMatches(previous, current) &&
+              !contentRecheckDue(recordedPdfs, effectiveSelected, cleanName);
           let checkedDigest: FileDigest | undefined;
           if (!supportedEvidence) {
             browserCache.ignored++;
@@ -4468,9 +4488,16 @@ export default function Home() {
         );
         for (const kind of requiredKinds(u)) {
           if (u.disabled && kind === 'SAAR') continue;
-          const match = newestMatch(possible, kind, item => item.filename),
-            currentArtifact = newestArtifactFor(u, kind),
+          const currentArtifact = newestArtifactFor(u, kind),
             current = currentArtifact?.filename ?? '',
+            match = preferCommittedNamesake(
+              newestMatch(possible, kind, item => item.filename),
+              possible,
+              currentArtifact,
+              kind,
+              item => item.filename
+            ),
+            committedNamesake = match ? committedNamesakeFrom(currentArtifact, match.filename) : undefined,
             organization = match
               ? organizationFromFolderPath(match.path, h.name, {last: u.last, first: u.first})
               : undefined,
@@ -4500,7 +4527,8 @@ export default function Home() {
               path: match.path,
               status: statusFor(preview, kind),
               organization,
-              ...(contentChanged ? {contentChanged} : {})
+              ...(contentChanged ? {contentChanged} : {}),
+              ...(committedNamesake ? {committedNamesake} : {})
             });
           }
         }
@@ -4578,6 +4606,7 @@ export default function Home() {
               filename === current
                 ? contentChangedFrom(currentArtifact, syncDigests.current.find(evidence))
                 : undefined,
+            committedNamesake = committedNamesakeFrom(currentArtifact, filename),
             organization = validation.organization,
             candidateId = `${existing.id}:SAAR`,
             detectedAccount = saarAccountMetadata(validation.role, validation.privilegedTypes),
@@ -4641,22 +4670,22 @@ export default function Home() {
                 {kind: 'SAAR', filename}
               ]
             };
-            if (!candidates.some(candidate => candidate.id === candidateId))
-              candidates.push({
-                id: candidateId,
-                userId: existing.id,
-                kind: 'SAAR',
-                filename,
-                path: evidence.path,
-                status: statusFor(preview, 'SAAR'),
-                organization,
-                roles: detectedAccount.roles,
-                privilegedTypes: detectedAccount.privilegedTypes,
-                affiliatedOrganizations: detectedAffiliations,
-                extractionProvenance: saarExtractionProvenance(read, filename, organization),
-                ...(detectedEmail ? {email: detectedEmail} : {}),
-                ...(contentChanged ? {contentChanged} : {})
-              });
+            addSaarCandidate(candidates, {
+              id: candidateId,
+              userId: existing.id,
+              kind: 'SAAR',
+              filename,
+              path: evidence.path,
+              status: statusFor(preview, 'SAAR'),
+              organization,
+              roles: detectedAccount.roles,
+              privilegedTypes: detectedAccount.privilegedTypes,
+              affiliatedOrganizations: detectedAffiliations,
+              extractionProvenance: saarExtractionProvenance(read, filename, organization),
+              ...(detectedEmail ? {email: detectedEmail} : {}),
+              ...(contentChanged ? {contentChanged} : {}),
+              ...(committedNamesake ? {committedNamesake} : {})
+            });
           }
           if (existing.disabled && reactivation?.eligible && reactivation.activeDate && reactivation.disabledDate)
             reactivationCandidates.push({
@@ -6115,12 +6144,12 @@ export default function Home() {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 0);
     notify(
-      `${result.rowCount} user${result.rowCount === 1 ? ' was' : 's were'} exported, one per row. ${result.notCompliant} ${result.notCompliant === 1 ? 'is' : 'are'} not compliant.`,
+      `${result.rowCount} user${result.rowCount === 1 ? ' was' : 's were'} exported, one per row. ${result.notCompliant} ${result.notCompliant === 1 ? 'is' : 'are'} not compliant${result.onlyUnderException ? `, ${result.onlyUnderException} of them only under exception` : ''}.`,
       'success',
       'CSV Export Complete'
     );
     void appendAudit(
-      `EXPORT FILTERED USER DIRECTORY CSV: system ${system.name}; user status ${accountFilter}; Official Email ${emailFilter}; SAAR ${saarFilter}; storage organization ${orgFilter}; affiliated organization ${affiliationFilter}; role ${roleFilter}; privileged type ${privTypeFilter}; artifact ${artifactFilter}; status ${statusFilter}; search ${query.trim() ? 'applied' : 'none'}; ${result.rowCount} users; ${result.notCompliant} not compliant`,
+      `EXPORT FILTERED USER DIRECTORY CSV: system ${system.name}; user status ${accountFilter}; compliance ${complianceFilter}; Official Email ${emailFilter}; SAAR ${saarFilter}; storage organization ${orgFilter}; affiliated organization ${affiliationFilter}; role ${roleFilter}; privileged type ${privTypeFilter}; artifact ${artifactFilter}; status ${statusFilter}; search ${query.trim() ? 'applied' : 'none'}; ${result.rowCount} users; ${result.notCompliant} not compliant; ${result.onlyUnderException} only under exception`,
       system.id
     ).then(warnAuditFailure);
   }
@@ -7557,14 +7586,21 @@ export default function Home() {
             Show in Directory <span aria-hidden="true">→</span>
           </em>
         </button>
-        <button className="stat-card bad" onClick={() => showCompliance(complianceLabels.notCompliant)}>
-          <span>Not Compliant Users</span>
-          <strong>{stats.nonCompliantUsers}</strong>
-          <small>An Item Missing or Overdue</small>
-          <em className="stat-action">
-            Show in Directory <span aria-hidden="true">→</span>
-          </em>
-        </button>
+        <div className="stat-group">
+          <button className="stat-card bad" onClick={() => showCompliance(complianceLabels.notCompliant)}>
+            <span>Not Compliant Users</span>
+            <strong>{stats.nonCompliantUsers}</strong>
+            <small>An Item Missing or Overdue</small>
+            <em className="stat-action">
+              Show in Directory <span aria-hidden="true">→</span>
+            </em>
+          </button>
+          {stats.onlyUnderException > 0 && (
+            <button className="link-button stat-sub" onClick={() => showCompliance(complianceFilterOnlyUnderException)}>
+              {stats.onlyUnderException} only under exception <span aria-hidden="true">→</span>
+            </button>
+          )}
+        </div>
         <button className="stat-card due-soon" onClick={() => showStatus('Due Within 30 Days')}>
           <span>Users Due Within 30 Days</span>
           <strong>{stats.due.users}</strong>

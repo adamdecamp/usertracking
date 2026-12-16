@@ -248,7 +248,9 @@ export default function Guide() {
           </li>
           <li>
             A User Record opens with <b>What to Do Next</b>: each missing, overdue, or soon-due item and what to do
-            about it, or that nothing is needed and when the next item is due.
+            about it, or that nothing is needed and when the next item is due. It names the button the record shows,{' '}
+            <b>Prepare Outlook Draft</b> or <b>Prepare Organization Notice</b>, and does not suggest a draft when every
+            open item is under an active exception.
           </li>
           <li>
             A User Record shows the contacts for that user&apos;s Organization, so you can email or call them while
@@ -290,7 +292,8 @@ export default function Guide() {
           <li>
             A notice from <b>Contact Organizations</b> lists only the status and document type selected there. Check{' '}
             <b>Include All Overdue and Missing Documents</b> to have each organization&apos;s notice list every overdue
-            or missing document for each of its users instead. Documents under an active exception are left out.
+            or missing document for each of its users instead. Overdue or missing documents under an active exception
+            are left out, and the notice says so.
           </li>
           <li>
             Either one stores an <b>Organization Notice</b> PDF in the system&apos;s Reports folder, records its SHA-256
@@ -502,9 +505,9 @@ export default function Guide() {
             narrows the list.
           </li>
           <li>
-            Choose a <b>Quick View</b> for common questions: <b>Not Compliant</b>, <b>Overdue</b>,{' '}
-            <b>Due Within 30 Days</b>, <b>Missing Items</b>, <b>SAAR Missing</b>, or <b>Official Email Missing</b>. A
-            quick view clears the other filters first.
+            Choose a <b>Quick View</b> for common questions: <b>Not Compliant</b>, <b>Only Under Exception</b>,{' '}
+            <b>Overdue</b>, <b>Due Within 30 Days</b>, <b>Missing Items</b>, <b>SAAR Missing</b>, or{' '}
+            <b>Official Email Missing</b>. A quick view clears the other filters first.
           </li>
           <li>
             Select <b>SAAR Missing</b> to isolate records without a SAAR.
@@ -515,6 +518,12 @@ export default function Guide() {
             Use the compliance filter to show only one, or choose the <b>Compliant Users</b> or{' '}
             <b>Not Compliant Users</b> tile on the dashboard. The column, filter, tiles, and CSV export all use the same
             rule.
+          </li>
+          <li>
+            A Not Compliant user whose every missing or overdue item is under an active exception shows{' '}
+            <i>Only under exception</i> under the badge. They are still Not Compliant. The compliance filter choice{' '}
+            <b>Not Compliant (Only Under Exception)</b> shows only them, and the <b>Not Compliant Users</b> tile adds a
+            second line, <i>N only under exception</i>, that applies that filter. The totals do not change.
           </li>
           <li>
             Use <b>Reset Filters</b> to restore the defaults.
@@ -936,9 +945,22 @@ export default function Guide() {
             exception when it ends.
           </li>
           <li>The underlying Missing or Overdue status remains visible.</li>
-          <li>Active exceptions appear in the directory, reports, and CSV exports.</li>
-          <li>Active exceptions are excluded from notification drafts.</li>
+          <li>
+            An exception covers an item only while it is Missing or Overdue. Those items show the exception in the
+            directory, reports, and CSV exports, and are left out of notification drafts.
+          </li>
+          <li>
+            Once the item is current again, the exception stays on record through its end date but no longer applies:
+            the item is not shown as excepted and due-soon reminders go out. The User Record shows{' '}
+            <i>Exception on record through</i> the end date with <b>Revoke Exception</b>. If the item lapses again
+            before then, the exception covers it again.
+          </li>
           <li>Expired exceptions stop applying but remain in history.</li>
+          <li>
+            An exception never makes a user compliant. A user whose every missing or overdue item is under an active
+            exception is <i>Not Compliant — only under exception</i> in the User Record, and is counted as Not Compliant
+            on the dashboard, in the directory, in exports, and in the Compliance Trend.
+          </li>
         </ul>
       </section>
 
@@ -983,7 +1005,8 @@ export default function Guide() {
           <li>Disabled users are excluded.</li>
           <li>
             The PDF includes report identity, UTC time, operator, versions, scope, totals, aging, exceptions, and
-            required breakdowns.
+            required breakdowns. Its summary counts <b>Not Compliant Users</b> and, among them,{' '}
+            <b>Not Compliant Only Under Exception</b>.
           </li>
           <li>
             A copy is stored under <code>System/Reports</code>.
@@ -1035,8 +1058,10 @@ export default function Guide() {
           </li>
           <li>
             A user is compliant when every required item is current. An item due within 30 days still counts as current.
-            An approved exception is shown beside the item but does not make the user compliant, matching the dashboard
-            totals.
+            An approved exception on a missing or overdue item is shown beside it but does not make the user compliant,
+            matching the dashboard totals. The last column, <b>Only under exception</b>, says <b>Yes</b> for a Not
+            Compliant user whose every missing or overdue item is under an active exception, <b>No</b> for other active
+            users, and is blank for disabled users.
           </li>
           <li>
             Use <b>Reset Filters</b> before exporting all users in the selected system.
@@ -1145,9 +1170,9 @@ export default function Guide() {
           </li>
           <li>Each draft is audited and recorded in the User Record as a contact attempt.</li>
           <li>
-            Requirements under an active exception are left out. Users whose organization is emailed as a group are left
-            out because its Organization Notice covers them, and users without a valid Official Email are counted but
-            not emailed.
+            Missing or overdue requirements under an active exception are left out. Users whose organization is emailed
+            as a group are left out because its Organization Notice covers them, and users without a valid Official
+            Email are counted but not emailed.
           </li>
         </ul>
         <h3>Email All Active Users</h3>

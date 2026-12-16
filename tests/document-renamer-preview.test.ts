@@ -105,7 +105,7 @@ test('disabled users retain supporting-artifact status for reactivation review',
   assert.match(csvUtils, /const status=directoryStatusFor\(user,kind,asOf\)/);
   assert.doesNotMatch(page, /u\.disabled\?'':statusFor\(u,k\)/);
   assert.doesNotMatch(page, /status not applicable/);
-  assert.match(directoryRow, /exception=u\.disabled\?undefined:exceptionFor\(u,kind,asOf\)/);
+  assert.match(directoryRow, /exception=u\.disabled\?undefined:gapExceptionFor\(u,kind,asOf\)/);
   assert.match(
     readSource(new URL('../app/application/pending-evidence-commit.ts', import.meta.url), 'utf8'),
     /artifacts\.push\(\{\.\.\.artifact,filename:basename\(destination\),path:destination\}\)/,
@@ -124,7 +124,7 @@ test('disabled users retain supporting-artifact status for reactivation review',
   assert.match(page, /initiallyApprovedCandidateIds\(pending\.candidates,reactivationCandidateIdSet\)/);
   assert.match(
     readSource(new URL('../app/application/sync-changed-evidence.ts', import.meta.url), 'utf8'),
-    /\.filter\(candidate=>!reactivationCandidateIds\.has\(candidate\.id\)&&!candidate\.contentChanged\)/
+    /\.filter\(candidate=>!reactivationCandidateIds\.has\(candidate\.id\)&&!candidate\.contentChanged&&!candidate\.committedNamesake\)/
   );
   assert.match(page, /successfulReactivationIds/);
 });

@@ -1,14 +1,15 @@
 import type {SystemRecord, UserRecord} from '../domain/tracker-models.ts';
 import type {NotificationIssue} from '../notification-utils.ts';
 import {noticePolicyFor, type OrganizationNoticePolicy} from '../domain/organization-notice-policy.ts';
-import {exceptionFor, isDueWithin30Days, requiredKinds, statusFor} from '../user-status-utils.ts';
+import {gapExceptionFor, isDueWithin30Days, requiredKinds, statusFor} from '../user-status-utils.ts';
 import type {OrganizationNoticeEntry} from './organization-notice.ts';
 
 const validEmail = (value: string) => value.length <= 254 && /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(value);
 
 /**
  * Every requirement of one active user that is Missing, Overdue or, when asked, Due Within 30 Days,
- * leaving out requirements under an active exception. This matches the user's own Prepare Email draft.
+ * leaving out Missing or Overdue requirements under an active exception. A Current item that is due soon is
+ * listed even when an exception is still on record for it. This matches the user's own Prepare Email draft.
  */
 export function outstandingIssues(
   user: UserRecord,
@@ -17,7 +18,7 @@ export function outstandingIssues(
 ): NotificationIssue[] {
   if (user.disabled) return [];
   return requiredKinds(user).flatMap((requirement): NotificationIssue[] => {
-    if (exceptionFor(user, requirement, asOf)) return [];
+    if (gapExceptionFor(user, requirement, asOf)) return [];
     const state = statusFor(user, requirement, asOf);
     if (state === 'Missing' || state === 'Overdue') return [{state, requirement}];
     return dueSoon && isDueWithin30Days(user, requirement, asOf) ? [{state: 'Due Within 30 Days', requirement}] : [];

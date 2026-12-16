@@ -115,8 +115,15 @@ export function ShareWithOrganizationsModal({
           const result = organizationCsv(system, active, [organization], asOf);
           if (!result.rowCount) continue;
           attachment = {filename: result.filename, text: result.csv};
-          email = organizationCsvEmail(system, organization, asOf, result.rowCount, result.notCompliant);
-          detail = `${result.rowCount} active users; ${result.notCompliant} not compliant`;
+          email = organizationCsvEmail(
+            system,
+            organization,
+            asOf,
+            result.rowCount,
+            result.notCompliant,
+            result.onlyUnderException
+          );
+          detail = `${result.rowCount} active users; ${result.notCompliant} not compliant; ${result.onlyUnderException} only under exception`;
         } else {
           const payload = organizationStatusPayload(system, users, organization, asOf),
             disabled = payload.users.filter(user => user.disabled).length;

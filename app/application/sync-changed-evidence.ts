@@ -1,4 +1,7 @@
+import {withoutReworkMarker} from '../rework-marker.ts';
+import type {UserRecord} from '../domain/tracker-models.ts';
 import type {SyncCandidate} from '../tracker-workflow-types.ts';
+import {newestMatch} from '../user-status-utils.ts';
 
 /**
  * "Changed since recorded": a file Sync found under the exact filename already recorded for a user, whose bytes differ
@@ -26,6 +29,34 @@ export function changedSinceRecorded(artifact: RecordedArtifact | undefined, dig
   return recorded.toLowerCase() !== digest.containerSha256.toLowerCase();
 }
 
+// Sync reads a marked file under its unmarked name and flags it only when that name equals the newest record's
+// filename exactly, so the key keeps the filename's case.
+const recheckKey = (systemId: string, filename: string) => `${systemId}|${filename}`;
+
+/**
+ * Filenames, per information system, of every recorded .pdf with a valid SHA-256. Sync flags a file only against the
+ * newest record, but which record is newest can change during a Sync (an archived newer record drops out), so older
+ * records are kept too; each costs at most one extra read. Built once per Sync.
+ */
+export function recordedPdfRecheckKeys(users: readonly UserRecord[]): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const user of users)
+    for (const artifact of user.artifacts)
+      if (artifact.filename.toLowerCase().endsWith('.pdf') && sha256Pattern.test(artifact.sha256 ?? ''))
+        keys.add(recheckKey(user.systemId, artifact.filename));
+  return keys;
+}
+
+/**
+ * True when Sync must read this file even though it looks unchanged since the last Sync. Digests last one Sync, so a
+ * skipped file has none and its "Changed since recorded" row would show on one Sync only. Reading every file whose
+ * unmarked name is exactly a recorded .pdf with a SHA-256 keeps the row coming back until the operator records
+ * or replaces the file.
+ */
+export function contentRecheckDue(keys: ReadonlySet<string>, systemId: string, filename: string) {
+  return filename.toLowerCase().endsWith('.pdf') && keys.has(recheckKey(systemId, withoutReworkMarker(filename)));
+}
+
 /** The candidate's contentChanged value when its file changed since it was recorded, otherwise undefined. */
 export function contentChangedFrom(
   artifact: RecordedArtifact | undefined,
@@ -37,15 +68,80 @@ export function contentChangedFrom(
 }
 
 /**
+ * True when the candidate is a .pdf and the recorded artifact is the ZIP of a PDF with exactly this name (case
+ * ignored), as Commit and Sync compression name it: X.pdf is recorded as X.pdf.zip. The record holds no PDF hash, so
+ * this compares names only.
+ */
+export function committedNamesake(artifact: {filename: string} | undefined, filename: string) {
+  return (
+    !!artifact &&
+    filename.toLowerCase().endsWith('.pdf') &&
+    artifact.filename.toLowerCase() === `${filename}.zip`.toLowerCase()
+  );
+}
+
+/** The candidate's committedNamesake value when the recorded artifact is the ZIP of this PDF, otherwise undefined. */
+export function committedNamesakeFrom(
+  artifact: {filename: string} | undefined,
+  filename: string
+): {recordedFilename: string} | undefined {
+  return artifact && committedNamesake(artifact, filename) ? {recordedFilename: artifact.filename} : undefined;
+}
+
+export const committedNamesakeLabel = (recordedFilename: string) =>
+  `A ZIP of a PDF with this name is already recorded: ${recordedFilename}. Open both files before you record it.`;
+
+/**
+ * The newest match, except that when it is the recorded ZIP itself (case ignored), a PDF with the same name wins. Both
+ * carry the same filename date and newestMatch keeps the first of equal dates, so without this a recorded X.pdf.zip
+ * listed before a re-sent X.pdf would hide the PDF from the review.
+ */
+export function preferCommittedNamesake<T>(
+  match: T | undefined,
+  possible: readonly T[],
+  artifact: {filename: string} | undefined,
+  kind: string,
+  nameOf: (item: T) => string
+) {
+  if (!match || !artifact || nameOf(match).toLowerCase() !== artifact.filename.toLowerCase()) return match;
+  return (
+    newestMatch(
+      possible.filter(item => committedNamesake(artifact, nameOf(item))),
+      kind,
+      nameOf
+    ) ?? match
+  );
+}
+
+/**
+ * Adds a SAAR gate row unless a row with its id is already listed, so the first file wins. The exception is a re-sent
+ * X.pdf flagged as a committed namesake: it replaces a row for the recorded X.pdf.zip itself (case ignored), so the ZIP
+ * cannot hide the PDF, as preferCommittedNamesake does for the existing-user gate.
+ */
+export function addSaarCandidate(candidates: SyncCandidate[], row: SyncCandidate) {
+  const index = candidates.findIndex(candidate => candidate.id === row.id);
+  if (index < 0) candidates.push(row);
+  else if (
+    row.committedNamesake &&
+    candidates[index]?.filename.toLowerCase() === row.committedNamesake.recordedFilename.toLowerCase()
+  )
+    candidates[index] = row;
+}
+
+/**
  * The matched updates a Sync review starts with checked. A "Changed since recorded" row starts unchecked, so keeping
- * the recorded version is the default, and so does a row that needs a separate Re-enable approval.
+ * the recorded version is the default, and so do a row whose PDF shares its name with a recorded ZIP and a row that
+ * needs a separate Re-enable approval. An unchecked row also leaves its ZIP optional.
  */
 export function initiallyApprovedCandidateIds(
-  candidates: readonly Pick<SyncCandidate, 'id' | 'contentChanged'>[],
+  candidates: readonly Pick<SyncCandidate, 'id' | 'contentChanged' | 'committedNamesake'>[],
   reactivationCandidateIds: ReadonlySet<string>
 ) {
   return candidates
-    .filter(candidate => !reactivationCandidateIds.has(candidate.id) && !candidate.contentChanged)
+    .filter(
+      candidate =>
+        !reactivationCandidateIds.has(candidate.id) && !candidate.contentChanged && !candidate.committedNamesake
+    )
     .map(candidate => candidate.id);
 }
 

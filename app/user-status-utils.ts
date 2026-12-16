@@ -115,5 +115,14 @@ export function directoryStatusFor(user: UserRecord, kind: string, asOf: Date) {
 }
 export const exceptionFor = (user: UserRecord, kind: string, asOf = new Date()) =>
   activeComplianceException(user.exceptions, kind, asOf, zoneFor(user));
+/**
+ * The active exception for an item, but only while the item is a gap (Missing or Overdue). An exception stays on
+ * record until its end date, yet a Current or due-soon item is not excepted: reminders go out and nothing shows it
+ * as excepted. If the item lapses again before the end date, the exception covers it again.
+ */
+export function gapExceptionFor(user: UserRecord, kind: string, asOf = new Date()) {
+  const status = statusFor(user, kind, asOf);
+  return status === 'Missing' || status === 'Overdue' ? exceptionFor(user, kind, asOf) : undefined;
+}
 export const needsElevatedRole = (roles: string[]) => roles.includes('Privileged');
 export const requiredKinds = (user: UserRecord) => requiredKindsForUser(user);
