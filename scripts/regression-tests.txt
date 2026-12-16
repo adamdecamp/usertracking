@@ -213,5 +213,6 @@ tests/ts-escapes-manifest-service.test.ts
 tests/ts-escapes-evidence-storage.test.ts
 tests/ts-type-modelling.test.ts
 tests/strip-demo-data.test.ts
+tests/error-report-delivery.test.ts
 tests/user-record-email-save.test.ts
 tests/sync-changed-evidence.test.ts

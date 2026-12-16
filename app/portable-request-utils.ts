@@ -32,6 +32,19 @@ export class PortableRequestTimeoutError extends Error {
   }
 }
 
+/**
+ * An error-report write whose connection was lost after the launcher took it: the launcher reported it still running,
+ * or its status could not be read, so the entry may yet be in the daily file. The message and stack are the original
+ * connection error's.
+ */
+export class PortableRequestUnconfirmedError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), {cause});
+    this.name = 'PortableRequestUnconfirmedError';
+    if (cause instanceof Error && cause.stack) this.stack = cause.stack;
+  }
+}
+
 export class PortableStorageBusyError extends Error {
   constructor(message: string) {
     super(message);
