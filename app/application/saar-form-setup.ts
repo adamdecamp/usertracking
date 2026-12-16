@@ -1,6 +1,20 @@
 import {sha256Bytes} from '../backup-utils.ts';
 import {saarFieldMapProblems, saarStageKeys, suggestSaarFieldMap, type SaarFieldMap} from '../domain/saar-stages.ts';
-import {decodeSaarFormStatus, type SaarFormStatus} from '../infrastructure/saar-form-contract.ts';
+import {
+  sameSignatureFieldSet,
+  saarTemplateIdPattern,
+  saarTemplateLabel,
+  type SaarTemplate,
+  type SaarTemplateProblem,
+  type SaarTemplateSet,
+  type StoredSaarTemplate
+} from '../domain/saar-templates.ts';
+import {
+  decodeSaarFormStatus,
+  decodeSaarTemplatesStatus,
+  type SaarFormStatus,
+  type SaarTemplatesStatus
+} from '../infrastructure/saar-form-contract.ts';
 import {decodeJsonResponse} from '../infrastructure/runtime-decoders.ts';
 import {readSaarSignatureFields, type SaarSignatureField} from '../saar-form-utils.ts';
 
@@ -34,8 +48,59 @@ export function chosenSaarFieldMap(map: SaarFieldMap): SaarFieldMap {
   return Object.fromEntries(saarStageKeys.filter(stage => !!map[stage]).map(stage => [stage, map[stage]]));
 }
 
+/** The default template in the launcher's original shape. */
 export async function readSaarFormStatus(request: SaarFormRequest): Promise<SaarFormStatus> {
   return decodeJsonResponse(await request('saar-form'), 'DD 2875 form', decodeSaarFormStatus);
+}
+
+/** Every stored template as the launcher lists it, without reading the blank PDFs. */
+export async function readSaarTemplateStatus(request: SaarFormRequest): Promise<SaarTemplatesStatus> {
+  return decodeJsonResponse(await request('saar-form'), 'DD 2875 form', decodeSaarTemplatesStatus);
+}
+
+/** Signature field names of each blank already read, by its SHA-256, so a blank is downloaded once per session. */
+const blankFields = new Map<string, string[]>();
+
+async function templateFields(request: SaarFormRequest, template: StoredSaarTemplate): Promise<string[]> {
+  const cached = blankFields.get(template.sha256);
+  if (cached) return cached;
+  const response = await request(`saar-file?file=${encodeURIComponent(template.id)}`);
+  if (!response.ok)
+    throw new Error(
+      (await response.text().catch(() => '')).slice(0, 300) || `Template\\${template.filename} could not be read.`
+    );
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if ((await sha256Bytes(bytes)) !== template.sha256)
+    throw new Error(`Template\\${template.filename} no longer matches the SHA-256 recorded when it was saved.`);
+  const fields = (await readSaarSignatureFields(bytes)).map(field => field.name);
+  blankFields.set(template.sha256, fields);
+  return fields;
+}
+
+export type SaarTemplatesRead = SaarTemplateSet & {problems: SaarTemplateProblem[]};
+
+/**
+ * Every usable template with its blank's signature fields, which matching compares against each copy. A blank that
+ * cannot be read stays usable by its map alone and is listed as a problem.
+ */
+export async function readSaarTemplates(request: SaarFormRequest): Promise<SaarTemplatesRead> {
+  const status = await readSaarTemplateStatus(request),
+    problems = [...status.problems],
+    templates: SaarTemplate[] = [];
+  for (const template of status.templates) {
+    let fields: string[] = [];
+    try {
+      fields = await templateFields(request, template);
+    } catch (caught) {
+      problems.push({
+        id: template.id,
+        filename: template.filename,
+        problem: caught instanceof Error ? caught.message : 'The blank form could not be read.'
+      });
+    }
+    templates.push({...template, fields});
+  }
+  return {templates, defaultId: status.defaultId, problems};
 }
 
 const bytesToBase64 = (bytes: Uint8Array) => {
@@ -45,23 +110,71 @@ const bytesToBase64 = (bytes: Uint8Array) => {
   return btoa(binary);
 };
 
-/** Stores the blank form and its signature map for the system, after checking the map against the form again. */
+export type SaveSaarFormOptions = {
+  /** A short name such as "Current (2022)"; up to 80 printable characters. */
+  label?: string | undefined;
+  /** The template to replace; without it the form is added as a new template. */
+  id?: string | undefined;
+  /** Attach this form to new requests from now on. */
+  makeDefault?: boolean | undefined;
+};
+
+/**
+ * Stores a blank form and its signature map, after checking the map against the form again. Without an id it is added
+ * as another template; with an id it replaces that template only. A form another template already holds, or one with
+ * the same signature fields, is refused: RAPTOR could not tell their returned copies apart.
+ */
 export async function saveSaarForm(
   request: SaarFormRequest,
   bytes: Uint8Array,
-  map: SaarFieldMap
-): Promise<SaarFormStatus> {
+  map: SaarFieldMap,
+  options: SaveSaarFormOptions = {}
+): Promise<SaarTemplatesStatus> {
   const {fields} = await analyzeSaarForm(bytes),
+    names = fields.map(field => field.name),
     chosen = chosenSaarFieldMap(map),
-    problems = saarFieldMapProblems(
-      chosen,
-      fields.map(field => field.name)
-    );
+    problems = saarFieldMapProblems(chosen, names),
+    label = (options.label ?? '').trim();
   if (problems.length) throw new Error(problems.join(' '));
+  if (label.length > 80 || /[\u0000-\u001f\u007f]/.test(label))
+    throw new Error('Keep the label to 80 characters of plain text.');
+  if (options.id !== undefined && !saarTemplateIdPattern.test(options.id))
+    throw new Error('That is not a DD 2875 template RAPTOR keeps.');
+  const stored = await readSaarTemplates(request),
+    sha256 = await sha256Bytes(bytes);
+  if (
+    options.id !== undefined &&
+    !stored.templates.some(template => template.id === options.id) &&
+    !stored.problems.some(problem => problem.id === options.id)
+  )
+    throw new Error('That template is no longer stored. Open DD 2875 Form again.');
+  const others = stored.templates.filter(template => template.id !== options.id),
+    duplicate = others.find(template => template.sha256 === sha256);
+  if (duplicate) throw new Error(`This form is already stored as ${saarTemplateLabel(duplicate)}.`);
+  const same = others.find(template => template.fields.length > 0 && sameSignatureFieldSet(template.fields, names));
+  if (same) throw new Error(`This is the same form as ${saarTemplateLabel(same)}; use Replace on that template.`);
   const response = await request('saar-form', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({pdf: bytesToBase64(bytes), sha256: await sha256Bytes(bytes), map: chosen})
+    body: JSON.stringify({
+      pdf: bytesToBase64(bytes),
+      sha256,
+      map: chosen,
+      ...(label ? {label} : {}),
+      ...(options.id !== undefined ? {id: options.id} : {}),
+      ...(options.makeDefault ? {makeDefault: true} : {})
+    })
   });
-  return decodeJsonResponse(response, 'DD 2875 form', decodeSaarFormStatus);
+  return decodeJsonResponse(response, 'DD 2875 form', decodeSaarTemplatesStatus);
+}
+
+/** Makes a stored template the one new requests attach. */
+export async function setSaarDefaultTemplate(request: SaarFormRequest, id: string): Promise<SaarTemplatesStatus> {
+  if (!saarTemplateIdPattern.test(id)) throw new Error('That is not a DD 2875 template RAPTOR keeps.');
+  const response = await request('saar-form', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({op: 'default', id})
+  });
+  return decodeJsonResponse(response, 'DD 2875 form', decodeSaarTemplatesStatus);
 }

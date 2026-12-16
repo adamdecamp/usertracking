@@ -15,6 +15,7 @@ import {createSaarRequest, decodeSaarRequests, type SaarRequest} from '../app/do
 import type {SaarFieldMap} from '../app/domain/saar-stages.ts';
 import type {Artifact, UserRecord} from '../app/domain/tracker-models.ts';
 import {elementAt} from './support/defined.ts';
+import {oneSaarTemplate} from './support/saar-templates.ts';
 
 const started = '2026-12-01T15:00:00.000Z',
   actor = 'Synthetic Operator';
@@ -93,6 +94,7 @@ const map: SaarFieldMap = {
   isso: signatureNames[3],
   accountCreated: signatureNames[4]
 };
+const templates = oneSaarTemplate(map);
 async function makeSaar(signed: readonly string[], email: string) {
   const pdf = await PDFDocument.create(),
     page = pdf.addPage(),
@@ -226,7 +228,7 @@ test('linking reads the filed SAAR, keeps a copy, records where it came from, an
     send,
     newPerson,
     candidate,
-    map,
+    templates,
     readEvidence,
     '2026-12-03T00:00:00.000Z',
     actor
@@ -255,7 +257,7 @@ test('linking reads the filed SAAR, keeps a copy, records where it came from, an
       send,
       newPerson,
       {...candidate, artifact: {...candidate.artifact, sha256: '0'.repeat(64)}},
-      map,
+      templates,
       readEvidence,
       started,
       actor
@@ -288,7 +290,7 @@ test('linking every candidate saves each request once and reports SAARs it could
     requests: [existing],
     users,
     systemId: 'sys',
-    map,
+    templates,
     readEvidence: async (_path, name) => files.get(name)!,
     now: () => new Date('2026-12-03T00:00:00.000Z'),
     actor,
@@ -310,9 +312,13 @@ test('Full Access links ingested SAARs when SAAR Requests opens and on request; 
     validation = readSource(new URL('../portable-launcher/PortableManifestValidation.cs', import.meta.url), 'utf8');
   assert.match(
     component,
-    /useEffect\(\(\)=>\{if\(!map\|\|linkedOnOpen\.current\)return;linkedOnOpen\.current=true;[\s\S]*?else void linkIngested\(false\);?\s*\}\);/
+    /useEffect\(\(\)=>\{if\(!templates\|\|linkedOnOpen\.current\)return;linkedOnOpen\.current=true;[\s\S]*?else void linkIngested\(false\);?\s*\}\);/
   );
-  assert.match(component, /if\(!send\|\|!readEvidence\|\|!map\|\|!canWrite\)return;/, 'Read-Only Access never links');
+  assert.match(
+    component,
+    /if\(!send\|\|!readEvidence\|\|!templates\|\|!canWrite\)return;/,
+    'Read-Only Access never links'
+  );
   assert.match(component, />Check Filed SAARs<\/button>\}/);
   assert.match(validation, /OptionalBoundedString\(copy, "evidence", 260, "SAAR request copy"\);/);
 });
@@ -339,7 +345,7 @@ test('a SAAR filed as a .pdf.zip is checked against the hash of the ZIP and link
     send,
     newPerson,
     candidate,
-    map,
+    templates,
     async () => zip,
     '2026-12-03T00:00:00.000Z',
     actor
@@ -352,7 +358,7 @@ test('a SAAR filed as a .pdf.zip is checked against the hash of the ZIP and link
       send,
       newPerson,
       {...candidate, artifact: {...candidate.artifact, sha256: pdfHash}},
-      map,
+      templates,
       async () => zip,
       started,
       actor

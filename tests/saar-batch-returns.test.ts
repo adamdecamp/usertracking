@@ -7,6 +7,7 @@ import {addReturnedSaars, maxReturnedSaarBatch} from '../app/application/saar-ba
 import {createSaarRequest, type SaarRequest} from '../app/domain/saar-requests.ts';
 import type {SaarFieldMap} from '../app/domain/saar-stages.ts';
 import {elementAt} from './support/defined.ts';
+import {oneSaarTemplate} from './support/saar-templates.ts';
 
 const actor = 'Synthetic Operator',
   now = () => '2026-11-20T10:00:00.000Z';
@@ -24,6 +25,7 @@ const map: SaarFieldMap = {
   isso: names[3],
   accountCreated: names[4]
 };
+const templates = oneSaarTemplate(map);
 const person = (last: string, email: string) => ({
   last,
   first: 'Ana',
@@ -107,7 +109,7 @@ test("a batch of returned SAARs goes to each person's open request by the email 
     {name: 'other-form.pdf', bytes: await saar('ana.rivera@example.test', [], ['Some Other Signature'])},
     {name: 'okafor-again.pdf', bytes: complete}
   ];
-  const result = await addReturnedSaars(send, files, requests, map, {
+  const result = await addReturnedSaars(send, files, requests, templates, {
     now,
     actor,
     onApplied: async (next, audit) => {
@@ -137,7 +139,10 @@ test("a batch of returned SAARs goes to each person's open request by the email 
     'a closed request takes no more copies'
   );
   assert.match(elementAt(result.outcomes, 3).message, /no official email/);
-  assert.match(elementAt(result.outcomes, 4).message, /not this system's DD 2875/);
+  assert.match(
+    elementAt(result.outcomes, 4).message,
+    /could not be added: This PDF does not match any of this system's DD 2875 templates/
+  );
   assert.match(elementAt(result.outcomes, 5).message, /already a copy/, 'the same file twice is added once');
   assert.deepEqual(stored, ['r-2', 'r-1'], 'only matched copies are stored, each under its own request');
   assert.equal(saves.length, 2, 'each added copy is saved before the next file is read');
@@ -165,7 +170,7 @@ test('a failed save stops nothing already saved and is reported for that file', 
       {name: 'b.pdf', bytes: await saar('ana.okafor@example.test', names)}
     ],
     requests,
-    map,
+    templates,
     {
       now,
       actor,
@@ -191,7 +196,7 @@ test('a batch is capped so one pick cannot tie up the window', async () => {
       send,
       Array.from({length: maxReturnedSaarBatch + 1}, () => file),
       [],
-      map,
+      templates,
       {now, actor, onApplied: async () => {}}
     ),
     /up to 50 SAARs/
@@ -202,11 +207,11 @@ test('Full Access adds returned SAARs from the SAAR Requests toolbar', () => {
   const list = readSource(new URL('../app/components/SaarRequests.tsx', import.meta.url), 'utf8');
   assert.match(
     list,
-    /\{canWrite&&send&&!draft&&<><input ref=\{returnedInput\} type="file" accept="application\/pdf,\.pdf" multiple aria-label="Add Returned SAARs" disabled=\{busy\|\|!map\} hidden onChange=\{event=>pickReturned\(event\.target\.files\)\}\/><button type="button"[^>]*onClick=\{\(\)=>returnedInput\.current\?\.click\(\)\}>Add Returned SAARs…<\/button><\/>\}/
+    /\{canWrite&&send&&!draft&&<><input ref=\{returnedInput\} type="file" accept="application\/pdf,\.pdf" multiple aria-label="Add Returned SAARs" disabled=\{busy\|\|!templates\} hidden onChange=\{event=>pickReturned\(event\.target\.files\)\}\/><button type="button"[^>]*onClick=\{\(\)=>returnedInput\.current\?\.click\(\)\}>Add Returned SAARs…<\/button><\/>\}/
   );
   assert.match(
     list,
-    /addReturnedSaars\(send,read,requests,map,\{now:\(\)=>now\(\)\.toISOString\(\),actor,onApplied:\(next,audit\)=>onSave\(next,audit\)\}\)/
+    /addReturnedSaars\(send,read,requests,templates,\{now:\(\)=>now\(\)\.toISOString\(\),actor,onApplied:\(next,audit\)=>onSave\(next,audit\)\}\)/
   );
   assert.match(list, /aria-label="Returned SAARs">\{returnedOutcomes\.map/, "each file's result is listed");
 });

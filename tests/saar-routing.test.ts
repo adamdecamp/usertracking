@@ -18,6 +18,7 @@ import {
 import {createSaarRequest, type SaarRequest} from '../app/domain/saar-requests.ts';
 import type {SaarFieldMap} from '../app/domain/saar-stages.ts';
 import {elementAt} from './support/defined.ts';
+import {oneSaarTemplate} from './support/saar-templates.ts';
 
 const context = {id: 'req-1', now: '2026-12-01T15:00:00.000Z', actor: 'Synthetic Operator'};
 const request = createSaarRequest(
@@ -75,6 +76,7 @@ const map: SaarFieldMap = {
   isso: signatureNames[3],
   accountCreated: signatureNames[4]
 };
+const templates = oneSaarTemplate(map);
 async function makeCopy(signed: readonly string[], options: {email?: string; names?: readonly string[]} = {}) {
   const pdf = await PDFDocument.create(),
     page = pdf.addPage(),
@@ -201,7 +203,7 @@ test('the draft message names the stage, and a delegated Part IV asks for the co
 test('a returned copy is read against the form map and moves the request to the first unsigned stage in form order', async () => {
   const read = await readReturnedSaarCopy(
     await makeCopy([elementAt(signatureNames, 0), elementAt(signatureNames, 2)], {email: 'ana.rivera@example.test'}),
-    map,
+    templates,
     request
   );
   assert.deepEqual(read.signedFieldNames, [signatureNames[0], signatureNames[2]]);
@@ -209,7 +211,6 @@ test('a returned copy is read against the form map and moves the request to the 
     request,
     {filename: '01.pdf', sha256: 'b'.repeat(64)},
     read,
-    map,
     '2026-12-03T00:00:00.000Z',
     context.actor
   );
@@ -224,7 +225,6 @@ test('a returned copy is read against the form map and moves the request to the 
     next,
     {filename: '02.pdf', sha256: 'c'.repeat(64)},
     read,
-    map,
     '2026-12-04T00:00:00.000Z',
     context.actor
   );
@@ -232,8 +232,7 @@ test('a returned copy is read against the form map and moves the request to the 
   const complete = withReturnedSaarCopy(
     next,
     {filename: '02.pdf', sha256: 'c'.repeat(64)},
-    await readReturnedSaarCopy(await makeCopy(signatureNames), map, request),
-    map,
+    await readReturnedSaarCopy(await makeCopy(signatureNames), templates, request),
     '2026-12-05T00:00:00.000Z',
     context.actor
   );
@@ -244,7 +243,6 @@ test('a returned copy is read against the form map and moves the request to the 
         {...next, status: 'cancelled', ended: context.now, endedBy: context.actor},
         {filename: '02.pdf', sha256: 'c'.repeat(64)},
         read,
-        map,
         context.now,
         context.actor
       ),
@@ -254,14 +252,14 @@ test('a returned copy is read against the form map and moves the request to the 
 
 test('a returned copy of another form or another person is refused', async () => {
   await assert.rejects(
-    readReturnedSaarCopy(await makeCopy([], {names: ['Signature1', 'Signature2']}), map, request),
-    /is not this system's DD 2875: it has no signature field named "12 User Signature"/
+    readReturnedSaarCopy(await makeCopy([], {names: ['Signature1', 'Signature2']}), templates, request),
+    /does not match any of this system's DD 2875 templates \(DD 2875 \(first template\): missing "12 User Signature", "20 ORGANIZATION PM\/GOV SPONSOR DIGITAL SIGNATURE"[^)]*\)\. Add its blank form in System Tools > DD 2875 Form\.$/
   );
   await assert.rejects(
-    readReturnedSaarCopy(await makeCopy([], {email: 'someone.else@example.test'}), map, request),
+    readReturnedSaarCopy(await makeCopy([], {email: 'someone.else@example.test'}), templates, request),
     /This SAAR is for someone\.else@example\.test, not ana\.rivera@example\.test/
   );
-  await assert.rejects(readReturnedSaarCopy(new Uint8Array(), map, request), /up to 25 MB/);
+  await assert.rejects(readReturnedSaarCopy(new Uint8Array(), templates, request), /up to 25 MB/);
 });
 
 test("storing a copy sends its SHA-256 and accepts only the launcher's matching confirmation", async () => {

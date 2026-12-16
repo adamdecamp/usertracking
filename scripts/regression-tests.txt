@@ -80,6 +80,7 @@ tests/saar-received.test.ts
 tests/saar-closeout.test.ts
 tests/saar-batch-returns.test.ts
 tests/saar-batch-intake.test.ts
+tests/saar-templates.test.ts
 tests/guide-saar-requests.test.ts
 tests/operation-timeout.test.ts
 tests/portable-request-utils.test.ts
