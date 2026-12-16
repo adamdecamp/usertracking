@@ -2164,7 +2164,7 @@ internal sealed partial class PortableStorage : IDisposable
                             { "publicationSourceDestination", item.OriginalRelative },
                             { "pending", false },
                         };
-                        RecordCommittedCopyReceipt(committedEntry, completed, item.Destination);
+                        RecordCommittedCopyReceipt(committedEntry, completed, item.Destination, item.SourceSha256);
                         localEvidence[item.Relative] = committedEntry;
                         WriteLocalEvidenceMap(systemId, localEvidence);
                         FailAfter("commit-completion-map-written");
@@ -10740,11 +10740,20 @@ internal sealed partial class PortableStorage : IDisposable
 
     private string ResolveEvidencePath(string systemId, string relative, out string evidenceRoot)
     {
+        return ResolveEvidencePathFromMap(systemId, relative, ReadLocalEvidenceMap(systemId), out evidenceRoot);
+    }
+
+    private string ResolveEvidencePathFromMap(
+        string systemId,
+        string relative,
+        Dictionary<string, Dictionary<string, object>> records,
+        out string evidenceRoot
+    )
+    {
         string localRoot = LocalEvidenceRoot(systemId),
             localPath = null,
             normalizedRelative = relative.Replace('\\', '/');
         Dictionary<string, object> staged;
-        var records = ReadLocalEvidenceMap(systemId);
         if (
             records.TryGetValue(normalizedRelative, out staged)
             && Convert.ToBoolean(staged["pending"], CultureInfo.InvariantCulture)

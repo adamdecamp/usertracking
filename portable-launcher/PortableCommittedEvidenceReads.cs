@@ -13,25 +13,43 @@ internal sealed partial class PortableStorage
     >(StringComparer.OrdinalIgnoreCase);
     private readonly object committedCopyHashGate = new object();
 
+    // Test hook: runs with the local copy's path just before its receipt sizes and times are recorded.
+    internal static Action<string> BeforeCommittedCopyReceiptForTests;
+
     // Commit adds the size and time of both copies to the receipt. A later read uses them to tell, from file metadata
-    // alone, that neither copy changed since Commit. Never throws: without the sizes and times, reads use the system
-    // folder as before.
+    // alone, that neither copy changed since Commit. The local size and time are recorded only when the local copy
+    // still hashes to expectedSha256 (a local read) and did not change while it was hashed; otherwise the first read
+    // hashes it again. Never throws: without the sizes and times, reads use the system folder as before.
     private static void RecordCommittedCopyReceipt(
         Dictionary<string, object> entry,
         string localPath,
-        string sharedPath
+        string sharedPath,
+        string expectedSha256
     )
     {
         try
         {
+            if (BeforeCommittedCopyReceiptForTests != null)
+                BeforeCommittedCopyReceiptForTests(localPath);
             var local = new FileInfo(localPath);
             var shared = new FileInfo(sharedPath);
-            if (!local.Exists || !shared.Exists)
+            if (!local.Exists || !shared.Exists || !IsSha256(expectedSha256))
                 return;
-            entry["localLength"] = local.Length;
-            entry["localLastWriteUtcTicks"] = local.LastWriteTimeUtc.Ticks;
+            long length = local.Length,
+                ticks = local.LastWriteTimeUtc.Ticks;
+            string actual = TryFileHash(localPath);
+            local.Refresh();
             entry["sharedLength"] = shared.Length;
             entry["sharedLastWriteUtcTicks"] = shared.LastWriteTimeUtc.Ticks;
+            if (
+                !local.Exists
+                || local.Length != length
+                || local.LastWriteTimeUtc.Ticks != ticks
+                || !String.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase)
+            )
+                return;
+            entry["localLength"] = length;
+            entry["localLastWriteUtcTicks"] = ticks;
         }
         catch { }
     }
@@ -40,10 +58,12 @@ internal sealed partial class PortableStorage
     // Open file location keeps showing the system-folder file.
     private string ResolveEvidenceReadPath(string systemId, string relative, out string evidenceRoot)
     {
-        string path = ResolveEvidencePath(systemId, relative, out evidenceRoot);
+        // One read of the local evidence map serves both the path lookup and the committed-copy check.
+        var records = ReadLocalEvidenceMap(systemId);
+        string path = ResolveEvidencePathFromMap(systemId, relative, records, out evidenceRoot);
         if (!String.Equals(evidenceRoot, Root(systemId), StringComparison.OrdinalIgnoreCase))
             return path;
-        string local = CommittedLocalEvidenceCopy(systemId, relative);
+        string local = CommittedLocalEvidenceCopy(systemId, relative, records);
         if (local == null)
             return path;
         evidenceRoot = LocalWorkspaceRoot(systemId);
@@ -56,7 +76,11 @@ internal sealed partial class PortableStorage
     // the local copy's size or time changed) and the system-folder file still has the size and time Commit recorded,
     // so a later change to the system-folder file is read from there and never hidden. That check is one metadata
     // query; the file's contents are not read from the system folder.
-    private string CommittedLocalEvidenceCopy(string systemId, string relative)
+    private string CommittedLocalEvidenceCopy(
+        string systemId,
+        string relative,
+        Dictionary<string, Dictionary<string, object>> records
+    )
     {
         lock (mapGate)
             if (!heldLeases.ContainsKey(systemId))
@@ -65,7 +89,7 @@ internal sealed partial class PortableStorage
         {
             Dictionary<string, object> entry;
             if (
-                !ReadLocalEvidenceMap(systemId).TryGetValue((relative ?? "").Replace('\\', '/'), out entry)
+                !records.TryGetValue((relative ?? "").Replace('\\', '/'), out entry)
                 || Convert.ToBoolean(entry["pending"], CultureInfo.InvariantCulture)
                 || !entry.ContainsKey("publishedSha256")
             )

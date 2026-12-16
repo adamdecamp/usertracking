@@ -6572,6 +6572,7 @@ internal static class PortableStorageTests
         RunCommitCompletionReceipt(Path.GetDirectoryName(root));
         RunCommitCompletionReceiptTwoItems(Path.GetDirectoryName(root));
         RunCommittedEvidenceLocalRead(Path.GetDirectoryName(root));
+        RunCommittedEvidenceReceiptChecksLocalBytes(Path.GetDirectoryName(root));
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));
         RunOutlookIntakeSameName(Path.GetDirectoryName(root));
@@ -11262,6 +11263,13 @@ internal static class PortableStorageTests
                         "A recovered receipt must name the Complete copy it found; got: "
                             + (recovered == null ? "no record" : Convert.ToString(recovered["localPath"]))
                     );
+                    Assert(
+                        recovered.ContainsKey("localLength")
+                            && recovered.ContainsKey("localLastWriteUtcTicks")
+                            && recovered.ContainsKey("sharedLength")
+                            && recovered.ContainsKey("sharedLastWriteUtcTicks"),
+                        "A receipt rebuilt by recovery from a verified Complete copy must record both copies' sizes and times."
+                    );
                     string compressed = storage.CompressEvidence(systemId, canonical);
                     Assert(
                         compressed.Contains("\"alreadyCompleted\":true") && File.Exists(completeZip),
@@ -11584,6 +11592,77 @@ internal static class PortableStorageTests
                     "A Read-Only session must keep reading committed Documents from the system folder."
                 );
             }
+        }
+    }
+
+    // A Complete copy changed between the shared copy and Commit completion (same size, other bytes) must not be
+    // pinned by the receipt: its size and time are left out, so reads hash it again and use the system folder.
+    private static void RunCommittedEvidenceReceiptChecksLocalBytes(string parent)
+    {
+        const string name = "Doe_Jane_(GOV)_DoD_Cyber_Cert_03JAN2026.pdf";
+        byte[] pdf = Encoding.ASCII.GetBytes(
+            "%PDF-1.4\n% committed receipt local bytes\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+        );
+        string canonical = "Organizations/GOV/GOV DoD Cyber Cert/" + name,
+            relative = canonical + ".zip",
+            systemId = "committed-receipt-local-bytes",
+            shared;
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, systemId, out shared))
+        {
+            string organizationRoot = Path.Combine(storage.LocalWorkspacePath(systemId), "Organizations", "GOV"),
+                sharedZip = Path.Combine(shared, relative.Replace('/', Path.DirectorySeparatorChar));
+            File.WriteAllBytes(Path.Combine(organizationRoot, name), pdf);
+            storage.OrganizeEvidence(systemId, "Organizations/GOV/" + name, "DoD Cyber Cert");
+            storage.CompressEvidence(systemId, canonical);
+            string zipSha256 = Sha256(File.ReadAllBytes(LocalEvidenceFile(storage, systemId, relative)));
+            PortableStorage.BeforeCommittedCopyReceiptForTests = path =>
+            {
+                byte[] bytes = File.ReadAllBytes(path);
+                bytes[bytes.Length / 2] ^= 0x5A;
+                File.WriteAllBytes(path, bytes);
+            };
+            try
+            {
+                storage.PublishWorkspace(
+                    systemId,
+                    ChangedEvidenceRequest(
+                        new Dictionary<string, object>
+                        {
+                            { "kind", "DoD Cyber Cert" },
+                            { "filename", name + ".zip" },
+                            { "path", relative },
+                            { "sha256", zipSha256 },
+                        }
+                    )
+                );
+            }
+            finally
+            {
+                PortableStorage.BeforeCommittedCopyReceiptForTests = null;
+            }
+            byte[] committed = File.ReadAllBytes(sharedZip);
+            string completeZip = Path.Combine(organizationRoot, "GOV Complete", name + ".zip");
+            Assert(
+                File.Exists(completeZip)
+                    && File.ReadAllBytes(completeZip).Length == committed.Length
+                    && !File.ReadAllBytes(completeZip).SequenceEqual(committed),
+                "The fixture needs a same-size Complete copy whose bytes differ from the published bytes."
+            );
+            Dictionary<string, object> receipt = LocalEvidenceRecord(storage, systemId, relative);
+            Assert(
+                receipt != null
+                    && !Convert.ToBoolean(receipt["pending"])
+                    && !receipt.ContainsKey("localLength")
+                    && !receipt.ContainsKey("localLastWriteUtcTicks"),
+                "A receipt must not record the size and time of a Complete copy that no longer holds the published bytes."
+            );
+            Assert(
+                storage.ReadRelativeFile(systemId, relative).SequenceEqual(committed)
+                    && storage
+                        .VerifyStoredEvidence(systemId, "GOV", "DoD Cyber Cert", name + ".zip", zipSha256)
+                        .Contains("\"stored\":true"),
+                "A Complete copy changed before Commit completion must not be served; the system folder must be read."
+            );
         }
     }
 
