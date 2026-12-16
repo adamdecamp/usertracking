@@ -6,10 +6,13 @@ import {
   changedSinceRecordedLabel,
   changedVersionAuditLines,
   contentChangedFrom,
-  initiallyApprovedCandidateIds
+  contentRecheckDue,
+  initiallyApprovedCandidateIds,
+  recordedPdfRecheckKeys
 } from '../app/application/sync-changed-evidence.ts';
 import {createSyncDigests, digestOfCheckedBytes} from '../app/application/sync-file-digests.ts';
 import {sha256Bytes} from '../app/backup-utils.ts';
+import type {UserRecord} from '../app/domain/tracker-models.ts';
 import type {PendingSync, SyncCandidate} from '../app/tracker-workflow-types.ts';
 import {verifySyncProvenance} from '../app/provenance-utils.ts';
 import {applySyncArtifactProvenance} from '../app/workflow-utils.ts';
@@ -318,5 +321,98 @@ test('a browser-picked folder (no launcher) records a digest from the bytes it a
     page.split('await retryFile.arrayBuffer()').length - 1,
     1,
     'the browser scan still reads each file once'
+  );
+});
+
+test('a recorded .pdf with a SHA-256 is read on every Sync, so a later Sync flags it again', () => {
+  const other = 'Doe_Jane_(EXA)_User_Agreement_01JAN2026.pdf',
+    superseded = 'Sample_Alex_(EXA)_DoD_Cyber_Cert_01JAN2025.pdf',
+    record = (id: string, artifacts: UserRecord['artifacts'], roles = ['General']): UserRecord => ({
+      id,
+      systemId: 'sys-a',
+      organization: 'EXA',
+      affiliatedOrganizations: [],
+      last: 'Sample',
+      first: 'Alex',
+      middle: '',
+      email: `${id}@example.test`,
+      disabled: false,
+      roles,
+      privilegedUsernames: [],
+      privilegedTypes: [],
+      artifacts
+    }),
+    keys = recordedPdfRecheckKeys([
+      record('u1', [
+        {kind: 'DoD Cyber Cert', filename: superseded, sha256: recorded},
+        {kind: 'DoD Cyber Cert', filename: pdf, sha256: recorded}
+      ]),
+      record('u2', [{kind: 'User Agreement', filename: `${other}.zip`, sha256: recorded}]),
+      record('u3', [{kind: 'SAAR', filename: 'Doe_Jane_(EXA)_SAAR_01JAN2026.pdf'}]),
+      record(
+        'u4',
+        [{kind: '8140 Cert Memo', filename: 'Doe_Jane_(EXA)_8140_Cert_Memo_01JAN2026.pdf', sha256: 'bad'}],
+        ['Privileged']
+      )
+    ]);
+  assert.equal(contentRecheckDue(keys, 'sys-a', pdf), true, 'the newest recorded .pdf with a SHA-256 is read');
+  assert.equal(
+    contentRecheckDue(keys, 'sys-a', `REWORK_${pdf}`),
+    true,
+    'a marked file is read under its unmarked name, as Sync matches it'
+  );
+  assert.equal(
+    contentRecheckDue(keys, 'sys-a', superseded),
+    true,
+    'an older record is read too, because it becomes the newest if a newer record is archived during the Sync'
+  );
+  assert.equal(
+    contentRecheckDue(keys, 'sys-a', pdf.toLowerCase()),
+    false,
+    'a name that differs only in case is not the exact filename Sync flags, so it is not read'
+  );
+  assert.equal(contentRecheckDue(keys, 'sys-b', pdf), false, 'a record in another system does not force a read');
+  assert.equal(contentRecheckDue(keys, 'sys-a', other), false, 'a .pdf.zip record does not force a read');
+  assert.equal(contentRecheckDue(keys, 'sys-a', `${other}.zip`), false, 'nor does the .pdf.zip file itself');
+  assert.equal(
+    contentRecheckDue(keys, 'sys-a', 'Doe_Jane_(EXA)_SAAR_01JAN2026.pdf'),
+    false,
+    'a record without a SHA-256 cannot be flagged, so it is not read'
+  );
+  assert.equal(
+    contentRecheckDue(keys, 'sys-a', 'Doe_Jane_(EXA)_8140_Cert_Memo_01JAN2026.pdf'),
+    false,
+    'a record with an invalid SHA-256 is not read'
+  );
+  assert.equal(
+    contentRecheckDue(keys, 'sys-a', 'Roe_Sam_(EXA)_DoD_Cyber_Cert_01JAN2026.pdf'),
+    false,
+    'an unrecorded unchanged file is still skipped'
+  );
+
+  // Second Sync: the launcher reports the file unchanged. It is not skipped, so the content check records a digest
+  // and the row is flagged again.
+  const second = createSyncDigests(),
+    path = 'Organizations/EXA/DoD Cyber Cert/' + pdf,
+    unchangedItem = {unchanged: true, encryptedPdf: false},
+    skip = unchangedItem.unchanged && !unchangedItem.encryptedPdf && !contentRecheckDue(keys, 'sys-a', pdf);
+  assert.equal(skip, false, 'the unchanged recorded .pdf is content-checked');
+  if (!skip) second.record(path, digest(changed));
+  assert.deepEqual(contentChangedFrom({filename: pdf, sha256: recorded}, second.find({path})), {
+    recordedSha256: recorded
+  });
+
+  assert.ok(
+    page.includes('const recordedPdfs=useMemo(()=>recordedPdfRecheckKeys(users),[users]);') &&
+      page.includes(
+        '!signatureCheckDue(recordedEvidence,dir.systemId,cleanName,cleanPath)&&!contentRecheckDue(recordedPdfs,dir.systemId,cleanName),'
+      ),
+    'the launcher Sync does not skip an unchanged file named like a recorded .pdf'
+  );
+  assert.ok(
+    page.includes(
+      'syncIndexEntryMatches(previous,current)&&!contentRecheckDue(recordedPdfs,effectiveSelected,cleanName);'
+    ),
+    'the browser Sync does not use its cache for a file named like a recorded .pdf'
   );
 });

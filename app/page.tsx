@@ -157,7 +157,12 @@ import {saarEmailAdmission} from './saar-ingest-utils';
 import {type SaarReadResult} from './application/saar-reader';
 import {saarReadFromFields} from './application/saar-read-result';
 import {createSyncDigests, digestOfCheckedBytes, type FileDigest} from './application/sync-file-digests';
-import {changedVersionAuditLines, contentChangedFrom} from './application/sync-changed-evidence';
+import {
+  changedVersionAuditLines,
+  contentChangedFrom,
+  contentRecheckDue,
+  recordedPdfRecheckKeys
+} from './application/sync-changed-evidence';
 import {
   accessModeCanWrite,
   automaticSaveAllowed,
@@ -1326,6 +1331,8 @@ export default function Home() {
     );
   // Evidence already recorded for a user stays accepted; Sync applies the digital-signature rule only to new User Agreements and 8140 Cert Memos.
   const recordedEvidence = useMemo(() => recordedEvidenceKeys(users), [users]);
+  // Recorded .pdf files are read on every Sync so a "Changed since recorded" row keeps coming back until resolved.
+  const recordedPdfs = useMemo(() => recordedPdfRecheckKeys(users), [users]);
   // What each file's content check learned during the current Sync, so its analysis does not read the same file from the share again.
   const syncDigests = useRef(createSyncDigests());
   /** A SAAR's fields from this Sync's content check when they are known; otherwise the file is read as before. */
@@ -2807,7 +2814,8 @@ export default function Home() {
             skip =
               !!item.unchanged &&
               !item.encryptedPdf &&
-              !signatureCheckDue(recordedEvidence, dir.systemId, cleanName, cleanPath),
+              !signatureCheckDue(recordedEvidence, dir.systemId, cleanName, cleanPath) &&
+              !contentRecheckDue(recordedPdfs, dir.systemId, cleanName),
             check =
               !insideArchiveTree(cleanPath) &&
               !insidePermanentSaarArchive(cleanPath) &&
@@ -2970,7 +2978,11 @@ export default function Home() {
             },
             previous = browserCache.previous.get(syncIndexKey(path)),
             reworkEvidence = insideOrganizationRework(path),
-            cached = !(legacyImport && reworkEvidence) && !!previous && syncIndexEntryMatches(previous, current);
+            cached =
+              !(legacyImport && reworkEvidence) &&
+              !!previous &&
+              syncIndexEntryMatches(previous, current) &&
+              !contentRecheckDue(recordedPdfs, effectiveSelected, cleanName);
           let checkedDigest: FileDigest | undefined;
           if (!supportedEvidence) {
             browserCache.ignored++;
