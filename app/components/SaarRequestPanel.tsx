@@ -356,7 +356,8 @@ export function SaarRequestPanel({
         return (
           <>
             <p className="hint">
-              File the completed SAAR on the user record. Saving it there brings you back here and closes this request.
+              File the completed SAAR on the user record. Saving it there brings you back here; the request closes once
+              the filed SAAR is on the record.
             </p>
             <div className="directory-actions">
               {onFile && (
@@ -387,7 +388,8 @@ export function SaarRequestPanel({
                 : 'This email carries only this SAAR.'}
             </p>
             <div className="directory-actions">
-              <label>
+              {/* The To lives on in the SAAR Requests window when this step goes, so it never counts as unsaved. */}
+              <label data-ignore-unsaved>
                 <span>To</span>
                 <input
                   type="email"
@@ -472,8 +474,8 @@ export function SaarRequestPanel({
         {request.userId ? '' : ' · New person (no user record)'}
       </p>
       <p className="hint">
-        {request.accountType === 'Privileged' ? `Privileged (${request.privilegedTypes.join(', ')})` : 'General'} ·
-        Account created by{' '}
+        {request.accountType}
+        {request.privilegedTypes.length ? ` (${request.privilegedTypes.join(', ')})` : ''} · Account created by{' '}
         {request.delegatedTo
           ? `${request.delegatedTo.organization} (account creator: ${request.delegatedTo.email})`
           : 'the system owner'}

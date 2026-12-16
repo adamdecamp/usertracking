@@ -69,7 +69,8 @@ export function SaarAccountCreationDrafts({
               <span className="hint"> (about {Math.max(0.1, batch.bytes / 1048576).toFixed(1)} MB)</span>
             )}
             <span className="directory-actions">
-              <label>
+              {/* The To lives on in the SAAR Requests window when this list goes, so it never counts as unsaved. */}
+              <label data-ignore-unsaved>
                 <span>To</span>
                 <input
                   type="email"

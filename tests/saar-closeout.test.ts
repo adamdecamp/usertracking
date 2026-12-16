@@ -267,6 +267,12 @@ test('Full Access files the completed SAAR through Add User or the user update, 
     panel,
     /case 'closeOut':return <><p className="hint">The completed SAAR is filed on the user record\.<\/p><div className="directory-actions"><button type="button" className="primary" disabled=\{off\} onClick=\{onCloseOut\}>Close Out<\/button>/
   );
+  // Saving the user record only brings the operator back; the request closes once the filed SAAR is found on it.
+  assert.match(
+    panel,
+    /<p className="hint">File the completed SAAR on the user record\. Saving it there brings you back here; the request closes once the filed SAAR is on the record\.<\/p>/
+  );
+  assert.doesNotMatch(panel, /brings you back here and closes this request/);
   assert.match(
     panel,
     /\{onFile&&<button type="button" className="primary" disabled=\{off\} onClick=\{onFile\}>\{next\.userRecord\?'File on User Record…':'Add User and File SAAR…'\}<\/button>\}/

@@ -146,6 +146,11 @@ test('the list has three columns, selects a request by its name, and has no othe
     list,
     /<small>\{request\.person\.organization\}\{panes\?` · \$\{request\.person\.email\}`:''\}<\/small>/
   );
+  // An ended request waits on nobody: under Waiting On it shows Closed or Cancelled with the date, as the panel does.
+  assert.match(
+    list,
+    /<td>\{waitingOn\(request\)\}\{panes&&request\.status!=='open'&&request\.ended\?` \$\{new Date\(request\.ended\)\.toLocaleDateString\(\)\}`:''\}<\/td>/
+  );
   const table = list.slice(list.indexOf('<table className="saar-request-table">'), list.indexOf('</table>'));
   assert.equal((table.match(/<button/g) ?? []).length, 1, 'the Person button is the only one in the list');
   assert.doesNotMatch(list, /saar-request-route|SaarRequestActions|aria-pressed/);
@@ -155,7 +160,12 @@ test('the list has three columns, selects a request by its name, and has no othe
 });
 
 test('selecting a request moves the keyboard to its panel; Back to Overview returns it to the name', () => {
-  assert.match(list, /const select=\(id:string\)=>showRequest\(id,\(\)=>panelHeading\.current\);/);
+  // Choosing the request already shown only moves the keyboard: its typed fields stay unsaved and no focus is left
+  // pending for a later render, in the middle of typing.
+  assert.match(
+    list,
+    /const select=\(id:string\)=>\{if\(id===selectedId\)\{panelHeading\.current\?\.focus\(\);return\}showRequest\(id,\(\)=>panelHeading\.current\)\};/
+  );
   assert.match(
     list,
     /useEffect\(\(\)=>\{const target=focusAfterRender\.current;if\(!target\)return;focusAfterRender\.current=undefined;target\(\)\?\.focus\(\)\}\);/
@@ -202,6 +212,21 @@ test('the request panel: one next step, its To with the Organization contacts, a
     panel,
     /value=\{address\}[^>]*onChange=\{event=>accountCreation\.setToFor\(batch,followUp,event\.target\.value\)\}/
   );
+  // The To lives in the hook, so neither the overview's nor the panel's To counts as unsaved when its step goes.
+  assert.match(
+    panel,
+    /<label data-ignore-unsaved><span>To<\/span><input type="email" aria-label=\{`\$\{followUp\?'Follow-up':'Account creator'\} email for \$\{label\}`\}/
+  );
+  assert.match(
+    drafts,
+    /<label data-ignore-unsaved><span>To<\/span><input type="email" aria-label=\{`\$\{followUp\?'Follow-up':'Account creator'\} email for \$\{target\}`\}/
+  );
+  // A Privileged request whose types were not read says Privileged, not "Privileged ()".
+  assert.match(
+    panel,
+    /\{request\.accountType\}\{request\.privilegedTypes\.length\?` \(\$\{request\.privilegedTypes\.join\(', '\)\}\)`:''\} · Account created by /
+  );
+  assert.doesNotMatch(panel, /`Privileged \(\$\{/);
   assert.match(panel, /run\('batch',\(\)=>accountCreation\.prepare\(batch,followUp\)\)/);
   assert.match(
     panel,

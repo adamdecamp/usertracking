@@ -296,7 +296,15 @@ export function SaarRequests({
     markSaved(panelArea.current?.querySelector('.saar-request-panel'));
     setSelectedId(undefined);
   };
-  const select = (id: string) => showRequest(id, () => panelHeading.current);
+  // Choosing the request already shown only moves the keyboard: its typed fields stay unsaved, and no render is due
+  // to run a pending focus later, in the middle of typing.
+  const select = (id: string) => {
+    if (id === selectedId) {
+      panelHeading.current?.focus();
+      return;
+    }
+    showRequest(id, () => panelHeading.current);
+  };
   const back = () => {
     const id = selectedId;
     showRequest(
@@ -1070,7 +1078,13 @@ export function SaarRequests({
                           {panes ? ` · ${request.person.email}` : ''}
                         </small>
                       </th>
-                      <td>{waitingOn(request)}</td>
+                      {/* An ended request waits on nobody: under Waiting On it shows when it ended, as the panel does. */}
+                      <td>
+                        {waitingOn(request)}
+                        {panes && request.status !== 'open' && request.ended
+                          ? ` ${new Date(request.ended).toLocaleDateString()}`
+                          : ''}
+                      </td>
                       <td>
                         {request.status === 'open' ? daysAtSaarStage(request, today) : '—'}
                         {followUpShown(request) && (
