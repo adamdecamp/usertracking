@@ -7844,7 +7844,13 @@ export default function Home() {
           closeDisabled={restoreSaving}
           backdropClassName={modal === 'evidence' ? 'evidence-backdrop' : ''}
           contentClassName={
-            modal === 'evidence' ? 'evidence-modal' : modal === 'renamer' ? 'evidence-modal renamer-modal' : ''
+            modal === 'evidence'
+              ? 'evidence-modal'
+              : modal === 'renamer'
+                ? 'evidence-modal renamer-modal'
+                : modal === 'saar-requests'
+                  ? 'saar-modal'
+                  : ''
           }
         >
           {system && (

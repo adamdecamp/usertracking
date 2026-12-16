@@ -42,13 +42,17 @@ export async function addReturnedSaars(
           file: name,
           added: false,
           message:
-            'has no official email on the form, so it cannot be matched. Add it from the request with Add Returned Copy.'
+            'has no official email on the form, so it cannot be matched. Add it from the request with Add Signed Copy.'
         });
         continue;
       }
       const request = openSaarRequestFor(current, copy.email);
       if (!request) {
-        outcomes.push({file: name, added: false, message: `is for ${copy.email}, who has no open SAAR request.`});
+        outcomes.push({
+          file: name,
+          added: false,
+          message: `is for ${copy.email}, who has no open SAAR request. Use Start from Signed SAARs for it.`
+        });
         continue;
       }
       const sha256 = await sha256Bytes(file.bytes);

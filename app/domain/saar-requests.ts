@@ -410,20 +410,31 @@ export function saarFollowUpDue(request: SaarRequest, now: Date): boolean {
 
 export type SaarQueueLine = {waitingOn: string; count: number; oldestDays: number; followUps: number};
 
-/** Open requests grouped by who they wait on, longest wait first, for the tracker's summary line. */
+/**
+ * Open requests grouped by who they wait on, longest wait first, for the tracker's summary line. A window that words a
+ * request's status or its follow-up differently passes its own, so the summary matches the list beside it.
+ */
 export function saarQueueSummary(
   requests: readonly SaarRequest[],
   now: Date,
-  stageLabel: (stage: SaarStageKey) => string
+  stageLabel: (stage: SaarStageKey) => string,
+  wording: {
+    waitingOn?: ((request: SaarRequest) => string) | undefined;
+    followUpDue?: ((request: SaarRequest) => boolean) | undefined;
+  } = {}
 ): SaarQueueLine[] {
+  const {
+    waitingOn: waitingOnFor = (request: SaarRequest) => saarRequestWaitingOn(request, stageLabel),
+    followUpDue = (request: SaarRequest) => saarFollowUpDue(request, now)
+  } = wording;
   const lines = new Map<string, SaarQueueLine>();
   for (const request of requests) {
     if (request.status !== 'open') continue;
-    const waitingOn = saarRequestWaitingOn(request, stageLabel),
+    const waitingOn = waitingOnFor(request),
       line = lines.get(waitingOn) ?? {waitingOn, count: 0, oldestDays: 0, followUps: 0};
     line.count += 1;
     line.oldestDays = Math.max(line.oldestDays, daysAtSaarStage(request, now));
-    if (saarFollowUpDue(request, now)) line.followUps += 1;
+    if (followUpDue(request)) line.followUps += 1;
     lines.set(waitingOn, line);
   }
   return [...lines.values()].sort(

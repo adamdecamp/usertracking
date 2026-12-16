@@ -229,7 +229,7 @@ test('starting from a received SAAR keeps it as the first copy and waits on the 
       actor,
       filename: 'again.pdf'
     }),
-    /already has an open SAAR request\. Add this PDF to that request with Add Returned Copy/
+    /already has an open SAAR request\. Add this PDF to that request with Add Signed Copy instead\./
   );
   await assert.rejects(
     startFromReceivedSaar(send, {...input, person: {...input.person, email: 'other@example.test'}}, read, [], {
@@ -323,7 +323,7 @@ test('Full Access starts from a received SAAR and sends for account creation in 
     actions = readSource(new URL('../app/components/SaarRequestActions.tsx', import.meta.url), 'utf8');
   assert.match(
     list,
-    /\{canWrite&&send&&!draft&&<><input ref=\{receivedInput\} type="file"[^>]*aria-label="Start from Received SAAR" disabled=\{busy\|\|!templates\}[\s\S]*?\/><button type="button" disabled=\{busy\|\|!templates\}[\s\S]*?onClick=\{\(\)=>receivedInput\.current\?\.click\(\)\}>Start from Received SAAR…<\/button><\/>\}/
+    /\{canWrite&&send&&!draft&&<><input ref=\{receivedInput\} type="file"[^>]*aria-label="Start from Signed SAARs" disabled=\{busy\|\|!templates\}[\s\S]*?\/><button type="button" disabled=\{busy\|\|!templates\}[\s\S]*?onClick=\{\(\)=>receivedInput\.current\?\.click\(\)\}>Start from Signed SAARs…<\/button><\/>\}/
   );
   for (const source of [
     list,
@@ -334,7 +334,7 @@ test('Full Access starts from a received SAAR and sends for account creation in 
   assert.match(list, /readOnly=\{!!received\}/, 'the official email stays the one on the form');
   assert.match(
     actions,
-    /\?followUp\?'Follow Up on Account Creation':request\.delegatedTo\?`Send to \$\{request\.delegatedTo\.organization\} for Account Creation`:'Send for Account Creation'/
+    /stage==='accountCreated'\?followUp\?'Draft Account Creation Follow-up':request\.delegatedTo\?`Draft Email to \$\{request\.delegatedTo\.organization\} for Account Creation`:'Draft Account Creation Email'/
   );
   assert.match(actions, /className=\{handOff\?'primary':undefined\}/);
 });

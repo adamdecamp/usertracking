@@ -54,7 +54,7 @@ export async function readReceivedSaarBatch(
           file: name,
           received,
           include: false,
-          problem: `${saarRequestLabel(open)} already has an open SAAR request. Use Add Returned SAARs for this file.`
+          problem: `${saarRequestLabel(open)} already has an open SAAR request. Use Add Signed Copies for this file.`
         });
         continue;
       }

@@ -255,7 +255,7 @@ test('Full Access files the completed SAAR through Add User or the user update, 
     modal = readSource(new URL('../app/components/UserModal.tsx', import.meta.url), 'utf8');
   assert.match(
     list,
-    /\{canWrite&&<td>\{request\.status==='open'&&request\.stage==='complete'&&\(saarCloseOutEvidence\(request,users,system\.id\)\?<button[\s\S]*?onClick=\{\(\)=>void closeOut\(request\)\}>Close Out<\/button>:\(?send&&onFileCompletedSaar&&completedSaarCopy\(request\)&&<button[\s\S]*?>File Completed SAAR…<\/button>\)?\)\}/
+    /\{canWrite&&<td>\{request\.status==='open'&&request\.stage==='complete'&&\(saarCloseOutEvidence\(request,users,system\.id\)\?<button[\s\S]*?onClick=\{\(\)=>void closeOut\(request\)\}>Close Out<\/button>:\(?send&&onFileCompletedSaar&&completedSaarCopy\(request\)&&<button[\s\S]*?>\{saarRequestUser\(request,users,system\.id\)\?'File on User Record…':'Add User and File SAAR…'\}<\/button>\)?\)\}/
   );
   assert.match(
     page,
@@ -305,7 +305,7 @@ test('a completed request keeps returned copies and history but has nothing left
   const actions = readSource(new URL('../app/components/SaarRequestActions.tsx', import.meta.url), 'utf8');
   assert.match(
     actions,
-    /\{request\.stage!=='complete'&&<>\s*<label><span>Stage<\/span>[\s\S]*?\{draftLabel\}<\/button>\s*<\/>\}/
+    /\{request\.stage!=='complete'&&<>\s*<label><span>Stage<\/span>[\s\S]*?\{busy==='draft'\?'Preparing…':draftLabel\}<\/button>\s*<\/>\}/
   );
 });
 
