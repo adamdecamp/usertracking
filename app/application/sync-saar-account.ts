@@ -5,7 +5,6 @@ import {
   evidenceFilenamePassesStorageGate,
   filenameMatchesKind
 } from '../filename-utils.ts';
-import type {SyncCandidate} from '../tracker-workflow-types.ts';
 
 /**
  * DISABLED SAARs that this Sync's Archive preflight moved to a SAAR Archive from an organization folder. Sync's
