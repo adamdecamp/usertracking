@@ -24,6 +24,7 @@ import {
   sentOnBehalf
 } from '../app/application/outlook-intake.ts';
 import {readPageSource} from './page-source.ts';
+import {elementAt} from './support/defined.ts';
 
 const users = [
   {systemId: 's1', email: ' Vivian.Shaw@Example.mil ', last: 'Shaw', first: 'Vivian'},
@@ -197,8 +198,10 @@ test('Needs Attention responses are decoded strictly', () => {
   );
   assert.throws(() => decodeOutlookHeldList({...list, held: [{...list.held[0], id: '../x'}]}), /Needs Attention id/);
   assert.equal(
-    decodeOutlookIntakeResult({...result, skipped: [{...skipped, held: '0123456789abcdef0123456789abcdef'}]}).skipped[0]
-      .held,
+    elementAt(
+      decodeOutlookIntakeResult({...result, skipped: [{...skipped, held: '0123456789abcdef0123456789abcdef'}]}).skipped,
+      0
+    ).held,
     '0123456789abcdef0123456789abcdef'
   );
 });
@@ -406,7 +409,7 @@ test('PDFs already recorded in the database are reported separately and never co
   };
   const decoded = decodeOutlookIntakeResult({...result, alreadyRecorded: 1, skipped: [skipped, duplicate]});
   assert.equal(decoded.alreadyRecorded, 1);
-  assert.equal(decoded.skipped[1].recorded, true);
+  assert.equal(elementAt(decoded.skipped, 1).recorded, true);
   assert.equal(
     decodeOutlookIntakeResult({...result, alreadyRecorded: undefined}).alreadyRecorded,
     0,
@@ -434,7 +437,7 @@ test('PDFs already waiting for Sync, held in Needs Attention, or copied earlier 
   };
   const decoded = decodeOutlookIntakeResult({...result, duplicates: 1, skipped: [skipped, duplicate]});
   assert.equal(decoded.duplicates, 1);
-  assert.equal(decoded.skipped[1].duplicate, true);
+  assert.equal(elementAt(decoded.skipped, 1).duplicate, true);
   assert.equal(
     decodeOutlookIntakeResult({...result, duplicates: undefined}).duplicates,
     0,

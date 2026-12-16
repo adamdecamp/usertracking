@@ -82,6 +82,11 @@ export async function runEvidenceMoveBatches<Item, Value>(
       const failure = asError(error);
       outcomes = batch.map(() => ({ok: false, error: failure}));
     }
-    for (const [offset, item] of batch.entries()) await onOutcome(item, outcomes[offset], start + offset);
+    for (const [offset, item] of batch.entries()) {
+      // Both paths above leave exactly one outcome per item in the batch.
+      const outcome = outcomes[offset];
+      if (outcome === undefined) throw new Error('The evidence batch result count does not match the request.');
+      await onOutcome(item, outcome, start + offset);
+    }
   }
 }

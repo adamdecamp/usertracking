@@ -21,7 +21,10 @@ const notAnAction = (action: string) => /^ERROR:|LOG OFF|SESSION END|APPLICATION
 // Only the action's name, before its details, is classified: details such as "12 users" or "evidence files
 // excluded" would otherwise count an export as a user change. Exports and drafts are checked before user changes
 // so that "EXPORT FILTERED USER DIRECTORY CSV" counts as a report. The launcher's PortableLastLogon.cs matches this.
-const actionName = (action: string) => action.split(':')[0];
+const actionName = (action: string) => {
+  const end = action.indexOf(':');
+  return end === -1 ? action : action.slice(0, end);
+};
 
 function classify(record: LastLogonRecord, action: string) {
   record.actionCount++;

@@ -163,6 +163,8 @@ export type OutlookHeldDraft = {
 };
 type DraftUser = IntakeUser & {id: string; organization: string; privilegedTypes: readonly string[]};
 
+/** The one item of a one-item list; undefined for any other length. */
+const onlyItem = <T>(items: readonly T[]) => (items.length === 1 ? items[0] : undefined);
 const isoDate = (date: Date | undefined) => (date ? date.toISOString().slice(0, 10) : '');
 
 /** Prefills the correction from the filename and sender so the operator usually changes only the field that failed. */
@@ -198,10 +200,7 @@ export function outlookHeldDraft(
     kind,
     date: isoDate(parseDate(item.filename)),
     role,
-    privilegedType:
-      role !== 'PRIV'
-        ? ''
-        : (label?.privilegedType ?? (user?.privilegedTypes.length === 1 ? user.privilegedTypes[0] : ''))
+    privilegedType: role !== 'PRIV' ? '' : (label?.privilegedType ?? onlyItem(user?.privilegedTypes ?? []) ?? '')
   };
 }
 

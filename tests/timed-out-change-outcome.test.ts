@@ -6,6 +6,7 @@ import {
   timedOutChangeConfirmationMs
 } from '../app/infrastructure/portable-storage-request.ts';
 import {PortableRequestTimeoutError} from '../app/portable-request-utils.ts';
+import {defined} from './support/defined.ts';
 
 // A save that times out may still be applied by the launcher later. The page keeps asking for two minutes, returns
 // the saved result when it arrives, and otherwise says plainly whether anything was saved.
@@ -82,10 +83,11 @@ test('a timed-out read or lease step says nothing was saved', async () => {
   const original = globalThis.fetch;
   globalThis.fetch = async (_input, init) => stuck(init?.signal);
   try {
-    for (const [action, method] of [
+    const steps: [action: string, method: string][] = [
       ['lease-acquire?session=s1', 'POST'],
       ['sync-job', 'GET']
-    ])
+    ];
+    for (const [action, method] of steps)
       await assert.rejects(request(action, method), (error: unknown) => {
         assert.ok(error instanceof PortableRequestTimeoutError);
         assert.match(error.message, /within \d+ seconds\. Nothing was saved, so it is safe to try again\.$/);
@@ -125,5 +127,9 @@ test('quick launcher steps get short limits and are retried on a fresh request',
 test('writes and long work keep their own limits', () => {
   for (const stage of ['lease-release', 'workspace-status', 'state-commit', 'evidence', 'workspace-publish'])
     assert.equal(Object.hasOwn(quickStepTimeouts, stage), false, stage);
-  assert.equal(quickStepTimeouts.organizations.method, 'GET', 'creating an organization is not a quick step');
+  assert.equal(
+    defined(quickStepTimeouts.organizations, 'the organizations limit').method,
+    'GET',
+    'creating an organization is not a quick step'
+  );
 });

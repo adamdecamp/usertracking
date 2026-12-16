@@ -20,7 +20,8 @@ export const trendCollapsedStorageKey = 'isut-trend-collapsed';
 const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const longDate = (date: string) => {
   const [year, month, day] = date.split('-').map(Number);
-  return `${monthNames[month - 1]} ${day}, ${year}`;
+  // A month missing from a malformed date still becomes NaN here, exactly as an undefined month always did.
+  return `${monthNames[(month ?? NaN) - 1]} ${day}, ${year}`;
 };
 const dateOfDay = (day: number) => new Date(day * 86_400_000).toISOString().slice(0, 10);
 const describe = (point: TrendPoint) =>
@@ -94,8 +95,10 @@ export function ComplianceTrendChart({
   for (let day = startDay; day <= endDay; day++) {
     const date = dateOfDay(day);
     if (date.endsWith('-01')) {
-      const month = Number(date.slice(5, 7));
-      monthTicks.push({day, label: month === 1 ? `Jan ${date.slice(0, 4)}` : monthNames[month - 1]});
+      // An ISO date's month is always 01-12, so it always names a month.
+      const month = Number(date.slice(5, 7)),
+        label = month === 1 ? `Jan ${date.slice(0, 4)}` : monthNames[month - 1];
+      if (label !== undefined) monthTicks.push({day, label});
     }
   }
   // Fewer month labels in a narrow drawing, so they never run into each other.
@@ -115,7 +118,9 @@ export function ComplianceTrendChart({
     event.preventDefault();
     const current = plotted.findIndex(item => item.index === (selected ?? latest!.index)),
       next = Math.max(0, Math.min(plotted.length - 1, current + (event.key === 'ArrowLeft' ? -1 : 1)));
-    setSelected(plotted[next].index);
+    // next is clamped to the plotted points, and there is at least one.
+    const target = plotted[next];
+    if (target) setSelected(target.index);
   }
   const historyNote = statusFile
     ? 'An Organization Status File holds today’s status only, so this chart has no history.'

@@ -278,6 +278,15 @@ export async function reconcilePortablePdfEvidenceWrite(
   }
   return null;
 }
+/**
+ * The item at an index the caller has already shown to be in range (a loop index, or a batch result index checked
+ * against the request length). It throws where an out-of-range read would have failed on its first property access.
+ */
+function itemAt<T>(items: readonly T[], index: number): T {
+  const item = items[index];
+  if (item === undefined) throw new Error(`Internal error: no item at index ${index} of ${items.length}.`);
+  return item;
+}
 /** A problem reading the chosen file itself (not a PDF, damaged) is reported as an input problem. */
 const asInputError = <T>(read: () => T): T => {
   try {
@@ -1024,13 +1033,13 @@ export async function restoreActiveArchivedEvidence(
           )
             verified.push(candidate);
         }
-        if (!verified.length) continue;
+        const [candidate] = verified;
+        if (candidate === undefined) continue;
         if (verified.length > 1)
           throw new Error(
             'More than one archived file matches this active evidence association. Resolve the duplicate in Clean Up before recovery.'
           );
-        const candidate = verified[0],
-          scope = await browserOrganizationScope(root, item.organization),
+        const scope = await browserOrganizationScope(root, item.organization),
           folder = organizationArtifactStorageFolder(item.kind, item.organization);
         if (!folder) throw new Error('The associated evidence document type is invalid.');
         const directory = await scope.directory.getDirectoryHandle(folder, {create: true}),
@@ -1569,7 +1578,7 @@ export async function organizeEvidenceBatch(
       portableMoveResult(
         root,
         {path: value.organized, collision: value.collision, existing: value.existing},
-        moves[index].candidate.filename
+        itemAt(moves, index).candidate.filename
       )
   );
 }
@@ -1603,13 +1612,15 @@ export async function normalizeEvidenceDateBatch(
         portableMoveResult(
           root,
           {path: value.renamed, collision: value.collision, existing: value.existing},
-          valid[index].target
+          itemAt(valid, index).target
         )
     );
   }
   let next = 0;
   return prepared.map((item): EvidenceMoveOutcome<EvidenceRenameResult> =>
-    item ? sent[next++] : {ok: false, error: new Error('The normalized evidence filename is invalid or too long.')}
+    item
+      ? itemAt(sent, next++)
+      : {ok: false, error: new Error('The normalized evidence filename is invalid or too long.')}
   );
 }
 export async function resolveEvidenceCollision(
@@ -1728,7 +1739,10 @@ export async function archiveFlattenedSaars(
         return {item, error: errorDetail(error, 'The SAAR form structure could not be classified.')};
       }
     },
-    {signal, onCompleted: (completed, total, index) => onProgress?.(completed, total, candidates[index].filename)}
+    {
+      signal,
+      onCompleted: (completed, total, index) => onProgress?.(completed, total, itemAt(candidates, index).filename)
+    }
   );
   for (const classification of classifications) {
     throwIfSyncCancelled(signal);
@@ -1919,11 +1933,12 @@ export async function refreshEvidenceLocations(
         },
         {
           signal,
-          onCompleted: (completed, _total, index) => onProgress?.(before + completed, undefined, files[index].filename)
+          onCompleted: (completed, _total, index) =>
+            onProgress?.(before + completed, undefined, itemAt(files, index).filename)
         }
       );
     for (const [index, {path, filename, ref}] of files.entries()) {
-      const read = metadata[index];
+      const read = itemAt(metadata, index);
       if ('error' in read) rejected.push({filename, path, ref, reason: read.error});
       else evidence.push({id: path, path, filename, ref, size: read.size, lastModifiedUnixMs: read.lastModifiedUnixMs});
     }
@@ -2027,24 +2042,24 @@ export async function archiveArtifactsBatch(
   artifacts: Artifact[]
 ): Promise<EvidenceMoveOutcome<string>[]> {
   const located = await settleEach(artifacts, artifact => artifactEvidenceReference(root, owner, artifact)),
-    ready = located.flatMap((item, index) =>
-      item.ok
-        ? [
-            {
-              index,
-              candidate: {
-                id: `commit:${owner.id}:${item.value.path}`,
-                userId: owner.id,
-                kind: artifacts[index].kind,
-                filename: artifacts[index].filename,
-                path: item.value.path,
-                currentFilename: artifacts[index].filename,
-                ref: item.value.ref
-              }
-            }
-          ]
-        : []
-    );
+    ready = located.flatMap((item, index) => {
+      if (!item.ok) return [];
+      const artifact = itemAt(artifacts, index);
+      return [
+        {
+          index,
+          candidate: {
+            id: `commit:${owner.id}:${item.value.path}`,
+            userId: owner.id,
+            kind: artifact.kind,
+            filename: artifact.filename,
+            path: item.value.path,
+            currentFilename: artifact.filename,
+            ref: item.value.ref
+          }
+        }
+      ];
+    });
   const outcomes: EvidenceMoveOutcome<string>[] = located.map(item =>
     item.ok ? {ok: false, error: new Error('The file was not archived.')} : {ok: false, error: item.error}
   );

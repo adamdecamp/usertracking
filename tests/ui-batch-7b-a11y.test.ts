@@ -42,7 +42,7 @@ test('a toolbar menu hands focus to its own button before it closes', () => {
 
 test('save and send confirmations are live lines that are always on the page', () => {
   assert.match(component('StatusLine.tsx'), /<p className=\{className\} aria-live="polite">\{message\|\|''\}<\/p>/);
-  for (const [name, use] of [
+  const statusLines: [name: string, use: string][] = [
     ['UserModal.tsx', '<StatusLine message={notificationStatus}/>'],
     ['OrganizationStatusModal.tsx', '<StatusLine message={message}/>'],
     ['AllUsersEmail.tsx', '<StatusLine message={status}/>'],
@@ -51,7 +51,8 @@ test('save and send confirmations are live lines that are always on the page', (
     ['EvidenceUnarchiveModal.tsx', '<StatusLine message={message}/>'],
     ['OperationalPanels.tsx', '<StatusLine message={reportStatus}/>'],
     ['SaarRequests.tsx', '<StatusLine className="hint" message={message}/>']
-  ]) {
+  ];
+  for (const [name, use] of statusLines) {
     const source = component(name);
     assert.ok(source.includes(use), name);
     assert.doesNotMatch(source, /&&<p className="renamer-message" aria-live="polite">/, name);

@@ -6,6 +6,7 @@ import {userNextSteps} from '../app/application/user-next-steps.ts';
 import type {Artifact, UserRecord} from '../app/domain/tracker-models.ts';
 import {readPageSource} from './page-source.ts';
 import {calendarDateLabel} from '../app/compliance-time-zone.ts';
+import {elementAt} from './support/defined.ts';
 
 // Synthetic records only; no operational data.
 const user = (id: string, last: string, artifacts: Artifact[], extra: Partial<UserRecord> = {}): UserRecord => ({
@@ -63,7 +64,7 @@ test('overdue and due-soon items say how long, and a current user is told nothin
 test('a missing Official Email, an exception, and a disabled user each get their own advice', () => {
   const noEmail = userNextSteps(user('e', 'NoEmail', complete('NoEmail', '01OCT2026'), {email: ''}), asOf);
   assert.equal(noEmail.summary, 'Every required item is current.');
-  assert.match(noEmail.steps[0], /Add the user’s Official Email/);
+  assert.match(elementAt(noEmail.steps, 0), /Add the user’s Official Email/);
   const blocked = userNextSteps(user('f', 'Blocked', [], {email: ''}), asOf);
   assert.ok(
     !blocked.steps.some(step => step.includes('Prepare Outlook Draft')),

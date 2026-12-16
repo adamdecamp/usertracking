@@ -32,7 +32,8 @@ export function organizationCsv(
       system,
       asOf
     ),
-    label = organizations.length === 1 ? `${shareFilePart(organizations[0], 60)}_` : '';
+    onlyOrganization = organizations.length === 1 ? organizations[0] : undefined,
+    label = onlyOrganization === undefined ? '' : `${shareFilePart(onlyOrganization, 60)}_`;
   return {...result, filename: `${shareFilePart(system.name, 80)}_${label}Compliance_${day(system, asOf)}.csv`};
 }
 

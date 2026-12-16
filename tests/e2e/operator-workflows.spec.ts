@@ -6,6 +6,7 @@ import {
   organizationStatusTrustNote,
   type OrganizationStatusPayload
 } from '../../app/organization-status-package.ts';
+import {elementAt} from '../support/defined.ts';
 
 const snapshotPayload: OrganizationStatusPayload = {
   format: organizationStatusPackageFormat,
@@ -133,7 +134,7 @@ test('opens an integrity-checked organization snapshot as a populated read-only 
 
 test('rejects a tampered organization snapshot and keeps the access gate closed', async ({page}) => {
   const statusPackage = await createOrganizationStatusPackage(snapshotPayload);
-  statusPackage.payload.users[0].email = 'attacker@example.test';
+  elementAt(statusPackage.payload.users, 0).email = 'attacker@example.test';
   await page.goto('/');
   await (
     await statusFileInput(page)

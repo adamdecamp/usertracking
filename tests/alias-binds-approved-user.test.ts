@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import test from 'node:test';
 import {aliasesFromReviewedItems, approvedAliasUserId} from '../app/application/recognition-alias-service.ts';
+import {elementAt} from './support/defined.ts';
 
 const users = [
   {id: 'shaw', systemId: 's1', last: 'Shaw', first: 'Vivian', organization: 'GOV'},
@@ -62,7 +63,7 @@ test('the renamer passes the system users when it saves approved aliases', () =>
     users
   });
   assert.equal(result.approved, 1);
-  assert.equal(result.aliases[0].userId, 'lee');
+  assert.equal(elementAt(result.aliases, 0).userId, 'lee');
   const renamer = readSource(new URL('../app/components/DocumentRenamerModal.tsx', import.meta.url), 'utf8');
   assert.match(
     renamer,

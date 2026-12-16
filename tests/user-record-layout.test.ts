@@ -153,7 +153,7 @@ test('the exception form names its item, never leaves stale unsaved fields, and 
   assert.match(modal, /focusRow\.current=\{kind:item\.artifact,action:`Record \$\{item\.artifact\} Exception`\}/);
   assert.match(
     modal,
-    /\(buttons\.find\(button=>button\.getAttribute\('aria-label'\)===target\.action\)\?\?buttons\[0\]\)\.focus\(\)/
+    /\(buttons\.find\(button=>button\.getAttribute\('aria-label'\)===target\.action\)\?\?firstButton\)\.focus\(\)/
   );
 });
 

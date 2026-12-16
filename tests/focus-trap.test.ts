@@ -2,6 +2,7 @@ import {readSource} from './support/read-source.ts';
 import assert from 'node:assert/strict';
 import {readdirSync} from 'node:fs';
 import test from 'node:test';
+import {defined} from './support/defined.ts';
 
 // A screen that announces itself as a modal dialog must keep keyboard focus inside it. AccessibleModal does that
 // itself; every other such screen must use the shared focus trap. Without it, Tab reaches the page behind a
@@ -21,7 +22,7 @@ test('every modal dialog outside AccessibleModal uses the shared focus trap on t
     assert.match(source, /import \{useFocusTrap\} from '\.\/useFocusTrap(?:\.ts)?';/, `${name} imports the focus trap`);
     const refs = new Set<string>();
     for (const dialog of dialogs) {
-      const ref = /ref=\{(\w+)\} tabIndex=\{-1\}/.exec(dialog[1])?.[1];
+      const ref = /ref=\{(\w+)\} tabIndex=\{-1\}/.exec(defined(dialog[1], 'the dialog attributes'))?.[1];
       assert.ok(ref, `${name} puts a ref and tabIndex on its modal dialog element`);
       refs.add(ref);
       screens.push(name);

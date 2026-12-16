@@ -4,6 +4,7 @@ import {readFileSync, readdirSync} from 'node:fs';
 import {dirname, extname, join, relative, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readSource} from './support/read-source.ts';
+import {defined} from './support/defined.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const appRoot = join(root, 'app');
@@ -18,8 +19,8 @@ function sourceFiles(directory: string): string[] {
 
 function importsOf(path: string): string[] {
   const source = readFileSync(path, 'utf8');
-  return [...source.matchAll(/(?:import|export)\s+(?:type\s+)?(?:[^'";]+?\s+from\s+)?['"]([^'"]+)['"]/g)].map(
-    match => match[1]
+  return [...source.matchAll(/(?:import|export)\s+(?:type\s+)?(?:[^'";]+?\s+from\s+)?['"]([^'"]+)['"]/g)].map(match =>
+    defined(match[1], 'the import specifier')
   );
 }
 

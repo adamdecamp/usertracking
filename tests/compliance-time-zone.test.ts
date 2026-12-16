@@ -14,6 +14,7 @@ import {
 } from '../app/compliance-time-zone.ts';
 import {activeComplianceException} from '../app/workflow-utils.ts';
 import type {ComplianceException} from '../app/domain/tracker-models.ts';
+import {elementAt} from './support/defined.ts';
 
 test('accepts IANA zones and rejects anything else', () => {
   for (const zone of ['America/Denver', 'Pacific/Guam', 'UTC', 'Asia/Tokyo'])
@@ -105,8 +106,8 @@ test('cached date formatting gives the same calendar days as a fresh formatter, 
         assert.equal(calendarDateIn(at, zone), fresh(at, zone));
       }
   assert.equal(
-    calendarDateIn(moments[0], 'Not/AZone'),
-    fresh(moments[0], 'UTC'),
+    calendarDateIn(elementAt(moments, 0), 'Not/AZone'),
+    fresh(elementAt(moments, 0), 'UTC'),
     'an unknown zone still falls back to UTC'
   );
   assert.equal(isValidTimeZone('Not/AZone'), false);
@@ -119,6 +120,6 @@ test('cached date formatting gives the same calendar days as a fresh formatter, 
   );
   const started = performance.now(),
     at = new Date('2026-11-27T12:00:00Z');
-  for (let index = 0; index < 20000; index++) calendarDateIn(at, zones[index % zones.length]);
+  for (let index = 0; index < 20000; index++) calendarDateIn(at, elementAt(zones, index % zones.length));
   assert.ok(performance.now() - started < 1000, 'twenty thousand status dates take well under a second');
 });

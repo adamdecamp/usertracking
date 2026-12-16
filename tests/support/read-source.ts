@@ -63,12 +63,17 @@ export function compactSource(source: string, mode: Mode = 'code'): string {
     pending: '' | ' ' | '\n' = '';
   const parens: boolean[] = [];
   const frames: Frame[] = [{kind: 'code', braces: 0}];
-  const top = () => frames[frames.length - 1];
+  const top = () => {
+    const frame = frames[frames.length - 1];
+    if (frame === undefined) throw new Error('compactSource: the frame stack is empty.');
+    return frame;
+  };
   const previous = () => out[out.length - 1] ?? '';
   const emit = (chunk: string) => {
     if (pending && out.length && !out.endsWith('\n')) {
       const before = previous(),
-        after = chunk[0];
+        // Every chunk is non-empty; '' would match no set or comparison below, exactly like undefined.
+        after = chunk[0] ?? '';
       let keep: boolean;
       if (pending === '\n')
         keep =
@@ -96,7 +101,7 @@ export function compactSource(source: string, mode: Mode = 'code'): string {
     return end;
   };
   while (index < text.length) {
-    const character = text[index];
+    const character = text.charAt(index);
     const frame = top();
     if (frame.kind === 'children') {
       if (character === '{') {
@@ -123,14 +128,12 @@ export function compactSource(source: string, mode: Mode = 'code'): string {
       let end = index;
       while (end < text.length && text[end] !== '<' && text[end] !== '{') end++;
       const lines = text.slice(index, end).split('\n');
-      out +=
-        lines.length === 1
-          ? lines[0]
-          : lines
-              .map((line, at) => (at > 0 ? line.trimStart() : line))
-              .map((line, at) => (at < lines.length - 1 ? line.trimEnd() : line))
-              .filter(line => line.length > 0)
-              .join(' ');
+      // A single line passes through unchanged: neither trim applies to it, and an empty one joins to ''.
+      out += lines
+        .map((line, at) => (at > 0 ? line.trimStart() : line))
+        .map((line, at) => (at < lines.length - 1 ? line.trimEnd() : line))
+        .filter(line => line.length > 0)
+        .join(' ');
       index = end;
       continue;
     }
@@ -192,7 +195,7 @@ export function compactSource(source: string, mode: Mode = 'code'): string {
         });
         if (text[end] === '/') {
           end++;
-          while (end < text.length && /[a-z]/i.test(text[end])) end++;
+          while (end < text.length && /[a-z]/i.test(text.charAt(end))) end++;
           emit(text.slice(index, end));
           index = end;
           continue;
@@ -251,7 +254,12 @@ export function compactSource(source: string, mode: Mode = 'code'): string {
       continue;
     }
     let end = index + 1;
-    while (end < text.length && !/\s/.test(text[end]) && !breakable.has(text[end]) && !`'"\``.includes(text[end]))
+    while (
+      end < text.length &&
+      !/\s/.test(text.charAt(end)) &&
+      !breakable.has(text.charAt(end)) &&
+      !`'"\``.includes(text.charAt(end))
+    )
       end++;
     emit(text.slice(index, end));
     index = end;

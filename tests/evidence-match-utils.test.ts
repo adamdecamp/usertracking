@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {indexEvidenceByIdentity, matchingEvidenceForUser} from '../app/evidence-match-utils.ts';
 import {filenameMatchesKind} from '../app/filename-utils.ts';
+import {elementAt} from './support/defined.ts';
 
 test('matches a normalized 8140 memo to the existing privileged user in its organization', () => {
   const evidence = [
@@ -18,8 +19,8 @@ test('matches a normalized 8140 memo to the existing privileged user in its orga
     user = {last: "O'Neil", first: 'Jacob', organization: ' GDMS '},
     matches = matchingEvidenceForUser(index, user, item => item.path.split('/')[1] ?? '');
   assert.equal(matches.length, 1);
-  assert.equal(filenameMatchesKind(matches[0].filename, '8140 Cert Memo'), true);
-  assert.equal(matches[0].filename, "O'Neil_Jacob_(GDMS)_8140_Cert_Memo_23OCT2026.pdf.zip");
+  assert.equal(filenameMatchesKind(elementAt(matches, 0).filename, '8140 Cert Memo'), true);
+  assert.equal(elementAt(matches, 0).filename, "O'Neil_Jacob_(GDMS)_8140_Cert_Memo_23OCT2026.pdf.zip");
 });
 
 test('does not associate a correctly named memo from a different organization', () => {

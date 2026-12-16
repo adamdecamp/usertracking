@@ -9,6 +9,7 @@ import {
   readSaarFormFields
 } from '../app/saar-form-utils.ts';
 import {sanitizedXfaCases} from './fixtures/saar/compatibility-cases.ts';
+import {elementAt} from './support/defined.ts';
 
 test('supports every sanitized DD2875 compatibility-corpus packet', async () => {
   for (const item of sanitizedXfaCases) {
@@ -131,7 +132,7 @@ test('recovers the visible Official Email value stored on the field widget', asy
     form = pdf.getForm(),
     field = form.createTextField('4. OFFICIAL/ORGANIZATION E-MAIL ADDRESS');
   field.addToPage(page, {x: 20, y: 650, width: 300, height: 20});
-  field.acroField.getWidgets()[0].dict.set(PDFName.of('V'), PDFString.of('widget.user@example.mil'));
+  elementAt(field.acroField.getWidgets(), 0).dict.set(PDFName.of('V'), PDFString.of('widget.user@example.mil'));
   const result = await readSaarFormFields(await pdf.save({useObjectStreams: false}));
   assert.equal(result.email, 'widget.user@example.mil');
 });

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
 import {test} from 'node:test';
+import {elementAt} from './support/defined.ts';
 
 // UI audit batch 6a: operator-visible text uses the agreed names, so these developer words cannot creep back.
 // Audit entries (ALL-CAPS prefixes such as 'READ-ONLY SESSION START:') are records, not screen text, and are skipped.
@@ -64,7 +65,7 @@ test('the guard really sees screen text', () => {
     `notify('The shared master is busy.'); <p>Storage Orgs</p>; x('READ-ONLY SESSION START: editor lease')`
   );
   assert.equal(sample.length, 2, 'the audit entry is skipped');
-  assert.ok(banned.some(([pattern]) => pattern.test(sample[0].text)));
-  assert.ok(banned.some(([pattern]) => pattern.test(sample[1].text)));
+  assert.ok(banned.some(([pattern]) => pattern.test(elementAt(sample, 0).text)));
+  assert.ok(banned.some(([pattern]) => pattern.test(elementAt(sample, 1).text)));
   assert.equal(screenText(`x('READ-ONLY SESSION START: editor lease')`).length, 0, 'audit entries are skipped');
 });

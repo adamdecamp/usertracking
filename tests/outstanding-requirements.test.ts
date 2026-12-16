@@ -9,6 +9,7 @@ import {
 } from '../app/application/outstanding-requirements.ts';
 import {requiredKinds} from '../app/user-status-utils.ts';
 import type {SystemRecord, UserRecord} from '../app/domain/tracker-models.ts';
+import {elementAt} from './support/defined.ts';
 
 const asOf = new Date('2026-12-09T12:00:00Z'),
   system: SystemRecord = {
@@ -53,7 +54,7 @@ test('a user with no evidence has every required document listed as missing', ()
 
 test('documents under an active exception and disabled users are left out', () => {
   const record = user('u1', 'LM'),
-    excepted = requiredKinds(record)[0],
+    excepted = elementAt(requiredKinds(record), 0),
     withException = user('u1', 'LM', {
       exceptions: [
         {

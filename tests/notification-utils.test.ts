@@ -19,6 +19,7 @@ import {
   userAgreementTemplateFilename
 } from '../app/notification-utils.ts';
 import {readPageSource} from './page-source.ts';
+import {defined} from './support/defined.ts';
 
 test('creates the approved missing-artifact message', () => {
   const message = notificationBody('Missing', 'DoD Cyber Cert');
@@ -307,7 +308,7 @@ test('every filename format the notices and the User Guide give passes the appâ€
   }
   const guide = readSource(new URL('../app/user-guide/page.tsx', import.meta.url), 'utf8'),
     formats = [...guide.slice(0, guide.indexOf('];')).matchAll(/'(Last_First_\(ORG\)_[A-Za-z0-9_]+_DDMMMYYYY)'/g)].map(
-      match => match[1]
+      match => defined(match[1], 'the format')
     );
   assert.equal(formats.length, 7, 'the guide lists every built-in format');
   for (const format of formats)

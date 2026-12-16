@@ -8,6 +8,7 @@ import {
 } from '../app/application/recognition-alias-service.ts';
 import {buildTrackerFilename} from '../app/document-renamer-utils.ts';
 import type {RecognitionAlias, UserRecord} from '../app/domain/tracker-models.ts';
+import {elementAt} from './support/defined.ts';
 
 const user = (id: string, last: string, first: string, organization = 'LM'): UserRecord => ({
   id,
@@ -95,7 +96,7 @@ test('approved aliases are editable, revocable, audited metadata and revocation 
     };
   let aliases = approveRecognitionAlias([], alias);
   aliases = editRecognitionAlias(aliases, 'a1', {organization: 'LM', userId: 'u1', artifactKind: 'DoD Cyber Cert'});
-  assert.equal(aliases[0].artifactKind, 'DoD Cyber Cert');
+  assert.equal(elementAt(aliases, 0).artifactKind, 'DoD Cyber Cert');
   const tracked = {
       ...user('u1', 'Brown', 'Jacob'),
       artifacts: [
@@ -107,9 +108,9 @@ test('approved aliases are editable, revocable, audited metadata and revocation 
       ]
     },
     revoked = revokeRecognitionAlias(aliases, [tracked], 'a1', 'DOMAIN\\reviewer', '2026-11-22T13:00:00.000Z');
-  assert.equal(revoked.aliases[0].revokedBy, 'DOMAIN\\reviewer');
+  assert.equal(elementAt(revoked.aliases, 0).revokedBy, 'DOMAIN\\reviewer');
   assert.equal(revoked.affected, 1);
-  assert.equal(revoked.users[0].artifacts[0].recognitionReviewRequired, true);
+  assert.equal(elementAt(elementAt(revoked.users, 0).artifacts, 0).recognitionReviewRequired, true);
 });
 
 test('operator alias never bypasses encrypted-PDF strict filename validation', () => {

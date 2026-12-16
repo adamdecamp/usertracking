@@ -38,6 +38,7 @@ import {
   type DeletionEvidenceUser
 } from '../app/workflow-utils.ts';
 import {PDFDocument, PDFName, PDFString} from 'pdf-lib';
+import {elementAt} from './support/defined.ts';
 
 const configuredSeed = Number(process.env.ISUT_FUZZ_SEED ?? 0x53a91f27);
 let seed = (Number.isSafeInteger(configuredSeed) && configuredSeed !== 0 ? configuredSeed : 0x53a91f27) >>> 0;
@@ -48,7 +49,8 @@ function random() {
   return (seed >>> 0) / 0x100000000;
 }
 function pick<T>(values: readonly T[]) {
-  return values[Math.floor(random() * values.length)];
+  // random() is in [0, 1), so the index is always inside a non-empty list.
+  return elementAt(values, Math.floor(random() * values.length));
 }
 function randomCase(value: string) {
   return Array.from(value, character =>

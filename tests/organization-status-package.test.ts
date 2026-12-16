@@ -9,6 +9,7 @@ import {
   parseOrganizationStatusPackage,
   type OrganizationStatusPayload
 } from '../app/organization-status-package.ts';
+import {elementAt} from './support/defined.ts';
 
 const payload: OrganizationStatusPayload = {
   format: organizationStatusPackageFormat,
@@ -50,8 +51,8 @@ test('organization status packages round-trip with an integrity check', async ()
   const created = await createOrganizationStatusPackage(payload),
     parsed = await parseOrganizationStatusPackage(JSON.stringify(created));
   assert.equal(parsed.payload.organization, 'GOV');
-  assert.equal(parsed.payload.users[0].last, 'Brown');
-  assert.equal(parsed.payload.users[1].disabled, true);
+  assert.equal(elementAt(parsed.payload.users, 0).last, 'Brown');
+  assert.equal(elementAt(parsed.payload.users, 1).disabled, true);
   assert.equal(parsed.contentSha256, created.contentSha256);
 });
 
@@ -74,6 +75,6 @@ test('optional encrypted status packages hide user data and reject the wrong pas
     /passphrase and file integrity/
   );
   const parsed = await parseOrganizationStatusPackage(text, 'correct horse battery staple');
-  assert.equal(parsed.payload.users[0].email, 'jacob@example.mil');
-  assert.equal(parsed.payload.users[1].disabled, true);
+  assert.equal(elementAt(parsed.payload.users, 0).email, 'jacob@example.mil');
+  assert.equal(elementAt(parsed.payload.users, 1).disabled, true);
 });

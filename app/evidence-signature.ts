@@ -29,7 +29,19 @@ export function rawPdfHasSignature(bytes: Uint8Array): boolean {
   const text = latin1.decode(bytes),
     byteRange = /\/ByteRange\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*\]/g;
   for (const match of text.matchAll(byteRange)) {
-    const [first, firstLength, second, secondLength] = match.slice(1, 5).map(Number);
+    // All four groups always take part in a match.
+    const [, firstText, firstLengthText, secondText, secondLengthText] = match;
+    if (
+      firstText === undefined ||
+      firstLengthText === undefined ||
+      secondText === undefined ||
+      secondLengthText === undefined
+    )
+      continue;
+    const first = Number(firstText),
+      firstLength = Number(firstLengthText),
+      second = Number(secondText),
+      secondLength = Number(secondLengthText);
     if (
       first !== 0 ||
       firstLength <= 0 ||

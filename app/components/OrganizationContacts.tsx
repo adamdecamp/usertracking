@@ -98,9 +98,10 @@ export function OrganizationContacts({
     setError('');
     setStatus('');
     setRemoved(undefined);
+    const onlyOrganization = allOrganizations.length === 1 ? allOrganizations[0] : undefined;
     setDraft({
       id: crypto.randomUUID(),
-      organization: filter !== 'all' ? filter : allOrganizations.length === 1 ? allOrganizations[0] : '',
+      organization: filter !== 'all' ? filter : (onlyOrganization ?? ''),
       position: '',
       customPosition: '',
       name: '',

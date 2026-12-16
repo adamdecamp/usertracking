@@ -272,7 +272,11 @@ export function ShareWithOrganizationsModal({
               aria-describedby={chosen.length !== 1 ? 'status-file-one-organization' : undefined}
               disabled={busy || chosen.length !== 1}
               title={chosen.length !== 1 ? 'Select exactly one organization.' : undefined}
-              onClick={() => onStatusFile(chosen[0])}
+              onClick={() => {
+                // The button is enabled only when exactly one organization is chosen.
+                const [organization] = chosen;
+                if (organization !== undefined) onStatusFile(organization);
+              }}
             >
               Create Status File
             </button>

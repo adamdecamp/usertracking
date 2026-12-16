@@ -112,14 +112,20 @@ const documentIdentityTokens = new Set([
   'UPLOADED',
   'USER'
 ]);
-const plausibleFilenameIdentity = (identity: RecognitionIdentity | undefined) =>
-  !!identity &&
-  !!comparable(identity.last) &&
-  !!comparable(identity.first) &&
-  !documentIdentityTokens.has(comparable(identity.last)) &&
-  !documentIdentityTokens.has(comparable(identity.first)) &&
-  !/^\d+$/.test(comparable(identity.last)) &&
-  !/^\d+$/.test(comparable(identity.first));
+/** A filename identity as parsed: a name with a suffix but no first name (`Smith Jr`) has no first name. */
+type ParsedIdentity = Omit<RecognitionIdentity, 'first'> & {first: string | undefined};
+const plausibleFilenameIdentity = (identity: ParsedIdentity | undefined): identity is RecognitionIdentity => {
+  if (!identity || !comparable(identity.last)) return false;
+  // Kept as it has always behaved: reading a missing first name fails here.
+  if (identity.first === undefined) throw new TypeError("Cannot read properties of undefined (reading 'normalize')");
+  return (
+    !!comparable(identity.first) &&
+    !documentIdentityTokens.has(comparable(identity.last)) &&
+    !documentIdentityTokens.has(comparable(identity.first)) &&
+    !/^\d+$/.test(comparable(identity.last)) &&
+    !/^\d+$/.test(comparable(identity.first))
+  );
+};
 
 export function normalizedRecognitionPattern(filename: string) {
   const withoutExtension = clean(filename)
@@ -179,7 +185,7 @@ function identityPrefix(filename: string) {
 }
 
 export function parseRecognitionIdentity(filename: string): {
-  identity?: RecognitionIdentity | undefined;
+  identity?: ParsedIdentity | undefined;
   ambiguous: boolean;
   tokens: string[];
   reason?: string | undefined;
@@ -188,11 +194,12 @@ export function parseRecognitionIdentity(filename: string): {
     .replace(/\b(?:EDIPI|DOD\s*ID|EMPLOYEE\s*ID)\b\s*[:#-]?\s*\d{6,10}\b/gi, '')
     .trim();
   if (!prefix) return {ambiguous: true, tokens: [], reason: 'No filename identity was available.'};
-  const comma = prefix.match(/^(.+?),\s*([^,]+)$/);
-  if (comma) {
+  // Both groups always take part in a match, so they are set exactly when the pattern matched.
+  const [, commaLast, commaRight] = prefix.match(/^(.+?),\s*([^,]+)$/) ?? [];
+  if (commaLast !== undefined && commaRight !== undefined) {
     // Keep the name's own case: tokens() upper-cases for matching only.
-    const last = clean(comma[1]),
-      right = clean(comma[2])
+    const last = clean(commaLast),
+      right = clean(commaRight)
         .split(/[_\-.\s(),]+/)
         .filter(Boolean);
     if (last && right[0])
@@ -225,17 +232,20 @@ export function parseRecognitionIdentity(filename: string): {
       tokens: parts
     };
   }
+  // At least one part is left: there were two or more, and only a third can be taken as the middle initial.
+  const [lastPart, firstPart] = parts;
+  if (lastPart === undefined) throw new Error('A filename identity needs a last name.');
   if (parts.length === 2) {
     const separatorAmbiguous = !prefix.includes('_') && !prefix.includes(',') && !prefix.includes('.');
     return {
-      identity: {last: parts[0], first: parts[1], middle, suffix},
+      identity: {last: lastPart, first: firstPart, middle, suffix},
       ambiguous: separatorAmbiguous,
       tokens: parts,
       reason: separatorAmbiguous ? 'The two-name space-separated order may be First Last or Last First.' : undefined
     };
   }
   return {
-    identity: {last: parts[0], first: parts[1], middle, suffix},
+    identity: {last: lastPart, first: firstPart, middle, suffix},
     ambiguous: true,
     tokens: parts,
     reason: 'The filename contains extra name tokens that cannot be assigned safely.'
@@ -335,7 +345,8 @@ export function recognizeEvidence(input: EvidenceRecognitionInput): RecognitionD
       score: match.score / 100,
       reasons: [match.reason]
     }));
-  const margin = candidates.length < 2 ? 1 : Math.max(0, candidates[0].score - candidates[1].score);
+  const [best, runnerUp] = candidates,
+    margin = best === undefined || runnerUp === undefined ? 1 : Math.max(0, best.score - runnerUp.score);
   if (candidates.length > 1 && margin < recognitionThresholds.minimumMargin)
     vetoes.push(`Candidate margin ${margin.toFixed(2)} is below ${recognitionThresholds.minimumMargin.toFixed(2)}.`);
   if ((input.contentCandidateUserIds?.length ?? 0) > 1)
@@ -343,7 +354,7 @@ export function recognizeEvidence(input: EvidenceRecognitionInput): RecognitionD
   if (
     filenameIdentity &&
     parsed.ambiguous &&
-    !(candidates[0]?.score >= 0.99 && margin >= recognitionThresholds.minimumMargin)
+    !(best !== undefined && best.score >= 0.99 && margin >= recognitionThresholds.minimumMargin)
   )
     vetoes.push(parsed.reason ?? 'Filename identity order is ambiguous.');
   if (input.duplicateSha256Identity)

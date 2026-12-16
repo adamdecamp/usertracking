@@ -2,6 +2,7 @@ import {readSource} from './support/read-source.ts';
 import assert from 'node:assert/strict';
 
 import test from 'node:test';
+import {defined} from './support/defined.ts';
 
 const read = (path: string) => readSource(new URL(path, import.meta.url), 'utf8');
 const gate = read('../scripts/Test-BuildGate.ps1'),
@@ -73,7 +74,7 @@ test('the network fault step does not repeat the launcher storage tests the gate
 });
 
 test('the builds still run the gate, so a build never skips checks on changed source', () => {
-  assert.match(pkg.scripts.prebuild, /Test-BuildGate\.ps1/);
+  assert.match(defined(pkg.scripts.prebuild, 'the prebuild script'), /Test-BuildGate\.ps1/);
   assert.match(portable, /& \(Join-Path \$PSScriptRoot "Test-BuildGate\.ps1"\)/);
   for (const name of ['security-build.yml', 'signed-release.yml']) {
     const workflow = read(`../.github/workflows/${name}`);

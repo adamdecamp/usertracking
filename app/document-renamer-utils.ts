@@ -5,6 +5,7 @@ import {
   identityFromFilename,
   legacy8570MemoFilename,
   plausiblePersonIdentity,
+  requiredGroup,
   saarLabelFromFilename
 } from './filename-utils.ts';
 import {normalizePrivilegedType} from './privileged-type-utils.ts';
@@ -109,6 +110,13 @@ export function validOrganizationFolderName(value: string) {
   );
 }
 
+/** Folder at an index already known to lie inside `directories`. */
+function directoryAt(directories: string[], index: number) {
+  const directory = directories[index];
+  if (directory === undefined) throw new Error(`Folder index ${String(index)} is outside the path.`);
+  return directory;
+}
+
 export function organizationFromFolderPath(
   path: string,
   rootFallback = '',
@@ -122,12 +130,8 @@ export function organizationFromFolderPath(
   const directories = parts.slice(0, -1);
   if (!directories.length) return clean(rootFallback);
   const containerIndex = directories.findIndex(part => organizationContainers.has(normalized(part)));
-  if (
-    containerIndex >= 0 &&
-    directories[containerIndex + 1] &&
-    validOrganizationFolderName(directories[containerIndex + 1])
-  )
-    return directories[containerIndex + 1].slice(0, 200);
+  const containerFolder = containerIndex >= 0 ? directories[containerIndex + 1] : undefined;
+  if (containerFolder && validOrganizationFolderName(containerFolder)) return containerFolder.slice(0, 200);
   const wrappers = new Set(['ACTIVE', 'ACTIVE EVIDENCE', 'ORGANIZATIONS', 'USER EVIDENCE', 'EVIDENCE']),
     structural = new Set([...wrappers, ...organizationStructuralFolders]),
     filename = parts.at(-1) ?? '',
@@ -143,8 +147,9 @@ export function organizationFromFolderPath(
       : -1;
   if (identityIndex > 0) {
     let parentIndex = identityIndex - 1;
-    while (parentIndex > 0 && structural.has(normalized(directories[parentIndex]))) parentIndex--;
-    if (normalized(directories[parentIndex]) !== 'USER EVIDENCE') return directories[parentIndex].slice(0, 200);
+    while (parentIndex > 0 && structural.has(normalized(directoryAt(directories, parentIndex)))) parentIndex--;
+    const parent = directoryAt(directories, parentIndex);
+    if (normalized(parent) !== 'USER EVIDENCE') return parent.slice(0, 200);
   }
   if (identityIndex === 0) return clean(rootFallback);
   const organization = directories.find(part => !structural.has(normalized(part)) && validOrganizationFolderName(part));
@@ -203,7 +208,7 @@ export function normalizeFilenameOrganization(filename: string, organization: st
   else {
     const identity = filename.match(/^(\s*[^_,()\s]+\s*(?:_\s*|,\s*|\s+)[^_,()\s]+)(.*)$/);
     if (!identity) return;
-    const remainder = identity[2].replace(/^\s*[_,-]?\s*/, '');
+    const remainder = requiredGroup(identity, 2).replace(/^\s*[_,-]?\s*/, '');
     normalizedFilename = `${identity[1]}_(${safeOrganization})_${remainder}`;
   }
   return {normalized: normalizedFilename, organization: safeOrganization, changed: normalizedFilename !== filename};
@@ -289,8 +294,8 @@ function labeledName(text: string) {
     if (!match) return;
     const candidate =
       order === 'last-first'
-        ? {last: clean(match[1]), first: clean(match[2])}
-        : {first: clean(match[1]), last: clean(match[2])};
+        ? {last: clean(requiredGroup(match, 1)), first: clean(requiredGroup(match, 2))}
+        : {first: clean(requiredGroup(match, 1)), last: clean(requiredGroup(match, 2))};
     if (plausiblePersonIdentity(candidate.last, candidate.first)) candidates.push(candidate);
   };
   add(text.match(new RegExp(`${labels}\\s*[:#-]\\s*(${word})\\s*,\\s*(${word})`, 'i')), 'last-first');
@@ -320,29 +325,31 @@ function parseCalendarDate(value: string) {
     day = 0,
     match: RegExpMatchArray | null;
   if ((match = raw.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/))) {
-    year = +match[1];
-    month = +match[2];
-    day = +match[3];
+    year = +requiredGroup(match, 1);
+    month = +requiredGroup(match, 2);
+    day = +requiredGroup(match, 3);
   } else if ((match = raw.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/))) {
-    month = +match[1];
-    day = +match[2];
-    year = +match[3];
+    month = +requiredGroup(match, 1);
+    day = +requiredGroup(match, 2);
+    year = +requiredGroup(match, 3);
   } else if (
     (match = raw.match(
       /^(JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUN(?:E)?|JUL(?:Y)?|AUG(?:UST)?|SEP(?:TEMBER)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)\s+(\d{1,2})\s+(\d{2,4})$/i
     ))
   ) {
-    month = months.findIndex(item => match![1].toUpperCase().startsWith(item)) + 1;
-    day = +match[2];
-    year = +match[3];
+    const monthName = requiredGroup(match, 1).toUpperCase();
+    month = months.findIndex(item => monthName.startsWith(item)) + 1;
+    day = +requiredGroup(match, 2);
+    year = +requiredGroup(match, 3);
   } else if (
     (match = raw.match(
       /^(\d{1,2})\s+(JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUN(?:E)?|JUL(?:Y)?|AUG(?:UST)?|SEP(?:TEMBER)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)\s+(\d{2,4})$/i
     ))
   ) {
-    day = +match[1];
-    month = months.findIndex(item => match![2].toUpperCase().startsWith(item)) + 1;
-    year = +match[3];
+    day = +requiredGroup(match, 1);
+    const monthName = requiredGroup(match, 2).toUpperCase();
+    month = months.findIndex(item => monthName.startsWith(item)) + 1;
+    year = +requiredGroup(match, 3);
   } else return;
   if (year < 100) year = year >= 70 ? 1900 + year : 2000 + year;
   const date = new Date(Date.UTC(year, month - 1, day));
@@ -411,10 +418,10 @@ export function analyzeDocumentText(
   const legacyKind = detectKind(text, filename),
     pdfIdentity = labeledName(text),
     contentMatches = identifyUsers(text, filename, users),
+    [topMatch, nextMatch] = contentMatches,
     legacyMatched =
-      contentMatches.length && (contentMatches.length === 1 || contentMatches[0].score > contentMatches[1].score)
-        ? contentMatches[0].user
-        : undefined,
+      topMatch && (nextMatch === undefined || topMatch.score > nextMatch.score) ? topMatch.user : undefined,
+    onlyPrivilegedType = legacyMatched?.privilegedTypes.length === 1 ? legacyMatched.privilegedTypes[0] : undefined,
     signed = signedDate(text, legacyKind),
     documentDate = signed && signed.score >= 2 ? signed : undefined,
     upper = normalized(`${text}\n${filename}`),
@@ -436,8 +443,8 @@ export function analyzeDocumentText(
         ? ''
         : filenameLabel?.privilegedType
           ? normalizePrivilegedType(filenameLabel.privilegedType)
-          : legacyMatched?.privilegedTypes.length === 1
-            ? normalizePrivilegedType(legacyMatched.privilegedTypes[0])
+          : onlyPrivilegedType !== undefined
+            ? normalizePrivilegedType(onlyPrivilegedType)
             : '',
     matchable = users.map((user, index) => ({
       id: user.id ?? `renamer-${index}`,
@@ -532,7 +539,7 @@ export function buildTrackerFilename(
     organization = token(input.organization),
     dateMatch = input.date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!last || !first || !organization || !dateMatch || !input.kind) return;
-  const month = +dateMatch[2],
+  const month = +requiredGroup(dateMatch, 2),
     date = `${dateMatch[3]}${months[month - 1] ?? ''}${dateMatch[1]}`;
   if (!months[month - 1]) return;
   let kind = input.kind === 'DTA Training' ? 'DTA_Training' : token(input.kind);

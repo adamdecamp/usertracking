@@ -25,6 +25,9 @@ function sameOrganization(target: ProvenanceTarget, item: ProvenanceEvidence) {
   return !actual || actual === expected;
 }
 
+/** The one item of a one-item list; undefined for any other length. */
+const onlyItem = <T>(items: readonly T[]) => (items.length === 1 ? items[0] : undefined);
+
 export function resolveSyncProvenanceEvidence<TEvidence extends ProvenanceEvidence>(
   target: ProvenanceTarget,
   evidence: TEvidence[]
@@ -36,21 +39,24 @@ export function resolveSyncProvenanceEvidence<TEvidence extends ProvenanceEviden
     pathMatches = expectedPath
       ? identityMatches.filter(item => item.path.replaceAll('\\', '/').toUpperCase() === expectedPath)
       : [];
-  if (pathMatches.length === 1) return {evidence: pathMatches[0]} as const;
+  const onlyPathMatch = onlyItem(pathMatches);
+  if (onlyPathMatch !== undefined) return {evidence: onlyPathMatch} as const;
   if (pathMatches.length > 1)
     return {
       error: `Multiple current evidence files occupy the selected path for ${target.artifact.filename}; run Reconciliation before applying this update.`
     } as const;
   const containerKey = evidenceContainerKey(target.artifact.filename),
     exact = identityMatches.filter(item => evidenceContainerKey(item.filename) === containerKey);
-  if (exact.length === 1) return {evidence: exact[0]} as const;
+  const onlyExact = onlyItem(exact);
+  if (onlyExact !== undefined) return {evidence: onlyExact} as const;
   if (exact.length > 1)
     return {
       error: `Multiple current evidence files match ${target.artifact.filename}; resolve the duplicate before applying this update.`
     } as const;
   const kind = target.artifact.kind && canonicalArtifactKind(target.artifact.kind),
     sameKind = kind ? identityMatches.filter(item => filenameMatchesKind(item.filename, kind)) : [];
-  if (sameKind.length === 1) return {evidence: sameKind[0]} as const;
+  const onlySameKind = onlyItem(sameKind);
+  if (onlySameKind !== undefined) return {evidence: onlySameKind} as const;
   if (sameKind.length > 1)
     return {
       error: `Multiple current ${kind} files match ${target.user.last}, ${target.user.first}; resolve the duplicate before applying this update.`

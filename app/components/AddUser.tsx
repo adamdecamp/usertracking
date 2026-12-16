@@ -121,9 +121,10 @@ export function AddUser({
     // organization, Access Roles or privileged usernames after choosing a file never leaves a stale stored name.
     storedUser = {...u, organization: existingOrganizationName(u.organization, organizations)},
     uploadTargets: Record<string, string | undefined> = Object.fromEntries(
-      fileKinds
-        .filter(kind => uploadSources[kind])
-        .map(kind => [kind, manualEvidenceTarget(storedUser, kind, uploadSources[kind])])
+      fileKinds.flatMap(kind => {
+        const source = uploadSources[kind];
+        return source ? [[kind, manualEvidenceTarget(storedUser, kind, source)]] : [];
+      })
     ),
     unnameableKinds = fileKinds.filter(kind => uploads[kind] && uploadSources[kind] && !uploadTargets[kind]),
     saarLabelChange = uploadSources.SAAR
@@ -302,10 +303,12 @@ export function AddUser({
         throw new InputError(
           'That Official Email is already assigned to another user record. Open that user to update it instead of adding a second record.'
         );
-      const uploadedKinds = fileKinds.filter(kind => !!uploads[kind]);
-      let total = 0;
-      for (const kind of uploadedKinds) {
+      const uploaded = fileKinds.flatMap(kind => {
         const file = uploads[kind];
+        return file ? [{kind, file}] : [];
+      });
+      let total = 0;
+      for (const {kind, file} of uploaded) {
         if (!acceptsEvidenceExtension(file.name))
           throw new InputError(`${kind}: select a PDF or a ZIP containing one PDF.`);
         if (file.size > evidenceFileLimit) throw new InputError(`${file.name} exceeds the 100 MB file limit.`);
@@ -321,8 +324,8 @@ export function AddUser({
           : 'entered manually because the uploaded SAAR Official Email field was blank or invalid',
         artifacts: Artifact[] = [],
         user: UserRecord = {...u, organization: existingOrganizationName(u.organization, organizations)};
-      for (const kind of uploadedKinds)
-        artifacts.push(await storeEvidenceArtifact(root, user, kind, uploads[kind], 'Manual Add'));
+      for (const {kind, file} of uploaded)
+        artifacts.push(await storeEvidenceArtifact(root, user, kind, file, 'Manual Add'));
       const cleanJustification = oneLine(decision.justification),
         overrideDetail = decision.overrideApplied
           ? `; missing evidence override for ${decision.missingKinds.join(', ')}; justification: ${cleanJustification}`
