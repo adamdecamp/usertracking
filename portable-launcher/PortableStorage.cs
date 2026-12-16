@@ -6278,18 +6278,9 @@ internal sealed partial class PortableStorage : IDisposable
             }
             else
             {
-                Dictionary<string, object> zipped;
-                if (ReadLocalEvidenceMap(systemId).TryGetValue(relative.Replace('\\', '/') + ".zip", out zipped))
-                {
-                    root = localRoot;
-                    source = SafeRelativePath(
-                        root,
-                        Convert.ToString(zipped["localPath"], CultureInfo.InvariantCulture)
-                    );
-                    source = source.Substring(0, source.Length - 4);
-                }
-                else
-                    source = ResolveEvidencePath(systemId, relative, out root);
+                string committed = ResolveCompressionSource(systemId, relative, localRoot, out root, out source);
+                if (committed != null)
+                    return committed;
             }
             RecoverTransactions(root);
             string normalized = Relative(root, source);
