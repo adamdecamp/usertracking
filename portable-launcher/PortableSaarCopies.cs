@@ -26,10 +26,13 @@ internal sealed partial class PortableStorage
         return requestId;
     }
 
+    /// <summary>A request's copy folder. Only a store creates it; a read never creates folders in the system folder.</summary>
     private string SaarRequestDirectory(string systemId, string requestId, bool create)
     {
         string directory = Path.Combine(
-            SupportDirectory(Root(systemId), SaarInProgressDirectoryName),
+            create
+                ? SupportDirectory(Root(systemId), SaarInProgressDirectoryName)
+                : Path.Combine(Root(systemId), SystemDirectoryName, SaarInProgressDirectoryName),
             ValidSaarRequestId(requestId)
         );
         if (create)
@@ -212,43 +215,37 @@ internal sealed partial class PortableStorage
         }
     }
 
-    /// <summary>How long a copy folder with no open request is kept, so a copy stored just before its request is saved is never removed.</summary>
+    /// <summary>How long a copy folder is kept after its last write, so a copy stored moments ago is never removed.</summary>
     internal static readonly TimeSpan SaarCopyCleanupGrace = TimeSpan.FromHours(1);
 
     /// <summary>
-    /// Removes the copies of requests that are no longer open in the system's saved record: closed (the completed SAAR is
-    /// filed as evidence), cancelled, or dropped from the list. Reads the open requests from the saved database itself,
-    /// and removes nothing when the system is not found there.
+    /// Runs only after a Commit has published the records file: removes the copies of requests that the database just
+    /// published records as closed (the completed SAAR is filed as evidence) or cancelled. A folder whose request is
+    /// open, or is not in the published record at all (for example a request another computer has not committed yet),
+    /// is kept. Best effort: a failure is returned as a Commit warning and the folders are tried again at the next Commit.
     /// </summary>
-    public string RemoveEndedSaarCopies(string systemId)
+    internal List<string> RemoveEndedSaarCopiesAfterCommit(string systemId, Dictionary<string, object> database)
     {
-        lock (RootLock(systemId))
+        try
         {
-            string text = ReadWorkingManifest(systemId) ?? ReadManifest(systemId);
-            Dictionary<string, object> system =
-                text == null
-                    ? null
-                    : ObjectArray(ObjectDictionary(json.DeserializeObject(text))["systems"])
-                        .Select(value => value as Dictionary<string, object>)
-                        .FirstOrDefault(value =>
-                            value != null
-                            && String.Equals(
-                                Convert.ToString(value["id"], CultureInfo.InvariantCulture),
-                                systemId,
-                                StringComparison.Ordinal
-                            )
-                        );
-            if (system == null)
-                return json.Serialize(new Dictionary<string, object> { { "removed", 0 } });
-            object[] requests = system.ContainsKey("saarRequests")
-                ? ObjectArray(system["saarRequests"])
-                : new object[0];
-            var open = new HashSet<string>(
-                requests
+            Dictionary<string, object> system = ObjectArray(database["systems"])
+                .Select(value => value as Dictionary<string, object>)
+                .FirstOrDefault(value =>
+                    value != null
+                    && String.Equals(
+                        Convert.ToString(value["id"], CultureInfo.InvariantCulture),
+                        systemId,
+                        StringComparison.Ordinal
+                    )
+                );
+            if (system == null || !system.ContainsKey("saarRequests"))
+                return new List<string>();
+            var ended = new HashSet<string>(
+                ObjectArray(system["saarRequests"])
                     .Select(value => value as Dictionary<string, object>)
                     .Where(value =>
                         value != null
-                        && String.Equals(
+                        && !String.Equals(
                             Convert.ToString(value["status"], CultureInfo.InvariantCulture),
                             "open",
                             StringComparison.Ordinal
@@ -257,17 +254,24 @@ internal sealed partial class PortableStorage
                     .Select(value => Convert.ToString(value["id"], CultureInfo.InvariantCulture)),
                 StringComparer.Ordinal
             );
-            return json.Serialize(
-                new Dictionary<string, object>
-                {
-                    { "removed", RemoveSaarCopiesExcept(systemId, open, DateTime.UtcNow - SaarCopyCleanupGrace) },
-                }
-            );
+            if (ended.Count > 0)
+                RemoveEndedSaarCopyFolders(systemId, ended, DateTime.UtcNow - SaarCopyCleanupGrace);
+            return new List<string>();
+        }
+        catch (Exception error)
+        {
+            return new List<string>
+            {
+                "The copies of ended SAAR requests could not be removed from System\\"
+                    + SaarInProgressDirectoryName
+                    + "; RAPTOR tries again at the next Commit. "
+                    + CleanLine(error.Message, 300),
+            };
         }
     }
 
-    /// <summary>Removes each request folder not in open whose files were all written before the cutoff; returns how many went.</summary>
-    internal int RemoveSaarCopiesExcept(string systemId, ISet<string> open, DateTime cutoffUtc)
+    /// <summary>Removes each request folder named in ended whose files were all written before the cutoff; returns how many went.</summary>
+    internal int RemoveEndedSaarCopyFolders(string systemId, ISet<string> ended, DateTime cutoffUtc)
     {
         lock (RootLock(systemId))
         {
@@ -280,7 +284,7 @@ internal sealed partial class PortableStorage
                 string id = Path.GetFileName(directory);
                 if (
                     !Regex.IsMatch(id, "^[A-Za-z0-9][A-Za-z0-9-]{0,99}$", RegexOptions.CultureInvariant)
-                    || open.Contains(id)
+                    || !ended.Contains(id)
                 )
                     continue;
                 string[] files = Directory.GetFiles(directory);

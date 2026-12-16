@@ -5,6 +5,7 @@ import type {SaarTemplateSet} from '../domain/saar-templates.ts';
 import type {Artifact, UserRecord} from '../domain/tracker-models.ts';
 import {inspectEvidenceBytes} from '../evidence-validation.ts';
 import {canonicalArtifactKind} from '../filename-utils.ts';
+import {withSaarAuditBatch, type SaarBatchSaves} from './saar-batch-audit.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
 import {
   readReturnedSaarCopy,
@@ -124,8 +125,15 @@ export async function linkIngestedSaar(
   };
 }
 
-/** Links every candidate in order, one request at a time, and reports the ones that could not be linked. */
-export async function linkIngestedSaars(input: {
+/**
+ * Filed SAARs on a form none of the system's templates matched, by the file's SHA-256 and the template set, with the
+ * reason. Such a file is not downloaded and read again until a template is added or replaced, or RAPTOR restarts.
+ */
+const unmatchedCandidates = new Map<string, string>();
+const unmatchedNote =
+  ' RAPTOR reads it again once a DD 2875 form is added or replaced, or after RAPTOR restarts; this message stops once its blank form is added and it is linked.';
+
+type IngestLinkInput = {
   send: SaarFormRequest;
   requests: readonly SaarRequest[];
   users: readonly UserRecord[];
@@ -134,14 +142,33 @@ export async function linkIngestedSaars(input: {
   readEvidence: (path: string, name: string) => Promise<Uint8Array>;
   now: () => Date;
   actor: string;
-  save: (requests: SaarRequest[], audit: string) => Promise<void>;
-}) {
+};
+
+/**
+ * Links every candidate in order, one request at a time, and reports the ones that could not be linked. Each link is
+ * saved locally before the next; the audit lines are written together at the end (see saar-batch-audit.ts).
+ */
+export async function linkIngestedSaars(input: IngestLinkInput & {saves: SaarBatchSaves}) {
+  return withSaarAuditBatch(input.saves, apply => linkCandidates(input, apply));
+}
+
+async function linkCandidates(
+  input: IngestLinkInput,
+  apply: (requests: SaarRequest[], audit: string) => Promise<void>
+) {
   let requests = [...input.requests];
   const linked: string[] = [],
-    skipped: string[] = [];
+    skipped: string[] = [],
+    templateSet = input.templates.templates.map(item => `${item.id}:${item.sha256}`).join(',');
   for (const candidate of ingestedSaarCandidates(requests, input.users, input.systemId)) {
     const request = requests.find(item => item.id === candidate.requestId);
     if (!request || request.status !== 'open') continue;
+    const unmatchedKey = `${candidate.artifact.sha256.toLowerCase()}|${templateSet}`,
+      unmatched = unmatchedCandidates.get(unmatchedKey);
+    if (unmatched !== undefined) {
+      skipped.push(`${candidate.artifact.filename}: ${unmatched}${unmatchedNote}`);
+      continue;
+    }
     try {
       const result = await linkIngestedSaar(
         input.send,
@@ -153,13 +180,15 @@ export async function linkIngestedSaars(input: {
         input.actor
       );
       const next = requests.map(item => (item.id === result.request.id ? result.request : item));
-      await input.save(next, result.audit);
+      await apply(next, result.audit);
       requests = next;
       linked.push(result.message);
     } catch (caught) {
-      // A filed SAAR on a form no template matches stays a candidate and is checked again each time; say how it stops.
+      // A filed SAAR on a form no template matches stays a candidate; it is remembered so it is not read again each
+      // time SAAR Requests opens, and the message says how it stops.
+      if (caught instanceof SaarFormMismatchError) unmatchedCandidates.set(unmatchedKey, caught.message);
       skipped.push(
-        `${candidate.artifact.filename}: ${caught instanceof Error ? caught.message : 'it could not be read.'}${caught instanceof SaarFormMismatchError ? ' RAPTOR checks it again each time SAAR Requests opens; this message stops once its blank form is added and it is linked.' : ''}`
+        `${candidate.artifact.filename}: ${caught instanceof Error ? caught.message : 'it could not be read.'}${caught instanceof SaarFormMismatchError ? unmatchedNote : ''}`
       );
     }
   }

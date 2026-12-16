@@ -100,7 +100,8 @@ test("a batch of returned SAARs goes to each person's open request by the email 
     complete = await saar('Ana.Okafor@Example.test', all),
     partial = await saar('ana.rivera@example.test', names.slice(0, 4));
   const {send, stored} = launcher(),
-    saves: {audit: string; requests: SaarRequest[]}[] = [];
+    saves: {audit: string; requests: SaarRequest[]}[] = [],
+    batches: string[][] = [];
   const files = [
     {name: 'okafor.pdf', bytes: complete},
     {name: 'rivera.pdf', bytes: partial},
@@ -112,10 +113,21 @@ test("a batch of returned SAARs goes to each person's open request by the email 
   const result = await addReturnedSaars(send, files, requests, templates, {
     now,
     actor,
-    onApplied: async (next, audit) => {
-      saves.push({audit, requests: next});
+    saves: {
+      save: async (next, audit, deferred) => {
+        saves.push({audit, requests: next});
+        deferred.push(audit);
+      },
+      auditBatch: async lines => {
+        batches.push(lines);
+      }
     }
   });
+  assert.deepEqual(
+    batches,
+    [saves.map(item => item.audit)],
+    'each added copy is saved locally on its own; the batch writes its audit lines once, at the end'
+  );
   assert.deepEqual(
     result.outcomes.map(item => [item.file, item.added]),
     [
@@ -161,7 +173,8 @@ test("a batch of returned SAARs goes to each person's open request by the email 
 
 test('a failed save stops nothing already saved and is reported for that file', async () => {
   const requests = [open('r-1', 'Rivera', 'ana.rivera@example.test'), open('r-2', 'Okafor', 'ana.okafor@example.test')],
-    {send} = launcher();
+    {send} = launcher(),
+    audited: string[] = [];
   let calls = 0;
   const result = await addReturnedSaars(
     send,
@@ -174,9 +187,15 @@ test('a failed save stops nothing already saved and is reported for that file', 
     {
       now,
       actor,
-      onApplied: async () => {
-        calls++;
-        if (calls === 1) throw new Error('The share is offline.');
+      saves: {
+        save: async (_next, audit, deferred) => {
+          calls++;
+          if (calls === 1) throw new Error('The share is offline.');
+          deferred.push(audit);
+        },
+        auditBatch: async lines => {
+          audited.push(...lines);
+        }
       }
     }
   );
@@ -186,6 +205,8 @@ test('a failed save stops nothing already saved and is reported for that file', 
   );
   assert.match(elementAt(result.outcomes, 0).message, /could not be added: The share is offline\./);
   assert.equal(result.requests.find(item => item.id === 'r-1')?.copies.length, 0, 'an unsaved copy is not counted');
+  assert.equal(audited.length, 1, 'only the saved copy is audited');
+  assert.match(elementAt(audited, 0), /^SAAR COPY ADDED: Okafor, Ana/);
 });
 
 test('a batch is capped so one pick cannot tie up the window', async () => {
@@ -197,7 +218,7 @@ test('a batch is capped so one pick cannot tie up the window', async () => {
       Array.from({length: maxReturnedSaarBatch + 1}, () => file),
       [],
       templates,
-      {now, actor, onApplied: async () => {}}
+      {now, actor, saves: {save: async () => {}, auditBatch: async () => {}}}
     ),
     /up to 50 SAARs/
   );
@@ -211,7 +232,7 @@ test('Full Access adds returned SAARs from the SAAR Requests toolbar', () => {
   );
   assert.match(
     list,
-    /addReturnedSaars\(send,read,requests,templates,\{now:\(\)=>now\(\)\.toISOString\(\),actor,onApplied:\(next,audit\)=>onSave\(next,audit\)\}\)/
+    /addReturnedSaars\(send,read,requests,templates,\{now:\(\)=>now\(\)\.toISOString\(\),actor,saves:batchSaves\}\)/
   );
   assert.match(list, /aria-label="Returned SAARs">\{returnedOutcomes\.map/, "each file's result is listed");
 });

@@ -23,7 +23,7 @@ import {
 } from '../domain/saar-templates.ts';
 import {decodeOperationReceipt} from '../infrastructure/portable-contracts.ts';
 import {decodeJsonResponse} from '../infrastructure/runtime-decoders.ts';
-import {readSaarFormFields, readSaarSignatureFields, type SaarFormFields} from '../saar-form-utils.ts';
+import {readSaarSignatureFields, type SaarFormFields} from '../saar-form-utils.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
 
 const lower = (value: string) => value.trim().toLowerCase();
@@ -217,7 +217,9 @@ export async function readSaarCopyForm(
   if (!bytes.length || bytes.length > 25 * 1024 * 1024) throw new Error('Choose a signed SAAR PDF of up to 25 MB.');
   if (!templates.templates.length)
     throw new Error("Set up this system's DD 2875 form in System Tools > DD 2875 Form first.");
-  const fields = await readSaarSignatureFields(bytes),
+  // Both reads run in the background PDF reader, so a batch of copies does not freeze the window.
+  const read = await (await import('../pdf-check-client.ts')).readSaarCopyFieldsOffThread(bytes),
+    fields = read.signatures,
     names = fields.map(field => field.name),
     match = matchSaarTemplate(names, templates.templates, templates.defaultId);
   if ('problem' in match) {
@@ -232,8 +234,7 @@ export async function readSaarCopyForm(
     );
   }
   const {template} = match,
-    // Only the person and email are needed here, so the printed Part IV labels are not read.
-    form = await readSaarFormFields(bytes, {partIvLabels: false}).catch(() => undefined),
+    {form} = read,
     email = form?.email?.trim().toLowerCase();
   return {
     copy: {
@@ -275,7 +276,8 @@ export function withReturnedSaarCopy(
         receivedBy: by,
         signedStages,
         ...(ingested ? {evidence: ingested.evidence} : {}),
-        ...(copy.size !== undefined ? {size: copy.size} : {})
+        ...(copy.size !== undefined ? {size: copy.size} : {}),
+        matchedTemplateId: read.template.id
       }
     ],
     stage,
@@ -327,8 +329,9 @@ let copyReads: Promise<void> = Promise.resolve();
 
 /**
  * The template a request is on: the one its latest stored copy matches, or the default when no copy has come back.
- * With only one template stored that template is the answer, and no copy is read. Undefined when the copy cannot be
- * read or matches no single template.
+ * With only one template stored that template is the answer, and no copy is read. A copy that recorded the template it
+ * matched is not read either, unless that template was saved (added or replaced) after the copy came back. Undefined
+ * when the copy cannot be read or matches no single template.
  */
 export async function requestSaarTemplate(
   send: SaarFormRequest,
@@ -338,6 +341,10 @@ export async function requestSaarTemplate(
   const latest = request.copies.at(-1);
   if (templates.templates.length === 1) return templates.templates[0];
   if (!latest) return defaultSaarTemplate(templates);
+  const recorded = latest.matchedTemplateId
+    ? templates.templates.find(template => template.id === latest.matchedTemplateId)
+    : undefined;
+  if (recorded && Date.parse(recorded.saved) <= Date.parse(latest.received)) return recorded;
   const key = `${latest.sha256}|${templates.templates.map(item => `${item.id}:${item.sha256}`).join(',')}`;
   if (!requestTemplates.has(key)) {
     let pending = pendingRequestTemplates.get(key);

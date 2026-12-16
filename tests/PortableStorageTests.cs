@@ -1899,16 +1899,16 @@ internal static class PortableStorageTests
             Directory.SetLastWriteTimeUtc(folder, old);
         }
         Assert(
-            storage.RemoveSaarCopiesExcept(
+            storage.RemoveEndedSaarCopyFolders(
                 "mapping-key",
-                new HashSet<string>(new[] { "req-1" }),
+                new HashSet<string>(new[] { "req-ended", "req-recent", "req-foreign" }),
                 DateTime.UtcNow - PortableStorage.SaarCopyCleanupGrace
             ) == 1
                 && !Directory.Exists(ended)
                 && Directory.Exists(directory)
                 && Directory.Exists(recent)
                 && Directory.Exists(foreign),
-            "Only the old copies of a request that is no longer open are removed; open, recent and unexpected folders stay."
+            "Only the old copies of an ended request are removed; other, recent and unexpected folders stay."
         );
         Assert(
             storage
@@ -1916,9 +1916,51 @@ internal static class PortableStorageTests
                 .Contains("SAAR COPIES REMOVED: 1 ended request no longer open; req-ended"),
             "Removing copies is audited."
         );
+        Func<string, string, Dictionary<string, object>> endedRecord = (id, status) =>
+            new Dictionary<string, object> { { "id", id }, { "status", status } };
+        string unrecorded = Path.Combine(
+            sharedRoot,
+            "System",
+            PortableStorage.SaarInProgressDirectoryName,
+            "req-unrecorded"
+        );
+        storage.StoreSaarCopy("mapping-key", "req-unrecorded", sha(first), first);
+        foreach (string folder in new[] { recent, unrecorded })
+        {
+            foreach (string file in Directory.GetFiles(folder))
+                File.SetLastWriteTimeUtc(file, old);
+            Directory.SetLastWriteTimeUtc(folder, old);
+        }
+        var published = new Dictionary<string, object>
+        {
+            {
+                "systems",
+                new object[]
+                {
+                    new Dictionary<string, object>
+                    {
+                        { "id", "mapping-key" },
+                        {
+                            "saarRequests",
+                            new object[] { endedRecord("req-1", "open"), endedRecord("req-recent", "cancelled") }
+                        },
+                    },
+                }
+            },
+        };
         Assert(
-            storage.RemoveEndedSaarCopies("mapping-key").Contains("\"removed\":0") && Directory.Exists(directory),
-            "Without this system in the saved record nothing is removed."
+            storage.RemoveEndedSaarCopiesAfterCommit("other-system", published).Count == 0
+                && Directory.Exists(recent)
+                && storage.RemoveEndedSaarCopiesAfterCommit("mapping-key", published).Count == 0
+                && !Directory.Exists(recent)
+                && Directory.Exists(directory)
+                && Directory.Exists(unrecorded),
+            "After a Commit only a request the published record ends loses its copies; an open request and a folder with no record keep theirs."
+        );
+        Assert(
+            storage.RemoveEndedSaarCopiesAfterCommit("mapping-key", new Dictionary<string, object>()).Count == 1
+                && Directory.Exists(directory),
+            "A cleanup that cannot read the published record removes nothing and returns a Commit warning."
         );
         File.AppendAllText(Path.Combine(directory, "01.pdf"), "% edited\n");
         Assert(
@@ -1926,6 +1968,11 @@ internal static class PortableStorageTests
             "A copy edited after it was stored is not used."
         );
         Directory.Delete(Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName), true);
+        Assert(
+            rejected(() => storage.ReadSaarFile("mapping-key", "req-1", "01.pdf"))
+                && !Directory.Exists(Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName)),
+            "Reading a copy never creates SAAR In Progress in the system folder."
+        );
         File.Delete(Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormFilename));
         File.Delete(Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormMapFilename));
     }
@@ -2374,6 +2421,214 @@ internal static class PortableStorageTests
             "A malformed upload is reported against the uploaded form, not DD2875_Blank.pdf."
         );
         clear();
+    }
+
+    private static void RunSaarTemplateCache(PortableStorage storage, string sharedRoot)
+    {
+        const string system = "mapping-key";
+        string templates = Path.Combine(sharedRoot, "Template"),
+            pdfPath = Path.Combine(templates, PortableStorage.SaarFormFilename),
+            mapPath = Path.Combine(templates, PortableStorage.SaarFormMapFilename);
+        Func<string, byte[]> form = tag =>
+            Encoding.ASCII.GetBytes("%PDF-1.4\n% " + tag + "\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
+        Func<byte[], Dictionary<string, object>> upload = pdf => new Dictionary<string, object>
+        {
+            { "pdf", Convert.ToBase64String(pdf) },
+            { "sha256", Sha256(pdf) },
+            {
+                "map",
+                new Dictionary<string, object>
+                {
+                    { "requester", "C USER SIGNATURE" },
+                    { "supervisor", "C SUPERVISOR SIGNATURE" },
+                    { "isso", "C IAO SIGNATURE" },
+                    { "securityManager", "C SECURITY MANAGER SIGNATURE" },
+                    { "accountCreated", "C CREATED BY SIGNATURE" },
+                }
+            },
+        };
+        Func<Dictionary<string, object>, string> post = request =>
+            storage.SaarFormSetting(system, "POST", Encoding.UTF8.GetBytes(Json.Serialize(request)));
+        Func<Dictionary<string, object>> get = () =>
+            (Dictionary<string, object>)Json.DeserializeObject(storage.SaarFormSetting(system, "GET", null));
+        Func<Func<object>, int> reads = action =>
+        {
+            int before = storage.SaarTemplatePdfReads;
+            action();
+            return storage.SaarTemplatePdfReads - before;
+        };
+        Func<Action, bool> refused = action =>
+        {
+            try
+            {
+                action();
+                return false;
+            }
+            catch (InvalidDataException)
+            {
+                return true;
+            }
+        };
+        foreach (string file in Directory.GetFiles(templates, "DD2875_*"))
+            File.Delete(file);
+        byte[] first = form("cached form");
+        Assert(
+            reads(() => post(upload(first))) == 1
+                && reads(() => get()) == 0
+                && reads(() => get()) == 0
+                && Equals(get()["configured"], true),
+            "SAAR Requests reads and hashes a stored form once; later opens reuse it while it is unchanged."
+        );
+        string staged = null;
+        Assert(
+            reads(() => staged = storage.StageOutlookTemplateAttachment(system, "saar-form")) == 0
+                && reads(() => storage.SaarFormAttachmentName(system)) == 0
+                && reads(() => storage.ReadSaarFile(system, null, "")) == 0
+                && Sha256(File.ReadAllBytes(staged)) == Sha256(first),
+            "An Outlook draft attaches the default form without reading it from the system folder again."
+        );
+        Directory.Delete(Path.GetDirectoryName(staged), true);
+        DateTime written = File.GetLastWriteTimeUtc(pdfPath);
+        byte[] tampered = (byte[])first.Clone();
+        tampered[tampered.Length - 8] = (byte)'X';
+        File.WriteAllBytes(pdfPath, tampered);
+        File.SetLastWriteTimeUtc(pdfPath, written);
+        Assert(
+            Sha256(storage.ReadSaarFile(system, null, "")) == Sha256(first),
+            "A form edited without changing its length or time is never served: the bytes handed out match the recorded SHA-256."
+        );
+        File.SetLastWriteTimeUtc(pdfPath, written.AddMinutes(1));
+        Dictionary<string, object> changed = null;
+        Assert(
+            reads(() => changed = get()) == 1
+                && !Equals(changed["configured"], true)
+                && Convert.ToString(changed["problem"]).Contains("changed after it was set up")
+                && refused(() => storage.ReadSaarFile(system, null, "")),
+            "A changed write time makes RAPTOR read the form again, and the edited form is refused."
+        );
+        post(new Dictionary<string, object>(upload(first)) { { "id", "blank" } });
+        Assert(
+            Equals(get()["configured"], true) && reads(() => get()) == 0,
+            "Replace writes the form straight to the system folder and the next open uses it."
+        );
+        string mapText = File.ReadAllText(mapPath);
+        File.WriteAllText(mapPath, "not json");
+        Assert(
+            Convert.ToString(get()["problem"]).Contains("is unreadable"),
+            "A changed map file is read again even when the PDF is unchanged."
+        );
+        File.WriteAllText(mapPath, mapText);
+        byte[] second = form("second cached form");
+        var added = upload(second);
+        added["makeDefault"] = true;
+        post(added);
+        Assert(
+            Convert.ToString(get()["default"]) == "rev2" && storage.SaarFormAttachmentName(system) == "DD2875_rev2.pdf",
+            "Make Default takes effect at once."
+        );
+        string aside = templates + "-aside";
+        Directory.Move(templates, aside);
+        try
+        {
+            Assert(
+                !Equals(get()["configured"], true) && !Directory.Exists(templates),
+                "Reading the form status never creates Template in the system folder."
+            );
+        }
+        finally
+        {
+            Directory.Move(aside, templates);
+        }
+        foreach (string file in Directory.GetFiles(templates, "DD2875_*"))
+            File.Delete(file);
+    }
+
+    private static void RunSaarCleanupAfterCommit(string parent)
+    {
+        string shared = Path.Combine(parent, "saar-cleanup-share"),
+            cache = Path.Combine(parent, "saar-cleanup", "mappings.json"),
+            copies = Path.Combine(shared, "System", PortableStorage.SaarInProgressDirectoryName);
+        Directory.CreateDirectory(shared);
+        using (var storage = new PortableStorage("DOMAIN\\saarcleanup", cache))
+        {
+            Assert(
+                storage.MapForFullSession("system-1", shared, "saar-cleanup-session"),
+                "The SAAR cleanup test requires its own isolated editor lease."
+            );
+            Func<string, string, Dictionary<string, object>> request = (id, status) =>
+            {
+                var value = new Dictionary<string, object>
+                {
+                    { "id", id },
+                    { "created", "2026-12-01T15:00:00.000Z" },
+                    { "createdBy", "Synthetic Operator" },
+                    {
+                        "person",
+                        new Dictionary<string, object>
+                        {
+                            { "last", "Example" },
+                            { "first", "Pat" },
+                            { "middle", "" },
+                            { "organization", "GOV" },
+                            { "email", "pat.example@example.test" },
+                            { "designation", "CIV" },
+                        }
+                    },
+                    { "accountType", "General" },
+                    { "privilegedTypes", new object[0] },
+                    { "justification", "Synthetic access." },
+                    { "stage", status == "closed" ? "complete" : "supervisor" },
+                    { "stageSince", "2026-12-01T15:00:00.000Z" },
+                    { "copies", new object[0] },
+                    { "drafts", new object[0] },
+                    { "status", status },
+                };
+                if (status != "open")
+                {
+                    value["ended"] = "2026-12-02T15:00:00.000Z";
+                    value["endedBy"] = "Synthetic Operator";
+                }
+                if (status == "closed")
+                    value["closedArtifact"] = "Example_Pat_(GOV)_GEN_SAAR_02DEC2026.pdf";
+                return value;
+            };
+            DateTime old = DateTime.UtcNow.AddDays(-3);
+            foreach (string id in new[] { "req-open", "req-closed", "req-cancelled", "req-unrecorded" })
+            {
+                string folder = Path.Combine(copies, id);
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(Path.Combine(folder, "01.pdf"), "%PDF-1.4\n%%EOF\n");
+                File.WriteAllText(Path.Combine(folder, "01.pdf.sha256"), new string('a', 64));
+                foreach (string file in Directory.GetFiles(folder))
+                    File.SetLastWriteTimeUtc(file, old);
+                Directory.SetLastWriteTimeUtc(folder, old);
+            }
+            var database = (Dictionary<string, object>)Json.DeserializeObject(Database("cleanup@example.mil"));
+            ((Dictionary<string, object>)((object[])database["systems"])[0])["saarRequests"] = new object[]
+            {
+                request("req-open", "open"),
+                request("req-closed", "closed"),
+                request("req-cancelled", "cancelled"),
+            };
+            byte[] commit = Encoding.UTF8.GetBytes(
+                Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "saar" } })
+            );
+            storage.SaveSystemState("system-1", commit);
+            Assert(
+                Directory.Exists(Path.Combine(copies, "req-closed"))
+                    && Directory.Exists(Path.Combine(copies, "req-cancelled")),
+                "Saving locally removes nothing from the system folder; ended requests keep their copies until Commit."
+            );
+            storage.PublishWorkspace("system-1", commit);
+            Assert(
+                !Directory.Exists(Path.Combine(copies, "req-closed"))
+                    && !Directory.Exists(Path.Combine(copies, "req-cancelled"))
+                    && Directory.Exists(Path.Combine(copies, "req-open"))
+                    && Directory.Exists(Path.Combine(copies, "req-unrecorded"))
+                    && storage.ReadAuditLogs("system-1").Contains("SAAR COPIES REMOVED: 2 ended requests no longer open"),
+                "After Commit publishes the record, only requests it records as closed or cancelled lose their copies; open requests and folders with no record keep theirs."
+            );
+        }
     }
 
     private static void RunIndividualEmailCc()
@@ -6570,6 +6825,7 @@ internal static class PortableStorageTests
         RunResubmittedCompletedEvidence(Path.GetDirectoryName(root));
         RunArchivedAfterCommitCompression(Path.GetDirectoryName(root));
         RunCommitCompletionReceipt(Path.GetDirectoryName(root));
+        RunSaarCleanupAfterCommit(Path.GetDirectoryName(root));
         RunCommitCompletionReceiptTwoItems(Path.GetDirectoryName(root));
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));
@@ -6977,6 +7233,7 @@ internal static class PortableStorageTests
         RunSaarFormSetting(storage, root);
         RunSaarCopies(storage, root);
         RunSaarTemplates(storage, root);
+        RunSaarTemplateCache(storage, root);
         Assert(
             !File.Exists(Path.Combine(root, "information-system-user-tracker.json"))
                 && File.Exists(Path.Combine(root, "System", "information-system-user-tracker.json"))

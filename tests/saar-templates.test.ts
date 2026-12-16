@@ -588,7 +588,7 @@ test('a PDF on no stored form is refused everywhere a SAAR comes in, and the mes
   const returned = await addReturnedSaars(send, [{name: 'other.pdf', bytes: other}], [request], templates, {
     now: () => started,
     actor,
-    onApplied: async () => {}
+    saves: {save: async () => {}, auditBatch: async () => {}}
   });
   assert.match(elementAt(returned.outcomes, 0).message, fix);
   const rows = await readReceivedSaarBatch([{name: 'other.pdf', bytes: other}], templates, {
@@ -624,23 +624,47 @@ test('a PDF on no stored form is refused everywhere a SAAR comes in, and the mes
     exceptions: [],
     extractionProvenance: {}
   };
-  const linked = await linkIngestedSaars({
-    send,
-    requests: [request],
-    users: [person],
-    systemId: 'sys',
-    templates,
-    readEvidence: async () => other,
-    now: () => new Date('2026-12-03T00:00:00.000Z'),
-    actor,
-    save: async () => {}
-  });
+  let evidenceReads = 0;
+  const link = () =>
+    linkIngestedSaars({
+      send,
+      requests: [request],
+      users: [person],
+      systemId: 'sys',
+      templates,
+      readEvidence: async () => {
+        evidenceReads++;
+        return other;
+      },
+      now: () => new Date('2026-12-03T00:00:00.000Z'),
+      actor,
+      saves: {save: async () => {}, auditBatch: async () => {}}
+    });
+  const linked = await link();
   assert.deepEqual(linked.linked, []);
   assert.match(elementAt(linked.skipped, 0), fix);
   assert.match(
     elementAt(linked.skipped, 0),
-    /RAPTOR checks it again each time SAAR Requests opens; this message stops once its blank form is added and it is linked\.$/
+    /RAPTOR reads it again once a DD 2875 form is added or replaced, or after RAPTOR restarts; this message stops once its blank form is added and it is linked\.$/
   );
+  const again = await link();
+  assert.equal(evidenceReads, 1, 'a filed SAAR that matched no template is not downloaded again on the next open');
+  assert.deepEqual(again.skipped, linked.skipped, 'it is still listed with the same reason');
+  await linkIngestedSaars({
+    send,
+    requests: [request],
+    users: [person],
+    systemId: 'sys',
+    templates: {...templates, templates: templates.templates.map(item => ({...item, sha256: 'f'.repeat(64)}))},
+    readEvidence: async () => {
+      evidenceReads++;
+      return other;
+    },
+    now: () => new Date('2026-12-03T00:00:00.000Z'),
+    actor,
+    saves: {save: async () => {}, auditBatch: async () => {}}
+  });
+  assert.equal(evidenceReads, 2, 'a replaced template makes RAPTOR read it again');
 });
 
 test('a copy that two stored forms would read differently is refused, never guessed', async () => {
@@ -673,7 +697,7 @@ test('confirmations name the template only when the system keeps more than one',
     [{name: 'jane.pdf', bytes}],
     [requestFor('req-a', 'jane.doe@example.test')],
     both,
-    {now: () => started, actor, onApplied: async () => {}}
+    {now: () => started, actor, saves: {save: async () => {}, auditBatch: async () => {}}}
   );
   assert.match(elementAt(several.outcomes, 0).message, / It was read with template Current form\.$/);
   const audits: string[] = [];
@@ -685,8 +709,11 @@ test('confirmations name the template only when the system keeps more than one',
     {
       now: () => started,
       actor,
-      onApplied: async (_next, audit) => {
-        audits.push(audit);
+      saves: {
+        save: async (_next, audit) => {
+          audits.push(audit);
+        },
+        auditBatch: async () => {}
       }
     }
   );
