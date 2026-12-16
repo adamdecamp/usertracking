@@ -72,6 +72,9 @@ export function organizationNoticeTemplates(entries: readonly OrganizationNotice
   );
 }
 
+/** Every source of notice entries leaves out Missing or Overdue items under an active exception, so the notice says so. */
+export const exceptedNotListed = 'Requirements under an active compliance exception are not listed.';
+
 /** Subject and message to the organization's group email. The full list is in the attached report. */
 export function organizationNoticeEmail(input: OrganizationNoticeInput, templates: readonly string[]) {
   const entries = organizationNoticeEntries(input.entries),
@@ -97,7 +100,7 @@ export function organizationNoticeEmail(input: OrganizationNoticeInput, template
       0,
       200
     ),
-    body: `Sir/Ma'am,\n\n${input.organization} has asked that its users not be emailed directly about account documents, so this notice is sent to the organization instead. As of ${systemDate(input.system, input.generatedAt)}, ${plural(entries.length, 'user')} in ${input.organization} on ${input.system.name} ${entries.length === 1 ? 'has' : 'have'} ${plural(issueCount, 'requirement')} that ${issueCount === 1 ? 'is' : 'are'} missing, due within 30 days, or overdue:\n\n${lines.join('\n')}${more}\n\nAttached are ${attached}. Please have each listed user complete or provide the documents${standards ? ', using the file names below,' : ''} and send them to the system administration team. Let us know if a record appears incorrect.${dateRecorded.length ? `\n\n${dateRecorded.map(requirement => `${requirement}: no file is needed. Send the date each user completed it, and we record it.`).join('\n')}` : ''}${standards ? `\n\nIMPORTANT — REQUIRED FILE NAMES\n\n${standards}` : ''}\n\nFor security, this message will never ask for a password or other login credentials by email.\n\nThank you for your assistance.`
+    body: `Sir/Ma'am,\n\n${input.organization} has asked that its users not be emailed directly about account documents, so this notice is sent to the organization instead. As of ${systemDate(input.system, input.generatedAt)}, ${plural(entries.length, 'user')} in ${input.organization} on ${input.system.name} ${entries.length === 1 ? 'has' : 'have'} ${plural(issueCount, 'requirement')} that ${issueCount === 1 ? 'is' : 'are'} missing, due within 30 days, or overdue:\n\n${lines.join('\n')}${more}\n\n${exceptedNotListed}\n\nAttached are ${attached}. Please have each listed user complete or provide the documents${standards ? ', using the file names below,' : ''} and send them to the system administration team. Let us know if a record appears incorrect.${dateRecorded.length ? `\n\n${dateRecorded.map(requirement => `${requirement}: no file is needed. Send the date each user completed it, and we record it.`).join('\n')}` : ''}${standards ? `\n\nIMPORTANT — REQUIRED FILE NAMES\n\n${standards}` : ''}\n\nFor security, this message will never ask for a password or other login credentials by email.\n\nThank you for your assistance.`
   };
 }
 
@@ -200,7 +203,7 @@ export async function createOrganizationNoticePdf(input: OrganizationNoticeInput
   }
   y -= 4;
   for (const line of wrap(
-    `${input.organization} has asked that its users not be emailed directly. Each user below has a requirement that is missing, due within 30 days, or overdue. Please have them provide the documents to the system administration team using the required file names.`,
+    `${input.organization} has asked that its users not be emailed directly. Each user below has a requirement that is missing, due within 30 days, or overdue. ${exceptedNotListed} Please have them provide the documents to the system administration team using the required file names.`,
     regular,
     9.5,
     width - margin * 2

@@ -1,6 +1,6 @@
 import type {UserRecord} from '../domain/tracker-models.ts';
 import {isDueWithin30Days, requiredKinds, statusFor} from '../user-status-utils.ts';
-import {userIsCompliant} from './user-compliance.ts';
+import {userIsCompliant, userIsOnlyUnderException} from './user-compliance.ts';
 
 /** People affected and how many of their required items are in this state. */
 export type IssueCount = {users: number; items: number};
@@ -9,6 +9,8 @@ export type DashboardStats = {
   activeUsers: number;
   compliantUsers: number;
   nonCompliantUsers: number;
+  /** Not Compliant users whose every Missing or Overdue item is under an active exception; part of nonCompliantUsers. */
+  onlyUnderException: number;
   due: IssueCount;
   overdue: IssueCount;
   missing: IssueCount;
@@ -20,7 +22,8 @@ export type DashboardStats = {
  * the number of affected requirements for the tile's second line.
  */
 export function dashboardStats(activeUsers: readonly UserRecord[], asOf = new Date()): DashboardStats {
-  let compliantUsers = 0;
+  let compliantUsers = 0,
+    onlyUnderException = 0;
   const due = {users: 0, items: 0},
     overdue = {users: 0, items: 0},
     missing = {users: 0, items: 0};
@@ -36,6 +39,7 @@ export function dashboardStats(activeUsers: readonly UserRecord[], asOf = new Da
       if (status === 'Missing') userMissing++;
     }
     if (userIsCompliant(user, asOf)) compliantUsers++;
+    else if (userIsOnlyUnderException(user, asOf)) onlyUnderException++;
     if (userDue) {
       due.users++;
       due.items += userDue;
@@ -53,6 +57,7 @@ export function dashboardStats(activeUsers: readonly UserRecord[], asOf = new Da
     activeUsers: activeUsers.length,
     compliantUsers,
     nonCompliantUsers: activeUsers.length - compliantUsers,
+    onlyUnderException,
     due,
     overdue,
     missing

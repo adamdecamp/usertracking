@@ -11,7 +11,7 @@ import {
   statusFor
 } from './user-status-utils.ts';
 import {requirementStatusLabel} from './user-requirements.ts';
-import {complianceLabels, userComplianceLabel} from './application/user-compliance.ts';
+import {complianceLabels, userComplianceLabel, userIsOnlyUnderException} from './application/user-compliance.ts';
 
 function safeCsv(value: string) {
   // One line per cell, like oneLineText, but whole: that helper caps text at 500 characters for messages, and an
@@ -133,6 +133,7 @@ function requirementCell(user: UserRecord, kind: string, asOf: Date) {
  * The User Directory export: one row per user, with Compliance first so it can
  * be filtered in Excel, the requirements that need action, and one column per
  * requirement. The rows are the users already shown by the directory filters.
+ * "Only under exception" is last, so the earlier columns keep their positions.
  */
 export function filteredDirectoryCsvRows(users: UserRecord[], system: SystemRecord, asOf: Date) {
   const columns = artifactKinds.filter(kind => users.some(user => requiredKinds(user).includes(kind)));
@@ -155,16 +156,20 @@ export function filteredDirectoryCsvRows(users: UserRecord[], system: SystemReco
       'Identity source',
       'Organization source',
       'Official email source',
-      'Account type source'
+      'Account type source',
+      'Only under exception'
     ]
   ];
-  let notCompliant = 0;
+  let notCompliant = 0,
+    onlyUnderException = 0;
   for (const user of users) {
     const required = requiredKinds(user),
       cells = new Map(required.map(kind => [kind, requirementCell(user, kind, asOf)])),
       unmet = required.filter(kind => !cells.get(kind)!.met);
     const compliance = userComplianceLabel(user, asOf);
+    const exceptedOnly = userIsOnlyUnderException(user, asOf);
     if (compliance === complianceLabels.notCompliant) notCompliant++;
+    if (exceptedOnly) onlyUnderException++;
     rows.push([
       compliance,
       user.last,
@@ -183,9 +188,10 @@ export function filteredDirectoryCsvRows(users: UserRecord[], system: SystemReco
       source(user, 'identity'),
       source(user, 'organization'),
       source(user, 'officialEmail'),
-      source(user, 'accountType')
+      source(user, 'accountType'),
+      user.disabled ? '' : exceptedOnly ? 'Yes' : 'No'
     ]);
   }
   // The byte-order mark lets Excel open names with accents correctly.
-  return {rowCount: rows.length - 1, notCompliant, csv: '﻿' + render(rows)};
+  return {rowCount: rows.length - 1, notCompliant, onlyUnderException, csv: '﻿' + render(rows)};
 }
