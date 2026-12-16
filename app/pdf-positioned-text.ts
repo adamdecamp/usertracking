@@ -1,3 +1,4 @@
+import type {PDFWorker} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type {PositionedText} from './domain/saar-signature-labels.ts';
 import {destroyPdfResources} from './pdf-worker-utils.ts';
 
@@ -5,9 +6,10 @@ import {destroyPdfResources} from './pdf-worker-utils.ts';
 const pageLimit = 12;
 
 /**
- * The text runs on the given pages (1-based) with their positions, read with pdf.js in the current thread. It is used
- * only for the few pages of a DD 2875 that hold signature fields, so it runs where its caller runs: in the Sync worker
- * or, while setting up a form, on the page. Pages that cannot be read are left out; the whole read stops at `timeoutMs`.
+ * The text runs on the given pages (1-based) with their positions. It is used only for the few pages of a DD 2875 that
+ * hold signature fields. In a browser it parses on a worker from the shared pdf.js pool (pdf-text.ts), so the release
+ * ships one pdf.js worker script; where there is no Worker (Node), pdf.js parses in this thread. Pages that cannot be
+ * read are left out; the whole read stops at `timeoutMs`.
  */
 export async function readPositionedPdfText(
   bytes: Uint8Array,
@@ -17,12 +19,20 @@ export async function readPositionedPdfText(
   const result = new Map<number, PositionedText[]>(),
     wanted = [...new Set(pageNumbers)].filter(page => Number.isInteger(page) && page >= 1).slice(0, pageLimit);
   if (!wanted.length) return result;
-  // Loading the pdf.js worker module registers its message handler on globalThis, so pdf.js parses in this thread
-  // instead of starting a worker of its own (a worker cannot always start one here). Inside the Sync worker the module
-  // also posts one "ready" message to the page; it carries no request id, so the page's PDF-check client ignores it.
-  await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs');
+  if (typeof Worker === 'undefined') return readPages(bytes, wanted, timeoutMs, result);
+  const {withPooledPdfWorker} = await import('./pdf-text.ts');
+  return withPooledPdfWorker(worker => readPages(bytes, wanted, timeoutMs, result, worker));
+}
+
+async function readPages(
+  bytes: Uint8Array,
+  wanted: readonly number[],
+  timeoutMs: number,
+  result: Map<number, PositionedText[]>,
+  worker?: PDFWorker
+) {
   const {getDocument} = await import('pdfjs-dist/legacy/build/pdf.mjs'),
-    task = getDocument({data: bytes.slice(), verbosity: 0}),
+    task = getDocument(worker ? {data: bytes.slice(), verbosity: 0, worker} : {data: bytes.slice(), verbosity: 0}),
     deadline = Date.now() + Math.max(1000, Math.min(timeoutMs, 60000));
   const bounded = <T>(operation: Promise<T>) =>
     new Promise<T>((resolve, reject) => {
