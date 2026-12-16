@@ -7,7 +7,7 @@ import type {OutlookIntakeRequest} from './OutlookIntakePanel';
 import {useMarkSaved} from './AccessibleModal';
 
 /** Shows and changes this computer's group mailbox for every Outlook draft R.A.P.T.O.R. prepares. */
-export function OutlookSendFromSetting({request}: {request?: OutlookIntakeRequest}) {
+export function OutlookSendFromSetting({request}: {request?: OutlookIntakeRequest | undefined}) {
   const [address, setAddress] = useState<string>(),
     [draft, setDraft] = useState(''),
     [editing, setEditing] = useState(false),

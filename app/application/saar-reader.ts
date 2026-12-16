@@ -21,7 +21,7 @@ const validEmail = validSaarEmail;
 const extractPdfText = async (
   bytes: Uint8Array,
   maxPages = 15,
-  options: {signal?: AbortSignal; timeoutMs?: number} = {}
+  options: {signal?: AbortSignal | undefined; timeoutMs?: number | undefined} = {}
 ) => (await import('../pdf-text')).extractPdfText(bytes, maxPages, options);
 const readSaarFormFields = async (bytes: Uint8Array, signal?: AbortSignal) =>
   (await import('../pdf-check-client')).readSaarFieldsOffThread(bytes, signal);

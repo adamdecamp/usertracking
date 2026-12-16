@@ -105,7 +105,17 @@ export function SyncScopeModal({
   );
 }
 
-export function Status({value, kind, days, dueDays}: {value: string; kind?: string; days?: number; dueDays?: number}) {
+export function Status({
+  value,
+  kind,
+  days,
+  dueDays
+}: {
+  value: string;
+  kind?: string | undefined;
+  days?: number | undefined;
+  dueDays?: number | undefined;
+}) {
   const due = value === 'Current' && dueDays !== undefined,
     displayValue = kind ? requirementStatusLabel(kind, value) : value,
     label =
@@ -143,15 +153,15 @@ export function DirectoryPagination({
   onPage: (page: number) => void;
   onPageSize: (pageSize: number) => void;
   /** Reads the range out when it changes. Only one pager on the screen does this, so it is not heard twice. */
-  announce?: boolean;
+  announce?: boolean | undefined;
   /** What the announcing pager reads out when nothing is listed; its live line stays on the page while it is empty. */
-  emptyMessage?: string;
+  emptyMessage?: string | undefined;
   /** Runs once the page Previous or Next chose is on screen, with the button pressed. */
-  onPaged?: (step: PageStep) => void;
+  onPaged?: ((step: PageStep) => void) | undefined;
 }) {
   const previous = useRef<HTMLButtonElement>(null),
     next = useRef<HTMLButtonElement>(null),
-    paged = useRef<{step: PageStep; focus?: PageStep}>(undefined),
+    paged = useRef<{step: PageStep; focus?: PageStep | undefined}>(undefined),
     onPagedRef = useRef(onPaged);
   useEffect(() => {
     onPagedRef.current = onPaged;

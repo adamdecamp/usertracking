@@ -85,7 +85,7 @@ test('a blank DD 2875 is analyzed into its fields and suggested stages; a signed
 test('saving sends the form, its SHA-256 and only the chosen stages, after checking the map again', async () => {
   const bytes = await makeForm(blank),
     analysis = await analyzeSaarForm(bytes),
-    sent: {action: string; init?: RequestInit}[] = [];
+    sent: {action: string; init?: RequestInit | undefined}[] = [];
   const status = {
     configured: true,
     filename: 'DD2875_Blank.pdf',

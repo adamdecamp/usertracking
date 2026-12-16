@@ -18,9 +18,9 @@ type Props = {
   syncRunning: boolean;
   canWrite: boolean;
   portableHost: boolean;
-  system?: SystemRecord;
+  system?: SystemRecord | undefined;
   selectedSystemId: string;
-  folderName?: string;
+  folderName?: string | undefined;
   version: string;
   syncText: SyncButtonLabel;
   pendingCleanupCount: number;
@@ -40,7 +40,7 @@ type Props = {
   onUnarchive: () => void;
   onOperatorDirectory: () => void;
   onReconciliation: () => void;
-  onLastResults?: () => void;
+  onLastResults?: (() => void) | undefined;
   onAuditLog: () => void;
   onOpenWorkspace: () => void;
   onColorScheme: () => void;
@@ -50,8 +50,8 @@ type Props = {
   onComplianceSnapshot: () => void;
   /** Opens Contact Users: emails to individual users, organizations, or all users. */
   onContactUsers: () => void;
-  onSwitchAccess?: () => void;
-  switchAccessDisabled?: boolean;
+  onSwitchAccess?: (() => void) | undefined;
+  switchAccessDisabled?: boolean | undefined;
 };
 
 /** Focuses the button of the toolbar menu that holds focus, so hiding the menu does not drop focus to the page. */

@@ -1125,15 +1125,15 @@ export function browserRootControlFilename(name: string) {
 export type ReworkRetentionResult = {
   moved: {source: string; archived: string; bucket: string; evidenceDate: string}[];
   compressed: {source: string; compressed: string}[];
-  deleted: {source: string; sha256: string; reason: string; auditRecorded?: boolean}[];
-  preserved: {source: string; sha256: string; reason: string; auditRecorded?: boolean}[];
+  deleted: {source: string; sha256: string; reason: string; auditRecorded?: boolean | undefined}[];
+  preserved: {source: string; sha256: string; reason: string; auditRecorded?: boolean | undefined}[];
   errors: {path: string; message: string}[];
   scanned: number;
   skippedSaar: number;
   current: number;
   undated: number;
-  dailyFullSweep?: boolean;
-  unchangedSkipped?: number;
+  dailyFullSweep?: boolean | undefined;
+  unchangedSkipped?: number | undefined;
 };
 export async function browserOrganizationScope(root: FileSystemDirectoryHandle, organization: string) {
   if (!validOrganizationFolderName(organization)) throw new Error('The targeted organization name is invalid.');
@@ -1379,7 +1379,7 @@ export async function processReworkRetention(
   }
   return result;
 }
-export type EvidenceRenameResult = {path: string; collisionPath?: string; ref?: EvidenceHandle};
+export type EvidenceRenameResult = {path: string; collisionPath?: string | undefined; ref?: EvidenceHandle | undefined};
 export function applyEvidenceRename(candidate: ScannedEvidence, result: EvidenceRenameResult) {
   if (result.collisionPath) return;
   const filename = result.path.split('/').pop() ?? candidate.filename,
@@ -1537,7 +1537,7 @@ export function withStorageBatchTimeout<T>(
     signal
   });
 }
-export type PortableMoveResult = {path: string; collision?: boolean; existing?: string};
+export type PortableMoveResult = {path: string; collision?: boolean | undefined; existing?: string | undefined};
 export const portableMoveResult = (
   root: PortableRoot,
   value: PortableMoveResult,

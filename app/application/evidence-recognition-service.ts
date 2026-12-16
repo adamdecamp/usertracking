@@ -14,7 +14,12 @@ import {
 import {possibleExistingUserMatches, type MatchableUser} from './user-match-service.ts';
 import type {RecognitionAlias} from '../domain/tracker-models.ts';
 
-export type RecognitionIdentity = {last: string; first: string; middle?: string; suffix?: string};
+export type RecognitionIdentity = {
+  last: string;
+  first: string;
+  middle?: string | undefined;
+  suffix?: string | undefined;
+};
 export type RecognitionCandidate = {
   userId: string;
   last: string;
@@ -25,16 +30,16 @@ export type RecognitionCandidate = {
   reasons: string[];
 };
 export type RecognitionProposal = {
-  identity?: RecognitionIdentity;
-  organization?: string;
-  artifactKind?: string;
-  date?: string;
-  role?: 'GEN' | 'PRIV' | '';
-  privilegedType?: string;
-  canonicalFilename?: string;
+  identity?: RecognitionIdentity | undefined;
+  organization?: string | undefined;
+  artifactKind?: string | undefined;
+  date?: string | undefined;
+  role?: 'GEN' | 'PRIV' | '' | undefined;
+  privilegedType?: string | undefined;
+  canonicalFilename?: string | undefined;
 };
 export type RecognitionDecision = {
-  proposal?: RecognitionProposal;
+  proposal?: RecognitionProposal | undefined;
   score: number;
   margin: number;
   reasons: string[];
@@ -47,18 +52,18 @@ export type RecognitionDecision = {
 
 export type EvidenceRecognitionInput = {
   filename: string;
-  authoritativeOrganization?: string;
+  authoritativeOrganization?: string | undefined;
   users: MatchableUser[];
-  pdfIdentity?: RecognitionIdentity;
-  pdfDate?: string;
-  pdfArtifactKinds?: string[];
-  contentCandidateUserIds?: string[];
-  role?: 'GEN' | 'PRIV' | '';
-  privilegedType?: string;
-  aliases?: RecognitionAlias[];
-  encryptedPdf?: boolean;
-  duplicateSha256Identity?: string;
-  canonicalFilename?: (proposal: RecognitionProposal) => string | undefined;
+  pdfIdentity?: RecognitionIdentity | undefined;
+  pdfDate?: string | undefined;
+  pdfArtifactKinds?: string[] | undefined;
+  contentCandidateUserIds?: string[] | undefined;
+  role?: 'GEN' | 'PRIV' | '' | undefined;
+  privilegedType?: string | undefined;
+  aliases?: RecognitionAlias[] | undefined;
+  encryptedPdf?: boolean | undefined;
+  duplicateSha256Identity?: string | undefined;
+  canonicalFilename?: ((proposal: RecognitionProposal) => string | undefined) | undefined;
 };
 
 const clean = (value: string) =>
@@ -174,10 +179,10 @@ function identityPrefix(filename: string) {
 }
 
 export function parseRecognitionIdentity(filename: string): {
-  identity?: RecognitionIdentity;
+  identity?: RecognitionIdentity | undefined;
   ambiguous: boolean;
   tokens: string[];
-  reason?: string;
+  reason?: string | undefined;
 } {
   const prefix = identityPrefix(filename)
     .replace(/\b(?:EDIPI|DOD\s*ID|EMPLOYEE\s*ID)\b\s*[:#-]?\s*\d{6,10}\b/gi, '')

@@ -83,7 +83,11 @@ const handoffPrivilegedType = (value = '') =>
 
 export function completedSaarHandoffName(
   request: SaarRequest,
-  dates: {createdDate?: string; createdBySigned?: boolean; requestDate?: string} = {}
+  dates: {
+    createdDate?: string | undefined;
+    createdBySigned?: boolean | undefined;
+    requestDate?: string | undefined;
+  } = {}
 ): string {
   const valid = (value?: string) =>
     !!value && /^\d{4}-\d{2}-\d{2}/.test(value) && !Number.isNaN(Date.parse(`${value.slice(0, 10)}T00:00:00.000Z`));

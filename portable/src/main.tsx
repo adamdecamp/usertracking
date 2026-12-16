@@ -106,7 +106,9 @@ const sessionUserAttempts = 4,
  * The verified operator from the launcher. A passing failure (the request could not be sent, or a 5xx reply) is tried
  * again a few times; 'refused' is any other reply, such as an expired session, which a retry cannot fix.
  */
-async function readSessionUser(): Promise<{user?: string; fullName?: string} | 'refused' | 'unreachable'> {
+async function readSessionUser(): Promise<
+  {user?: string | undefined; fullName?: string | undefined} | 'refused' | 'unreachable'
+> {
   for (let attempt = 1; attempt <= sessionUserAttempts; attempt++) {
     try {
       const response = await fetch('/api/session-user', {

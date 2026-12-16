@@ -27,10 +27,10 @@ export type SaarRequestActionsProps = {
   request: SaarRequest;
   send: SaarFormRequest;
   /** The system's DD 2875 signature map; absent until the form is set up in System Tools. */
-  map?: SaarFieldMap;
+  map?: SaarFieldMap | undefined;
   contacts: readonly OrganizationContact[];
   /** Organizations whose users are not emailed directly; the requester stage suggests the group email. */
-  noticePolicies?: readonly OrganizationNoticePolicy[];
+  noticePolicies?: readonly OrganizationNoticePolicy[] | undefined;
   systemName: string;
   systemOrganization: string;
   actor: string;

@@ -43,7 +43,7 @@ export function rawPdfHasSignature(bytes: Uint8Array): boolean {
   return false;
 }
 
-type RecordedUser = {systemId: string; artifacts: readonly {filename: string; path?: string}[]};
+type RecordedUser = {systemId: string; artifacts: readonly {filename: string; path?: string | undefined}[]};
 // Sync reads a marked file under its unmarked name, so the key drops every REWORK marker the same way.
 const nameKey = (systemId: string, filename: string) =>
   `${systemId}|name:${withoutReworkMarker(filename).toUpperCase()}`;

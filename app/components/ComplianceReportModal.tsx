@@ -40,7 +40,7 @@ export function ComplianceReportModal({
 }: {
   systems: SystemRecord[];
   users: UserRecord[];
-  preset?: ReportPreset;
+  preset?: ReportPreset | undefined;
   persistSystem: (systemId: string) => Promise<void>;
   onProcessing: (status: ProcessingStatus) => void;
 }) {

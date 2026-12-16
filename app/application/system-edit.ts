@@ -36,7 +36,7 @@ export function systemEditIsUnchanged(previous: SystemRecord, next: SystemRecord
  */
 export function needsTimeZonePrompt(input: {
   editorReady: boolean;
-  system?: SystemRecord;
+  system?: SystemRecord | undefined;
   deferred: readonly string[];
 }): boolean {
   const {system} = input;

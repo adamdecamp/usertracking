@@ -21,11 +21,11 @@ export function TrainingCompletionEntry({
   kind: string;
   completions: readonly TrainingCompletion[];
   today: string;
-  suggestedDate?: string;
-  suggestedFrom?: string;
+  suggestedDate?: string | undefined;
+  suggestedFrom?: string | undefined;
   disabled: boolean;
   /** A privilege or account-status change is in progress; recording a date would save it unfinished. */
-  locked?: boolean;
+  locked?: boolean | undefined;
   onRecord: (completedOn: string) => Promise<boolean>;
 }) {
   const [completedOn, setCompletedOn] = useState(''),

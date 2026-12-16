@@ -15,24 +15,24 @@ import {requestConfirmation} from './ConfirmationCenter';
 
 export type RecoveryRetry = {
   key: string;
-  operationId?: string;
+  operationId?: string | undefined;
   action: string;
-  organization?: string;
+  organization?: string | undefined;
   message: string;
   attempts: number;
   state: 'pending' | 'deferred' | 'damaged';
-  lastFailedAtUtc?: string;
+  lastFailedAtUtc?: string | undefined;
 };
 export type RecoveryStatus = {
   recoveryRun: null | {
-    runId?: string;
-    action?: string;
-    organization?: string;
-    state?: string;
-    stage?: string;
-    updatedAtUtc?: string;
-    message?: string;
-    recoverable?: boolean;
+    runId?: string | undefined;
+    action?: string | undefined;
+    organization?: string | undefined;
+    state?: string | undefined;
+    stage?: string | undefined;
+    updatedAtUtc?: string | undefined;
+    message?: string | undefined;
+    recoverable?: boolean | undefined;
   };
   retryQueue: RecoveryRetry[];
   pendingRetries: number;
@@ -42,14 +42,14 @@ export type CatalogRecoveryStatus = {
   available: boolean;
   current: null | {file: string; sha256: string; savedAtUtc: string};
   previous: null | {file: string; sha256: string; savedAtUtc: string};
-  automaticRollback?: false;
-  updatedAtUtc?: string;
+  automaticRollback?: false | undefined;
+  updatedAtUtc?: string | undefined;
 };
 
 type Request = (action: string, init?: RequestInit) => Promise<Response>;
 type Options = {
-  request?: Request;
-  system?: {id: string; name: string};
+  request?: Request | undefined;
+  system?: {id: string; name: string} | undefined;
   canWrite: boolean;
   operator: string;
   applicationVersion: string;

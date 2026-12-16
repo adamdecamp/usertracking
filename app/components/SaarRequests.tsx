@@ -61,17 +61,17 @@ export type SaarRequestsProps = {
   actor: string;
   /** Saves the system's whole request list and records the audit line. */
   onSave: (requests: SaarRequest[], audit: string) => Promise<void>;
-  now?: () => Date;
-  newId?: () => string;
+  now?: (() => Date) | undefined;
+  newId?: (() => string) | undefined;
   /** Launcher access for routing and returned copies; absent outside the portable launcher. */
-  send?: SaarFormRequest;
+  send?: SaarFormRequest | undefined;
   /** Reads a filed evidence file, so SAARs that Sync, Outlook intake or a manual add brought in can be linked. */
-  readEvidence?: (path: string, name: string) => Promise<Uint8Array>;
+  readEvidence?: ((path: string, name: string) => Promise<Uint8Array>) | undefined;
   /** Opens the user's update (or Add User for a new person) with the completed SAAR, so it is filed under the usual evidence rules. */
-  onFileCompletedSaar?: (requestId: string, userId: string | undefined, file: File) => void;
+  onFileCompletedSaar?: ((requestId: string, userId: string | undefined, file: File) => void) | undefined;
   /** The request whose completed SAAR the operator just filed through File Completed SAAR: it is closed as this window opens. */
-  closeAfterFiling?: string;
-  onCloseAfterFilingUsed?: () => void;
+  closeAfterFiling?: string | undefined;
+  onCloseAfterFilingUsed?: (() => void) | undefined;
 };
 
 /**

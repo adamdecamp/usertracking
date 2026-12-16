@@ -7,18 +7,18 @@ export type ProcessingStatus = {
   title: string;
   phase: string;
   processed: number;
-  total?: number;
+  total?: number | undefined;
   unit: string;
   state: 'running' | 'complete' | 'error';
-  detail?: string;
-  startedAtMs?: number;
-  operationStartedAtMs?: number;
-  completedAtMs?: number;
-  steps?: ProcessingStep[];
+  detail?: string | undefined;
+  startedAtMs?: number | undefined;
+  operationStartedAtMs?: number | undefined;
+  completedAtMs?: number | undefined;
+  steps?: ProcessingStep[] | undefined;
 };
 
 /** After a multi-stage operation such as Sync finishes, lists how long each stage took. */
-export function ProcessingSteps({steps}: {steps?: ProcessingStep[]}) {
+export function ProcessingSteps({steps}: {steps?: ProcessingStep[] | undefined}) {
   if (!steps || steps.length < 2) return null;
   const slowest = slowestStep(steps)!;
   return (

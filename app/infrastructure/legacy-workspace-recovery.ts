@@ -1,3 +1,4 @@
+import type {PortableRequestInit} from '../portable-request-utils.ts';
 import {portableStorageRequest} from './portable-storage-request.ts';
 import {decodeJsonResponse} from './runtime-decoders.ts';
 import {
@@ -17,7 +18,7 @@ const headers = (initial?: HeadersInit) => {
   if (host.__trackerSessionId) result.set('X-RAPTOR-Lease-Session', host.__trackerSessionId);
   return result;
 };
-const request = (storageId: string, action: string, init?: RequestInit) =>
+const request = (storageId: string, action: string, init?: PortableRequestInit) =>
   portableStorageRequest({
     systemId: storageId,
     action,

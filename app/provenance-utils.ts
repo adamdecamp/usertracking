@@ -7,10 +7,10 @@ import {
 } from './filename-utils.ts';
 
 type ProvenanceTarget = {
-  user: {last: string; first: string; organization?: string};
-  artifact: {filename: string; kind?: string; path?: string};
+  user: {last: string; first: string; organization?: string | undefined};
+  artifact: {filename: string; kind?: string | undefined; path?: string | undefined};
 };
-type ProvenanceEvidence = {filename: string; path: string; folderOrganization?: string};
+type ProvenanceEvidence = {filename: string; path: string; folderOrganization?: string | undefined};
 type ProvenanceResolution<TEvidence> = {evidence: TEvidence} | {error: string};
 
 function evidenceContainerKey(filename: string) {
@@ -64,7 +64,10 @@ export async function verifySyncProvenance<TTarget extends ProvenanceTarget, TEv
   targets: TTarget[],
   evidence: TEvidence[],
   hasher: (item: TEvidence) => Promise<string>,
-  options: {concurrency?: number; onCompleted?: (completed: number, total: number, index: number) => void} = {}
+  options: {
+    concurrency?: number | undefined;
+    onCompleted?: ((completed: number, total: number, index: number) => void) | undefined;
+  } = {}
 ) {
   const results = await mapWithConcurrency(
     targets,

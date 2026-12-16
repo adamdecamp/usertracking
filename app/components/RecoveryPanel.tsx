@@ -2,11 +2,11 @@ import {useState} from 'react';
 
 export type RestoreCandidate = {
   filename: string;
-  created?: string;
-  systemName?: string;
-  userCount?: number;
+  created?: string | undefined;
+  systemName?: string | undefined;
+  userCount?: number | undefined;
   valid: boolean;
-  error?: string;
+  error?: string | undefined;
 };
 export type RestoreDrillResult = {
   healthy: boolean;

@@ -1,4 +1,4 @@
-export type SaarEmailRead = {email: string; error?: string; manualEntryAllowed?: boolean};
+export type SaarEmailRead = {email: string; error?: string | undefined; manualEntryAllowed?: boolean | undefined};
 
 export type SaarEmailAdmission =
   | {allowed: true; email: string; missingOfficialEmail: boolean}

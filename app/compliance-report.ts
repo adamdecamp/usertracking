@@ -24,8 +24,8 @@ export type ReportRequirement = {
   artifact: string;
   status: ComplianceStatus;
   daysOverdue: number;
-  exceptionThrough?: string;
-  exceptionApprover?: string;
+  exceptionThrough?: string | undefined;
+  exceptionApprover?: string | undefined;
 };
 export type ComplianceReportInput = {
   reportId: string;
@@ -42,7 +42,6 @@ export type ComplianceReportInput = {
 };
 export type BreakdownRow = {label: string; users: number; current: number; missing: number; overdue: number};
 export type ComplianceReportProgress = (phase: string, processed: number, total: number) => void;
-
 
 function breakdown(requirements: ReportRequirement[], labels: (row: ReportRequirement) => string[]) {
   const groups = new Map<string, {users: Set<string>; current: number; missing: number; overdue: number}>();

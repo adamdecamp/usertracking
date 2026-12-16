@@ -2,7 +2,10 @@ export async function mapWithConcurrency<T, R>(
   items: readonly T[],
   concurrency: number,
   worker: (item: T, index: number) => Promise<R>,
-  options: {signal?: AbortSignal; onCompleted?: (completed: number, total: number, index: number) => void} = {}
+  options: {
+    signal?: AbortSignal | undefined;
+    onCompleted?: ((completed: number, total: number, index: number) => void) | undefined;
+  } = {}
 ) {
   const results = new Array<R>(items.length);
   let cursor = 0,

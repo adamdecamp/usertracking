@@ -116,9 +116,9 @@ export function MessageAutomation({
   users: UserRecord[];
   initialState: NotificationState;
   initialSystem: string;
-  initialView?: ContactView;
+  initialView?: ContactView | undefined;
   /** Opens Share with Organizations, which emails status to each organization's ISSM and ISSO. */
-  onShareWithOrganizations?: () => void;
+  onShareWithOrganizations?: (() => void) | undefined;
   onRecordNotices: (
     userIds: string[],
     state: NotificationState,

@@ -22,7 +22,7 @@ export class SaveGenerations {
   }
 }
 
-export type GenerationStamped = {baseSaveGeneration?: number};
+export type GenerationStamped = {baseSaveGeneration?: number | undefined};
 
 /** True when nothing has been saved for the system since the review was built. */
 export function syncReviewIsCurrent(review: GenerationStamped, currentGeneration: number): boolean {

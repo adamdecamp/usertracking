@@ -1,10 +1,10 @@
 export type SessionChangeSummary = {
   state: 'checking' | 'clean' | 'pending' | 'committing' | 'attention' | 'unavailable';
-  databaseChangePending?: boolean;
-  pendingEvidenceCount?: number;
-  interruptedRecovery?: boolean;
-  lastCommittedAt?: string;
-  message?: string;
+  databaseChangePending?: boolean | undefined;
+  pendingEvidenceCount?: number | undefined;
+  interruptedRecovery?: boolean | undefined;
+  lastCommittedAt?: string | undefined;
+  message?: string | undefined;
 };
 
 export function SessionChangeIndicator({summary}: {summary: SessionChangeSummary}) {

@@ -19,8 +19,8 @@ export type ComplianceException = {
   createdAt: string;
   createdBy: string;
   expiresOn: string;
-  revokedAt?: string;
-  revokedBy?: string;
+  revokedAt?: string | undefined;
+  revokedBy?: string | undefined;
 };
 
 export type SystemRecord = {
@@ -30,21 +30,26 @@ export type SystemRecord = {
   organization: string;
   archived: boolean;
   /** IANA time zone (for example America/Denver) that decides when evidence becomes Due or Overdue. */
-  timeZone?: string;
+  timeZone?: string | undefined;
   /** Manifest v8: points of contact for each organization in this system. */
-  organizationContacts?: OrganizationContact[];
+  organizationContacts?: OrganizationContact[] | undefined;
   /** Manifest v9: file moves recorded by record changes, run at the next Session Commit. */
-  pendingEvidenceMoves?: PendingEvidenceMove[];
+  pendingEvidenceMoves?: PendingEvidenceMove[] | undefined;
   /** Manifest v11: DD 2875 (SAAR) requests started in RAPTOR, open and ended. */
-  saarRequests?: SaarRequest[];
+  saarRequests?: SaarRequest[] | undefined;
   /** Manifest v12: organizations whose users are not emailed directly; notices go to their group email. */
-  organizationNoticePolicies?: OrganizationNoticePolicy[];
+  organizationNoticePolicies?: OrganizationNoticePolicy[] | undefined;
 };
 
 export type ArtifactSource = 'Manual Add' | 'Manual Update' | 'Sync';
 export type ExtractionSource =
   'Filename' | 'Organization Folder' | 'SAAR AcroForm' | 'DD2875 XFA' | 'Selectable PDF Text' | 'Operator';
-export type FieldProvenance = {source: ExtractionSource; detail: string; verifiedAtUtc: string; filename?: string};
+export type FieldProvenance = {
+  source: ExtractionSource;
+  detail: string;
+  verifiedAtUtc: string;
+  filename?: string | undefined;
+};
 export type UserExtractionProvenance = Partial<
   Record<'identity' | 'organization' | 'officialEmail' | 'designation' | 'accountType', FieldProvenance>
 >;
@@ -52,15 +57,15 @@ export type UserExtractionProvenance = Partial<
 export type Artifact = {
   kind: string;
   filename: string;
-  sha256?: string;
-  path?: string;
-  storedAt?: string;
-  storedBy?: string;
-  source?: ArtifactSource;
+  sha256?: string | undefined;
+  path?: string | undefined;
+  storedAt?: string | undefined;
+  storedBy?: string | undefined;
+  source?: ArtifactSource | undefined;
   /** Operator-approved recognition alias used for this match, if any. */
-  recognitionAliasId?: string;
+  recognitionAliasId?: string | undefined;
   /** Revoked aliases never silently reroute evidence; affected records require review. */
-  recognitionReviewRequired?: boolean;
+  recognitionReviewRequired?: boolean | undefined;
 };
 
 export type RecognitionAlias = {
@@ -68,15 +73,15 @@ export type RecognitionAlias = {
   systemId: string;
   normalizedPattern: string;
   organization: string;
-  userId?: string;
-  artifactKind?: string;
+  userId?: string | undefined;
+  artifactKind?: string | undefined;
   operator: string;
   createdAtUtc: string;
   originalFilename: string;
   /** Canonical evidence names produced by this approval; revocation flags them for review. */
   affectedFilenames: string[];
-  revokedAtUtc?: string;
-  revokedBy?: string;
+  revokedAtUtc?: string | undefined;
+  revokedBy?: string | undefined;
 };
 
 export type ChangeRecord = {
@@ -105,13 +110,13 @@ export type UserRecord = {
   privilegedUsernames: string[];
   privilegedTypes: string[];
   artifacts: Artifact[];
-  extractionProvenance?: UserExtractionProvenance;
-  changes?: ChangeRecord[];
-  exceptions?: ComplianceException[];
+  extractionProvenance?: UserExtractionProvenance | undefined;
+  changes?: ChangeRecord[] | undefined;
+  exceptions?: ComplianceException[] | undefined;
   /** Manifest v10: the dates this user became compliant or stopped being compliant. */
-  complianceLog?: ComplianceLogEntry[];
+  complianceLog?: ComplianceLogEntry[] | undefined;
   /** Manifest v13: training the operator recorded by completion date (DTA Training). */
-  trainingCompletions?: TrainingCompletion[];
+  trainingCompletions?: TrainingCompletion[] | undefined;
 };
 
 export type TrackerDatabase = {systems: SystemRecord[]; users: UserRecord[]; recognitionAliases: RecognitionAlias[]};

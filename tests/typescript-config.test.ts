@@ -14,7 +14,8 @@ test('the TypeScript compiler keeps strict mode and the stricter checks turned o
     'noFallthroughCasesInSwitch',
     'noUnusedLocals',
     'noUnusedParameters',
-    'verbatimModuleSyntax'
+    'verbatimModuleSyntax',
+    'exactOptionalPropertyTypes'
   ])
     assert.equal(options[flag], true, `${flag} must stay on`);
 });

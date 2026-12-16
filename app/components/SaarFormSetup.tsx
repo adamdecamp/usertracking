@@ -31,7 +31,7 @@ export function SaarFormSetup({
   canWrite
 }: {
   systemId: string;
-  request?: SaarFormRequest;
+  request?: SaarFormRequest | undefined;
   canWrite: boolean;
 }) {
   const [status, setStatus] = useState<SaarFormStatus>(),
