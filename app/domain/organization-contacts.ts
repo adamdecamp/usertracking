@@ -18,7 +18,7 @@ const positionKey = (value: string) => value.trim().toUpperCase();
 /** GRP Email, or a custom position such as "Group Mailbox" or "Shared Inbox". */
 export const isGroupMailboxPosition = (position: string) =>
   positionKey(position) === 'GRP EMAIL' ||
-  (/\b(grp|group|shared|org|organization)\b/i.test(position) && /\b(e-?mail|mail ?box|inbox)\b/i.test(position));
+  (/\b(grp|group|shared)\b/i.test(position) && /\b(e-?mail|mail ?box|inbox)\b/i.test(position));
 /** Distro List, or a custom position such as "Distribution List" or "Distro". */
 export const isDistributionListPosition = (position: string) =>
   positionKey(position) === 'DISTRO LIST' || /\bdistro\b|\bdistribution\s+(list|group)\b/i.test(position);

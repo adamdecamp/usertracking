@@ -67,6 +67,17 @@ test('custom positions the SAAR lists show as distribution lists or group emails
   assert.deepEqual(individualEmailCc(custom, 'ORG', ['d3', 'd4', 'd5'], 'user@example.test').emails, []);
 });
 
+test('a person whose position only mentions the organization and email is still offered as CC', () => {
+  const people = [
+    contact('p1', 'ORG', 'Org Email Admin', 'Kim Example', {type: 'Email', value: 'kim@example.test'}),
+    contact('p2', 'ORG', 'Organization Email POC', 'Lee Example', {type: 'Email', value: 'lee@example.test'})
+  ];
+  assert.deepEqual(
+    ccContactChoices(people, 'ORG').map(item => item.id),
+    ['p1', 'p2']
+  );
+});
+
 test("CC recipients use each chosen contact's first email, without duplicates or the user's own address", () => {
   assert.deepEqual(individualEmailCc(contacts, 'ORG', ['c1', 'c2', 'c3', 'c4'], 'user@example.test'), {
     emails: ['issm@example.test', 'isso@example.test'],
