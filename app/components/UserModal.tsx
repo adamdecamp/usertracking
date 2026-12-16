@@ -8,6 +8,7 @@ import {
   requirementProgress,
   submitLabel
 } from '../application/user-record-actions';
+import {userComplianceDetail, userIsOnlyUnderException} from '../application/user-compliance';
 import {useMarkSaved} from './AccessibleModal';
 import {ExtractionProvenancePanel} from './ExtractionProvenancePanel';
 import {EvidenceFilePicker, EvidenceSelectionNotes, selectEvidenceFile} from './EvidenceFilePicker';
@@ -816,6 +817,7 @@ export function UserModal({
               : ''}
           </span>
           <span className="record-progress">
+            {userComplianceDetail(draft)} ·{' '}
             {requirementProgress(
               newRequired.filter(kind => statusFor(draft, kind) === 'Current').length,
               newRequired.length,
@@ -1201,7 +1203,7 @@ export function UserModal({
       </section>
       <section className="record-section follow-up" aria-labelledby="record-follow-up">
         <h3 id="record-follow-up">Follow-Up</h3>
-        <UserNextStepsPanel user={draft} />
+        <UserNextStepsPanel user={draft} organizationNotice={!!noticePolicy} />
         <UserOrganizationContacts contacts={system.organizationContacts ?? []} organization={draft.organization} />
         <p className="hint">
           Previously Drafted Emails For Current Requirements: <b>{notificationHistory.length}</b>
@@ -1241,8 +1243,9 @@ export function UserModal({
         )}
         {!draft.disabled && !notificationIssues.length && (
           <p className="hint">
-            No follow-up draft is needed. Nothing is due within 30 days, and nothing is missing or overdue other than
-            items under an active exception.
+            {userIsOnlyUnderException(draft)
+              ? 'No follow-up draft is needed: every missing or overdue item is under an active exception. This user is still Not Compliant.'
+              : 'No follow-up draft is needed. Nothing is missing, overdue, or due within 30 days.'}
           </p>
         )}
         {!draft.disabled && notificationIssues.length > 0 && !noticePolicy && !validEmail(draft.email.trim()) && (

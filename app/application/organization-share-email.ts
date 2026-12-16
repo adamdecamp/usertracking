@@ -43,11 +43,15 @@ export function organizationCsvEmail(
   organization: string,
   asOf: Date,
   rowCount: number,
-  notCompliant: number
+  notCompliant: number,
+  onlyUnderException = 0
 ) {
+  const excepted = onlyUnderException
+    ? ` (${onlyUnderException} of them only under exception: every missing or overdue item is under an active exception, shown in the last column)`
+    : '';
   return {
     subject: outlookDraftSubject('For Review', system.name, 'Compliance Spreadsheet', organization).slice(0, 200),
-    body: `Sir/Ma'am,\n\nAttached is the R.A.P.T.O.R. compliance spreadsheet for ${organization} on ${system.name} as of ${systemDate(system, asOf)}. It lists ${rowCount} active user${rowCount === 1 ? '' : 's'}, one per row, with Compliance first so it can be filtered in Excel; ${notCompliant} ${notCompliant === 1 ? 'is' : 'are'} not compliant. Disabled users and other organizations are not included.\n\nPlease review any requirement shown as missing, due, or overdue and send updated documents to the system administration team. Contact us if a record appears incorrect.`
+    body: `Sir/Ma'am,\n\nAttached is the R.A.P.T.O.R. compliance spreadsheet for ${organization} on ${system.name} as of ${systemDate(system, asOf)}. It lists ${rowCount} active user${rowCount === 1 ? '' : 's'}, one per row, with Compliance first so it can be filtered in Excel; ${notCompliant} ${notCompliant === 1 ? 'is' : 'are'} not compliant${excepted}. Disabled users and other organizations are not included.\n\nPlease review any requirement shown as missing, due, or overdue and send updated documents to the system administration team. Contact us if a record appears incorrect.`
   };
 }
 

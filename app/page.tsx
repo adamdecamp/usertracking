@@ -226,7 +226,12 @@ import {waitForIdle} from './idle-wait';
 import {DirectoryRow} from './components/DirectoryRow';
 import {ShareWithOrganizationsModal} from './components/ShareWithOrganizationsModal';
 import type {ContactView} from './components/MessageAutomation';
-import {complianceFilterAll, complianceLabels, matchesComplianceFilter} from './application/user-compliance';
+import {
+  complianceFilterAll,
+  complianceFilterOnlyUnderException,
+  complianceLabels,
+  matchesComplianceFilter
+} from './application/user-compliance';
 import {
   type AccountFilter,
   type ArtifactFilter,
@@ -6127,12 +6132,12 @@ export default function Home() {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 0);
     notify(
-      `${result.rowCount} user${result.rowCount === 1 ? ' was' : 's were'} exported, one per row. ${result.notCompliant} ${result.notCompliant === 1 ? 'is' : 'are'} not compliant.`,
+      `${result.rowCount} user${result.rowCount === 1 ? ' was' : 's were'} exported, one per row. ${result.notCompliant} ${result.notCompliant === 1 ? 'is' : 'are'} not compliant${result.onlyUnderException ? `, ${result.onlyUnderException} of them only under exception` : ''}.`,
       'success',
       'CSV Export Complete'
     );
     void appendAudit(
-      `EXPORT FILTERED USER DIRECTORY CSV: system ${system.name}; user status ${accountFilter}; Official Email ${emailFilter}; SAAR ${saarFilter}; storage organization ${orgFilter}; affiliated organization ${affiliationFilter}; role ${roleFilter}; privileged type ${privTypeFilter}; artifact ${artifactFilter}; status ${statusFilter}; search ${query.trim() ? 'applied' : 'none'}; ${result.rowCount} users; ${result.notCompliant} not compliant`,
+      `EXPORT FILTERED USER DIRECTORY CSV: system ${system.name}; user status ${accountFilter}; compliance ${complianceFilter}; Official Email ${emailFilter}; SAAR ${saarFilter}; storage organization ${orgFilter}; affiliated organization ${affiliationFilter}; role ${roleFilter}; privileged type ${privTypeFilter}; artifact ${artifactFilter}; status ${statusFilter}; search ${query.trim() ? 'applied' : 'none'}; ${result.rowCount} users; ${result.notCompliant} not compliant; ${result.onlyUnderException} only under exception`,
       system.id
     ).then(warnAuditFailure);
   }
@@ -7569,14 +7574,21 @@ export default function Home() {
             Show in Directory <span aria-hidden="true">→</span>
           </em>
         </button>
-        <button className="stat-card bad" onClick={() => showCompliance(complianceLabels.notCompliant)}>
-          <span>Not Compliant Users</span>
-          <strong>{stats.nonCompliantUsers}</strong>
-          <small>An Item Missing or Overdue</small>
-          <em className="stat-action">
-            Show in Directory <span aria-hidden="true">→</span>
-          </em>
-        </button>
+        <div className="stat-group">
+          <button className="stat-card bad" onClick={() => showCompliance(complianceLabels.notCompliant)}>
+            <span>Not Compliant Users</span>
+            <strong>{stats.nonCompliantUsers}</strong>
+            <small>An Item Missing or Overdue</small>
+            <em className="stat-action">
+              Show in Directory <span aria-hidden="true">→</span>
+            </em>
+          </button>
+          {stats.onlyUnderException > 0 && (
+            <button className="link-button stat-sub" onClick={() => showCompliance(complianceFilterOnlyUnderException)}>
+              {stats.onlyUnderException} only under exception <span aria-hidden="true">→</span>
+            </button>
+          )}
+        </div>
         <button className="stat-card due-soon" onClick={() => showStatus('Due Within 30 Days')}>
           <span>Users Due Within 30 Days</span>
           <strong>{stats.due.users}</strong>
