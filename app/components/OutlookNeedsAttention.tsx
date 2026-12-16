@@ -8,9 +8,13 @@ import {
   type OutlookHeldList
 } from '../infrastructure/outlook-intake-contract';
 import {
+  outlookHeldActions,
+  outlookHeldBuildsFilename,
+  outlookHeldCopyForReview,
   outlookHeldCorrection,
   outlookHeldDraft,
   outlookHeldFilename,
+  outlookHeldFixStatus,
   outlookHeldOrganizationChange,
   outlookHeldReasonLabel,
   outlookHeldUserChoices,
@@ -97,10 +101,7 @@ export function OutlookNeedsAttention({
       setBusy('');
     }
   };
-  const copied = (next: OutlookHeldList) =>
-    next.assigned
-      ? `Copied ${next.assigned.filename} to the ${next.assigned.organization} folder. Run Daily Sync to review it.`
-      : '';
+  const copied = (id: string) => (next: OutlookHeldList) => outlookHeldFixStatus(id, next);
   const startFix = (item: OutlookHeldItem) => {
     setOpen(item.id);
     setError('');
@@ -108,9 +109,16 @@ export function OutlookNeedsAttention({
   };
   const fix = (item: OutlookHeldItem) => {
     try {
-      void send(item.id, outlookHeldCorrection(item, draft ?? emptyDraft, systemUsers), copied);
+      void send(item.id, outlookHeldCorrection(item, draft ?? emptyDraft, systemUsers), copied(item.id));
     } catch (caught) {
       setError(failure(caught, 'The correction is incomplete.'));
+    }
+  };
+  const copyForReview = (item: OutlookHeldItem) => {
+    try {
+      void send(item.id, outlookHeldCopyForReview(item), copied(item.id));
+    } catch (caught) {
+      setError(failure(caught, 'The attachment could not be copied for review.'));
     }
   };
   const dismiss = (item: OutlookHeldItem) =>
@@ -140,10 +148,9 @@ export function OutlookNeedsAttention({
       <ul className="outlook-intake-list">
         {list.held.map(item => {
           const editing = open === item.id && draft,
+            actions = outlookHeldActions(item.reason),
             built =
-              editing && (item.reason === 'filename' || item.reason === 'sender')
-                ? outlookHeldFilename(draft, systemUsers)
-                : undefined,
+              editing && outlookHeldBuildsFilename(item.reason) ? outlookHeldFilename(draft, systemUsers) : undefined,
             set = (change: Partial<OutlookHeldDraft>) => setDraft(current => current && {...current, ...change}),
             userChoices = editing ? outlookHeldUserChoices(systemUsers, draft.organization, draft.userId) : [];
           return (
@@ -172,7 +179,7 @@ export function OutlookNeedsAttention({
                   </label>
                 </div>
               )}
-              {editing && (item.reason === 'filename' || item.reason === 'sender') && (
+              {editing && outlookHeldBuildsFilename(item.reason) && (
                 <div className="form-grid">
                   <label>
                     <span>User</span>
@@ -277,12 +284,12 @@ export function OutlookNeedsAttention({
                 </p>
               )}
               <div className="directory-actions">
-                {item.reason === 'conflict' && (
+                {actions.includes('retry') && (
                   <button type="button" disabled={!!busy} onClick={() => fix(item)}>
                     {busy === item.id ? 'Retrying…' : 'Retry'}
                   </button>
                 )}
-                {item.reason !== 'conflict' && item.reason !== 'invalid' && !editing && (
+                {actions.includes('correct') && !editing && (
                   <button type="button" disabled={!!busy} onClick={() => startFix(item)}>
                     Correct
                   </button>
@@ -306,9 +313,16 @@ export function OutlookNeedsAttention({
                     </button>
                   </>
                 )}
-                <button type="button" disabled={!!busy} onClick={() => dismiss(item)}>
-                  Dismiss
-                </button>
+                {actions.includes('copy-for-review') && !editing && (
+                  <button type="button" disabled={!!busy} onClick={() => copyForReview(item)}>
+                    Copy for Review
+                  </button>
+                )}
+                {actions.includes('dismiss') && (
+                  <button type="button" disabled={!!busy} onClick={() => dismiss(item)}>
+                    Dismiss
+                  </button>
+                )}
               </div>
             </li>
           );
