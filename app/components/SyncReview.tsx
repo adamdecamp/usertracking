@@ -25,6 +25,7 @@ import {
   reservePdfPreviewWindow,
   showPdfPreviewWindowError
 } from '../application/pdf-preview-window';
+import {changedSinceRecordedLabel, initiallyApprovedCandidateIds} from '../application/sync-changed-evidence';
 import {withReworkMarker} from '../rework-marker';
 import {reportOperationalError} from '../storage-session';
 import {readEvidencePayload} from '../evidence-storage';
@@ -52,10 +53,8 @@ export function SyncReview({
   ) => void;
 }) {
   const reactivationCandidateIdSet = new Set(pending.reactivationCandidates.map(item => item.candidateId)),
-    [approved, setApproved] = useState<string[]>(
-      pending.candidates
-        .filter(candidate => !reactivationCandidateIdSet.has(candidate.id))
-        .map(candidate => candidate.id)
+    [approved, setApproved] = useState<string[]>(() =>
+      initiallyApprovedCandidateIds(pending.candidates, reactivationCandidateIdSet)
     ),
     [reactivationApproved, setReactivationApproved] = useState<string[]>([]);
   const [discovered, setDiscovered] = useState<ReviewedSyncNewUser[]>(
@@ -950,6 +949,9 @@ export function SyncReview({
                   {candidate.email ? ` · Official Email Detected: ${candidate.email}` : ''}
                   {accountUpdate}
                 </small>
+                {candidate.contentChanged && (
+                  <small className="sync-content-changed">{changedSinceRecordedLabel}</small>
+                )}
               </span>
               <Status kind={candidate.kind} value={candidate.status} />
             </label>

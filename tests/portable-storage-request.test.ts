@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {portableStorageRequest} from '../app/infrastructure/portable-storage-request.ts';
-import {SessionLeaseLostError} from '../app/portable-request-utils.ts';
+import {PortableRequestUnconfirmedError, SessionLeaseLostError} from '../app/portable-request-utils.ts';
 import {elementAt} from './support/defined.ts';
 
 const headers = (initial?: HeadersInit) => new Headers(initial);
@@ -152,4 +152,91 @@ test('retains exclusive-lease failures as session ownership errors', async () =>
   } finally {
     globalThis.fetch = original;
   }
+});
+
+// A lost connection on an error report the launcher was still writing, or whose status could not be read, may yet be
+// in the daily file, so it is reported as unconfirmed. Other requests keep their plain error. Synthetic data only.
+async function lostErrorReport(statusReply: () => Promise<Response>, action = 'error-report') {
+  const original = globalThis.fetch;
+  globalThis.fetch = async input =>
+    String(input).includes('operation-status') ? statusReply() : Promise.reject(new TypeError('connection lost'));
+  try {
+    return await portableStorageRequest({
+      systemId: 'storage-1',
+      action,
+      init: {method: 'POST', body: 'synthetic entry'},
+      networkWriteTimeoutMs: 1000,
+      launcherHeaders: headers,
+      onStart: () => undefined,
+      onFinish: () => undefined,
+      reconciliationPollDelayMs: 1
+    });
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+test('a lost connection while the launcher reports the change running is unconfirmed', async () => {
+  await assert.rejects(
+    () =>
+      lostErrorReport(async () =>
+        Response.json({
+          completed: false,
+          running: true,
+          failed: false,
+          action: 'error-report',
+          startedAtUtc: new Date().toISOString()
+        })
+      ),
+    (error: unknown) =>
+      error instanceof PortableRequestUnconfirmedError &&
+      /stopped responding during error report/.test(error.message) &&
+      error.cause instanceof Error &&
+      error.cause.message === error.message &&
+      error.stack === error.cause.stack
+  );
+});
+
+test('a lost connection whose status cannot be read is unconfirmed', async () => {
+  await assert.rejects(
+    () => lostErrorReport(async () => new Response('unavailable', {status: 500})),
+    PortableRequestUnconfirmedError
+  );
+});
+
+test('a lost connection the launcher does not know is a plain connection failure', async () => {
+  await assert.rejects(
+    () => lostErrorReport(async () => Response.json({completed: false, running: false, failed: false})),
+    (error: unknown) =>
+      error instanceof Error &&
+      !(error instanceof PortableRequestUnconfirmedError) &&
+      /stopped responding during error report/.test(error.message)
+  );
+});
+
+test('other lost changes keep their plain connection error whatever the status reply', async () => {
+  const plain = (stage: string) => (error: unknown) =>
+    error instanceof Error &&
+    error.name === 'Error' &&
+    !(error instanceof PortableRequestUnconfirmedError) &&
+    new RegExp(`stopped responding during ${stage}`).test(error.message);
+  await assert.rejects(
+    () =>
+      lostErrorReport(
+        async () =>
+          Response.json({
+            completed: false,
+            running: true,
+            failed: false,
+            action: 'state-commit',
+            startedAtUtc: new Date().toISOString()
+          }),
+        'state-commit'
+      ),
+    plain('state commit')
+  );
+  await assert.rejects(
+    () => lostErrorReport(async () => new Response('unavailable', {status: 500}), 'state-commit'),
+    plain('state commit')
+  );
 });

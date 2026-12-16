@@ -15,6 +15,26 @@ internal static class PortableStorageTests
 {
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 100 * 1024 * 1024 };
 
+    // The launcher's workspace watcher rewrites the review flag on its own when a test places a file
+    // in the organization folder, so a direct write can briefly collide with it. Retry those collisions.
+    private static void WriteReviewFlag(string path)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                File.WriteAllText(path, "changed");
+                return;
+            }
+            catch (IOException)
+            {
+                if (attempt >= 40)
+                    throw;
+                Thread.Sleep(50);
+            }
+        }
+    }
+
     private static void Assert(bool condition, string message)
     {
         if (!condition)
@@ -23,6 +43,110 @@ internal static class PortableStorageTests
 
     [ThreadStatic]
     private static int longestRetryPause;
+
+    private static bool StrictJsonText(string text)
+    {
+        // JavaScriptSerializer accepts raw control characters inside strings; a browser's JSON.parse does not.
+        return text.All(item => item >= '\u0020' && item != '\u2028' && item != '\u2029');
+    }
+
+    private static string JsonStringRoundTrip(string value)
+    {
+        string text = "{\"value\":\"" + TrackerContext.Json(value) + "\"}";
+        Assert(StrictJsonText(text), "Launcher JSON text should not carry raw control characters.");
+        return Convert.ToString(
+            Json.Deserialize<Dictionary<string, object>>(text)["value"],
+            CultureInfo.InvariantCulture
+        );
+    }
+
+    private static void LauncherJsonEscaperTests()
+    {
+        var special = new List<string>();
+        for (int code = 0; code < 0x20; code++)
+            special.Add(((char)code).ToString());
+        special.Add("\"");
+        special.Add("\\");
+        special.Add("\u2028");
+        special.Add("\u2029");
+        foreach (string character in special)
+        {
+            string value = "Synthetic" + character + "Name";
+            string escaped = TrackerContext.Json(value);
+            Assert(
+                escaped.All(item => item >= '\u0020' && item != '\u2028' && item != '\u2029'),
+                "The launcher JSON escaper left U+" + ((int)character[0]).ToString("X4") + " unescaped."
+            );
+            Assert(
+                JsonStringRoundTrip(value) == value,
+                "The launcher JSON escaper did not round-trip U+" + ((int)character[0]).ToString("X4") + "."
+            );
+        }
+        string allSpecial = String.Concat(special) + "Synthetic\tFolder\r\nName";
+        Assert(JsonStringRoundTrip(allSpecial) == allSpecial, "Mixed special characters did not round-trip.");
+        Assert(
+            TrackerContext.Json("a\tb\u0000c\u001f\"\\\u2028") == "a\\tb\\u0000c\\u001f\\\"\\\\\\u2028",
+            "The launcher JSON escaper should use the short escapes and lowercase \\u00XX for the rest."
+        );
+        string[] ordinary =
+        {
+            "",
+            "Synthetic Folder",
+            "2026-12-15T12:34:56.789Z",
+            "Evidence/Org A/report-1.pdf",
+            "C:\\Synthetic\\Path\\file.pdf",
+            "Quote \"name\" & <tag> 'single' \u00e9 \u00f1 \u6f22\u5b57 \uD83D\uDE00",
+        };
+        foreach (string value in ordinary)
+        {
+            string previous = value.Replace("\\", "\\\\").Replace("\"", "\\\"");
+            Assert(
+                TrackerContext.Json(value) == previous,
+                "Ordinary launcher JSON text should keep its previous bytes: " + value
+            );
+            Assert(JsonStringRoundTrip(value) == value, "Ordinary launcher JSON text should round-trip: " + value);
+        }
+        Assert(TrackerContext.Json(null) == "", "A missing launcher JSON value should be written as empty.");
+
+        string control = LauncherPolicy.ControlJson(
+            true,
+            "operator-exit",
+            false,
+            true,
+            false,
+            2,
+            true,
+            "state\tcommit\u0000x"
+        );
+        Assert(
+            StrictJsonText(control),
+            "The /api/control reply should escape control characters so a strict JSON parser accepts it."
+        );
+        var parsed = Json.Deserialize<Dictionary<string, object>>(control);
+        Assert(
+            String.Join(",", parsed.Keys)
+                == "shutdownRequested,reason,backupClean,shutdownFinalizationActive,shutdownFinalizationComplete,activeStorageRequests,longOperationActive,activeOperation",
+            "The /api/control reply should keep its field names and order."
+        );
+        Assert(
+            (bool)parsed["shutdownRequested"]
+                && (string)parsed["reason"] == "operator-exit"
+                && !(bool)parsed["backupClean"]
+                && (bool)parsed["shutdownFinalizationActive"]
+                && !(bool)parsed["shutdownFinalizationComplete"]
+                && Convert.ToInt32(parsed["activeStorageRequests"], CultureInfo.InvariantCulture) == 2
+                && (bool)parsed["longOperationActive"]
+                && (string)parsed["activeOperation"] == "state\tcommit\u0000x",
+            "The /api/control reply should stay valid JSON when activeOperation carries control characters."
+        );
+        var idle = Json.Deserialize<Dictionary<string, object>>(
+            LauncherPolicy.ControlJson(false, null, true, false, false, 0, false, null)
+        );
+        Assert(
+            (string)idle["reason"] == "" && (string)idle["activeOperation"] == "" && (bool)idle["backupClean"],
+            "An idle /api/control reply should write empty strings for a missing reason and operation."
+        );
+    }
 
     private static string LocalEvidenceFile(PortableStorage storage, string systemId, string relative)
     {
@@ -2958,6 +3082,479 @@ internal static class PortableStorageTests
         return message;
     }
 
+    // A different PDF under a recorded document's name is held for the operator instead of being copied beside it.
+    private static void RunOutlookIntakeSameName(string parent)
+    {
+        string shared = Path.Combine(parent, "outlook-same-name-share"),
+            cache = Path.Combine(parent, "outlook-same-name", "mappings.json");
+        Directory.CreateDirectory(shared);
+        using (var storage = new PortableStorage("DOMAIN\\intake", cache))
+        {
+            Assert(
+                storage.MapForFullSession("samename", shared, "samename-session"),
+                "The same-name intake test requires its own isolated editor lease."
+            );
+            var database = (Dictionary<string, object>)Json.DeserializeObject(Database("vivian.shaw@example.mil"));
+            storage.PublishWorkspace(
+                "samename",
+                Encoding.UTF8.GetBytes(
+                    Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "initial" } })
+                )
+            );
+            string workspace = storage.LocalWorkspacePath("samename"),
+                intake = Path.Combine(workspace, "Organizations", "GOV");
+            Directory.CreateDirectory(intake);
+            Func<string, byte[]> pdfFor = tag =>
+                Encoding.ASCII.GetBytes("%PDF-1.4\n% " + tag + "\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
+            byte[] recordedPdf = pdfFor("recorded plain"),
+                zippedPdf = pdfFor("recorded zipped"),
+                damagedZip = Encoding.ASCII.GetBytes("PK\u0003\u0004 damaged recorded zip");
+            const string plainName = "Shaw_Vivian_(GOV)_DTA_Training_01JAN2026.pdf",
+                zipName = "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_01JAN2026.pdf.zip",
+                zipPdfName = "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_01JAN2026.pdf",
+                offlineName = "Shaw_Vivian_(GOV)_SAAR_01JAN2026.pdf",
+                damagedName = "Shaw_Vivian_(GOV)_User_Agreement_01JAN2026.pdf";
+            byte[] recordedZip = TimestampedEvidenceZip(zipPdfName, zippedPdf, 1);
+            Assert(
+                storage.StoreEvidence("samename", "GOV", "DoD Cyber Cert", zipName, recordedZip) == zipName,
+                "The zipped recorded-evidence fixture must be stored locally."
+            );
+            string damagedPath = Path.Combine(workspace, "Organizations", "GOV", "Damaged", damagedName + ".zip");
+            Directory.CreateDirectory(Path.GetDirectoryName(damagedPath));
+            File.WriteAllBytes(damagedPath, damagedZip);
+            ((Dictionary<string, object>)((object[])database["users"])[0])["artifacts"] = new object[]
+            {
+                new Dictionary<string, object>
+                {
+                    { "kind", "DTA Training" },
+                    { "filename", plainName },
+                    { "sha256", Sha256(recordedPdf) },
+                },
+                new Dictionary<string, object>
+                {
+                    { "kind", "DoD Cyber Cert" },
+                    { "filename", zipName },
+                    { "sha256", Sha256(recordedZip) },
+                },
+                // Stored only on the shared folder, which is not reachable: the recorded copy cannot be read.
+                new Dictionary<string, object>
+                {
+                    { "kind", "SAAR" },
+                    { "filename", offlineName + ".zip" },
+                    { "sha256", Sha256(pdfFor("offline zip")) },
+                },
+                new Dictionary<string, object>
+                {
+                    { "kind", "User Agreement" },
+                    { "filename", damagedName + ".zip" },
+                    { "sha256", Sha256(damagedZip) },
+                    { "path", "Organizations/GOV/Damaged/" + damagedName + ".zip" },
+                },
+            };
+            storage.SaveSystemState(
+                "samename",
+                Encoding.UTF8.GetBytes(
+                    Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "recorded" } })
+                )
+            );
+            byte[] otherPdf = pdfFor("different content");
+            storage.OutlookRecordedHashBudget = TimeSpan.Zero;
+            var index = storage.OutlookRecordedEvidence("samename");
+            Assert(
+                index.HashedThisCheck == 0 && index.Names.ContainsKey(zipPdfName) && index.Names.ContainsKey(plainName),
+                "Every recorded document, plain or zipped, must be indexed by name without reading any file."
+            );
+            Assert(
+                storage.OutlookRecordedMatch(index, Sha256(otherPdf), zipPdfName) == null && index.HashedThisCheck == 1,
+                "A same-named zip is read once for the exact-hash check."
+            );
+            OutlookRecordedNameMatch zipMatch = storage.OutlookRecordedSameName(index, Sha256(otherPdf), zipPdfName),
+                zipAgain = storage.OutlookRecordedSameName(index, Sha256(otherPdf), zipPdfName),
+                zipSame = storage.OutlookRecordedSameName(index, Sha256(zippedPdf), zipPdfName);
+            Assert(
+                zipMatch != null
+                    && !zipMatch.Same
+                    && zipMatch.Compared
+                    && zipMatch.Label == "Shaw, Vivian (DoD Cyber Cert)"
+                    && zipAgain != null
+                    && zipAgain.Compared
+                    && zipSame != null
+                    && zipSame.Same
+                    && index.HashedThisCheck == 1,
+                "The name check must reuse the PDF hash the exact-hash check computed, so each recorded zip is read at most once."
+            );
+            OutlookRecordedNameMatch damagedMatch = storage.OutlookRecordedSameName(
+                    index,
+                    Sha256(otherPdf),
+                    damagedName
+                ),
+                plainMatch = storage.OutlookRecordedSameName(index, Sha256(otherPdf), plainName);
+            Assert(
+                damagedMatch != null
+                    && !damagedMatch.Compared
+                    && plainMatch != null
+                    && plainMatch.Compared
+                    && storage.OutlookRecordedSameName(index, Sha256(otherPdf), "Shaw_Vivian_(GOV)_Other_01JAN2026.pdf")
+                        == null,
+                "A damaged recorded zip cannot be compared; a plain PDF record compares by its recorded hash; an unrecorded name does not match."
+            );
+            Func<string, string, byte[], OutlookIntakeMessage> message = (id, filename, bytes) =>
+                FakeOutlookMessage("<" + id + "@example.mil>", "vivian.shaw@example.mil", filename, bytes);
+            var run =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.ProcessOutlookIntake(
+                            "samename",
+                            "RAPTOR Intake",
+                            new List<OutlookIntakeMessage>
+                            {
+                                message("plain-changed", plainName, pdfFor("plain changed")),
+                                message("zip-changed", zipPdfName, pdfFor("zip changed")),
+                                message("zip-same", zipPdfName, zippedPdf),
+                                message("offline", offlineName, pdfFor("offline resend")),
+                                message("damaged", damagedName, pdfFor("damaged resend")),
+                                message("scan", "scan002.pdf", pdfFor("scan")),
+                            },
+                            new[] { "vivian.shaw@example.mil" }
+                        )
+                    );
+            object[] skipped = (object[])run["skipped"];
+            Func<string, string> reasonFor = filename =>
+                skipped
+                    .Cast<Dictionary<string, object>>()
+                    .Where(entry => Convert.ToString(entry["filename"]) == filename && entry.ContainsKey("held"))
+                    .Select(entry => Convert.ToString(entry["reason"]))
+                    .FirstOrDefault()
+                ?? "";
+            Assert(
+                ((object[])run["saved"]).Length == 0
+                    && Convert.ToInt32(run["alreadyRecorded"]) == 1
+                    && skipped
+                        .Cast<Dictionary<string, object>>()
+                        .Any(entry =>
+                            Convert.ToString(entry["filename"]) == zipPdfName
+                            && entry.ContainsKey("recorded")
+                            && Convert
+                                .ToString(entry["reason"])
+                                .Contains("Already recorded for Shaw, Vivian (DoD Cyber Cert)")
+                        ),
+                "The same bytes under a recorded name must still be reported as already recorded."
+            );
+            Assert(
+                reasonFor(plainName)
+                    .StartsWith(
+                        "A different PDF with this name is already recorded for Shaw, Vivian (DTA Training). It was not copied."
+                    )
+                    && reasonFor(zipPdfName)
+                        .StartsWith(
+                            "A different PDF with this name is already recorded for Shaw, Vivian (DoD Cyber Cert)."
+                        )
+                    && reasonFor(offlineName).Contains("the recorded copy could not be read to compare them")
+                    && reasonFor(damagedName).Contains("the recorded copy could not be read to compare them"),
+                "A different PDF under a recorded .pdf or .pdf.zip name, or one that cannot be compared, must be held with its own explanation."
+            );
+            Assert(
+                !File.Exists(Path.Combine(intake, plainName))
+                    && !File.Exists(Path.Combine(intake, zipPdfName))
+                    && !File.Exists(Path.Combine(intake, offlineName))
+                    && !File.Exists(Path.Combine(intake, damagedName)),
+                "A held same-name attachment must not be written to organization intake."
+            );
+            Func<Dictionary<string, object>> list = () =>
+                (Dictionary<string, object>)Json.DeserializeObject(storage.OutlookIntakeHeld("samename", "GET", null));
+            Func<string, Dictionary<string, object>> heldFor = filename =>
+                ((object[])list()["held"])
+                    .Cast<Dictionary<string, object>>()
+                    .FirstOrDefault(entry => Convert.ToString(entry["filename"]) == filename);
+            Assert(
+                new[] { plainName, zipPdfName, offlineName, damagedName }.All(name =>
+                    heldFor(name) != null && Convert.ToString(heldFor(name)["reason"]) == "same-name"
+                )
+                    && Convert.ToString(heldFor("scan002.pdf")["reason"]) == "filename",
+                "Each same-name attachment must be held with the reason same-name."
+            );
+            Func<string, Type> refusal = requestJson =>
+            {
+                try
+                {
+                    storage.OutlookIntakeHeld("samename", "POST", Encoding.UTF8.GetBytes(requestJson));
+                    return null;
+                }
+                catch (Exception error)
+                {
+                    return error.GetType();
+                }
+            };
+            string plainId = Convert.ToString(heldFor(plainName)["id"]),
+                scanId = Convert.ToString(heldFor("scan002.pdf")["id"]);
+            Assert(
+                refusal("{\"id\":\"" + plainId + "\",\"organization\":\"GOV\"}") == typeof(InvalidOperationException)
+                    && refusal("{\"id\":\"" + scanId + "\",\"organization\":\"GOV\",\"override\":true}")
+                        == typeof(InvalidOperationException)
+                    && refusal(
+                        "{\"id\":\""
+                            + plainId
+                            + "\",\"organization\":\"GOV\",\"override\":true,\"filename\":\"Shaw_Vivian_(GOV)_DTA_Training_02JAN2026.pdf\"}"
+                    ) == typeof(InvalidOperationException),
+                "Retrying a same-name hold under its own name, or overriding anything but a same-name hold under its own name, must be refused."
+            );
+            Assert(
+                heldFor(plainName) != null
+                    && heldFor("scan002.pdf") != null
+                    && !File.Exists(Path.Combine(intake, plainName)),
+                "A refused correction must leave the hold and organization intake unchanged."
+            );
+            var copied =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.OutlookIntakeHeld(
+                            "samename",
+                            "POST",
+                            Encoding.UTF8.GetBytes(
+                                "{\"id\":\"" + plainId + "\",\"organization\":\"GOV\",\"override\":true}"
+                            )
+                        )
+                    );
+            Assert(
+                Convert.ToString(((Dictionary<string, object>)copied["assigned"])["filename"]) == plainName
+                    && File.ReadAllBytes(Path.Combine(intake, plainName)).SequenceEqual(pdfFor("plain changed"))
+                    && heldFor(plainName) == null,
+                "Copy for Review must copy the held attachment to organization intake under its own name and release the hold."
+            );
+            storage.OutlookIntakeHeld(
+                "samename",
+                "POST",
+                Encoding.UTF8.GetBytes(
+                    "{\"id\":\""
+                        + Convert.ToString(heldFor(offlineName)["id"])
+                        + "\",\"organization\":\"GOV\",\"override\":true}"
+                )
+            );
+            storage.OutlookIntakeHeld(
+                "samename",
+                "POST",
+                Encoding.UTF8.GetBytes(
+                    "{\"id\":\""
+                        + Convert.ToString(heldFor(zipPdfName)["id"])
+                        + "\",\"organization\":\"GOV\",\"filename\":\"Shaw_Vivian_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf\",\"forUser\":\"Shaw, Vivian\"}"
+                )
+            );
+            storage.OutlookIntakeHeld(
+                "samename",
+                "POST",
+                Encoding.UTF8.GetBytes(
+                    "{\"id\":\"" + Convert.ToString(heldFor(damagedName)["id"]) + "\",\"dismiss\":true}"
+                )
+            );
+            Assert(
+                File.Exists(Path.Combine(intake, offlineName))
+                    && File.Exists(Path.Combine(intake, "Shaw_Vivian_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf"))
+                    && !File.Exists(Path.Combine(intake, zipPdfName))
+                    && !File.Exists(Path.Combine(intake, damagedName))
+                    && heldFor(damagedName) == null,
+                "A same-name hold can also be corrected to a new name or dismissed."
+            );
+            string audit = storage.ReadAuditLogs("samename");
+            Assert(
+                audit.Contains(
+                    "OUTLOOK INTAKE COPIED DESPITE RECORDED NAME: "
+                        + plainName
+                        + " from vivian.shaw@example.mil; content differs from the recorded version for Shaw, Vivian (DTA Training); copied to organization intake as "
+                        + plainName
+                        + " for Sync review; no user record changed"
+                )
+                    && audit.Contains(
+                        "OUTLOOK INTAKE COPIED DESPITE RECORDED NAME: "
+                            + offlineName
+                            + " from vivian.shaw@example.mil; the recorded version could not be compared for Shaw, Vivian (SAAR)"
+                    )
+                    && audit.Contains(
+                        "OUTLOOK INTAKE CORRECTED BY OPERATOR: "
+                            + zipPdfName
+                            + " from vivian.shaw@example.mil (same-name); accepted for Shaw, Vivian; organization GOV; copied to organization intake as Shaw_Vivian_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf"
+                    )
+                    && audit.Contains(
+                        "OUTLOOK INTAKE HELD ATTACHMENT DISMISSED: "
+                            + damagedName
+                            + " from vivian.shaw@example.mil (same-name)"
+                    ),
+                "Copy for Review, correction, and dismissal of a same-name hold must each be audited."
+            );
+            // An unregistered sender's updated copy is held as sender first; correcting it to the recorded name
+            // turns it into a same-name hold, so it can still reach Sync through Copy for Review.
+            var strangerRun =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.ProcessOutlookIntake(
+                            "samename",
+                            "RAPTOR Intake",
+                            new List<OutlookIntakeMessage>
+                            {
+                                FakeOutlookMessage(
+                                    "<stranger-update@example.mil>",
+                                    "supervisor@example.mil",
+                                    damagedName,
+                                    pdfFor("supervisor update")
+                                ),
+                            },
+                            new[] { "vivian.shaw@example.mil" }
+                        )
+                    );
+            Assert(
+                ((object[])strangerRun["saved"]).Length == 0
+                    && heldFor(damagedName) != null
+                    && Convert.ToString(heldFor(damagedName)["reason"]) == "sender",
+                "An unregistered sender's attachment is held as a sender hold before the recorded-name check."
+            );
+            string strangerId = Convert.ToString(heldFor(damagedName)["id"]);
+            var moved =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.OutlookIntakeHeld(
+                            "samename",
+                            "POST",
+                            Encoding.UTF8.GetBytes(
+                                "{\"id\":\""
+                                    + strangerId
+                                    + "\",\"organization\":\"GOV\",\"filename\":\""
+                                    + damagedName
+                                    + "\",\"forUser\":\"Shaw, Vivian\"}"
+                            )
+                        )
+                    );
+            Dictionary<string, object> movedHold = heldFor(damagedName);
+            Assert(
+                !moved.ContainsKey("assigned")
+                    && movedHold != null
+                    && Convert.ToString(movedHold["id"]) == strangerId
+                    && Convert.ToString(movedHold["reason"]) == "same-name"
+                    && Convert.ToString(movedHold["organization"]) == "GOV"
+                    && Convert
+                        .ToString(movedHold["detail"])
+                        .Contains("the recorded copy could not be read to compare them")
+                    && Convert.ToString(movedHold["detail"]).EndsWith("Dismiss to keep the recorded version.")
+                    && !File.Exists(Path.Combine(intake, damagedName)),
+                "Correcting another hold to a recorded name must turn it into a same-name hold, not copy it or strand it."
+            );
+            Assert(
+                storage
+                    .ReadAuditLogs("samename")
+                    .Contains(
+                        "OUTLOOK INTAKE HELD ATTACHMENT MOVED TO SAME NAME: "
+                            + damagedName
+                            + " from supervisor@example.mil (sender); accepted for Shaw, Vivian; held as "
+                            + damagedName
+                            + " because a recorded document for Shaw, Vivian (User Agreement) has that name; not copied to organization intake; no user record changed"
+                    ),
+                "Moving a sender hold to a same-name hold must be audited with its first reason and the chosen user."
+            );
+            storage.OutlookIntakeHeld(
+                "samename",
+                "POST",
+                Encoding.UTF8.GetBytes("{\"id\":\"" + strangerId + "\",\"organization\":\"GOV\",\"override\":true}")
+            );
+            Assert(
+                File.ReadAllBytes(Path.Combine(intake, damagedName)).SequenceEqual(pdfFor("supervisor update"))
+                    && heldFor(damagedName) == null
+                    && storage
+                        .ReadAuditLogs("samename")
+                        .Contains(
+                            "OUTLOOK INTAKE COPIED DESPITE RECORDED NAME: "
+                                + damagedName
+                                + " from supervisor@example.mil (originally sender); accepted for Shaw, Vivian; the recorded version could not be compared for Shaw, Vivian (User Agreement); copied to organization intake as "
+                                + damagedName
+                                + " for Sync review; no user record changed"
+                        ),
+                "A former sender hold must reach organization intake through Copy for Review, and the audit line must keep its first reason and chosen user."
+            );
+            // With no working database (never opened or synced here), no recorded name is known, so a correction
+            // copies like a new attachment would instead of failing on every retry.
+            storage.ProcessOutlookIntake(
+                "samename",
+                "RAPTOR Intake",
+                new List<OutlookIntakeMessage>
+                {
+                    FakeOutlookMessage(
+                        "<no-records@example.mil>",
+                        "supervisor@example.mil",
+                        zipPdfName,
+                        pdfFor("no records")
+                    ),
+                },
+                new[] { "vivian.shaw@example.mil" }
+            );
+            Assert(
+                heldFor(zipPdfName) != null && Convert.ToString(heldFor(zipPdfName)["reason"]) == "sender",
+                "The no-database case starts from a sender hold."
+            );
+            string localManifest = Path.Combine(workspace, "System", "information-system-user-tracker.local.json"),
+                setAside = localManifest + ".test-aside";
+            string[] manifestCaches = Directory
+                .EnumerateFiles(
+                    Path.Combine(Path.GetDirectoryName(cache), "performance-cache"),
+                    "verified-manifest.cache",
+                    SearchOption.AllDirectories
+                )
+                .ToArray();
+            File.Move(localManifest, setAside);
+            foreach (string manifestCache in manifestCaches)
+                File.Move(manifestCache, manifestCache + ".test-aside");
+            try
+            {
+                Assert(
+                    storage.OutlookRecordedEvidence("samename").Unreadable,
+                    "With the local workspace manifest set aside and no manifest cache, the records cannot be read."
+                );
+                storage.OutlookIntakeHeld(
+                    "samename",
+                    "POST",
+                    Encoding.UTF8.GetBytes(
+                        "{\"id\":\""
+                            + Convert.ToString(heldFor(zipPdfName)["id"])
+                            + "\",\"organization\":\"GOV\",\"filename\":\""
+                            + zipPdfName
+                            + "\",\"forUser\":\"Shaw, Vivian\"}"
+                    )
+                );
+            }
+            finally
+            {
+                File.Move(setAside, localManifest);
+                foreach (string manifestCache in manifestCaches)
+                    File.Move(manifestCache + ".test-aside", manifestCache);
+            }
+            Assert(
+                File.ReadAllBytes(Path.Combine(intake, zipPdfName)).SequenceEqual(pdfFor("no records"))
+                    && heldFor(zipPdfName) == null
+                    && storage
+                        .ReadAuditLogs("samename")
+                        .Contains(
+                            "OUTLOOK INTAKE CORRECTED BY OPERATOR: "
+                                + zipPdfName
+                                + " from supervisor@example.mil (sender); accepted for Shaw, Vivian; organization GOV; copied to organization intake as "
+                                + zipPdfName
+                        ),
+                "Unreadable records must mean no recorded name when correcting a hold, as they do in Check Outlook."
+            );
+            OutlookRecordedNameMatch longLabel = new OutlookRecordedNameMatch
+            {
+                Label = new string('L', 300),
+                Compared = false,
+            };
+            Assert(
+                PortableStorage.OutlookSameNameDetail(longLabel).Length <= 400
+                    && PortableStorage
+                        .OutlookSameNameDetail(longLabel)
+                        .EndsWith("or Dismiss to keep the recorded version."),
+                "A long user or document label must not cut off the same-name instructions."
+            );
+            Assert(
+                LauncherPolicy.StorageActionRequiresLease("outlook-held", "POST"),
+                "Copy for Review writes to organization intake, so it must require Full Access."
+            );
+        }
+    }
+
     private static void RunOutlookIntakeGroupSenders(string parent)
     {
         var groups = PortableStorage.OutlookIntakeGroupSenders(
@@ -5017,6 +5614,95 @@ internal static class PortableStorageTests
         }
     }
 
+    private static int ErrorReportCopies(string text, string marker)
+    {
+        return text.Split(new[] { marker }, StringSplitOptions.None).Length - 1;
+    }
+
+    private static string LocalErrorReportText(string mappingCache, string sharedRoot, string dailyName)
+    {
+        string sharedPrefix =
+            Path.GetFullPath(sharedRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        return String.Concat(
+            Directory
+                .EnumerateFiles(Path.GetDirectoryName(mappingCache), dailyName, SearchOption.AllDirectories)
+                .Where(path => !Path.GetFullPath(path).StartsWith(sharedPrefix, StringComparison.OrdinalIgnoreCase))
+                .Select(path => File.ReadAllText(path, Encoding.UTF8))
+        );
+    }
+
+    private static int LocalErrorReportCopies(string mappingCache, string sharedRoot, string dailyName, string marker)
+    {
+        return ErrorReportCopies(LocalErrorReportText(mappingCache, sharedRoot, dailyName), marker);
+    }
+
+    // Stands in for a share that fails an error-report write. When forwardWrites is true the bytes reach the file
+    // stream and only the flush fails, so the stream's own Dispose still writes them; otherwise nothing is written.
+    private sealed class FailingErrorReportStream : Stream
+    {
+        private readonly Stream inner;
+        private readonly bool forwardWrites;
+        private readonly Action onFlush;
+
+        public FailingErrorReportStream(Stream inner, bool forwardWrites, Action onFlush)
+        {
+            this.inner = inner;
+            this.forwardWrites = forwardWrites;
+            this.onFlush = onFlush;
+        }
+
+        public override bool CanRead
+        {
+            get { return false; }
+        }
+        public override bool CanSeek
+        {
+            get { return false; }
+        }
+        public override bool CanWrite
+        {
+            get { return true; }
+        }
+        public override long Length
+        {
+            get { throw new NotSupportedException(); }
+        }
+        public override long Position
+        {
+            get { throw new NotSupportedException(); }
+            set { throw new NotSupportedException(); }
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            if (!forwardWrites)
+                throw new IOException("Simulated lost write to the shared folder.");
+            inner.Write(buffer, offset, count);
+        }
+
+        public override void Flush()
+        {
+            if (onFlush != null)
+                onFlush();
+            throw new IOException("Simulated flush failure after the entry was written.");
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            throw new NotSupportedException();
+        }
+
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            throw new NotSupportedException();
+        }
+
+        public override void SetLength(long value)
+        {
+            throw new NotSupportedException();
+        }
+    }
+
     private static int RunTests(string[] args)
     {
         if (args.Length != 1)
@@ -5117,6 +5803,14 @@ internal static class PortableStorageTests
             TrackerContext.StorageActionDisplayName("workspace-publish?ignored=1") == "workspace publish",
             "Busy-storage diagnostics should name the active operation without exposing query values."
         );
+        string controlName = TrackerContext.StorageActionDisplayName(
+            Uri.UnescapeDataString("state%09commit%00x%1F-sync?ignored=%09")
+        );
+        Assert(
+            controlName == "statecommitx sync" && controlName.All(character => character >= ' '),
+            "Busy-storage diagnostics should drop control characters from the active operation name."
+        );
+        LauncherJsonEscaperTests();
         Assert(
             !TrackerContext.ShutdownShouldExit("operator-logoff", TimeSpan.FromSeconds(30), true, false, false, false),
             "An active storage operation must receive its bounded graceful-shutdown window."
@@ -5244,6 +5938,7 @@ internal static class PortableStorageTests
         RunArchivedAfterCommitCompression(Path.GetDirectoryName(root));
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));
+        RunOutlookIntakeSameName(Path.GetDirectoryName(root));
         RunPublicationRecovery(Path.GetDirectoryName(root));
         RunSingleSystemMappingCache(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
@@ -8020,6 +8715,97 @@ internal static class PortableStorageTests
                     == 1,
             "Plain-text error entries should append to one UTC-daily Notepad file beneath System/Error Reports."
         );
+        // The hooks below act on the shared daily file only, so any other error-report write in the process (such as
+        // the local fallback, or a deferred flush failure) goes through untouched.
+        Func<string, bool> isSharedDailyFile = path =>
+            String.Equals(Path.GetFullPath(path), Path.GetFullPath(dailyErrorPath), StringComparison.OrdinalIgnoreCase);
+        // A flush that fails after the entry reached the shared file: no second copy, here or in the local fallback.
+        string landedMarker = "ERR-LANDED-" + Guid.NewGuid().ToString("N"),
+            landedResult;
+        int landedFlushFailures = 0;
+        PortableStorage.ErrorReportStreamForTests = (path, stream) =>
+            isSharedDailyFile(path) ? new FailingErrorReportStream(stream, true, () => landedFlushFailures++) : stream;
+        try
+        {
+            landedResult = storage.StoreErrorReport(
+                "mapping-key",
+                "ERR-LANDED.txt",
+                "R.A.P.T.O.R. Error Entry\r\nReport ID: " + landedMarker + "\r\nDetails: simulated flush failure"
+            );
+        }
+        finally
+        {
+            PortableStorage.ErrorReportStreamForTests = null;
+        }
+        Assert(
+            landedFlushFailures == 1
+                && ErrorReportCopies(File.ReadAllText(dailyErrorPath, Encoding.UTF8), landedMarker) == 1
+                && LocalErrorReportCopies(mappingCache, root, dailyErrorName, landedMarker) == 0
+                && landedResult.Contains("System/Error Reports/" + dailyErrorName)
+                && landedResult.Contains("\"localFallback\":false"),
+            "An error entry whose flush fails after it was written must not be appended again or copied to the local fallback."
+        );
+        // The same, on a share that also fails the first read-back: the read is retried, so there is still one copy.
+        string flakyMarker = "ERR-FLAKY-" + Guid.NewGuid().ToString("N"),
+            flakyResult;
+        int flakyReadBacks = 0;
+        PortableStorage.ErrorReportStreamForTests = (path, stream) =>
+            isSharedDailyFile(path) ? new FailingErrorReportStream(stream, true, null) : stream;
+        PortableStorage.ErrorReportReadBackForTests = (path, attempt) =>
+        {
+            if (!isSharedDailyFile(path))
+                return;
+            flakyReadBacks++;
+            if (attempt == 0)
+                throw new IOException("Simulated sharing violation on the first read-back.");
+        };
+        try
+        {
+            flakyResult = storage.StoreErrorReport(
+                "mapping-key",
+                "ERR-FLAKY.txt",
+                "R.A.P.T.O.R. Error Entry\r\nReport ID: " + flakyMarker + "\r\nDetails: simulated flaky read-back"
+            );
+        }
+        finally
+        {
+            PortableStorage.ErrorReportStreamForTests = null;
+            PortableStorage.ErrorReportReadBackForTests = null;
+        }
+        Assert(
+            flakyReadBacks == 2
+                && ErrorReportCopies(File.ReadAllText(dailyErrorPath, Encoding.UTF8), flakyMarker) == 1
+                && LocalErrorReportCopies(mappingCache, root, dailyErrorName, flakyMarker) == 0
+                && flakyResult.Contains("\"localFallback\":false"),
+            "A failed read-back of an error entry must be retried before the entry is copied to the local fallback."
+        );
+        // A write and flush that fail before any byte reaches the shared file: the entry is kept in the local fallback.
+        string lostMarker = "ERR-LOST-" + Guid.NewGuid().ToString("N"),
+            lostResult;
+        // Only the shared write fails; the local fallback that follows is written normally.
+        PortableStorage.ErrorReportStreamForTests = (path, stream) =>
+            isSharedDailyFile(path) ? new FailingErrorReportStream(stream, false, null) : stream;
+        try
+        {
+            lostResult = storage.StoreErrorReport(
+                "mapping-key",
+                "ERR-LOST.txt",
+                "R.A.P.T.O.R. Error Entry\r\nReport ID: " + lostMarker + "\r\nDetails: simulated lost write"
+            );
+        }
+        finally
+        {
+            PortableStorage.ErrorReportStreamForTests = null;
+        }
+        Assert(
+            ErrorReportCopies(File.ReadAllText(dailyErrorPath, Encoding.UTF8), lostMarker) == 0
+                && LocalErrorReportCopies(mappingCache, root, dailyErrorName, lostMarker) == 1
+                && LocalErrorReportText(mappingCache, root, dailyErrorName)
+                    .Contains("This entry may also be in the shared daily file in System/Error Reports")
+                && lostResult.Contains("Protected Local Copy/System/Error Reports/" + dailyErrorName)
+                && lostResult.Contains("\"localFallback\":true"),
+            "An error entry whose shared write never landed must be kept in the local fallback, marked as a possible duplicate."
+        );
 
         string journalFirst = storage.ScanWithJournal("mapping-key", "journal-rules", true);
         var journalFirstObject = (Dictionary<string, object>)Json.DeserializeObject(journalFirst);
@@ -9064,7 +9850,7 @@ internal static class PortableStorageTests
                 "A recorded PDF with no local file must commit without a warning."
             );
             File.WriteAllBytes(changedLocal, changedBytes);
-            File.WriteAllText(Path.Combine(workspace, "System", "workspace-review-required.flag"), "changed");
+            WriteReviewFlag(Path.Combine(workspace, "System", "workspace-review-required.flag"));
             var result =
                 (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("changed-b", request));
             var changed =
@@ -9084,6 +9870,193 @@ internal static class PortableStorageTests
                     && File.ReadAllBytes(changedLocal).SequenceEqual(changedBytes)
                     && !ShareHoldsPdf(shared, changedBytes),
                 "A different same-named PDF that appears later must be left local with a warning instead of blocking every Commit."
+            );
+            // Sync review "Changed since recorded": once the operator records the new version, its
+            // SHA-256 replaces the old one and the next Commit publishes it without the warning.
+            string marker = Path.Combine(workspace, "System", "workspace-changed-evidence.v1");
+            Assert(File.Exists(marker), "A changed file left local must leave the pending marker.");
+            var rerecorded =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.PublishWorkspace(
+                            "changed-b",
+                            ChangedEvidenceRequest(
+                                new Dictionary<string, object>
+                                {
+                                    { "kind", "DoD Cyber Cert" },
+                                    { "filename", changedName },
+                                    { "path", changedPath },
+                                    { "sha256", Sha256(changedBytes) },
+                                }
+                            )
+                        )
+                    );
+            Assert(
+                !((object[])rerecorded["completionErrors"]).Any(item => Convert.ToString(item) == warning)
+                    && Convert.ToInt32(rerecorded["publishedFiles"]) == 1
+                    && ShareHoldsPdf(shared, changedBytes)
+                    && !File.Exists(marker),
+                "After the changed version is recorded, Commit must publish it, stop the warning and remove the pending marker."
+            );
+        }
+        // (B2) Dormant, but the different same-named PDF was placed by hand in the record's
+        // document-type folder instead of the organization root. Commit must still check it.
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, "changed-b2", out shared))
+        {
+            string workspace = storage.LocalWorkspacePath("changed-b2"),
+                changedLocal = Path.Combine(workspace, changedPath.Replace('/', Path.DirectorySeparatorChar)),
+                marker = Path.Combine(workspace, "System", "workspace-changed-evidence.v1");
+            byte[] request = ChangedEvidenceRequest(
+                new Dictionary<string, object>
+                {
+                    { "kind", "DoD Cyber Cert" },
+                    { "filename", changedName },
+                    { "path", changedPath },
+                    { "sha256", Sha256(recordedBytes) },
+                }
+            );
+            var dormant =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("changed-b2", request));
+            Assert(
+                !((object[])dormant["completionErrors"]).Any(),
+                "A recorded PDF with no local file must commit without a warning."
+            );
+            Directory.CreateDirectory(Path.GetDirectoryName(changedLocal));
+            File.WriteAllBytes(changedLocal, changedBytes);
+            WriteReviewFlag(Path.Combine(workspace, "System", "workspace-review-required.flag"));
+            // The second Commit has no local file activity in between; the marker keeps it checking.
+            for (int commit = 0; commit < 2; commit++)
+            {
+                var result =
+                    (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("changed-b2", request));
+                Dictionary<string, object> changed = ChangedEvidenceArtifact(result, 0);
+                Assert(
+                    !Convert.ToBoolean(result["evidenceFastPath"])
+                        && ((object[])result["completionErrors"]).Count(item => Convert.ToString(item) == warning) == 1
+                        && Convert.ToString(changed["filename"]) == changedName
+                        && Convert.ToString(changed["sha256"]) == Sha256(recordedBytes)
+                        && File.ReadAllBytes(changedLocal).SequenceEqual(changedBytes)
+                        && !File.Exists(changedLocal + ".zip")
+                        && File.Exists(marker)
+                        && !ShareHoldsPdf(shared, changedBytes),
+                    "A different same-named PDF placed by hand in a document-type folder must be checked, left local and warned about on every Commit; commit "
+                        + commit
+                );
+            }
+            string audit = storage.ReadAuditLogs("changed-b2");
+            Assert(
+                audit.Contains("COMMIT EVIDENCE LEFT AS RECORDED: " + changedName + " (GOV)"),
+                "The launcher must audit a hand-placed changed file in a document-type folder."
+            );
+        }
+
+        // (B3) A hand-placed copy with the recorded SHA-256 in the record's document-type folder
+        // is published, as it is from the organization root. Afterwards a local .pdf.zip of a
+        // recorded artifact in that folder keeps the evidence fast path.
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, "changed-b3", out shared))
+        {
+            string workspace = storage.LocalWorkspacePath("changed-b3"),
+                matchingLocal = Path.Combine(workspace, changedPath.Replace('/', Path.DirectorySeparatorChar)),
+                reviewFlag = Path.Combine(workspace, "System", "workspace-review-required.flag");
+            // A second dormant .pdf record keeps the document-type folder scan active for the control.
+            var dormantOther = new Dictionary<string, object>
+            {
+                { "kind", "Privileged User Training" },
+                { "filename", otherName },
+                { "path", otherPath },
+                { "sha256", Sha256(changedBytes) },
+            };
+            byte[] request = ChangedEvidenceRequest(
+                new Dictionary<string, object>
+                {
+                    { "kind", "DoD Cyber Cert" },
+                    { "filename", changedName },
+                    { "path", changedPath },
+                    { "sha256", Sha256(recordedBytes) },
+                },
+                dormantOther
+            );
+            storage.PublishWorkspace("changed-b3", request);
+            Directory.CreateDirectory(Path.GetDirectoryName(matchingLocal));
+            File.WriteAllBytes(matchingLocal, recordedBytes);
+            WriteReviewFlag(reviewFlag);
+            var result =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("changed-b3", request));
+            Dictionary<string, object> published = ChangedEvidenceArtifact(result, 0);
+            Assert(
+                !Convert.ToBoolean(result["evidenceFastPath"])
+                    && Convert.ToInt32(result["publishedFiles"]) == 1
+                    && Convert.ToString(published["filename"]) == changedName + ".zip"
+                    && ShareHoldsPdf(shared, recordedBytes)
+                    && !((object[])result["completionErrors"]).Any(item => Convert.ToString(item) == warning),
+                "A hand-placed file matching the recorded SHA-256 in a document-type folder must be published as from the organization root."
+            );
+            File.WriteAllBytes(matchingLocal + ".zip", EvidenceZip(changedName, recordedBytes));
+            WriteReviewFlag(reviewFlag);
+            var control =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.PublishWorkspace(
+                            "changed-b3",
+                            ChangedEvidenceRequest(published, ChangedEvidenceArtifact(result, 1))
+                        )
+                    );
+            Assert(
+                Convert.ToBoolean(control["evidenceFastPath"]) && !((object[])control["completionErrors"]).Any(),
+                "A published local .pdf.zip in a document-type folder must keep the evidence fast path."
+            );
+        }
+
+        // (B4) The document-type folder scan stays narrow: same-named files in Complete and
+        // Rework folders, and a same-named file for a .pdf record without a SHA-256, keep the
+        // evidence fast path.
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, "changed-b4", out shared))
+        {
+            string workspace = storage.LocalWorkspacePath("changed-b4"),
+                organizationRoot = Path.Combine(workspace, "Organizations", "GOV"),
+                completeFolder = Path.Combine(organizationRoot, "GOV Complete"),
+                reworkFolder = Path.Combine(organizationRoot, "GOV Rework"),
+                unhashedLocal = Path.Combine(workspace, otherPath.Replace('/', Path.DirectorySeparatorChar));
+            byte[] request = ChangedEvidenceRequest(
+                new Dictionary<string, object>
+                {
+                    { "kind", "DoD Cyber Cert" },
+                    { "filename", changedName },
+                    { "path", changedPath },
+                    { "sha256", Sha256(recordedBytes) },
+                },
+                new Dictionary<string, object>
+                {
+                    { "kind", "Privileged User Training" },
+                    { "filename", otherName },
+                    { "path", otherPath },
+                }
+            );
+            storage.PublishWorkspace("changed-b4", request);
+            Directory.CreateDirectory(completeFolder);
+            Directory.CreateDirectory(reworkFolder);
+            Directory.CreateDirectory(Path.GetDirectoryName(unhashedLocal));
+            File.WriteAllBytes(Path.Combine(completeFolder, changedName), changedBytes);
+            File.WriteAllBytes(Path.Combine(reworkFolder, changedName), changedBytes);
+            File.WriteAllBytes(unhashedLocal, changedBytes);
+            // The folder watcher may be writing the same review marker for the new folders.
+            for (int attempt = 0; ; attempt++)
+                try
+                {
+                    WriteReviewFlag(Path.Combine(workspace, "System", "workspace-review-required.flag"));
+                    break;
+                }
+                catch (IOException)
+                {
+                    if (attempt >= 20)
+                        throw;
+                    Thread.Sleep(50);
+                }
+            var result =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("changed-b4", request));
+            Assert(
+                Convert.ToBoolean(result["evidenceFastPath"]) && !((object[])result["completionErrors"]).Any(),
+                "Same-named files in Complete or Rework folders, or for a recorded .pdf without a SHA-256, must keep the evidence fast path."
             );
         }
 
@@ -9157,7 +10130,7 @@ internal static class PortableStorageTests
                 "The receipt scenario needs the recorded version published first."
             );
             File.WriteAllBytes(changedLocal, changedBytes);
-            File.WriteAllText(Path.Combine(workspace, "System", "workspace-review-required.flag"), "changed");
+            WriteReviewFlag(Path.Combine(workspace, "System", "workspace-review-required.flag"));
             var result =
                 (Dictionary<string, object>)
                     Json.DeserializeObject(storage.PublishWorkspace("changed-e", ChangedEvidenceRequest(stale())));

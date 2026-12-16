@@ -10,6 +10,7 @@ import {buildTrackerFilename} from '../document-renamer-utils.ts';
 import type {OrganizationNoticePolicy} from '../domain/organization-notice-policy.ts';
 import type {
   OutlookHeldItem,
+  OutlookHeldList,
   OutlookHeldReason,
   OutlookIntakeFile,
   OutlookIntakeResult
@@ -149,8 +150,44 @@ export const outlookHeldReasonLabel: Record<OutlookHeldReason, string> = {
   filename: 'Filename Not Recognized',
   organization: 'Organization Not Found',
   conflict: 'Name Already Waiting',
-  invalid: 'Not a Usable PDF'
+  invalid: 'Not a Usable PDF',
+  'same-name': 'Same Name as Recorded Document'
 };
+
+/** Held reasons the operator fixes by building a new standard filename. */
+export function outlookHeldBuildsFilename(reason: OutlookHeldReason) {
+  return reason === 'filename' || reason === 'sender' || reason === 'same-name';
+}
+
+export type OutlookHeldAction = 'retry' | 'correct' | 'copy-for-review' | 'dismiss';
+
+/** The buttons a held attachment offers. */
+export function outlookHeldActions(reason: OutlookHeldReason): OutlookHeldAction[] {
+  if (reason === 'conflict') return ['retry', 'dismiss'];
+  if (reason === 'invalid') return ['dismiss'];
+  if (reason === 'same-name') return ['correct', 'copy-for-review', 'dismiss'];
+  return ['correct', 'dismiss'];
+}
+
+/** Copies a same-name hold under its own name to organization intake, to compare it with the recorded version in Sync. */
+export function outlookHeldCopyForReview(item: OutlookHeldItem) {
+  if (item.reason !== 'same-name')
+    throw new Error('Copy for Review is only for an attachment with the same name as a recorded document.');
+  return JSON.stringify({id: item.id, organization: item.organization, override: true});
+}
+
+/**
+ * The status after Correct, Retry, or Copy for Review: where the attachment was copied, or, when the corrected
+ * name belongs to a recorded document, that the attachment is now a same-name hold under that name.
+ */
+export function outlookHeldFixStatus(id: string, next: OutlookHeldList) {
+  if (next.assigned)
+    return `Copied ${next.assigned.filename} to the ${next.assigned.organization} folder. Run Daily Sync to review it.`;
+  const moved = next.held.find(item => item.id === id && item.reason === 'same-name');
+  return moved
+    ? `A recorded document is already named ${moved.filename}, so it was not copied. It is now listed as ${outlookHeldReasonLabel['same-name']}: choose Copy for Review to compare it with the recorded version in Sync, Correct to use another name, or Dismiss.`
+    : '';
+}
 
 /** What the operator corrects for each held attachment. Daily Sync still validates the PDF afterward. */
 export type OutlookHeldDraft = {

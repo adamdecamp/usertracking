@@ -743,7 +743,8 @@ export default function Guide() {
           <li>
             Duplicates are compared by file content, not by name. A PDF is not copied again when the same PDF is already
             waiting for Sync, already held under Needs Attention, or was already copied from another email in the same
-            check. The result lists each duplicate and where the original already is.
+            check. The result lists each duplicate and where the original already is. A different PDF with the same name
+            as a recorded document is not treated as a duplicate; it is held (see Same Name as Recorded Document below).
           </li>
           <li>
             Attachments that do not match are held under <b>Needs Attention</b> on this computer instead of being
@@ -769,6 +770,14 @@ export default function Guide() {
               <li>
                 <b>Not a Usable PDF:</b> a Word document, scan file, empty file, or a file named .pdf that is not a PDF.
                 These can only be dismissed; ask the sender for a PDF.
+              </li>
+              <li>
+                <b>Same Name as Recorded Document:</b> a different PDF has the name of a document already recorded for a
+                user, or the recorded copy could not be read to compare them (for example, the shared folder is offline
+                or the stored file is damaged). <b>Correct</b> builds a new standard filename for a new document.{' '}
+                <b>Copy for Review</b> copies it under its own name to compare it with the recorded version in Daily
+                Sync, and writes an audit line. <b>Dismiss</b> keeps the recorded version. Any other correction that
+                lands on the name of a different recorded document moves the attachment here instead of copying it.
               </li>
             </ul>
           </li>

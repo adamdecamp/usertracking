@@ -2,7 +2,12 @@
 
 import {Fragment, useEffect, useRef, useState} from 'react';
 import {RoleChecks} from './RoleChecks';
-import {requirementProgress, submitLabel} from '../application/user-record-actions';
+import {
+  identityEditPending,
+  identityEditPendingNotice,
+  requirementProgress,
+  submitLabel
+} from '../application/user-record-actions';
 import {useMarkSaved} from './AccessibleModal';
 import {ExtractionProvenancePanel} from './ExtractionProvenancePanel';
 import {EvidenceFilePicker, EvidenceSelectionNotes, selectEvidenceFile} from './EvidenceFilePicker';
@@ -140,6 +145,9 @@ export function UserModal({
     [dragKind, setDragKind] = useState<string | null>(null),
     markSaved = useMarkSaved(),
     identityRef = useRef<HTMLFormElement>(null),
+    emailInput = useRef<HTMLInputElement>(null),
+    // Set by Add Official Email; the email field is focused once the Edit User Information form is on screen.
+    focusEmailInput = useRef(false),
     exceptionRef = useRef<HTMLFormElement>(null),
     systemArchived = system.archived || trackerWindow().__trackerAccessMode === 'read-only',
     originalRequired = requiredKinds(user),
@@ -159,7 +167,13 @@ export function UserModal({
     missingChangeKinds = changeKinds.filter(kind => !evidenceReady(kind)),
     hasDirectUploads = Object.keys(uploads).length > 0,
     missingEmailUpdate = missingOfficialEmailUpdate(user.email, draft.email),
-    emailUpdateReady = missingEmailUpdate.allowed,
+    // A safety net that normally stays false. Only Save User Information stores an Official Email, and the window then
+    // shows the stored record, so the stored record and the draft agree on the email. If they ever differ, the button
+    // reads Save Official Email only for a real new email on a record without one, never for a blank-to-blank "update".
+    emailUpdateReady = !user.email.trim() && !!draft.email.trim() && missingEmailUpdate.allowed,
+    // Name, email, or organization typed into Edit User Information and not yet stored by Save User Information.
+    identityChangesPending =
+      editingInfo && identityEditPending(draft, identityDraft, affiliatedOrganizationText, organizations),
     needsPrivilegedAccount = needsElevatedRole(draft.roles),
     reactivating = statusChange && user.disabled,
     // Stored names are worked out from the draft as it stands, the same way Submit stores the files, so a role,
@@ -342,6 +356,36 @@ export function UserModal({
     deleteRequested ||
     !!oneLine(exceptionReason) ||
     !!oneLine(exceptionApprover);
+  /** Opens Edit User Information with the record as it stands. */
+  function openIdentityEdit() {
+    setIdentityDraft({
+      last: draft.last,
+      first: draft.first,
+      middle: draft.middle,
+      email: draft.email,
+      organization: draft.organization,
+      affiliatedOrganizations: draft.affiliatedOrganizations
+    });
+    setAffiliatedOrganizationText(formatAffiliatedOrganizations(draft.affiliatedOrganizations));
+    setEditingInfo(true);
+  }
+  /**
+   * The header's Add Official Email: the only place an Official Email is saved is Edit User Information, so this
+   * opens that form (if it is not open already) and puts the cursor in its Official Email field.
+   */
+  function addOfficialEmail() {
+    if (editingInfo) {
+      emailInput.current?.focus();
+      return;
+    }
+    focusEmailInput.current = true;
+    openIdentityEdit();
+  }
+  useEffect(() => {
+    if (!focusEmailInput.current || !emailInput.current) return;
+    focusEmailInput.current = false;
+    emailInput.current.focus();
+  });
   async function saveIdentity() {
     setSaving(true);
     try {
@@ -547,6 +591,12 @@ export function UserModal({
     }
   }
   async function submit() {
+    // The main button stores the record as it stands, without the Edit User Information form. Closing the window
+    // after it would silently drop an email typed there, so it stops and says which button saves that form.
+    if (identityChangesPending) {
+      notify(identityEditPendingNotice.message, 'warning', identityEditPendingNotice.title);
+      return;
+    }
     const root = rootFor(system.id);
     if (!root) {
       notify(
@@ -597,9 +647,12 @@ export function UserModal({
             : [],
         artifacts = [...draft.artifacts.filter(a => !replacements.has(a.kind)), ...replacements.values()],
         actionParts: string[] = [],
+        savedEmail = draft.email.trim(),
+        // Said only when the stored record really gains an Official Email it did not have.
+        emailAdded = emailUpdateReady && !!savedEmail && savedEmail !== user.email.trim(),
         overrideUsed = accessOverrideAvailable && overrideNeeded && accessOverride,
         overrideJustification = oneLine(accessOverrideComment);
-      if (emailUpdateReady) actionParts.push('added missing Official Email');
+      if (emailAdded) actionParts.push('added missing Official Email');
       if (statusChange)
         actionParts.push(
           user.disabled
@@ -625,7 +678,7 @@ export function UserModal({
       const action = changeActionText(actionParts),
         baseDescription =
           oneLine(description) ||
-          (emailUpdateReady && !statusChange && !modify && !hasDirectUploads
+          (emailAdded && !statusChange && !modify && !hasDirectUploads
             ? 'Official Email added to a record where the SAAR parser did not recover it.'
             : 'Evidence updated'),
         recordDescription = oneLine(
@@ -742,7 +795,18 @@ export function UserModal({
               {draft.disabled ? 'Disabled' : 'Active'}
             </span>
           </strong>
-          <span>{draft.email || 'Official Email Missing'}</span>
+          {draft.email ? (
+            <span>{draft.email}</span>
+          ) : (
+            <span className="record-email-missing">
+              Official Email Missing
+              {!systemArchived && (
+                <button type="button" className="link-button" disabled={saving} onClick={addOfficialEmail}>
+                  Add Official Email
+                </button>
+              )}
+            </span>
+          )}
           <span className="record-facts">
             {draft.organization} · {draft.roles.join(', ') || 'No Roles'} ·{' '}
             {draft.privilegedTypes.map(value => `_${value.replace(/^_+/, '')}`).join(', ') || 'No Privileged Types'}
@@ -764,17 +828,12 @@ export function UserModal({
             className="link-button"
             disabled={saving}
             onClick={() => {
-              setIdentityDraft({
-                last: draft.last,
-                first: draft.first,
-                middle: draft.middle,
-                email: draft.email,
-                organization: draft.organization,
-                affiliatedOrganizations: draft.affiliatedOrganizations
-              });
-              setAffiliatedOrganizationText(formatAffiliatedOrganizations(draft.affiliatedOrganizations));
-              if (editingInfo) markSaved(identityRef.current);
-              setEditingInfo(value => !value);
+              if (!editingInfo) {
+                openIdentityEdit();
+                return;
+              }
+              markSaved(identityRef.current);
+              setEditingInfo(false);
             }}
           >
             {editingInfo ? 'Cancel Edit' : 'Edit User Information'}
@@ -830,6 +889,7 @@ export function UserModal({
             Official Email
             <input
               type="email"
+              ref={emailInput}
               maxLength={254}
               value={identityDraft.email}
               onChange={e => setIdentityDraft({...identityDraft, email: e.target.value})}

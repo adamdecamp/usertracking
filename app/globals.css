@@ -1178,6 +1178,10 @@ td small,
   margin-top: 3px;
   overflow-wrap: anywhere;
 }
+.sync-review-list small.sync-content-changed {
+  color: var(--due);
+  font-weight: 700;
+}
 .unmatched-list {
   display: grid;
   gap: 6px;
@@ -4305,6 +4309,12 @@ label.checkbox input {
 .record-name .record-progress {
   color: var(--ink);
   font-weight: 600;
+}
+/* "Official Email Missing" carries its own Add Official Email button, inline after the words. */
+.record-name .record-email-missing .link-button {
+  align-self: auto;
+  width: auto;
+  margin-left: 10px;
 }
 .link-button {
   border: 0;

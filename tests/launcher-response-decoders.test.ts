@@ -395,7 +395,10 @@ test('each launcher reply site decodes at the boundary', () => {
         "decodeJsonResponse(response,'Audit log view',decodeAuditViewResponse)"
       ]
     ],
-    ['app/storage-session.ts', ["decodeJsonResponse(response,'Error report',decodeErrorReportReceipt)"]],
+    [
+      'app/application/error-report-delivery.ts',
+      ["decodeJsonResponse(response,'Error report',decodeErrorReportReceipt)"]
+    ],
     ['app/system-storage.ts', ["decodeJsonResponse(response,'Sync checkpoint',decodeSyncJobEnvelope)"]],
     [
       'portable/src/main.tsx',

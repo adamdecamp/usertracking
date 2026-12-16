@@ -186,3 +186,16 @@ test('allows controlled Official Email replacement without permitting removal or
   );
   assert.match(officialEmailUpdate('old@example.mil', 'not-an-email').reason ?? '', /valid Official Email/);
 });
+
+test('a blank entry is not a missing Official Email update', () => {
+  // A blank-to-blank "update" once made the User Record offer Save Official Email, store nothing, and report the
+  // email as added.
+  for (const blank of ['', '   '])
+    assert.deepEqual(missingOfficialEmailUpdate('', blank), {
+      allowed: false,
+      reason: 'Enter the missing Official Email.'
+    });
+  assert.equal(missingOfficialEmailUpdate('existing@example.test', '').allowed, false);
+  // Add User and Edit User Information still accept a record with no Official Email.
+  assert.deepEqual(officialEmailUpdate('', ''), {allowed: true, email: ''});
+});

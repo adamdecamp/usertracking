@@ -612,6 +612,29 @@ internal sealed partial class PortableStorage
                     OutlookWaitingAdd(waiting.Value, pdfHash, heldAs);
                 return held;
             }
+            // A different PDF under a recorded document's name would sit beside the recorded file and look like a
+            // routine update in Sync, so the operator decides first. Checked after the holds above keep priority.
+            OutlookRecordedNameMatch sameName = OutlookRecordedSameName(recorded.Value, pdfHash, filename);
+            if (sameName != null && !sameName.Same)
+            {
+                skipped.Add(
+                    OutlookHeldSkip(
+                        systemId,
+                        OutlookHoldSameName,
+                        OutlookSameNameDetail(sameName),
+                        filename,
+                        code,
+                        organization,
+                        sender,
+                        received,
+                        bytes,
+                        out held
+                    )
+                );
+                if (held)
+                    OutlookWaitingAdd(waiting.Value, pdfHash, heldAs);
+                return held;
+            }
             lock (RootLock(systemId))
             {
                 string destination = Path.Combine(LocalIntakeDirectory(systemId, organization), filename);
