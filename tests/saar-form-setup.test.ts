@@ -95,22 +95,36 @@ test('saving sends the form, its SHA-256 and only the chosen stages, after check
     saved: '2026-12-02T00:00:00.000Z',
     map: analysis.suggested
   };
+  // Before saving, the stored templates are listed (none yet) so a duplicate form can be refused.
   const request = async (action: string, init?: RequestInit) => {
     sent.push({action, init});
-    return new Response(JSON.stringify(status), {headers: {'Content-Type': 'application/json'}});
+    return new Response(JSON.stringify(init?.method === 'POST' ? status : {configured: false}), {
+      headers: {'Content-Type': 'application/json'}
+    });
   };
-  assert.deepEqual(await saveSaarForm(request, bytes, {...analysis.suggested, informationOwner: undefined}), status);
-  const body = JSON.parse(String(elementAt(sent, 0).init?.body));
-  assert.equal(elementAt(sent, 0).action, 'saar-form');
-  assert.equal(elementAt(sent, 0).init?.method, 'POST');
+  assert.deepEqual(await saveSaarForm(request, bytes, {...analysis.suggested, informationOwner: undefined}), {
+    form: status,
+    defaultId: 'blank',
+    templates: [{id: 'blank', label: '', ...status}],
+    problems: []
+  });
+  assert.deepEqual(
+    sent.map(item => [item.action, item.init?.method]),
+    [
+      ['saar-form', undefined],
+      ['saar-form', 'POST']
+    ]
+  );
+  const body = JSON.parse(String(elementAt(sent, 1).init?.body));
   assert.equal(body.sha256, await sha256Bytes(bytes));
   assert.deepEqual(new Uint8Array(Buffer.from(body.pdf, 'base64')), bytes);
   assert.deepEqual(body.map, analysis.suggested, 'an optional stage left blank is not sent');
+  assert.deepEqual(Object.keys(body).sort(), ['map', 'pdf', 'sha256'], 'no label, id or default unless chosen');
   await assert.rejects(
     saveSaarForm(request, bytes, {...analysis.suggested, securityManager: undefined}),
     /Choose the signature field for Security Manager/
   );
-  assert.equal(sent.length, 1, 'an incomplete map is never sent');
+  assert.equal(sent.length, 2, 'an incomplete map is never sent');
   assert.deepEqual(chosenSaarFieldMap({requester: 'A', informationOwner: ''}), {requester: 'A'});
 });
 
