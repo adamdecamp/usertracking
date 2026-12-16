@@ -81,6 +81,7 @@ import {
   organizationFromFolderPath,
   validOrganizationFolderName
 } from './document-renamer-utils';
+import {identityOrganizationKey} from './application/user-identity-duplicate';
 import {errorAuditAction, errorDetail, isMissingEvidenceError, oneLineText as oneLine} from './error-utils';
 import {changeDescription} from './domain/change-description';
 import {installGlobalErrorReporting} from './error-report-events';
@@ -550,9 +551,6 @@ const starterSystems: SystemRecord[] = [];
 const starterUsers: UserRecord[] = [];
 const activeSyncJobs = new Map<string, SyncJobCheckpoint>(),
   lastResultsNoticed = new Set<string>();
-function identityOrganizationKey(last: string, first: string, organization: string) {
-  return `${identityKey(last, first)}\u0000${oneLine(organization).toUpperCase()}`;
-}
 export default function Home() {
   // The cast below stays: lib.dom types requestIdleCallback as always present, but some WebViews lack it.
   useEffect(() => {
@@ -7889,7 +7887,7 @@ export default function Home() {
               <AddUser
                 system={system}
                 organizations={orgs}
-                existingEmails={users.filter(item => item.systemId === system.id).map(item => item.email)}
+                existingUsers={users.filter(item => item.systemId === system.id)}
                 onAdd={u => {
                   setUsers(x => [...x, u]);
                   setCloseAfterFiling(saarReturn);

@@ -18,6 +18,7 @@ tests/organization-name.test.ts
 tests/guide-sync-scope-names.test.ts
 tests/outlook-held-last-status.test.ts
 tests/add-user-duplicate-email.test.ts
+tests/add-user-duplicate-person.test.ts
 tests/system-edit.test.ts
 tests/folder-choice-expiry.test.ts
 tests/future-evidence-date.test.ts
