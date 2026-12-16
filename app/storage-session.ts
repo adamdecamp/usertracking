@@ -96,6 +96,14 @@ export const shutdownPublicationTimeoutMs = 4 * 60 * 60 * 1000;
 export const activePortableStorageRequests = new Map<string, string>();
 /** When each launcher session last renewed or acquired its lease, keyed by system and session. */
 const leaseRenewedAt = new Map<string, number>();
+/**
+ * When the last lease request the launcher accepted (an acquisition or renewal) started, keyed by system and session.
+ * The launcher renewed the lease no earlier than that, so the page measures its renewal grace period from it.
+ */
+const leaseConfirmedAt = new Map<string, number>();
+export function leaseConfirmedAtMs(root: StorageRoot, sessionId: string) {
+  return isPortableRoot(root) ? leaseConfirmedAt.get(`${root.systemId}\u0000${sessionId}`) : undefined;
+}
 export function portableStorageActivity() {
   const labels = Array.from(activePortableStorageRequests.values());
   return {activeStorageRequests: labels.length, activeOperation: labels.at(-1) ?? ''};
@@ -255,10 +263,13 @@ export async function writeLease(root: FileSystemDirectoryHandle, lease: Session
 }
 export async function acquireLease(root: StorageRoot, sessionId: string): Promise<LeaseAcquireResponse> {
   if (isPortableRoot(root)) {
-    const response = await portableRequest(root, `lease-acquire?session=${encodeURIComponent(sessionId)}`, {
-      method: 'POST'
-    });
-    return decodeJsonResponse(response, 'Lease acquisition', decodeLeaseAcquireResponse);
+    const started = Date.now(),
+      response = await portableRequest(root, `lease-acquire?session=${encodeURIComponent(sessionId)}`, {
+        method: 'POST'
+      }),
+      result = await decodeJsonResponse(response, 'Lease acquisition', decodeLeaseAcquireResponse);
+    if (result.acquired) leaseConfirmedAt.set(`${root.systemId}\u0000${sessionId}`, started);
+    return result;
   }
   const current = await readLease(root),
     fresh = current && !current.released && Date.now() - Date.parse(current.updated) < leaseStaleMs;
@@ -279,10 +290,12 @@ export function leaseHolderMessage(result: LeaseAcquireResponse) {
 }
 export async function renewLease(root: StorageRoot, sessionId: string) {
   if (isPortableRoot(root)) {
-    const response = await portableRequest(root, `lease-renew?session=${encodeURIComponent(sessionId)}`, {
+    const started = Date.now(),
+      response = await portableRequest(root, `lease-renew?session=${encodeURIComponent(sessionId)}`, {
         method: 'POST'
       }),
       result = await decodeJsonResponse(response, 'Lease renewal', decodeLeaseRenewResponse);
+    if (result.renewed) leaseConfirmedAt.set(`${root.systemId}\u0000${sessionId}`, started);
     return result.renewed;
   }
   const current = await readLease(root);

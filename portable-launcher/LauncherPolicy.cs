@@ -105,7 +105,12 @@ internal static class LauncherPolicy
         // session-boundary actions are deliberately repeatable instead of receipt-replayed.
         return !String.Equals(action, "select", StringComparison.Ordinal)
             && !String.Equals(action, "select-readonly", StringComparison.Ordinal)
-            && !String.Equals(action, "select-confirm", StringComparison.Ordinal);
+            && !String.Equals(action, "select-confirm", StringComparison.Ordinal)
+            // Renewal skips the per-system queue so it answers while a long operation
+            // runs, but a receipt takes the per-system root lock that the operation
+            // holds. Renewal only updates the held lease in memory, so it is repeatable.
+            // Acquisition and release keep their receipts.
+            && !String.Equals(action, "lease-renew", StringComparison.Ordinal);
     }
 
     internal static int StorageQueueWaitMilliseconds(string action, string method)
