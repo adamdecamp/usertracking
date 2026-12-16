@@ -103,8 +103,13 @@ test('Sync uses what the content check learned instead of reading files again, e
   );
   assert.match(
     page,
-    /const result=outcome\.value;syncDigests\.current\.forget\(previousPath\);syncDigests\.current\.forget\(result\.path\);/,
-    'a file renamed during Sync is read again'
+    /const result=outcome\.value;if\(result\.collisionPath\)\{syncDigests\.current\.forget\(previousPath\);syncDigests\.current\.forget\(result\.path\);/,
+    'a Document Renamer collision leaves neither path trusted, so both files are read again'
+  );
+  assert.match(
+    page,
+    /\}else\{(?:\/\/[^\n]*\n)?syncDigests\.current\.move\(previousPath,result\.path\);normalizedSourcePaths\.add\(scanPathKey\(previousPath\)\);/,
+    'a SHA-256-verified Document Renamer rename carries the digest to the new name'
   );
   for (const call of [
     'readSaarOnce(entry.item,controller.signal,false)',

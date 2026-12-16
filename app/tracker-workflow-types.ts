@@ -56,6 +56,8 @@ export type SyncCandidate = {
   roles?: string[] | undefined;
   privilegedTypes?: string[] | undefined;
   extractionProvenance?: UserExtractionProvenance | undefined;
+  /** Set when the file has the recorded filename but its SHA-256 differs from the recorded one (never preselected). */
+  contentChanged?: {recordedSha256: string} | undefined;
 };
 export type ArchiveCandidate = {
   id: string;
