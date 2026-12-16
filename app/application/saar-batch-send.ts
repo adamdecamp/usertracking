@@ -6,6 +6,7 @@ import {
   saarRequestLabel,
   type SaarRequest
 } from '../domain/saar-requests.ts';
+import type {SaarFieldMap} from '../domain/saar-stages.ts';
 import {decodeOperationReceipt} from '../infrastructure/portable-contracts.ts';
 import {decodeJsonResponse} from '../infrastructure/runtime-decoders.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
@@ -144,6 +145,16 @@ export function accountCreationAttachments(
     used.add(name.toLowerCase());
     return {request: request.id, file: latest.filename, name};
   });
+}
+
+/**
+ * The Part IV field to name in a batch draft: only when every request's template uses the same field for Account
+ * Created. A batch mixing forms that name it differently, or a request whose template is unknown, names none.
+ */
+export function sharedAccountCreatedField(maps: readonly (SaarFieldMap | undefined)[]): string | undefined {
+  const names = new Set(maps.map(map => map?.accountCreated));
+  const [only] = names;
+  return names.size === 1 ? only : undefined;
 }
 
 export function accountCreationDraftMessage(

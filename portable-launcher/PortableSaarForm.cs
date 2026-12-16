@@ -6,9 +6,10 @@ using System.Linq;
 using System.Text;
 
 /// <summary>
-/// The blank DD 2875 (SAAR) one information system fills in. The operator supplies the official form; RAPTOR keeps it
-/// in Template\ beside the other managed templates, with the operator-confirmed map from each signature stage to the
-/// form's signature field. Stage tracking reads only the mapped fields, so it never guesses at a form revision.
+/// The blank DD 2875 (SAAR) forms one information system fills in. The operator supplies each official form; RAPTOR
+/// keeps them in Template\ beside the other managed templates, each with the operator-confirmed map from each signature
+/// stage to the form's signature field. Stage tracking reads only the mapped fields, so it never guesses at a form
+/// revision. PortableSaarTemplates.cs keeps the set of forms and which one is the default.
 /// </summary>
 internal sealed partial class PortableStorage
 {
@@ -59,6 +60,35 @@ internal sealed partial class PortableStorage
         return result;
     }
 
+    // Printable only: no control, format (bidi or zero-width), separator, surrogate, private-use or unassigned
+    // character, and no ';', which separates the fields of the audit line the label is written into.
+    private static bool ValidSaarTemplateLabel(string label)
+    {
+        string trimmed = label.Trim();
+        return trimmed.Length <= SaarTemplateLabelLimit
+            && trimmed.All(character =>
+            {
+                switch (Char.GetUnicodeCategory(character))
+                {
+                    case UnicodeCategory.Control:
+                    case UnicodeCategory.Format:
+                    case UnicodeCategory.LineSeparator:
+                    case UnicodeCategory.ParagraphSeparator:
+                    case UnicodeCategory.Surrogate:
+                    case UnicodeCategory.PrivateUse:
+                    case UnicodeCategory.OtherNotAssigned:
+                        return false;
+                }
+                return character != ';';
+            });
+    }
+
+    private static string StoredSaarTemplateLabel(Dictionary<string, object> stored)
+    {
+        string label = stored.ContainsKey("label") ? stored["label"] as string : null;
+        return label != null && ValidSaarTemplateLabel(label) ? label.Trim() : "";
+    }
+
     private string SaarFormPath(string systemId, string filename)
     {
         string directory = Path.Combine(Root(systemId), TemplateDirectoryName);
@@ -66,16 +96,19 @@ internal sealed partial class PortableStorage
         return Path.Combine(directory, filename);
     }
 
-    /// <summary>GET returns the form's status; POST (Full Access) replaces the form and its signature map.</summary>
+    /// <summary>
+    /// GET returns the default form's status at the top level, plus every stored form; POST (Full Access) adds or
+    /// replaces one form with its signature map, or makes a stored form the default.
+    /// </summary>
     public string SaarFormSetting(string systemId, string method, byte[] requestBody)
     {
         if (String.Equals(method, "POST", StringComparison.Ordinal))
-            StoreSaarForm(systemId, requestBody);
+            SaarTemplateOperation(systemId, ReadSaarFormRequest(requestBody));
         lock (RootLock(systemId))
-            return json.Serialize(SaarFormStatus(systemId));
+            return json.Serialize(SaarTemplatesStatus(systemId));
     }
 
-    private void StoreSaarForm(string systemId, byte[] requestBody)
+    private Dictionary<string, object> ReadSaarFormRequest(byte[] requestBody)
     {
         Dictionary<string, object> request;
         try
@@ -88,12 +121,15 @@ internal sealed partial class PortableStorage
         {
             throw new InvalidDataException("The DD 2875 form request is not valid JSON.", error);
         }
-        if (
-            request == null
-            || !request.ContainsKey("pdf")
-            || !request.ContainsKey("sha256")
-            || !request.ContainsKey("map")
-        )
+        if (request == null)
+            throw new InvalidDataException("The DD 2875 form request is not valid JSON.");
+        return request;
+    }
+
+    /// <summary>Checks an uploaded form as the first setup always has: base64, size, hash and PDF shape.</summary>
+    private byte[] ValidSaarFormUpload(Dictionary<string, object> request, out string hash)
+    {
+        if (!request.ContainsKey("pdf") || !request.ContainsKey("sha256") || !request.ContainsKey("map"))
             throw new InvalidDataException(
                 "The DD 2875 form request must include the PDF, its SHA-256, and the signature map."
             );
@@ -108,7 +144,7 @@ internal sealed partial class PortableStorage
         }
         if (bytes.Length == 0 || bytes.LongLength > SaarFormLimit)
             throw new InvalidDataException("The DD 2875 form is empty or exceeds the 25 MB limit.");
-        string hash = Sha256Bytes(bytes);
+        hash = Sha256Bytes(bytes);
         if (
             !String.Equals(
                 hash,
@@ -118,58 +154,54 @@ internal sealed partial class PortableStorage
         )
             throw new InvalidDataException("The DD 2875 form changed in transit. Choose the form again.");
         using (var memory = new MemoryStream(bytes, false))
-            ValidatePdfStream(memory, SaarFormFilename, bytes.Length);
-        Dictionary<string, object> map = ValidSaarFieldMap(request["map"]);
-        lock (RootLock(systemId))
-        {
-            string pdfPath = SaarFormPath(systemId, SaarFormFilename),
-                mapPath = SaarFormPath(systemId, SaarFormMapFilename),
-                saved = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
-            // The map names the form it describes by hash, so a form replaced by hand is never read with another form's map.
-            AtomicWrite(pdfPath, bytes);
-            AtomicWrite(
-                mapPath,
-                Encoding.UTF8.GetBytes(
-                    json.Serialize(
-                        new Dictionary<string, object>
-                        {
-                            { "version", 1 },
-                            { "sha256", hash },
-                            { "saved", saved },
-                            { "map", map },
-                        }
-                    )
-                )
-            );
-            AppendAudit(
-                systemId,
-                "DD 2875 FORM SET: Template\\"
-                    + SaarFormFilename
-                    + "; SHA-256 "
-                    + hash
-                    + "; signature stages "
-                    + String.Join(
-                        ", ",
-                        SaarStageKeys
-                            .Where(map.ContainsKey)
-                            .Select(key =>
-                                key + "=" + CleanLine(Convert.ToString(map[key], CultureInfo.InvariantCulture), 120)
-                            )
-                    )
-            );
-        }
+            ValidatePdfStream(memory, "The DD 2875 form", bytes.Length);
+        return bytes;
     }
 
+    /// <summary>
+    /// The default form's status in the shape the single-form release returned: configured, filename, sha256, size,
+    /// saved and map, or configured false with an optional problem.
+    /// </summary>
     internal Dictionary<string, object> SaarFormStatus(string systemId)
     {
-        string pdfPath = SaarFormPath(systemId, SaarFormFilename),
-            mapPath = SaarFormPath(systemId, SaarFormMapFilename);
+        var cache = new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
+        string id = SaarDefaultTemplateId(systemId, SaarTemplateIds(systemId), cache);
+        return LegacySaarFormStatus(SaarTemplateStatus(systemId, id ?? "blank", cache));
+    }
+
+    private static Dictionary<string, object> LegacySaarFormStatus(Dictionary<string, object> status)
+    {
+        return status
+            .Where(entry => !String.Equals(entry.Key, "label", StringComparison.Ordinal))
+            .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
+    }
+
+    private Dictionary<string, object> SaarTemplateStatus(
+        string systemId,
+        string id,
+        Dictionary<string, Dictionary<string, object>> cache
+    )
+    {
+        Dictionary<string, object> status;
+        if (cache.TryGetValue(id, out status))
+            return status;
+        status = ReadSaarTemplateStatus(systemId, id);
+        cache[id] = status;
+        return status;
+    }
+
+    /// <summary>One stored form's status; a usable form also carries its label, which the top level leaves out.</summary>
+    private Dictionary<string, object> ReadSaarTemplateStatus(string systemId, string id)
+    {
+        string pdfName = SaarTemplatePdfName(id),
+            pdfPath = SaarFormPath(systemId, pdfName),
+            mapPath = SaarFormPath(systemId, SaarTemplateMapName(id));
         if (!File.Exists(pdfPath) || !File.Exists(mapPath))
             return new Dictionary<string, object> { { "configured", false } };
         var info = new FileInfo(pdfPath);
         if (info.Length <= 0 || info.Length > SaarFormLimit)
             return SaarFormProblem(
-                "The DD 2875 form in Template is empty or exceeds the 25 MB limit. Set up the form again."
+                "Template\\" + pdfName + " is empty or exceeds the 25 MB limit. Set up the form again."
             );
         Dictionary<string, object> stored;
         try
@@ -181,7 +213,9 @@ internal sealed partial class PortableStorage
             stored = null;
         }
         if (stored == null || !stored.ContainsKey("sha256") || !stored.ContainsKey("map"))
-            return SaarFormProblem("The DD 2875 signature map in Template is unreadable. Set up the form again.");
+            return SaarFormProblem(
+                "The DD 2875 signature map for Template\\" + pdfName + " is unreadable. Set up the form again."
+            );
         string hash = Sha256Bytes(File.ReadAllBytes(pdfPath));
         if (
             !String.Equals(
@@ -192,7 +226,7 @@ internal sealed partial class PortableStorage
         )
             return SaarFormProblem(
                 "Template\\"
-                    + SaarFormFilename
+                    + pdfName
                     + " changed after it was set up, so its signature map no longer applies. Set up the form again."
             );
         Dictionary<string, object> map;
@@ -207,7 +241,7 @@ internal sealed partial class PortableStorage
         return new Dictionary<string, object>
         {
             { "configured", true },
-            { "filename", SaarFormFilename },
+            { "filename", pdfName },
             { "sha256", hash },
             { "size", info.Length },
             {
@@ -215,6 +249,7 @@ internal sealed partial class PortableStorage
                 stored.ContainsKey("saved") ? Convert.ToString(stored["saved"], CultureInfo.InvariantCulture) : ""
             },
             { "map", map },
+            { "label", StoredSaarTemplateLabel(stored) },
         };
     }
 

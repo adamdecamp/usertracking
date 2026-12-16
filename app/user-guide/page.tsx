@@ -387,8 +387,13 @@ export default function Guide() {
         </p>
         <ol>
           <li>
-            <b>Set up the form once per system.</b> In System Tools &gt; <b>DD 2875 Form</b>, choose your
-            organization&apos;s blank DD 2875 and match each signature field to its stage.
+            <b>Set up the form once per system.</b> In System Tools &gt; <b>DD 2875 Form</b>, choose{' '}
+            <b>Add Blank DD 2875</b>, pick your organization&apos;s blank DD 2875, and match each signature field to its
+            stage. A system can keep more than one form, for example the current revision and the one being phased out:
+            add each blank, give it a label, and use <b>Make Default</b> on the one new requests should attach.
+            Returned, received and filed SAARs on any stored form are recognized and read with that form&apos;s fields,
+            so keep the old form stored while old-format requests are still coming in. <b>Replace</b> on a form fixes
+            its file or fields; copies already added keep the stages recorded for them.
           </li>
           <li>
             <b>Start requests from received SAARs.</b> Choose <b>Start from Received SAAR</b> and pick one or more

@@ -80,6 +80,22 @@ function bounded<T>(operation: Promise<T>, deadline: number, signal?: AbortSigna
   });
 }
 
+/**
+ * Runs `read` with a pdf.js worker from the shared pool, so other pdf.js readers reuse the one bundled worker script
+ * instead of shipping another copy. The worker is recycled when `read` fails.
+ */
+export async function withPooledPdfWorker<T>(read: (worker: PDFWorker) => Promise<T>): Promise<T> {
+  const slot = await acquireWorker();
+  let healthy = false;
+  try {
+    const result = await read(slot.worker);
+    healthy = true;
+    return result;
+  } finally {
+    releaseWorker(slot, healthy);
+  }
+}
+
 export async function extractPdfText(bytes: Uint8Array, maxPages = 15, options: PdfTextOptions = {}) {
   const timeoutMs = Math.max(1000, Math.min(options.timeoutMs ?? 30000, 120000)),
     deadline = Date.now() + timeoutMs,

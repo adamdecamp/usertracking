@@ -325,8 +325,9 @@ internal sealed partial class PortableStorage
     }
 
     /// <summary>
-    /// Reads the system's blank DD 2875 (no request) or one stored copy of a request, after checking it still matches the
-    /// SHA-256 recorded when it was stored.
+    /// Reads one of the system's blank DD 2875 forms (no request; filename is then the form id, empty for the default)
+    /// or one stored copy of a request, after checking it still matches the SHA-256 recorded when it was stored. With a
+    /// request id the copy branch always runs, so a form id is never read as a copy name or the other way round.
     /// </summary>
     public byte[] ReadSaarFile(string systemId, string requestId, string filename)
     {
@@ -334,27 +335,13 @@ internal sealed partial class PortableStorage
         {
             if (String.IsNullOrEmpty(requestId))
             {
-                Dictionary<string, object> status = SaarFormStatus(systemId);
-                if (!Equals(status["configured"], true))
-                    throw new InvalidDataException(
-                        status.ContainsKey("problem")
-                            ? Convert.ToString(status["problem"], CultureInfo.InvariantCulture)
-                            : "Set up this system's DD 2875 form in System Tools first."
-                    );
-                byte[] blank = File.ReadAllBytes(SaarFormPath(systemId, SaarFormFilename));
-                if (
-                    !String.Equals(
-                        Sha256Bytes(blank),
-                        Convert.ToString(status["sha256"], CultureInfo.InvariantCulture),
-                        StringComparison.OrdinalIgnoreCase
-                    )
-                )
-                    throw new InvalidDataException("The DD 2875 form changed while it was read. Try again.");
-                return blank;
+                string formName;
+                return ReadSaarTemplateBytes(systemId, String.IsNullOrEmpty(filename) ? null : filename, out formName);
             }
+            string directory = SaarRequestDirectory(systemId, requestId, false);
             if (!SaarCopyName(filename))
                 throw new InvalidDataException("The SAAR copy name is invalid.");
-            string path = Path.Combine(SaarRequestDirectory(systemId, requestId, false), filename),
+            string path = Path.Combine(directory, filename),
                 sidecar = path + ".sha256";
             if (!File.Exists(path) || !File.Exists(sidecar))
                 throw new FileNotFoundException("That SAAR copy is no longer in " + SaarInProgressDirectoryName + ".");
