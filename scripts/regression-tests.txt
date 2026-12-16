@@ -38,6 +38,7 @@ tests/contact-users.test.ts
 tests/speed-caches.test.ts
 tests/organization-batches.test.ts
 tests/outstanding-requirements.test.ts
+tests/exception-gap-only.test.ts
 tests/organization-notice.test.ts
 tests/organization-notice-routing.test.ts
 tests/sync-job-state.test.ts

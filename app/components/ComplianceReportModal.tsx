@@ -6,7 +6,7 @@ import {notify} from './NotificationCenter';
 import type {ComplianceReportInput, ReportRequirement, ReportUser} from '../compliance-report';
 import {detailedErrorMessage} from '../error-utils';
 import {complianceTimeZoneFor, instantOnCalendarDay, latestReportingDate} from '../compliance-time-zone';
-import {daysOverdueFor, exceptionFor, requiredKinds, statusFor} from '../user-status-utils';
+import {daysOverdueFor, gapExceptionFor, requiredKinds, statusFor} from '../user-status-utils';
 import {applicationVersion, complianceRuleSetVersion} from '../version';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
 import {OrganizationEmailOptions} from './OrganizationEmailOptions';
@@ -129,7 +129,7 @@ export function ComplianceReportModal({
           requirements: ReportRequirement[] = scopeUsers.flatMap(user => {
             const asOf = asOfFor(user.systemId);
             return requiredKinds(user).map(artifact => {
-              const exception = exceptionFor(user, artifact, asOf);
+              const exception = gapExceptionFor(user, artifact, asOf);
               return {
                 userId: user.id,
                 systemId: user.systemId,

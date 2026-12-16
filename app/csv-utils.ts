@@ -5,7 +5,7 @@ import {
   daysOverdueFor,
   daysUntilDueFor,
   directoryStatusFor,
-  exceptionFor,
+  gapExceptionFor,
   newestArtifactFor,
   requiredKinds,
   statusFor
@@ -67,7 +67,7 @@ export function csvRows(
         const rawStatus = statusFor(user, kind);
         if (state !== 'all' && rawStatus !== state) return;
         const system = systemsById.get(user.systemId),
-          exception = user.disabled ? undefined : exceptionFor(user, kind, asOf);
+          exception = user.disabled ? undefined : gapExceptionFor(user, kind, asOf);
         rows.push([
           user.last,
           user.first,
@@ -107,7 +107,7 @@ export {complianceLabels as csvCompliance} from './application/user-compliance.t
 /** One requirement's plain-language status for the directory export, and whether it counts as met. */
 function requirementCell(user: UserRecord, kind: string, asOf: Date) {
   const status = directoryStatusFor(user, kind, asOf),
-    exception = user.disabled ? undefined : exceptionFor(user, kind, asOf);
+    exception = user.disabled ? undefined : gapExceptionFor(user, kind, asOf);
   const overdueDays = status === 'Overdue' ? daysOverdueFor(user, kind, asOf) : 0,
     dueDays = status === 'Due Within 30 Days' ? (daysUntilDueFor(user, kind, asOf) ?? 0) : 0;
   const text =

@@ -26,6 +26,7 @@ import {oneLineText as oneLine} from '../error-utils';
 import {changeActionText, privilegedTypeChangeText} from '../application/user-information-edit';
 import {
   exceptionFor,
+  gapExceptionFor,
   isDueWithin30Days,
   needsElevatedRole,
   newestArtifactFor,
@@ -223,7 +224,7 @@ export function UserModal({
     notificationIssues: NotificationIssue[] = draft.disabled
       ? []
       : newRequired.flatMap((requirement): NotificationIssue[] => {
-          if (exceptionFor(draft, requirement)) return [];
+          if (gapExceptionFor(draft, requirement)) return [];
           const state = statusFor(draft, requirement);
           if (state === 'Missing' || state === 'Overdue') return [{state, requirement}];
           return isDueWithin30Days(draft, requirement) ? [{state: 'Due Within 30 Days', requirement}] : [];
@@ -818,7 +819,7 @@ export function UserModal({
             {requirementProgress(
               newRequired.filter(kind => statusFor(draft, kind) === 'Current').length,
               newRequired.length,
-              newRequired.filter(kind => statusFor(draft, kind) !== 'Current' && exceptionFor(draft, kind)).length
+              newRequired.filter(kind => !!gapExceptionFor(draft, kind)).length
             )}
           </span>
         </div>
@@ -978,7 +979,9 @@ export function UserModal({
           <tbody>
             {newRequired.map(k => {
               const a = newestArtifactFor(draft, k),
-                exception = exceptionFor(draft, k),
+                exception = gapExceptionFor(draft, k),
+                // Still on record after the item became Current again, so it can be revoked.
+                recordedException = exceptionFor(draft, k),
                 dated = isDateRecordedKind(k),
                 takesFiles = !systemArchived && !dated,
                 canExcept = !systemArchived && exceptionKinds.includes(k);
@@ -1023,6 +1026,11 @@ export function UserModal({
                         <span className="status exception">
                           Exception through {calendarDateLabel(exception.expiresOn)}
                         </span>
+                      )}
+                      {!exception && recordedException && (
+                        <small className="exception-note">
+                          Exception on record through {calendarDateLabel(recordedException.expiresOn)}
+                        </small>
                       )}
                     </td>
                     <td className="requirement-file">
@@ -1080,12 +1088,12 @@ export function UserModal({
                           Record Exception
                         </button>
                       )}
-                      {exception && !systemArchived && (
+                      {recordedException && !systemArchived && (
                         <button
                           type="button"
                           aria-label={`Revoke ${k} Exception`}
                           disabled={saving}
-                          onClick={() => void revokeException(exception)}
+                          onClick={() => void revokeException(recordedException)}
                         >
                           Revoke Exception
                         </button>
@@ -1233,8 +1241,8 @@ export function UserModal({
         )}
         {!draft.disabled && !notificationIssues.length && (
           <p className="hint">
-            No follow-up draft is needed. Nothing is missing, overdue, or due within 30 days, other than items under an
-            active exception.
+            No follow-up draft is needed. Nothing is due within 30 days, and nothing is missing or overdue other than
+            items under an active exception.
           </p>
         )}
         {!draft.disabled && notificationIssues.length > 0 && !noticePolicy && !validEmail(draft.email.trim()) && (
