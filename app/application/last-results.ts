@@ -262,6 +262,7 @@ export function syncReviewCounts(review: SavedSyncReviewBody) {
     ['Archive', review.archiveCandidates.length],
     ['Compress', review.zipCandidates.length],
     ['Rework', review.reworkCandidates.length],
+    ['Left for SAAR Requests', review.saarRequestReturns?.length ?? 0],
     ['Collisions', review.collisionCandidates.length],
     ['Rejected Files', review.rejected.length]
   ] as const;

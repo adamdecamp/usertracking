@@ -228,3 +228,5 @@ tests/sync-changed-evidence.test.ts
 tests/user-record-saar-checks.test.ts
 tests/sync-saar-account.test.ts
 tests/sync-committed-namesake.test.ts
+tests/saar-request-returns.test.ts
+tests/sync-saar-returns.test.ts
