@@ -5017,6 +5017,95 @@ internal static class PortableStorageTests
         }
     }
 
+    private static int ErrorReportCopies(string text, string marker)
+    {
+        return text.Split(new[] { marker }, StringSplitOptions.None).Length - 1;
+    }
+
+    private static string LocalErrorReportText(string mappingCache, string sharedRoot, string dailyName)
+    {
+        string sharedPrefix =
+            Path.GetFullPath(sharedRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        return String.Concat(
+            Directory
+                .EnumerateFiles(Path.GetDirectoryName(mappingCache), dailyName, SearchOption.AllDirectories)
+                .Where(path => !Path.GetFullPath(path).StartsWith(sharedPrefix, StringComparison.OrdinalIgnoreCase))
+                .Select(path => File.ReadAllText(path, Encoding.UTF8))
+        );
+    }
+
+    private static int LocalErrorReportCopies(string mappingCache, string sharedRoot, string dailyName, string marker)
+    {
+        return ErrorReportCopies(LocalErrorReportText(mappingCache, sharedRoot, dailyName), marker);
+    }
+
+    // Stands in for a share that fails an error-report write. When forwardWrites is true the bytes reach the file
+    // stream and only the flush fails, so the stream's own Dispose still writes them; otherwise nothing is written.
+    private sealed class FailingErrorReportStream : Stream
+    {
+        private readonly Stream inner;
+        private readonly bool forwardWrites;
+        private readonly Action onFlush;
+
+        public FailingErrorReportStream(Stream inner, bool forwardWrites, Action onFlush)
+        {
+            this.inner = inner;
+            this.forwardWrites = forwardWrites;
+            this.onFlush = onFlush;
+        }
+
+        public override bool CanRead
+        {
+            get { return false; }
+        }
+        public override bool CanSeek
+        {
+            get { return false; }
+        }
+        public override bool CanWrite
+        {
+            get { return true; }
+        }
+        public override long Length
+        {
+            get { throw new NotSupportedException(); }
+        }
+        public override long Position
+        {
+            get { throw new NotSupportedException(); }
+            set { throw new NotSupportedException(); }
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            if (!forwardWrites)
+                throw new IOException("Simulated lost write to the shared folder.");
+            inner.Write(buffer, offset, count);
+        }
+
+        public override void Flush()
+        {
+            if (onFlush != null)
+                onFlush();
+            throw new IOException("Simulated flush failure after the entry was written.");
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            throw new NotSupportedException();
+        }
+
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            throw new NotSupportedException();
+        }
+
+        public override void SetLength(long value)
+        {
+            throw new NotSupportedException();
+        }
+    }
+
     private static int RunTests(string[] args)
     {
         if (args.Length != 1)
@@ -8017,6 +8106,97 @@ internal static class PortableStorageTests
                 && Directory.EnumerateFiles(Path.Combine(root, "System", "Error Reports"), "error-report-*.txt").Count()
                     == 1,
             "Plain-text error entries should append to one UTC-daily Notepad file beneath System/Error Reports."
+        );
+        // The hooks below act on the shared daily file only, so any other error-report write in the process (such as
+        // the local fallback, or a deferred flush failure) goes through untouched.
+        Func<string, bool> isSharedDailyFile = path =>
+            String.Equals(Path.GetFullPath(path), Path.GetFullPath(dailyErrorPath), StringComparison.OrdinalIgnoreCase);
+        // A flush that fails after the entry reached the shared file: no second copy, here or in the local fallback.
+        string landedMarker = "ERR-LANDED-" + Guid.NewGuid().ToString("N"),
+            landedResult;
+        int landedFlushFailures = 0;
+        PortableStorage.ErrorReportStreamForTests = (path, stream) =>
+            isSharedDailyFile(path) ? new FailingErrorReportStream(stream, true, () => landedFlushFailures++) : stream;
+        try
+        {
+            landedResult = storage.StoreErrorReport(
+                "mapping-key",
+                "ERR-LANDED.txt",
+                "R.A.P.T.O.R. Error Entry\r\nReport ID: " + landedMarker + "\r\nDetails: simulated flush failure"
+            );
+        }
+        finally
+        {
+            PortableStorage.ErrorReportStreamForTests = null;
+        }
+        Assert(
+            landedFlushFailures == 1
+                && ErrorReportCopies(File.ReadAllText(dailyErrorPath, Encoding.UTF8), landedMarker) == 1
+                && LocalErrorReportCopies(mappingCache, root, dailyErrorName, landedMarker) == 0
+                && landedResult.Contains("System/Error Reports/" + dailyErrorName)
+                && landedResult.Contains("\"localFallback\":false"),
+            "An error entry whose flush fails after it was written must not be appended again or copied to the local fallback."
+        );
+        // The same, on a share that also fails the first read-back: the read is retried, so there is still one copy.
+        string flakyMarker = "ERR-FLAKY-" + Guid.NewGuid().ToString("N"),
+            flakyResult;
+        int flakyReadBacks = 0;
+        PortableStorage.ErrorReportStreamForTests = (path, stream) =>
+            isSharedDailyFile(path) ? new FailingErrorReportStream(stream, true, null) : stream;
+        PortableStorage.ErrorReportReadBackForTests = (path, attempt) =>
+        {
+            if (!isSharedDailyFile(path))
+                return;
+            flakyReadBacks++;
+            if (attempt == 0)
+                throw new IOException("Simulated sharing violation on the first read-back.");
+        };
+        try
+        {
+            flakyResult = storage.StoreErrorReport(
+                "mapping-key",
+                "ERR-FLAKY.txt",
+                "R.A.P.T.O.R. Error Entry\r\nReport ID: " + flakyMarker + "\r\nDetails: simulated flaky read-back"
+            );
+        }
+        finally
+        {
+            PortableStorage.ErrorReportStreamForTests = null;
+            PortableStorage.ErrorReportReadBackForTests = null;
+        }
+        Assert(
+            flakyReadBacks == 2
+                && ErrorReportCopies(File.ReadAllText(dailyErrorPath, Encoding.UTF8), flakyMarker) == 1
+                && LocalErrorReportCopies(mappingCache, root, dailyErrorName, flakyMarker) == 0
+                && flakyResult.Contains("\"localFallback\":false"),
+            "A failed read-back of an error entry must be retried before the entry is copied to the local fallback."
+        );
+        // A write and flush that fail before any byte reaches the shared file: the entry is kept in the local fallback.
+        string lostMarker = "ERR-LOST-" + Guid.NewGuid().ToString("N"),
+            lostResult;
+        // Only the shared write fails; the local fallback that follows is written normally.
+        PortableStorage.ErrorReportStreamForTests = (path, stream) =>
+            isSharedDailyFile(path) ? new FailingErrorReportStream(stream, false, null) : stream;
+        try
+        {
+            lostResult = storage.StoreErrorReport(
+                "mapping-key",
+                "ERR-LOST.txt",
+                "R.A.P.T.O.R. Error Entry\r\nReport ID: " + lostMarker + "\r\nDetails: simulated lost write"
+            );
+        }
+        finally
+        {
+            PortableStorage.ErrorReportStreamForTests = null;
+        }
+        Assert(
+            ErrorReportCopies(File.ReadAllText(dailyErrorPath, Encoding.UTF8), lostMarker) == 0
+                && LocalErrorReportCopies(mappingCache, root, dailyErrorName, lostMarker) == 1
+                && LocalErrorReportText(mappingCache, root, dailyErrorName)
+                    .Contains("This entry may also be in the shared daily file in System/Error Reports")
+                && lostResult.Contains("Protected Local Copy/System/Error Reports/" + dailyErrorName)
+                && lostResult.Contains("\"localFallback\":true"),
+            "An error entry whose shared write never landed must be kept in the local fallback, marked as a possible duplicate."
         );
 
         string journalFirst = storage.ScanWithJournal("mapping-key", "journal-rules", true);
