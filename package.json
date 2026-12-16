@@ -22,7 +22,7 @@
     "verify:build": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/Test-BuildGate.ps1"
   },
   "dependencies": {
-    "fflate": "0.8.3",
+    "fflate": "0.8.4",
     "next": "16.5.0",
     "pako": "1.0.11",
     "pdf-lib": "1.17.1",
