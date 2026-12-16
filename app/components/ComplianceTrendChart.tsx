@@ -3,6 +3,7 @@
 import {useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent} from 'react';
 import type {UserRecord} from '../domain/tracker-models';
 import {complianceTrend, trendRanges, type TrendPoint, type TrendRange} from '../application/compliance-trend';
+import {calendarDateLongLabel} from '../compliance-time-zone';
 
 // A short, wide plot: about half the height it first shipped with, so the User Directory stays in view.
 // The drawing is as wide as its panel, between these limits, so in a narrow window the labels keep their size
@@ -18,11 +19,7 @@ const fullWidth = 720,
 /** A display choice only: whether the chart is collapsed to its headline. */
 export const trendCollapsedStorageKey = 'isut-trend-collapsed';
 const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const longDate = (date: string) => {
-  const [year, month, day] = date.split('-').map(Number);
-  // A month missing from a malformed date still becomes NaN here, exactly as an undefined month always did.
-  return `${monthNames[(month ?? NaN) - 1]} ${day}, ${year}`;
-};
+const longDate = calendarDateLongLabel;
 const dateOfDay = (day: number) => new Date(day * 86_400_000).toISOString().slice(0, 10);
 const describe = (point: TrendPoint) =>
   point.percent === undefined

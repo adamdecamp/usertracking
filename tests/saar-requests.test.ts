@@ -282,11 +282,11 @@ test('a stored copy keeps its size, and an invalid size is refused', () => {
     signedStages: []
   };
   const decodedWithoutSize = decodeSaarRequests([{...request, copies: [withoutSize]}]);
-  assert.equal(
-    decodedWithoutSize && elementAt(elementAt(decodedWithoutSize, 0).copies, 0).size,
-    undefined,
-    'older copies without a size still load'
-  );
+  // A decoder that refuses the old copy returns undefined, so check it loaded before checking the size.
+  assert.ok(decodedWithoutSize, 'older copies without a size still load');
+  const oldCopy = elementAt(elementAt(decodedWithoutSize, 0).copies, 0);
+  assert.equal(oldCopy.filename, '01.pdf', 'the older copy is kept');
+  assert.equal(oldCopy.size, undefined, 'the older copy has no size');
   for (const size of [0, -1, 1.5, '12', 26 * 1024 * 1024])
     assert.equal(
       decodeSaarRequests([{...request, copies: [{...request.copies[0], size}]}]),

@@ -361,8 +361,9 @@ export async function listRestoreCandidates(root: FileSystemDirectoryHandle, sys
     try {
       const backup = await readVerifiedBackup(root, filename, systemId),
         system = backup.data.systems[0];
-      // stripDemoData can remove the only system (a demo id or name). The old `system.name` then threw this
-      // TypeError, which the catch below lists as an invalid backup; that is kept as it was.
+      // stripDemoData can remove the only system (when its id and name both match an old demo system). The old
+      // `system.name` then threw this TypeError, which the catch below lists as an invalid backup; that is kept
+      // as it was.
       if (system === undefined) throw new TypeError("Cannot read properties of undefined (reading 'name')");
       items.push({
         filename,
