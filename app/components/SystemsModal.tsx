@@ -23,9 +23,9 @@ export function SystemsModal({
   onReplace,
   onEdit
 }: {
-  system?: SystemRecord;
+  system?: SystemRecord | undefined;
   setSystems: (x: SystemRecord[]) => void;
-  folderName?: string;
+  folderName?: string | undefined;
   onMap: (systemId: string) => void;
   onReplace: (systemId: string) => void;
   onEdit: (system: SystemRecord) => Promise<boolean | void>;

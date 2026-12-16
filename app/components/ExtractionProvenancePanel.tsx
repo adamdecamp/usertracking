@@ -13,10 +13,10 @@ export function ExtractionProvenancePanel({
   snapshot = false,
   inline = false
 }: {
-  provenance?: UserExtractionProvenance;
-  snapshot?: boolean;
+  provenance?: UserExtractionProvenance | undefined;
+  snapshot?: boolean | undefined;
   /** Inside the User Record's History, which supplies the heading: no box or heading of its own. */
-  inline?: boolean;
+  inline?: boolean | undefined;
 }) {
   const boxClass = inline ? 'provenance-inline' : 'change-box',
     heading = inline ? null : <strong>Where the Details Came From</strong>;

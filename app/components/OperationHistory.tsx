@@ -8,9 +8,9 @@ export type OperationHistoryEntry = {
   title: string;
   phase: string;
   state: 'complete' | 'error';
-  detail?: string;
+  detail?: string | undefined;
   completedAt: string;
-  steps?: ProcessingStep[];
+  steps?: ProcessingStep[] | undefined;
 };
 
 function slowestStepNote(steps?: ProcessingStep[]) {

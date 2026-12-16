@@ -11,7 +11,12 @@ import {
   oneLineText as oneLine
 } from './error-utils';
 import {OperationTimeoutError, withOperationTimeout, withReadRetry} from './operation-timeout';
-import {PortableRequestTimeoutError, PortableStorageBusyError, SessionLeaseLostError} from './portable-request-utils';
+import {
+  PortableRequestTimeoutError,
+  PortableStorageBusyError,
+  SessionLeaseLostError,
+  type PortableRequestInit
+} from './portable-request-utils';
 import {storageWorkInProgress, type AccessMode} from './session-utils';
 import {syncIndexChecksumFilename, syncIndexFilename, throwIfSyncCancelled} from './sync-utils';
 import {applicationVersion, complianceRuleSetVersion} from './version';
@@ -166,7 +171,7 @@ function recordSlowLauncherRequest(
   slowStepReportedAt.set(key, now);
   void writeErrorReport('Slow launcher request (diagnostic).', note, systemId).catch(() => undefined);
 }
-export async function portableRequest(root: PortableRoot, action: string, init?: RequestInit) {
+export async function portableRequest(root: PortableRoot, action: string, init?: PortableRequestInit) {
   const stage = action.split('?')[0],
     started = Date.now(),
     alreadyRunning = Array.from(activePortableStorageRequests.values()),

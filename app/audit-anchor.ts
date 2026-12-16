@@ -14,8 +14,8 @@ export type AuditAnchorRecord = {
   audit: {
     entries: number;
     files: number;
-    firstTimestamp?: string | null;
-    lastTimestamp?: string | null;
+    firstTimestamp?: string | null | undefined;
+    lastTimestamp?: string | null | undefined;
     headHash: string;
   };
   storageInstruction: string;
@@ -31,7 +31,7 @@ const clean = (value: string, max: number) =>
 const hashPattern = /^[a-f0-9]{64}$/i;
 
 export async function createAuditAnchorReceipt(input: {
-  generatedAtUtc?: string;
+  generatedAtUtc?: string | undefined;
   operator: string;
   applicationVersion: string;
   ruleSetVersion: string;
@@ -39,8 +39,8 @@ export async function createAuditAnchorReceipt(input: {
   audit: {
     entries: number;
     files: number;
-    firstTimestamp?: string | null;
-    lastTimestamp?: string | null;
+    firstTimestamp?: string | null | undefined;
+    lastTimestamp?: string | null | undefined;
     headHash: string;
   };
 }): Promise<AuditAnchorReceipt> {

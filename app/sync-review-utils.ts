@@ -4,9 +4,9 @@ import {existingOrganizationName} from './organization-name.ts';
 
 type SyncReviewUser = {
   record: UserRecord;
-  emailRequired?: boolean;
-  missingOfficialEmail?: boolean;
-  encryptedFilenameOverride?: boolean;
+  emailRequired?: boolean | undefined;
+  missingOfficialEmail?: boolean | undefined;
+  encryptedFilenameOverride?: boolean | undefined;
 };
 
 export function syncNewUserReviewText(item: SyncReviewUser) {

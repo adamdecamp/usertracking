@@ -52,11 +52,11 @@ export function AddUser({
   onInitialSaarUsed
 }: {
   system: SystemRecord;
-  organizations?: string[];
-  existingEmails?: readonly string[];
+  organizations?: string[] | undefined;
+  existingEmails?: readonly string[] | undefined;
   onAdd: (u: UserRecord) => void;
-  /** A completed SAAR handed over from SAAR Requests > File Completed SAAR. */ initialSaar?: File;
-  onInitialSaarUsed?: () => void;
+  /** A completed SAAR handed over from SAAR Requests > File Completed SAAR. */ initialSaar?: File | undefined;
+  onInitialSaarUsed?: (() => void) | undefined;
 }) {
   const [u, setU] = useState<UserRecord>({
       id: uid(),

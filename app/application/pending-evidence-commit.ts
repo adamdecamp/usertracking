@@ -31,8 +31,8 @@ export type PendingEvidenceOperations = {
   isFatal(error: unknown): boolean;
   describe(error: unknown): string;
   actor: string;
-  now?: () => string;
-  onProgress?: (done: number, total: number, label: string) => void;
+  now?: (() => string) | undefined;
+  onProgress?: ((done: number, total: number, label: string) => void) | undefined;
 };
 
 export type PendingEvidenceCommitResult = {

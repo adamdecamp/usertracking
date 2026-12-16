@@ -22,9 +22,9 @@ export function EvidenceSelectionNotes({
   canonicalName,
   nameWarning
 }: {
-  file?: File | null;
-  canonicalName?: string;
-  nameWarning?: string;
+  file?: File | null | undefined;
+  canonicalName?: string | undefined;
+  nameWarning?: string | undefined;
 }) {
   return (
     <>
@@ -59,14 +59,15 @@ export function EvidenceFilePicker({
   compact = false
 }: {
   kind: string;
-  file?: File | null;
+  file?: File | null | undefined;
   onFile: (file: File) => void | Promise<void>;
-  disabled?: boolean;
-  required?: boolean;
-  canonicalName?: string;
-  /** Shown when the stored name differs from what the chosen file says about itself. */ nameWarning?: string;
+  disabled?: boolean | undefined;
+  required?: boolean | undefined;
+  canonicalName?: string | undefined;
+  /** Shown when the stored name differs from what the chosen file says about itself. */ nameWarning?:
+    string | undefined;
   /** Just a Choose File button, for a table row that shows the notes and takes dropped files itself. */
-  compact?: boolean;
+  compact?: boolean | undefined;
 }) {
   const input = useRef<HTMLInputElement>(null),
     [dragging, setDragging] = useState(false);

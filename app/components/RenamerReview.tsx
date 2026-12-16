@@ -41,7 +41,7 @@ export function RenamerReviewCard({
   onPreview
 }: {
   item: RenamerItem;
-  target?: string;
+  target?: string | undefined;
   duplicate: boolean;
   applying: boolean;
   similarCount: number;

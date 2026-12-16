@@ -228,7 +228,7 @@ export function updatePendingEvidenceQueue(
 }
 
 /** The system with this queue, leaving the field off entirely when nothing is waiting. */
-export function withPendingMoves<T extends {pendingEvidenceMoves?: PendingEvidenceMove[]}>(
+export function withPendingMoves<T extends {pendingEvidenceMoves?: PendingEvidenceMove[] | undefined}>(
   system: T,
   queue: readonly PendingEvidenceMove[]
 ): T {

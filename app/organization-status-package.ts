@@ -8,7 +8,7 @@ import {isDateRecordedKind} from './domain/training-completions.ts';
  * judges compliance on the same day the system does. Present only when the system has one, so a snapshot from a
  * system without its own zone is byte-for-byte what it was before.
  */
-export type OrganizationStatusSystem = {id: string; name: string; type: string; timeZone?: string};
+export type OrganizationStatusSystem = {id: string; name: string; type: string; timeZone?: string | undefined};
 
 export const organizationStatusPackageFormat = 'RAPTOR Organization Status';
 export const organizationStatusPackageVersion = 1;

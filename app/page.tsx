@@ -926,7 +926,7 @@ export default function Home() {
     void (async () => {
       const headers = launcherHeaders();
       // R.A.P.T.O.R. keeps one system; the launcher reports, once, any extra folders an older workstation had mapped.
-      const noticeDroppedMappings = (cached: {droppedMappings?: string[]}) => {
+      const noticeDroppedMappings = (cached: {droppedMappings?: string[] | undefined}) => {
         if (cached.droppedMappings?.length)
           notify(droppedMappingsNotice(cached.droppedMappings), 'info', 'One Information System');
       };
@@ -939,7 +939,7 @@ export default function Home() {
           throw new Error(localOnly ? 'The local copy could not be read.' : 'Saved folder mappings could not be read.');
         return decodeJsonResponse(response, 'Saved mappings', decodeCachedMappingResponse, 100 * 1024 * 1024);
       };
-      const applyMappings = (cached: {lastSystemId?: string; mappings?: CachedMapping[]}) => {
+      const applyMappings = (cached: {lastSystemId?: string | undefined; mappings?: CachedMapping[] | undefined}) => {
         const nextSystems: SystemRecord[] = [],
           nextUsers: UserRecord[] = [],
           nextAliases: RecognitionAlias[] = [],
@@ -1261,7 +1261,7 @@ export default function Home() {
   const syncDigests = useRef(createSyncDigests());
   /** A SAAR's fields from this Sync's content check when they are known; otherwise the file is read as before. */
   const readSaarOnce = async (
-    evidence: {ref: EvidenceHandle; path: string; size?: number; lastModifiedUnixMs?: number},
+    evidence: {ref: EvidenceHandle; path: string; size?: number | undefined; lastModifiedUnixMs?: number | undefined},
     signal: AbortSignal,
     recover: boolean
   ) => {
@@ -1274,7 +1274,13 @@ export default function Home() {
   };
   /** A PDF's content hash from this Sync's content check when it is known; otherwise the file is read and hashed. */
   const hashPdfOnce = async (
-    item: {ref: EvidenceHandle; path: string; filename: string; size?: number; lastModifiedUnixMs?: number},
+    item: {
+      ref: EvidenceHandle;
+      path: string;
+      filename: string;
+      size?: number | undefined;
+      lastModifiedUnixMs?: number | undefined;
+    },
     signal: AbortSignal
   ) => syncDigests.current.find(item)?.pdfSha256 ?? hashEvidencePdf(item.ref, item.filename, signal);
   // Filters are remembered across systems; one the selected system does not offer (another system's organization)
@@ -3419,7 +3425,7 @@ export default function Home() {
           incoming: ScannedEvidence;
           targetPath: string;
           targetFilename: string;
-          targetFolder?: string;
+          targetFolder?: string | undefined;
         }[] = [],
         normalizationAudits: string[] = [],
         normalizationFailures: ScanRejection[] = [],

@@ -453,7 +453,9 @@ export function disabledSaarFilename(filename: string) {
   return filenameMatchesKind(filename, 'SAAR') && fileTokens(filename).has('DISABLED');
 }
 /** The General or Privileged label an existing SAAR filename carries, so a rename keeps it. Undefined when it shows neither or both. */
-export function saarLabelFromFilename(filename: string): {role: 'GEN' | 'PRIV'; privilegedType?: string} | undefined {
+export function saarLabelFromFilename(
+  filename: string
+): {role: 'GEN' | 'PRIV'; privilegedType?: string | undefined} | undefined {
   const markers = saarMarkers(filename);
   if (markers.general === !!markers.privilegedType) return;
   return markers.general ? {role: 'GEN'} : {role: 'PRIV', privilegedType: markers.privilegedType};
@@ -471,14 +473,14 @@ export function organizationArtifactStorageFolder(kind: string, organization: st
 }
 export function canonicalManualEvidenceFilename(input: {
   filename: string;
-  embeddedPdfFilename?: string;
+  embeddedPdfFilename?: string | undefined;
   kind: string;
   last: string;
   first: string;
   organization: string;
-  role?: 'GEN' | 'PRIV';
-  privilegedType?: string;
-  disabledSaar?: boolean;
+  role?: 'GEN' | 'PRIV' | undefined;
+  privilegedType?: string | undefined;
+  disabledSaar?: boolean | undefined;
 }) {
   const date = parseDate(input.filename) ?? parseDate(input.embeddedPdfFilename ?? ''),
     kind = canonicalArtifactKind(input.kind),
@@ -531,7 +533,7 @@ export function manualEvidenceTarget(
     disabledSaar: canonicalArtifactKind(kind) === 'SAAR' && disabledSaar
   });
 }
-const saarLabelText = (label: {role: 'GEN' | 'PRIV'; privilegedType?: string}) =>
+const saarLabelText = (label: {role: 'GEN' | 'PRIV'; privilegedType?: string | undefined}) =>
   label.role === 'GEN' ? 'GEN' : `PRIV_${normalizePrivilegedType(label.privilegedType ?? '')}`;
 /**
  * When a SAAR will be stored as General or Privileged, or with a privileged type, other than its own filename says,
@@ -694,11 +696,11 @@ const verifiedAccountDate = (date?: Date) =>
 export function validateNewUserSaarFilename(
   filename: string,
   fallback?: {
-    identity?: {last: string; first: string};
-    organization?: string;
-    accountActionDate?: Date;
-    requestDate?: Date;
-    allowDisabled?: boolean;
+    identity?: {last: string; first: string} | undefined;
+    organization?: string | undefined;
+    accountActionDate?: Date | undefined;
+    requestDate?: Date | undefined;
+    allowDisabled?: boolean | undefined;
   }
 ): NewUserSaarFilenameValidation {
   if (!filenameMatchesKind(filename, 'SAAR'))

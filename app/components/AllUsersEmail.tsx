@@ -34,7 +34,7 @@ export function AllUsersEmail({
   systems: readonly SystemRecord[];
   users: readonly UserRecord[];
   systemId: string;
-  request?: DraftRequest;
+  request?: DraftRequest | undefined;
   audit: (action: string, systemId: string) => Promise<boolean>;
 }) {
   const [tag, setTag] = useState<OutlookDraftSubjectTag>('Notice'),

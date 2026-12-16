@@ -43,9 +43,9 @@ export function TimeZoneSelect({
 }: {
   value: string;
   onChange: (value: string) => void;
-  id?: string;
-  disabled?: boolean;
-  unsetLabel?: string;
+  id?: string | undefined;
+  disabled?: boolean | undefined;
+  unsetLabel?: string | undefined;
 }) {
   const options = useMemo(() => {
     const all = timeZoneOptions();

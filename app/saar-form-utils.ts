@@ -53,28 +53,28 @@ function emailOccurrences(value: string) {
 }
 const emailsIn = (value: string) => Array.from(new Set(emailOccurrences(value).map(item => item.value)));
 
-export type SaarIdentity = {last: string; first: string; middle?: string};
+export type SaarIdentity = {last: string; first: string; middle?: string | undefined};
 export type SaarDesignation = 'MIL' | 'CIV' | 'CTR';
 export type SaarFormFields = {
   fillable: boolean;
-  format?: 'AcroForm' | 'XFA';
-  identity?: SaarIdentity;
-  organization?: string;
-  email?: string;
-  designation?: SaarDesignation;
-  requestDate?: string;
-  createdDate?: string;
-  disabledDate?: string;
-  createdBySigned?: boolean;
-  disabledBySigned?: boolean;
-  signedFieldNames?: string[];
+  format?: 'AcroForm' | 'XFA' | undefined;
+  identity?: SaarIdentity | undefined;
+  organization?: string | undefined;
+  email?: string | undefined;
+  designation?: SaarDesignation | undefined;
+  requestDate?: string | undefined;
+  createdDate?: string | undefined;
+  disabledDate?: string | undefined;
+  createdBySigned?: boolean | undefined;
+  disabledBySigned?: boolean | undefined;
+  signedFieldNames?: string[] | undefined;
 };
 export type PdfDigitalSignatureSummary = {
   signedFieldNames: string[];
   createdBySigned: boolean;
   disabledBySigned: boolean;
-  createdDate?: string;
-  disabledDate?: string;
+  createdDate?: string | undefined;
+  disabledDate?: string | undefined;
 };
 
 const calendarDate = (year: number, month: number, day: number) => {
@@ -223,7 +223,7 @@ function signedSignature(field: PDFSignature) {
   return {name: clean(field.getName(), 300), date};
 }
 
-export type SaarSignatureField = {name: string; page?: number; signed: boolean};
+export type SaarSignatureField = {name: string; page?: number | undefined; signed: boolean};
 
 /**
  * Every signature field in the form, in document order, with the page it is on (1-based) when the form records it

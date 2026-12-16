@@ -3,7 +3,8 @@ import {
   PortableStorageBusyError,
   SessionLeaseLostError,
   portableErrorMessage,
-  portableFetch
+  portableFetch,
+  type PortableRequestInit
 } from '../portable-request-utils.ts';
 import {decodeStorageOperationReceipt} from './portable-contracts.ts';
 import {decodeJsonResponse} from './runtime-decoders.ts';
@@ -11,7 +12,7 @@ import {decodeJsonResponse} from './runtime-decoders.ts';
 type StorageRequestOptions = {
   systemId: string;
   action: string;
-  init?: RequestInit;
+  init?: PortableRequestInit | undefined;
   networkWriteTimeoutMs: number;
   launcherHeaders: (initial?: HeadersInit) => Headers;
   onStart: (operationId: string, stage: string) => void;

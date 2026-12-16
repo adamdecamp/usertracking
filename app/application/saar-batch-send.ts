@@ -218,8 +218,8 @@ export function withAccountCreationDraft(
     at: string;
     actor: string;
     organization: string;
-    operationId?: string;
-    followUp?: boolean;
+    operationId?: string | undefined;
+    followUp?: boolean | undefined;
     attachments: readonly {request: string; file: string}[];
   }
 ): {requests: SaarRequest[]; audit: string} {

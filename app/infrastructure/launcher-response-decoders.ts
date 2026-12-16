@@ -68,7 +68,10 @@ export const decodeSaarCopyCleanupResponse: RuntimeDecoder<{removed: number}> = 
 // unarchive-select-folder / unarchive-select-files: Program.cs sends {cancelled:true,items:[]} on cancel; otherwise
 // PortableStorage.ListUnarchiveCandidates sends {cancelled:false, items:[{path, filename, folder, size}]}.
 export type UnarchiveSelectionItem = {path: string; filename: string; folder: string; size: number};
-export type UnarchiveSelectionResponse = {cancelled?: boolean; items?: UnarchiveSelectionItem[]};
+export type UnarchiveSelectionResponse = {
+  cancelled?: boolean | undefined;
+  items?: UnarchiveSelectionItem[] | undefined;
+};
 export const decodeUnarchiveSelectionResponse: RuntimeDecoder<UnarchiveSelectionResponse> = value => {
   const context = 'Unarchive selection',
     record = objectValue(value, context);
@@ -98,7 +101,14 @@ export const decodeEvidenceExistsResponse: RuntimeDecoder<{exists: boolean}> = v
 
 // restore-active: PortableStorage.RestoreActiveEvidence (ActiveRecoveryResult / ActiveRecoveryError entries).
 export type ActiveEvidenceRecoveryResponse = {
-  restored: {userId: string; kind: string; filename: string; source: string; path: string; alreadyActive?: boolean}[];
+  restored: {
+    userId: string;
+    kind: string;
+    filename: string;
+    source: string;
+    path: string;
+    alreadyActive?: boolean | undefined;
+  }[];
   errors: {userId: string; filename: string; message: string}[];
   checked: number;
 };
@@ -134,15 +144,15 @@ export const decodeActiveEvidenceRecoveryResponse: RuntimeDecoder<ActiveEvidence
 export type ReworkRetentionResponse = {
   moved: {source: string; archived: string; bucket: string; evidenceDate: string}[];
   compressed: {source: string; compressed: string}[];
-  deleted: {source: string; sha256: string; reason: string; auditRecorded?: boolean}[];
-  preserved: {source: string; sha256: string; reason: string; auditRecorded?: boolean}[];
+  deleted: {source: string; sha256: string; reason: string; auditRecorded?: boolean | undefined}[];
+  preserved: {source: string; sha256: string; reason: string; auditRecorded?: boolean | undefined}[];
   errors: {path: string; message: string}[];
   scanned: number;
   skippedSaar: number;
   current: number;
   undated: number;
-  dailyFullSweep?: boolean;
-  unchangedSkipped?: number;
+  dailyFullSweep?: boolean | undefined;
+  unchangedSkipped?: number | undefined;
 };
 function retentionRecord(context: string) {
   return (item: unknown, path: string) => {
@@ -198,7 +208,7 @@ export const decodeReworkRetentionResponse: RuntimeDecoder<ReworkRetentionRespon
 export type SyncPipelineResponse = {
   retention: ReworkRetentionResponse;
   scan: unknown;
-  diagnostics?: Record<string, unknown>;
+  diagnostics?: Record<string, unknown> | undefined;
 };
 export const decodeSyncPipelineResponse: RuntimeDecoder<SyncPipelineResponse> = value => {
   const context = 'Sync pipeline',
@@ -230,14 +240,14 @@ export const decodeComplianceReportReceipt: RuntimeDecoder<ComplianceReportRecei
 export type EvidenceLocationItem = {
   name: string;
   path: string;
-  size?: number;
-  lastModifiedUnixMs?: number;
-  error?: string;
+  size?: number | undefined;
+  lastModifiedUnixMs?: number | undefined;
+  error?: string | undefined;
 };
 export type EvidenceLocationsResponse = {
-  items?: EvidenceLocationItem[];
-  skippedZips?: number;
-  skippedArchives?: number;
+  items?: EvidenceLocationItem[] | undefined;
+  skippedZips?: number | undefined;
+  skippedArchives?: number | undefined;
 };
 export const decodeEvidenceLocationsResponse: RuntimeDecoder<EvidenceLocationsResponse> = value => {
   const context = 'Evidence locations',
@@ -274,11 +284,11 @@ export const decodeEvidenceLocationsResponse: RuntimeDecoder<EvidenceLocationsRe
 // {filename, valid:false, error}.
 export type RestoreCandidateResponse = {
   filename: string;
-  created?: string;
-  systemName?: string;
-  userCount?: number;
+  created?: string | undefined;
+  systemName?: string | undefined;
+  userCount?: number | undefined;
   valid: boolean;
-  error?: string;
+  error?: string | undefined;
 };
 export const decodeRestoreCandidates: RuntimeDecoder<RestoreCandidateResponse[]> = value => {
   const context = 'Backup listing';
@@ -339,8 +349,8 @@ export type AuditViewResponse = {
   entries: number;
   files: number;
   legacyFiles: number;
-  firstTimestamp?: string | null;
-  lastTimestamp?: string | null;
+  firstTimestamp?: string | null | undefined;
+  lastTimestamp?: string | null | undefined;
   headHash: string;
   recent: AuditViewEntry[];
 };
@@ -374,7 +384,7 @@ export const decodeAuditViewResponse: RuntimeDecoder<AuditViewResponse> = value 
 };
 
 // state-commit: PortableStorage.SaveSystemState (the protected local copy) sends {saved, backup, unchanged, ...}.
-export type StateCommitResponse = {saved: string; backup?: string; unchanged?: boolean};
+export type StateCommitResponse = {saved: string; backup?: string | undefined; unchanged?: boolean | undefined};
 export const decodeStateCommitResponse: RuntimeDecoder<StateCommitResponse> = value => {
   const context = 'Records save',
     record = objectValue(value, context);
@@ -398,7 +408,7 @@ export const decodeOperatorProfileResponse: RuntimeDecoder<OperatorProfileRespon
 };
 
 // /api/session-user: OperatorProfile.SessionUserJson.
-export type SessionUserResponse = {user?: string; fullName?: string};
+export type SessionUserResponse = {user?: string | undefined; fullName?: string | undefined};
 export const decodeSessionUserResponse: RuntimeDecoder<SessionUserResponse> = value => {
   const context = 'Session user',
     record = objectValue(value, context);
@@ -409,7 +419,7 @@ export const decodeSessionUserResponse: RuntimeDecoder<SessionUserResponse> = va
 };
 
 // /api/control: Program.ControlJson. Only the shutdown fields are read here; see decodeLauncherControlResponse.
-export type LauncherShutdownControl = {shutdownRequested?: boolean; reason?: string};
+export type LauncherShutdownControl = {shutdownRequested?: boolean | undefined; reason?: string | undefined};
 export const decodeLauncherShutdownControl: RuntimeDecoder<LauncherShutdownControl> = value => {
   const context = 'Launcher shutdown control',
     record = objectValue(value, context);
@@ -420,7 +430,7 @@ export const decodeLauncherShutdownControl: RuntimeDecoder<LauncherShutdownContr
 };
 
 // error-report: PortableStorage.StoreErrorReport sends {saved, localFallback}.
-export const decodeErrorReportReceipt: RuntimeDecoder<{saved?: string}> = value => {
+export const decodeErrorReportReceipt: RuntimeDecoder<{saved?: string | undefined}> = value => {
   const context = 'Error report',
     record = objectValue(value, context);
   return {saved: optionalString(record, 'saved', context)};

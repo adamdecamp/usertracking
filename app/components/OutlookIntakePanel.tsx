@@ -33,8 +33,8 @@ export function OutlookIntakePanel({
   systemId: string;
   users: readonly UserRecord[];
   /** Organizations whose users are not emailed directly; their group emails may send their documents. */
-  noticePolicies?: readonly OrganizationNoticePolicy[];
-  request?: OutlookIntakeRequest;
+  noticePolicies?: readonly OrganizationNoticePolicy[] | undefined;
+  request?: OutlookIntakeRequest | undefined;
 }) {
   const [busy, setBusy] = useState<'' | 'folder' | 'check'>(''),
     [status, setStatus] = useState(''),

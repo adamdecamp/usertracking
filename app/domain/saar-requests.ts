@@ -243,12 +243,12 @@ export function decodeSaarRequests(value: unknown): SaarRequest[] | undefined {
 }
 
 export type NewSaarRequest = {
-  userId?: string;
+  userId?: string | undefined;
   person: SaarRequestPerson;
   accountType: SaarAccountType;
   privilegedTypes: string[];
   justification: string;
-  delegatedTo?: SaarDelegation;
+  delegatedTo?: SaarDelegation | undefined;
 };
 
 const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim();

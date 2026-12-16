@@ -13,7 +13,7 @@ export const saarStageKeys = [
   'accountCreated'
 ] as const;
 export type SaarStageKey = (typeof saarStageKeys)[number];
-export type SaarFieldMap = Partial<Record<SaarStageKey, string>>;
+export type SaarFieldMap = {[Stage in SaarStageKey]?: string | undefined};
 
 export const saarStageLabels: Record<SaarStageKey, string> = {
   requester: 'Requester',

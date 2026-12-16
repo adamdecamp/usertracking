@@ -5,7 +5,7 @@ import PdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker';
 import {destroyPdfResources} from './pdf-worker-utils.ts';
 import {topDownPdfText} from './pdf-text-order.ts';
 
-type PdfTextOptions = {signal?: AbortSignal; timeoutMs?: number};
+type PdfTextOptions = {signal?: AbortSignal | undefined; timeoutMs?: number | undefined};
 type WorkerSlot = {port: Worker; worker: PDFWorker; uses: number; created: number};
 const workerPoolLimit = 2,
   workerRecycleUses = 50,

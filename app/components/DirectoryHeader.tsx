@@ -19,7 +19,7 @@ import {
 type Setter = Dispatch<SetStateAction<string>>;
 
 type DirectoryHeaderProps = {
-  title?: string;
+  title?: string | undefined;
   canWrite: boolean;
   hasSystem: boolean;
   hasUsers: boolean;

@@ -128,7 +128,7 @@ export function localDayNumber(asOf: Date, timeZone: string): number {
 const systemTimeZones = new Map<string, string>();
 
 /** Refresh the system-to-zone lookup used by compliance status helpers. */
-export function registerSystemTimeZones(systems: readonly {id: string; timeZone?: string}[]): void {
+export function registerSystemTimeZones(systems: readonly {id: string; timeZone?: string | undefined}[]): void {
   systemTimeZones.clear();
   for (const system of systems) if (isValidTimeZone(system.timeZone)) systemTimeZones.set(system.id, system.timeZone);
 }

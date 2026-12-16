@@ -1,4 +1,6 @@
 type PortableFetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+/** Request options for launcher calls; `signal` may be left undefined because every call replaces it with its own timeout signal. */
+export type PortableRequestInit = Omit<RequestInit, 'signal'> & {signal?: AbortSignal | null | undefined};
 
 export const portablePresenceHeartbeatMs = 15_000;
 
@@ -97,7 +99,7 @@ async function timedFetch(
   fetcher: PortableFetcher,
   url: string,
   action: string,
-  init: RequestInit | undefined,
+  init: PortableRequestInit | undefined,
   timeoutMs: number
 ) {
   const external = init?.signal,
@@ -155,7 +157,7 @@ export async function portableFetch(
   fetcher: PortableFetcher,
   url: string,
   action: string,
-  init?: RequestInit,
+  init?: PortableRequestInit,
   retrySafe = false,
   delayMs = 200,
   timeoutMs = 120000
