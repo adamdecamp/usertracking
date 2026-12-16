@@ -1561,6 +1561,17 @@ internal static class PortableStorageTests
                 ),
             "A copy needs a SHA-256 and unrepeated known stages."
         );
+        var matched = with(with(copy, "matchedTemplateId", "rev2"), "matchedTemplateSha256", new string('c', 64));
+        var acceptsMatched = open();
+        acceptsMatched["copies"] = new object[] { matched };
+        PortableStorage.ValidateSystemSaarRequests(system(new object[] { acceptsMatched }));
+        Assert(
+            refuses(request => request["copies"] = new object[] { with(matched, "matchedTemplateSha256", "x") })
+                && refuses(request =>
+                    request["copies"] = new object[] { with(copy, "matchedTemplateSha256", new string('c', 64)) }
+                ),
+            "A copy's template SHA-256 must be a SHA-256 and is only kept with the template it names."
+        );
         Assert(
             refuses(request => request["drafts"] = new object[] { with(draft, "to", "nobody") })
                 && refuses(request => request["drafts"] = new object[] { with(draft, "stage", "complete") }),
@@ -1902,7 +1913,8 @@ internal static class PortableStorageTests
             storage.RemoveEndedSaarCopyFolders(
                 "mapping-key",
                 new HashSet<string>(new[] { "req-ended", "req-recent", "req-foreign" }),
-                DateTime.UtcNow - PortableStorage.SaarCopyCleanupGrace
+                DateTime.UtcNow - PortableStorage.SaarCopyCleanupGrace,
+                new List<string>()
             ) == 1
                 && !Directory.Exists(ended)
                 && Directory.Exists(directory)
@@ -1915,6 +1927,101 @@ internal static class PortableStorageTests
                 .ReadAuditLogs("mapping-key")
                 .Contains("SAAR COPIES REMOVED: 1 ended request no longer open; req-ended"),
             "Removing copies is audited."
+        );
+        string inProgress = Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName);
+        string lockA = Path.Combine(inProgress, "req-lock-a"),
+            lockB = Path.Combine(inProgress, "req-lock-b"),
+            lockC = Path.Combine(inProgress, "req-lock-c");
+        storage.StoreSaarCopy("mapping-key", "req-lock-a", sha(first), first);
+        storage.StoreSaarCopy("mapping-key", "req-lock-b", sha(first), first);
+        storage.StoreSaarCopy("mapping-key", "req-lock-b", sha(second), second);
+        storage.StoreSaarCopy("mapping-key", "req-lock-c", sha(first), first);
+        Action ageLockFolders = () =>
+        {
+            foreach (string folder in new[] { lockA, lockB, lockC }.Where(Directory.Exists))
+            {
+                foreach (string file in Directory.GetFiles(folder))
+                {
+                    try
+                    {
+                        File.SetLastWriteTimeUtc(file, old);
+                    }
+                    catch (IOException)
+                    {
+                        // The locked copy keeps the old time it was given before the lock.
+                    }
+                }
+                Directory.SetLastWriteTimeUtc(folder, old);
+            }
+        };
+        ageLockFolders();
+        var lockEnded = new HashSet<string>(new[] { "req-lock-a", "req-lock-b", "req-lock-c" });
+        var lockFailures = new List<string>();
+        // A copy open on another computer: the second of three ended folders cannot be fully removed.
+        using (new FileStream(Path.Combine(lockB, "02.pdf"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            int lockRemoved = storage.RemoveEndedSaarCopyFolders(
+                "mapping-key",
+                lockEnded,
+                DateTime.UtcNow - PortableStorage.SaarCopyCleanupGrace,
+                lockFailures
+            );
+            Assert(
+                lockRemoved == 2
+                    && !Directory.Exists(lockA)
+                    && !Directory.Exists(lockC)
+                    && File.Exists(Path.Combine(lockB, "02.pdf"))
+                    && File.Exists(Path.Combine(lockB, "02.pdf.sha256"))
+                    && !File.Exists(Path.Combine(lockB, "01.pdf"))
+                    && lockFailures.Count == 1
+                    && lockFailures[0].StartsWith("req-lock-b: ", StringComparison.Ordinal),
+                "A folder that cannot be removed is reported and the folders after it are still removed; no PDF loses its sidecar."
+            );
+            Assert(
+                storage
+                    .ReadAuditLogs("mapping-key")
+                    .Contains(
+                        "SAAR COPIES REMOVED: 2 ended requests no longer open; req-lock-a, req-lock-c; partly removed, rest kept for a later Commit: req-lock-b"
+                    ),
+                "Folders removed before and after a failure, and the partly removed one, are audited."
+            );
+            ageLockFolders();
+            var lockPublished = new Dictionary<string, object>
+            {
+                {
+                    "systems",
+                    new object[]
+                    {
+                        new Dictionary<string, object>
+                        {
+                            { "id", "mapping-key" },
+                            {
+                                "saarRequests",
+                                new object[]
+                                {
+                                    new Dictionary<string, object> { { "id", "req-lock-b" }, { "status", "cancelled" } },
+                                }
+                            },
+                        },
+                    }
+                },
+            };
+            List<string> lockWarnings = storage.RemoveEndedSaarCopiesAfterCommit("mapping-key", lockPublished);
+            Assert(
+                lockWarnings.Count == 1 && lockWarnings[0].Contains("req-lock-b") && Directory.Exists(lockB),
+                "A copy still open is a Commit warning that names the request."
+            );
+        }
+        ageLockFolders();
+        Assert(
+            storage.RemoveEndedSaarCopyFolders(
+                "mapping-key",
+                lockEnded,
+                DateTime.UtcNow - PortableStorage.SaarCopyCleanupGrace,
+                new List<string>()
+            ) == 1
+                && !Directory.Exists(lockB),
+            "Once the copy is closed, a later cleanup removes the rest of the folder."
         );
         Func<string, string, Dictionary<string, object>> endedRecord = (id, status) =>
             new Dictionary<string, object> { { "id", id }, { "status", status } };

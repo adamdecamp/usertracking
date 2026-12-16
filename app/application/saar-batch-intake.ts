@@ -92,7 +92,7 @@ export type ReceivedSaarOutcome = {file: string; started: boolean; message: stri
 /**
  * Starts a request for each included row, one after another. Each start stores the PDF as the request's first copy and
  * is saved locally before the next, so a later failure never loses an earlier request. The audit lines of the batch are
- * written together at the end, also when the run stops partway (see saar-batch-audit.ts).
+ * written in chunks of ten and when the run finishes or stops on an error (see saar-batch-audit.ts).
  */
 export async function startReceivedSaarBatch(
   send: SaarFormRequest,

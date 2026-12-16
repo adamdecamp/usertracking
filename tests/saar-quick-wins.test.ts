@@ -2,7 +2,7 @@ import {readSource} from './support/read-source.ts';
 import assert from 'node:assert/strict';
 
 import test from 'node:test';
-import {withSaarAuditBatch, type SaarBatchSaves} from '../app/application/saar-batch-audit.ts';
+import {saarAuditChunk, withSaarAuditBatch, type SaarBatchSaves} from '../app/application/saar-batch-audit.ts';
 import {requestSaarTemplate, withReturnedSaarCopy, type ReturnedSaarCopy} from '../app/application/saar-routing.ts';
 import type {SaarFormRequest} from '../app/application/saar-form-setup.ts';
 import {createSaarRequest, decodeSaarRequests, type SaarRequest} from '../app/domain/saar-requests.ts';
@@ -53,7 +53,7 @@ function recorder() {
   return {saved, batches, saves};
 }
 
-test('a batch of 50 rows makes 50 local saves and one audit write', async () => {
+test('a batch of 50 rows makes 50 local saves and five audit writes of ten lines', async () => {
   const {saved, batches, saves} = recorder();
   const result = await withSaarAuditBatch(saves, async apply => {
     for (let index = 0; index < 50; index++) await apply([request], `ROW ${index}`);
@@ -61,10 +61,31 @@ test('a batch of 50 rows makes 50 local saves and one audit write', async () => 
   });
   assert.equal(result, 'done');
   assert.equal(saved.length, 50, 'each row is still saved locally on its own');
-  assert.equal(batches.length, 1, 'the audit lines are written once');
+  assert.equal(batches.length, 50 / saarAuditChunk, 'the audit lines are written in chunks');
   assert.deepEqual(
-    elementAt(batches, 0),
-    Array.from({length: 50}, (_, index) => `ROW ${index}`)
+    batches.flat(),
+    Array.from({length: 50}, (_, index) => `ROW ${index}`),
+    'every line is written once, in order'
+  );
+});
+
+test('a window that closes mid-batch leaves at most one chunk of saved rows unaudited', async () => {
+  const {batches, saves} = recorder();
+  let saved = 0;
+  // The run never settles, as when the WebView closes or crashes partway through a batch.
+  void withSaarAuditBatch(saves, async apply => {
+    for (let index = 0; index < 12; index++) {
+      await apply([request], `ROW ${index}`);
+      saved++;
+    }
+    await new Promise(() => undefined);
+  });
+  for (let tick = 0; tick < 100 && saved < 12; tick++) await Promise.resolve();
+  assert.equal(saved, 12);
+  assert.deepEqual(
+    batches,
+    [Array.from({length: saarAuditChunk}, (_, index) => `ROW ${index}`)],
+    'the first ten saved rows are already in the audit log'
   );
 });
 
@@ -113,11 +134,25 @@ test('copies decode with and without the template they matched, and an invalid t
   assert.equal(withCopies({...copyRecord, matchedTemplateId: 'rev1'}), undefined);
   assert.equal(withCopies({...copyRecord, matchedTemplateId: '../x'}), undefined);
   assert.equal(withCopies({...copyRecord, matchedTemplateId: 2}), undefined);
+  const both = {...copyRecord, matchedTemplateId: 'rev2', matchedTemplateSha256: 'c'.repeat(64)};
+  assert.equal(withCopies(both)?.[0]?.copies[0]?.matchedTemplateSha256, 'c'.repeat(64));
+  assert.equal(withCopies({...both, matchedTemplateSha256: 'C'.repeat(64)}), undefined, 'lower-case hex only');
+  assert.equal(withCopies({...both, matchedTemplateSha256: 'c'.repeat(63)}), undefined);
+  assert.equal(
+    withCopies({...copyRecord, matchedTemplateSha256: 'c'.repeat(64)}),
+    undefined,
+    'the SHA-256 is only kept with the template it names'
+  );
   const validation = readSource(new URL('../portable-launcher/PortableManifestValidation.cs', import.meta.url), 'utf8');
   assert.match(
     validation,
     /if \(copy\.ContainsKey\("matchedTemplateId"\) && !SaarTemplateId\(copy\["matchedTemplateId"\] as string\)\) throw new InvalidDataException\("A SAAR request copy names an invalid DD 2875 template\."\);/,
     'the launcher accepts the field only with a template id it would accept'
+  );
+  assert.match(
+    validation,
+    /if \(copy\.ContainsKey\("matchedTemplateSha256"\) && \(!copy\.ContainsKey\("matchedTemplateId"\) \|\| !IsSha256\(copy\["matchedTemplateSha256"\] as string\)\)\) throw new InvalidDataException/,
+    'the launcher keeps the template SHA-256 only as a SHA-256 next to the template id'
   );
 });
 
@@ -127,11 +162,12 @@ test('a returned copy records the template it matched', () => {
     signedFieldNames: ['A USER SIGNATURE'],
     formFieldOrder: ['A USER SIGNATURE', 'A SUPERVISOR SIGNATURE', 'A IAO SIGNATURE'],
     map,
-    template: {id: 'rev2', label: 'Current form', filename: 'DD2875_rev2.pdf'},
+    template: {id: 'rev2', label: 'Current form', filename: 'DD2875_rev2.pdf', sha256: 'e'.repeat(64)},
     severalTemplates: true
   };
   const next = withReturnedSaarCopy(request, {filename: '01.pdf', sha256: 'c'.repeat(64), size: 1}, read, at, actor);
   assert.equal(elementAt(next.copies, -1).matchedTemplateId, 'rev2');
+  assert.equal(elementAt(next.copies, -1).matchedTemplateSha256, 'e'.repeat(64), 'with the SHA-256 it matched');
 });
 
 test("a copy that recorded its template is not downloaded to find the request's form", async () => {
@@ -146,7 +182,10 @@ test("a copy that recorded its template is not downloaded to find the request's 
       {id: 'rev2', filename: 'DD2875_rev2.pdf', sha256: 'e'.repeat(64), saved: '2026-12-02T00:00:00.000Z'}
     ),
     templates = {templates: [old, current], defaultId: 'rev2'};
-  const recorded: SaarRequest = {...request, copies: [{...copyRecord, matchedTemplateId: 'blank'}]};
+  const recorded: SaarRequest = {
+    ...request,
+    copies: [{...copyRecord, matchedTemplateId: 'blank', matchedTemplateSha256: 'd'.repeat(64)}]
+  };
   assert.equal(await requestSaarTemplate(send, recorded, templates), old);
   assert.deepEqual(actions, [], 'no saar-file read');
   // The same template id replaced after the copy came back may read it differently, so the copy is read again.
@@ -154,6 +193,41 @@ test("a copy that recorded its template is not downloaded to find the request's 
   assert.equal(await requestSaarTemplate(send, recorded, {...replaced, defaultId: 'rev2'}), undefined);
   assert.equal(actions.length, 1);
   assert.match(elementAt(actions, 0), /^saar-file\?request=req-1&file=01\.pdf$/);
+});
+
+test('a replaced template is caught by its SHA-256, not by comparing clocks of different computers', async () => {
+  const actions: string[] = [];
+  const send: SaarFormRequest = async action => {
+    actions.push(action);
+    return new Response('The SAAR copy could not be read.', {status: 500});
+  };
+  const current = saarTemplate(
+    {...map, requester: 'B USER SIGNATURE'},
+    {id: 'rev2', filename: 'DD2875_rev2.pdf', sha256: 'e'.repeat(64), saved: '2026-12-02T00:00:00.000Z'}
+  );
+  // Replaced on a computer whose clock runs slow: its saved time is before the copy came back on another computer.
+  const replacedSlow = saarTemplate(map, {sha256: 'f'.repeat(64), saved: '2026-12-04T00:00:00.000Z'}),
+    templates = {templates: [replacedSlow, current], defaultId: 'rev2'};
+  const matchedOld: SaarRequest = {
+    ...request,
+    copies: [
+      {
+        ...copyRecord,
+        received: '2026-12-05T00:00:00.000Z',
+        matchedTemplateId: 'blank',
+        matchedTemplateSha256: 'd'.repeat(64)
+      }
+    ]
+  };
+  assert.equal(await requestSaarTemplate(send, matchedOld, templates), undefined);
+  assert.equal(actions.length, 1, 'the copy is read again against the replaced map');
+  // A copy that recorded only the template id (no SHA-256) is read too.
+  const idOnly: SaarRequest = {
+    ...request,
+    copies: [{...copyRecord, sha256: '9'.repeat(64), matchedTemplateId: 'rev2'}]
+  };
+  assert.equal(await requestSaarTemplate(send, idOnly, templates), undefined);
+  assert.equal(actions.length, 2);
 });
 
 test('returned copies are read in the background PDF reader, several at a time', async () => {

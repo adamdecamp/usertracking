@@ -169,8 +169,8 @@ export type ReturnedSaarCopy = {
   email?: string;
   /** The signature map of the template this copy matched; its stages are read with it. */
   map: SaarFieldMap;
-  /** The matched template. */
-  template: {id: string; label: string; filename: string};
+  /** The matched template, with the SHA-256 of its blank PDF. */
+  template: {id: string; label: string; filename: string; sha256: string};
   /** True when the system keeps more than one template, so confirmations name the one used. */
   severalTemplates: boolean;
 };
@@ -243,7 +243,12 @@ export async function readSaarCopyForm(
       formFieldOrder: names,
       ...(email ? {email} : {}),
       map: template.map,
-      template: {id: template.id, label: saarTemplateLabel(template), filename: template.filename},
+      template: {
+        id: template.id,
+        label: saarTemplateLabel(template),
+        filename: template.filename,
+        sha256: template.sha256
+      },
       severalTemplates: templates.templates.length > 1
     },
     ...(form ? {form} : {}),
@@ -277,7 +282,8 @@ export function withReturnedSaarCopy(
         signedStages,
         ...(ingested ? {evidence: ingested.evidence} : {}),
         ...(copy.size !== undefined ? {size: copy.size} : {}),
-        matchedTemplateId: read.template.id
+        matchedTemplateId: read.template.id,
+        matchedTemplateSha256: read.template.sha256
       }
     ],
     stage,
@@ -330,8 +336,9 @@ let copyReads: Promise<void> = Promise.resolve();
 /**
  * The template a request is on: the one its latest stored copy matches, or the default when no copy has come back.
  * With only one template stored that template is the answer, and no copy is read. A copy that recorded the template it
- * matched is not read either, unless that template was saved (added or replaced) after the copy came back. Undefined
- * when the copy cannot be read or matches no single template.
+ * matched, with that template's SHA-256, is not read either while the template still has that SHA-256; after a Replace
+ * (or on a copy that recorded no SHA-256) the copy is read again. Undefined when the copy cannot be read or matches no
+ * single template.
  */
 export async function requestSaarTemplate(
   send: SaarFormRequest,
@@ -341,10 +348,10 @@ export async function requestSaarTemplate(
   const latest = request.copies.at(-1);
   if (templates.templates.length === 1) return templates.templates[0];
   if (!latest) return defaultSaarTemplate(templates);
-  const recorded = latest.matchedTemplateId
-    ? templates.templates.find(template => template.id === latest.matchedTemplateId)
-    : undefined;
-  if (recorded && Date.parse(recorded.saved) <= Date.parse(latest.received)) return recorded;
+  const recorded = templates.templates.find(
+    template => template.id === latest.matchedTemplateId && template.sha256 === latest.matchedTemplateSha256
+  );
+  if (recorded) return recorded;
   const key = `${latest.sha256}|${templates.templates.map(item => `${item.id}:${item.sha256}`).join(',')}`;
   if (!requestTemplates.has(key)) {
     let pending = pendingRequestTemplates.get(key);

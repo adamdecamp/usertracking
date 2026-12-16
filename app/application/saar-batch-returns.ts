@@ -30,7 +30,7 @@ const notAdded = (caught: unknown) =>
  * request, stored with the request's copies, and moves it on. A file with no email, no open request, another
  * form that is none of the system's DD 2875 templates, or a copy already added is reported and skipped; the rest still go through. Each added copy is
  * saved locally before the next file is stored, so a later failure never loses an earlier copy; the audit lines of the
- * batch are written together at the end (see saar-batch-audit.ts).
+ * batch are written in chunks of ten and when the run ends (see saar-batch-audit.ts).
  */
 export async function addReturnedSaars(
   send: SaarFormRequest,

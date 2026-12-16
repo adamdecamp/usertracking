@@ -245,7 +245,8 @@ test('linking reads the filed SAAR, keeps a copy, records where it came from, an
     signedStages: ['requester', 'securityManager', 'supervisor', 'isso', 'accountCreated'],
     evidence: 'Rivera_Ana_(Example Org)_GEN_SAAR_02DEC2026.pdf',
     size: result.request.copies.at(-1)?.size,
-    matchedTemplateId: 'blank'
+    matchedTemplateId: 'blank',
+    matchedTemplateSha256: elementAt(templates.templates, 0).sha256
   });
   assert.ok((result.request.copies.at(-1)?.size ?? 0) > 0, 'the copy records how large it is');
   assert.match(

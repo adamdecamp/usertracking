@@ -146,7 +146,7 @@ type IngestLinkInput = {
 
 /**
  * Links every candidate in order, one request at a time, and reports the ones that could not be linked. Each link is
- * saved locally before the next; the audit lines are written together at the end (see saar-batch-audit.ts).
+ * saved locally before the next; the audit lines are written in chunks of ten and when the run ends (see saar-batch-audit.ts).
  */
 export async function linkIngestedSaars(input: IngestLinkInput & {saves: SaarBatchSaves}) {
   return withSaarAuditBatch(input.saves, apply => linkCandidates(input, apply));

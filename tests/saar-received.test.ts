@@ -214,7 +214,8 @@ test('starting from a received SAAR keeps it as the first copy and waits on the 
       receivedBy: actor,
       signedStages: ['requester', 'securityManager', 'supervisor'],
       size: elementAt(result.request.copies, 0).size,
-      matchedTemplateId: 'blank'
+      matchedTemplateId: 'blank',
+      matchedTemplateSha256: elementAt(templates.templates, 0).sha256
     }
   ]);
   assert.ok((elementAt(result.request.copies, 0).size ?? 0) > 0, 'the copy records how large it is');
