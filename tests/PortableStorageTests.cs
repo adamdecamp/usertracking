@@ -3166,6 +3166,27 @@ internal static class PortableStorageTests
                     && File.ReadAllBytes(anchorPath).SequenceEqual(anchorsBefore),
                 "Verify, the audit viewer, the operator list, and last logon must not write the shared anchor log."
             );
+            // The anchored head is among the newest entries the complete verification just read, so confirming it needs
+            // no second listing and scan of the whole history.
+            probes.Clear();
+            PortableStorage.AuditShareProbeForTests = delegate(string probe)
+            {
+                lock (probes)
+                    probes.Add(probe);
+            };
+            try
+            {
+                storage.VerifyAuditLogs("audit-newest");
+            }
+            finally
+            {
+                PortableStorage.AuditShareProbeForTests = null;
+            }
+            Assert(
+                probes.Count(probe => probe.StartsWith("list:", StringComparison.Ordinal)) == 1,
+                "Verify with a lagging anchor log lists the audit folder once. Share reads: "
+                    + String.Join(", ", probes.ToArray())
+            );
             storage.AppendAudit("audit-newest", "THIRD TODAY");
             Assert(
                 File.ReadAllBytes(anchorPath).Length > anchorsBefore.Length
@@ -3204,6 +3225,35 @@ internal static class PortableStorageTests
                 }
                 Assert(refused, "A complete verification (" + check + ") must refuse a changed older audit file.");
             }
+
+            // Positive control for the 7-day gate: while the last complete verification is recent, an append with the
+            // tampered older file in place still reuses the checkpoint and reads only today's file.
+            probes.Clear();
+            PortableStorage.AuditShareProbeForTests = delegate(string probe)
+            {
+                lock (probes)
+                    probes.Add(probe);
+            };
+            try
+            {
+                storage.AppendAudit("audit-newest", "WITHIN THE WEEK");
+            }
+            finally
+            {
+                PortableStorage.AuditShareProbeForTests = null;
+            }
+            string[] recentStats = probes
+                .Where(probe => probe.StartsWith("stat:", StringComparison.Ordinal))
+                .Select(probe => probe.Substring(5))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            Assert(
+                probes.Count(probe => probe.StartsWith("list:", StringComparison.Ordinal)) == 1
+                    && recentStats.Length == 1
+                    && recentStats[0] == todayName,
+                "Within 7 days of a complete verification an append reuses the checkpoint. Share reads: "
+                    + String.Join(", ", probes.ToArray())
+            );
 
             // Once the last complete verification is 7 days old, the next append verifies the whole chain first.
             string checkpointPath = Directory
@@ -3250,8 +3300,41 @@ internal static class PortableStorageTests
             File.SetLastWriteTimeUtc(olderFile, olderTime);
             storage.AppendAudit("audit-newest", "AFTER RESTORE");
             Assert(
-                storage.VerifyAuditLogs("audit-newest").Contains("\"entries\":11"),
+                storage.VerifyAuditLogs("audit-newest").Contains("\"entries\":12"),
                 "With the older file restored, appends continue and a complete verification passes."
+            );
+
+            // Reading today's file length and time after the entries are written can fail on a flaky share. The entries
+            // are already on disk, so the append still succeeds and writes its anchor; failing it would invite a retry
+            // that writes the same action twice.
+            int todayStats = 0;
+            PortableStorage.AuditShareProbeForTests = delegate(string probe)
+            {
+                if (probe == "stat:" + todayName && ++todayStats == 2)
+                    throw new IOException("Simulated share error reading the audit file after the append.");
+            };
+            try
+            {
+                storage.AppendAudit("audit-newest", "STAT FAILS AFTER WRITE");
+            }
+            finally
+            {
+                PortableStorage.AuditShareProbeForTests = null;
+            }
+            string verifiedAfterStatFailure = storage.VerifyAuditLogs("audit-newest");
+            Assert(
+                todayStats == 2
+                    && File.ReadAllLines(Path.Combine(auditDirectory, todayName), Encoding.UTF8)
+                        .Count(line => line.Contains("STAT FAILS AFTER WRITE")) == 1
+                    && verifiedAfterStatFailure.Contains("\"entries\":13")
+                    && verifiedAfterStatFailure.Contains("\"anchoredEntries\":13"),
+                "A failed read of the audit file after a successful append must not fail the append. Result: "
+                    + verifiedAfterStatFailure
+            );
+            storage.AppendAudit("audit-newest", "AFTER STAT FAILURE");
+            Assert(
+                storage.VerifyAuditLogs("audit-newest").Contains("\"entries\":14"),
+                "Appends continue after a failed read of the audit file."
             );
         }
     }

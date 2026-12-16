@@ -88,8 +88,26 @@ internal sealed partial class PortableStorage
         AppendAuditBytes(path, bytes, known == null ? -1 : known.Length);
         if (state.FileStamps == null)
             return;
+        // The entries are already written, so a failed read of the new length and time must not fail the action; a
+        // retry would write them twice. Forgetting the stamps skips saving the checkpoint, and the saved one no longer
+        // matches the newest file, so the next action verifies the whole chain.
+        AuditFileStamp after;
+        try
+        {
+            after = StampAuditFile(path);
+        }
+        catch (IOException)
+        {
+            state.FileStamps = null;
+            return;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            state.FileStamps = null;
+            return;
+        }
         state.FileStamps.Remove(known);
-        state.FileStamps.Add(StampAuditFile(path));
+        state.FileStamps.Add(after);
         state.FileStamps.Sort((left, right) => String.CompareOrdinal(left.Name, right.Name));
     }
 

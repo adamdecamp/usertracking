@@ -99,7 +99,7 @@ internal sealed partial class PortableStorage
             anchors.Entries < audit.Entries
             && !prefixKnown
             && !String.Equals(
-                AuditHeadAtSequence(directory, anchors.Entries),
+                VerifiedRecentHash(audit, anchors.Entries) ?? AuditHeadAtSequence(directory, anchors.Entries),
                 anchors.HeadHash,
                 StringComparison.OrdinalIgnoreCase
             )
@@ -153,6 +153,20 @@ internal sealed partial class PortableStorage
         AuditAnchorCheckpoint
     >(StringComparer.OrdinalIgnoreCase);
     private readonly object anchorCheckpointGate = new object();
+
+    /// <summary>
+    /// The hash of the entry at a sequence when the complete verification that produced this state kept it among the
+    /// newest entries, or null. A read with a slightly lagging anchor log then needs no second scan of the history.
+    /// </summary>
+    private static string VerifiedRecentHash(AuditState audit, long sequence)
+    {
+        if (audit.Incremental)
+            return null;
+        foreach (Dictionary<string, object> entry in audit.Recent)
+            if (Convert.ToInt64(entry["sequence"], CultureInfo.InvariantCulture) == sequence)
+                return Convert.ToString(entry["entryHash"], CultureInfo.InvariantCulture);
+        return null;
+    }
 
     /// <summary>Forgets what this run verified in a directory's anchor log, so the next action verifies all of it again.</summary>
     private void ForgetAuditAnchorCheckpoint(string directory)
