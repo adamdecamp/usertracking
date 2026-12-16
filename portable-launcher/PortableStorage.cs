@@ -2164,6 +2164,7 @@ internal sealed partial class PortableStorage : IDisposable
                             { "pending", false },
                         };
                         WriteLocalEvidenceMap(systemId, localEvidence);
+                        FailAfter("commit-completion-map-written");
                     }
                     catch
                     {
@@ -2172,8 +2173,8 @@ internal sealed partial class PortableStorage : IDisposable
                             localEvidence[item.Relative] = resolvedEntry;
                         if (hadOriginal)
                             localEvidence[item.OriginalRelative] = originalEntry;
-                        if (moved && File.Exists(completed) && !File.Exists(item.Source))
-                            File.Move(completed, item.Source);
+                        if (moved)
+                            RestoreCommitCompletionFile(systemId, localEvidence, completed, item.Source);
                         throw;
                     }
                     completedFiles++;

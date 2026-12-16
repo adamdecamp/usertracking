@@ -1,5 +1,6 @@
 import {withoutReworkMarker} from '../rework-marker.ts';
 import type {SyncCandidate} from '../tracker-workflow-types.ts';
+import {newestMatch} from '../user-status-utils.ts';
 
 /**
  * "Changed since recorded": a file Sync found under the exact filename already recorded for a user, whose bytes differ
@@ -64,15 +65,65 @@ export function contentChangedFrom(
 }
 
 /**
+ * True when the candidate is a .pdf and the recorded artifact is the ZIP of a PDF with exactly this name (case
+ * ignored), as Commit and Sync compression name it: X.pdf is recorded as X.pdf.zip. The record holds no PDF hash, so
+ * this compares names only.
+ */
+export function committedNamesake(artifact: {filename: string} | undefined, filename: string) {
+  return (
+    !!artifact &&
+    filename.toLowerCase().endsWith('.pdf') &&
+    artifact.filename.toLowerCase() === `${filename}.zip`.toLowerCase()
+  );
+}
+
+/** The candidate's committedNamesake value when the recorded artifact is the ZIP of this PDF, otherwise undefined. */
+export function committedNamesakeFrom(
+  artifact: {filename: string} | undefined,
+  filename: string
+): {recordedFilename: string} | undefined {
+  return artifact && committedNamesake(artifact, filename) ? {recordedFilename: artifact.filename} : undefined;
+}
+
+export const committedNamesakeLabel = (recordedFilename: string) =>
+  `A ZIP of a PDF with this name is already recorded: ${recordedFilename}. Open both files before you record it.`;
+
+/**
+ * The newest match, except that when it is the recorded ZIP itself, a PDF with the same name wins. Both carry the same
+ * filename date and newestMatch keeps the first of equal dates, so without this a recorded X.pdf.zip listed before a
+ * re-sent X.pdf would hide the PDF from the review.
+ */
+export function preferCommittedNamesake<T>(
+  match: T | undefined,
+  possible: readonly T[],
+  artifact: {filename: string} | undefined,
+  kind: string,
+  nameOf: (item: T) => string
+) {
+  if (!match || !artifact || nameOf(match) !== artifact.filename) return match;
+  return (
+    newestMatch(
+      possible.filter(item => committedNamesake(artifact, nameOf(item))),
+      kind,
+      nameOf
+    ) ?? match
+  );
+}
+
+/**
  * The matched updates a Sync review starts with checked. A "Changed since recorded" row starts unchecked, so keeping
- * the recorded version is the default, and so does a row that needs a separate Re-enable approval.
+ * the recorded version is the default, and so do a row whose PDF shares its name with a recorded ZIP and a row that
+ * needs a separate Re-enable approval. An unchecked row also leaves its ZIP optional.
  */
 export function initiallyApprovedCandidateIds(
-  candidates: readonly Pick<SyncCandidate, 'id' | 'contentChanged'>[],
+  candidates: readonly Pick<SyncCandidate, 'id' | 'contentChanged' | 'committedNamesake'>[],
   reactivationCandidateIds: ReadonlySet<string>
 ) {
   return candidates
-    .filter(candidate => !reactivationCandidateIds.has(candidate.id) && !candidate.contentChanged)
+    .filter(
+      candidate =>
+        !reactivationCandidateIds.has(candidate.id) && !candidate.contentChanged && !candidate.committedNamesake
+    )
     .map(candidate => candidate.id);
 }
 

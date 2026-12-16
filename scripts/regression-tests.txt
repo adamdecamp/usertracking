@@ -218,3 +218,4 @@ tests/strip-demo-data.test.ts
 tests/error-report-delivery.test.ts
 tests/user-record-email-save.test.ts
 tests/sync-changed-evidence.test.ts
+tests/sync-committed-namesake.test.ts

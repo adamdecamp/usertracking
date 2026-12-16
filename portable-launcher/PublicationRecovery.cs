@@ -6,6 +6,36 @@ using System.Linq;
 
 internal sealed partial class PortableStorage
 {
+    // Makes the map rewrite in RestoreCommitCompletionFile fail, so a test can reach the branch that keeps the file in
+    // Complete.
+    internal static bool FailCommitCompletionMapRestoreForTests { get; set; }
+
+    // Commit completion failed after the file moved to Complete, and the caller has restored the in-memory map. The
+    // saved map may already hold the committed receipt, so save the restored map again and move the file back only
+    // when that save worked. Otherwise the file stays in Complete, where the saved receipt, or the next Commit's
+    // reconciliation of a pending entry, finds it. Nothing is deleted.
+    private void RestoreCommitCompletionFile(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> localEvidence,
+        string completed,
+        string source
+    )
+    {
+        if (!File.Exists(completed) || File.Exists(source))
+            return;
+        try
+        {
+            if (FailCommitCompletionMapRestoreForTests)
+                throw new IOException("Injected failure while restoring the local evidence map.");
+            WriteLocalEvidenceMap(systemId, localEvidence);
+        }
+        catch (Exception)
+        {
+            return;
+        }
+        File.Move(completed, source);
+    }
+
     private int MoveEquivalentCommittedIntakeCopies(
         string workspaceRoot,
         string organization,
@@ -227,10 +257,17 @@ internal sealed partial class PortableStorage
                 string relative = Relative(sharedRoot, recoveredShared).Replace(Path.DirectorySeparatorChar, '/'),
                     sharedHash = hashCache.Container(recoveredShared),
                     pdfHash = hashCache.Pdf(recoveredShared);
+                // The receipt names the local file that holds the published evidence: the Complete copy when one
+                // was found, otherwise the recorded path.
                 var receipt = new Dictionary<string, object>
                 {
                     { "destination", relative },
-                    { "localPath", localRelative },
+                    {
+                        "localPath",
+                        String.IsNullOrWhiteSpace(recoveredComplete)
+                            ? localRelative
+                            : Relative(workspaceRoot, recoveredComplete).Replace(Path.DirectorySeparatorChar, '/')
+                    },
                     { "sha256", Convert.ToString(item["sha256"], CultureInfo.InvariantCulture) },
                     { "publishedSha256", sharedHash },
                     { "pdfSha256", pdfHash },
