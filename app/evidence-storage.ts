@@ -1733,7 +1733,7 @@ export async function archiveFlattenedSaars(
   for (const classification of classifications) {
     throwIfSyncCancelled(signal);
     if ('error' in classification) {
-      result.errors.push({item: classification.item, message: classification.error!});
+      result.errors.push({item: classification.item, message: classification.error});
       continue;
     }
     if (!classification.flattened) continue;
