@@ -1,5 +1,10 @@
 import {saarStageKeys, type SaarFieldMap, type SaarStageKey} from '../domain/saar-stages.ts';
-import {saarTemplateIdPattern, type SaarTemplateProblem, type StoredSaarTemplate} from '../domain/saar-templates.ts';
+import {
+  printableSaarTemplateLabel,
+  saarTemplateIdPattern,
+  type SaarTemplateProblem,
+  type StoredSaarTemplate
+} from '../domain/saar-templates.ts';
 import {
   booleanValue,
   numberValue,
@@ -75,8 +80,7 @@ function decodeTemplateRow(value: unknown, path: string): StoredSaarTemplate | S
   if (record.problem !== undefined)
     return {id, filename, problem: stringValue(record.problem, context, `${path}.problem`, 600)};
   const label = record.label === undefined ? '' : stringValue(record.label, context, `${path}.label`, 80).trim();
-  if (/[\u0000-\u001f\u007f-\u009f]/.test(label))
-    throw new RuntimeDecodeError(context, `${path}.label`, 'printable text');
+  if (!printableSaarTemplateLabel(label)) throw new RuntimeDecodeError(context, `${path}.label`, 'printable text');
   if (record.default !== undefined) booleanValue(record.default, context, `${path}.default`);
   return {
     id,

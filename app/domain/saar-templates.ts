@@ -28,6 +28,20 @@ export type SaarTemplateSet = {templates: SaarTemplate[]; defaultId: string | nu
 /** Template ids the launcher accepts: the first template "blank", then rev2 through rev9999. */
 export const saarTemplateIdPattern = /^(?:blank|rev(?:[2-9]|[1-9][0-9]{1,3}))$/;
 
+/**
+ * True for a label the launcher accepts once trimmed: up to 80 printable characters with no semicolon (the launcher
+ * writes the label into a ';'-separated audit line). Control, format (bidi or zero-width), line and paragraph
+ * separator, surrogate, private-use and unassigned characters are refused, as the launcher refuses them.
+ */
+export function printableSaarTemplateLabel(label: string): boolean {
+  return (
+    label.length <= 80 &&
+    !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn};]/u.test(label) &&
+    // The launcher checks UTF-16 units, so any surrogate (an emoji included) is refused there too.
+    !/[\uD800-\uDFFF]/.test(label)
+  );
+}
+
 /** The name the operator sees: the label, else "DD 2875 (first template)" for the original form, else the file name. */
 export function saarTemplateLabel(template: Pick<StoredSaarTemplate, 'id' | 'label' | 'filename'>): string {
   return template.label || (template.id === 'blank' ? 'DD 2875 (first template)' : template.filename);

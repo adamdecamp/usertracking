@@ -2300,6 +2300,79 @@ internal static class PortableStorageTests
                 && LauncherPolicy.StorageActionRequiresLease("saar-form", "POST"),
             "Read-Only Access can list the forms but every change needs Full Access and the lease."
         );
+
+        // An add that stopped after the PDF was written is completed by the same add, not refused as a duplicate.
+        foreach (string orphan in new[] { "DD2875_rev2.pdf", "DD2875_Blank.pdf" })
+        {
+            clear();
+            byte[] half = form("half written " + orphan);
+            File.WriteAllBytes(path(orphan), half);
+            status = post(upload(half, "G"));
+            string orphanId = orphan == "DD2875_Blank.pdf" ? "blank" : "rev2";
+            Assert(
+                rows(status).Length == 1
+                    && Convert.ToString(status["default"]) == orphanId
+                    && Convert.ToString(row(status, orphanId)["sha256"]) == Sha256(half)
+                    && !File.Exists(path("DD2875_rev3.pdf"))
+                    && (orphanId == "rev2" || !File.Exists(path("DD2875_rev2.pdf")))
+                    && audited("DD 2875 TEMPLATE ADDED: Template\\" + orphan),
+                "Adding the form " + orphan + " already holds without its map completes that pair."
+            );
+        }
+        clear();
+        File.WriteAllBytes(path("DD2875_rev2.pdf"), first);
+        post(upload(second, "B"));
+        Assert(
+            rejected(
+                () =>
+                {
+                    var replace = upload(first, "H");
+                    replace["id"] = "rev3";
+                    post(replace);
+                },
+                "This form is already stored as DD2875_rev2.pdf, which is not usable. Use Replace on that form."
+            ),
+            "Replacing another form with bytes an unusable form holds points at Replace on that form."
+        );
+
+        // The index names rev4, which has no files: an add skips it, and Replace on its row fills it in.
+        clear();
+        post(upload(first, "A"));
+        post(upload(second, "B"));
+        File.WriteAllText(path(PortableStorage.SaarTemplateIndexFilename), "{\"version\":1,\"default\":\"rev4\"}");
+        File.WriteAllBytes(path("DD2875_Rev5.pdf"), form("hand placed"));
+        status = post(upload(third, "E"));
+        Assert(
+            File.Exists(path("DD2875_rev6.pdf"))
+                && !File.Exists(path("DD2875_rev3.pdf"))
+                && Convert.ToString(status["default"]) == "blank"
+                && Convert.ToString(row(status, "rev4")["problem"]).Contains("but it is not stored"),
+            "An add goes after the form the index names and after any revN file in another letter case."
+        );
+        var fill = upload(form("fills rev4"), "I");
+        fill["id"] = "rev4";
+        status = post(fill);
+        Assert(
+            Convert.ToString(status["default"]) == "rev4"
+                && !row(status, "rev4").ContainsKey("problem")
+                && audited("DD 2875 TEMPLATE ADDED: Template\\DD2875_rev4.pdf"),
+            "Replace on the row of a form the index names but that has no files stores that form."
+        );
+        foreach (string label in new[] { "2022\u202Erevision", "2022\u200Brevision", "x; SHA-256 0", "a\u2028b" })
+        {
+            var labelled = upload(form("label " + label), "J");
+            labelled["label"] = label;
+            Assert(
+                rejected(() => post(labelled), "up to 80 printable characters, with no semicolon"),
+                "The label " + Json.Serialize(label) + " is refused."
+            );
+        }
+        var malformed = upload(Encoding.ASCII.GetBytes("not a pdf at all, just text"), "K");
+        malformed["id"] = "rev2";
+        Assert(
+            rejected(() => post(malformed), "The DD 2875 form does not contain a valid PDF header."),
+            "A malformed upload is reported against the uploaded form, not DD2875_Blank.pdf."
+        );
         clear();
     }
 

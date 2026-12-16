@@ -60,6 +60,35 @@ internal sealed partial class PortableStorage
         return result;
     }
 
+    // Printable only: no control, format (bidi or zero-width), separator, surrogate, private-use or unassigned
+    // character, and no ';', which separates the fields of the audit line the label is written into.
+    private static bool ValidSaarTemplateLabel(string label)
+    {
+        string trimmed = label.Trim();
+        return trimmed.Length <= SaarTemplateLabelLimit
+            && trimmed.All(character =>
+            {
+                switch (Char.GetUnicodeCategory(character))
+                {
+                    case UnicodeCategory.Control:
+                    case UnicodeCategory.Format:
+                    case UnicodeCategory.LineSeparator:
+                    case UnicodeCategory.ParagraphSeparator:
+                    case UnicodeCategory.Surrogate:
+                    case UnicodeCategory.PrivateUse:
+                    case UnicodeCategory.OtherNotAssigned:
+                        return false;
+                }
+                return character != ';';
+            });
+    }
+
+    private static string StoredSaarTemplateLabel(Dictionary<string, object> stored)
+    {
+        string label = stored.ContainsKey("label") ? stored["label"] as string : null;
+        return label != null && ValidSaarTemplateLabel(label) ? label.Trim() : "";
+    }
+
     private string SaarFormPath(string systemId, string filename)
     {
         string directory = Path.Combine(Root(systemId), TemplateDirectoryName);
@@ -125,7 +154,7 @@ internal sealed partial class PortableStorage
         )
             throw new InvalidDataException("The DD 2875 form changed in transit. Choose the form again.");
         using (var memory = new MemoryStream(bytes, false))
-            ValidatePdfStream(memory, SaarFormFilename, bytes.Length);
+            ValidatePdfStream(memory, "The DD 2875 form", bytes.Length);
         return bytes;
     }
 

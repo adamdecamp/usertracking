@@ -319,11 +319,15 @@ export async function storeSaarCopy(
 }
 
 /** The template each request's latest copy matched, by copy and template set, so a copy is read once per session. */
-const requestTemplates = new Map<string, string | null>();
+const requestTemplates = new Map<string, string | null>(),
+  pendingRequestTemplates = new Map<string, Promise<void>>();
+/** Copies are downloaded and read one at a time, so a list of open requests does not start one download per row. */
+let copyReads: Promise<void> = Promise.resolve();
 
 /**
  * The template a request is on: the one its latest stored copy matches, or the default when no copy has come back.
- * Undefined when the copy cannot be read or matches no single template.
+ * With only one template stored that template is the answer, and no copy is read. Undefined when the copy cannot be
+ * read or matches no single template.
  */
 export async function requestSaarTemplate(
   send: SaarFormRequest,
@@ -331,19 +335,30 @@ export async function requestSaarTemplate(
   templates: SaarTemplateSet
 ): Promise<SaarTemplate | undefined> {
   const latest = request.copies.at(-1);
+  if (templates.templates.length === 1) return templates.templates[0];
   if (!latest) return defaultSaarTemplate(templates);
   const key = `${latest.sha256}|${templates.templates.map(item => `${item.id}:${item.sha256}`).join(',')}`;
   if (!requestTemplates.has(key)) {
-    try {
-      const names = (await readSaarSignatureFields(await readSaarCopy(send, request, latest.filename))).map(
-        field => field.name
-      );
-      const match = matchSaarTemplate(names, templates.templates, templates.defaultId);
-      requestTemplates.set(key, 'template' in match ? match.template.id : null);
-    } catch {
-      // A copy that cannot be read now (for example while the launcher is busy) is tried again next time.
-      return undefined;
+    let pending = pendingRequestTemplates.get(key);
+    if (!pending) {
+      pending = copyReads.then(async () => {
+        try {
+          const names = (await readSaarSignatureFields(await readSaarCopy(send, request, latest.filename))).map(
+            field => field.name
+          );
+          const match = matchSaarTemplate(names, templates.templates, templates.defaultId);
+          requestTemplates.set(key, 'template' in match ? match.template.id : null);
+        } catch {
+          // A copy that cannot be read now (for example while the launcher is busy) is tried again next time.
+        } finally {
+          pendingRequestTemplates.delete(key);
+        }
+      });
+      copyReads = pending;
+      pendingRequestTemplates.set(key, pending);
     }
+    await pending;
+    if (!requestTemplates.has(key)) return undefined;
   }
   const id = requestTemplates.get(key);
   return templates.templates.find(template => template.id === id);

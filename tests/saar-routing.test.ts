@@ -289,6 +289,11 @@ test('routing is for Full Access with the launcher; the launcher attaches only a
     storage = readSource(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8');
   assert.match(component, /\{canWrite&&send&&request\.status==='open'&&<tr className="saar-request-route">/);
   assert.match(program, /!String\.Equals\(value, "saar-form", StringComparison\.Ordinal\)/);
+  assert.match(
+    program,
+    /String\.Equals\(value,\s*"saar-form",\s*StringComparison\.Ordinal\)\s*\?\s*storage\.SaarFormAttachmentName\(systemId\)/,
+    "a saar-form attachment is reported under the default form's file name, not the User Agreement's"
+  );
   const kinds = readSource(new URL('../portable-launcher/OutlookReportAttachment.cs', import.meta.url), 'utf8');
   assert.match(program, /PortableStorage\.ValidateOutlookAttachmentKinds\(/);
   assert.match(kinds, /\(saarCopy \? 1 : 0\) > 1\)/, 'a SAAR copy is never combined with another attachment');

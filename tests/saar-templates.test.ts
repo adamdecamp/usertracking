@@ -378,6 +378,91 @@ test("each template's blank is downloaded by its id, checked against its SHA-256
   assert.match(elementAt(broken.problems, 0).problem, /no longer matches the SHA-256/);
 });
 
+test('a blank that could not be read is not downloaded again, and one template is used without reading anything', async () => {
+  const {send, actions, state} = await launcher();
+  state.tampered = true;
+  const first = await readSaarTemplates(send);
+  assert.equal(first.problems.length, 2);
+  actions.length = 0;
+  const again = await readSaarTemplates(send);
+  assert.deepEqual(actions, ['saar-form'], 'a blank that did not match its hash is remembered for the session');
+  assert.deepEqual(
+    again.problems.map(item => [item.id, item.problem]),
+    first.problems.map(item => [item.id, item.problem])
+  );
+  const single: string[] = [],
+    one = saarTemplate(newMap, {sha256: 'c'.repeat(64)}),
+    stub: SaarFormRequest = async action => {
+      single.push(action);
+      return new Response(
+        JSON.stringify({
+          configured: true,
+          filename: one.filename,
+          sha256: one.sha256,
+          size: one.size,
+          saved: one.saved,
+          map: one.map,
+          default: 'blank',
+          templates: [{...one, fields: undefined, default: true}]
+        }),
+        {headers: {'Content-Type': 'application/json'}}
+      );
+    };
+  const read = await readSaarTemplates(stub, {readSingleBlank: false});
+  assert.deepEqual(single, ['saar-form'], 'one stored template: its blank is not downloaded for the request list');
+  assert.deepEqual(
+    read.templates.map(item => item.id),
+    ['blank']
+  );
+  const withCopy: SaarRequest = {
+    ...requestFor('req-one', 'jane.doe@example.test'),
+    copies: [{filename: '01.pdf', sha256: 'd'.repeat(64), received: started, receivedBy: actor, signedStages: []}]
+  };
+  assert.equal(
+    await requestSaarTemplate(stub, withCopy, {templates: read.templates, defaultId: 'blank'}),
+    read.templates[0],
+    "one stored template is every request's template, without reading its copy"
+  );
+  assert.deepEqual(single, ['saar-form']);
+});
+
+test('a label with a bidi override, a zero-width character, a line separator or a semicolon is refused', async () => {
+  const {send} = await launcher();
+  for (const label of ['2022\u202Erevision', '2022\u200Brevision', 'a\u2028b', 'x; SHA-256 0'])
+    await assert.rejects(
+      saveSaarForm(
+        send,
+        await makeForm(['Signature A', 'Signature B', 'Signature C', 'Signature D', 'Signature E']),
+        {
+          requester: 'Signature A',
+          supervisor: 'Signature B',
+          isso: 'Signature C',
+          securityManager: 'Signature D',
+          accountCreated: 'Signature E'
+        },
+        {label}
+      ),
+      /80 characters of plain text, with no semicolon/
+    );
+  const reply = {
+    configured: false,
+    default: null,
+    templates: [
+      {
+        id: 'blank',
+        label: 'x; SHA-256 0',
+        filename: 'DD2875_Blank.pdf',
+        sha256: 'a'.repeat(64),
+        size: 10,
+        saved: started,
+        map: newMap,
+        default: false
+      }
+    ]
+  };
+  assert.throws(() => decodeSaarTemplatesStatus(reply), /label/);
+});
+
 test('saving refuses a form another template already holds, or one with the same signature fields', async () => {
   const {send, actions} = await launcher();
   const posted: Record<string, unknown>[] = [];
@@ -657,7 +742,7 @@ test('every read path uses the matched template; Read-Only Access sees the templ
   );
   assert.match(setup, />\{busy&&!chosen\?'Reading…':'Add Blank DD 2875…'\}</);
   assert.match(setup, /Use for New Requests/);
-  assert.match(list, /readSaarTemplates\(send\)/);
+  assert.match(list, /readSaarTemplates\(send,\{readSingleBlank:false\}\)/);
   assert.doesNotMatch(list, /\bmap=\{/, 'no single map is passed down any more');
   assert.match(list, /templates=\{templates\}/);
   assert.match(actions, /requestSaarTemplate\(latest\.current\.send,latest\.current\.request,templates\)/);

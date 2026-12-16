@@ -23,7 +23,12 @@ import {
   type SaarRequest
 } from '../domain/saar-requests';
 import {saarStageKeys, saarStageLabels, type SaarStageKey} from '../domain/saar-stages';
-import {defaultSaarTemplate, type SaarTemplate, type SaarTemplateSet} from '../domain/saar-templates';
+import {
+  defaultSaarTemplate,
+  saarTemplateLabel,
+  type SaarTemplate,
+  type SaarTemplateSet
+} from '../domain/saar-templates';
 
 const failure = (caught: unknown, fallback: string) => (caught instanceof Error ? caught.message : fallback);
 
@@ -73,8 +78,10 @@ export function SaarRequestActions({
     setStage(waiting);
     setTo(suggestedSaarRecipient(request, waiting, contacts, systemOrganization, noticePolicies));
   }
-  // The request's signature map: from the template its latest copy matches, or the default before any copy is back.
+  // The request's template: the one its latest copy matches, or the default before any copy is back. Only a request
+  // with a copy on a system keeping several templates needs its copy read; requestSaarTemplate reads one at a time.
   const latestSha = request.copies.at(-1)?.sha256,
+    needsCopy = !!templates && !!latestSha && templates.templates.length > 1,
     [resolved, setResolved] = useState<{key: string; template?: SaarTemplate | undefined}>(),
     latest = useRef({send, request});
   useEffect(() => {
@@ -82,7 +89,7 @@ export function SaarRequestActions({
   });
   useEffect(() => {
     let active = true;
-    if (!templates) return;
+    if (!templates || !needsCopy) return;
     const key = latestSha ?? '';
     void requestSaarTemplate(latest.current.send, latest.current.request, templates).then(template => {
       if (active) setResolved({key, template});
@@ -90,8 +97,16 @@ export function SaarRequestActions({
     return () => {
       active = false;
     };
-  }, [latestSha, templates]);
-  const map = templates && resolved?.key === (latestSha ?? '') ? resolved.template?.map : undefined;
+  }, [latestSha, templates, needsCopy]);
+  const known = !templates
+      ? undefined
+      : !needsCopy
+        ? {template: templates.templates.length === 1 ? templates.templates[0] : defaultSaarTemplate(templates)}
+        : resolved?.key === latestSha
+          ? resolved
+          : undefined,
+    // Until a copy is read, the stage list follows the default template.
+    map = known ? known.template?.map : templates && defaultSaarTemplate(templates)?.map;
   const input = useRef<HTMLInputElement>(null),
     label = saarRequestLabel(request),
     followUp = !!firstSaarDraftForStage(request, stage),
@@ -123,7 +138,12 @@ export function SaarRequestActions({
     run(async () => {
       if (!templates) throw new Error("Set up this system's DD 2875 form in System Tools > DD 2875 Form first.");
       // A field name is given only when the request's template is known; the attached blank is always the default.
-      const receipt = await openSaarDraft(send, request, stage, to, systemName, map?.[stage]),
+      const template = known ? known.template : await requestSaarTemplate(send, request, templates);
+      if (template && !template.map[stage])
+        throw new Error(
+          `${saarTemplateLabel(template)} has no ${saarStageLabels[stage]} signature. Choose another stage.`
+        );
+      const receipt = await openSaarDraft(send, request, stage, to, systemName, template?.map[stage]),
         at = now().toISOString(),
         latestCopy = request.copies.at(-1),
         blank = defaultSaarTemplate(templates),

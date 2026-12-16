@@ -187,18 +187,6 @@ internal sealed partial class PortableStorage
         return result;
     }
 
-    private static bool ValidSaarTemplateLabel(string label)
-    {
-        string trimmed = label.Trim();
-        return trimmed.Length <= SaarTemplateLabelLimit && !trimmed.Any(Char.IsControl);
-    }
-
-    private static string StoredSaarTemplateLabel(Dictionary<string, object> stored)
-    {
-        string label = stored.ContainsKey("label") ? stored["label"] as string : null;
-        return label != null && ValidSaarTemplateLabel(label) ? label.Trim() : "";
-    }
-
     private static string RequestedSaarTemplateId(Dictionary<string, object> request, bool required)
     {
         if (!request.ContainsKey("id") || request["id"] == null)
@@ -246,7 +234,7 @@ internal sealed partial class PortableStorage
         {
             label = request["label"] as string;
             if (label == null || !ValidSaarTemplateLabel(label))
-                throw new InvalidDataException("A DD 2875 form label can be up to 80 printable characters.");
+                throw new InvalidDataException("A DD 2875 form label can be up to 80 printable characters, with no semicolon.");
             label = label.Trim();
         }
         if (request.ContainsKey("makeDefault") && !(request["makeDefault"] is bool))
@@ -256,13 +244,15 @@ internal sealed partial class PortableStorage
         {
             var cache = new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
             List<string> ids = SaarTemplateIds(systemId);
-            if (requested != null && !ids.Contains(requested))
+            string indexed = ReadSaarTemplateIndex(systemId);
+            // Replace on the row of a form the index names but that has no files fills that form in.
+            bool filling = requested != null && !ids.Contains(requested);
+            if (filling && !String.Equals(requested, indexed, StringComparison.Ordinal))
                 throw new InvalidDataException("That DD 2875 form is not stored, so it cannot be replaced.");
-            string id =
-                requested ?? (ids.Count == 0 ? "blank" : "rev" + Math.Max(2, SaarTemplateOrder(ids.Last()) + 1));
-            if (!SaarTemplateId(id))
+            string id = requested ?? NextSaarTemplateId(systemId, ids, indexed);
+            if (id == null)
                 throw new InvalidDataException("This system already stores the most DD 2875 forms RAPTOR allows.");
-            foreach (string other in ids.Where(other => !String.Equals(other, id, StringComparison.Ordinal)))
+            foreach (string other in ids.Where(other => !String.Equals(other, id, StringComparison.Ordinal)).ToList())
             {
                 string otherPath = SaarFormPath(systemId, SaarTemplatePdfName(other));
                 if (
@@ -276,6 +266,18 @@ internal sealed partial class PortableStorage
                 )
                     continue;
                 Dictionary<string, object> otherStatus = SaarTemplateStatus(systemId, other, cache);
+                if (!Equals(otherStatus["configured"], true))
+                {
+                    if (requested != null)
+                        throw new InvalidDataException(
+                            "This form is already stored as "
+                                + SaarTemplatePdfName(other)
+                                + ", which is not usable. Use Replace on that form."
+                        );
+                    // An earlier add stopped after writing the PDF: complete that pair instead of storing the form twice.
+                    id = other;
+                    break;
+                }
                 string otherLabel = otherStatus.ContainsKey("label")
                     ? Convert.ToString(otherStatus["label"], CultureInfo.InvariantCulture)
                     : "";
@@ -304,7 +306,7 @@ internal sealed partial class PortableStorage
             AppendAudit(
                 systemId,
                 "DD 2875 TEMPLATE "
-                    + (requested == null ? "ADDED" : "REPLACED")
+                    + (requested == null || filling ? "ADDED" : "REPLACED")
                     + ": Template\\"
                     + pdfName
                     + "; label "
@@ -324,6 +326,30 @@ internal sealed partial class PortableStorage
             if (makeDefault)
                 WriteSaarTemplateDefault(systemId, id, label);
         }
+    }
+
+    /// <summary>
+    /// A new form's id: "blank" when none is stored, else the revN after every stored form and after the form the index
+    /// names (so an add never silently becomes the default), skipping any revN whose PDF or map is in Template under any
+    /// letter case. Null when rev9999 is taken.
+    /// </summary>
+    private string NextSaarTemplateId(string systemId, List<string> ids, string indexed)
+    {
+        if (ids.Count == 0)
+            return "blank";
+        int next = Math.Max(2, SaarTemplateOrder(ids.Last()) + 1);
+        if (indexed != null)
+            next = Math.Max(next, SaarTemplateOrder(indexed) + 1);
+        for (; next <= 9999; next++)
+        {
+            string id = "rev" + next.ToString(CultureInfo.InvariantCulture);
+            if (
+                !File.Exists(SaarFormPath(systemId, SaarTemplatePdfName(id)))
+                && !File.Exists(SaarFormPath(systemId, SaarTemplateMapName(id)))
+            )
+                return id;
+        }
+        return null;
     }
 
     private void WriteSaarTemplateDefault(string systemId, string id, string label)

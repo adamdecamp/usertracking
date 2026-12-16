@@ -106,7 +106,8 @@ export function SaarRequests({
     let active = true;
     const send = latestSend.current;
     if (!send || !canWrite) return;
-    readSaarTemplates(send).then(
+    // One stored template is matched by its map alone, so its blank is not downloaded here.
+    readSaarTemplates(send, {readSingleBlank: false}).then(
       read => {
         if (!active) return;
         const problems = read.problems.map(saarTemplateProblemText);
@@ -115,8 +116,10 @@ export function SaarRequests({
           setTemplateProblems(problems);
         } else
           setFormProblem(
-            problems.join(' ') ||
+            [
+              ...problems,
               "Set up this system's DD 2875 form in System Tools > DD 2875 Form to route SAARs and read returned copies."
+            ].join(' ')
           );
       },
       caught => {

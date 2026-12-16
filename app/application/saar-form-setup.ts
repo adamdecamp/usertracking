@@ -1,6 +1,7 @@
 import {sha256Bytes} from '../backup-utils.ts';
 import {saarFieldMapProblems, saarStageKeys, suggestSaarFieldMap, type SaarFieldMap} from '../domain/saar-stages.ts';
 import {
+  printableSaarTemplateLabel,
   sameSignatureFieldSet,
   saarTemplateIdPattern,
   saarTemplateLabel,
@@ -58,35 +59,66 @@ export async function readSaarTemplateStatus(request: SaarFormRequest): Promise<
   return decodeJsonResponse(await request('saar-form'), 'DD 2875 form', decodeSaarTemplatesStatus);
 }
 
-/** Signature field names of each blank already read, by its SHA-256, so a blank is downloaded once per session. */
-const blankFields = new Map<string, string[]>();
+/**
+ * Signature field names of each blank already read, by its id and SHA-256, so a blank is downloaded once per session. A blank
+ * whose download did not match that hash or whose PDF could not be read is remembered too, with its problem, so it is
+ * not downloaded again on every read; a launcher that refused the download (for example while busy) is asked again.
+ */
+const blankFields = new Map<string, string[] | {problem: string}>();
 
 async function templateFields(request: SaarFormRequest, template: StoredSaarTemplate): Promise<string[]> {
-  const cached = blankFields.get(template.sha256);
+  const cached = blankFields.get(`${template.id}:${template.sha256}`);
+  if (cached && 'problem' in cached) throw new Error(cached.problem);
   if (cached) return cached;
   const response = await request(`saar-file?file=${encodeURIComponent(template.id)}`);
   if (!response.ok)
     throw new Error(
       (await response.text().catch(() => '')).slice(0, 300) || `Template\\${template.filename} could not be read.`
     );
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  const bytes = new Uint8Array(await response.arrayBuffer()),
+    remember = (problem: string) => {
+      blankFields.set(`${template.id}:${template.sha256}`, {problem});
+      return new Error(problem);
+    };
   if ((await sha256Bytes(bytes)) !== template.sha256)
-    throw new Error(`Template\\${template.filename} no longer matches the SHA-256 recorded when it was saved.`);
-  const fields = (await readSaarSignatureFields(bytes)).map(field => field.name);
-  blankFields.set(template.sha256, fields);
+    throw remember(`Template\\${template.filename} no longer matches the SHA-256 recorded when it was saved.`);
+  let fields: string[];
+  try {
+    fields = (await readSaarSignatureFields(bytes)).map(field => field.name);
+  } catch (caught) {
+    throw remember(caught instanceof Error ? caught.message : `Template\\${template.filename} could not be read.`);
+  }
+  blankFields.set(`${template.id}:${template.sha256}`, fields);
   return fields;
 }
 
 export type SaarTemplatesRead = SaarTemplateSet & {problems: SaarTemplateProblem[]};
 
+export type ReadSaarTemplatesOptions = {
+  /**
+   * False skips the download when only one template is stored: matching a copy against a single template uses its map
+   * alone, so its blank's fields change nothing. Saving a form still reads every blank.
+   */
+  readSingleBlank?: boolean | undefined;
+};
+
 /**
  * Every usable template with its blank's signature fields, which matching compares against each copy. A blank that
  * cannot be read stays usable by its map alone and is listed as a problem.
  */
-export async function readSaarTemplates(request: SaarFormRequest): Promise<SaarTemplatesRead> {
+export async function readSaarTemplates(
+  request: SaarFormRequest,
+  {readSingleBlank = true}: ReadSaarTemplatesOptions = {}
+): Promise<SaarTemplatesRead> {
   const status = await readSaarTemplateStatus(request),
     problems = [...status.problems],
     templates: SaarTemplate[] = [];
+  if (!readSingleBlank && status.templates.length === 1)
+    return {
+      templates: status.templates.map(template => ({...template, fields: []})),
+      defaultId: status.defaultId,
+      problems
+    };
   for (const template of status.templates) {
     let fields: string[] = [];
     try {
@@ -111,7 +143,7 @@ const bytesToBase64 = (bytes: Uint8Array) => {
 };
 
 export type SaveSaarFormOptions = {
-  /** A short name such as "Current (2022)"; up to 80 printable characters. */
+  /** A short name such as "Current (2022)"; up to 80 printable characters, with no semicolon. */
   label?: string | undefined;
   /** The template to replace; without it the form is added as a new template. */
   id?: string | undefined;
@@ -136,8 +168,8 @@ export async function saveSaarForm(
     problems = saarFieldMapProblems(chosen, names),
     label = (options.label ?? '').trim();
   if (problems.length) throw new Error(problems.join(' '));
-  if (label.length > 80 || /[\u0000-\u001f\u007f-\u009f]/.test(label))
-    throw new Error('Keep the label to 80 characters of plain text.');
+  if (!printableSaarTemplateLabel(label))
+    throw new Error('Keep the label to 80 characters of plain text, with no semicolon.');
   if (options.id !== undefined && !saarTemplateIdPattern.test(options.id))
     throw new Error('That is not a DD 2875 template RAPTOR keeps.');
   const stored = await readSaarTemplates(request),
