@@ -14,10 +14,20 @@ export const standardContactPositions = [
   'Distro List',
   'GRP Email'
 ] as const;
-/** Positions that name a shared mailbox rather than a person; individual emails never copy them. */
-export const groupMailboxPositions: readonly string[] = ['Distro List', 'GRP Email'];
+const positionKey = (value: string) => value.trim().toUpperCase();
+/** GRP Email, or a custom position such as "Group Mailbox" or "Shared Inbox". */
 export const isGroupMailboxPosition = (position: string) =>
-  groupMailboxPositions.some(value => value.toUpperCase() === position.trim().toUpperCase());
+  positionKey(position) === 'GRP EMAIL' ||
+  (/\b(grp|group|shared|org|organization)\b/i.test(position) && /\b(e-?mail|mail ?box|inbox)\b/i.test(position));
+/** Distro List, or a custom position such as "Distribution List" or "Distro". */
+export const isDistributionListPosition = (position: string) =>
+  positionKey(position) === 'DISTRO LIST' || /\bdistro\b|\bdistribution\s+(list|group)\b/i.test(position);
+/**
+ * A position that names a shared mailbox rather than a person: a group email or a distribution list. Individual emails
+ * never copy these contacts; SAAR recipient lists show them under group emails or distribution lists.
+ */
+export const isSharedMailboxPosition = (position: string) =>
+  isGroupMailboxPosition(position) || isDistributionListPosition(position);
 export const contactMethodTypes = ['Email', 'Phone'] as const;
 export type ContactMethodType = (typeof contactMethodTypes)[number];
 export type ContactMethod = {type: ContactMethodType; value: string};
@@ -170,15 +180,16 @@ export function decodeOrganizationContacts(value: unknown): OrganizationContact[
 export const individualEmailCcLimit = 20;
 
 /**
- * The organization's contacts that have an email address, offered as individual CC choices. Distro List and GRP Email
- * contacts are left out: an email about one user's records is copied to people, not to a shared mailbox.
+ * The organization's contacts that have an email address, offered as individual CC choices. Shared mailboxes are
+ * left out (Distro List, GRP Email, and custom positions such as "Distribution List" or "Group Mailbox"): an email about
+ * one user's records is copied to people, not to a shared mailbox.
  */
 export function ccContactChoices(contacts: readonly OrganizationContact[], organization: string) {
   return sortContacts(
     contacts.filter(
       contact =>
         contact.organization.toUpperCase() === organization.toUpperCase() &&
-        !isGroupMailboxPosition(contact.position) &&
+        !isSharedMailboxPosition(contact.position) &&
         contact.methods.some(method => method.type === 'Email')
     )
   );

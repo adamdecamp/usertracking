@@ -288,6 +288,7 @@ export function SaarBatchIntake({
                           organization={input.delegatedTo.organization}
                           purpose={`the Return Email for ${label}`}
                           disabled={busy}
+                          compact
                           onPick={email =>
                             update(index, value => ({
                               ...value,

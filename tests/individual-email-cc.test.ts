@@ -53,6 +53,20 @@ test('Distro List and GRP Email contacts are never offered as CC on an email abo
   assert.deepEqual(individualEmailCc(mailboxes, 'ORG', ['d1', 'd2'], 'user@example.test').emails, []);
 });
 
+test('custom positions the SAAR lists show as distribution lists or group emails are not offered as CC either', () => {
+  const custom = [
+    ...contacts,
+    contact('d3', 'ORG', 'Distribution List', 'ORG Security', {type: 'Email', value: 'org-security@example.test'}),
+    contact('d4', 'ORG', 'Group Mailbox', 'ORG Help', {type: 'Email', value: 'org-help@example.test'}),
+    contact('d5', 'ORG', 'Shared Inbox', 'ORG Desk', {type: 'Email', value: 'org-desk@example.test'})
+  ];
+  assert.deepEqual(
+    ccContactChoices(custom, 'ORG').map(item => item.id),
+    ['c5', 'c2', 'c1']
+  );
+  assert.deepEqual(individualEmailCc(custom, 'ORG', ['d3', 'd4', 'd5'], 'user@example.test').emails, []);
+});
+
 test("CC recipients use each chosen contact's first email, without duplicates or the user's own address", () => {
   assert.deepEqual(individualEmailCc(contacts, 'ORG', ['c1', 'c2', 'c3', 'c4'], 'user@example.test'), {
     emails: ['issm@example.test', 'isso@example.test'],

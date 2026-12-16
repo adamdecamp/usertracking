@@ -6,7 +6,8 @@ import {organizationRecipientChoices} from '../domain/organization-recipient-cho
 
 /**
  * A list of the organization's group emails, distribution lists and contacts beside a SAAR recipient field. Choosing one
- * puts its address in the field, which stays editable. Nothing is shown when the organization has no email contacts.
+ * puts its address in the field, which stays editable. Nothing is shown when the organization has no contact email
+ * addresses or group emails.
  */
 export function OrganizationRecipientPicker({
   contacts,
@@ -14,6 +15,7 @@ export function OrganizationRecipientPicker({
   organization,
   purpose,
   disabled,
+  compact = false,
   onPick
 }: {
   contacts: readonly OrganizationContact[];
@@ -22,13 +24,15 @@ export function OrganizationRecipientPicker({
   /** Names the field this fills, so each list on the page has its own accessible name. */
   purpose: string;
   disabled?: boolean;
+  /** Hides the caption on screen (screen readers still hear it), for table cells whose other fields have none. */
+  compact?: boolean;
   onPick: (email: string) => void;
 }) {
   const groups = organizationRecipientChoices(contacts, noticePolicies, organization);
   if (!groups.length) return null;
   return (
     <label>
-      <span>Organization contacts</span>
+      <span className={compact ? 'visually-hidden' : undefined}>Organization contacts</span>
       <select
         aria-label={`Organization contacts for ${purpose}`}
         value=""

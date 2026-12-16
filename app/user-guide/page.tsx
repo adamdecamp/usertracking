@@ -244,7 +244,8 @@ export default function Guide() {
           </li>
           <li>
             Record an organization&apos;s distribution list or group mailbox as a contact with the position{' '}
-            <b>Distro List</b> or <b>GRP Email</b>, so SAAR drafts can be addressed to it. These contacts are not
+            <b>Distro List</b> or <b>GRP Email</b>, so SAAR drafts can be addressed to it. These contacts, and those
+            with a custom position that names a shared mailbox (such as Distribution List or Group Mailbox), are not
             offered for <b>CC</b> on an email about one user.
           </li>
           <li>
@@ -393,8 +394,8 @@ export default function Guide() {
         <p>
           Beside each SAAR <b>To</b> or <b>Return Email</b> field, <b>Organization contacts</b> lists that
           organization&apos;s group emails, distribution lists and other contacts with an email address; choosing one
-          fills in the field, which you can still edit. The list is not shown for an organization with no email
-          contacts.
+          fills in the field, which you can still edit. The list is not shown for an organization with no contact email
+          addresses or group emails.
         </p>
         <ol>
           <li>

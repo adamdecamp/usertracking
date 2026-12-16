@@ -1,4 +1,10 @@
-import {sortContacts, type OrganizationContact} from './organization-contacts.ts';
+import {
+  isDistributionListPosition,
+  isGroupMailboxPosition,
+  isSharedMailboxPosition,
+  sortContacts,
+  type OrganizationContact
+} from './organization-contacts.ts';
 import type {OrganizationNoticePolicy} from './organization-notice-policy.ts';
 
 export type OrganizationRecipientChoice = {email: string; label: string};
@@ -8,13 +14,6 @@ export type OrganizationRecipientGroup = {
 };
 
 const key = (value: string) => value.trim().toUpperCase();
-/** GRP Email, or a custom position such as "Group Mailbox" or "Shared Inbox". */
-const groupMailbox = (position: string) =>
-  key(position) === 'GRP EMAIL' ||
-  (/\b(grp|group|shared|org|organization)\b/i.test(position) && /\b(e-?mail|mail ?box|inbox)\b/i.test(position));
-/** Distro List, or a custom position such as "Distribution List" or "Distro". */
-const distributionList = (position: string) =>
-  key(position) === 'DISTRO LIST' || /\bdistro\b|\bdistribution\s+(list|group)\b/i.test(position);
 
 /**
  * Addresses to offer when a SAAR draft goes to an organization: its group emails (the Direct User Email setting and GRP
@@ -46,15 +45,15 @@ export function organizationRecipientChoices(
       for (const email of policy.groupEmails) add('Group emails', email, `${email.trim()} (from Direct User Email)`);
   const own = sortContacts(contacts.filter(contact => key(contact.organization) === wanted)),
     byName = (left: OrganizationContact, right: OrganizationContact) => left.name.localeCompare(right.name);
-  for (const contact of own.filter(item => groupMailbox(item.position)).sort(byName))
+  for (const contact of own.filter(item => isGroupMailboxPosition(item.position)).sort(byName))
     for (const method of contact.methods)
       if (method.type === 'Email') add('Group emails', method.value, `${contact.name} — ${method.value.trim()}`);
   for (const contact of own
-    .filter(item => !groupMailbox(item.position) && distributionList(item.position))
+    .filter(item => !isGroupMailboxPosition(item.position) && isDistributionListPosition(item.position))
     .sort(byName))
     for (const method of contact.methods)
       if (method.type === 'Email') add('Distribution lists', method.value, `${contact.name} — ${method.value.trim()}`);
-  for (const contact of own.filter(item => !groupMailbox(item.position) && !distributionList(item.position)))
+  for (const contact of own.filter(item => !isSharedMailboxPosition(item.position)))
     for (const method of contact.methods)
       if (method.type === 'Email')
         add('Contacts', method.value, `${contact.name}, ${contact.position} — ${method.value.trim()}`);

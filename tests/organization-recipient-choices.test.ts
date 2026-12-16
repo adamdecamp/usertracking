@@ -97,8 +97,9 @@ test('the picker is a labelled select with optgroups that fills the field and hi
   assert.match(picker, /if\(!groups\.length\)return null;/);
   assert.match(
     picker,
-    /<label><span>Organization contacts<\/span><select aria-label=\{`Organization contacts for \$\{purpose\}`\} value=""/
+    /<label><span className=\{compact\?'visually-hidden':undefined\}>Organization contacts<\/span><select aria-label=\{`Organization contacts for \$\{purpose\}`\} value=""/
   );
+  assert.match(picker, /compact=false,/, 'the caption shows unless a caller asks for the compact form');
   assert.match(picker, /<option value="">Choose a contact…<\/option>/);
   assert.match(picker, /<optgroup key=\{group\.label\}/);
   assert.match(picker, /onChange=\{event=>\{if\(event\.target\.value\)onPick\(event\.target\.value\)\}\}/);
@@ -118,9 +119,15 @@ test('every SAAR recipient field offers the right organization’s contacts', ()
   const drafts = read('../app/components/SaarAccountCreationDrafts.tsx');
   assert.match(
     drafts,
-    /<OrganizationRecipientPicker contacts=\{contacts\} noticePolicies=\{noticePolicies\} organization=\{batch\.organization\}[^>]*onPick=\{email=>setTo\(current=>\(\{\.\.\.current,\[id\]:email\}\)\)\}\/>/,
+    /<OrganizationRecipientPicker contacts=\{contacts\} noticePolicies=\{noticePolicies\} organization=\{batch\.organization\} purpose=\{`the \$\{followUp\?'follow-up':'account creation draft'\} to \$\{target\}`\}[^>]*onPick=\{email=>setTo\(current=>\(\{\.\.\.current,\[id\]:email\}\)\)\}\/>/,
     'each account-creation draft and follow-up offers its own organization'
   );
+  assert.match(
+    drafts,
+    /part=siblings\.length>1\?` \(draft \$\{siblings\.indexOf\(batch\)\+1\} of \$\{siblings\.length\}\)`:'',target=`\$\{batch\.organization\}\$\{part\}`;/,
+    'several drafts to one organization each get their own accessible name'
+  );
+  assert.match(drafts, /aria-label=\{`\$\{followUp\?'Follow-up':'Account creator'\} email for \$\{target\}`\}/);
   const list = read('../app/components/SaarRequests.tsx');
   assert.match(
     list,
@@ -134,16 +141,21 @@ test('every SAAR recipient field offers the right organization’s contacts', ()
   const intake = read('../app/components/SaarBatchIntake.tsx');
   assert.match(
     intake,
-    /<OrganizationRecipientPicker contacts=\{contacts\} noticePolicies=\{noticePolicies\} organization=\{input\.delegatedTo\.organization\} purpose=\{`the Return Email for \$\{label\}`\}/
+    /<OrganizationRecipientPicker contacts=\{contacts\} noticePolicies=\{noticePolicies\} organization=\{input\.delegatedTo\.organization\} purpose=\{`the Return Email for \$\{label\}`\} disabled=\{busy\} compact onPick=/,
+    'the review table hides the caption like its other fields'
   );
 });
 
 test('the User Guide names the new positions and the Organization contacts list', () => {
   const guide = read('../app/user-guide/page.tsx');
   assert.match(guide, /<b>Distro List<\/b>, or <b>GRP Email<\/b>/);
-  assert.match(guide, /These contacts are not offered for <b>CC<\/b> on an email about one user\./);
+  assert.match(
+    guide,
+    /These contacts, and those with a custom position that names a shared mailbox \(such as Distribution List or Group Mailbox\), are not offered for <b>CC<\/b> on an email about one user\./
+  );
   assert.match(
     guide,
     /<b>Organization contacts<\/b> lists that organization&apos;s group emails, distribution lists and other contacts/
   );
+  assert.match(guide, /The list is not shown for an organization with no contact email addresses or group emails\./);
 });
