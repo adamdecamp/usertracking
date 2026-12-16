@@ -821,7 +821,7 @@ export function UserModal({
             {requirementProgress(
               newRequired.filter(kind => statusFor(draft, kind) === 'Current').length,
               newRequired.length,
-              newRequired.filter(kind => statusFor(draft, kind) !== 'Current' && exceptionFor(draft, kind)).length
+              newRequired.filter(kind => !!gapExceptionFor(draft, kind)).length
             )}
           </span>
         </div>

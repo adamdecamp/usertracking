@@ -17,8 +17,9 @@ export const complianceFilterChoices = [
 /**
  * One rule for "compliant" everywhere: the dashboard tiles, the User Directory
  * column and filter, and the CSV export. Every required item must be current;
- * an item due within 30 days is still current. An approved exception is shown
- * beside the item but does not make the user compliant: see userIsOnlyUnderException.
+ * an item due within 30 days is still current. An approved exception on a
+ * missing or overdue item is shown beside it but does not make the user compliant:
+ * see userIsOnlyUnderException.
  */
 export function userIsCompliant(user: UserRecord, asOf = new Date()) {
   const required = requiredKinds(user);

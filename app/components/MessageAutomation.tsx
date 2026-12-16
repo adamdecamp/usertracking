@@ -510,7 +510,7 @@ export function MessageAutomation({
           <p className="hint">
             Prepares BCC drafts to every user with {stateDescription} {selectedKind} under the filters above, in batches
             with the system name in each subject. Each draft is noted in the audit log and on each user’s record until
-            that record is updated. Users with an active temporary exception are left out.
+            that record is updated. Users whose missing or overdue item is under an active exception are left out.
             {templateType ? ` Each draft has Template/${templateFilename} attached.` : ''}
           </p>
           <div className="message-summary" aria-live="polite">

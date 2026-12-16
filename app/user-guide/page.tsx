@@ -1053,10 +1053,10 @@ export default function Guide() {
           </li>
           <li>
             A user is compliant when every required item is current. An item due within 30 days still counts as current.
-            An approved exception is shown beside the item but does not make the user compliant, matching the dashboard
-            totals. The last column, <b>Only under exception</b>, says <b>Yes</b> for a Not Compliant user whose every
-            missing or overdue item is under an active exception, <b>No</b> for other active users, and is blank for
-            disabled users.
+            An approved exception on a missing or overdue item is shown beside it but does not make the user compliant,
+            matching the dashboard totals. The last column, <b>Only under exception</b>, says <b>Yes</b> for a Not
+            Compliant user whose every missing or overdue item is under an active exception, <b>No</b> for other active
+            users, and is blank for disabled users.
           </li>
           <li>
             Use <b>Reset Filters</b> before exporting all users in the selected system.
