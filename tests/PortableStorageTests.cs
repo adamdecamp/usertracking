@@ -9215,6 +9215,33 @@ internal static class PortableStorageTests
                     && !ShareHoldsPdf(shared, changedBytes),
                 "A different same-named PDF that appears later must be left local with a warning instead of blocking every Commit."
             );
+            // Sync review "Changed since recorded": once the operator records the new version, its
+            // SHA-256 replaces the old one and the next Commit publishes it without the warning.
+            string marker = Path.Combine(workspace, "System", "workspace-changed-evidence.v1");
+            Assert(File.Exists(marker), "A changed file left local must leave the pending marker.");
+            var rerecorded =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.PublishWorkspace(
+                            "changed-b",
+                            ChangedEvidenceRequest(
+                                new Dictionary<string, object>
+                                {
+                                    { "kind", "DoD Cyber Cert" },
+                                    { "filename", changedName },
+                                    { "path", changedPath },
+                                    { "sha256", Sha256(changedBytes) },
+                                }
+                            )
+                        )
+                    );
+            Assert(
+                !((object[])rerecorded["completionErrors"]).Any(item => Convert.ToString(item) == warning)
+                    && Convert.ToInt32(rerecorded["publishedFiles"]) == 1
+                    && ShareHoldsPdf(shared, changedBytes)
+                    && !File.Exists(marker),
+                "After the changed version is recorded, Commit must publish it, stop the warning and remove the pending marker."
+            );
         }
         // (B2) Dormant, but the different same-named PDF was placed by hand in the record's
         // document-type folder instead of the organization root. Commit must still check it.
