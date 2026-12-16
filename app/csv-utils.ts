@@ -5,13 +5,13 @@ import {
   daysOverdueFor,
   daysUntilDueFor,
   directoryStatusFor,
-  exceptionFor,
+  gapExceptionFor,
   newestArtifactFor,
   requiredKinds,
   statusFor
 } from './user-status-utils.ts';
 import {requirementStatusLabel} from './user-requirements.ts';
-import {complianceLabels, userComplianceLabel} from './application/user-compliance.ts';
+import {complianceLabels, userComplianceLabel, userIsOnlyUnderException} from './application/user-compliance.ts';
 
 function safeCsv(value: string) {
   // One line per cell, like oneLineText, but whole: that helper caps text at 500 characters for messages, and an
@@ -67,7 +67,7 @@ export function csvRows(
         const rawStatus = statusFor(user, kind);
         if (state !== 'all' && rawStatus !== state) return;
         const system = systemsById.get(user.systemId),
-          exception = user.disabled ? undefined : exceptionFor(user, kind, asOf);
+          exception = user.disabled ? undefined : gapExceptionFor(user, kind, asOf);
         rows.push([
           user.last,
           user.first,
@@ -107,7 +107,7 @@ export {complianceLabels as csvCompliance} from './application/user-compliance.t
 /** One requirement's plain-language status for the directory export, and whether it counts as met. */
 function requirementCell(user: UserRecord, kind: string, asOf: Date) {
   const status = directoryStatusFor(user, kind, asOf),
-    exception = user.disabled ? undefined : exceptionFor(user, kind, asOf);
+    exception = user.disabled ? undefined : gapExceptionFor(user, kind, asOf);
   const overdueDays = status === 'Overdue' ? daysOverdueFor(user, kind, asOf) : 0,
     dueDays = status === 'Due Within 30 Days' ? (daysUntilDueFor(user, kind, asOf) ?? 0) : 0;
   const text =
@@ -133,6 +133,7 @@ function requirementCell(user: UserRecord, kind: string, asOf: Date) {
  * The User Directory export: one row per user, with Compliance first so it can
  * be filtered in Excel, the requirements that need action, and one column per
  * requirement. The rows are the users already shown by the directory filters.
+ * "Only under exception" is last, so the earlier columns keep their positions.
  */
 export function filteredDirectoryCsvRows(users: UserRecord[], system: SystemRecord, asOf: Date) {
   const columns = artifactKinds.filter(kind => users.some(user => requiredKinds(user).includes(kind)));
@@ -155,16 +156,20 @@ export function filteredDirectoryCsvRows(users: UserRecord[], system: SystemReco
       'Identity source',
       'Organization source',
       'Official email source',
-      'Account type source'
+      'Account type source',
+      'Only under exception'
     ]
   ];
-  let notCompliant = 0;
+  let notCompliant = 0,
+    onlyUnderException = 0;
   for (const user of users) {
     const required = requiredKinds(user),
       cells = new Map(required.map(kind => [kind, requirementCell(user, kind, asOf)])),
       unmet = required.filter(kind => !cells.get(kind)!.met);
     const compliance = userComplianceLabel(user, asOf);
+    const exceptedOnly = userIsOnlyUnderException(user, asOf);
     if (compliance === complianceLabels.notCompliant) notCompliant++;
+    if (exceptedOnly) onlyUnderException++;
     rows.push([
       compliance,
       user.last,
@@ -183,9 +188,10 @@ export function filteredDirectoryCsvRows(users: UserRecord[], system: SystemReco
       source(user, 'identity'),
       source(user, 'organization'),
       source(user, 'officialEmail'),
-      source(user, 'accountType')
+      source(user, 'accountType'),
+      user.disabled ? '' : exceptedOnly ? 'Yes' : 'No'
     ]);
   }
   // The byte-order mark lets Excel open names with accents correctly.
-  return {rowCount: rows.length - 1, notCompliant, csv: '﻿' + render(rows)};
+  return {rowCount: rows.length - 1, notCompliant, onlyUnderException, csv: '﻿' + render(rows)};
 }

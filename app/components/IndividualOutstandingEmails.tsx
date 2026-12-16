@@ -51,8 +51,8 @@ export function IndividualOutstandingEmails({
       <p className="hint">
         Prepares one Outlook draft per user listing every requirement that is missing, overdue, or due within 30 days,
         with the needed forms attached. Drafts open one at a time for review; nothing is sent automatically. Each is
-        audited and noted in the User Record. Items under an active exception are left out. Users in an organization
-        emailed as a group get its notice instead.
+        audited and noted in the User Record. Missing or overdue items under an active exception are left out. Users in
+        an organization emailed as a group get its notice instead.
       </p>
       {ready.length ? (
         <>

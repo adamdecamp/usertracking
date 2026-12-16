@@ -110,7 +110,10 @@ test('the User Record leads with next steps, the read-only banner offers the swi
   const page = readPageSource(),
     header = read('app/components/OperatorDashboardHeader.tsx'),
     modal = read('app/components/AccessibleModal.tsx');
-  assert.match(page, /<UserNextStepsPanel user=\{draft\}\/><UserOrganizationContacts/);
+  assert.match(
+    page,
+    /<UserNextStepsPanel user=\{draft\} organizationNotice=\{!!noticePolicy\}\/><UserOrganizationContacts/
+  );
   assert.match(
     header,
     /props\.onSwitchAccess&&<button type="button" className="secondary" disabled=\{props\.switchAccessDisabled\} onClick=\{props\.onSwitchAccess\}>Switch to Full Access<\/button>/

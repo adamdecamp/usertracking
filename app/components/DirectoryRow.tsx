@@ -1,6 +1,6 @@
 import {memo} from 'react';
 import type {UserRecord} from '../domain/tracker-models';
-import {daysOverdueFor, daysUntilDueFor, exceptionFor, statusFor} from '../user-status-utils';
+import {daysOverdueFor, daysUntilDueFor, gapExceptionFor, statusFor} from '../user-status-utils';
 import {requirementAppliesToUser} from '../user-requirements';
 import {calendarDateLabel} from '../compliance-time-zone';
 import {ComplianceBadge} from './ComplianceBadge';
@@ -73,7 +73,7 @@ export const DirectoryRow = memo(function DirectoryRow({
             </td>
           );
         const status = statusFor(u, kind, asOf),
-          exception = u.disabled ? undefined : exceptionFor(u, kind, asOf);
+          exception = u.disabled ? undefined : gapExceptionFor(u, kind, asOf);
         return (
           <td key={kind}>
             <Status

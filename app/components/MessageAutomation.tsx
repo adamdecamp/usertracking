@@ -8,7 +8,7 @@ import {IndividualOutstandingEmails} from './IndividualOutstandingEmails';
 import {detailedErrorMessage, errorDetail} from '../error-utils';
 import {artifactKinds} from '../filename-utils';
 import {calendarDateLabel} from '../compliance-time-zone';
-import {exceptionFor, isDueWithin30Days, requiredKinds, statusFor} from '../user-status-utils';
+import {gapExceptionFor, isDueWithin30Days, requiredKinds, statusFor} from '../user-status-utils';
 import {
   availableNotificationKinds,
   groupOutstandingNotificationBody,
@@ -185,7 +185,7 @@ export function MessageAutomation({
             ? isDueWithin30Days(u, selectedKind, asOf)
             : statusFor(u, selectedKind, asOf) === state)
       ),
-      excepted = new Set(matching.filter(user => !!exceptionFor(user, selectedKind, asOf))),
+      excepted = new Set(matching.filter(user => !!gapExceptionFor(user, selectedKind, asOf))),
       exempt = matching.filter(user => excepted.has(user)),
       policies = systemsById.get(sys)?.organizationNoticePolicies ?? [],
       actionable = matching.filter(user => !excepted.has(user)).map(user => ({user})),
@@ -510,7 +510,7 @@ export function MessageAutomation({
           <p className="hint">
             Prepares BCC drafts to every user with {stateDescription} {selectedKind} under the filters above, in batches
             with the system name in each subject. Each draft is noted in the audit log and on each user’s record until
-            that record is updated. Users with an active temporary exception are left out.
+            that record is updated. Users whose missing or overdue item is under an active exception are left out.
             {templateType ? ` Each draft has Template/${templateFilename} attached.` : ''}
           </p>
           <div className="message-summary" aria-live="polite">
@@ -668,7 +668,7 @@ export function MessageAutomation({
               </article>
             ))}
             {exempt.map(user => {
-              const item = exceptionFor(user, selectedKind, asOf)!;
+              const item = gapExceptionFor(user, selectedKind, asOf)!;
               return (
                 <article className="exempt" key={`exception:${selectedKind}:${user.systemId}:${user.id}`}>
                   <div>
