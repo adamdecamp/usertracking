@@ -262,7 +262,7 @@ test('Cancel Request asks inline with the effect, takes the keyboard to the reas
 test('the start form and the batch review take the window’s place, and the keyboard follows them in and out', () => {
   assert.match(list, /formOpen=!!draft\|\|!!receivedBatch/);
   assert.match(list, /\{!formOpen&&<div className="directory-actions">/);
-  assert.match(list, /\{!formOpen&&<div className=\{panes\?'saar-panes':undefined\}>/);
+  assert.match(list, /\{canWrite&&!formOpen&&<div className=\{panes\?'saar-panes':undefined\}>/);
   assert.match(
     list,
     /if\(formOpen\)\{const form=startForm\.current\?\?batchForm\.current;form\?\.querySelector<HTMLElement>\('select, input, textarea'\)\?\.focus\(\);/

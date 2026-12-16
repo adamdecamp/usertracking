@@ -401,6 +401,11 @@ export default function Guide() {
           <b>Check Filed SAARs</b>.
         </p>
         <p>
+          Read-Only Access shows status only: one line with how many open requests are at each stage, and a table of
+          each person&apos;s Organization, status and <b>Days at Stage</b>. <b>Show closed and cancelled</b> adds the
+          requests that have ended.
+        </p>
+        <p>
           Beside each SAAR <b>To</b> or <b>Account Creator Email</b> field, <b>Organization contacts</b> lists that
           organization&apos;s group emails, distribution lists and other contacts with an email address; choosing one
           fills in the field, which you can still edit. The list is not shown for an organization with no contact email

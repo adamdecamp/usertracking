@@ -430,7 +430,7 @@ test('SAAR Requests takes several received SAARs at once and offers one account-
   );
   assert.match(list, /\{canWrite&&receivedBatch&&<SaarBatchIntake /);
   // The account creation drafts are in the overview, which the batch review replaces while it is open.
-  assert.match(list, /\{!formOpen&&<div className=\{panes\?'saar-panes':undefined\}>/);
+  assert.match(list, /\{canWrite&&!formOpen&&<div className=\{panes\?'saar-panes':undefined\}>/);
   assert.match(list, /\{templates&&<SaarAccountCreationDrafts accountCreation=\{accountCreation\} /);
   const drafts = readSource(new URL('../app/components/useSaarAccountCreation.ts', import.meta.url), 'utf8');
   assert.match(
