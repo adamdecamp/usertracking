@@ -114,16 +114,19 @@ export function preferCommittedNamesake<T>(
 }
 
 /**
- * Adds a SAAR gate row unless a row with its id is already listed, so the first file wins. The exception is a re-sent
- * X.pdf flagged as a committed namesake: it replaces a row for the recorded X.pdf.zip itself (case ignored), so the ZIP
- * cannot hide the PDF, as preferCommittedNamesake does for the existing-user gate.
+ * Adds a SAAR gate row unless a row with its id is already listed, so the first file wins. Two exceptions replace the
+ * listed row: a row for the same file (the required-document pass runs first and lists a bare row without the SAAR's
+ * roles, Official Email, affiliations and provenance, which would otherwise wait for the next Sync), and a re-sent
+ * X.pdf flagged as a committed namesake, which replaces a row for the recorded X.pdf.zip itself (case ignored), so the
+ * ZIP cannot hide the PDF, as preferCommittedNamesake does for the existing-user gate.
  */
 export function addSaarCandidate(candidates: SyncCandidate[], row: SyncCandidate) {
   const index = candidates.findIndex(candidate => candidate.id === row.id);
   if (index < 0) candidates.push(row);
   else if (
-    row.committedNamesake &&
-    candidates[index]?.filename.toLowerCase() === row.committedNamesake.recordedFilename.toLowerCase()
+    candidates[index]?.path === row.path ||
+    (row.committedNamesake &&
+      candidates[index]?.filename.toLowerCase() === row.committedNamesake.recordedFilename.toLowerCase())
   )
     candidates[index] = row;
 }

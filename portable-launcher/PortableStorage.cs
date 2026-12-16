@@ -890,9 +890,9 @@ internal sealed partial class PortableStorage : IDisposable
     public string StageOutlookTemplateAttachment(string systemId, string templateType)
     {
         string source;
-        // The system's blank DD 2875 is read only after its SHA-256 still matches the one recorded at setup.
+        // The system's default DD 2875 is read only after its SHA-256 still matches the one recorded at setup.
         if (String.Equals(templateType, "saar-form", StringComparison.Ordinal))
-            return StageOutlookAttachmentBytes(ReadSaarFile(systemId, null, null), SaarFormFilename);
+            return StageSaarFormAttachment(systemId);
         if (String.Equals(templateType, "8140-qualification-memo", StringComparison.Ordinal))
             source = Resolve8140QualificationMemoTemplate(systemId);
         else if (String.Equals(templateType, "user-agreement", StringComparison.Ordinal))

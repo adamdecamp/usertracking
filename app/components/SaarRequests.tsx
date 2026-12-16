@@ -1,7 +1,7 @@
 'use client';
 
 import {Fragment, useEffect, useMemo, useRef, useState} from 'react';
-import {readSaarFormStatus, type SaarFormRequest} from '../application/saar-form-setup';
+import {readSaarTemplates, type SaarFormRequest} from '../application/saar-form-setup';
 import {ingestedSaarCandidates, linkIngestedSaars, saarRequestUser} from '../application/saar-ingest-link';
 import {readReceivedSaar, startFromReceivedSaar, type ReceivedSaar} from '../application/saar-received';
 import {
@@ -23,7 +23,6 @@ import {
 } from '../application/saar-batch-intake';
 import {SaarAccountCreationDrafts} from './SaarAccountCreationDrafts';
 import {SaarBatchIntake} from './SaarBatchIntake';
-import {readSaarFormFields} from '../saar-form-utils';
 import {SaarRequestActions} from './SaarRequestActions';
 import {
   cancelSaarRequest,
@@ -40,7 +39,8 @@ import {
   type SaarDesignationCode,
   type SaarRequest
 } from '../domain/saar-requests';
-import {saarStageLabels, type SaarFieldMap} from '../domain/saar-stages';
+import {saarStageLabels} from '../domain/saar-stages';
+import {saarTemplateProblemText, type SaarTemplateSet} from '../domain/saar-templates';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
 import {StatusLine} from './StatusLine';
 import {useMarkSaved} from './AccessibleModal';
@@ -93,8 +93,10 @@ export function SaarRequests({
   closeAfterFiling,
   onCloseAfterFilingUsed
 }: SaarRequestsProps) {
-  const [map, setMap] = useState<SaarFieldMap>(),
+  // Every usable DD 2875 template; absent until at least one is set up, which gates the SAAR file buttons.
+  const [templates, setTemplates] = useState<SaarTemplateSet>(),
     [formProblem, setFormProblem] = useState(''),
+    [templateProblems, setTemplateProblems] = useState<string[]>([]),
     latestSend = useRef(send);
   useEffect(() => {
     latestSend.current = send;
@@ -103,14 +105,20 @@ export function SaarRequests({
     let active = true;
     const send = latestSend.current;
     if (!send || !canWrite) return;
-    readSaarFormStatus(send).then(
-      status => {
+    // One stored template is matched by its map alone, so its blank is not downloaded here.
+    readSaarTemplates(send, {readSingleBlank: false}).then(
+      read => {
         if (!active) return;
-        if (status.configured) setMap(status.map);
-        else
+        const problems = read.problems.map(saarTemplateProblemText);
+        if (read.templates.length) {
+          setTemplates({templates: read.templates, defaultId: read.defaultId});
+          setTemplateProblems(problems);
+        } else
           setFormProblem(
-            status.problem ??
+            [
+              ...problems,
               "Set up this system's DD 2875 form in System Tools > DD 2875 Form to route SAARs and read returned copies."
+            ].join(' ')
           );
       },
       caught => {
@@ -141,7 +149,7 @@ export function SaarRequests({
   const pickReturned = (list: FileList | null) => {
     const files = [...(list ?? [])];
     if (returnedInput.current) returnedInput.current.value = '';
-    if (!files.length || !send || !map) return;
+    if (!files.length || !send || !templates) return;
     void (async () => {
       setBusy(true);
       setError('');
@@ -153,7 +161,7 @@ export function SaarRequests({
         const read = await Promise.all(
           files.map(async file => ({name: file.name, bytes: new Uint8Array(await file.arrayBuffer())}))
         );
-        const result = await addReturnedSaars(send, read, requests, map, {
+        const result = await addReturnedSaars(send, read, requests, templates, {
           now: () => now().toISOString(),
           actor,
           onApplied: (next, audit) => onSave(next, audit)
@@ -256,7 +264,7 @@ export function SaarRequests({
     );
   };
   const linkIngested = async (announceNothing: boolean) => {
-    if (!send || !readEvidence || !map || !canWrite) return;
+    if (!send || !readEvidence || !templates || !canWrite) return;
     if (!ingestedSaarCandidates(requests, users, system.id).length) {
       if (announceNothing) setMessage('No new filed SAARs match an open request.');
       return;
@@ -270,7 +278,7 @@ export function SaarRequests({
         requests,
         users,
         systemId: system.id,
-        map,
+        templates,
         readEvidence,
         now,
         actor,
@@ -286,13 +294,13 @@ export function SaarRequests({
   };
   const pickReceived = (file: File | undefined) => {
     if (receivedInput.current) receivedInput.current.value = '';
-    if (!file || !map) return;
+    if (!file || !templates) return;
     void (async () => {
       setBusy(true);
       setError('');
       setMessage('');
       try {
-        const read = await readReceivedSaar(new Uint8Array(await file.arrayBuffer()), map, {
+        const read = await readReceivedSaar(new Uint8Array(await file.arrayBuffer()), templates, {
           users,
           systemId: system.id,
           organizations
@@ -322,7 +330,7 @@ export function SaarRequests({
       return;
     }
     if (receivedInput.current) receivedInput.current.value = '';
-    if (!map) return;
+    if (!templates) return;
     void (async () => {
       setBusy(true);
       setError('');
@@ -334,7 +342,9 @@ export function SaarRequests({
         const read = await Promise.all(
           files.map(async file => ({name: file.name, bytes: new Uint8Array(await file.arrayBuffer())}))
         );
-        setReceivedBatch(await readReceivedSaarBatch(read, map, {users, systemId: system.id, organizations, requests}));
+        setReceivedBatch(
+          await readReceivedSaarBatch(read, templates, {users, systemId: system.id, organizations, requests})
+        );
       } catch (caught) {
         setError(failure(caught, 'The received SAARs could not be read.'));
       } finally {
@@ -343,13 +353,13 @@ export function SaarRequests({
     })();
   };
   const startBatch = (rows: ReceivedSaarRow[]) => {
-    if (!send || !map) return;
+    if (!send || !templates) return;
     void (async () => {
       setBusy(true);
       setError('');
       setMessage('');
       try {
-        const result = await startReceivedSaarBatch(send, rows, map, requests, {
+        const result = await startReceivedSaarBatch(send, rows, requests, {
           newId,
           now: () => now().toISOString(),
           actor,
@@ -395,12 +405,12 @@ export function SaarRequests({
   const start = async () => {
     if (!candidate) return;
     if (received) {
-      if (!send || !map) return;
+      if (!send || !templates) return;
       setBusy(true);
       setError('');
       setMessage('');
       try {
-        const result = await startFromReceivedSaar(send, candidate, received, map, requests, {
+        const result = await startFromReceivedSaar(send, candidate, received, requests, {
           id: newId(),
           now: today.toISOString(),
           actor,
@@ -458,7 +468,7 @@ export function SaarRequests({
   };
   // One save at a time as the window opens: close the request just filed, otherwise link ingested SAARs, so neither overwrites the other.
   useEffect(() => {
-    if (!map || linkedOnOpen.current) return;
+    if (!templates || linkedOnOpen.current) return;
     linkedOnOpen.current = true;
     const filed = closeAfterFiling ? requests.find(item => item.id === closeAfterFiling) : undefined;
     if (closeAfterFiling) onCloseAfterFilingUsed?.();
@@ -473,7 +483,8 @@ export function SaarRequests({
     setMessage('');
     try {
       const bytes = await readSaarCopy(send, request, copy.filename),
-        fields = await readSaarFormFields(bytes).catch(() => undefined);
+        // Off the page thread: the handoff name uses the Part IV Created By date, which may need the form's printed labels.
+        fields = await (await import('../pdf-check-client')).readSaarFieldsOffThread(bytes).catch(() => undefined);
       onFileCompletedSaar(
         request.id,
         saarRequestUser(request, users, system.id)?.id,
@@ -519,6 +530,11 @@ export function SaarRequests({
       {canWrite && send && formProblem && (
         <p className="hint" id="saar-form-problem">
           {formProblem}
+        </p>
+      )}
+      {canWrite && send && templateProblems.length > 0 && (
+        <p className="hint">
+          Some DD 2875 templates have a problem (see System Tools &gt; DD 2875 Form): {templateProblems.join(' ')}
         </p>
       )}
       <StatusLine className="hint" message={message} />
@@ -568,20 +584,20 @@ export function SaarRequests({
               type="file"
               accept="application/pdf,.pdf"
               aria-label="Start from Received SAAR"
-              disabled={busy || !map}
+              disabled={busy || !templates}
               multiple
               hidden
               onChange={event => pickReceivedFiles(event.target.files)}
             />
             <button
               type="button"
-              disabled={busy || !map}
+              disabled={busy || !templates}
               title={
-                map
+                templates
                   ? 'Choose one or more SAARs that reached you signed; several open a review of all of them'
                   : 'Set up the DD 2875 form in System Tools first'
               }
-              aria-describedby={!map && formProblem ? 'saar-form-problem' : undefined}
+              aria-describedby={!templates && formProblem ? 'saar-form-problem' : undefined}
               onClick={() => receivedInput.current?.click()}
             >
               Start from Received SAAR…
@@ -596,19 +612,19 @@ export function SaarRequests({
               accept="application/pdf,.pdf"
               multiple
               aria-label="Add Returned SAARs"
-              disabled={busy || !map}
+              disabled={busy || !templates}
               hidden
               onChange={event => pickReturned(event.target.files)}
             />
             <button
               type="button"
-              disabled={busy || !map}
+              disabled={busy || !templates}
               title={
-                map
+                templates
                   ? 'Choose one or more signed SAARs; each goes to the open request with its email'
                   : 'Set up the DD 2875 form in System Tools first'
               }
-              aria-describedby={!map && formProblem ? 'saar-form-problem' : undefined}
+              aria-describedby={!templates && formProblem ? 'saar-form-problem' : undefined}
               onClick={() => returnedInput.current?.click()}
             >
               Add Returned SAARs…
@@ -616,7 +632,7 @@ export function SaarRequests({
           </>
         )}
         {canWrite && send && readEvidence && (
-          <button type="button" disabled={busy || !map} onClick={() => void linkIngested(true)}>
+          <button type="button" disabled={busy || !templates} onClick={() => void linkIngested(true)}>
             Check Filed SAARs
           </button>
         )}
@@ -893,11 +909,11 @@ export function SaarRequests({
           formRef={batchForm}
         />
       )}
-      {canWrite && send && map && !receivedBatch && (
+      {canWrite && send && templates && !receivedBatch && (
         <SaarAccountCreationDrafts
           requests={requests}
           send={send}
-          map={map}
+          templates={templates}
           contacts={system.organizationContacts ?? []}
           systemName={system.name}
           systemOrganization={system.organization}
@@ -1065,7 +1081,7 @@ export function SaarRequests({
                       <SaarRequestActions
                         request={request}
                         send={send}
-                        map={map}
+                        templates={templates}
                         contacts={system.organizationContacts ?? []}
                         noticePolicies={system.organizationNoticePolicies ?? []}
                         systemName={system.name}

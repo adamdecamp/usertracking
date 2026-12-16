@@ -149,20 +149,45 @@ export function saarAccountMetadata(role: 'General' | 'Privileged', privilegedTy
   return {roles, privilegedTypes: types};
 }
 
+const saarAccountRoleOrder = ['General', 'Privileged'];
+
+/**
+ * The account a verified SAAR leaves on a user record. Sync only adds: a role or privileged type the SAAR names that
+ * the record lacks is added, and every role and type already on the record is kept. A record that already holds the
+ * SAAR's role and type is unchanged, so a user with both roles, or several privileged types, is never collapsed to the
+ * one role and type in the SAAR filename.
+ */
+export function saarAccountMetadataUpdate(
+  user: {roles: Iterable<string>; privilegedTypes: Iterable<string>},
+  roles: Iterable<string>,
+  privilegedTypes: Iterable<string>
+) {
+  const currentRoles = Array.from(user.roles),
+    currentTypes = normalizePrivilegedTypes(user.privilegedTypes),
+    addedRoles = Array.from(new Set(roles)).filter(role => !currentRoles.includes(role)),
+    nextRoles = addedRoles.length
+      ? [...currentRoles, ...addedRoles].sort(
+          (left, right) =>
+            (saarAccountRoleOrder.indexOf(left) + 1 || 99) - (saarAccountRoleOrder.indexOf(right) + 1 || 99)
+        )
+      : currentRoles,
+    addedTypes = nextRoles.includes('Privileged')
+      ? normalizePrivilegedTypes(privilegedTypes).filter(type => !currentTypes.includes(type))
+      : [];
+  return {
+    roles: nextRoles,
+    privilegedTypes: [...currentTypes, ...addedTypes],
+    changed: addedRoles.length > 0 || addedTypes.length > 0
+  };
+}
+
 export function saarAccountMetadataChanged(
   user: {roles: Iterable<string>; privilegedTypes: Iterable<string>},
   role: 'General' | 'Privileged',
   privilegedTypes: Iterable<string>
 ) {
-  const detected = saarAccountMetadata(role, privilegedTypes),
-    currentRoles = Array.from(user.roles),
-    currentTypes = normalizePrivilegedTypes(user.privilegedTypes);
-  return (
-    currentRoles.length !== 1 ||
-    currentRoles[0] !== role ||
-    currentTypes.length !== detected.privilegedTypes.length ||
-    currentTypes.some(value => !detected.privilegedTypes.includes(value))
-  );
+  const detected = saarAccountMetadata(role, privilegedTypes);
+  return saarAccountMetadataUpdate(user, detected.roles, detected.privilegedTypes).changed;
 }
 
 function disabledDateFromHistory(user: ReactivationEvidenceUser) {

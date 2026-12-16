@@ -19,6 +19,7 @@ import {
 import {saarStageLabels, type SaarFieldMap} from '../app/domain/saar-stages.ts';
 import type {UserRecord} from '../app/domain/tracker-models.ts';
 import {elementAt} from './support/defined.ts';
+import {oneSaarTemplate} from './support/saar-templates.ts';
 
 const actor = 'Synthetic Operator',
   started = '2026-12-01T15:00:00.000Z';
@@ -38,6 +39,7 @@ const map: SaarFieldMap = {
   isso: signatureNames[4],
   accountCreated: signatureNames[5]
 };
+const templates = oneSaarTemplate(map);
 const receivedSigned = signatureNames.slice(0, 3);
 const user = (id: string, email: string, extra: Partial<UserRecord> = {}): UserRecord => ({
   id,
@@ -106,7 +108,7 @@ test('a received SAAR is read for the person and the stages already signed, read
     email: 'Ana.Rivera@example.test',
     designation: 'Civilian'
   });
-  const read = await readReceivedSaar(bytes, map, {users: [], systemId: 'sys', organizations: ['Example Org']});
+  const read = await readReceivedSaar(bytes, templates, {users: [], systemId: 'sys', organizations: ['Example Org']});
   assert.deepEqual(
     read.person,
     {
@@ -128,7 +130,7 @@ test('a received SAAR is read for the person and the stages already signed, read
       organization: 'Partner Division',
       email: 'ana.rivera@example.test'
     }),
-    map,
+    templates,
     {users: [], systemId: 'sys', organizations: ['Example Org']}
   );
   assert.equal(unknownOrg.person.organization, '', 'an organization RAPTOR does not know is never guessed');
@@ -141,7 +143,7 @@ test("a received SAAR for an existing user takes the user's record, and one RAPT
     email: 'li.chen@example.test',
     designation: 'Contractor'
   });
-  const read = await readReceivedSaar(bytes, map, {
+  const read = await readReceivedSaar(bytes, templates, {
     users: [user('u-2', 'LI.CHEN@example.test'), user('u-9', 'li.chen@example.test', {systemId: 'other'})],
     systemId: 'sys',
     organizations: []
@@ -156,7 +158,7 @@ test("a received SAAR for an existing user takes the user's record, and one RAPT
     designation: 'CTR'
   });
   await assert.rejects(
-    readReceivedSaar(await makeSaar(receivedSigned, {name: 'Chen, Li'}), map, {
+    readReceivedSaar(await makeSaar(receivedSigned, {name: 'Chen, Li'}), templates, {
       users: [],
       systemId: 'sys',
       organizations: []
@@ -166,10 +168,10 @@ test("a received SAAR for an existing user takes the user's record, and one RAPT
   await assert.rejects(
     readReceivedSaar(
       await makeSaar([], {email: 'x@example.test'}),
-      {...map, isso: 'Not On This Form'},
+      oneSaarTemplate({...map, isso: 'Not On This Form'}),
       {users: [], systemId: 'sys', organizations: []}
     ),
-    /not this system's DD 2875/
+    /does not match any of this system's DD 2875 templates \(DD 2875 \(first template\): missing "Not On This Form"\)/
   );
 });
 
@@ -181,7 +183,7 @@ test('starting from a received SAAR keeps it as the first copy and waits on the 
       designation: 'Civilian'
     }),
     hash = await sha256Bytes(bytes);
-  const read = await readReceivedSaar(bytes, map, {users: [], systemId: 'sys', organizations: ['Example Org']});
+  const read = await readReceivedSaar(bytes, templates, {users: [], systemId: 'sys', organizations: ['Example Org']});
   const sent: string[] = [],
     send = async (action: string) => {
       sent.push(action);
@@ -195,7 +197,7 @@ test('starting from a received SAAR keeps it as the first copy and waits on the 
     privilegedTypes: [],
     justification: 'As stated in Block 13 of the received SAAR.'
   };
-  const result = await startFromReceivedSaar(send, input, read, map, [], {
+  const result = await startFromReceivedSaar(send, input, read, [], {
     id: 'req-r',
     now: started,
     actor,
@@ -221,7 +223,7 @@ test('starting from a received SAAR keeps it as the first copy and waits on the 
   );
   assert.deepEqual(decodeSaarRequests([result.request]), [result.request]);
   await assert.rejects(
-    startFromReceivedSaar(send, input, read, map, [result.request], {
+    startFromReceivedSaar(send, input, read, [result.request], {
       id: 'req-2',
       now: started,
       actor,
@@ -230,7 +232,7 @@ test('starting from a received SAAR keeps it as the first copy and waits on the 
     /already has an open SAAR request\. Add this PDF to that request with Add Returned Copy/
   );
   await assert.rejects(
-    startFromReceivedSaar(send, {...input, person: {...input.person, email: 'other@example.test'}}, read, map, [], {
+    startFromReceivedSaar(send, {...input, person: {...input.person, email: 'other@example.test'}}, read, [], {
       id: 'req-3',
       now: started,
       actor,
@@ -321,7 +323,7 @@ test('Full Access starts from a received SAAR and sends for account creation in 
     actions = readSource(new URL('../app/components/SaarRequestActions.tsx', import.meta.url), 'utf8');
   assert.match(
     list,
-    /\{canWrite&&send&&!draft&&<><input ref=\{receivedInput\} type="file"[^>]*aria-label="Start from Received SAAR" disabled=\{busy\|\|!map\}[\s\S]*?\/><button type="button" disabled=\{busy\|\|!map\}[\s\S]*?onClick=\{\(\)=>receivedInput\.current\?\.click\(\)\}>Start from Received SAAR…<\/button><\/>\}/
+    /\{canWrite&&send&&!draft&&<><input ref=\{receivedInput\} type="file"[^>]*aria-label="Start from Received SAAR" disabled=\{busy\|\|!templates\}[\s\S]*?\/><button type="button" disabled=\{busy\|\|!templates\}[\s\S]*?onClick=\{\(\)=>receivedInput\.current\?\.click\(\)\}>Start from Received SAAR…<\/button><\/>\}/
   );
   for (const source of [
     list,
