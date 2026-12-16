@@ -67,6 +67,13 @@ import {storeEvidenceArtifact, validateManualEvidenceSelection} from '../evidenc
 import {baseKinds, showOperationalError, uid, validEmail} from '../page-helpers';
 import {baseRequirementKinds} from '../user-requirements';
 import {StatusLine} from './StatusLine';
+import {readSaarFile} from '../application/saar-reader';
+import {
+  userRecordSaarDifferenceNote,
+  userRecordSaarDifferences,
+  userRecordSaarRefusal,
+  userRecordSubmitSaarRefusal
+} from '../application/user-record-saar';
 
 export function UserModal({
   user,
@@ -127,6 +134,8 @@ export function UserModal({
     [statusChange, setStatusChange] = useState(false),
     [saar, setSaar] = useState<File | null>(null),
     [saarSource, setSaarSource] = useState<ManualEvidenceSource | null>(null),
+    // The change record note for a chosen SAAR whose form differs from the record and that the operator confirmed.
+    [saarNotes, setSaarNotes] = useState<{row?: string; updated?: string}>({}),
     [accessOverride, setAccessOverride] = useState(false),
     [accessOverrideComment, setAccessOverrideComment] = useState(''),
     [uploads, setUploads] = useState<Record<string, File>>({}),
@@ -292,9 +301,36 @@ export function UserModal({
       })
     });
   }
+  /**
+   * Reads a chosen SAAR the way Add User does and refuses one that cannot be used. A SAAR whose form names someone
+   * other than the record is used only after the operator confirms it; the note for the change record is returned, or
+   * undefined when the operator cancels.
+   */
+  async function checkChosenSaar(file: File, disabling: boolean) {
+    const read = await readSaarFile(file),
+      refusal = userRecordSaarRefusal(file.name, read, disabling);
+    if (refusal) throw new InputError(refusal);
+    const differences = userRecordSaarDifferences(draft, read);
+    if (
+      differences.length &&
+      !(await requestConfirmation({
+        title: 'SAAR Differs from the User Record',
+        summary: `The selected SAAR does not match ${draft.last}, ${draft.first}. Use it for this record only if it is this user's SAAR. The difference is written in the change record.`,
+        items: differences,
+        confirmLabel: 'Use This SAAR'
+      }))
+    )
+      return undefined;
+    return userRecordSaarDifferenceNote(differences);
+  }
   async function selectEvidenceUpload(kind: string, file: File) {
     try {
       const {pdfName} = await validateManualEvidenceSelection(draft, kind, file);
+      if (kind === 'SAAR') {
+        const note = await checkChosenSaar(file, false);
+        if (note === undefined) return;
+        setSaarNotes(current => ({...current, row: note}));
+      }
       setUploads(current => ({...current, [kind]: file}));
       setUploadSources(current => ({...current, [kind]: {filename: file.name, pdfName}}));
     } catch (error) {
@@ -332,7 +368,11 @@ export function UserModal({
   });
   async function selectUpdatedSaar(file: File) {
     try {
-      const {pdfName} = await validateManualEvidenceSelection(draft, 'SAAR', file, statusChange && !user.disabled);
+      const disabling = statusChange && !user.disabled,
+        {pdfName} = await validateManualEvidenceSelection(draft, 'SAAR', file, disabling),
+        note = await checkChosenSaar(file, disabling);
+      if (note === undefined) return;
+      setSaarNotes(current => ({...current, updated: note}));
       setSaar(file);
       setSaarSource({filename: file.name, pdfName});
       setAccessOverride(false);
@@ -609,6 +649,16 @@ export function UserModal({
       );
       return;
     }
+    const saarRefusal = userRecordSubmitSaarRefusal({
+      user: stored,
+      statusChange,
+      updatedSaar: saar ? {filename: saar.name, storedAs: saarTarget} : undefined,
+      rowSaar: uploads.SAAR ? {filename: uploads.SAAR.name, storedAs: uploadTargets.SAAR} : undefined
+    });
+    if (saarRefusal) {
+      notify(saarRefusal, 'warning', 'Check the Selected SAAR');
+      return;
+    }
     if (
       (statusChange || modify) &&
       !(await requestConfirmation({
@@ -684,10 +734,17 @@ export function UserModal({
           (emailAdded && !statusChange && !modify && !hasDirectUploads
             ? 'Official Email added to a record where the SAAR parser did not recover it.'
             : 'Evidence updated'),
+        // The confirmed difference of the SAAR that is stored: the Updated SAAR when one is chosen, else the row SAAR.
+        saarNote = (saar ? saarNotes.updated : uploads.SAAR ? saarNotes.row : '') ?? '',
         recordDescription = oneLine(
-          overrideUsed
-            ? `${baseDescription}; Access change override justification: ${overrideJustification}`
-            : baseDescription
+          [
+            overrideUsed
+              ? `${baseDescription}; Access change override justification: ${overrideJustification}`
+              : baseDescription,
+            saarNote
+          ]
+            .filter(Boolean)
+            .join('; ')
         ),
         record: ChangeRecord = {
           timestamp: new Date().toISOString(),
