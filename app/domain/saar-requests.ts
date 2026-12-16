@@ -216,15 +216,15 @@ function decodeRequest(value: unknown): SaarRequest | undefined {
     privilegedTypes: [...value.privilegedTypes] as string[],
     justification: value.justification,
     ...(delegatedTo ? {delegatedTo} : {}),
-    stage: value.stage as SaarRequestStage,
+    stage: value.stage,
     stageSince: value.stageSince,
     copies: copies as SaarRequestCopy[],
     drafts: drafts as SaarRequestDraft[],
     status: value.status as SaarRequestStatus,
-    ...(value.ended !== undefined ? {ended: value.ended as string} : {}),
-    ...(value.endedBy !== undefined ? {endedBy: value.endedBy as string} : {}),
-    ...(value.endReason !== undefined ? {endReason: value.endReason as string} : {}),
-    ...(value.closedArtifact !== undefined ? {closedArtifact: value.closedArtifact as string} : {})
+    ...(value.ended !== undefined ? {ended: value.ended} : {}),
+    ...(value.endedBy !== undefined ? {endedBy: value.endedBy} : {}),
+    ...(value.endReason !== undefined ? {endReason: value.endReason} : {}),
+    ...(value.closedArtifact !== undefined ? {closedArtifact: value.closedArtifact} : {})
   };
 }
 
@@ -243,12 +243,12 @@ export function decodeSaarRequests(value: unknown): SaarRequest[] | undefined {
 }
 
 export type NewSaarRequest = {
-  userId?: string;
+  userId?: string | undefined;
   person: SaarRequestPerson;
   accountType: SaarAccountType;
   privilegedTypes: string[];
   justification: string;
-  delegatedTo?: SaarDelegation;
+  delegatedTo?: SaarDelegation | undefined;
 };
 
 const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim();

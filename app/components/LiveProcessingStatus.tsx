@@ -3,7 +3,7 @@
 import {useSyncExternalStore} from 'react';
 import type {ThrottledValue} from '../throttled-value';
 import {OperationHistory, type OperationHistoryEntry} from './OperationHistory';
-import {ProcessingPanel, type ProcessingStatus} from './ProcessingPanel';
+import {ProcessingPanel, processingAnnouncement, type ProcessingStatus} from './ProcessingPanel';
 
 /**
  * The progress panel and Recent Activity, fed by their own fast-updating source so a running Sync
@@ -23,6 +23,10 @@ export function LiveProcessingStatus({
   const status = useSyncExternalStore(source.subscribe, source.get, source.get);
   return (
     <>
+      {/* Always rendered, so screen readers hear the first stage too; it changes only with the stage or outcome. */}
+      <p className="visually-hidden" aria-live="polite">
+        {processingAnnouncement(status)}
+      </p>
       {status && <ProcessingPanel status={status} onDismiss={onDismiss} />}
       <OperationHistory current={status} history={history} onClear={onClearHistory} />
     </>

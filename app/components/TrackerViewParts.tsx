@@ -1,6 +1,6 @@
 'use client';
 
-import {useState, type ReactNode} from 'react';
+import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {directoryPageSizes} from '../pagination-utils';
 import {requirementStatusLabel} from '../user-requirements';
 import {isLegacyImport, syncModeDescription, syncModeLabel, type SyncMode} from '../sync-mode-utils';
@@ -23,24 +23,24 @@ export function SyncScopeModal({
     targeted = scope === 'organization';
   return (
     <>
-      <p className="eyebrow">Operator-Initiated Scan</p>
+      <p className="eyebrow">Sync</p>
       <h2>Choose Sync Mode and Scope</h2>
       <p className="hint">
-        Sync never starts automatically. For normal operations, place new evidence directly in the applicable
-        organization folder and leave evidence that needs correction there with REWORK_ at the start of its filename,
-        then use Daily Sync. Choose Legacy Import only when onboarding an unmanaged evidence collection or repairing
-        historical files. Routine Sync uses the local JSON database and workspace. Select Full Rescan to include network
-        folders. Scan the mapped information system or one immediate folder beneath <b>Organizations</b>; deeper
-        subfolders cannot be selected as a separate scope.
+        Sync never starts automatically. For normal work, put new documents directly in their organization folder, leave
+        any file that needs correction there with REWORK_ at the start of its name, then use Daily Sync. Use Legacy
+        Import only to bring in an unmanaged collection of documents or repair historical files. Without Full Rescan,
+        Sync uses the local copy; select Full Rescan to include network folders. You can scan the whole information
+        system or one folder directly under <b>Organizations</b>, not a deeper subfolder.
       </p>
       {hasPendingResults && (
         <p className="restore-warning">
           <b>Fresh Result Set:</b> Starting another Sync closes the previous review and starts a new result set. User
-          and evidence updates already applied to the local database remain available for Session Commit. Unresolved
-          files that still require action can be found again by the new scan.
+          and document updates already applied to the local copy remain available for the next Commit. The new scan can
+          find unresolved files again.
         </p>
       )}
-      <div className="form-grid">
+      {/* Mode, scope and Full Rescan only choose how Sync runs; closing without starting loses nothing. */}
+      <div className="form-grid" data-ignore-unsaved>
         <label>
           <span>Sync Mode</span>
           <select
@@ -83,9 +83,9 @@ export function SyncScopeModal({
       <p className={isLegacyImport(syncMode) ? 'restore-warning' : 'hint'}>
         <b>{syncModeLabel(syncMode)}:</b> {syncModeDescription(syncMode)}
       </p>
-      <label className="checkbox">
+      <label className="checkbox" data-ignore-unsaved>
         <input type="checkbox" checked={forceFull} onChange={event => setForceFull(event.target.checked)} />
-        Full Rescan — Inspect Active Document Folders and Ignore Cached Validation
+        Full Rescan — Check Every Active File Again, Including Network Folders
       </label>
       {!organizations.length && (
         <p className="hint">
@@ -93,7 +93,6 @@ export function SyncScopeModal({
           information system.
         </p>
       )}
-      {outlook}
       <button
         className="primary full"
         disabled={targeted && !organization}
@@ -101,11 +100,22 @@ export function SyncScopeModal({
       >
         {hasPendingResults ? `Start Another ${syncModeLabel(syncMode)}` : `Start ${syncModeLabel(syncMode)}`}
       </button>
+      {outlook}
     </>
   );
 }
 
-export function Status({value, kind, days, dueDays}: {value: string; kind?: string; days?: number; dueDays?: number}) {
+export function Status({
+  value,
+  kind,
+  days,
+  dueDays
+}: {
+  value: string;
+  kind?: string | undefined;
+  days?: number | undefined;
+  dueDays?: number | undefined;
+}) {
   const due = value === 'Current' && dueDays !== undefined,
     displayValue = kind ? requirementStatusLabel(kind, value) : value,
     label =
@@ -119,6 +129,8 @@ export function Status({value, kind, days, dueDays}: {value: string; kind?: stri
   return <span className={`status ${due ? 'due' : displayValue.toLowerCase()}`}>{label}</span>;
 }
 
+export type PageStep = 'previous' | 'next';
+
 export function DirectoryPagination({
   page,
   pageCount,
@@ -127,7 +139,10 @@ export function DirectoryPagination({
   total,
   pageSize,
   onPage,
-  onPageSize
+  onPageSize,
+  announce = false,
+  emptyMessage = '',
+  onPaged
 }: {
   page: number;
   pageCount: number;
@@ -137,35 +152,77 @@ export function DirectoryPagination({
   pageSize: number;
   onPage: (page: number) => void;
   onPageSize: (pageSize: number) => void;
+  /** Reads the range out when it changes. Only one pager on the screen does this, so it is not heard twice. */
+  announce?: boolean | undefined;
+  /** What the announcing pager reads out when nothing is listed; its live line stays on the page while it is empty. */
+  emptyMessage?: string | undefined;
+  /** Runs once the page Previous or Next chose is on screen, with the button pressed. */
+  onPaged?: ((step: PageStep) => void) | undefined;
 }) {
-  if (total === 0) return null;
+  const previous = useRef<HTMLButtonElement>(null),
+    next = useRef<HTMLButtonElement>(null),
+    paged = useRef<{step: PageStep; focus?: PageStep | undefined}>(undefined),
+    onPagedRef = useRef(onPaged);
+  useEffect(() => {
+    onPagedRef.current = onPaged;
+  });
+  // The button for the first or last page is disabled once there, which drops focus to the page, so once the new
+  // page is on screen focus moves to the other button in this pager.
+  useEffect(() => {
+    const done = paged.current;
+    paged.current = undefined;
+    if (!done) return;
+    if (done.focus === 'previous') previous.current?.focus();
+    else if (done.focus === 'next') next.current?.focus();
+    onPagedRef.current?.(done.step);
+  }, [page]);
+  if (total === 0 && !announce) return null;
+  const go = (target: number, step: PageStep) => {
+    paged.current = {step, focus: target === 0 ? 'next' : target >= pageCount - 1 ? 'previous' : undefined};
+    onPage(target);
+  };
+  // The announcing pager keeps its live line on the page with nothing listed, so the next range is read out too.
   return (
-    <div className="cleanup-pagination directory-pagination">
-      <span>
-        Users {start + 1}–{end} of {total} · Page {page + 1} of {pageCount}
+    <div className={total === 0 ? 'visually-hidden' : 'cleanup-pagination directory-pagination'}>
+      <span aria-live={announce ? 'polite' : undefined} aria-atomic={announce ? true : undefined}>
+        {total === 0 ? emptyMessage : `Users ${start + 1}–${end} of ${total} · Page ${page + 1} of ${pageCount}`}
       </span>
-      <div>
-        <label>
-          Users Per Page
-          <select
-            aria-label="Users Per Page"
-            value={pageSize}
-            onChange={event => onPageSize(Number(event.target.value))}
+      {total > 0 && (
+        <div>
+          <label>
+            Users Per Page
+            <select
+              aria-label="Users Per Page"
+              value={pageSize}
+              onChange={event => onPageSize(Number(event.target.value))}
+            >
+              {directoryPageSizes.map(size => (
+                <option key={size} value={size}>
+                  {size}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            ref={previous}
+            type="button"
+            data-page-step="previous"
+            disabled={page === 0}
+            onClick={() => go(page - 1, 'previous')}
           >
-            {directoryPageSizes.map(size => (
-              <option key={size} value={size}>
-                {size}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button type="button" disabled={page === 0} onClick={() => onPage(page - 1)}>
-          Previous
-        </button>
-        <button type="button" disabled={page >= pageCount - 1} onClick={() => onPage(page + 1)}>
-          Next
-        </button>
-      </div>
+            Previous
+          </button>
+          <button
+            ref={next}
+            type="button"
+            data-page-step="next"
+            disabled={page >= pageCount - 1}
+            onClick={() => go(page + 1, 'next')}
+          >
+            Next
+          </button>
+        </div>
+      )}
     </div>
   );
 }

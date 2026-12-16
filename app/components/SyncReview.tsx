@@ -301,7 +301,7 @@ export function SyncReview({
       pending.rejected.length > 0;
   return (
     <>
-      <p className="eyebrow">Manual Verification Required</p>
+      <p className="eyebrow">Sync</p>
       <h2>Review Sync Results</h2>
       <div className="message-actions">
         <button
@@ -323,7 +323,7 @@ export function SyncReview({
           <b>{pending.unchanged}</b>Unchanged, Skipped
         </span>
         <span>
-          <b>{pending.ignored}</b>Not Evidence, Ignored
+          <b>{pending.ignored}</b>Not a Document, Ignored
         </span>
       </div>
       <p className="hint">
@@ -331,21 +331,23 @@ export function SyncReview({
         {pending.scanDurationMs < 1000 ? 'under a second' : `${(pending.scanDurationMs / 1000).toFixed(1)} seconds`}.
       </p>
       <details className="hint sync-rules">
-        <summary>How Sync checked these files</summary>Loose files at the top level of every in-scope organization are
-        evaluated along with active document-type folders and REWORK files. Only readable PDFs and ZIP files containing
-        exactly one readable PDF are accepted. Same-year supporting evidence may propose a user with SAAR and Official
-        Email marked Missing.{' '}
+        <summary>How Sync Checked These Files</summary>Sync checked loose files at the top level of each organization it
+        covered, plus the active document-type folders and REWORK files. It accepts only readable PDFs and ZIPs that
+        hold exactly one readable PDF. A supporting document from the same year can propose a new user, with SAAR and
+        Official Email marked Missing.{' '}
         {legacyMode
-          ? 'Historical recovery was enabled, including tolerant filename normalization, bounded SAAR field fallback, and complete REWORK revalidation.'
-          : 'The fast path normalized recognizable filenames and applied PDF-assisted renaming to new or changed files. Unchanged REWORK files remained cached.'}
+          ? 'Legacy Import also accepted looser filenames, read SAAR fields from the PDF when a filename fell short, and rechecked every REWORK file.'
+          : pending.fullRescan
+            ? 'Daily Sync with Full Rescan standardized recognizable filenames and checked every file again, including REWORK files that had not changed.'
+            : 'Daily Sync standardized recognizable filenames and read new or changed PDFs to help rename them. REWORK files that had not changed were not checked again.'}
       </details>
       {pending.disabledStatusUpdates.length > 0 && (
         <>
           <h3>Disabled Accounts Detected from SAAR History</h3>
           <p className="hint">
-            The newest dated SAAR for each user controls this one-way status check. These users will be marked Disabled
-            when this review is applied. Older disabled SAARs cannot override a newer active SAAR, and a newer active
-            SAAR does not automatically re-enable a disabled user.
+            Each user&apos;s newest dated SAAR decides this. These users are marked Disabled when you apply this review.
+            An older disabled SAAR never overrides a newer active one, and a newer active SAAR never re-enables a
+            disabled user on its own.
           </p>
           <div className="unmatched-list">
             {pending.disabledStatusUpdates.map(item => (
@@ -358,11 +360,11 @@ export function SyncReview({
       )}
       {pending.reactivationCandidates.length > 0 && (
         <>
-          <h3>Reactivation Approval Required</h3>
+          <h3>Re-enable Approval Required</h3>
           <p className="hint">
-            Sync found an active SAAR dated later than the account&apos;s recorded disabled SAAR. The user remains
-            Disabled unless an operator selects Approve Reactivation. Supporting-document updates are independent and
-            may still update the disabled user&apos;s compliance dates.
+            Sync found an active SAAR dated after this user&apos;s recorded disabled SAAR. The user stays Disabled
+            unless you select Approve Re-enable. Other documents are handled separately and may still update this
+            user&apos;s compliance dates.
           </p>
           <div className="sync-review-list">
             {pending.reactivationCandidates.map(item => (
@@ -373,7 +375,7 @@ export function SyncReview({
                   onChange={event => toggleReactivation(item, event.target.checked)}
                 />
                 <span>
-                  <strong>Approve Reactivation · {item.userLabel}</strong>
+                  <strong>Approve Re-enable · {item.userLabel}</strong>
                   <small>
                     {item.filename}
                     <br />
@@ -389,8 +391,8 @@ export function SyncReview({
         <>
           <h3>Clean Up Actions</h3>
           <p className="cleanup-menu-hint">
-            Choose an action below. Only that category is displayed, with no more than 20 files on each page. Sync has
-            not moved, compressed, or deleted any of these files.
+            Choose an action below to see its list (20 files a page). Sync has not moved, zipped or deleted any of these
+            files.
           </p>
           <div className="cleanup-action-menu" role="tablist" aria-label="Clean Up Actions">
             <button
@@ -455,12 +457,12 @@ export function SyncReview({
       )}
       {cleanupView === 'collision' && pending.collisionCandidates.length > 0 && (
         <>
-          <h3>Evidence File Collision Reconciliation</h3>
+          <h3>File Collisions</h3>
           <p className="hint">
-            A filename, organization, or PDF-to-ZIP destination collision is a review item—not a rejected file. Exact
-            duplicates are preselected to keep the already organized copy and archive the redundant incoming copy.
-            Conflicting files default to Defer Decision. Open both PDFs before selecting an authoritative copy. Neither
-            file is overwritten or deleted.
+            Each incoming file below would take a filename or location (including its ZIP name) already in use. It needs
+            review; it is not rejected. Exact duplicates are preset to keep the organized copy and archive the incoming
+            copy. Other pairs start at Defer Decision; open both PDFs before you choose which copy to keep. Neither file
+            is overwritten or deleted.
           </p>
           <div className="collision-list">
             {collisionPage.items.map(candidate => {
@@ -480,19 +482,25 @@ export function SyncReview({
                   <small>
                     {candidate.stage}
                     <br />
-                    Canonical Destination: {candidate.targetPath}
-                    {candidate.hashError && (
+                    Destination: {candidate.targetPath}
+                    {candidate.classification !== 'Hash Unavailable' ? (
                       <>
                         <br />
-                        Hash Review Note: {candidate.hashError}
+                        {exact ? 'Same content as the organized copy' : 'Different content'}
                       </>
+                    ) : (
+                      candidate.hashError && (
+                        <>
+                          <br />
+                          Could not compare: {candidate.hashError}
+                        </>
+                      )
                     )}
                   </small>
                   <div className="collision-files">
                     <section>
                       <b>Incoming Copy</b>
                       <span>{candidate.incoming.path}</span>
-                      <code>PDF SHA-256 {candidate.incomingSha256 ?? 'Unavailable'}</code>
                       <button type="button" onClick={() => void showCollisionPreview(candidate.incoming)}>
                         Open Incoming PDF
                       </button>
@@ -500,7 +508,6 @@ export function SyncReview({
                     <section>
                       <b>Already Organized Copy</b>
                       <span>{candidate.existing.path}</span>
-                      <code>PDF SHA-256 {candidate.existingSha256 ?? 'Unavailable'}</code>
                       <button type="button" onClick={() => void showCollisionPreview(candidate.existing)}>
                         Open Organized PDF
                       </button>
@@ -515,7 +522,7 @@ export function SyncReview({
                           setCollisionChoice(candidate.id, event.target.checked ? 'existing' : 'defer')
                         }
                       />
-                      <span>Keep the organized copy and archive the redundant incoming copy</span>
+                      <span>Keep the Organized Copy and Archive the Incoming Copy</span>
                     </label>
                   ) : (
                     <div
@@ -570,7 +577,7 @@ export function SyncReview({
                 className="collision-preview-dialog"
                 role="dialog"
                 aria-modal="true"
-                aria-label={`PDF Preview: ${collisionPreview.filename ?? 'Evidence'}`}
+                aria-label={`PDF Preview: ${collisionPreview.filename ?? 'Document'}`}
               >
                 <div className="collision-preview-heading">
                   <div>
@@ -597,13 +604,12 @@ export function SyncReview({
       )}
       {cleanupView === 'rework' && pending.reworkCandidates.length > 0 && (
         <>
-          <h3>Evidence Correction Selection</h3>
+          <h3>Rework Corrections</h3>
           <p className="hint">
-            Select evidence requiring correction. It stays in its organization folder with REWORK_ added to the start of
-            the filename. A selected ZIP is safely extracted to a loose REWORK_ PDF and the ZIP is removed only after
-            the extracted PDF passes SHA-256 verification. Correct the file and its name, keeping REWORK_ if you like:
-            on later Syncs, a REWORK file whose name passes every strict gate loses the marker and is filed and matched
-            automatically.
+            Select files that need correcting. Each stays in its organization folder with REWORK_ added to the front of
+            its name. A selected ZIP is unzipped to a REWORK_ PDF; the ZIP is removed only after that PDF passes its
+            SHA-256 check. Fix the file and its name (REWORK_ can stay). Once the name meets every naming rule, a later
+            Sync removes REWORK_, files the document and matches it automatically.
           </p>
           <div className="message-actions">
             <button onClick={togglePageRework}>{allReworkPageSelected ? 'Clear Page' : 'Select All on Page'}</button>
@@ -641,12 +647,12 @@ export function SyncReview({
       )}
       {cleanupView === 'archive' && pending.archiveCandidates.length > 0 && (
         <>
-          <h3>Duplicate or Superseded Archive Selection</h3>
+          <h3>Duplicate or Superseded Files</h3>
           <p className="hint">
-            Select duplicate or superseded files with complete valid evidence dates to move into that
-            organization&apos;s Archive folder. Files with a missing, year-only, or invalid date remain Rework
-            corrections and cannot be archived by an inferred date. Files remain available for manual review or
-            deletion.
+            Select duplicate or superseded files to move into their organization&apos;s Archive folder. Only a file with
+            a full, valid date can be archived; a file with a missing, year-only or invalid date stays a Rework
+            correction and is never archived by a guessed date. Archived files stay available to review or delete by
+            hand.
           </p>
           <div className="message-actions">
             <button onClick={togglePageArchives}>{allArchivePageSelected ? 'Clear Page' : 'Select All on Page'}</button>
@@ -695,12 +701,11 @@ export function SyncReview({
       )}
       {cleanupView === 'zip' && pending.zipCandidates.length > 0 && (
         <>
-          <h3>Loose PDF Compression Selection</h3>
+          <h3>ZIP Loose PDFs</h3>
           <p className="hint">
-            A validated loose PDF entering the User Directory database is compressed automatically and cannot be
-            deselected. Other valid loose PDFs remain optional. REWORK files and Archive folders are excluded. Each
-            created ZIP is validated before its original PDF is deleted; a failed validation leaves the original PDF
-            unchanged.
+            A loose PDF whose update or new user you approve is zipped automatically; its box cannot be cleared. Zipping
+            other loose PDFs is optional. REWORK files and Archive folders are left out. Each new ZIP is checked before
+            its PDF is deleted; if the check fails, the PDF is left unchanged.
           </p>
           <div className="message-actions">
             <button disabled={!zipPageIds.length} onClick={togglePageZips}>
@@ -730,7 +735,7 @@ export function SyncReview({
                       {automatic && (
                         <>
                           <br />
-                          Automatic: this validated PDF is being entered into the database.
+                          Automatic: you approved this PDF for a user record.
                         </>
                       )}
                     </small>
@@ -745,10 +750,7 @@ export function SyncReview({
       {hasIssues && (
         <>
           <h3>Sync Issues and Warnings</h3>
-          <p className="cleanup-menu-hint">
-            Choose a category to review. Each category is limited to 20 entries per page so a large Sync cannot create
-            one unmanageable error list.
-          </p>
+          <p className="cleanup-menu-hint">Choose a category to review (20 entries a page).</p>
           <div className="cleanup-action-menu" role="tablist" aria-label="Sync Issues and Warnings">
             <button
               type="button"
@@ -791,7 +793,7 @@ export function SyncReview({
               disabled={!pending.unmatched.length}
               onClick={() => selectIssueView('unmatched')}
             >
-              <strong>Unmatched Evidence</strong>
+              <strong>Unmatched Documents</strong>
               <span>{pending.unmatched.length}</span>
             </button>
             <button
@@ -821,11 +823,11 @@ export function SyncReview({
       )}
       {pending.externalSharedAdditions.length > 0 && (
         <>
-          <h3>Shared-Drive Additions Require Review</h3>
+          <h3>Files Added Outside R.A.P.T.O.R.</h3>
           <p className="restore-warning">
-            These files were found directly on the shared drive without a matching R.A.P.T.O.R. publication receipt.
-            They were preserved and validated, but the operator should confirm who added them and whether they belong in
-            the system record.
+            These files were found directly in the system folder without a matching R.A.P.T.O.R. Commit receipt. They
+            were preserved and validated, but the operator should confirm who added them and whether they belong in the
+            system record.
           </p>
           <div className="unmatched-list">
             {externalIssuePage.items.map(item => (
@@ -839,16 +841,15 @@ export function SyncReview({
       )}
       {hasIssues && issueView === 'menu' && (
         <p className="cleanup-menu-hint">
-          Select a Sync issue category to view its details. Shared-drive additions are listed above because they always
-          require operator awareness.
+          Select a category above to see its details. System folder additions are always listed above.
         </p>
       )}
       {issueView === 'identity' && pending.identityConflicts.length > 0 && (
         <>
-          <h3>Identity Conflicts — Automatic Matching Blocked</h3>
+          <h3>Identity Conflicts</h3>
           <p className="hint">
-            These identities are intentionally excluded from automatic user creation and artifact matching. Reconcile
-            the duplicate or conflicting records, then run Sync again.
+            Sync does not create users or match documents for these names. Fix the duplicate or conflicting records,
+            then run Sync again.
           </p>
           <div className="reconciliation-list">
             {identityIssuePage.items.map((conflict, index) => (
@@ -869,8 +870,8 @@ export function SyncReview({
         <>
           <h3>Duplicate PDF Content Warning</h3>
           <p className="hint">
-            The files below contain byte-for-byte identical PDF content, even when their filenames or ZIP containers
-            differ. Review this warning before approving any move.
+            These files hold an identical PDF, even where the filename or ZIP differs. Check them before you approve any
+            move.
           </p>
           <div className="reconciliation-list">
             {contentIssuePage.items.map(group => (
@@ -879,18 +880,14 @@ export function SyncReview({
                   <strong>{group.files.length} Identical PDF Copies</strong>
                   <span className="status due">Review</span>
                 </div>
-                <small>
-                  {group.files.map(file => file.path).join(' · ')}
-                  <br />
-                  <code>SHA-256 {group.sha256}</code>
-                </small>
+                <small>{group.files.map(file => file.path).join(' · ')}</small>
               </article>
             ))}
           </div>
           <CleanupPagination {...contentIssuePage} onPage={setIssuePage} />
         </>
       )}
-      <h3>New Users Discovered from Evidence</h3>
+      <h3>New Users Found in Documents</h3>
       <SyncIdentityReview
         items={discovered}
         users={pending.users}
@@ -902,8 +899,8 @@ export function SyncReview({
         <>
           <h3>New-User SAARs Requiring Correction</h3>
           <p className="hint">
-            These SAARs were not treated as ordinary unmatched evidence. Each failed a specific user-admission check and
-            remains excluded from the User Directory until corrected.
+            Each of these SAARs failed a check needed to add a new user; the reason is shown. It stays out of the User
+            Directory until it is corrected.
           </p>
           <div className="unmatched-list">
             {saarIssuePage.items.map(candidate => (
@@ -915,7 +912,7 @@ export function SyncReview({
           <CleanupPagination {...saarIssuePage} onPage={setIssuePage} />
         </>
       )}
-      <h3>Matched Artifact Updates</h3>
+      <h3>Matched Document Updates</h3>
       <div className="sync-review-list">
         {matchedPage.items.map(candidate => {
           const user = userById.get(candidate.userId),
@@ -944,7 +941,7 @@ export function SyncReview({
               />
               <span>
                 <strong>
-                  Matched User Profile: {user?.last}, {user?.first} · {user?.organization} ·{' '}
+                  Matched User Record: {user?.last}, {user?.first} · {user?.organization} ·{' '}
                   {user?.email || 'Official Email Missing'} · {candidate.kind}
                 </strong>
                 <small>
@@ -958,14 +955,14 @@ export function SyncReview({
             </label>
           );
         })}
-        {matchedCandidates.length === 0 && <div className="empty">No new matched artifact updates were found.</div>}
+        {matchedCandidates.length === 0 && <div className="empty">No new matched document updates were found.</div>}
       </div>
       {matchedPage.pageCount > 1 && <CleanupPagination {...matchedPage} onPage={setMatchedListPage} />}
       {issueView === 'unmatched' && pending.unmatched.length > 0 && (
         <>
-          <h3>Unmatched Supporting Evidence Files</h3>
+          <h3>Unmatched Supporting Documents</h3>
           <p className="hint">
-            These files could not seed a user because a valid Last_First identity, recognized artifact type, date, or
+            These files could not seed a user because a valid Last_First identity, recognized document type, date, or
             unambiguous organization folder was unavailable.
           </p>
           <div className="unmatched-list">
@@ -975,7 +972,7 @@ export function SyncReview({
                 <small key={`${filename}:${issuePage}:${index}`}>
                   {filename}
                   {identity
-                    ? ` · No Unambiguous User Record for Last Name: ${identity.last}; First Name: ${identity.first}`
+                    ? ` · No Single User Record Matches Last Name: ${identity.last}; First Name: ${identity.first}`
                     : ' · Last_First Identity Could Not Be Read'}
                 </small>
               );
@@ -988,9 +985,8 @@ export function SyncReview({
         <>
           <h3>Timed Out or Bypassed Files</h3>
           <p className="hint">
-            Network delay or a per-file safety limit prevented these files from completing validation. They were not
-            added to the database and were not silently ignored. Review the path and run a targeted organization Sync to
-            retry them.
+            Network delay or a per-file safety limit stopped these files before their checks finished. They were not
+            added to the records. Check the path, then run Sync for that organization only to try them again.
           </p>
           <div className="unmatched-list">
             {bypassedIssuePage.items.map((item, index) => (
@@ -1006,7 +1002,7 @@ export function SyncReview({
         <>
           <h3>Rejected Files</h3>
           <p className="hint">
-            Rejected files are not added to the database. Replace them with a readable PDF or a safe ZIP containing
+            Rejected files are not added to the records. Replace them with a readable PDF or a safe ZIP containing
             exactly one PDF.
           </p>
           <div className="unmatched-list">
@@ -1019,23 +1015,25 @@ export function SyncReview({
           <CleanupPagination {...rejectedIssuePage} onPage={setIssuePage} />
         </>
       )}
-      <button
-        className="primary full"
-        disabled={!validDiscovered || busy}
-        onClick={() =>
-          onApply(
-            approved,
-            reactivationApproved,
-            selectedDiscovered,
-            archiveSelected,
-            effectiveZipSelected,
-            reworkSelected,
-            collisionResolutions
-          )
-        }
-      >
-        {busy ? 'Finishing Review…' : actionLabel}
-      </button>
+      <div className="dialog-actions">
+        <button
+          className="primary full"
+          disabled={!validDiscovered || busy}
+          onClick={() =>
+            onApply(
+              approved,
+              reactivationApproved,
+              selectedDiscovered,
+              archiveSelected,
+              effectiveZipSelected,
+              reworkSelected,
+              collisionResolutions
+            )
+          }
+        >
+          {busy ? 'Finishing Review…' : actionLabel}
+        </button>
+      </div>
     </>
   );
 }

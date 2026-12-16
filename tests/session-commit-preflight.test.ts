@@ -106,9 +106,9 @@ test('Session Commit reports distinct local, publication, verification, and fina
   );
   assert.match(commit, /Checking Local Changes/);
   assert.match(publish, /Preparing Evidence/);
-  assert.match(publish, /Publishing to Shared Drive/);
-  assert.match(publish, /Verifying Shared Publication/);
-  assert.match(publish, /Finalizing Session Commit/);
+  assert.match(publish, /Committing to System Folder/);
+  assert.match(publish, /Verifying Commit/);
+  assert.match(publish, /Finishing Commit/);
   assert.match(
     publish,
     /monitorWorkspacePublication/,

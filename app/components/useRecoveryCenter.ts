@@ -15,24 +15,24 @@ import {requestConfirmation} from './ConfirmationCenter';
 
 export type RecoveryRetry = {
   key: string;
-  operationId?: string;
+  operationId?: string | undefined;
   action: string;
-  organization?: string;
+  organization?: string | undefined;
   message: string;
   attempts: number;
   state: 'pending' | 'deferred' | 'damaged';
-  lastFailedAtUtc?: string;
+  lastFailedAtUtc?: string | undefined;
 };
 export type RecoveryStatus = {
   recoveryRun: null | {
-    runId?: string;
-    action?: string;
-    organization?: string;
-    state?: string;
-    stage?: string;
-    updatedAtUtc?: string;
-    message?: string;
-    recoverable?: boolean;
+    runId?: string | undefined;
+    action?: string | undefined;
+    organization?: string | undefined;
+    state?: string | undefined;
+    stage?: string | undefined;
+    updatedAtUtc?: string | undefined;
+    message?: string | undefined;
+    recoverable?: boolean | undefined;
   };
   retryQueue: RecoveryRetry[];
   pendingRetries: number;
@@ -42,14 +42,14 @@ export type CatalogRecoveryStatus = {
   available: boolean;
   current: null | {file: string; sha256: string; savedAtUtc: string};
   previous: null | {file: string; sha256: string; savedAtUtc: string};
-  automaticRollback?: false;
-  updatedAtUtc?: string;
+  automaticRollback?: false | undefined;
+  updatedAtUtc?: string | undefined;
 };
 
 type Request = (action: string, init?: RequestInit) => Promise<Response>;
 type Options = {
-  request?: Request;
-  system?: {id: string; name: string};
+  request?: Request | undefined;
+  system?: {id: string; name: string} | undefined;
   canWrite: boolean;
   operator: string;
   applicationVersion: string;
@@ -148,9 +148,7 @@ export function useRecoveryCenter(options: Options) {
       setStatus(await decodeJsonResponse(runResponse, 'Recovery Center', decodeRecoveryStatus, 2 * 1024 * 1024));
       setCatalog(await decodeJsonResponse(catalogResponse, 'Catalog recovery', decodeCatalogRecovery, 512 * 1024));
     } catch (cause) {
-      setError(
-        await options.onError('Recovery Center status failed.', cause, 'Protected recovery state could not be loaded.')
-      );
+      setError(await options.onError('Recovery Center status failed.', cause, 'Recovery status could not be loaded.'));
     } finally {
       setLoading(false);
     }
@@ -171,16 +169,16 @@ export function useRecoveryCenter(options: Options) {
       !options.request ||
       !options.canWrite ||
       !(await requestConfirmation({
-        title: 'Restore Previous Database Catalog?',
+        title: 'Restore the Earlier Records?',
         summary:
-          'The prior verified catalog will replace the current catalog. Evidence files will not be moved or deleted.',
+          'The records saved before the latest Commit or restore will replace the current records. Evidence files will not be moved or deleted.',
         items: [
-          `Current catalog: ${catalog?.current?.file ?? 'Unavailable'}`,
-          `Previous catalog: ${catalog?.previous?.file ?? 'Unavailable'}`,
+          `Current records: ${catalog?.current?.file ?? 'Unavailable'}`,
+          `Earlier records: ${catalog?.previous?.file ?? 'Unavailable'}`,
           'Evidence files: unchanged',
           'Action: recorded in the audit log'
         ],
-        confirmLabel: 'Restore Previous Catalog',
+        confirmLabel: 'Restore Earlier Records',
         danger: true
       }))
     )
@@ -196,11 +194,7 @@ export function useRecoveryCenter(options: Options) {
       await refresh();
     } catch (cause) {
       setError(
-        await options.onError(
-          'Previous catalog restoration failed.',
-          cause,
-          'The previous verified catalog was not restored.'
-        )
+        await options.onError('Previous catalog restoration failed.', cause, 'The earlier records were not restored.')
       );
     } finally {
       setLoading(false);

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {csvCompliance, filteredDirectoryCsvRows} from '../app/csv-utils.ts';
 import {dashboardStats} from '../app/application/dashboard-stats.ts';
 import type {Artifact, SystemRecord, UserRecord} from '../app/domain/tracker-models.ts';
+import {defined} from './support/defined.ts';
 
 // Synthetic records only; no operational data.
 const system: SystemRecord = {id: 's1', name: 'Test System', type: 'Test', organization: 'GOV', archived: false};
@@ -58,6 +59,7 @@ test('the export has one row per user with Compliance first', () => {
   ];
   const result = filteredDirectoryCsvRows(users, system, asOf),
     [header, ...rows] = parse(result.csv);
+  assert.ok(header, 'the export has a header row');
   assert.equal(result.rowCount, 4);
   assert.equal(rows.length, 4, 'each user is exactly one line');
   assert.equal(header[0], 'Compliance');
@@ -74,12 +76,12 @@ test('the export has one row per user with Compliance first', () => {
     'SAAR: Missing; DoD Cyber Cert: Missing; User Agreement: Missing'
   );
   assert.match(
-    byLast.get('Late')![column('Action needed')],
+    defined(byLast.get('Late')![column('Action needed')]),
     /^DoD Cyber Cert: Overdue \d+ Days; User Agreement: Overdue \d+ Days$/
   );
   assert.equal(byLast.get('Current')![column('SAAR')], 'Present');
   assert.match(
-    byLast.get('Soon')![column('User Agreement')],
+    defined(byLast.get('Soon')![column('User Agreement')]),
     /^Due in \d+ Days?$/,
     'due soon is still compliant and says when'
   );
@@ -126,9 +128,10 @@ test('requirements a user does not have say Not required, disabled users are mar
     }
   );
   const [header, ...rows] = parse(
-      filteredDirectoryCsvRows([privileged, general, disabled, withException], system, asOf).csv
-    ),
-    column = (name: string) => header.indexOf(name),
+    filteredDirectoryCsvRows([privileged, general, disabled, withException], system, asOf).csv
+  );
+  assert.ok(header, 'the export has a header row');
+  const column = (name: string) => header.indexOf(name),
     byLast = new Map(rows.map(row => [row[column('Last name')], row]));
   const privilegedOnly = header
     .slice(column('Action needed') + 1, column('Privileged username'))
@@ -146,6 +149,7 @@ test('requirements a user does not have say Not required, disabled users are mar
 
 test('formula-like values are neutralized and the page names the file by organization', () => {
   const [, row] = parse(filteredDirectoryCsvRows([user('f', '=Formula', [])], system, asOf).csv);
+  assert.ok(row, 'the export has a user row');
   assert.equal(row[1], "'=Formula");
   const page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8');
   assert.match(page, /filteredDirectoryCsvRows\(visible,system,asOf\)/);
@@ -161,8 +165,9 @@ test('the export keeps long cells whole and still neutralizes formulas', () => {
     user('a', 'Long', complete('Long', '01OCT2026'), {affiliatedOrganizations: affiliated}),
     user('b', '=Formula', [], {affiliatedOrganizations: ['-Leading', '@Sign']})
   ];
-  const [header, ...rows] = parse(filteredDirectoryCsvRows(users, system, asOf).csv),
-    column = (name: string) => header.indexOf(name),
+  const [header, ...rows] = parse(filteredDirectoryCsvRows(users, system, asOf).csv);
+  assert.ok(header, 'the export has a header row');
+  const column = (name: string) => header.indexOf(name),
     byEmail = new Map(rows.map(row => [row[column('Official email')], row]));
   const cell = byEmail.get('a@example.test')![column('Affiliated organizations')];
   assert.ok(affiliated.join('; ').length > 500);

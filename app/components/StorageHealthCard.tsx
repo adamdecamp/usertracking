@@ -1,4 +1,5 @@
 import type {StorageHealth} from '../tracker-workflow-types';
+import {SessionChangeIndicator, type SessionChangeSummary} from './SessionChangeIndicator';
 
 const title = (status: StorageHealth['status']) =>
   status === 'healthy'
@@ -13,21 +14,29 @@ const title = (status: StorageHealth['status']) =>
 const when = (value?: string) => (value ? new Date(value).toLocaleString() : '—');
 
 /**
- * Mapped-folder storage status. An organization snapshot has no storage,
- * backups, or Sync, so it gets one plain explanation instead.
+ * The dashboard's status line: local changes waiting to be committed, then the
+ * mapped folder's storage status, times and tools. An organization snapshot has
+ * no local changes, storage, backups, or Sync, so it gets one plain explanation
+ * instead.
  */
 export function StorageHealthCard({
   health,
+  changes,
   snapshot,
   canVerify,
   verifyDisabled,
-  onVerify
+  onVerify,
+  recoveryDisabled,
+  onRecovery
 }: {
   health: StorageHealth;
+  changes: SessionChangeSummary;
   snapshot: boolean;
   canVerify: boolean;
   verifyDisabled: boolean;
   onVerify: () => void;
+  recoveryDisabled?: boolean;
+  onRecovery?: () => void;
 }) {
   if (snapshot)
     return (
@@ -36,23 +45,22 @@ export function StorageHealthCard({
           <span className="health-dot" />
           <div>
             <strong>Organization Status File · Read Only</strong>
-            <small>{health.message} To work with live records, Log Off and map the information system folder.</small>
+            <small>{health.message} To work with live records, Log Off and map the system folder.</small>
           </div>
         </div>
       </section>
     );
+  const message =
+    health.message ??
+    (health.status === 'unmapped' ? 'Map the system folder to load and save its records.' : 'Records and backups.');
   return (
-    <section className={`storage-health ${health.status}`}>
+    <section className={`storage-health status-line ${health.status}`} aria-label="Status">
+      <SessionChangeIndicator summary={changes} />
       <div className="health-summary">
         <span className="health-dot" />
         <div>
           <strong>{title(health.status)}</strong>
-          <small>
-            {health.message ??
-              (health.status === 'unmapped'
-                ? 'Map this system folder to enable protected storage.'
-                : 'Database, Checksum, and Backup Status')}
-          </small>
+          <small title={message}>{message}</small>
         </div>
       </div>
       <div className="health-times">
@@ -66,10 +74,19 @@ export function StorageHealthCard({
           Last Sync<b>{when(health.lastSync)}</b>
         </span>
       </div>
-      {canVerify && (
-        <button disabled={verifyDisabled} onClick={onVerify}>
-          Verify Storage
-        </button>
+      {(canVerify || onRecovery) && (
+        <div className="health-actions">
+          {canVerify && (
+            <button disabled={verifyDisabled} onClick={onVerify}>
+              Verify Storage
+            </button>
+          )}
+          {onRecovery && (
+            <button disabled={recoveryDisabled} onClick={onRecovery}>
+              Recovery Center
+            </button>
+          )}
+        </div>
       )}
     </section>
   );

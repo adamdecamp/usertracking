@@ -13,6 +13,7 @@ import {
   withinSaarRequestLimit,
   type NewSaarRequest
 } from '../app/domain/saar-requests.ts';
+import {elementAt} from './support/defined.ts';
 
 const input: NewSaarRequest = {
   person: {
@@ -271,7 +272,8 @@ test('a stored copy keeps its size, and an invalid size is refused', () => {
       }
     ]
   };
-  assert.equal(decodeSaarRequests([request])?.[0].copies[0].size, 1_234_567);
+  const decoded = decodeSaarRequests([request]);
+  assert.equal(decoded && elementAt(elementAt(decoded, 0).copies, 0).size, 1_234_567);
   const withoutSize = {
     filename: '01.pdf',
     sha256: 'a'.repeat(64),
@@ -279,11 +281,12 @@ test('a stored copy keeps its size, and an invalid size is refused', () => {
     receivedBy: context.actor,
     signedStages: []
   };
-  assert.equal(
-    decodeSaarRequests([{...request, copies: [withoutSize]}])?.[0].copies[0].size,
-    undefined,
-    'older copies without a size still load'
-  );
+  const decodedWithoutSize = decodeSaarRequests([{...request, copies: [withoutSize]}]);
+  // A decoder that refuses the old copy returns undefined, so check it loaded before checking the size.
+  assert.ok(decodedWithoutSize, 'older copies without a size still load');
+  const oldCopy = elementAt(elementAt(decodedWithoutSize, 0).copies, 0);
+  assert.equal(oldCopy.filename, '01.pdf', 'the older copy is kept');
+  assert.equal(oldCopy.size, undefined, 'the older copy has no size');
   for (const size of [0, -1, 1.5, '12', 26 * 1024 * 1024])
     assert.equal(
       decodeSaarRequests([{...request, copies: [{...request.copies[0], size}]}]),

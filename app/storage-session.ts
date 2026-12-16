@@ -11,7 +11,12 @@ import {
   oneLineText as oneLine
 } from './error-utils';
 import {OperationTimeoutError, withOperationTimeout, withReadRetry} from './operation-timeout';
-import {PortableRequestTimeoutError, PortableStorageBusyError, SessionLeaseLostError} from './portable-request-utils';
+import {
+  PortableRequestTimeoutError,
+  PortableStorageBusyError,
+  SessionLeaseLostError,
+  type PortableRequestInit
+} from './portable-request-utils';
 import {storageWorkInProgress, type AccessMode} from './session-utils';
 import {syncIndexChecksumFilename, syncIndexFilename, throwIfSyncCancelled} from './sync-utils';
 import {applicationVersion, complianceRuleSetVersion} from './version';
@@ -20,6 +25,7 @@ import type {DirectoryWithEntries, PortableRoot, StorageRoot} from './tracker-wo
 import {createKeyedSerialQueue, writeBatchesWithBusyRetry} from './application/keyed-serial-queue';
 import {browserFileExists} from './browser-rework';
 import {decodeJsonResponse} from './infrastructure/runtime-decoders';
+import {decodeErrorReportReceipt} from './infrastructure/launcher-response-decoders';
 import {portableStorageRequest} from './infrastructure/portable-storage-request';
 import {launcherHeaders, readLauncherControl} from './infrastructure/launcher-session-client';
 import {
@@ -102,7 +108,7 @@ export async function waitForPortableStorageIdle(
     if (!storageWorkInProgress(local.activeStorageRequests, launcher)) return;
     if (Date.now() - started >= timeoutMs)
       throw new OperationTimeoutError(
-        `The active storage operation did not finish within ${Math.ceil(timeoutMs / 60000)} minutes. The protected local workspace remains available for recovery on the next launch.`
+        `The active storage operation did not finish within ${Math.ceil(timeoutMs / 60000)} minutes. The protected local copy remains available for recovery on the next launch.`
       );
     onWaiting(launcher.activeOperation || local.activeOperation || 'verified storage operation');
     await new Promise(resolve => window.setTimeout(resolve, 2000));
@@ -118,7 +124,12 @@ const quickStepsWaiting = new Map<symbol, number>(),
 let pcCheckStarted: number | undefined;
 const keepRecent = (samples: SlowSample[], sample: SlowSample) => {
   samples.push(sample);
-  while (samples.length && (samples.length > 50 || sample.at - samples[0].at >= slowNoticeClearMs)) samples.shift();
+  for (
+    let oldest = samples[0];
+    oldest && (samples.length > 50 || sample.at - oldest.at >= slowNoticeClearMs);
+    oldest = samples[0]
+  )
+    samples.shift();
 };
 /**
  * Times one launcher check-in, which answers from memory without touching the network share. It runs only while a
@@ -165,8 +176,9 @@ function recordSlowLauncherRequest(
   slowStepReportedAt.set(key, now);
   void writeErrorReport('Slow launcher request (diagnostic).', note, systemId).catch(() => undefined);
 }
-export async function portableRequest(root: PortableRoot, action: string, init?: RequestInit) {
-  const stage = action.split('?')[0],
+export async function portableRequest(root: PortableRoot, action: string, init?: PortableRequestInit) {
+  // split always returns at least one element, so the default never applies.
+  const [stage = ''] = action.split('?'),
     started = Date.now(),
     alreadyRunning = Array.from(activePortableStorageRequests.values()),
     waiting = isQuickLauncherStep(stage) ? Symbol(stage) : undefined;
@@ -209,7 +221,7 @@ export async function readLease(root: StorageRoot) {
     const directory = await browserOperationalDirectory(root),
       handle = await directory.getFileHandle(leaseFile),
       file = await handle.getFile();
-    if (file.size > 16 * 1024) throw new Error('Session lease exceeds the size limit.');
+    if (file.size > 16 * 1024) throw new Error('The Full Access session file exceeds the size limit.');
     const value = JSON.parse(await file.text()) as Partial<SessionLease>;
     if (
       typeof value.sessionId === 'string' &&
@@ -436,7 +448,7 @@ export async function writeErrorReport(context: string, detail: string, systemId
       headers: {'Content-Type': 'text/plain; charset=utf-8'},
       body
     });
-    const result = (await response.json()) as {saved?: string};
+    const result = await decodeJsonResponse(response, 'Error report', decodeErrorReportReceipt);
     return result.saved ?? `System/Error Reports/${filename}`;
   }
   const directory = await browserSupportDirectory(root, 'Error Reports'),
@@ -480,7 +492,7 @@ export async function reportOperationalError(
         `The text error report could not be written within ${persistenceTimeoutMs / 1000} seconds.`
       ).catch(() => {
         queueErrorReport(context, reportDetail);
-        return '' as string;
+        return '';
       })
     : Promise.resolve('');
   const auditPromise =

@@ -134,7 +134,7 @@ export function SaarAccountCreationDrafts({
   );
   return (
     <section className="saar-account-creation" aria-label="Send for Account Creation">
-      <h4>Send for Account Creation</h4>
+      <h3>Send for Account Creation</h3>
       {message && (
         <p className="hint" role="status">
           {message}

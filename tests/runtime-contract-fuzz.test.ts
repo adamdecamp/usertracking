@@ -24,6 +24,7 @@ import {
   decodeWorkspacePublicationProgress,
   decodeWorkspaceStatusResponse
 } from '../app/infrastructure/portable-contracts.ts';
+import {elementAt} from './support/defined.ts';
 
 const hash = 'a'.repeat(64);
 
@@ -70,19 +71,22 @@ test('portable response contracts accept bounded valid payloads', () => {
   assert.deepEqual(decodeOrganizationResponse({organization: 'Alpha'}), {organization: 'Alpha'});
   assert.deepEqual(decodeOperationReceipt({operationId: 'op-1'}), {operationId: 'op-1'});
   assert.equal(
-    decodeOperatorDirectoryResponse({
-      operators: [
-        {
-          fullName: 'Jordan Synthetic',
-          windowsUser: 'EXAMPLE\\op0001',
-          firstSeenUtc: '2026-11-10T10:00:00.000Z',
-          lastSeenUtc: '2026-11-10T11:00:00.000Z',
-          auditEntries: 3
-        }
-      ],
-      generatedAtUtc: '2026-11-10T12:00:00.000Z',
-      auditEntries: 3
-    }).operators[0].windowsUser,
+    elementAt(
+      decodeOperatorDirectoryResponse({
+        operators: [
+          {
+            fullName: 'Jordan Synthetic',
+            windowsUser: 'EXAMPLE\\op0001',
+            firstSeenUtc: '2026-11-10T10:00:00.000Z',
+            lastSeenUtc: '2026-11-10T11:00:00.000Z',
+            auditEntries: 3
+          }
+        ],
+        generatedAtUtc: '2026-11-10T12:00:00.000Z',
+        auditEntries: 3
+      }).operators,
+      0
+    ).windowsUser,
     'EXAMPLE\\op0001'
   );
   assert.equal(
@@ -184,7 +188,8 @@ test('portable response contracts accept bounded valid payloads', () => {
       }
     ]
   });
-  assert.equal(mapping.mappings?.[0].folderName, 'System One');
+  assert.ok(mapping.mappings);
+  assert.equal(elementAt(mapping.mappings, 0).folderName, 'System One');
   assert.deepEqual(Object.keys(mapping.mappings?.[0] ?? {}).sort(), [
     'cachedAtUtc',
     'folderName',

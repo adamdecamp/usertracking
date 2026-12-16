@@ -1,9 +1,11 @@
 'use client';
 
-import {useEffect, useRef, useState} from 'react';
+import {Fragment, useEffect, useRef, useState} from 'react';
+import {RoleChecks} from './RoleChecks';
+import {requirementProgress, submitLabel} from '../application/user-record-actions';
 import {useMarkSaved} from './AccessibleModal';
 import {ExtractionProvenancePanel} from './ExtractionProvenancePanel';
-import {EvidenceFilePicker} from './EvidenceFilePicker';
+import {EvidenceFilePicker, EvidenceSelectionNotes, selectEvidenceFile} from './EvidenceFilePicker';
 import {TrainingCompletionEntry} from './TrainingCompletionEntry';
 import {isDateRecordedKind, withTrainingCompletion} from '../domain/training-completions';
 import {privilegedTypeTextFor, withAccessOf} from '../application/user-access-pending';
@@ -55,6 +57,8 @@ import {newPendingEvidenceMove, type PendingEvidenceMove} from '../domain/pendin
 import {appendAudit, currentActor, rootFor, trackerWindow} from '../storage-session';
 import {storeEvidenceArtifact, validateManualEvidenceSelection} from '../evidence-storage';
 import {baseKinds, showOperationalError, uid, validEmail} from '../page-helpers';
+import {baseRequirementKinds} from '../user-requirements';
+import {StatusLine} from './StatusLine';
 
 export function UserModal({
   user,
@@ -70,8 +74,8 @@ export function UserModal({
   onInitialSaarUsed
 }: {
   user: UserRecord;
-  /** A completed SAAR handed over from SAAR Requests > File Completed SAAR. */ initialSaar?: File;
-  onInitialSaarUsed?: () => void;
+  /** A completed SAAR handed over from SAAR Requests > File Completed SAAR. */ initialSaar?: File | undefined;
+  onInitialSaarUsed?: (() => void) | undefined;
   /** Called after Submit or Save User Information has stored the record, so the window closes on a finished update. */
   onSaved: () => void;
   system: SystemRecord;
@@ -124,13 +128,19 @@ export function UserModal({
     [deleteRequested, setDeleteRequested] = useState(false),
     [deleteJustification, setDeleteJustification] = useState(''),
     [deleteStatus, setDeleteStatus] = useState(''),
-    [exceptionArtifact, setExceptionArtifact] = useState(baseKinds[0]),
+    [exceptionArtifact, setExceptionArtifact] = useState<string>(baseRequirementKinds[0]),
     [exceptionReason, setExceptionReason] = useState(''),
     [exceptionApprover, setExceptionApprover] = useState(''),
     [exceptionExpires, setExceptionExpires] = useState(defaultExpiry),
+    // The requirement row whose Record Exception form is open, and the row a file is being dragged over.
+    [exceptionOpen, setExceptionOpen] = useState<string | null>(null),
+    // After Record, Revoke or Cancel the pressed button is gone; focus moves to this item's row instead of the page.
+    focusRow = useRef<{kind: string; action: string} | null>(null),
+    requirementRows = useRef<Record<string, HTMLTableRowElement | null>>({}),
+    [dragKind, setDragKind] = useState<string | null>(null),
     markSaved = useMarkSaved(),
-    identityRef = useRef<HTMLDivElement>(null),
-    exceptionRef = useRef<HTMLDivElement>(null),
+    identityRef = useRef<HTMLFormElement>(null),
+    exceptionRef = useRef<HTMLFormElement>(null),
     systemArchived = system.archived || trackerWindow().__trackerAccessMode === 'read-only',
     originalRequired = requiredKinds(user),
     newRequired = requiredKinds(draft),
@@ -207,6 +217,42 @@ export function UserModal({
     notificationTemplateCount = new Set(
       notificationIssues.map(issue => notificationTemplateFor(issue.state, issue.requirement)).filter(Boolean)
     ).size;
+  // The Updated SAAR belongs to the change form; once neither change is chosen the form is gone, and so is its file.
+  function dropUpdatedSaarUnless(stillOpen: boolean) {
+    if (stillOpen) return;
+    setSaar(null);
+    setSaarSource(null);
+  }
+  function toggleStatusChange() {
+    const next = !statusChange;
+    setStatusChange(next);
+    if (!next) {
+      setAccessOverride(false);
+      setAccessOverrideComment('');
+    }
+    dropUpdatedSaarUnless(next || modify);
+  }
+  function toggleModify() {
+    const next = !modify;
+    setModify(next);
+    if (next) {
+      setAccessOverride(false);
+      setAccessOverrideComment('');
+    } else {
+      // Clearing Modify Privileges discards the access changes made under it.
+      setDraft(current => withAccessOf(current, stored));
+      setPrivilegedTypeText(privilegedTypeTextFor(stored));
+    }
+    dropUpdatedSaarUnless(next || statusChange);
+  }
+  function toggleDelete() {
+    const next = !deleteRequested;
+    setDeleteRequested(next);
+    if (!next) {
+      setDeleteJustification('');
+      setDeleteStatus('');
+    }
+  }
   function setDraftRoles(roles: string[]) {
     if (!needsElevatedRole(roles)) setPrivilegedTypeText('');
     const base = needsElevatedRole(roles)
@@ -248,6 +294,18 @@ export function UserModal({
     }
   }
   const usedInitialSaar = useRef(false);
+  // Runs after each render; the actions that set focusRow also change state, so the row has its new buttons by then.
+  useEffect(() => {
+    const target = focusRow.current;
+    if (!target) return;
+    const buttons = Array.from(
+      requirementRows.current[target.kind]?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []
+    );
+    const [firstButton] = buttons;
+    if (!firstButton) return;
+    focusRow.current = null;
+    (buttons.find(button => button.getAttribute('aria-label') === target.action) ?? firstButton).focus();
+  });
   useEffect(() => {
     if (initialSaar && !usedInitialSaar.current) {
       usedInitialSaar.current = true;
@@ -321,13 +379,36 @@ export function UserModal({
       setSaving(false);
     }
   }
+  /**
+   * Closes the exception form. Its fields are cleared and marked saved while still on screen, so a closed form
+   * never leaves the window asking about unsaved entries; Cancel means the typed text is not wanted.
+   */
+  function closeExceptionForm(kind: string, focusAction: string) {
+    markSaved(exceptionRef.current);
+    setExceptionReason('');
+    setExceptionApprover('');
+    setExceptionOpen(null);
+    focusRow.current = {kind, action: focusAction};
+  }
+  function toggleExceptionForm(kind: string) {
+    if (exceptionOpen === kind) {
+      closeExceptionForm(kind, `Record ${kind} Exception`);
+      return;
+    }
+    // Moving the form to another item keeps nothing typed for the previous one.
+    if (exceptionOpen) markSaved(exceptionRef.current);
+    setExceptionReason('');
+    setExceptionApprover('');
+    setExceptionArtifact(kind);
+    setExceptionOpen(kind);
+  }
   async function addException() {
     const reason = oneLine(exceptionReason),
       approvedBy = oneLine(exceptionApprover),
       today = calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId));
     if (!selectedExceptionArtifact || !reason || !approvedBy || exceptionExpires < today) {
       notify(
-        'Select a missing or overdue artifact, enter the approver and justification, and choose a future expiration date.',
+        'Select a missing or overdue document, enter the approver and justification, and choose a future expiration date.',
         'warning',
         'Exception Details Required'
       );
@@ -364,8 +445,7 @@ export function UserModal({
       markSaved(exceptionRef.current);
       setStored(updated);
       setDraft(current => withAccessOf(updated, current));
-      setExceptionReason('');
-      setExceptionApprover('');
+      closeExceptionForm(item.artifact, `Revoke ${item.artifact} Exception`);
     } catch (error) {
       await showOperationalError(
         `Compliance exception update failed for ${draft.last}, ${draft.first}.`,
@@ -432,6 +512,7 @@ export function UserModal({
       );
       setStored(updated);
       setDraft(current => withAccessOf(updated, current));
+      focusRow.current = {kind: item.artifact, action: `Record ${item.artifact} Exception`};
     } catch (error) {
       await showOperationalError(
         `Compliance exception revocation failed for ${draft.last}, ${draft.first}.`,
@@ -447,7 +528,7 @@ export function UserModal({
   async function prepareNotification() {
     if (notificationBusy || !notificationIssues.length) return;
     setNotificationBusy(true);
-    setNotificationStatus('Preparing and auditing the individual Outlook draft…');
+    setNotificationStatus('Preparing the Outlook draft…');
     try {
       const result = await onPrepareNotification(draft, notificationIssues, ccContactIds);
       setStored(result.user);
@@ -469,9 +550,9 @@ export function UserModal({
     const root = rootFor(system.id);
     if (!root) {
       notify(
-        `Map the shared folder for ${system.name} before updating evidence or access. Details: evidence cannot be stored without its mapped system folder. Audit: no mapped system audit log is available.`,
+        `Map the system folder for ${system.name} before updating documents or access. Documents and the audit log are kept in that folder.`,
         'warning',
-        'Mapped Folder Required'
+        'System Folder Required'
       );
       return;
     }
@@ -479,19 +560,19 @@ export function UserModal({
       (statusChange || modify) &&
       !(await requestConfirmation({
         title: statusChange ? (user.disabled ? 'Re-enable User' : 'Disable User') : 'Modify User Privileges',
-        summary: `Review the requested change for ${user.last}, ${user.first} before files or database records are updated.`,
+        summary: `Review the requested change for ${user.last}, ${user.first} before files or records are updated.`,
         items: [
           `Account status: ${user.disabled ? 'Disabled' : 'Active'}${statusChange ? ` → ${user.disabled ? 'Active' : 'Disabled'}` : ' (unchanged)'}`,
           `Roles: ${user.roles.join(', ') || 'None'}${modify ? ` → ${draft.roles.join(', ') || 'None'}` : ' (unchanged)'}`,
-          `Evidence files selected: ${Object.keys(uploads).length + (saar ? 1 : 0)}`,
+          `Documents selected: ${Object.keys(uploads).length + (saar ? 1 : 0)}`,
           statusChange && !user.disabled
-            ? `${user.artifacts.length} associated evidence file${user.artifacts.length === 1 ? '' : 's'} will move to Archive at the next Session Commit`
+            ? `${user.artifacts.length} associated document${user.artifacts.length === 1 ? '' : 's'} will move to Archive at the next Commit`
             : statusChange && !saar
-              ? 'The disabled SAAR returns to the active SAAR folder at the next Session Commit'
-              : 'No evidence files move',
-          accessOverride ? `Documented override: ${oneLine(accessOverrideComment)}` : 'No evidence override selected'
+              ? 'The disabled SAAR returns to the active SAAR folder at the next Commit'
+              : 'No documents move',
+          accessOverride ? `Documented override: ${oneLine(accessOverrideComment)}` : 'No document override selected'
         ],
-        confirmLabel: 'Apply Verified Change',
+        confirmLabel: submitLabel({statusChange, modifyPrivileges: modify, disabled: user.disabled}),
         danger: statusChange && !user.disabled
       }))
     )
@@ -529,10 +610,9 @@ export function UserModal({
               ? 'disabled user without updated SAAR under documented override'
               : 'disabled user'
         );
-      if (disabling)
-        actionParts.push('queued its evidence files for the organization Archive at the next Session Commit');
+      if (disabling) actionParts.push('queued its evidence files for the organization Archive at the next Commit');
       if (restoreQueued)
-        actionParts.push('queued the disabled SAAR to return to the active SAAR folder at the next Session Commit');
+        actionParts.push('queued the disabled SAAR to return to the active SAAR folder at the next Commit');
       if (modify)
         actionParts.push(
           `changed roles from ${user.roles.join(', ') || 'none'} to ${draft.roles.join(', ') || 'none'}`
@@ -585,7 +665,7 @@ export function UserModal({
       onSaved();
     } catch (error) {
       await showOperationalError(`User update failed for ${user.last}, ${user.first}.`, error, system.id, {
-        fallback: 'Unable to store the updated evidence.'
+        fallback: 'Unable to store the updated documents.'
       });
     } finally {
       setSaving(false);
@@ -600,9 +680,9 @@ export function UserModal({
     }
     if (!root) {
       notify(
-        `Map the shared folder for ${system.name} before deleting this user. Details: associated evidence must be archived before the record can be removed.`,
+        `Map the system folder for ${system.name} before deleting this user. Their documents are archived in that folder at the next Commit.`,
         'warning',
-        'Mapped Folder Required'
+        'System Folder Required'
       );
       return;
     }
@@ -610,13 +690,13 @@ export function UserModal({
       !(await requestConfirmation({
         title: `Delete ${user.last}, ${user.first}?`,
         summary:
-          'The User Directory record is removed now. Its evidence files move to the organization Archive at the next Session Commit. Reversal requires restoration from a verified backup.',
+          'The User Directory record is removed now. Its documents move to the organization Archive at the next Commit. Reversal requires restoration from a verified backup.',
         items: [
-          `Storage organization: ${user.organization}`,
+          `Organization: ${user.organization}`,
           `Roles: ${user.roles.join(', ') || 'None'}`,
-          `Associated evidence records: ${user.artifacts.length}`,
+          `Associated documents: ${user.artifacts.length}`,
           `Justification: ${justification}`,
-          'SAAR evidence is retained permanently; other located evidence moves to the organization Archive.'
+          'SAARs are kept permanently; other located documents move to the organization Archive.'
         ],
         confirmLabel: 'Delete User',
         danger: true
@@ -646,27 +726,42 @@ export function UserModal({
       setDeleteStatus('');
     }
   }
-  const activeExceptions = newRequired
-      .map(kind => exceptionFor(draft, kind))
-      .filter((item): item is ComplianceException => !!item),
-    notificationHistory = (draft.changes ?? []).filter(isComplianceNotificationChange),
+  const notificationHistory = (draft.changes ?? []).filter(isComplianceNotificationChange),
     administrativeChanges = (draft.changes ?? []).filter(change => !isComplianceNotificationChange(change));
   return (
     <>
       <p className="eyebrow">
-        {system.archived ? 'Archived · Read Only' : systemArchived ? 'Read Only' : 'Access Record'}
+        {system.archived ? 'Archived · Read Only' : systemArchived ? 'Read Only' : 'User Directory'}
       </p>
       <h2>User Record</h2>
       <div className="record-name">
         <div>
           <strong>
-            {draft.last}, {draft.first} {draft.middle}
+            {draft.last}, {draft.first} {draft.middle}{' '}
+            <span className={`status ${draft.disabled ? 'missing' : 'current'}`}>
+              {draft.disabled ? 'Disabled' : 'Active'}
+            </span>
           </strong>
           <span>{draft.email || 'Official Email Missing'}</span>
+          <span className="record-facts">
+            {draft.organization} · {draft.roles.join(', ') || 'No Roles'} ·{' '}
+            {draft.privilegedTypes.map(value => `_${value.replace(/^_+/, '')}`).join(', ') || 'No Privileged Types'}
+            {draft.affiliatedOrganizations?.length
+              ? ` · Affiliated: ${formatAffiliatedOrganizations(draft.affiliatedOrganizations)}`
+              : ''}
+          </span>
+          <span className="record-progress">
+            {requirementProgress(
+              newRequired.filter(kind => statusFor(draft, kind) === 'Current').length,
+              newRequired.length,
+              newRequired.filter(kind => statusFor(draft, kind) !== 'Current' && exceptionFor(draft, kind)).length
+            )}
+          </span>
         </div>
         {!systemArchived && (
           <button
             type="button"
+            className="link-button"
             disabled={saving}
             onClick={() => {
               setIdentityDraft({
@@ -687,11 +782,23 @@ export function UserModal({
         )}
       </div>
       {editingInfo && (
-        <div className="change-box identity-edit" ref={identityRef}>
+        <form
+          noValidate
+          className="change-box identity-edit"
+          ref={identityRef}
+          onSubmit={event => {
+            event.preventDefault();
+            if (!saving && identityDraft.last.trim() && identityDraft.first.trim() && identityDraft.organization.trim())
+              void saveIdentity();
+          }}
+        >
           <label>
-            Last Name
+            <span>
+              Last Name<span className="required-marker">(required)</span>
+            </span>
             <input
               required
+              aria-required="true"
               maxLength={100}
               disabled={draft.disabled}
               value={identityDraft.last}
@@ -699,9 +806,12 @@ export function UserModal({
             />
           </label>
           <label>
-            First Name
+            <span>
+              First Name<span className="required-marker">(required)</span>
+            </span>
             <input
               required
+              aria-required="true"
               maxLength={100}
               disabled={draft.disabled}
               value={identityDraft.first}
@@ -727,16 +837,19 @@ export function UserModal({
             />
           </label>
           <label className="span2">
-            Storage Organization
+            <span>
+              Organization<span className="required-marker">(required)</span>
+            </span>
             <input
               required
+              aria-required="true"
               maxLength={200}
               list={`organization-options-${user.id}`}
               disabled={draft.disabled}
               value={identityDraft.organization}
               onChange={e => setIdentityDraft({...identityDraft, organization: e.target.value})}
             />
-            <small>Controls evidence folder placement and filename routing.</small>
+            <small>Sets this user&apos;s document folder and file names.</small>
             <datalist id={`organization-options-${user.id}`}>
               {organizations.map(value => (
                 <option key={value} value={value} />
@@ -753,21 +866,27 @@ export function UserModal({
             />
             <small>
               Optional. Separate multiple values with commas or semicolons. These values are searchable and do not move
-              evidence files.
+              documents.
             </small>
           </label>
           {draft.disabled && (
             <p className="hint span2">
-              Disabled names and storage organizations remain locked as historical identities. Re-enable the user before
-              changing those fields. Affiliations can still be corrected.
+              Last Name, First Name, and Organization are locked while the user is disabled. Re-enable the user to
+              change them. Affiliated Organization(s) can still be edited.
             </p>
           )}
           <div className="identity-edit-actions span2">
-            <button type="button" onClick={() => setEditingInfo(false)}>
+            <button
+              type="button"
+              onClick={() => {
+                markSaved(identityRef.current);
+                setEditingInfo(false);
+              }}
+            >
               Cancel
             </button>
             <button
-              type="button"
+              type="submit"
               className="primary"
               disabled={
                 saving ||
@@ -775,39 +894,247 @@ export function UserModal({
                 !identityDraft.first.trim() ||
                 !identityDraft.organization.trim()
               }
-              onClick={() => void saveIdentity()}
             >
-              {saving ? 'Saving Verified Update…' : 'Save User Information'}
+              {saving ? 'Saving User Information…' : 'Save User Information'}
             </button>
           </div>
-        </div>
+        </form>
       )}
-      <div className="record-meta">
-        <span>
-          Storage Organization<b>{draft.organization}</b>
-        </span>
-        <span>
-          Affiliated Organization(s)<b>{formatAffiliatedOrganizations(draft.affiliatedOrganizations) || 'None'}</b>
-        </span>
-        <span>
-          Status<b>{draft.disabled ? 'Disabled' : 'Active'}</b>
-        </span>
-        <span>
-          Roles<b>{draft.roles.join(', ')}</b>
-        </span>
-        <span>
-          Privileged User Type(s)
-          <b>{draft.privilegedTypes.map(value => `_${value.replace(/^_+/, '')}`).join(', ') || 'None'}</b>
-        </span>
-      </div>
-      <UserNextStepsPanel user={draft} />
-      <UserOrganizationContacts contacts={system.organizationContacts ?? []} organization={draft.organization} />
-      <ExtractionProvenancePanel
-        provenance={draft.extractionProvenance}
-        snapshot={isOfflineSnapshotSystem(draft.systemId)}
-      />
-      <section className="change-box notification-follow-up">
-        <strong>Individual Compliance Follow-Up</strong>
+      <section className="record-section requirements" aria-labelledby="record-requirements">
+        <h3 id="record-requirements">Requirements</h3>
+        {/* One row per required item: its status, its file or date, and what can be done about it. A file can be
+            dropped anywhere on its row. */}
+        <table className="requirements-table">
+          <thead>
+            <tr>
+              <th scope="col">Item</th>
+              <th scope="col">Status</th>
+              <th scope="col">File or Date</th>
+              <th scope="col">
+                <span className="visually-hidden">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {newRequired.map(k => {
+              const a = newestArtifactFor(draft, k),
+                exception = exceptionFor(draft, k),
+                dated = isDateRecordedKind(k),
+                takesFiles = !systemArchived && !dated,
+                canExcept = !systemArchived && exceptionKinds.includes(k);
+              return (
+                <Fragment key={k}>
+                  <tr
+                    ref={row => {
+                      requirementRows.current[k] = row;
+                    }}
+                    className={dragKind === k ? 'dragging' : undefined}
+                    onDragEnter={takesFiles ? event => (event.preventDefault(), setDragKind(k)) : undefined}
+                    onDragOver={
+                      takesFiles
+                        ? event => {
+                            event.preventDefault();
+                            event.dataTransfer.dropEffect = 'copy';
+                            setDragKind(k);
+                          }
+                        : undefined
+                    }
+                    onDragLeave={
+                      takesFiles
+                        ? event => {
+                            if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragKind(null);
+                          }
+                        : undefined
+                    }
+                    onDrop={
+                      takesFiles
+                        ? event => {
+                            event.preventDefault();
+                            setDragKind(null);
+                            selectEvidenceFile(k, event.dataTransfer.files?.[0], file => selectEvidenceUpload(k, file));
+                          }
+                        : undefined
+                    }
+                  >
+                    <th scope="row">{k}</th>
+                    <td>
+                      <Status kind={k} value={statusFor(draft, k)} />
+                      {exception && (
+                        <span className="status exception">
+                          Exception through {calendarDateLabel(exception.expiresOn)}
+                        </span>
+                      )}
+                    </td>
+                    <td className="requirement-file">
+                      {dated ? (
+                        <small>{k} is recorded by completion date.</small>
+                      ) : uploads[k]?.name ? (
+                        <>
+                          <span className="file-name">{uploads[k].name}</span> · Ready to Validate and Store
+                        </>
+                      ) : a?.filename ? (
+                        <span className="file-name">{a.filename}</span>
+                      ) : (
+                        'No Matching File'
+                      )}
+                      {!dated && changeKinds.includes(k) && !uploads[k]
+                        ? ' · Will Remain Missing After the Role Change'
+                        : ''}
+                      {!dated && reactivating && !uploads[k] && !accessOverride ? ' · Required to Re-enable User' : ''}
+                      {!dated && (
+                        <EvidenceSelectionNotes
+                          file={uploads[k]}
+                          canonicalName={uploadTargets[k]}
+                          nameWarning={k === 'SAAR' ? directSaarLabelChange : undefined}
+                        />
+                      )}
+                      {exception && (
+                        <small className="exception-note">
+                          Approved by {exception.approvedBy} · {exception.reason}
+                        </small>
+                      )}
+                    </td>
+                    <td className="requirement-actions">
+                      {takesFiles && (
+                        <EvidenceFilePicker
+                          compact
+                          kind={k}
+                          file={uploads[k]}
+                          disabled={systemArchived}
+                          onFile={file => selectEvidenceUpload(k, file)}
+                        />
+                      )}
+                      {a && (system.archived || !systemArchived) && (
+                        <button type="button" onClick={() => onPreview(draft, a)}>
+                          Open File Location
+                        </button>
+                      )}
+                      {canExcept && (
+                        <button
+                          type="button"
+                          aria-label={`Record ${k} Exception`}
+                          aria-expanded={exceptionOpen === k}
+                          aria-controls={exceptionOpen === k ? 'requirement-exception-form' : undefined}
+                          onClick={() => toggleExceptionForm(k)}
+                        >
+                          Record Exception
+                        </button>
+                      )}
+                      {exception && !systemArchived && (
+                        <button
+                          type="button"
+                          aria-label={`Revoke ${k} Exception`}
+                          disabled={saving}
+                          onClick={() => void revokeException(exception)}
+                        >
+                          Revoke Exception
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                  {dated && (
+                    <tr className="requirement-detail">
+                      <td colSpan={4}>
+                        <TrainingCompletionEntry
+                          kind={k}
+                          completions={draft.trainingCompletions ?? []}
+                          today={calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId))}
+                          suggestedDate={a ? parseDate(a.filename)?.toISOString().slice(0, 10) : undefined}
+                          suggestedFrom={a?.filename}
+                          disabled={systemArchived || saving}
+                          locked={modify || statusChange}
+                          onRecord={completedOn => recordTrainingCompletion(k, completedOn)}
+                        />
+                      </td>
+                    </tr>
+                  )}
+                  {canExcept && exceptionOpen === k && (
+                    <tr className="requirement-detail">
+                      <td colSpan={4}>
+                        <form
+                          noValidate
+                          className="change-box exception-form"
+                          ref={exceptionRef}
+                          onSubmit={event => {
+                            event.preventDefault();
+                            if (!saving) void addException();
+                          }}
+                          id="requirement-exception-form"
+                          role="group"
+                          aria-labelledby="requirement-exception-title"
+                        >
+                          <strong className="span2" id="requirement-exception-title">
+                            Temporary Exception for {k}
+                          </strong>
+                          <label>
+                            <span>
+                              Expiration<span className="required-marker">(required)</span>
+                            </span>
+                            <input
+                              type="date"
+                              aria-required="true"
+                              min={calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId))}
+                              max={calendarDateYearsLater(
+                                calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId)),
+                                exceptionMaximumYears
+                              )}
+                              value={exceptionExpires}
+                              onChange={e => setExceptionExpires(e.target.value)}
+                            />
+                          </label>
+                          <label>
+                            <span>
+                              Approver<span className="required-marker">(required)</span>
+                            </span>
+                            <input
+                              aria-required="true"
+                              maxLength={200}
+                              value={exceptionApprover}
+                              onChange={e => setExceptionApprover(e.target.value)}
+                              placeholder="Approving official"
+                            />
+                          </label>
+                          <label className="span2">
+                            <span>
+                              Justification<span className="required-marker">(required)</span>
+                            </span>
+                            <textarea
+                              aria-required="true"
+                              maxLength={500}
+                              value={exceptionReason}
+                              onChange={e => setExceptionReason(e.target.value)}
+                              placeholder="Explain why the temporary exception is needed."
+                            />
+                          </label>
+                          <div className="exception-form-actions span2">
+                            <button type="button" onClick={() => closeExceptionForm(k, `Record ${k} Exception`)}>
+                              Cancel
+                            </button>
+                            <button type="submit" className="primary" disabled={saving}>
+                              Record Exception
+                            </button>
+                          </div>
+                        </form>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+        {!systemArchived && !exceptionKinds.length && (
+          <p className="hint">
+            {newRequired.some(kind => statusFor(draft, kind) !== 'Current')
+              ? 'Every required item that is not current already has an active exception.'
+              : 'Every required item is current, so no exception is needed.'}
+          </p>
+        )}
+      </section>
+      <section className="record-section follow-up" aria-labelledby="record-follow-up">
+        <h3 id="record-follow-up">Follow-Up</h3>
+        <UserNextStepsPanel user={draft} />
+        <UserOrganizationContacts contacts={system.organizationContacts ?? []} organization={draft.organization} />
         <p className="hint">
           Previously Drafted Emails For Current Requirements: <b>{notificationHistory.length}</b>
         </p>
@@ -830,7 +1157,7 @@ export function UserModal({
         {!systemArchived && !draft.disabled && (
           <button
             type="button"
-            className="primary"
+            className="prepare-draft"
             disabled={
               notificationBusy || !notificationIssues.length || (!noticePolicy && !validEmail(draft.email.trim()))
             }
@@ -842,192 +1169,45 @@ export function UserModal({
           </button>
         )}
         {draft.disabled && (
-          <p className="hint">
-            The user is disabled. Compliance status remains visible, but follow-up drafts are not prepared until the
-            account is active.
-          </p>
+          <p className="hint">This user is disabled. Re-enable the user to prepare follow-up drafts.</p>
         )}
         {!draft.disabled && !notificationIssues.length && (
-          <p className="hint">No missing, due-within-30-days, or overdue requirements need a follow-up draft.</p>
+          <p className="hint">
+            No follow-up draft is needed. Nothing is missing, overdue, or due within 30 days, other than items under an
+            active exception.
+          </p>
         )}
         {!draft.disabled && notificationIssues.length > 0 && !noticePolicy && !validEmail(draft.email.trim()) && (
           <p className="hint">Add a valid Official Email before preparing a draft.</p>
         )}
         {notificationTemplateCount > 0 && !systemArchived && (
           <p className="hint">
-            {notificationTemplateCount} applicable Template-folder document
-            {notificationTemplateCount === 1 ? ' will' : 's will'} be attached automatically.
+            {notificationTemplateCount} document{notificationTemplateCount === 1 ? '' : 's'} from the Template folder
+            will be attached.
           </p>
         )}
-        {notificationStatus && (
-          <p className="renamer-message" aria-live="polite">
-            {notificationStatus}
-          </p>
-        )}
+        <StatusLine message={notificationStatus} />
       </section>
-      <h3>Compliance Artifacts</h3>
-      <div className="artifact-list">
-        {newRequired.map(k => {
-          const a = newestArtifactFor(draft, k),
-            exception = exceptionFor(draft, k);
-          return (
-            <div className="artifact-card" key={k}>
-              <div className="artifact-heading">
-                <strong>{k}</strong>
-                <div>
-                  <Status kind={k} value={statusFor(draft, k)} />
-                  {exception && (
-                    <span className="status exception">Exception through {calendarDateLabel(exception.expiresOn)}</span>
-                  )}
-                </div>
-              </div>
-              {isDateRecordedKind(k) ? (
-                <TrainingCompletionEntry
-                  kind={k}
-                  completions={draft.trainingCompletions ?? []}
-                  today={calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId))}
-                  suggestedDate={a ? parseDate(a.filename)?.toISOString().slice(0, 10) : undefined}
-                  suggestedFrom={a?.filename}
-                  disabled={systemArchived || saving}
-                  locked={modify || statusChange}
-                  onRecord={completedOn => recordTrainingCompletion(k, completedOn)}
-                />
-              ) : (
-                <EvidenceFilePicker
-                  kind={k}
-                  file={uploads[k]}
-                  canonicalName={uploadTargets[k]}
-                  nameWarning={k === 'SAAR' ? directSaarLabelChange : undefined}
-                  disabled={systemArchived}
-                  required={reactivating && !accessOverride}
-                  onFile={file => selectEvidenceUpload(k, file)}
-                />
-              )}
-              {!isDateRecordedKind(k) && (
-                <small>
-                  {uploads[k]?.name
-                    ? `${uploads[k].name} · Ready to Validate and Store`
-                    : a?.filename || 'No Matching File'}
-                  {changeKinds.includes(k) && !uploads[k] ? ' · Will Remain Missing After the Role Change' : ''}
-                  {reactivating && !uploads[k] && !accessOverride ? ' · Required to Re-enable User' : ''}
-                </small>
-              )}
-              {a && (system.archived || !systemArchived) && (
-                <button type="button" onClick={() => onPreview(draft, a)}>
-                  Open File Location
-                </button>
-              )}
-            </div>
-          );
-        })}
-      </div>
       {!systemArchived && (
-        <>
-          <h3>Temporary Exceptions</h3>
-          {activeExceptions.length > 0 && (
-            <div className="exception-list">
-              {activeExceptions.map(item => (
-                <article key={item.id}>
-                  <div>
-                    <strong>{item.artifact}</strong>
-                    <button disabled={saving} onClick={() => void revokeException(item)}>
-                      Revoke
-                    </button>
-                  </div>
-                  <small>
-                    Through {calendarDateLabel(item.expiresOn)} · Approved by {item.approvedBy}
-                    <br />
-                    {item.reason}
-                  </small>
-                </article>
-              ))}
-            </div>
-          )}
-          {exceptionKinds.length ? (
-            <div className="change-box exception-form" ref={exceptionRef}>
-              <label>
-                Artifact
-                <select value={selectedExceptionArtifact} onChange={e => setExceptionArtifact(e.target.value)}>
-                  {exceptionKinds.map(kind => (
-                    <option key={kind}>{kind}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Expiration
-                <input
-                  type="date"
-                  min={calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId))}
-                  max={calendarDateYearsLater(
-                    calendarDateIn(new Date(), complianceTimeZoneFor(draft.systemId)),
-                    exceptionMaximumYears
-                  )}
-                  value={exceptionExpires}
-                  onChange={e => setExceptionExpires(e.target.value)}
-                />
-              </label>
-              <label>
-                Approver
-                <input
-                  maxLength={200}
-                  value={exceptionApprover}
-                  onChange={e => setExceptionApprover(e.target.value)}
-                  placeholder="Approving official"
-                />
-              </label>
-              <label className="span2">
-                Justification
-                <textarea
-                  maxLength={500}
-                  value={exceptionReason}
-                  onChange={e => setExceptionReason(e.target.value)}
-                  placeholder="Document the temporary operational justification"
-                />
-              </label>
-              <button type="button" disabled={saving} onClick={() => void addException()}>
-                Record Exception
-              </button>
-            </div>
-          ) : (
-            <p className="hint">
-              {newRequired.some(kind => statusFor(draft, kind) !== 'Current')
-                ? 'Every required item that is not current already has an active exception.'
-                : 'All required artifacts are current; no exception is available to record.'}
-            </p>
-          )}
-          <div className="workflow">
-            <label>
-              <input
-                type="checkbox"
-                checked={statusChange}
-                onChange={e => {
-                  setStatusChange(e.target.checked);
-                  if (!e.target.checked) {
-                    setAccessOverride(false);
-                    setAccessOverrideComment('');
-                  }
-                }}
-              />{' '}
+        <section className="record-section account-changes" aria-labelledby="record-account-changes">
+          <h3 id="record-account-changes">Account Changes</h3>
+          <div className="account-change-choices">
+            <button type="button" aria-pressed={statusChange} data-marks-unsaved onClick={toggleStatusChange}>
               {user.disabled ? 'Re-enable User' : 'Disable User'}
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={modify}
-                onChange={e => {
-                  setModify(e.target.checked);
-                  if (e.target.checked) {
-                    setAccessOverride(false);
-                    setAccessOverrideComment('');
-                  } else {
-                    // Clearing Modify Privileges discards the access changes made under it.
-                    setDraft(current => withAccessOf(current, stored));
-                    setPrivilegedTypeText(privilegedTypeTextFor(stored));
-                  }
-                }}
-              />{' '}
+            </button>
+            <button type="button" aria-pressed={modify} data-marks-unsaved onClick={toggleModify}>
               Modify Privileges
-            </label>
+            </button>
+            <button
+              type="button"
+              className="delete-choice"
+              aria-pressed={deleteRequested}
+              data-marks-unsaved
+              disabled={saving}
+              onClick={toggleDelete}
+            >
+              Delete User
+            </button>
           </div>
           {(statusChange || modify) && (
             <div className="change-box">
@@ -1043,9 +1223,10 @@ export function UserModal({
               )}{' '}
               {reactivating && (
                 <p className="hint span2">
-                  Upload a new SAAR and every other required artifact above, or use the documented override for an
-                  authorized inactivity reactivation. Without a replacement SAAR, the newest dated disabled SAAR will be
-                  restored from the permanent SAAR Archive and renamed without the DISABLED marker.
+                  Upload a new SAAR and every other required document above, or, if re-enabling after inactivity is
+                  authorized, check Override Re-enable Document Requirement and enter a justification. Without a new
+                  SAAR, the newest dated disabled SAAR will be restored from the permanent SAAR Archive at the next
+                  Commit and renamed without the DISABLED marker.
                 </p>
               )}
               {accessOverrideAvailable && overrideNeeded && (
@@ -1057,7 +1238,7 @@ export function UserModal({
                         checked={accessOverride}
                         onChange={e => setAccessOverride(e.target.checked)}
                       />{' '}
-                      Override {reactivating ? 'Reactivation Evidence' : 'Updated SAAR'} Requirement
+                      Override {reactivating ? 'Re-enable Document' : 'Updated SAAR'} Requirement
                     </span>
                   </label>
                   {accessOverride && (
@@ -1068,7 +1249,7 @@ export function UserModal({
                         maxLength={500}
                         value={accessOverrideComment}
                         onChange={e => setAccessOverrideComment(e.target.value)}
-                        placeholder="Explain why the access change is authorized without the required evidence."
+                        placeholder="Explain why the access change is authorized without the required documents."
                       />
                     </label>
                   )}
@@ -1076,17 +1257,7 @@ export function UserModal({
               )}
               {modify && (
                 <>
-                  <label>
-                    Roles
-                    <select
-                      multiple
-                      value={draft.roles}
-                      onChange={e => setDraftRoles(Array.from(e.target.selectedOptions, o => o.value))}
-                    >
-                      <option>General</option>
-                      <option>Privileged</option>
-                    </select>
-                  </label>
+                  <RoleChecks legend="Roles" value={draft.roles} onChange={setDraftRoles} />
                   <label>
                     Privileged User Type(s)
                     <input
@@ -1104,119 +1275,121 @@ export function UserModal({
                       required
                       value={description}
                       onChange={e => setDescription(e.target.value)}
-                      placeholder="Describe Privileges Added or Removed"
+                      placeholder="Describe the privileges added or removed."
                     />
                   </label>
                   {changeKinds.length > 0 && (
                     <p className="hint span2">
-                      Optional now: upload newly required role evidence above ({changeKinds.join(', ')}). Any item not
-                      supplied will remain Missing and will not block this account upgrade.
+                      The new roles also require {changeKinds.join(', ')}. Add them above now or later; anything not
+                      added stays Missing and does not block this change.
                     </p>
                   )}
                 </>
               )}
             </div>
           )}
-          <button
-            className="primary full"
-            disabled={!complete || saving || deleteRequested}
-            onClick={() => void submit()}
-          >
-            {saving ? 'Validating and Storing…' : 'Submit'}
+          {deleteRequested && (
+            <section className="danger-zone" aria-label="Delete User">
+              <p className="hint">
+                This removes the user from the User Directory now. At the next Commit, their SAARs move to the
+                organization SAAR Archive, where they are kept permanently, and other documents move to the organization
+                Archive.
+              </p>
+              <label>
+                Deletion Justification
+                <textarea
+                  required
+                  maxLength={1000}
+                  value={deleteJustification}
+                  onChange={e => setDeleteJustification(e.target.value)}
+                  placeholder="Explain why this user record must be removed."
+                />
+              </label>
+              {deleteStatus && <small aria-live="polite">{deleteStatus}</small>}
+              <button
+                type="button"
+                className="danger-button"
+                disabled={saving || !oneLine(deleteJustification)}
+                onClick={() => void deleteRecord()}
+              >
+                {saving ? 'Deleting…' : 'Delete User Record'}
+              </button>
+            </section>
+          )}
+        </section>
+      )}
+      {/* Reference material, closed until needed: where the details came from and what has happened so far. */}
+      <section className="record-section history" aria-labelledby="record-history">
+        <h3 id="record-history">History</h3>
+        <details className="record-history">
+          <summary>Where the Details Came From</summary>
+          <ExtractionProvenancePanel
+            provenance={draft.extractionProvenance}
+            snapshot={isOfflineSnapshotSystem(draft.systemId)}
+            inline
+          />
+        </details>
+        {notificationHistory.length > 0 && (
+          <details className="record-history">
+            <summary>Drafted Email History ({notificationHistory.length})</summary>
+            <p className="hint">This list clears when the user record or its documents are updated.</p>
+            <div className="system-list">
+              {notificationHistory
+                .slice(-10)
+                .reverse()
+                .map((change, index) => (
+                  <div key={`${change.timestamp}-notice-${index}`}>
+                    <div>
+                      <strong>{change.action}</strong>
+                      <small>
+                        {new Date(change.timestamp).toLocaleString()} · {change.actor}
+                        <br />
+                        {change.description}
+                      </small>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </details>
+        )}
+        {administrativeChanges.length > 0 && (
+          <details className="record-history">
+            <summary>Administrative Change History ({administrativeChanges.length})</summary>
+            <div className="system-list">
+              {administrativeChanges
+                .slice(-5)
+                .reverse()
+                .map((change, index) => (
+                  <div key={`${change.timestamp}-${index}`}>
+                    <div>
+                      <strong>{change.action}</strong>
+                      <small>
+                        {new Date(change.timestamp).toLocaleString()} · {change.actor}
+                        <br />
+                        {change.description}
+                      </small>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </details>
+        )}
+      </section>
+      {/* One main button for the whole record, always in view, saying exactly what it will do. */}
+      {!systemArchived && !deleteRequested && (
+        <div className="dialog-actions">
+          <button className="primary" disabled={!complete || saving} onClick={() => void submit()}>
+            {saving
+              ? 'Validating and Storing…'
+              : submitLabel({
+                  statusChange,
+                  modifyPrivileges: modify,
+                  disabled: user.disabled,
+                  files: Object.keys(uploads).filter(kind => !(saar && kind === 'SAAR')).length + (saar ? 1 : 0),
+                  emailUpdate: emailUpdateReady
+                })}
           </button>
-          <section className="danger-zone">
-            <label className="danger-toggle">
-              <input
-                type="checkbox"
-                checked={deleteRequested}
-                disabled={saving}
-                onChange={e => {
-                  setDeleteRequested(e.target.checked);
-                  if (!e.target.checked) {
-                    setDeleteJustification('');
-                    setDeleteStatus('');
-                  }
-                }}
-              />{' '}
-              Delete User
-            </label>
-            {deleteRequested && (
-              <>
-                <p className="hint">
-                  This removes the user from the User Directory only after every matching active PDF or ZIP is archived.
-                  SAARs are retained permanently in the organization SAAR Archive; other evidence moves to the
-                  organization Archive.
-                </p>
-                <label>
-                  Deletion Justification
-                  <textarea
-                    required
-                    maxLength={1000}
-                    value={deleteJustification}
-                    onChange={e => setDeleteJustification(e.target.value)}
-                    placeholder="Explain why this user record must be removed."
-                  />
-                </label>
-                {deleteStatus && <small aria-live="polite">{deleteStatus}</small>}
-                <button
-                  type="button"
-                  className="danger-button"
-                  disabled={saving || !oneLine(deleteJustification)}
-                  onClick={() => void deleteRecord()}
-                >
-                  {saving ? 'Archiving and Removing…' : 'Delete User and Archive Files'}
-                </button>
-              </>
-            )}
-          </section>
-        </>
-      )}
-      {notificationHistory.length > 0 && (
-        <>
-          <h3>Paperwork Notification History</h3>
-          <p className="hint">
-            These Outlook draft-preparation dates clear automatically when this user record or its evidence is updated.
-          </p>
-          <div className="system-list">
-            {notificationHistory
-              .slice(-10)
-              .reverse()
-              .map((change, index) => (
-                <div key={`${change.timestamp}-notice-${index}`}>
-                  <div>
-                    <strong>{change.action}</strong>
-                    <small>
-                      {new Date(change.timestamp).toLocaleString()} · {change.actor}
-                      <br />
-                      {change.description}
-                    </small>
-                  </div>
-                </div>
-              ))}
-          </div>
-        </>
-      )}
-      {administrativeChanges.length > 0 && (
-        <>
-          <h3>Administrative Change History</h3>
-          <div className="system-list">
-            {administrativeChanges
-              .slice(-5)
-              .reverse()
-              .map((change, index) => (
-                <div key={`${change.timestamp}-${index}`}>
-                  <div>
-                    <strong>{change.action}</strong>
-                    <small>
-                      {new Date(change.timestamp).toLocaleString()} · {change.actor}
-                      <br />
-                      {change.description}
-                    </small>
-                  </div>
-                </div>
-              ))}
-          </div>
-        </>
+        </div>
       )}
     </>
   );

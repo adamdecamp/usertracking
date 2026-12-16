@@ -52,7 +52,7 @@ export function LastLogonNotice({
               </div>
             </dl>
             <div className="last-logon-summary">
-              <strong>Brief Action Summary</strong>
+              <strong>Action Summary</strong>
               <p>{lastLogonActionSummary(record)}</p>
             </div>
           </>
@@ -62,7 +62,7 @@ export function LastLogonNotice({
         <button ref={closeButton} className="primary" type="button" onClick={onClose}>
           Continue
         </button>
-        <small>The current session is recorded after this prior-session notice is loaded.</small>
+        <small>This session is recorded after this notice, so the logon shown is the one before it.</small>
       </div>
     </div>
   );

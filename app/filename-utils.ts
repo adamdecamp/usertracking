@@ -1,6 +1,8 @@
+import {assertNever} from './assert-never.ts';
 import {normalizePrivilegedType} from './privileged-type-utils.ts';
 
 export const agreementArtifactKind = 'User Agreement';
+/** The evidence kinds the app tracks, in display order. Stored records may still hold legacy names: see canonicalArtifactKind. */
 export const artifactKinds = [
   'SAAR',
   'DoD Cyber Cert',
@@ -8,7 +10,11 @@ export const artifactKinds = [
   '8140 Cert Memo',
   'Privileged User Training Cert',
   'DTA Training'
-];
+] as const;
+export type ArtifactKind = (typeof artifactKinds)[number];
+const artifactKindSet: ReadonlySet<string> = new Set(artifactKinds);
+/** True only for an exact tracked kind; legacy names and other spellings go through canonicalArtifactKind first. */
+export const isArtifactKind = (value: string): value is ArtifactKind => artifactKindSet.has(value);
 const legacyAgreementKinds = new Set(['GEN USER AGREEMENT', 'GEN AND PRIV AGREEMENT']);
 export const canonicalArtifactKind = (kind: string) => {
   const normalized = kind.trim().toUpperCase();
@@ -18,21 +24,30 @@ export const canonicalArtifactKind = (kind: string) => {
   if (normalized === 'PRIVILEGED USER TRAINING') return 'Privileged User Training Cert';
   return artifactKinds.find(value => value.toUpperCase() === normalized) ?? kind;
 };
-export function artifactStorageFolder(kind: string) {
+/** The tracked kind a stored or typed name stands for (legacy names included), or undefined when it is not one. */
+export function knownArtifactKind(kind: string): ArtifactKind | undefined {
   const canonical = canonicalArtifactKind(kind);
-  return canonical === 'SAAR'
-    ? 'SAAR'
-    : canonical === 'DoD Cyber Cert'
-      ? 'DoD Cyber Cert'
-      : canonical === agreementArtifactKind
-        ? 'User Agreement'
-        : canonical === '8140 Cert Memo'
-          ? '8140 Certification Memo'
-          : canonical === 'Privileged User Training Cert'
-            ? 'Privileged User Training'
-            : canonical === 'DTA Training'
-              ? 'DTA Training'
-              : undefined;
+  return isArtifactKind(canonical) ? canonical : undefined;
+}
+export function artifactStorageFolder(kind: string) {
+  const canonical = knownArtifactKind(kind);
+  if (canonical === undefined) return undefined;
+  switch (canonical) {
+    case 'SAAR':
+      return 'SAAR';
+    case 'DoD Cyber Cert':
+      return 'DoD Cyber Cert';
+    case agreementArtifactKind:
+      return 'User Agreement';
+    case '8140 Cert Memo':
+      return '8140 Certification Memo';
+    case 'Privileged User Training Cert':
+      return 'Privileged User Training';
+    case 'DTA Training':
+      return 'DTA Training';
+    default:
+      return assertNever(canonical);
+  }
 }
 const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const monthSpellings = [
@@ -94,7 +109,7 @@ const filenameCacheLimit = 100000,
   compactCache = new Map<string, string>(),
   organizationCache = new Map<string, string | null>(),
   identityCache = new Map<string, {last: string; first: string} | null>(),
-  artifactKindCache = new Map<string, string | null>();
+  artifactKindCache = new Map<string, ArtifactKind | null>();
 // At the limit the oldest entry is dropped (a Map keeps insertion order), so a full pass never empties the cache.
 function remember<K, V>(cache: Map<K, V>, key: K, value: V) {
   if (cache.size >= filenameCacheLimit) cache.delete(cache.keys().next().value as K);
@@ -134,6 +149,12 @@ const ordinalDate = (year: number, dayOfYear: number) => {
 };
 const monthNumber = (value: string) => (/^\d+$/.test(value) ? +value : (monthAliases.get(value.toUpperCase()) ?? 0));
 const fourDigitYear = (value: string) => (value.length === 2 ? (+value >= 70 ? 1900 + +value : 2000 + +value) : +value);
+/** A capture group that is not optional always participates in a match; a miss means the pattern and its caller disagree. */
+export function requiredGroup(match: RegExpMatchArray, index: number) {
+  const value = match[index];
+  if (value === undefined) throw new Error(`Capture group ${String(index)} did not participate in the match.`);
+  return value;
+}
 function computeDateMatch(filename: string): DateMatch | undefined {
   const value = filename.toUpperCase(),
     candidates: DateMatch[] = [];
@@ -149,7 +170,7 @@ function computeDateMatch(filename: string): DateMatch | undefined {
   const blockedIdentifierRanges = [
     ...value.matchAll(/(?:^|[^A-Z0-9])(?:EMPLOYEE[-_. ]*)?(?:ID|EDIPI|DOD[-_. ]*ID)[\s:#_-]*(\d{5,10})(?=$|[^A-Z0-9])/g)
   ].map(match => {
-    const token = match[1],
+    const token = requiredGroup(match, 1),
       start = (match.index ?? 0) + match[0].lastIndexOf(token);
     return {start, end: start + token.length};
   });
@@ -171,7 +192,7 @@ function computeDateMatch(filename: string): DateMatch | undefined {
   // so the file goes to review the same way 03-04-2026 does.
   const add = (
     pattern: RegExp,
-    parts: (match: RegExpExecArray) => [string, string, string],
+    groups: [year: number, month: number, day: number],
     defaultFormat = false,
     monthFirst = false
   ) => {
@@ -181,71 +202,49 @@ function computeDateMatch(filename: string): DateMatch | undefined {
         before = value[start - 1] ?? '',
         after = value[end] ?? '';
       if (/[A-Z0-9]/.test(before) || /[A-Z0-9]/.test(after) || blocked(start, end)) continue;
-      const [yearValue, monthValue, dayValue] = parts(match),
-        year = fourDigitYear(yearValue),
-        month = monthNumber(monthValue),
-        day = +dayValue,
+      const year = fourDigitYear(requiredGroup(match, groups[0])),
+        month = monthNumber(requiredGroup(match, groups[1])),
+        day = +requiredGroup(match, groups[2]),
         date = calendarDate(year, month, day);
       if (date) push(date, start, end, defaultFormat, monthFirst && day <= 12 && day !== month);
     }
   };
-  const addOrdinal = (pattern: RegExp, parts: (match: RegExpExecArray) => [string, string]) => {
+  const addOrdinal = (pattern: RegExp, groups: [year: number, ordinal: number]) => {
     for (const match of value.matchAll(pattern)) {
       const start = match.index ?? 0,
         end = start + match[0].length;
       if (!bounded(start, end) || blocked(start, end)) continue;
-      const [yearValue, ordinalValue] = parts(match),
-        date = ordinalDate(fourDigitYear(yearValue), +ordinalValue);
+      const date = ordinalDate(fourDigitYear(requiredGroup(match, groups[0])), +requiredGroup(match, groups[1]));
       if (date) push(date, start, end);
     }
   };
-  add(
-    /(0[1-9]|[12]\d|3[01])(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)((?:19|20)\d{2})/g,
-    m => [m[3], m[2], m[1]],
-    true
-  );
-  add(new RegExp(`(0[1-9]|[12]\\d|3[01])(${monthNamePattern})((?:19|20)\\d{2})`, 'g'), m => [m[3], m[2], m[1]]);
-  add(new RegExp(`([1-9])(${monthNamePattern})((?:19|20)\\d{2})`, 'g'), m => [m[3], m[2], m[1]]);
-  add(new RegExp(`(3[01]|[12]\\d|0?[1-9])[-_., ]+(${monthNamePattern})[-_., ]+((?:19|20)\\d{2})`, 'g'), m => [
-    m[3],
-    m[2],
-    m[1]
-  ]);
-  add(new RegExp(`(${monthNamePattern})[-_., ]*(3[01]|[12]\\d|0?[1-9])[-_., ]*((?:19|20)\\d{2})`, 'g'), m => [
-    m[3],
-    m[1],
-    m[2]
-  ]);
-  add(new RegExp(`((?:19|20)\\d{2})[-_., ]*(${monthNamePattern})[-_., ]*(3[01]|[12]\\d|0?[1-9])`, 'g'), m => [
-    m[1],
-    m[2],
-    m[3]
-  ]);
-  add(new RegExp(`(3[01]|[12]\\d|0?[1-9])[-_., ]+(${monthNamePattern})[-_., ]+(\\d{2})`, 'g'), m => [m[3], m[2], m[1]]);
-  add(new RegExp(`(0[1-9]|[12]\\d|3[01])(${monthNamePattern})(\\d{2})`, 'g'), m => [m[3], m[2], m[1]]);
-  add(new RegExp(`([1-9])(${monthNamePattern})(\\d{2})`, 'g'), m => [m[3], m[2], m[1]]);
-  add(new RegExp(`(${monthNamePattern})[-_., ]*(3[01]|[12]\\d|0?[1-9])[-_., ]*(\\d{2})`, 'g'), m => [m[3], m[1], m[2]]);
-  add(new RegExp(`(3[2-9]|[4-9]\\d)[-_., ]*(${monthNamePattern})[-_., ]*(0[1-9]|[12]\\d|3[01])`, 'g'), m => [
-    m[1],
-    m[2],
-    m[3]
-  ]);
-  add(/((?:19|20)\d{2})[-_., ]*(0[1-9]|1[0-2])[-_., ]*(0[1-9]|[12]\d|3[01])Z/g, m => [m[1], m[2], m[3]]);
-  add(/((?:19|20)\d{2})[-_., ]*(0[1-9]|1[0-2])[-_., ]*(0[1-9]|[12]\d|3[01])/g, m => [m[1], m[2], m[3]]);
-  add(/((?:19|20)\d{2})[-_., ]+(1[0-2]|0?[1-9])[-_., ]+(3[01]|[12]\d|0?[1-9])/g, m => [m[1], m[2], m[3]]);
-  add(/(0[1-9]|1[0-2])[-_., ]*(0[1-9]|[12]\d|3[01])[-_., ]*((?:19|20)\d{2})/g, m => [m[3], m[1], m[2]], false, true);
-  add(/(1[0-2]|0?[1-9])[-_., ]+(3[01]|[12]\d|0?[1-9])[-_., ]+((?:19|20)\d{2})/g, m => [m[3], m[1], m[2]], false, true);
-  add(/(1[3-9]|2\d|3[01])[-_., ]*(0[1-9]|1[0-2])[-_., ]*((?:19|20)\d{2})/g, m => [m[3], m[2], m[1]]);
-  add(/(1[3-9]|2\d|3[01])[-_., ]+(1[0-2]|0?[1-9])[-_., ]+((?:19|20)\d{2})/g, m => [m[3], m[2], m[1]]);
-  add(/(0[1-9]|1[0-2])[-_., ]*(0[1-9]|[12]\d|3[01])[-_., ]*(\d{2})/g, m => [m[3], m[1], m[2]], false, true);
-  add(/(1[0-2]|0?[1-9])[-_., ]+(3[01]|[12]\d|0?[1-9])[-_., ]+(\d{2})/g, m => [m[3], m[1], m[2]], false, true);
-  add(/(1[3-9]|2\d|3[01])[-_., ]*(0[1-9]|1[0-2])[-_., ]*(\d{2})/g, m => [m[3], m[2], m[1]]);
-  add(/(3[2-9]|[4-9]\d)[-_., ]*(0[1-9]|1[0-2])[-_., ]*(0[1-9]|[12]\d|3[01])/g, m => [m[1], m[2], m[3]]);
-  add(/((?:19|20)\d{2})[-_., ]+(1[3-9]|2\d|3[01])[-_., ]+(1[0-2]|0?[1-9])/g, m => [m[1], m[3], m[2]]);
-  addOrdinal(/(\d{2})[-_., ]+(\d{3})/g, m => [m[1], m[2]]);
-  addOrdinal(/(\d{3})[-_., ]+(\d{2})/g, m => [m[2], m[1]]);
-  addOrdinal(/((?:19|20)\d{2})[-_., ]+(\d{3})/g, m => [m[1], m[2]]);
-  addOrdinal(/(\d{3})[-_., ]+((?:19|20)\d{2})/g, m => [m[2], m[1]]);
+  add(/(0[1-9]|[12]\d|3[01])(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)((?:19|20)\d{2})/g, [3, 2, 1], true);
+  add(new RegExp(`(0[1-9]|[12]\\d|3[01])(${monthNamePattern})((?:19|20)\\d{2})`, 'g'), [3, 2, 1]);
+  add(new RegExp(`([1-9])(${monthNamePattern})((?:19|20)\\d{2})`, 'g'), [3, 2, 1]);
+  add(new RegExp(`(3[01]|[12]\\d|0?[1-9])[-_., ]+(${monthNamePattern})[-_., ]+((?:19|20)\\d{2})`, 'g'), [3, 2, 1]);
+  add(new RegExp(`(${monthNamePattern})[-_., ]*(3[01]|[12]\\d|0?[1-9])[-_., ]*((?:19|20)\\d{2})`, 'g'), [3, 1, 2]);
+  add(new RegExp(`((?:19|20)\\d{2})[-_., ]*(${monthNamePattern})[-_., ]*(3[01]|[12]\\d|0?[1-9])`, 'g'), [1, 2, 3]);
+  add(new RegExp(`(3[01]|[12]\\d|0?[1-9])[-_., ]+(${monthNamePattern})[-_., ]+(\\d{2})`, 'g'), [3, 2, 1]);
+  add(new RegExp(`(0[1-9]|[12]\\d|3[01])(${monthNamePattern})(\\d{2})`, 'g'), [3, 2, 1]);
+  add(new RegExp(`([1-9])(${monthNamePattern})(\\d{2})`, 'g'), [3, 2, 1]);
+  add(new RegExp(`(${monthNamePattern})[-_., ]*(3[01]|[12]\\d|0?[1-9])[-_., ]*(\\d{2})`, 'g'), [3, 1, 2]);
+  add(new RegExp(`(3[2-9]|[4-9]\\d)[-_., ]*(${monthNamePattern})[-_., ]*(0[1-9]|[12]\\d|3[01])`, 'g'), [1, 2, 3]);
+  add(/((?:19|20)\d{2})[-_., ]*(0[1-9]|1[0-2])[-_., ]*(0[1-9]|[12]\d|3[01])Z/g, [1, 2, 3]);
+  add(/((?:19|20)\d{2})[-_., ]*(0[1-9]|1[0-2])[-_., ]*(0[1-9]|[12]\d|3[01])/g, [1, 2, 3]);
+  add(/((?:19|20)\d{2})[-_., ]+(1[0-2]|0?[1-9])[-_., ]+(3[01]|[12]\d|0?[1-9])/g, [1, 2, 3]);
+  add(/(0[1-9]|1[0-2])[-_., ]*(0[1-9]|[12]\d|3[01])[-_., ]*((?:19|20)\d{2})/g, [3, 1, 2], false, true);
+  add(/(1[0-2]|0?[1-9])[-_., ]+(3[01]|[12]\d|0?[1-9])[-_., ]+((?:19|20)\d{2})/g, [3, 1, 2], false, true);
+  add(/(1[3-9]|2\d|3[01])[-_., ]*(0[1-9]|1[0-2])[-_., ]*((?:19|20)\d{2})/g, [3, 2, 1]);
+  add(/(1[3-9]|2\d|3[01])[-_., ]+(1[0-2]|0?[1-9])[-_., ]+((?:19|20)\d{2})/g, [3, 2, 1]);
+  add(/(0[1-9]|1[0-2])[-_., ]*(0[1-9]|[12]\d|3[01])[-_., ]*(\d{2})/g, [3, 1, 2], false, true);
+  add(/(1[0-2]|0?[1-9])[-_., ]+(3[01]|[12]\d|0?[1-9])[-_., ]+(\d{2})/g, [3, 1, 2], false, true);
+  add(/(1[3-9]|2\d|3[01])[-_., ]*(0[1-9]|1[0-2])[-_., ]*(\d{2})/g, [3, 2, 1]);
+  add(/(3[2-9]|[4-9]\d)[-_., ]*(0[1-9]|1[0-2])[-_., ]*(0[1-9]|[12]\d|3[01])/g, [1, 2, 3]);
+  add(/((?:19|20)\d{2})[-_., ]+(1[3-9]|2\d|3[01])[-_., ]+(1[0-2]|0?[1-9])/g, [1, 3, 2]);
+  addOrdinal(/(\d{2})[-_., ]+(\d{3})/g, [1, 2]);
+  addOrdinal(/(\d{3})[-_., ]+(\d{2})/g, [2, 1]);
+  addOrdinal(/((?:19|20)\d{2})[-_., ]+(\d{3})/g, [1, 2]);
+  addOrdinal(/(\d{3})[-_., ]+((?:19|20)\d{2})/g, [2, 1]);
   for (const match of value.matchAll(/\d{7}|\d{5}/g)) {
     const start = match.index ?? 0,
       end = start + match[0].length;
@@ -260,7 +259,8 @@ function computeDateMatch(filename: string): DateMatch | undefined {
           : [ordinalDate(+token.slice(0, 4), +token.slice(4)), ordinalDate(+token.slice(3), +token.slice(0, 3))];
     const valid = possibilities.filter((date): date is Date => !!date),
       unique = [...new Map(valid.map(date => [date.getTime(), date])).values()];
-    if (unique.length === 1) push(unique[0], start, end);
+    const [only] = unique;
+    if (unique.length === 1 && only !== undefined) push(only, start, end);
   }
   const maximal = candidates.filter(
     candidate =>
@@ -303,8 +303,8 @@ export function normalizeFilenameDate(filename: string) {
 export function organizationFrom(filename: string) {
   const cached = organizationCache.get(filename);
   if (cached !== undefined) return cached ?? undefined;
-  const match = filename.match(/\(([^()]{1,100})\)/),
-    organization = match ? clean(match[1], 100) : '';
+  const captured = filename.match(/\(([^()]{1,100})\)/)?.[1],
+    organization = captured !== undefined ? clean(captured, 100) : '';
   return remember(organizationCache, filename, organization || null) ?? undefined;
 }
 
@@ -412,7 +412,7 @@ export function artifactKindFromFilename(filename: string) {
       compact.includes('AGREEMENTDTA')) &&
     !has('USER') &&
     !compact.includes('USERAGREEMENT');
-  let result: string | undefined;
+  let result: ArtifactKind | undefined;
   if (hasSaarMarker(filename)) result = 'SAAR';
   else if (
     !retiredDtaAgreement &&
@@ -438,7 +438,9 @@ export function disabledSaarFilename(filename: string) {
   return filenameMatchesKind(filename, 'SAAR') && fileTokens(filename).has('DISABLED');
 }
 /** The General or Privileged label an existing SAAR filename carries, so a rename keeps it. Undefined when it shows neither or both. */
-export function saarLabelFromFilename(filename: string): {role: 'GEN' | 'PRIV'; privilegedType?: string} | undefined {
+export function saarLabelFromFilename(
+  filename: string
+): {role: 'GEN' | 'PRIV'; privilegedType?: string | undefined} | undefined {
   const markers = saarMarkers(filename);
   if (markers.general === !!markers.privilegedType) return;
   return markers.general ? {role: 'GEN'} : {role: 'PRIV', privilegedType: markers.privilegedType};
@@ -456,22 +458,21 @@ export function organizationArtifactStorageFolder(kind: string, organization: st
 }
 export function canonicalManualEvidenceFilename(input: {
   filename: string;
-  embeddedPdfFilename?: string;
+  embeddedPdfFilename?: string | undefined;
   kind: string;
   last: string;
   first: string;
   organization: string;
-  role?: 'GEN' | 'PRIV';
-  privilegedType?: string;
-  disabledSaar?: boolean;
+  role?: 'GEN' | 'PRIV' | undefined;
+  privilegedType?: string | undefined;
+  disabledSaar?: boolean | undefined;
 }) {
   const date = parseDate(input.filename) ?? parseDate(input.embeddedPdfFilename ?? ''),
     kind = canonicalArtifactKind(input.kind),
     last = canonicalFilePart(input.last),
     first = canonicalFilePart(input.first),
     organization = canonicalFilePart(input.organization);
-  if (!date || evidenceDateIsInFuture(date) || !artifactKinds.includes(kind) || !last || !first || !organization)
-    return;
+  if (!date || evidenceDateIsInFuture(date) || !isArtifactKind(kind) || !last || !first || !organization) return;
   let artifact = kind.replaceAll(' ', '_');
   if (kind === 'DTA Training') artifact = 'DTA_Training';
   if (kind === 'SAAR') {
@@ -517,7 +518,7 @@ export function manualEvidenceTarget(
     disabledSaar: canonicalArtifactKind(kind) === 'SAAR' && disabledSaar
   });
 }
-const saarLabelText = (label: {role: 'GEN' | 'PRIV'; privilegedType?: string}) =>
+const saarLabelText = (label: {role: 'GEN' | 'PRIV'; privilegedType?: string | undefined}) =>
   label.role === 'GEN' ? 'GEN' : `PRIV_${normalizePrivilegedType(label.privilegedType ?? '')}`;
 /**
  * When a SAAR will be stored as General or Privileged, or with a privileged type, other than its own filename says,
@@ -612,7 +613,7 @@ export function looksLikeEvidenceFilename(filename: string) {
 /** Drop trailing _ , . - and whitespace in linear time (an end-anchored regex is quadratic on long inner runs). */
 function trimTrailingSeparators(value: string) {
   let end = value.length;
-  while (end > 0 && /[_,\s.-]/.test(value[end - 1])) end--;
+  while (end > 0 && /[_,\s.-]/.test(value.charAt(end - 1))) end--;
   return value.slice(0, end);
 }
 
@@ -620,13 +621,14 @@ export function identityFromFilename(filename: string) {
   const cached = identityCache.get(filename);
   if (cached !== undefined) return cached ?? undefined;
   const base = filename.split(/[\\/]/).pop() ?? filename,
-    prefix = trimTrailingSeparators(base.split('(')[0]).trim(),
+    openParen = base.indexOf('('),
+    prefix = trimTrailingSeparators(openParen === -1 ? base : base.slice(0, openParen)).trim(),
     comma = prefix.match(/^(.+?),\s*([^,\s_]+)/);
   let last = '',
     first = '';
   if (comma) {
-    last = clean(comma[1]);
-    first = clean(comma[2]);
+    last = clean(requiredGroup(comma, 1));
+    first = clean(requiredGroup(comma, 2));
   } else {
     const parts = prefix
         .split(/_+|\s+/)
@@ -635,18 +637,19 @@ export function identityFromFilename(filename: string) {
       suffixes = new Set(['JR', 'SR', 'II', 'III', 'IV', 'V']);
     if (suffixes.has(parts.at(-1)?.toUpperCase() ?? '')) parts.pop();
     if (parts.length >= 3 && parts.at(-1)?.length === 1) parts.pop();
-    const surnamePrefix = /^(?:VAN|VON|DE|DEL|DA|DI|LA|LE|ST|SAINT)$/i.test(parts[0] ?? '');
-    if (parts.length === 2) {
-      last = parts[0];
-      first = parts[1];
+    const [firstPart, secondPart] = parts,
+      surnamePrefix = /^(?:VAN|VON|DE|DEL|DA|DI|LA|LE|ST|SAINT)$/i.test(firstPart ?? '');
+    if (parts.length === 2 && firstPart !== undefined && secondPart !== undefined) {
+      last = firstPart;
+      first = secondPart;
     } else if (parts.length >= 3 && surnamePrefix) {
       const organizationIndex = parts.findIndex(value => value.startsWith('(')),
         nameParts = organizationIndex > 0 ? parts.slice(0, organizationIndex) : parts;
       last = nameParts.slice(0, -1).join(' ');
       first = nameParts.at(-1)!;
-    } else if (parts.length >= 2) {
-      last = parts[0];
-      first = parts[1];
+    } else if (parts.length >= 2 && firstPart !== undefined && secondPart !== undefined) {
+      last = firstPart;
+      first = secondPart;
     }
   }
   return (
@@ -680,11 +683,11 @@ const verifiedAccountDate = (date?: Date) =>
 export function validateNewUserSaarFilename(
   filename: string,
   fallback?: {
-    identity?: {last: string; first: string};
-    organization?: string;
-    accountActionDate?: Date;
-    requestDate?: Date;
-    allowDisabled?: boolean;
+    identity?: {last: string; first: string} | undefined;
+    organization?: string | undefined;
+    accountActionDate?: Date | undefined;
+    requestDate?: Date | undefined;
+    allowDisabled?: boolean | undefined;
   }
 ): NewUserSaarFilenameValidation {
   if (!filenameMatchesKind(filename, 'SAAR'))
@@ -692,7 +695,7 @@ export function validateNewUserSaarFilename(
   if (disabledSaarFilename(filename) && !fallback?.allowDisabled)
     return {
       valid: false,
-      reason: 'A SAAR marked DISABLED is an archive record and cannot create or update an active user profile.'
+      reason: 'A SAAR marked DISABLED is an archive record and cannot create or update an active user record.'
     };
   const filenameIdentity = identityFromFilename(filename),
     reservedIdentityTokens = new Set([

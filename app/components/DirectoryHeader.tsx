@@ -1,24 +1,39 @@
 import {useState, type Dispatch, type SetStateAction} from 'react';
 import {complianceFilterAll, complianceFilterChoices, complianceLabels} from '../application/user-compliance';
+import {
+  type AccountFilter,
+  type ArtifactFilter,
+  accountFilters,
+  artifactFilters,
+  type EmailFilter,
+  emailFilters,
+  isOneOf,
+  type RoleFilter,
+  roleFilters,
+  type SaarFilter,
+  saarFilters,
+  type StatusFilter,
+  statusFilters
+} from '../application/directory-filters';
 
 type Setter = Dispatch<SetStateAction<string>>;
 
 type DirectoryHeaderProps = {
-  title?: string;
+  title?: string | undefined;
   canWrite: boolean;
   hasSystem: boolean;
   hasUsers: boolean;
   hasVisibleUsers: boolean;
   query: string;
-  accountFilter: string;
-  emailFilter: string;
-  saarFilter: string;
+  accountFilter: AccountFilter;
+  emailFilter: EmailFilter;
+  saarFilter: SaarFilter;
   organizationFilter: string;
   affiliationFilter: string;
-  roleFilter: string;
+  roleFilter: RoleFilter;
   privilegedTypeFilter: string;
-  artifactFilter: string;
-  statusFilter: string;
+  artifactFilter: ArtifactFilter;
+  statusFilter: StatusFilter;
   complianceFilter: string;
   organizations: string[];
   affiliatedOrganizations: string[];
@@ -27,15 +42,15 @@ type DirectoryHeaderProps = {
   directoryColumns: readonly (readonly [string, string])[];
   visibleColumnKinds: string[];
   setQuery: Setter;
-  setAccountFilter: Setter;
-  setEmailFilter: Setter;
-  setSaarFilter: Setter;
+  setAccountFilter: (value: AccountFilter) => void;
+  setEmailFilter: (value: EmailFilter) => void;
+  setSaarFilter: (value: SaarFilter) => void;
   setOrganizationFilter: Setter;
   setAffiliationFilter: Setter;
-  setRoleFilter: Setter;
+  setRoleFilter: (value: RoleFilter) => void;
   setPrivilegedTypeFilter: Setter;
-  setArtifactFilter: Setter;
-  setStatusFilter: Setter;
+  setArtifactFilter: (value: ArtifactFilter) => void;
+  setStatusFilter: (value: StatusFilter) => void;
   setComplianceFilter: Setter;
   setVisibleColumnKinds: (value: string[]) => void;
   onFiltersChanged: () => void;
@@ -92,6 +107,14 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
     setter(event.target.value);
     props.onFiltersChanged();
   };
+  // Fixed-choice filters accept only their listed choices, which are exactly the options their selects render.
+  function choose<T extends string>(options: readonly T[], setter: (value: T) => void) {
+    return (event: React.ChangeEvent<HTMLSelectElement>) => {
+      const value = event.target.value;
+      if (isOneOf(options, value)) setter(value);
+      props.onFiltersChanged();
+    };
+  }
   // Highlight any filter that is narrowing the list, so nothing filters silently.
   const on = (active: boolean) => (active ? 'active' : undefined);
   const shownActive = [
@@ -125,10 +148,8 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
   return (
     <div className="directory-head">
       <div className="directory-title-row">
-        <div>
-          <p className="eyebrow">User Directory</p>
-          <h2>{props.title ?? 'No Information System Set Up'}</h2>
-        </div>
+        {/* The system's name is already in the bar above, so the heading names the list instead. */}
+        <h2>{props.title ? 'User Directory' : 'No Information System Set Up'}</h2>
         {/* Organization Contacts is one click away for every session, including read-only ones. */}
         <div className="directory-actions">
           <button disabled={!props.hasSystem} onClick={props.onContacts}>
@@ -142,7 +163,7 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
               <button disabled={!props.hasSystem || !props.hasVisibleUsers} onClick={props.onExport}>
                 Export CSV
               </button>
-              <button className="primary" disabled={!props.hasSystem} onClick={props.onAdd}>
+              <button className="add-user-button" disabled={!props.hasSystem} onClick={props.onAdd}>
                 + Add User
               </button>
             </>
@@ -165,12 +186,15 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             {view.label}
           </button>
         ))}
+        <button type="button" className="reset-filters" disabled={!anyActive} onClick={props.onReset}>
+          Reset Filters
+        </button>
       </div>
       <div className="filters">
         <input
           aria-label="Search User Directory"
           className={on(!!props.query.trim())}
-          placeholder="Search Users, Usernames, Email, Storage Org, Agency, or Contractor…"
+          placeholder="Search name, username, email, or organization…"
           value={props.query}
           onChange={change(props.setQuery)}
         />
@@ -190,7 +214,7 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
           aria-label="Compliance Status Filter"
           className={on(props.statusFilter !== 'All statuses')}
           value={props.statusFilter}
-          onChange={change(props.setStatusFilter)}
+          onChange={choose(statusFilters, props.setStatusFilter)}
         >
           <option value="All statuses">All Statuses</option>
           <option>Missing</option>
@@ -199,12 +223,12 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
           <option>Current</option>
         </select>
         <select
-          aria-label="Storage Organization Filter"
+          aria-label="Organization Filter"
           className={on(props.organizationFilter !== 'All organizations')}
           value={props.organizationFilter}
           onChange={change(props.setOrganizationFilter)}
         >
-          <option value="All organizations">All Storage Orgs</option>
+          <option value="All organizations">All Organizations</option>
           {props.organizations.map(value => (
             <option key={value}>{value}</option>
           ))}
@@ -216,6 +240,7 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
           aria-controls="more-directory-filters"
           disabled={moreActive > 0}
           title={moreActive > 0 ? 'Clear these filters or choose Reset Filters to hide them.' : undefined}
+          aria-describedby={moreActive > 0 ? 'more-filters-reason' : undefined}
           onClick={() => setMoreOpen(value => !value)}
         >
           {showMore ? 'Fewer Filters' : 'More Filters'}
@@ -228,19 +253,19 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             aria-label="User Status Filter"
             className={on(props.accountFilter !== 'Active users')}
             value={props.accountFilter}
-            onChange={change(props.setAccountFilter)}
+            onChange={choose(accountFilters, props.setAccountFilter)}
           >
-            <option>Active users</option>
-            <option>Disabled users</option>
-            <option>All users</option>
+            <option value="Active users">Active Users</option>
+            <option value="Disabled users">Disabled Users</option>
+            <option value="All users">All Users</option>
           </select>
           <select
-            aria-label="Artifact Filter"
+            aria-label="Document Filter"
             className={on(props.artifactFilter !== 'All artifacts')}
             value={props.artifactFilter}
-            onChange={change(props.setArtifactFilter)}
+            onChange={choose(artifactFilters, props.setArtifactFilter)}
           >
-            <option value="All artifacts">All Artifacts</option>
+            <option value="All artifacts">All Documents</option>
             {props.artifactKinds.map(value => (
               <option key={value}>{value}</option>
             ))}
@@ -250,8 +275,9 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             className={on(props.roleFilter !== 'All roles')}
             value={props.roleFilter}
             onChange={event => {
-              props.setRoleFilter(event.target.value);
-              if (event.target.value === 'General') props.setPrivilegedTypeFilter('All privileged user types');
+              const value = event.target.value;
+              if (isOneOf(roleFilters, value)) props.setRoleFilter(value);
+              if (value === 'General') props.setPrivilegedTypeFilter('All privileged user types');
               props.onFiltersChanged();
             }}
           >
@@ -276,21 +302,21 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             aria-label="SAAR Status Filter"
             className={on(props.saarFilter !== 'All SAAR statuses')}
             value={props.saarFilter}
-            onChange={change(props.setSaarFilter)}
+            onChange={choose(saarFilters, props.setSaarFilter)}
           >
-            <option>All SAAR statuses</option>
-            <option>SAAR missing</option>
-            <option>SAAR present</option>
+            <option value="All SAAR statuses">All SAAR Statuses</option>
+            <option value="SAAR missing">SAAR Missing</option>
+            <option value="SAAR present">SAAR Present</option>
           </select>
           <select
             aria-label="Official Email Filter"
             className={on(props.emailFilter !== 'All email statuses')}
             value={props.emailFilter}
-            onChange={change(props.setEmailFilter)}
+            onChange={choose(emailFilters, props.setEmailFilter)}
           >
-            <option>All email statuses</option>
-            <option>Official Email missing</option>
-            <option>Official Email present</option>
+            <option value="All email statuses">All Email Statuses</option>
+            <option value="Official Email missing">Official Email Missing</option>
+            <option value="Official Email present">Official Email Present</option>
           </select>
           <select
             aria-label="Affiliated Organization Filter"
@@ -305,8 +331,14 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
           </select>
         </div>
       )}
+      {/* Shown on screen as well as in the tooltip, because a disabled button cannot be reached by keyboard. */}
+      {moreActive > 0 && (
+        <p className="hint more-filters-reason" id="more-filters-reason">
+          Clear these filters or choose Reset Filters to hide them.
+        </p>
+      )}
       <div className="directory-subbar">
-        <div className="column-chips" role="group" aria-label="Requirement Columns">
+        <div className="column-chips" role="group" aria-label="Document Columns">
           <span>Columns</span>
           {props.directoryColumns.map(([label, kind]) => (
             <button
@@ -328,9 +360,6 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             </button>
           )}
         </div>
-        <button type="button" disabled={!anyActive} onClick={props.onReset}>
-          Reset Filters
-        </button>
       </div>
     </div>
   );

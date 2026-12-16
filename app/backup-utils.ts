@@ -63,8 +63,9 @@ export async function buildCompressedBackupSnapshot(database: BackupDatabase, cr
 }
 
 export function checksumFromText(text: string, filename: string) {
-  const match = text.trim().match(/^([a-f0-9]{64})\s+(.+)$/i);
-  return match && match[2] === filename ? match[1].toLowerCase() : undefined;
+  // Both groups always take part in a match, so they are set exactly when the line matched.
+  const [, hash, name] = text.trim().match(/^([a-f0-9]{64})\s+(.+)$/i) ?? [];
+  return hash !== undefined && name === filename ? hash.toLowerCase() : undefined;
 }
 
 async function validateBackupEnvelope(text: string) {

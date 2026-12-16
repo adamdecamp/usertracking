@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {decodeRenamerQueuePayload} from '../app/application/renamer-queue-service.ts';
+import {elementAt} from './support/defined.ts';
 
 const systemId = 'system-one',
   rules = 'rules-1';
@@ -45,8 +46,11 @@ const payload = (item: Record<string, unknown> = validItem) => ({
 
 test('renamer queue decoder accepts bounded recognition review metadata', () => {
   const decoded = decodeRenamerQueuePayload(payload(), systemId, rules, 100);
-  assert.equal(decoded?.items[0].candidates?.[0].userId, 'user-one');
-  assert.equal(decoded?.items[0].decisionSource, 'review');
+  assert.ok(decoded);
+  const [first] = decoded.items;
+  assert.ok(first);
+  assert.equal(first.candidates && elementAt(first.candidates, 0).userId, 'user-one');
+  assert.equal(first.decisionSource, 'review');
 });
 
 test('renamer queue decoder rejects malformed, oversized, and foreign-boundary data', () => {
@@ -72,7 +76,7 @@ test('renamer queue decoder recovers a valid version-one queue saved before reco
     legacyItem = Object.fromEntries(Object.entries(validItem).filter(([key]) => !modernFields.has(key)));
   const decoded = decodeRenamerQueuePayload(payload(legacyItem), systemId, rules, 100);
   assert.equal(decoded?.items.length, 1);
-  assert.equal(decoded?.items[0].score, undefined);
+  assert.equal(elementAt(decoded?.items, 0).score, undefined);
 });
 
 test('renamer queue decoder is deterministic for interrupted partial JSON objects', () => {

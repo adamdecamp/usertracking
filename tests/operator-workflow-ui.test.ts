@@ -32,12 +32,16 @@ test('routine actions are separated from administration, reporting, and system t
   assert.doesNotMatch(operatorHeader, /onToggle=/);
   assert.match(operatorHeader, /document\.addEventListener\('pointerdown',outside\)/);
   assert.match(operatorHeader, /document\.addEventListener\('focusin',outside\)/);
-  assert.match(operatorHeader, /event\.key==='Escape'/);
+  assert.match(operatorHeader, /if\(event\.key!=='Escape'\)return;/);
   assert.match(operatorHeader, /href="\/user-guide"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
 });
 
 test('local changes and the last five operations remain visible', () => {
-  assert.match(chrome, /<SessionChangeIndicator summary=\{props\.sessionChanges\}/);
+  assert.match(
+    readSource('app/components/StorageHealthCard.tsx', 'utf8'),
+    /<SessionChangeIndicator summary=\{changes\}\/>/
+  );
+  assert.match(page, /<StorageHealthCard health=\{health\} changes=\{displayedSessionSummary\}/);
   assert.match(page, /<LiveProcessingStatus source=\{processingLive\} history=\{operationHistory\}/);
   assert.match(history, /\.slice\(0,5\)/);
   assert.match(page, /'workspace-status'/);
@@ -53,7 +57,7 @@ test('dialogs trap focus, close with Escape, and restore focus', () => {
   assert.match(modal, /event\.key==='Escape'/);
   assert.match(modal, /event\.key!=='Tab'/);
   assert.match(modal, /returnFocus\.current\?\.focus/);
-  assert.match(page, /<AccessibleModal label="Choose Sync Scope"/);
+  assert.match(page, /<AccessibleModal label="Choose Sync Mode and Scope"/);
   // Every pop-up window goes through AccessibleModal. Checked in every component file, not only the page, so a
   // hand-built window in a split-out file cannot slip past.
   const componentFiles = readdirSync('app/components').filter(name => name.endsWith('.tsx'));
@@ -114,5 +118,5 @@ test('read-only mode is unmistakable and documented', () => {
   assert.match(chrome, /className="read-only-banner"/);
   assert.match(styles, /\.read-only-mode/);
   assert.match(guide, /Dashboard Navigation and Status/);
-  assert.match(guide, /Read-Only Access is identified by a persistent banner/);
+  assert.match(guide, /Read-Only Access is identified by a persistent amber banner and frame/);
 });

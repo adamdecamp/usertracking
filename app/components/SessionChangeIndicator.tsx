@@ -1,10 +1,10 @@
 export type SessionChangeSummary = {
   state: 'checking' | 'clean' | 'pending' | 'committing' | 'attention' | 'unavailable';
-  databaseChangePending?: boolean;
-  pendingEvidenceCount?: number;
-  interruptedRecovery?: boolean;
-  lastCommittedAt?: string;
-  message?: string;
+  databaseChangePending?: boolean | undefined;
+  pendingEvidenceCount?: number | undefined;
+  interruptedRecovery?: boolean | undefined;
+  lastCommittedAt?: string | undefined;
+  message?: string | undefined;
 };
 
 export function SessionChangeIndicator({summary}: {summary: SessionChangeSummary}) {
@@ -23,16 +23,16 @@ export function SessionChangeIndicator({summary}: {summary: SessionChangeSummary
   const detail =
     summary.message ??
     (summary.state === 'pending'
-      ? `${summary.databaseChangePending ? 'Database changes pending' : 'Database unchanged'} · ${summary.pendingEvidenceCount ?? 0} evidence file${summary.pendingEvidenceCount === 1 ? '' : 's'} pending`
+      ? `${summary.databaseChangePending ? 'Record changes pending' : 'Records unchanged'} · ${summary.pendingEvidenceCount ?? 0} document${summary.pendingEvidenceCount === 1 ? '' : 's'} pending`
       : summary.state === 'clean' && summary.lastCommittedAt
         ? `Committed ${new Date(summary.lastCommittedAt).toLocaleString()}`
-        : 'Protected local workspace status');
+        : '');
   return (
     <div className={`session-change-indicator ${summary.state}`} role="status">
       <span />
       <div>
         <strong>{label}</strong>
-        <small>{detail}</small>
+        {detail && <small>{detail}</small>}
       </div>
     </div>
   );

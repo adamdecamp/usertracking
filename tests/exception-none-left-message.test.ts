@@ -13,6 +13,6 @@ test('the exception form says why nothing is left to except, not that everything
   );
   assert.match(
     modal,
-    /newRequired\.some\(kind=>statusFor\(draft,kind\)!=='Current'\)\?'Every required item that is not current already has an active exception\.':'All required artifacts are current; no exception is available to record\.'/
+    /newRequired\.some\(kind=>statusFor\(draft,kind\)!=='Current'\)\?'Every required item that is not current already has an active exception\.':'Every required item is current, so no exception is needed\.'/
   );
 });

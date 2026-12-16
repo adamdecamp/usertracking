@@ -64,7 +64,6 @@ import type {
   BrowserFileRef,
   CollisionCandidate,
   DeleteEvidenceScanResult,
-  DirectoryWithEntries,
   EvidenceHandle,
   PortableFileRef,
   PortableRoot,
@@ -74,6 +73,12 @@ import type {
   StorageRoot,
   ZipCandidate
 } from './tracker-workflow-types';
+import {
+  decodeUnarchiveBatchResult,
+  directoryEntries,
+  evidenceBatchPath,
+  type UnarchiveBatchResult
+} from './evidence-storage-helpers';
 import {relabelArtifactsForUserIdentity} from './application/user-information-edit';
 import {hasReworkMarker} from './rework-marker';
 import {
@@ -84,6 +89,14 @@ import {
 } from './browser-rework';
 import {verifyArchivedEvidenceExists} from './infrastructure/evidence-existence';
 import {decodeJsonResponse} from './infrastructure/runtime-decoders';
+import {
+  decodeActiveEvidenceRecoveryResponse,
+  decodeComplianceReportReceipt,
+  decodeEvidenceExistsResponse,
+  decodeEvidenceLocationsResponse,
+  decodeReworkRetentionResponse,
+  launcherSerializerByteLimit
+} from './infrastructure/launcher-response-decoders';
 import {
   decodeEvidenceFilenameResponse,
   decodeEvidenceStatusResponse,
@@ -235,7 +248,7 @@ export async function reconcilePortableEvidenceWrite(
       const response = await portableRequest(root, query, {signal}),
         result = await decodeJsonResponse(response, 'Evidence status', decodeEvidenceStatusResponse);
       if (result.stored && result.filename === filename && result.sha256.toLowerCase() === sha256.toLowerCase())
-        return {filename: result.filename, path: result.path, sha256: result.sha256} as StoredEvidenceResult;
+        return {filename: result.filename, path: result.path, sha256: result.sha256};
     } catch (error) {
       if (error instanceof SessionLeaseLostError) throw error;
     }
@@ -258,12 +271,21 @@ export async function reconcilePortablePdfEvidenceWrite(
       const response = await portableRequest(root, query, {signal}),
         result = await decodeJsonResponse(response, 'PDF evidence status', decodeEvidenceStatusResponse);
       if (result.stored && result.filename === filename && result.pdfSha256?.toLowerCase() === pdfSha256.toLowerCase())
-        return {filename: result.filename, path: result.path, sha256: result.sha256} as StoredEvidenceResult;
+        return {filename: result.filename, path: result.path, sha256: result.sha256};
     } catch (error) {
       if (error instanceof SessionLeaseLostError) throw error;
     }
   }
   return null;
+}
+/**
+ * The item at an index the caller has already shown to be in range (a loop index, or a batch result index checked
+ * against the request length). It throws where an out-of-range read would have failed on its first property access.
+ */
+function itemAt<T>(items: readonly T[], index: number): T {
+  const item = items[index];
+  if (item === undefined) throw new Error(`Internal error: no item at index ${index} of ${items.length}.`);
+  return item;
 }
 /** A problem reading the chosen file itself (not a PDF, damaged) is reported as an input problem. */
 const asInputError = <T>(read: () => T): T => {
@@ -443,8 +465,9 @@ export async function storeEvidenceArtifact(
   source: 'Manual Add' | 'Manual Update',
   disabledSaar = false
 ) {
-  const stored = await storeEvidence(root, user, kind, file, undefined, disabledSaar);
-  return {kind, ...stored, storedAt: new Date().toISOString(), storedBy: currentActor(), source} as Artifact;
+  const stored = await storeEvidence(root, user, kind, file, undefined, disabledSaar),
+    artifact: Artifact = {kind, ...stored, storedAt: new Date().toISOString(), storedBy: currentActor(), source};
+  return artifact;
 }
 export async function relocateUserEvidenceFile(
   root: StorageRoot,
@@ -618,8 +641,12 @@ export async function archiveEvidence(
         portableArchiveAction(candidate.path, candidate.archiveFilename, allowReworkSource),
         {method: 'POST', signal}
       ),
-      result = (await response.json()) as {archived: string};
-    return result.archived;
+      result = await decodeJsonResponse(
+        response,
+        'Evidence archive',
+        decodePathMutationResponse('archived', 'Evidence archive')
+      );
+    return result.path;
   }
   if (isPortableFile(candidate.ref))
     throw new Error('The selected archive file does not belong to this browser folder.');
@@ -675,22 +702,26 @@ export async function archiveEvidence(
 export async function artifactEvidenceReference(root: StorageRoot, user: UserRecord, artifact: Artifact) {
   const legacyFallback = `User Evidence/${safeFilePart(user.organization)}/${safeFilePart(user.last)}_${safeFilePart(user.first)}/${artifact.filename}`,
     path = (artifact.path || legacyFallback).replaceAll('\\', '/'),
-    segments = path.split('/').filter(Boolean);
+    segments = path.split('/').filter(Boolean),
+    name = segments.at(-1);
   if (
     !validManifestArtifactPath(path) ||
-    segments.length < 1 ||
+    name === undefined ||
     segments.some(segment => segment === '.' || segment === '..')
   )
     throw new Error(`The stored path for ${artifact.filename} is invalid.`);
-  if (isPortableRoot(root))
-    return {path, ref: {kind: 'portable', systemId: root.systemId, path, name: segments.at(-1)!} as PortableFileRef};
+  if (isPortableRoot(root)) {
+    const ref: PortableFileRef = {kind: 'portable', systemId: root.systemId, path, name};
+    return {path, ref};
+  }
   let parent = root;
   for (const segment of segments.slice(0, -1)) parent = await parent.getDirectoryHandle(segment);
-  const name = segments.at(-1)!,
-    handle = await parent.getFileHandle(name);
-  return {path, ref: {kind: 'browser', path, name, parent, handle} as BrowserFileRef};
+  const handle = await parent.getFileHandle(name),
+    ref: BrowserFileRef = {kind: 'browser', path, name, parent, handle};
+  return {path, ref};
 }
 export async function restoreDisabledSaarForReactivation(root: StorageRoot, user: UserRecord) {
+  // Kept `!`: the filter only passes filenames parseDate accepts; tests/manual-evidence-storage.test.ts pins this comparator.
   const candidate = user.artifacts
     .filter(
       artifact =>
@@ -702,7 +733,7 @@ export async function restoreDisabledSaarForReactivation(root: StorageRoot, user
   if (!candidate)
     return {
       error:
-        'No dated disabled SAAR is associated with this user record. Upload a newer active SAAR or retain the documented reactivation override.'
+        'No dated disabled SAAR is associated with this user record. Upload a newer active SAAR or retain the documented re-enable override.'
     };
   const own = saarLabelFromFilename(candidate.filename),
     role = own?.role ?? (user.roles.includes('Privileged') ? 'PRIV' : 'GEN'),
@@ -754,8 +785,8 @@ export async function archiveAllUserEvidence(
   ) => Promise<DeleteEvidenceScanResult>,
   onProgress?: (processed: number, total?: number, filename?: string) => void
 ) {
-  const ownershipUsers = systemUsers as DeletionEvidenceUser[],
-    deletingUser = user as DeletionEvidenceUser,
+  const ownershipUsers: DeletionEvidenceUser[] = systemUsers,
+    deletingUser: DeletionEvidenceUser = user,
     scanned = await scanEvidence(root, (processed, total) => onProgress?.(processed, total)),
     sources = [
       ...scanned.evidence,
@@ -796,7 +827,12 @@ export async function archiveAllUserEvidence(
     blockingErrors: string[] = [],
     portableExistenceChecks = new Map<string, Promise<boolean>>(),
     loadPortableExistence = isPortableRoot(root)
-      ? async (path: string) => (await portableRequest(root, `evidence-exists?path=${encodeURIComponent(path)}`)).json()
+      ? async (path: string) =>
+          decodeJsonResponse(
+            await portableRequest(root, `evidence-exists?path=${encodeURIComponent(path)}`),
+            'Archived evidence verification',
+            decodeEvidenceExistsResponse
+          )
       : undefined;
   const recordArchiveError = (filename: string, error: unknown, fallback: string) => {
     const message = `${filename}: ${errorDetail(error, fallback)}`;
@@ -877,19 +913,18 @@ export async function browserArchiveEvidence(
 ) {
   const scope = await browserOrganizationScope(root, organization),
     pending: {directory: FileSystemDirectoryHandle; path: string; depth: number}[] = [];
-  for await (const [name, entry] of (scope.directory as DirectoryWithEntries).entries())
+  for await (const [name, entry] of directoryEntries(scope.directory))
     if (entry.kind === 'directory' && name.trim().toLowerCase().endsWith(' archive'))
-      pending.push({directory: entry as FileSystemDirectoryHandle, path: `${scope.path}/${name}`, depth: 0});
+      pending.push({directory: entry, path: `${scope.path}/${name}`, depth: 0});
   const result: ScannedEvidence[] = [];
-  while (pending.length) {
+  for (let current = pending.pop(); current; current = pending.pop()) {
     throwIfSyncCancelled(signal);
-    const current = pending.pop()!;
     if (current.depth > 25) throw new Error(`${organization} Archive exceeds the folder nesting limit.`);
-    for await (const [name, entry] of (current.directory as DirectoryWithEntries).entries()) {
+    for await (const [name, entry] of directoryEntries(current.directory)) {
       throwIfSyncCancelled(signal);
       const path = `${current.path}/${name}`;
       if (entry.kind === 'directory') {
-        pending.push({directory: entry as FileSystemDirectoryHandle, path, depth: current.depth + 1});
+        pending.push({directory: entry, path, depth: current.depth + 1});
         continue;
       }
       if (!acceptsEvidenceExtension(name)) continue;
@@ -898,7 +933,7 @@ export async function browserArchiveEvidence(
         id: path,
         path,
         filename: name,
-        ref: {kind: 'browser', path, name, parent: current.directory, handle: entry as FileSystemFileHandle}
+        ref: {kind: 'browser', path, name, parent: current.directory, handle: entry}
       });
     }
   }
@@ -932,7 +967,12 @@ export async function restoreActiveArchivedEvidence(
         body: JSON.stringify({items: eligible}),
         signal
       });
-      result = (await response.json()) as ActiveEvidenceRecovery;
+      result = await decodeJsonResponse(
+        response,
+        'Active evidence recovery',
+        decodeActiveEvidenceRecoveryResponse,
+        launcherSerializerByteLimit
+      );
     } catch (error) {
       throwIfSyncCancelled(signal);
       result = {
@@ -966,11 +1006,10 @@ export async function restoreActiveArchivedEvidence(
             .some(part => part.toLowerCase().endsWith(' archive'))
         ) {
           try {
-            const located = await artifactEvidenceReference(
-                root,
-                sourceUsers.find(user => user.id === item.userId)!,
-                item
-              ),
+            const owner = sourceUsers.find(user => user.id === item.userId);
+            // The item came from this user's own artifacts above, so the owner is always found.
+            if (!owner) throw new Error('The active evidence owner was not found.');
+            const located = await artifactEvidenceReference(root, owner, item),
               file = await evidenceFile(located.ref, signal);
             if (file.size >= 0) {
               restored.push({...item, source: located.path, path: located.path, alreadyActive: true});
@@ -994,13 +1033,13 @@ export async function restoreActiveArchivedEvidence(
           )
             verified.push(candidate);
         }
-        if (!verified.length) continue;
+        const [candidate] = verified;
+        if (candidate === undefined) continue;
         if (verified.length > 1)
           throw new Error(
             'More than one archived file matches this active evidence association. Resolve the duplicate in Clean Up before recovery.'
           );
-        const candidate = verified[0],
-          scope = await browserOrganizationScope(root, item.organization),
+        const scope = await browserOrganizationScope(root, item.organization),
           folder = organizationArtifactStorageFolder(item.kind, item.organization);
         if (!folder) throw new Error('The associated evidence document type is invalid.');
         const directory = await scope.directory.getDirectoryHandle(folder, {create: true}),
@@ -1071,12 +1110,16 @@ export async function moveEvidenceToRework(root: StorageRoot, candidate: ReworkC
         method: 'POST',
         signal
       }),
-      result = (await response.json()) as {reworked: string};
-    return result.reworked;
+      result = await decodeJsonResponse(
+        response,
+        'Evidence rework',
+        decodePathMutationResponse('reworked', 'Evidence rework')
+      );
+    return result.path;
   }
-  if (isPortableFile(candidate.ref))
-    throw new Error('The selected correction file does not belong to this browser folder.');
-  return moveEvidenceToReworkInBrowser(root, candidate as ReworkCandidate & {ref: BrowserFileRef}, signal);
+  const ref = candidate.ref;
+  if (isPortableFile(ref)) throw new Error('The selected correction file does not belong to this browser folder.');
+  return moveEvidenceToReworkInBrowser(root, {...candidate, ref}, signal);
 }
 export function browserRootControlFilename(name: string) {
   return [
@@ -1091,15 +1134,15 @@ export function browserRootControlFilename(name: string) {
 export type ReworkRetentionResult = {
   moved: {source: string; archived: string; bucket: string; evidenceDate: string}[];
   compressed: {source: string; compressed: string}[];
-  deleted: {source: string; sha256: string; reason: string; auditRecorded?: boolean}[];
-  preserved: {source: string; sha256: string; reason: string; auditRecorded?: boolean}[];
+  deleted: {source: string; sha256: string; reason: string; auditRecorded?: boolean | undefined}[];
+  preserved: {source: string; sha256: string; reason: string; auditRecorded?: boolean | undefined}[];
   errors: {path: string; message: string}[];
   scanned: number;
   skippedSaar: number;
   current: number;
   undated: number;
-  dailyFullSweep?: boolean;
-  unchangedSkipped?: number;
+  dailyFullSweep?: boolean | undefined;
+  unchangedSkipped?: number | undefined;
 };
 export async function browserOrganizationScope(root: FileSystemDirectoryHandle, organization: string) {
   if (!validOrganizationFolderName(organization)) throw new Error('The targeted organization name is invalid.');
@@ -1119,7 +1162,12 @@ export async function processReworkRetention(
   if (isPortableRoot(root)) {
     const query = `rework-retention?rules=${encodeURIComponent(evidenceValidationCacheVersion)}&full=${forceFull ? '1' : '0'}&legacy=${legacyImport ? '1' : '0'}${organization ? `&organization=${encodeURIComponent(organization)}` : ''}`,
       response = await portableRequest(root, query, {method: 'POST', signal});
-    return response.json() as Promise<ReworkRetentionResult>;
+    return decodeJsonResponse(
+      response,
+      'Archive preflight',
+      decodeReworkRetentionResponse,
+      launcherSerializerByteLimit
+    );
   }
   const fastDaily = !forceFull && !legacyImport,
     scope = organization ? await browserOrganizationScope(root, organization) : {directory: root, path: ''},
@@ -1153,15 +1201,14 @@ export async function processReworkRetention(
         insideSaarArchive: false
       }
     ];
-  while (pending.length) {
+  for (let current = pending.pop(); current; current = pending.pop()) {
     throwIfSyncCancelled(signal);
-    const current = pending.pop()!;
     if (current.depth > 25) {
       result.errors.push({path: current.path, message: 'Folder nesting limit exceeded during the Archive preflight.'});
       continue;
     }
     try {
-      for await (const [name, entry] of (current.directory as DirectoryWithEntries).entries()) {
+      for await (const [name, entry] of directoryEntries(current.directory)) {
         throwIfSyncCancelled(signal);
         const originalPath = current.path ? `${current.path}/${name}` : name;
         if (entry.kind === 'directory') {
@@ -1174,7 +1221,7 @@ export async function processReworkRetention(
           if (current.insideArchive || isArchive) {
             if (!fastDaily)
               pending.push({
-                directory: entry as FileSystemDirectoryHandle,
+                directory: entry,
                 path: originalPath,
                 depth: current.depth + 1,
                 insideRework: false,
@@ -1185,7 +1232,7 @@ export async function processReworkRetention(
           } else if (isRework) continue;
           else if (current.insideIncoming || isIncoming)
             pending.push({
-              directory: entry as FileSystemDirectoryHandle,
+              directory: entry,
               path: originalPath,
               depth: current.depth + 1,
               insideRework: false,
@@ -1195,7 +1242,7 @@ export async function processReworkRetention(
             });
           else if (!managedEvidenceDirectory(name) && !isArtifact)
             pending.push({
-              directory: entry as FileSystemDirectoryHandle,
+              directory: entry,
               path: originalPath,
               depth: current.depth + 1,
               insideRework: false,
@@ -1209,7 +1256,7 @@ export async function processReworkRetention(
         if (operatorMarkedIncomplete(name)) {
           result.scanned++;
           try {
-            const file = await (entry as FileSystemFileHandle).getFile(),
+            const file = await entry.getFile(),
               bytes = new Uint8Array(await file.arrayBuffer()),
               sha256 = await sha256Bytes(bytes);
             throwIfSyncCancelled(signal);
@@ -1244,7 +1291,7 @@ export async function processReworkRetention(
             path: originalPath,
             name,
             parent: current.directory,
-            handle: entry as FileSystemFileHandle
+            handle: entry
           };
           try {
             const reworked = await withStorageMutationTimeout(
@@ -1275,7 +1322,7 @@ export async function processReworkRetention(
             path,
             name,
             parent: current.directory,
-            handle: entry as FileSystemFileHandle
+            handle: entry
           };
         const saar = filenameMatchesKind(filename, 'SAAR'),
           disabledSaar = disabledSaarFilename(filename),
@@ -1341,7 +1388,7 @@ export async function processReworkRetention(
   }
   return result;
 }
-export type EvidenceRenameResult = {path: string; collisionPath?: string; ref?: EvidenceHandle};
+export type EvidenceRenameResult = {path: string; collisionPath?: string | undefined; ref?: EvidenceHandle | undefined};
 export function applyEvidenceRename(candidate: ScannedEvidence, result: EvidenceRenameResult) {
   if (result.collisionPath) return;
   const filename = result.path.split('/').pop() ?? candidate.filename,
@@ -1365,17 +1412,21 @@ export async function organizeEvidence(
         `organize?path=${encodeURIComponent(candidate.path)}&folder=${encodeURIComponent(folder)}`,
         {method: 'POST'}
       ),
-      result = (await response.json()) as {organized: string; collision?: boolean; existing?: string};
+      result = await decodeJsonResponse(
+        response,
+        'Evidence organization',
+        decodePathMutationResponse('organized', 'Evidence organization')
+      );
     return {
-      path: result.organized,
+      path: result.path,
       collisionPath: result.collision ? result.existing : undefined,
       ref: result.collision
         ? undefined
         : {
             kind: 'portable',
             systemId: root.systemId,
-            path: result.organized,
-            name: result.organized.split('/').pop() ?? candidate.filename
+            path: result.path,
+            name: result.path.split('/').pop() ?? candidate.filename
           }
     };
   }
@@ -1437,17 +1488,21 @@ export async function normalizeEvidenceDate(
         `normalize-date?path=${encodeURIComponent(candidate.path)}&filename=${encodeURIComponent(target)}`,
         {method: 'POST'}
       ),
-      result = (await response.json()) as {renamed: string; collision?: boolean; existing?: string};
+      result = await decodeJsonResponse(
+        response,
+        'Evidence filename normalization',
+        decodePathMutationResponse('renamed', 'Evidence filename normalization')
+      );
     return {
-      path: result.renamed,
+      path: result.path,
       collisionPath: result.collision ? result.existing : undefined,
       ref: result.collision
         ? undefined
         : {
             kind: 'portable',
             systemId: root.systemId,
-            path: result.renamed,
-            name: result.renamed.split('/').pop() ?? target
+            path: result.path,
+            name: result.path.split('/').pop() ?? target
           }
     };
   }
@@ -1491,7 +1546,7 @@ export function withStorageBatchTimeout<T>(
     signal
   });
 }
-export type PortableMoveResult = {path: string; collision?: boolean; existing?: string};
+export type PortableMoveResult = {path: string; collision?: boolean | undefined; existing?: string | undefined};
 export const portableMoveResult = (
   root: PortableRoot,
   value: PortableMoveResult,
@@ -1523,7 +1578,7 @@ export async function organizeEvidenceBatch(
       portableMoveResult(
         root,
         {path: value.organized, collision: value.collision, existing: value.existing},
-        moves[index].candidate.filename
+        itemAt(moves, index).candidate.filename
       )
   );
 }
@@ -1557,13 +1612,15 @@ export async function normalizeEvidenceDateBatch(
         portableMoveResult(
           root,
           {path: value.renamed, collision: value.collision, existing: value.existing},
-          valid[index].target
+          itemAt(valid, index).target
         )
     );
   }
   let next = 0;
   return prepared.map((item): EvidenceMoveOutcome<EvidenceRenameResult> =>
-    item ? sent[next++] : {ok: false, error: new Error('The normalized evidence filename is invalid or too long.')}
+    item
+      ? itemAt(sent, next++)
+      : {ok: false, error: new Error('The normalized evidence filename is invalid or too long.')}
   );
 }
 export async function resolveEvidenceCollision(
@@ -1591,9 +1648,12 @@ export async function resolveEvidenceCollision(
   if (keep === 'existing')
     return {archived, winnerPath: candidate.existing.path, winnerFilename: candidate.existing.filename};
   try {
-    const targetFolder = candidate.targetFolder ?? artifactStorageFolder(candidate.kind);
-    if (candidate.stage === 'Document-Type Organization' && !targetFolder)
-      throw new Error(`No canonical folder is configured for ${candidate.kind}.`);
+    const targetFolder = candidate.targetFolder ?? artifactStorageFolder(candidate.kind),
+      requireTargetFolder = () => {
+        if (!targetFolder) throw new Error(`No canonical folder is configured for ${candidate.kind}.`);
+        return targetFolder;
+      };
+    if (candidate.stage === 'Document-Type Organization') requireTargetFolder();
     const result =
       candidate.stage === 'Filename Normalization'
         ? await normalizeEvidenceDate(root, candidate.incoming, candidate.targetFilename)
@@ -1606,7 +1666,7 @@ export async function resolveEvidenceCollision(
                 ref: candidate.incoming.ref
               })
             }
-          : await organizeEvidence(root, candidate.incoming, targetFolder!);
+          : await organizeEvidence(root, candidate.incoming, requireTargetFolder());
     if (result.collisionPath)
       throw new Error(`The authoritative incoming file still conflicts with ${result.collisionPath}.`);
     applyEvidenceRename(candidate.incoming, result);
@@ -1635,11 +1695,15 @@ export async function compressLooseEvidence(root: StorageRoot, candidate: ZipCan
         method: 'POST',
         signal
       }),
-      result = (await response.json()) as {compressed: string};
-    return result.compressed;
+      result = await decodeJsonResponse(
+        response,
+        'Evidence compression',
+        decodePathMutationResponse('compressed', 'Evidence compression')
+      );
+    return result.path;
   }
   throw new Error(
-    'Loose-PDF compression is available only in the protected local workspace. Shared-drive evidence is never compressed or removed by the browser.'
+    'Loose-PDF compression is available only in the protected local copy. Evidence in the system folder is never compressed or removed by the browser.'
   );
 }
 export type FlattenedSaarArchiveResult = {
@@ -1675,12 +1739,15 @@ export async function archiveFlattenedSaars(
         return {item, error: errorDetail(error, 'The SAAR form structure could not be classified.')};
       }
     },
-    {signal, onCompleted: (completed, total, index) => onProgress?.(completed, total, candidates[index].filename)}
+    {
+      signal,
+      onCompleted: (completed, total, index) => onProgress?.(completed, total, itemAt(candidates, index).filename)
+    }
   );
   for (const classification of classifications) {
     throwIfSyncCancelled(signal);
     if ('error' in classification) {
-      result.errors.push({item: classification.item, message: classification.error!});
+      result.errors.push({item: classification.item, message: classification.error});
       continue;
     }
     if (!classification.flattened) continue;
@@ -1700,7 +1767,8 @@ export async function archiveFlattenedSaars(
               ),
             signal
           ),
-          compressedName = compressed.split('/').pop()!;
+          // split always returns at least one element, so the fallback is never used.
+          compressedName = compressed.split('/').at(-1) ?? compressed;
         result.compressed.push({source: path, compressed});
         path = compressed;
         filename = compressedName;
@@ -1745,7 +1813,7 @@ export async function storeComplianceReport(root: StorageRoot, filename: string,
       method: 'POST',
       body: new Blob([bytes])
     });
-    return response.json() as Promise<{filename: string; saved: string; sha256: string}>;
+    return decodeJsonResponse(response, 'Report storage', decodeComplianceReportReceipt);
   }
   const directory = await browserSupportDirectory(root, 'Reports'),
     file = await directory.getFileHandle(filename, {create: true}),
@@ -1784,11 +1852,12 @@ export async function refreshEvidenceLocations(
         `locations?full=${fullRescan ? '1' : '0'}${organization ? `&organization=${encodeURIComponent(organization)}` : ''}`,
         {signal}
       ),
-      payload = (await response.json()) as {
-        items: {name: string; path: string; size?: number; lastModifiedUnixMs?: number; error?: string}[];
-        skippedZips?: number;
-        skippedArchives?: number;
-      },
+      payload = await decodeJsonResponse(
+        response,
+        'Evidence locations',
+        decodeEvidenceLocationsResponse,
+        launcherSerializerByteLimit
+      ),
       items = payload.items ?? [];
     onProgress?.(0, items.length);
     for (const [index, item] of items.entries()) {
@@ -1813,7 +1882,7 @@ export async function refreshEvidenceLocations(
   }
   if (!fullRescan)
     throw new Error(
-      'Folder discovery requires an explicit Full Rescan. Use the portable app local JSON database for routine status.'
+      'Folder discovery requires an explicit Full Rescan. For routine status, use the local copy in R.A.P.T.O.R. opened from its Windows launcher.'
     );
   const scope = organization ? await browserOrganizationScope(root, organization) : {directory: root, path: ''},
     pending: {directory: FileSystemDirectoryHandle; path: string; depth: number}[] = [
@@ -1821,12 +1890,11 @@ export async function refreshEvidenceLocations(
     ];
   let scanned = 0,
     skippedArchives = 0;
-  while (pending.length) {
+  for (let current = pending.pop(); current; current = pending.pop()) {
     throwIfSyncCancelled(signal);
-    const current = pending.pop()!;
     if (current.depth > 25) throw new Error('Folder nesting limit exceeded while refreshing evidence locations.');
     const files: {path: string; filename: string; ref: BrowserFileRef}[] = [];
-    for await (const [name, entry] of (current.directory as DirectoryWithEntries).entries()) {
+    for await (const [name, entry] of directoryEntries(current.directory)) {
       throwIfSyncCancelled(signal);
       const path = current.path ? `${current.path}/${name}` : name;
       if (entry.kind === 'directory') {
@@ -1836,7 +1904,7 @@ export async function refreshEvidenceLocations(
           if (value.endsWith(' archive')) skippedArchives++;
           continue;
         }
-        pending.push({directory: entry as FileSystemDirectoryHandle, path, depth: current.depth + 1});
+        pending.push({directory: entry, path, depth: current.depth + 1});
         continue;
       }
       if ((current.depth === 0 && browserRootControlFilename(name)) || !acceptsEvidenceExtension(name)) continue;
@@ -1846,7 +1914,7 @@ export async function refreshEvidenceLocations(
       files.push({
         path,
         filename,
-        ref: {kind: 'browser', path, name: filename, parent: current.directory, handle: entry as FileSystemFileHandle}
+        ref: {kind: 'browser', path, name: filename, parent: current.directory, handle: entry}
       });
     }
     // A mapped share answers each metadata read slowly, so a folder's files are read several at a time. Results are
@@ -1865,11 +1933,12 @@ export async function refreshEvidenceLocations(
         },
         {
           signal,
-          onCompleted: (completed, _total, index) => onProgress?.(before + completed, undefined, files[index].filename)
+          onCompleted: (completed, _total, index) =>
+            onProgress?.(before + completed, undefined, itemAt(files, index).filename)
         }
       );
     for (const [index, {path, filename, ref}] of files.entries()) {
-      const read = metadata[index];
+      const read = itemAt(metadata, index);
       if ('error' in read) rejected.push({filename, path, ref, reason: read.error});
       else evidence.push({id: path, path, filename, ref, size: read.size, lastModifiedUnixMs: read.lastModifiedUnixMs});
     }
@@ -1921,7 +1990,7 @@ export async function archiveEvidenceBatch(
       filename: candidate.archiveFilename ?? '',
       rework: allowReworkSource
     })),
-    value => value.archived as string,
+    evidenceBatchPath('archived', 'Evidence archive'),
     signal
   );
 }
@@ -1934,7 +2003,7 @@ export async function reworkEvidenceBatch(
   return evidenceActionBatch(
     root,
     candidates.map(candidate => ({action: 'rework', path: candidate.path})),
-    value => value.reworked as string,
+    evidenceBatchPath('reworked', 'Evidence rework'),
     signal
   );
 }
@@ -1947,11 +2016,11 @@ export async function compressEvidenceBatch(
   return evidenceActionBatch(
     root,
     candidates.map(candidate => ({action: 'compress', path: candidate.path})),
-    value => value.compressed as string,
+    evidenceBatchPath('compressed', 'Evidence compression'),
     signal
   );
 }
-export type UnarchiveBatchResult = {unarchived: string; sourceRemoved: boolean; sourcePreserved?: boolean};
+export type {UnarchiveBatchResult};
 export async function unarchiveEvidenceBatch(
   root: StorageRoot,
   paths: string[],
@@ -1962,7 +2031,7 @@ export async function unarchiveEvidenceBatch(
   return evidenceActionBatch(
     root,
     paths.map(path => ({action: 'unarchive', path})),
-    value => value as unknown as UnarchiveBatchResult,
+    decodeUnarchiveBatchResult,
     signal
   );
 }
@@ -1973,24 +2042,24 @@ export async function archiveArtifactsBatch(
   artifacts: Artifact[]
 ): Promise<EvidenceMoveOutcome<string>[]> {
   const located = await settleEach(artifacts, artifact => artifactEvidenceReference(root, owner, artifact)),
-    ready = located.flatMap((item, index) =>
-      item.ok
-        ? [
-            {
-              index,
-              candidate: {
-                id: `commit:${owner.id}:${item.value.path}`,
-                userId: owner.id,
-                kind: artifacts[index].kind,
-                filename: artifacts[index].filename,
-                path: item.value.path,
-                currentFilename: artifacts[index].filename,
-                ref: item.value.ref
-              } as ArchiveCandidate
-            }
-          ]
-        : []
-    );
+    ready = located.flatMap((item, index) => {
+      if (!item.ok) return [];
+      const artifact = itemAt(artifacts, index);
+      return [
+        {
+          index,
+          candidate: {
+            id: `commit:${owner.id}:${item.value.path}`,
+            userId: owner.id,
+            kind: artifact.kind,
+            filename: artifact.filename,
+            path: item.value.path,
+            currentFilename: artifact.filename,
+            ref: item.value.ref
+          }
+        }
+      ];
+    });
   const outcomes: EvidenceMoveOutcome<string>[] = located.map(item =>
     item.ok ? {ok: false, error: new Error('The file was not archived.')} : {ok: false, error: item.error}
   );

@@ -99,7 +99,7 @@ export function OutlookNeedsAttention({
   };
   const copied = (next: OutlookHeldList) =>
     next.assigned
-      ? `Copied ${next.assigned.filename} to ${next.assigned.organization} intake. Start Daily Sync to review it.`
+      ? `Copied ${next.assigned.filename} to the ${next.assigned.organization} folder. Run Daily Sync to review it.`
       : '';
   const startFix = (item: OutlookHeldItem) => {
     setOpen(item.id);
@@ -124,8 +124,8 @@ export function OutlookNeedsAttention({
     <section className="outlook-attention" aria-label="Outlook Needs Attention">
       <h4>Needs Attention ({list.held.length})</h4>
       <p className="hint">
-        These attachments were not copied. Correct each one to send it to organization intake for Daily Sync, or dismiss
-        it. The emails stay in Outlook either way.
+        These attachments were not copied. Correct each one to copy it to its organization folder for Daily Sync, or
+        dismiss it. The emails stay in Outlook either way.
       </p>
       {status && (
         <p className="hint" role="status">
@@ -214,9 +214,9 @@ export function OutlookNeedsAttention({
                     </select>
                   </label>
                   <label>
-                    <span>Artifact Type</span>
+                    <span>Document Type</span>
                     <select
-                      aria-label="Artifact Type"
+                      aria-label="Document Type"
                       value={draft.kind}
                       onChange={event =>
                         set({kind: event.target.value, role: event.target.value === 'SAAR' ? draft.role : ''})
@@ -289,6 +289,9 @@ export function OutlookNeedsAttention({
                 )}
                 {editing && (
                   <>
+                    <button type="button" disabled={!!busy} onClick={() => setOpen('')}>
+                      Cancel
+                    </button>
                     <button
                       type="button"
                       className="primary"
@@ -299,10 +302,7 @@ export function OutlookNeedsAttention({
                       }
                       onClick={() => fix(item)}
                     >
-                      {busy === item.id ? 'Copying…' : 'Copy to Intake'}
-                    </button>
-                    <button type="button" disabled={!!busy} onClick={() => setOpen('')}>
-                      Cancel
+                      {busy === item.id ? 'Copying…' : 'Copy to Organization Folder'}
                     </button>
                   </>
                 )}

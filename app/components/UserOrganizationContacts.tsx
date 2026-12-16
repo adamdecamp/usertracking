@@ -15,7 +15,7 @@ export function UserOrganizationContacts({
     contacts.filter(contact => contact.organization.toUpperCase() === organization.toUpperCase())
   );
   return (
-    <section className="change-box user-organization-contacts" aria-label={`${organization} Contacts`}>
+    <section className="user-organization-contacts" aria-label={`${organization} Contacts`}>
       <strong>{organization} Contacts</strong>
       {shown.length ? (
         <ul>
@@ -32,10 +32,7 @@ export function UserOrganizationContacts({
           ))}
         </ul>
       ) : (
-        <p className="hint">
-          No contacts are recorded for {organization}. Add them in Organization Contacts at the top of the User
-          Directory.
-        </p>
+        <p className="hint">None recorded. Add them in Organization Contacts above the User Directory.</p>
       )}
     </section>
   );

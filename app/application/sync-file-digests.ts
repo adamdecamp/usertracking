@@ -7,15 +7,15 @@ import type {SaarFormFields} from '../saar-form-utils.ts';
  * between the scan and the apply.
  */
 export type FileDigest = {
-  size?: number;
-  lastModifiedUnixMs?: number;
+  size?: number | undefined;
+  lastModifiedUnixMs?: number | undefined;
   containerSha256: string;
   pdfSha256: string;
   encryptedPdf: boolean;
   pdfName: string;
-  saarFields?: SaarFormFields;
+  saarFields?: SaarFormFields | undefined;
 };
-type LocatedFile = {path: string; size?: number; lastModifiedUnixMs?: number};
+type LocatedFile = {path: string; size?: number | undefined; lastModifiedUnixMs?: number | undefined};
 
 const key = (path: string) => path.replaceAll('\\', '/').toUpperCase();
 

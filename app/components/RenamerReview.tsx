@@ -20,7 +20,7 @@ const aliasBridge: AliasBridge = {
   users: [],
   operator: '',
   save: async () => {
-    throw new Error('The recognition-alias store is not ready.');
+    throw new Error('The approved filename patterns are not ready.');
   }
 };
 export function configureRecognitionAliasBridge(value: AliasBridge) {
@@ -41,7 +41,7 @@ export function RenamerReviewCard({
   onPreview
 }: {
   item: RenamerItem;
-  target?: string;
+  target?: string | undefined;
   duplicate: boolean;
   applying: boolean;
   similarCount: number;
@@ -71,13 +71,12 @@ export function RenamerReviewCard({
         </span>
       </summary>
       <div className="renamer-target">
-        <small>Proposed Tracker Filename</small>
+        <small>Proposed Filename</small>
         <code>{target ?? 'Complete the highlighted fields to create a valid filename.'}</code>
         {duplicate && <b>Duplicate proposed name—review before renaming.</b>}
         {item.score !== undefined && (
           <small>
-            Recognition Score: {Math.round(item.score * 100)}% · Candidate Margin:{' '}
-            {Math.round((item.margin ?? 0) * 100)}%
+            Match Score: {Math.round(item.score * 100)}% · Lead Over Next Match: {Math.round((item.margin ?? 0) * 100)}%
           </small>
         )}
       </div>
@@ -139,13 +138,13 @@ export function RenamerReviewCard({
       </div>
       {item.normalizedPattern && (
         <div className="renamer-evidence">
-          <span>Parsed Filename Tokens</span>
+          <span>Read from Filename</span>
           <small>{item.normalizedPattern.split('|').join(' · ')}</small>
         </div>
       )}
       {!!item.candidates?.length && (
         <fieldset className="renamer-evidence">
-          <legend>Top Candidate Profiles</legend>
+          <legend>Closest User Records</legend>
           {item.candidates.slice(0, 3).map((candidate, index) => (
             <label key={candidate.userId}>
               <input
@@ -173,10 +172,12 @@ export function RenamerReviewCard({
         {item.evidence.map((entry, index) => (
           <small key={index}>{entry}</small>
         ))}
-        <small>
-          Applying a reviewed correction also approves this normalized pattern for similar future files. The strict
-          filename gate still applies.
-        </small>
+        {item.normalizedPattern && item.decisionSource !== 'automatic' && item.decisionSource !== 'alias' && (
+          <small>
+            Renaming this file also approves its filename pattern for similar files later (see Approved Filename
+            Patterns). Those files must still meet every naming rule.
+          </small>
+        )}
         {similarCount > 1 && (
           <button type="button" onClick={onApplySimilar}>
             Apply to {similarCount} Similar Files
@@ -211,7 +212,11 @@ function AliasOrganizationInput({alias, onSave}: {alias: RecognitionAlias; onSav
       onBlur={commit}
       onKeyDown={event => {
         if (event.key === 'Enter') event.currentTarget.blur();
-        else if (event.key === 'Escape') setDraft(alias.organization);
+        else if (event.key === 'Escape') {
+          // Escape undoes this field only; stopping it here keeps the Document Renamer window from closing too.
+          event.stopPropagation();
+          setDraft(alias.organization);
+        }
       }}
     />
   );
@@ -235,10 +240,10 @@ export function RecognitionAliasPanel() {
   const active = aliases.filter(alias => !alias.revokedAtUtc);
   return (
     <details className="renamer-group">
-      <summary>Recognition Aliases ({active.length})</summary>
+      <summary>Approved Filename Patterns ({active.length})</summary>
       <p>
-        Operator-approved patterns are checked before automatic matching. Edit or revoke them here; revocation flags
-        associated records for review and never silently reroutes evidence.
+        Approved filename patterns are checked first when matching. Edit or revoke them here. Revoking one flags the
+        records it matched for review; it never moves evidence on its own.
       </p>
       {active.map(alias => (
         <div className="system-actions" key={alias.id}>
@@ -254,13 +259,13 @@ export function RecognitionAliasPanel() {
             }
           />
           <select
-            aria-label={`Artifact type for ${alias.originalFilename}`}
+            aria-label={`Document type for ${alias.originalFilename}`}
             value={alias.artifactKind ?? ''}
             onChange={event =>
               onEdit(alias, {organization: alias.organization, artifactKind: event.target.value, userId: alias.userId})
             }
           >
-            <option value="">No Artifact Type</option>
+            <option value="">No Document Type</option>
             {artifactKinds.map(kind => (
               <option key={kind}>{kind}</option>
             ))}
@@ -292,7 +297,7 @@ export function RecognitionAliasPanel() {
           </button>
         </div>
       ))}
-      {!active.length && <div className="empty">No approved recognition aliases.</div>}
+      {!active.length && <div className="empty">No approved filename patterns.</div>}
     </details>
   );
 }

@@ -11,7 +11,7 @@ export type SyncIndexEntry = {
   lastModifiedUnixMs: number;
   accepted: boolean;
   error: string;
-  encryptedPdf?: boolean;
+  encryptedPdf?: boolean | undefined;
 };
 
 export type SyncIndexEnvelope = {
@@ -21,7 +21,11 @@ export type SyncIndexEnvelope = {
   files: SyncIndexEntry[];
 };
 
-export function unpackPortableScan<T>(payload: unknown): {items: T[]; runId?: string; resumedFiles?: number} {
+export function unpackPortableScan<T>(payload: unknown): {
+  items: T[];
+  runId?: string | undefined;
+  resumedFiles?: number | undefined;
+} {
   if (Array.isArray(payload)) return {items: payload as T[]};
   if (payload && typeof payload === 'object') {
     const envelope = payload as {items?: unknown; runId?: unknown; resumedFiles?: unknown};

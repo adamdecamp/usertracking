@@ -101,7 +101,7 @@ internal sealed partial class PortableStorage
                         {
                             { "ok", false },
                             { "leaseLost", true },
-                            { "error", "The exclusive Full Access lease was lost, so this file was not changed." },
+                            { "error", "Full Access was lost, so this file was not changed." },
                         }
                     )
                 );

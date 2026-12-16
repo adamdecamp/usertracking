@@ -3,6 +3,7 @@
 import {useEffect, useRef, useState} from 'react';
 import type {ProcessingStatus} from './ProcessingPanel';
 import {AccessibleModal} from './AccessibleModal';
+import {DialogMessage, useDialogMessage} from './DialogMessage';
 import {recognitionAliasSnapshot, RecognitionAliasPanel, RenamerReviewCard} from './RenamerReview';
 import {mapWithConcurrency} from '../concurrency-utils';
 import {analyzeDocumentText, organizationFromFolderPath} from '../document-renamer-utils';
@@ -55,7 +56,7 @@ export function DocumentRenamerModal({
   const [items, setItems] = useState<RenamerItem[]>([]),
     [loading, setLoading] = useState(true),
     [applying, setApplying] = useState(false),
-    [message, setMessage] = useState(''),
+    [message, setMessage] = useDialogMessage(),
     [stats, setStats] = useState<RenamerStats>({
       renamed: 0,
       needsInput: 0,
@@ -157,8 +158,7 @@ export function DocumentRenamerModal({
           : {
               ...item,
               selected: false,
-              error:
-                'Metadata verification could not find this PDF at its analyzed location. Choose Analyze Again before taking action.'
+              error: 'This PDF is no longer where it was read. Choose Analyze Again before renaming it.'
             };
       });
     for (const fresh of discovery.items) {
@@ -170,7 +170,7 @@ export function DocumentRenamerModal({
         ...analysis,
         organization: folderOrganization,
         selected: false,
-        error: 'Found during metadata verification. Choose Analyze Again to inspect this PDF.'
+        error: 'This PDF appeared after the analysis read the folder. Choose Analyze Again to read it.'
       });
     }
     return reconciled;
@@ -230,7 +230,7 @@ export function DocumentRenamerModal({
             total: candidates.length,
             unit: 'files',
             state: 'complete',
-            detail: 'The resumable queue is stored in the mapped system folder.'
+            detail: 'Progress is saved in the system folder.'
           });
           return;
         }
@@ -241,7 +241,7 @@ export function DocumentRenamerModal({
             renamerReadConcurrency,
             candidate => analyzeRenamerPdf(candidate, users, root.name, aliases),
             {
-              onCompleted: (completed, total, index) =>
+              onCompleted: (completed, _total, index) =>
                 onProcessing({
                   title: 'Document Renamer',
                   phase: 'Reading Names and Signed Dates',
@@ -249,7 +249,7 @@ export function DocumentRenamerModal({
                   total: candidates.length,
                   unit: 'files',
                   state: 'running',
-                  detail: `Batch ${Math.floor(offset / renamerBatchSize) + 1}: ${batch[index].filename}`
+                  detail: `Batch ${Math.floor(offset / renamerBatchSize) + 1}: ${batch[index]?.filename}`
                 })
             }
           );
@@ -281,7 +281,7 @@ export function DocumentRenamerModal({
       });
       const detail = candidates.length
         ? `${automatic.renamed} high-confidence PDF${automatic.renamed === 1 ? ' was' : 's were'} renamed automatically. ${needsInput} need operator input; ${collisions} have collisions.`
-        : 'No nonstandard loose PDF filenames were found in the active evidence folders.';
+        : 'Every loose PDF in the active evidence folders already has a standard name.';
       setMessage(detail);
       onProcessing({
         title: 'Document Renamer',
@@ -296,7 +296,7 @@ export function DocumentRenamerModal({
       const reported = await reportOperationalError('Document Renamer analysis failed.', error, system.id, {
         fallback: 'The PDFs could not be analyzed.'
       });
-      setMessage(reported.message);
+      setMessage(reported.message, 'error');
       onProcessing({
         title: 'Document Renamer',
         phase: 'Analysis Failed',
@@ -419,7 +419,7 @@ export function DocumentRenamerModal({
       const reported = await reportOperationalError('Document Renamer rename pass failed.', error, system.id, {
         fallback: 'The selected PDFs could not be renamed.'
       });
-      setMessage(reported.message);
+      setMessage(reported.message, 'error');
       onProcessing({
         title: 'Document Renamer',
         phase: 'Rename Pass Failed',
@@ -455,12 +455,11 @@ export function DocumentRenamerModal({
   }
   return (
     <>
-      <p className="eyebrow">Local Batch Preparation</p>
       <h2>Document Renamer</h2>
       <p className="hint">
-        The first pass reads only loose PDFs that do not already have valid tracker names. Unique high-confidence
-        results are renamed automatically. A second metadata-only pass verifies the current locations without reopening
-        document contents. PDF bytes are never rewritten; every rename is SHA-256 verified and audited.
+        Document Renamer reads only loose PDFs whose names do not yet follow the R.A.P.T.O.R. naming rules. Unique
+        high-confidence results are renamed automatically. It then confirms where each file is without reading it again.
+        File contents are never changed; every rename is checked by SHA-256 and recorded in the audit log.
       </p>
       <RecognitionAliasPanel />
       <div className="renamer-summary">
@@ -495,18 +494,21 @@ export function DocumentRenamerModal({
             <b>{stats.skippedZips}</b> ZIPs Skipped
           </span>
           <span>
-            <b>{stats.skippedArchives}</b> Archive Trees Excluded
+            <b>{stats.skippedArchives}</b> Archive Folders Skipped
           </span>
         </div>
       </div>
-      {message && <p className="renamer-message">{message}</p>}
+      <DialogMessage message={message} />
       <div className="renamer-list">
         {collisionItems.length > 0 && (
           <section className="renamer-group">
             <h3>
               Collisions <span>{collisionItems.length}</span>
             </h3>
-            <p>These PDFs propose the same target name or a target file already exists. Review them individually.</p>
+            <p>
+              Each of these PDFs would take a name already proposed for another PDF or used by an existing file. Review
+              each one.
+            </p>
             {collisionItems.map(renderRenamerItem)}
           </section>
         )}
@@ -515,7 +517,7 @@ export function DocumentRenamerModal({
             <h3>
               Needs Operator Input <span>{needsInputItems.length}</span>
             </h3>
-            <p>Complete or correct the fields, preview when needed, select the rows, and apply the reviewed names.</p>
+            <p>Fill in or correct the fields, open the preview if needed, then select each row and choose Rename.</p>
             {needsInputItems.map(renderRenamerItem)}
           </section>
         )}

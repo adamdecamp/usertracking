@@ -61,13 +61,13 @@ export function addUserBlockers(input: {
     supporting = input.missingKinds.filter(kind => kind !== 'SAAR');
   if (!input.last.trim()) blockers.push('Last Name');
   if (!input.first.trim()) blockers.push('First Name');
-  if (!input.organization.trim()) blockers.push('Storage Organization');
+  if (!input.organization.trim()) blockers.push('Organization');
   if (!input.emailValid) blockers.push('a valid Official Email');
   if (input.privilegedNeeded && !input.privilegedValid)
     blockers.push('a Privileged Username ending in its type, such as name_admin');
   if (input.missingKinds.includes('SAAR')) blockers.push('the SAAR (it cannot be overridden)');
   if (supporting.length && !input.overrideSelected)
-    blockers.push(`${supporting.join(', ')}, or check Override Missing Supporting Evidence`);
+    blockers.push(`${supporting.join(', ')}, or check Override Missing Supporting Documents`);
   if (supporting.length && input.overrideSelected && !input.overrideComment.trim())
     blockers.push('an Override Justification');
   if (input.saarReading) blockers.push('the SAAR to finish reading');

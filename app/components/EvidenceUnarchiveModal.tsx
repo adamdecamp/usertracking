@@ -17,7 +17,10 @@ import {
 } from '../storage-session';
 import {warnAuditFailure} from '../system-storage';
 import {unarchiveEvidenceBatch} from '../evidence-storage';
+import {decodeUnarchiveSelectionResponse} from '../infrastructure/launcher-response-decoders';
+import {decodeJsonResponse} from '../infrastructure/runtime-decoders';
 import {CleanupPagination} from './CleanupPagination';
+import {StatusLine} from './StatusLine';
 
 export function EvidenceUnarchiveModal({
   system,
@@ -36,7 +39,7 @@ export function EvidenceUnarchiveModal({
     selected = items.filter(item => item.selected);
   async function choose(action: 'unarchive-select-folder' | 'unarchive-select-files') {
     if (!isPortableRoot(root)) {
-      setMessage('Native folder and multi-file selection requires the portable Windows launcher.');
+      setMessage('Choose Folder and Choose ZIP Files work only in the R.A.P.T.O.R. Windows application.');
       return;
     }
     setBusy(true);
@@ -44,10 +47,7 @@ export function EvidenceUnarchiveModal({
     try {
       await requireActiveLease(root);
       const response = await portableRequest(root, action, {method: 'POST'}),
-        result = (await response.json()) as {
-          cancelled?: boolean;
-          items?: Omit<UnarchiveCandidate, 'selected' | 'error'>[];
-        };
+        result = await decodeJsonResponse(response, 'Unarchive selection', decodeUnarchiveSelectionResponse);
       if (result.cancelled) {
         setMessage('Selection cancelled.');
         return;
@@ -144,16 +144,16 @@ export function EvidenceUnarchiveModal({
   }
   return (
     <>
-      <p className="eyebrow">Operator-Initiated Correction</p>
+      <p className="eyebrow">User Administration</p>
       <h2>Unarchive Evidence</h2>
       <p className="hint">
-        Choose any folder within <b>{system.name}</b> to find ZIP evidence recursively, or select individual ZIP files
-        in Windows File Explorer. Each ZIP must contain exactly one readable PDF. The ZIP remains in place after the
-        extracted PDF and SHA-256 integrity are verified. Run Sync after making corrections.
+        Choose a folder in <b>{system.name}</b> to find every ZIP in it and its subfolders, or choose ZIP files one by
+        one. Each ZIP must hold exactly one readable PDF. The PDF is unzipped beside it and checked by SHA-256; the ZIP
+        is kept. Run Sync after making corrections.
       </p>
       {!isPortableRoot(root) && (
         <p className="renamer-message">
-          Open this tracker with the portable Windows executable to use native file selection.
+          Choose Folder and Choose ZIP Files work only in the R.A.P.T.O.R. Windows application.
         </p>
       )}
       <div className="message-actions">
@@ -197,8 +197,7 @@ export function EvidenceUnarchiveModal({
                 <span>
                   <strong>{item.filename}</strong>
                   <small>
-                    {item.folder || 'Mapped System Root'} · {Math.max(1, Math.ceil(item.size / 1024)).toLocaleString()}{' '}
-                    KB
+                    {item.folder || 'System Folder'} · {Math.max(1, Math.ceil(item.size / 1024)).toLocaleString()} KB
                     {item.error ? (
                       <>
                         <br />
@@ -211,15 +210,15 @@ export function EvidenceUnarchiveModal({
             ))}
           </div>
           <CleanupPagination {...paged} onPage={setPage} />
+        </>
+      )}
+      <StatusLine message={message} />
+      {items.length > 0 && (
+        <div className="dialog-actions">
           <button className="primary full" disabled={busy || !selected.length} onClick={() => void apply()}>
             {busy ? 'Working…' : `Unarchive ${selected.length} Selected File${selected.length === 1 ? '' : 's'}`}
           </button>
-        </>
-      )}
-      {message && (
-        <p className="renamer-message" aria-live="polite">
-          {message}
-        </p>
+        </div>
       )}
     </>
   );

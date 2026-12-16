@@ -13,6 +13,7 @@ import {
   organizationStatusPayload
 } from '../application/organization-share-email';
 import type {OrganizationServices} from './organization-services';
+import {StatusLine} from './StatusLine';
 
 const validEmail = (value: string) => value.length <= 254 && /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(value);
 /**
@@ -50,7 +51,7 @@ export function OrganizationStatusModal({
     disabledCount = organizationUsers.length - activeCount;
   async function packageText() {
     const payload = organizationStatusPayload(system, users, organization);
-    if (protect && passphrase !== confirmation) throw new Error('The snapshot passphrases do not match.');
+    if (protect && passphrase !== confirmation) throw new Error('The passphrases do not match.');
     return JSON.stringify(
       protect
         ? await createEncryptedOrganizationStatusPackage(payload, passphrase)
@@ -90,10 +91,10 @@ export function OrganizationStatusModal({
     } catch (error) {
       setMessage(
         await services.report(
-          'Organization status snapshot export failed.',
+          'Organization Status File export failed.',
           error,
           system.id,
-          'The organization snapshot could not be generated.'
+          'The Organization Status File could not be generated.'
         )
       );
     } finally {
@@ -106,7 +107,7 @@ export function OrganizationStatusModal({
       return;
     }
     if (!services.mapped(system.id)) {
-      setMessage('Map this information system folder before preparing the ISSO email so the export can be audited.');
+      setMessage('Map the system folder before preparing the ISSO email so the export can be audited.');
       return;
     }
     setBusy(true);
@@ -123,7 +124,7 @@ export function OrganizationStatusModal({
         ),
         action = `PREPARE ISSO STATUS SNAPSHOT: organization ${organization}; recipient ${issoEmail.trim()}; ${organizationUsers.length} users including ${disabledCount} disabled; protection ${protect ? 'AES-256-GCM' : 'integrity only'}; attachment ${filename()}`;
       if (!(await services.audit(action, system.id)))
-        throw new Error('The tamper-evident audit record could not be extended. The email draft was not opened.');
+        throw new Error('The audit record could not be written, so the email draft was not opened.');
       const operationId = await services.draft(system.id, {
         to: issoEmail.trim(),
         subject,
@@ -134,7 +135,7 @@ export function OrganizationStatusModal({
       });
       if (operationId !== null)
         setMessage(
-          `Outlook draft queued with the ${protect ? 'encrypted' : 'integrity-protected'} snapshot attached${operationId ? ` · Operation ${operationId}` : ''}. Review it before sending.`
+          `Opening the Outlook draft with the ${protect ? 'encrypted' : 'integrity-protected'} Organization Status File attached${operationId ? ` · Operation ${operationId}` : ''}. Review it before sending.`
         );
       else {
         download(text);
@@ -142,16 +143,16 @@ export function OrganizationStatusModal({
           `mailto:${encodeURIComponent(issoEmail.trim())}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
         );
         setMessage(
-          'The snapshot was downloaded and the email draft was opened. Attach the downloaded snapshot before sending; browsers cannot attach files automatically.'
+          'The Organization Status File was downloaded and the email draft was opened. Attach the downloaded file before sending; browsers cannot attach files automatically.'
         );
       }
     } catch (error) {
       setMessage(
         await services.report(
-          'ISSO organization snapshot email failed.',
+          'ISSO Organization Status File email failed.',
           error,
           system.id,
-          'The snapshot or Outlook draft could not be prepared.'
+          'The Organization Status File or Outlook draft could not be prepared.'
         )
       );
     } finally {
@@ -160,14 +161,14 @@ export function OrganizationStatusModal({
   }
   return (
     <>
-      <p className="eyebrow">Organization Update</p>
+      <p className="eyebrow">User Directory</p>
       <h2>Organization Status File</h2>
       <p className="hint">
-        Make a read-only status file (.raptor-status.json) for one organization, to send to its ISSO. They open it in
-        R.A.P.T.O.R. without access to the shared folder. For a PDF report, use Compliance Snapshot (PDF) under Reports
-        &amp; Oversight. Active and disabled users are included. Evidence files, file paths, audit logs, and every other
-        organization are excluded. A SHA-256 check catches file damage; encrypt the snapshot so the recipient can also
-        trust it was not edited.
+        Makes a read-only file (.raptor-status.json) for one organization&apos;s ISSO, who opens it in R.A.P.T.O.R.
+        without access to the system folder. It includes active and disabled users and leaves out evidence files, file
+        paths, audit logs, and every other organization. A SHA-256 check catches file damage; encrypt the file so the
+        ISSO can also trust it was not edited. For a PDF report, use Compliance Snapshot (PDF) under Reports &amp;
+        Oversight.
       </p>
       <div className="form-grid">
         <label>
@@ -204,7 +205,7 @@ export function OrganizationStatusModal({
             setMessage('');
           }}
         />
-        Encrypt Snapshot With a Passphrase
+        Encrypt Organization Status File with a Passphrase
       </label>
       {protect && (
         <div className="form-grid">
@@ -269,11 +270,7 @@ export function OrganizationStatusModal({
           {busy ? 'Preparing…' : 'Open Outlook Email to ISSO'}
         </button>
       </div>
-      {message && (
-        <p className="renamer-message" aria-live="polite">
-          {message}
-        </p>
-      )}
+      <StatusLine message={message} />
     </>
   );
 }

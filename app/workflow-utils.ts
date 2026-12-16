@@ -20,11 +20,16 @@ export type ReconciliationUser = {
   first: string;
   email: string;
   organization: string;
-  disabled?: boolean;
-  artifacts: {kind: string; filename: string; sha256?: string; path?: string}[];
+  disabled?: boolean | undefined;
+  artifacts: {kind: string; filename: string; sha256?: string | undefined; path?: string | undefined}[];
 };
-export type ReconciliationEvidence = {filename: string; path: string; sha256?: string; folderOrganization?: string};
-export type ReconciliationRejection = {filename: string; reason: string; path?: string};
+export type ReconciliationEvidence = {
+  filename: string;
+  path: string;
+  sha256?: string | undefined;
+  folderOrganization?: string | undefined;
+};
+export type ReconciliationRejection = {filename: string; reason: string; path?: string | undefined};
 export type ReconciliationIssue = {
   id: string;
   category:
@@ -39,42 +44,52 @@ export type ReconciliationIssue = {
   severity: 'High' | 'Medium';
   summary: string;
   detail: string;
-  path?: string;
-  userId?: string;
+  path?: string | undefined;
+  userId?: string | undefined;
 };
 export type SyncProvenanceArtifact = {
   kind: string;
   filename: string;
-  sha256?: string;
-  path?: string;
-  storedAt?: string;
-  storedBy?: string;
-  source?: string;
+  sha256?: string | undefined;
+  path?: string | undefined;
+  storedAt?: string | undefined;
+  storedBy?: string | undefined;
+  source?: string | undefined;
 };
 export type SyncProvenanceUser = {
   id: string;
   last: string;
   first: string;
-  organization?: string;
+  organization?: string | undefined;
   artifacts: SyncProvenanceArtifact[];
 };
 export type UserEvidenceArchiveScope = {last: string; first: string; organization: string};
-export type TransferEvidenceArtifact = {kind: string; filename: string; sha256?: string; path?: string};
+export type TransferEvidenceArtifact = {
+  kind: string;
+  filename: string;
+  sha256?: string | undefined;
+  path?: string | undefined;
+};
 export type DeletionEvidenceUser = UserEvidenceArchiveScope & {
   id: string;
   disabled: boolean;
   artifacts: TransferEvidenceArtifact[];
 };
-export type DeletionEvidenceItem = {filename: string; path: string; kind?: string};
+export type DeletionEvidenceItem = {filename: string; path: string; kind?: string | undefined};
 export type HashedEvidence = {filename: string; path: string; sha256: string};
 export type RetentionMove = {source: string; archived: string; bucket: string};
 export type DuplicateContentGroup = {sha256: string; files: {filename: string; path: string}[]};
 export type SaarAccountState = {filename: string; date: Date; disabled: boolean};
-export type DisabledEvidenceArtifact = {kind: string; filename: string; path?: string; sha256?: string};
+export type DisabledEvidenceArtifact = {
+  kind: string;
+  filename: string;
+  path?: string | undefined;
+  sha256?: string | undefined;
+};
 export type ReactivationEvidenceUser = {
   disabled: boolean;
   artifacts: {filename: string}[];
-  changes?: {timestamp?: string; action?: string; description?: string; files: string[]}[];
+  changes?: {timestamp?: string; action?: string; description?: string; files: string[]}[] | undefined;
 };
 export type NotificationHistoryChange = {
   timestamp: string;
@@ -100,9 +115,13 @@ export function duplicateContentGroups(items: HashedEvidence[]): DuplicateConten
     groups.set(hash, files);
   }
   return Array.from(groups.entries())
-    .filter(([, files]) => files.length > 1)
-    .map(([sha256, files]) => ({sha256, files: files.sort((left, right) => left.path.localeCompare(right.path))}))
-    .sort((left, right) => left.files[0].path.localeCompare(right.files[0].path));
+    .flatMap(([sha256, files]) => {
+      if (files.length < 2) return [];
+      const [first] = files.sort((left, right) => left.path.localeCompare(right.path));
+      return first ? [{sha256, files, firstPath: first.path}] : [];
+    })
+    .sort((left, right) => left.firstPath.localeCompare(right.firstPath))
+    .map(({sha256, files}) => ({sha256, files}));
 }
 
 export function newestSaarAccountState(filenames: string[]): SaarAccountState | undefined {
@@ -221,7 +240,7 @@ export function sameYearSupportingEvidenceEligible(
 
 export function proposedNewUserArtifacts(
   filenames: string[],
-  user: {last: string; first: string; organization?: string},
+  user: {last: string; first: string; organization?: string | undefined},
   kinds: string[],
   saarSource: string
 ) {
@@ -286,17 +305,19 @@ export function archiveRetentionDisposition(filename: string, asOf = new Date())
 export function removePreflightArchivedArtifacts<
   T extends {
     id: string;
-    disabled?: boolean;
-    artifacts: {filename: string; path?: string}[];
-    changes?: {
-      timestamp: string;
-      actor: string;
-      action: string;
-      description: string;
-      rolesBefore: string[];
-      rolesAfter: string[];
-      files: string[];
-    }[];
+    disabled?: boolean | undefined;
+    artifacts: {filename: string; path?: string | undefined}[];
+    changes?:
+      | {
+          timestamp: string;
+          actor: string;
+          action: string;
+          description: string;
+          rolesBefore: string[];
+          rolesAfter: string[];
+          files: string[];
+        }[]
+      | undefined;
     roles: string[];
   }
 >(users: T[], moves: RetentionMove[], timestamp: string, actor: string) {
@@ -383,17 +404,19 @@ export function automaticDatabaseCompressionCandidateIds(
     .map(candidate => candidate.id);
 }
 
-export function isComplianceNotificationChange(change: {action?: string}) {
+export function isComplianceNotificationChange(change: {action?: string | undefined}) {
   return change.action === complianceNotificationAction;
 }
 
-export function clearComplianceNotificationHistory<T extends {changes?: NotificationHistoryChange[]}>(record: T): T {
+export function clearComplianceNotificationHistory<T extends {changes?: NotificationHistoryChange[] | undefined}>(
+  record: T
+): T {
   if (!record.changes?.some(isComplianceNotificationChange)) return record;
   return {...record, changes: record.changes.filter(change => !isComplianceNotificationChange(change))};
 }
 
 export function recordComplianceNotificationHistory<
-  T extends {id: string; email: string; roles: string[]; changes?: NotificationHistoryChange[]}
+  T extends {id: string; email: string; roles: string[]; changes?: NotificationHistoryChange[] | undefined}
 >(
   users: T[],
   userIds: Iterable<string>,
@@ -422,7 +445,7 @@ export function recordComplianceNotificationHistory<
 
 /** One history entry per user in a BCC batch about several requirements, listing only that user's own. */
 export function recordBatchIssueNotificationHistory<
-  T extends {id: string; email: string; roles: string[]; changes?: NotificationHistoryChange[]}
+  T extends {id: string; email: string; roles: string[]; changes?: NotificationHistoryChange[] | undefined}
 >(
   users: T[],
   issuesById: ReadonlyMap<string, readonly {state: string; requirement: string}[]>,
@@ -448,7 +471,7 @@ export function recordBatchIssueNotificationHistory<
 }
 
 export function recordIndividualComplianceNotificationHistory<
-  T extends {id: string; email: string; roles: string[]; changes?: NotificationHistoryChange[]}
+  T extends {id: string; email: string; roles: string[]; changes?: NotificationHistoryChange[] | undefined}
 >(
   users: T[],
   userId: string,
@@ -474,7 +497,7 @@ export function recordIndividualComplianceNotificationHistory<
 
 /** One notice-history entry per listed user for a notice sent to their organization's group email instead of to them. */
 export function recordOrganizationNoticeHistory<
-  T extends {id: string; roles: string[]; changes?: NotificationHistoryChange[]}
+  T extends {id: string; roles: string[]; changes?: NotificationHistoryChange[] | undefined}
 >(users: T[], userIds: Iterable<string>, describe: (user: T) => string, timestamp: string, actor: string) {
   const selected = new Set(userIds);
   return users.map(user => {
@@ -492,7 +515,7 @@ export function recordOrganizationNoticeHistory<
   });
 }
 
-export function committedRecordWithExceptions<T extends {exceptions?: ComplianceException[]}>(
+export function committedRecordWithExceptions<T extends {exceptions?: ComplianceException[] | undefined}>(
   record: T,
   exceptions: ComplianceException[]
 ) {
@@ -500,7 +523,7 @@ export function committedRecordWithExceptions<T extends {exceptions?: Compliance
 }
 
 export function evidenceBelongsToUserArchiveScope(
-  item: {filename: string; folderOrganization?: string},
+  item: {filename: string; folderOrganization?: string | undefined},
   user: UserEvidenceArchiveScope
 ) {
   if (!filenameIdentityMatches(item.filename, user)) return false;
@@ -607,8 +630,8 @@ function reconciliationPathIsActive(path?: string) {
   });
 }
 function reconciliationArtifactMatches(
-  item: {filename: string; path?: string},
-  artifact: {filename: string; path?: string}
+  item: {filename: string; path?: string | undefined},
+  artifact: {filename: string; path?: string | undefined}
 ) {
   const itemPath = item.path?.replaceAll('\\', '/').toUpperCase(),
     artifactPath = artifact.path?.replaceAll('\\', '/').toUpperCase();
@@ -617,7 +640,10 @@ function reconciliationArtifactMatches(
 function reconciliationFilenameMatches(item: {filename: string}, artifact: {filename: string}) {
   return item.filename.toUpperCase() === artifact.filename.toUpperCase();
 }
-export function reconciliationIncludesEvidence(users: ReconciliationUser[], item: {filename: string; path?: string}) {
+export function reconciliationIncludesEvidence(
+  users: ReconciliationUser[],
+  item: {filename: string; path?: string | undefined}
+) {
   return (
     reconciliationPathIsActive(item.path) &&
     users.some(user =>
@@ -647,8 +673,9 @@ export function reconcileEvidence(
   };
   const identityGroups = groups(user => identityKey(user.last, user.first)),
     emailGroups = groups(user => user.email.trim().toUpperCase());
-  for (const group of identityGroups.values())
-    if (group.length > 1)
+  for (const group of identityGroups.values()) {
+    const [sample] = group;
+    if (group.length > 1 && sample !== undefined)
       issues.push({
         id: `identity:${group
           .map(user => user.id)
@@ -656,18 +683,21 @@ export function reconcileEvidence(
           .join(':')}`,
         category: 'Duplicate Identity',
         severity: 'High',
-        summary: `${group[0].last}, ${group[0].first} appears ${group.length} times`,
+        summary: `${sample.last}, ${sample.first} appears ${group.length} times`,
         detail: group.map(user => `${user.email || 'No Official Email'} · ${user.organization}`).join('; ')
       });
-  for (const [email, group] of emailGroups.entries())
-    if (group.length > 1)
+  }
+  for (const [email, group] of emailGroups.entries()) {
+    const [sample] = group;
+    if (group.length > 1 && sample !== undefined)
       issues.push({
         id: `email:${email}`,
         category: 'Duplicate Email',
         severity: 'High',
-        summary: `${group.length} users share ${group[0].email}`,
+        summary: `${group.length} users share ${sample.email}`,
         detail: group.map(user => `${user.last}, ${user.first}`).join('; ')
       });
+  }
   const stateGroups = new Map<string, ReconciliationUser[]>();
   for (const user of users) {
     const key = user.email.trim()
@@ -677,13 +707,14 @@ export function reconcileEvidence(
     group.push(user);
     stateGroups.set(key, group);
   }
-  for (const [key, group] of stateGroups)
-    if (group.length > 1 && new Set(group.map(user => !!user.disabled)).size > 1)
+  for (const [key, group] of stateGroups) {
+    const [sample] = group;
+    if (group.length > 1 && sample !== undefined && new Set(group.map(user => !!user.disabled)).size > 1)
       issues.push({
         id: `state:${key}`,
         category: 'Account State Conflict',
         severity: 'High',
-        summary: `${group[0].last}, ${group[0].first} has both Active and Disabled records`,
+        summary: `${sample.last}, ${sample.first} has both Active and Disabled records`,
         detail: group
           .map(
             user =>
@@ -691,6 +722,7 @@ export function reconcileEvidence(
           )
           .join('; ')
       });
+  }
   const filenameGroups = new Map<string, ReconciliationEvidence[]>();
   for (const item of recordedEvidence) {
     const key = item.filename.toUpperCase(),
@@ -704,24 +736,26 @@ export function reconcileEvidence(
       group.push(item);
     filenameGroups.set(key, group);
   }
-  for (const group of filenameGroups.values())
-    if (group.length > 1) {
+  for (const group of filenameGroups.values()) {
+    const [sample] = group;
+    if (group.length > 1 && sample !== undefined) {
       const hashes = new Set(group.map(item => item.sha256?.toLowerCase()).filter(Boolean)),
         exact = hashes.size === 1 && group.every(item => !!item.sha256);
       issues.push({
-        id: `collision:${group[0].filename.toUpperCase()}:${group
+        id: `collision:${sample.filename.toUpperCase()}:${group
           .map(item => item.path.toUpperCase())
           .sort()
           .join('|')}`,
         category: 'File Collision',
         severity: 'High',
-        summary: `${group[0].filename} appears in ${group.length} active locations`,
+        summary: `${sample.filename} appears in ${group.length} active locations`,
         detail: exact
           ? 'The active files have the same SHA-256 and are duplicate copies. Retain one authoritative file.'
           : 'Multiple active files use the same recorded filename. Review their contents and retain one authoritative file.',
         path: group.map(item => item.path).join(' | ')
       });
     }
+  }
   for (const user of users)
     for (const artifact of user.artifacts) {
       const matches = recordedEvidence.filter(item => reconciliationArtifactMatches(item, artifact));

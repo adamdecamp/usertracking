@@ -1,6 +1,7 @@
 import {readSource} from './support/read-source.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 
 import {readOnlyRecoveryFor} from '../app/application/read-only-recovery.ts';
 
@@ -46,12 +47,12 @@ test('a shared database in a newer format is refused as needing an update, never
   const storage = readSource(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8');
   assert.match(
     storage,
-    /if \(catalogVersion < 2 \|\| catalogVersion > 7\) throw new InvalidDataException\("The sharded database catalog uses an unsupported version\."\);/
+    /if \(catalogVersion < 2 \|\| catalogVersion > 7\) throw new InvalidDataException\("The records catalog uses an unsupported version\."\);/
   );
   const recovery = readOnlyRecoveryFor(
     's',
     'Startup verification',
-    new Error('The sharded database catalog uses an unsupported version.')
+    new Error('The records catalog uses an unsupported version.')
   );
   assert.equal(recovery.category, 'compatibility');
   assert.equal(recovery.backupRestoreAvailable, false);
@@ -73,10 +74,13 @@ test('R.A.P.T.O.R. has no knowledge of other applications', () => {
   assert.doesNotMatch(page, /A\.U\.D\.I\.T|convertedToAudit/);
 });
 test('forced read-only mode presents retry, verified-backup, and continue options', () => {
-  assert.match(panel, /Protected Read-Only Recovery/);
+  assert.match(panel, /<p className="eyebrow">Start-Up<\/p>/);
   assert.match(panel, /Restore Verified Backup/);
-  assert.match(panel, /Continue In Read-Only/);
-  assert.match(panel, /never bypasses database, audit-chain, application-version, or exclusive-editor protections/);
+  assert.match(panel, /Continue in Read-Only Access/);
+  assert.match(
+    panel,
+    /Recovery still runs the records, audit log, and app version checks, and still requires Full Access/
+  );
   assert.match(page, /activateReadOnlyRecovery\(target,'Startup storage verification failed\.'/);
   assert.match(page, /activateReadOnlyRecovery\(mappedSystemId,'Mapped-folder startup storage verification failed\.'/);
   assert.doesNotMatch(
@@ -94,6 +98,28 @@ test('backup inspection is read-only but restoration still requires Full Access 
   assert.match(policy, /action, "backups"[\s\S]*?StringComparison\.Ordinal/);
   assert.doesNotMatch(policy, /action, "restore"[\s\S]{0,100}return true/);
   assert.match(page, /if\(recovering\)[\s\S]*?upgradeLauncherSession\(\)[\s\S]*?acquireLease\(root,sessionId\)/);
-  assert.match(page, /Verifying Restored Database And Audit Chain/);
+  assert.match(page, /Checking the Restored Records and Audit Log/);
   assert.match(page, /if\(recoveryLease\)await releaseLease/);
+});
+
+test('records-file wording from the launcher still opens the records integrity recovery', () => {
+  for (const message of [
+    'Storage operation verify failed. InvalidDataException: The records file failed its SHA-256 integrity check.',
+    'Storage operation verify failed. InvalidDataException: The records catalog is invalid.',
+    'Storage operation verify failed. InvalidDataException: A records section is missing.'
+  ])
+    assert.equal(
+      readOnlyRecoveryFor('s', 'Startup verification', new Error(message)).category,
+      'database-integrity',
+      message
+    );
+});
+
+test('a missing records checksum is an integrity problem, not a stale Sync reference or an offline folder', () => {
+  const launcher = readFileSync(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8');
+  // FileNotFoundException would get the launcher's "stale Sync reference ... not a network failure" hint,
+  // which sent this to the System Folder Is Unavailable panel.
+  assert.match(launcher, /throw new InvalidDataException\("The records file integrity checksum is missing\."\)/);
+  assert.match(launcher, /throw new InvalidDataException\(\s*"The selected folder does not contain/);
+  assert.doesNotMatch(launcher, /throw new FileNotFoundException\("The records file integrity checksum is missing/);
 });

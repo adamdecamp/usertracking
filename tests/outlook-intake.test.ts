@@ -24,6 +24,7 @@ import {
   sentOnBehalf
 } from '../app/application/outlook-intake.ts';
 import {readPageSource} from './page-source.ts';
+import {elementAt} from './support/defined.ts';
 
 const users = [
   {systemId: 's1', email: ' Vivian.Shaw@Example.mil ', last: 'Shaw', first: 'Vivian'},
@@ -197,8 +198,10 @@ test('Needs Attention responses are decoded strictly', () => {
   );
   assert.throws(() => decodeOutlookHeldList({...list, held: [{...list.held[0], id: '../x'}]}), /Needs Attention id/);
   assert.equal(
-    decodeOutlookIntakeResult({...result, skipped: [{...skipped, held: '0123456789abcdef0123456789abcdef'}]}).skipped[0]
-      .held,
+    elementAt(
+      decodeOutlookIntakeResult({...result, skipped: [{...skipped, held: '0123456789abcdef0123456789abcdef'}]}).skipped,
+      0
+    ).held,
     '0123456789abcdef0123456789abcdef'
   );
 });
@@ -276,7 +279,7 @@ test('each mismatch is prefilled from the filename and sender so only the failin
     {userId: 'u1', organization: 'GOV', kind: '', date: '', role: '', privilegedType: ''},
     'the sender identifies the user when the filename cannot'
   );
-  assert.deepEqual(outlookHeldFilename(scanDraft, people), {problem: 'Choose the artifact type.'});
+  assert.deepEqual(outlookHeldFilename(scanDraft, people), {problem: 'Choose the document type.'});
   assert.deepEqual(outlookHeldFilename({...scanDraft, kind: 'User Agreement', date: '2099-01-01'}, people), {
     problem: 'The document date cannot be in the future.'
   });
@@ -348,7 +351,7 @@ test('the Outlook check lives in the operator-started Sync window and only in th
     /outlook=\{<OutlookIntakePanel systemId=\{effectiveSelected\} users=\{users\} noticePolicies=\{systems\.find\(item=>item\.id===effectiveSelected\)\?\.organizationNoticePolicies\} request=\{outlookRequest\(effectiveSelected\)\}\/>\}/
   );
   assert.match(page, /return root&&isPortableRoot\(root\)\?/);
-  assert.match(parts, /\{outlook\}<button className="primary full"/);
+  assert.match(parts, /:`Start \$\{syncModeLabel\(syncMode\)\}`\}<\/button>\{outlook\}<\/>/);
   const launcher = readSource(new URL('../portable-launcher/OutlookIntake.cs', import.meta.url), 'utf8');
   for (const forbidden of ['"Delete"', '"Move"', '"Send"', '"UnRead"', '"Save"'])
     assert.equal(
@@ -401,12 +404,12 @@ test('PDFs already recorded in the database are reported separately and never co
     ...skipped,
     filename: 'renamed copy.pdf',
     reason:
-      'Already recorded for Shaw, Vivian (DTA Training). This exact PDF is already in the database, so it was not copied.',
+      'Already recorded for Shaw, Vivian (DTA Training). This exact PDF is already in the records, so it was not copied.',
     recorded: true as const
   };
   const decoded = decodeOutlookIntakeResult({...result, alreadyRecorded: 1, skipped: [skipped, duplicate]});
   assert.equal(decoded.alreadyRecorded, 1);
-  assert.equal(decoded.skipped[1].recorded, true);
+  assert.equal(elementAt(decoded.skipped, 1).recorded, true);
   assert.equal(
     decodeOutlookIntakeResult({...result, alreadyRecorded: undefined}).alreadyRecorded,
     0,
@@ -434,7 +437,7 @@ test('PDFs already waiting for Sync, held in Needs Attention, or copied earlier 
   };
   const decoded = decodeOutlookIntakeResult({...result, duplicates: 1, skipped: [skipped, duplicate]});
   assert.equal(decoded.duplicates, 1);
-  assert.equal(decoded.skipped[1].duplicate, true);
+  assert.equal(elementAt(decoded.skipped, 1).duplicate, true);
   assert.equal(
     decodeOutlookIntakeResult({...result, duplicates: undefined}).duplicates,
     0,

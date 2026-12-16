@@ -53,28 +53,28 @@ function emailOccurrences(value: string) {
 }
 const emailsIn = (value: string) => Array.from(new Set(emailOccurrences(value).map(item => item.value)));
 
-export type SaarIdentity = {last: string; first: string; middle?: string};
+export type SaarIdentity = {last: string; first: string; middle?: string | undefined};
 export type SaarDesignation = 'MIL' | 'CIV' | 'CTR';
 export type SaarFormFields = {
   fillable: boolean;
-  format?: 'AcroForm' | 'XFA';
-  identity?: SaarIdentity;
-  organization?: string;
-  email?: string;
-  designation?: SaarDesignation;
-  requestDate?: string;
-  createdDate?: string;
-  disabledDate?: string;
-  createdBySigned?: boolean;
-  disabledBySigned?: boolean;
-  signedFieldNames?: string[];
+  format?: 'AcroForm' | 'XFA' | undefined;
+  identity?: SaarIdentity | undefined;
+  organization?: string | undefined;
+  email?: string | undefined;
+  designation?: SaarDesignation | undefined;
+  requestDate?: string | undefined;
+  createdDate?: string | undefined;
+  disabledDate?: string | undefined;
+  createdBySigned?: boolean | undefined;
+  disabledBySigned?: boolean | undefined;
+  signedFieldNames?: string[] | undefined;
 };
 export type PdfDigitalSignatureSummary = {
   signedFieldNames: string[];
   createdBySigned: boolean;
   disabledBySigned: boolean;
-  createdDate?: string;
-  disabledDate?: string;
+  createdDate?: string | undefined;
+  disabledDate?: string | undefined;
 };
 
 const calendarDate = (year: number, month: number, day: number) => {
@@ -89,22 +89,36 @@ const calendarDate = (year: number, month: number, day: number) => {
 };
 const shortYear = (value: string) => (value.length === 2 ? (+value >= 70 ? 1900 + +value : 2000 + +value) : +value);
 const monthNames = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+/** The three capture groups of a date pattern's match. Every group always takes part, so all three are set. */
+function threeGroups(match: RegExpMatchArray | null): [string, string, string] | undefined {
+  const [, first, second, third] = match ?? [];
+  return first === undefined || second === undefined || third === undefined ? undefined : [first, second, third];
+}
 export function parseSaarRequestDate(value?: string) {
   const source = clean(value ?? '', 200).toUpperCase();
   if (!source) return;
-  const pdf = source.match(/^D:(\d{4})(\d{2})(\d{2})/),
-    iso = source.match(/^(\d{4})[-/.]?(\d{2})[-/.]?(\d{2})$/),
-    us = source.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})$/),
-    dayMonth = source.match(/^(\d{1,2})[-_. ]*([A-Z]{3})[-_. ]*(\d{2}|\d{4})$/),
-    monthDay = source.match(/^([A-Z]{3})[-_. ]*(\d{1,2})[-_. ]*(\d{2}|\d{4})$/);
+  const pdf = threeGroups(source.match(/^D:(\d{4})(\d{2})(\d{2})/)),
+    iso = threeGroups(source.match(/^(\d{4})[-/.]?(\d{2})[-/.]?(\d{2})$/)),
+    us = threeGroups(source.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})$/)),
+    dayMonth = threeGroups(source.match(/^(\d{1,2})[-_. ]*([A-Z]{3})[-_. ]*(\d{2}|\d{4})$/)),
+    monthDay = threeGroups(source.match(/^([A-Z]{3})[-_. ]*(\d{1,2})[-_. ]*(\d{2}|\d{4})$/));
   let parts: [number, number, number] | undefined;
-  if (pdf) parts = [+pdf[1], +pdf[2], +pdf[3]];
-  else if (iso) parts = [+iso[1], +iso[2], +iso[3]];
-  else if (us) parts = [shortYear(us[3]), +us[1], +us[2]];
-  else if (dayMonth && monthNames.includes(dayMonth[2]))
-    parts = [shortYear(dayMonth[3]), monthNames.indexOf(dayMonth[2]) + 1, +dayMonth[1]];
-  else if (monthDay && monthNames.includes(monthDay[1]))
-    parts = [shortYear(monthDay[3]), monthNames.indexOf(monthDay[1]) + 1, +monthDay[2]];
+  if (pdf) {
+    const [year, month, day] = pdf;
+    parts = [+year, +month, +day];
+  } else if (iso) {
+    const [year, month, day] = iso;
+    parts = [+year, +month, +day];
+  } else if (us) {
+    const [month, day, year] = us;
+    parts = [shortYear(year), +month, +day];
+  } else if (dayMonth && monthNames.includes(dayMonth[1])) {
+    const [day, month, year] = dayMonth;
+    parts = [shortYear(year), monthNames.indexOf(month) + 1, +day];
+  } else if (monthDay && monthNames.includes(monthDay[0])) {
+    const [month, day, year] = monthDay;
+    parts = [shortYear(year), monthNames.indexOf(month) + 1, +day];
+  }
   if (!parts) return;
   const date = calendarDate(...parts);
   return date?.toISOString().slice(0, 10);
@@ -127,6 +141,7 @@ export function officialEmailFromText(text: string) {
       continue;
     return match.value;
   }
+  return undefined;
 }
 
 export function firstEmailFromText(text: string) {
@@ -145,8 +160,16 @@ export function parseSaarName(value: string): SaarIdentity | undefined {
     first = '',
     middle = '';
   if (source.includes(',')) {
-    const [rawLast, ...rest] = source.split(','),
-      remaining = rest.join(' ').trim().split(/\s+/).filter(Boolean);
+    // Everything before the first comma is the last name; the rest, with its commas as spaces, holds the others.
+    const comma = source.indexOf(','),
+      rawLast = source.slice(0, comma),
+      remaining = source
+        .slice(comma + 1)
+        .split(',')
+        .join(' ')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
     last = clean(rawLast, 100);
     first = clean(remaining.shift() ?? '', 100);
     middle = clean(remaining.shift() ?? '', 10).slice(0, 1);
@@ -178,6 +201,7 @@ function fieldKind(name: string): 'name' | 'organization' | 'email' | 'requestDa
     normalized === 'TYPE REQUEST DATE'
   )
     return 'requestDate';
+  return undefined;
 }
 
 function emailFieldPriority(name: string) {
@@ -221,7 +245,7 @@ function signedSignature(field: PDFSignature) {
   return {name: clean(field.getName(), 300), date};
 }
 
-export type SaarSignatureField = {name: string; page?: number; signed: boolean};
+export type SaarSignatureField = {name: string; page?: number | undefined; signed: boolean};
 
 /**
  * Every signature field in the form, in document order, with the page it is on (1-based) when the form records it
@@ -310,11 +334,14 @@ function xmlValue(xml: string, names: string[]) {
         `<(?:(?:[A-Za-z_][\\w.-]*):)?${escaped}\\b[^>]*>([\\s\\S]*?)<\\/(?:(?:[A-Za-z_][\\w.-]*):)?${escaped}\\s*>`,
         'gi'
       );
-    for (const match of xml.matchAll(pattern)) {
-      const value = clean(decodeXml(match[1]), 500);
+    for (const [, inner] of xml.matchAll(pattern)) {
+      // The group always takes part in a match.
+      if (inner === undefined) continue;
+      const value = clean(decodeXml(inner), 500);
       if (value) return value;
     }
   }
+  return undefined;
 }
 function designationFromValues(values: Partial<Record<SaarDesignation, boolean>>) {
   const selected = (['MIL', 'CIV', 'CTR'] as const).filter(value => values[value]);
@@ -330,6 +357,7 @@ function designationKind(name: string): SaarDesignation | undefined {
   if (normalized === 'MILITARY' || normalized === 'MIL' || normalized === 'MIL9') return 'MIL';
   if (normalized === 'CIVILIAN' || normalized === 'CIV' || normalized === 'CIV9') return 'CIV';
   if (normalized === 'CONTRACTOR' || normalized === 'CTR' || normalized === 'CTR9') return 'CTR';
+  return undefined;
 }
 /** DD2875 email fields that belong to the people who approve the request, not the requester, whatever packet holds them. */
 const approverEmailFieldName = (name: string) => /^EMAIL(?:14|17|19)$/i.test(name);
@@ -357,20 +385,24 @@ function streamText(value: unknown) {
   try {
     const source = new TextDecoder('latin1').decode(decodePDFRawStream(value).decode()),
       values = [source];
-    for (const match of source.matchAll(/<([0-9a-f\s]{4,})>/gi)) {
-      const hex = match[1].replace(/\s+/g, '');
+    for (const [, hexText] of source.matchAll(/<([0-9a-f\s]{4,})>/gi)) {
+      // The group always takes part in a match.
+      if (hexText === undefined) continue;
+      const hex = hexText.replace(/\s+/g, '');
       if (hex.length % 2) continue;
       const bytes = new Uint8Array(hex.length / 2);
       for (let index = 0; index < bytes.length; index++)
         bytes[index] = Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16);
       values.push(new TextDecoder('latin1').decode(bytes));
     }
-    for (const match of source.matchAll(/\(((?:\\.|[^\\)])*)\)/g))
-      values.push(
-        match[1]
-          .replace(/\\([()\\])/g, '$1')
-          .replace(/\\([0-7]{1,3})/g, (_, octal) => String.fromCharCode(Number.parseInt(octal, 8)))
-      );
+    for (const [, literal] of source.matchAll(/\(((?:\\.|[^\\)])*)\)/g))
+      // The group always takes part in a match, if only as an empty string.
+      if (literal !== undefined)
+        values.push(
+          literal
+            .replace(/\\([()\\])/g, '$1')
+            .replace(/\\([0-7]{1,3})/g, (_, octal) => String.fromCharCode(Number.parseInt(octal, 8)))
+        );
     return values.join(' ');
   } catch {
     return '';
@@ -431,30 +463,28 @@ function widgetEmailCandidates(pdf: PDFDocument) {
   return candidates;
 }
 
+/** A copy with the bytes of each pair swapped. An odd last byte has no partner and is left 0. */
+function swapBytePairs(bytes: Uint8Array) {
+  const swapped = new Uint8Array(bytes.length);
+  for (const [index, value] of bytes.entries()) {
+    const target = index % 2 ? index - 1 : index + 1;
+    if (target < bytes.length) swapped[target] = value;
+  }
+  return swapped;
+}
+
 function decodeXfaBytes(bytes: Uint8Array) {
   if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe)
     return new TextDecoder('utf-16le', {fatal: true}).decode(bytes);
-  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
-    const swapped = new Uint8Array(bytes.length - 2);
-    for (let index = 2; index + 1 < bytes.length; index += 2) {
-      swapped[index - 2] = bytes[index + 1];
-      swapped[index - 1] = bytes[index];
-    }
-    return new TextDecoder('utf-16le', {fatal: true}).decode(swapped);
-  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff)
+    return new TextDecoder('utf-16le', {fatal: true}).decode(swapBytePairs(bytes.subarray(2)));
   const sample = bytes.subarray(0, Math.min(bytes.length, 200)),
     evenZeros = sample.filter((value, index) => index % 2 === 0 && value === 0).length,
     oddZeros = sample.filter((value, index) => index % 2 === 1 && value === 0).length;
   if (oddZeros > sample.length / 8 && oddZeros > evenZeros * 2)
     return new TextDecoder('utf-16le', {fatal: true}).decode(bytes);
-  if (evenZeros > sample.length / 8 && evenZeros > oddZeros * 2) {
-    const swapped = new Uint8Array(bytes.length);
-    for (let index = 0; index + 1 < bytes.length; index += 2) {
-      swapped[index] = bytes[index + 1];
-      swapped[index + 1] = bytes[index];
-    }
-    return new TextDecoder('utf-16le', {fatal: true}).decode(swapped);
-  }
+  if (evenZeros > sample.length / 8 && evenZeros > oddZeros * 2)
+    return new TextDecoder('utf-16le', {fatal: true}).decode(swapBytePairs(bytes));
   return new TextDecoder('utf-8', {fatal: true}).decode(bytes);
 }
 
@@ -466,6 +496,7 @@ function xfaEmailFallback(xml: string) {
     if (/SUPERVISOR|SPONSOR|SECURITY|MANAGER|APPROV|SIGNER/i.test(tag) || approverEmailFieldName(tag)) continue;
     return match.value;
   }
+  return undefined;
 }
 
 function xfaDatasets(pdf: PDFDocument) {
@@ -539,7 +570,7 @@ export async function readSaarFormFields(pdfBytes: Uint8Array): Promise<SaarForm
     xfaDisabledDate = xfa.xml
       ? parseSaarRequestDate(xmlValue(xfa.xml, ['DisabledsignedDate', 'DisabledSignedDate', 'DisabledBySignedDate']))
       : undefined;
-  const values: Partial<Record<'name' | 'organization' | 'email' | 'requestDate', string>> = {},
+  const values: Partial<Record<'name' | 'organization' | 'email' | 'requestDate', string | undefined>> = {},
     emailCandidates: {priority: number; page: number; top: number; order: number; value: string}[] =
       widgetEmailCandidates(pdf);
   let signedRequestDate: string | undefined;

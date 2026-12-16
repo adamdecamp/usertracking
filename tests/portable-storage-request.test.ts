@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {portableStorageRequest} from '../app/infrastructure/portable-storage-request.ts';
 import {SessionLeaseLostError} from '../app/portable-request-utils.ts';
+import {elementAt} from './support/defined.ts';
 
 const headers = (initial?: HeadersInit) => new Headers(initial);
 
@@ -38,7 +39,7 @@ test('reconciles a completed mutating operation after its browser response is lo
     assert.deepEqual(await response.json(), {saved: '2026-10-22T12:00:00.000Z'});
     assert.equal(calls.length, 2);
     assert.equal(completed.length, 2);
-    assert.equal(completed[0].slice(6), completed[1].slice(7));
+    assert.equal(elementAt(completed, 0).slice(6), elementAt(completed, 1).slice(7));
   } finally {
     globalThis.fetch = original;
   }

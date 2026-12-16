@@ -196,7 +196,7 @@ test('reads a full completion date from a privileged training certificate when i
 });
 
 test('uses a complete filename date to auto-select every recognized legacy training rename', () => {
-  const cases = [
+  const cases: [filename: string, kind: string, target: string][] = [
     [
       'Brown_Jacob_(LM)_Responsibilities_26AUG2026.pdf',
       'Privileged User Training Cert',

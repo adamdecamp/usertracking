@@ -37,20 +37,20 @@ export function OrganizationEmailOptions({
           disabled={!available}
           onChange={event => onEnabled(event.target.checked)}
         />
-        Email each organization its own Compliance Snapshot
+        Email Each Organization Its Own Compliance Snapshot
       </label>
       {!available && (
         <p className="hint">
-          Emailing each organization needs the R.A.P.T.O.R. portable application and Microsoft Outlook.
+          Emailing each organization needs R.A.P.T.O.R. opened from its Windows launcher, and Microsoft Outlook.
         </p>
       )}
       {enabled && (
         <>
           <p className="hint">
-            Each selected organization gets its own PDF covering only its users. The PDF is stored and audited in the
-            Reports folder, then attached to an Outlook draft addressed to the organization&apos;s contacts in the
-            positions you check. An organization that turned off Direct User Email is addressed to its group email
-            instead. Drafts open one at a time so you can review each one; nothing is sent automatically.
+            Each selected organization gets its own PDF of only its users. The PDF is stored and audited in the Reports
+            folder, then attached to an Outlook draft to the organization&apos;s contacts in the positions you check, or
+            to its group email if it turned off Direct User Email. Drafts open one at a time for review; nothing is sent
+            automatically.
           </p>
           <div className="check-grid" role="group" aria-label="Contact Positions to Email">
             {choices.map(position => (

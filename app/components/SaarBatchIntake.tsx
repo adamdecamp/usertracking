@@ -1,6 +1,6 @@
 'use client';
 
-import {useState} from 'react';
+import {useState, type Ref} from 'react';
 import type {ReceivedSaarRow} from '../application/saar-batch-intake';
 import type {OrganizationContact} from '../domain/organization-contacts';
 import {
@@ -20,6 +20,8 @@ export type SaarBatchIntakeProps = {
   busy: boolean;
   onStart: (rows: ReceivedSaarRow[]) => void;
   onCancel: () => void;
+  /** Lets the parent mark this form's fields saved once its requests start. */
+  formRef?: Ref<HTMLFormElement>;
 };
 
 /**
@@ -32,7 +34,8 @@ export function SaarBatchIntake({
   contacts,
   busy,
   onStart,
-  onCancel
+  onCancel,
+  formRef
 }: SaarBatchIntakeProps) {
   const [rows, setRows] = useState(() => [...initial]),
     [privileged, setPrivileged] = useState<Record<number, string>>({});
@@ -70,6 +73,7 @@ export function SaarBatchIntake({
     setRows(current => current.map(row => (row.input ? {...row, input: creatorFor(value)(row.input)} : row)));
   return (
     <form
+      ref={formRef}
       className="saar-batch-intake"
       aria-label="Start from Received SAARs"
       onSubmit={event => {
@@ -77,7 +81,7 @@ export function SaarBatchIntake({
         onStart(prepared);
       }}
     >
-      <h4>Start from Received SAARs</h4>
+      <h3>Start from Received SAARs</h3>
       <p className="hint">
         Check what RAPTOR read from each SAAR, set who creates each account, and start the requests. Files that cannot
         start are listed with the reason and left out.
@@ -116,9 +120,11 @@ export function SaarBatchIntake({
         </thead>
         <tbody>
           {rows.map((row, index) => {
+            // The same row as prepared[index]: withTypes keeps the input exactly when the row has one.
             const input = row.input,
+              typedInput = withTypes(row, index).input,
               label = input ? `${input.person.last}, ${input.person.first}` : row.file,
-              problems = row.include && input ? newSaarRequestProblems(prepared[index].input!) : [];
+              problems = row.include && typedInput ? newSaarRequestProblems(typedInput) : [];
             return (
               <tr key={`${index}:${row.file}`}>
                 <td>
@@ -278,18 +284,18 @@ export function SaarBatchIntake({
           })}
         </tbody>
       </table>
-      <div className="directory-actions">
-        <button type="submit" className="primary" disabled={busy || !chosen.length || blocked > 0}>
-          {busy ? 'Starting…' : `Start ${chosen.length} Request${chosen.length === 1 ? '' : 's'}`}
-        </button>
-        <button type="button" disabled={busy} onClick={onCancel}>
-          Cancel
-        </button>
+      <div className="form-actions">
         {blocked > 0 && (
           <span className="hint">
             {blocked} chosen row{blocked === 1 ? ' needs' : 's need'} a fix or must be left out.
           </span>
         )}
+        <button type="button" disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="submit" className="primary" disabled={busy || !chosen.length || blocked > 0}>
+          {busy ? 'Starting…' : `Start ${chosen.length} Request${chosen.length === 1 ? '' : 's'}`}
+        </button>
       </div>
     </form>
   );

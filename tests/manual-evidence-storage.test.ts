@@ -58,8 +58,11 @@ test('portable manual PDF uploads are compressed by the Windows launcher instead
 
 test('missing supporting evidence does not change the single-SAAR storage path', () => {
   const addUser = page.slice(page.indexOf('function AddUser'), page.indexOf('function UserModal'));
-  assert.match(addUser, /const uploadedKinds=fileKinds\.filter\(kind=>!!uploads\[kind\]\)/);
-  assert.match(addUser, /for\(const kind of uploadedKinds\)artifacts\.push\(await storeEvidenceArtifact/);
+  assert.match(
+    addUser,
+    /const uploaded=fileKinds\.flatMap\(kind=>\{const file=uploads\[kind\];return file\?\[\{kind,file\}\]:\[\]\}\)/
+  );
+  assert.match(addUser, /for\(const\{kind,file\} of uploaded\)artifacts\.push\(await storeEvidenceArtifact/);
   assert.match(addUser, /missing evidence override/);
 });
 
@@ -82,7 +85,7 @@ test('manual disable stores a disabled-name SAAR now and archives it with the ot
     /if\(saar\)replacements\.set\('SAAR',await storeEvidenceArtifact\(root,draft,'SAAR',saar,'Manual Update',disabling\)\)/
   );
   assert.match(page, /moves=disabling\?\[newPendingEvidenceMove\('archive-user',draft,currentActor\(\)\)\]/);
-  assert.match(page, /queued its evidence files for the organization Archive at the next Session Commit/);
+  assert.match(page, /queued its evidence files for the organization Archive at the next Commit/);
 });
 
 test('manual re-enable queues the newest disabled SAAR to return to the active folder at Session Commit', () => {
@@ -129,7 +132,7 @@ test('encrypted evidence requires the complete filename gate in manual storage a
 
 test('User Directory can directly isolate records with a missing SAAR', () => {
   assert.match(directoryHeader, /aria-label="SAAR Status Filter"/);
-  assert.match(directoryHeader, /<option>SAAR missing<\/option>/);
+  assert.match(directoryHeader, /<option value="SAAR missing">SAAR Missing<\/option>/);
   assert.match(page, /saarFilter==='SAAR missing'\?statusFor\(u,'SAAR',asOf\)==='Missing'/);
   assert.match(page, /setSaarFilter\('All SAAR statuses'\)/);
   assert.match(page, /SAAR \$\{saarFilter\}/);

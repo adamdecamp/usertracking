@@ -1,6 +1,6 @@
-import {agreementArtifactKind} from '../filename-utils.ts';
+import {agreementArtifactKind, type ArtifactKind} from '../filename-utils.ts';
 
-export type ArtifactRecognitionRule = {kind: string; all?: string[][]; any?: string[]; compact?: string[]};
+export type ArtifactRecognitionRule = {kind: ArtifactKind; all?: string[][]; any?: string[]; compact?: string[]};
 
 /**
  * Recognition aliases are data rather than control flow so every ingestion

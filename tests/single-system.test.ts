@@ -14,7 +14,7 @@ const page = readPageSource(),
 
 test('the header names the one system and offers Set Up or Edit, never a system picker or archive view', () => {
   assert.doesNotMatch(header, /<select aria-label="Information System"/);
-  assert.match(header, /<strong className="system-name">\{props\.system\?\.name\?\?'No System Set Up'\}<\/strong>/);
+  assert.match(header, /<h2 className="system-name">\{props\.system\?\.name\?\?'No System Set Up'\}<\/h2>/);
   assert.match(header, /\{props\.system\?'Edit System':'Set Up System'\}/);
   assert.doesNotMatch(header, /Archived Systems|onSelectSystem|onArchivedSystems/);
   assert.match(header, /Unarchive Evidence/, 'restoring archived evidence is a different feature and stays');
@@ -214,11 +214,11 @@ test('reports and notices always cover the one system', () => {
 test('a workstation that had several folders mapped keeps the last-used one and is told once', () => {
   assert.equal(
     droppedMappingsNotice(['ALPHA']),
-    'R.A.P.T.O.R. tracks one information system, so this computer now keeps only the system you used last. ALPHA is no longer mapped here; nothing in that shared folder was changed.'
+    'R.A.P.T.O.R. tracks one information system, so this computer now keeps only the system you used last. ALPHA is no longer mapped here; nothing in that system folder was changed.'
   );
   assert.match(
     droppedMappingsNotice(['ALPHA', 'BRAVO']),
-    /ALPHA and BRAVO are no longer mapped here; nothing in those shared folders was changed\./
+    /ALPHA and BRAVO are no longer mapped here; nothing in those system folders was changed\./
   );
   assert.deepEqual(decodeCachedMappingResponse({mappings: [], droppedMappings: ['ALPHA']}).droppedMappings, ['ALPHA']);
   assert.equal(decodeCachedMappingResponse({mappings: []}).droppedMappings, undefined);

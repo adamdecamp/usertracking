@@ -16,6 +16,7 @@ import {
 } from '../application/organization-share-email';
 import {createOrganizationStatusPackage} from '../organization-status-package';
 import type {OrganizationServices} from './organization-services';
+import {DialogMessage, noDialogMessage, useDialogMessage} from './DialogMessage';
 
 /**
  * Each organization's email goes to its Organization Contacts in these positions, as for the Compliance Snapshot,
@@ -49,7 +50,9 @@ export function ShareWithOrganizationsModal({
     );
   const [selected, setSelected] = useState<string[]>(organizations),
     [busy, setBusy] = useState(false),
-    [message, setMessage] = useState('');
+    [message, setMessage] = useDialogMessage(),
+    // The section whose button produced the message, so the result shows beside that button.
+    [messageFor, setMessageFor] = useState<'csv' | 'status'>('csv');
   const chosen = organizations.filter(value => selected.includes(value)),
     contacts = system.organizationContacts ?? [],
     policies = system.organizationNoticePolicies ?? [],
@@ -62,6 +65,7 @@ export function ShareWithOrganizationsModal({
   async function downloadCsv() {
     setBusy(true);
     setMessage('');
+    setMessageFor('csv');
     try {
       const asOf = new Date(),
         result = organizationCsv(system, active, chosen, asOf);
@@ -84,7 +88,8 @@ export function ShareWithOrganizationsModal({
       );
     } catch (error) {
       setMessage(
-        await services.report('Organization CSV export failed.', error, system.id, 'The CSV could not be created.')
+        await services.report('Organization CSV export failed.', error, system.id, 'The CSV could not be created.'),
+        'error'
       );
     } finally {
       setBusy(false);
@@ -92,8 +97,9 @@ export function ShareWithOrganizationsModal({
   }
   /** Opens one Outlook draft per organization with its own attachment; each is audited before it opens. */
   async function emailEach(kind: 'csv' | 'status') {
+    setMessageFor(kind);
     if (!services.mapped(system.id)) {
-      setMessage('Map this information system folder before emailing organizations so each export can be audited.');
+      setMessage('Map the system folder before emailing organizations so each export can be audited.', 'error');
       return;
     }
     setBusy(true);
@@ -147,7 +153,7 @@ export function ShareWithOrganizationsModal({
           })
         );
         if (operation === null)
-          throw new Error('Emailing each organization requires the R.A.P.T.O.R. portable application.');
+          throw new Error('Emailing each organization requires R.A.P.T.O.R. opened from its Windows launcher.');
         opened++;
       }
       setMessage(
@@ -161,7 +167,8 @@ export function ShareWithOrganizationsModal({
         'The organization drafts could not be prepared.'
       );
       setMessage(
-        `${opened ? `${opened} draft${opened === 1 ? ' was' : 's were'} opened before this stopped. ` : ''}${reported}`
+        `${opened ? `${opened} draft${opened === 1 ? ' was' : 's were'} opened before this stopped. ` : ''}${reported}`,
+        'error'
       );
     } finally {
       setBusy(false);
@@ -175,7 +182,7 @@ export function ShareWithOrganizationsModal({
       : '';
   return (
     <>
-      <p className="eyebrow">{system.name}</p>
+      <p className="eyebrow">User Directory</p>
       <h2>Share with Organizations</h2>
       <p className="hint">
         Choose the organizations, then how to share their status. Nothing is sent automatically; emails open as Outlook
@@ -189,7 +196,8 @@ export function ShareWithOrganizationsModal({
           Clear
         </button>
       </div>
-      <div className="check-grid" role="group" aria-label="Organizations to Share">
+      {/* Choosing organizations is not an entry to keep, so it never asks about unsaved changes on close. */}
+      <div className="check-grid" role="group" aria-label="Organizations to Share" data-ignore-unsaved>
         {organizations.map(organization => {
           const target = organizationRecipients(contacts, policies, organization, emailPositions),
             emails = target.emails.length;
@@ -223,15 +231,15 @@ export function ShareWithOrganizationsModal({
               Create PDF
             </button>
             <button type="button" className="primary" disabled={!chosen.length} onClick={() => onPdf(chosen, true)}>
-              Email Each Organization
+              Email PDF to Each Organization
             </button>
           </div>
         </section>
         <section className="change-box">
           <strong>Spreadsheet (CSV)</strong>
           <p className="hint">
-            One row per active user, with Compliance first so it can be filtered in Excel, and what each user still
-            needs. Email it to give each organization a spreadsheet of only its own users, addressed to its ISSM and
+            One row per active user, listing what each user still needs, with the Compliance column first for filtering
+            in Excel. Email it to give each organization a spreadsheet of only its own users, addressed to its ISSM and
             ISSO.{emailHint}
             {groupHint}
           </p>
@@ -245,14 +253,15 @@ export function ShareWithOrganizationsModal({
               disabled={busy || !emailable.length}
               onClick={() => void emailEach('csv')}
             >
-              Email Each Organization
+              Email CSV to Each Organization
             </button>
           </div>
+          <DialogMessage message={messageFor === 'csv' ? message : noDialogMessage} />
         </section>
         <section className="change-box">
           <strong>Organization Status File</strong>
           <p className="hint">
-            A read-only file for an organization&apos;s ISSO to open in R.A.P.T.O.R. without access to the shared
+            A read-only file for an organization&apos;s ISSO to open in R.A.P.T.O.R. without access to the system
             folder. Email it to give each organization its own file, addressed to its ISSM and ISSO; to encrypt a file
             with a passphrase, create it for one organization.{emailHint}
             {groupHint}
@@ -260,9 +269,14 @@ export function ShareWithOrganizationsModal({
           <div className="directory-actions">
             <button
               type="button"
+              aria-describedby={chosen.length !== 1 ? 'status-file-one-organization' : undefined}
               disabled={busy || chosen.length !== 1}
               title={chosen.length !== 1 ? 'Select exactly one organization.' : undefined}
-              onClick={() => onStatusFile(chosen[0])}
+              onClick={() => {
+                // The button is enabled only when exactly one organization is chosen.
+                const [organization] = chosen;
+                if (organization !== undefined) onStatusFile(organization);
+              }}
             >
               Create Status File
             </button>
@@ -272,16 +286,18 @@ export function ShareWithOrganizationsModal({
               disabled={busy || !emailable.length}
               onClick={() => void emailEach('status')}
             >
-              Email Each Organization
+              Email Status File to Each Organization
             </button>
           </div>
+          {/* Shown on screen as well as in the tooltip, because a disabled button cannot be reached by keyboard. */}
+          {chosen.length !== 1 && (
+            <p className="hint" id="status-file-one-organization">
+              Create Status File: Select exactly one organization.
+            </p>
+          )}
+          <DialogMessage message={messageFor === 'status' ? message : noDialogMessage} />
         </section>
       </div>
-      {message && (
-        <p className="renamer-message" aria-live="polite">
-          {message}
-        </p>
-      )}
     </>
   );
 }

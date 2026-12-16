@@ -7,18 +7,18 @@ export type ProcessingStatus = {
   title: string;
   phase: string;
   processed: number;
-  total?: number;
+  total?: number | undefined;
   unit: string;
   state: 'running' | 'complete' | 'error';
-  detail?: string;
-  startedAtMs?: number;
-  operationStartedAtMs?: number;
-  completedAtMs?: number;
-  steps?: ProcessingStep[];
+  detail?: string | undefined;
+  startedAtMs?: number | undefined;
+  operationStartedAtMs?: number | undefined;
+  completedAtMs?: number | undefined;
+  steps?: ProcessingStep[] | undefined;
 };
 
 /** After a multi-stage operation such as Sync finishes, lists how long each stage took. */
-export function ProcessingSteps({steps}: {steps?: ProcessingStep[]}) {
+export function ProcessingSteps({steps}: {steps?: ProcessingStep[] | undefined}) {
   if (!steps || steps.length < 2) return null;
   const slowest = slowestStep(steps)!;
   return (
@@ -47,6 +47,17 @@ export function formatProcessingDuration(seconds: number) {
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${secs}` : `${minutes}:${secs}`;
 }
 
+/**
+ * What screen readers hear about a running operation: only its stage and outcome. The timers, count and file names
+ * change every second and stay out of the live region, so a screen reader is not interrupted all through a Sync.
+ */
+export function processingAnnouncement(status: ProcessingStatus | null) {
+  if (!status) return '';
+  return status.state === 'running'
+    ? `${status.title}: ${status.phase}`
+    : `${status.title}: ${status.phase}. ${status.state === 'complete' ? 'Complete' : 'Attention'}`;
+}
+
 export function ProcessingPanel({status, onDismiss}: {status: ProcessingStatus; onDismiss: () => void}) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -70,10 +81,10 @@ export function ProcessingPanel({status, onDismiss}: {status: ProcessingStatus; 
     count = hasTotal
       ? `${Math.min(status.processed, status.total!)} of ${status.total} ${status.unit} processed`
       : status.processed > 0
-        ? `${status.processed} ${status.unit} processed · Total still being discovered`
-        : 'Workload total is still being discovered';
+        ? `${status.processed} ${status.unit} processed · total not yet known`
+        : `Counting ${status.unit}…`;
   return (
-    <section className={`processing-panel ${status.state}`} role="status" aria-live="polite">
+    <section className={`processing-panel ${status.state}`}>
       <div className="processing-heading">
         <div>
           <p className="eyebrow">Processing Status</p>

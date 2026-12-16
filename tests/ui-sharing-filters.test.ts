@@ -14,7 +14,7 @@ const page = readPageSource(),
 test('the User Record shows the contacts for the user’s organization', () => {
   assert.match(
     page,
-    /<UserOrganizationContacts contacts=\{system\.organizationContacts\?\?\[\]\} organization=\{draft\.organization\}\/><ExtractionProvenancePanel/
+    /<UserOrganizationContacts contacts=\{system\.organizationContacts\?\?\[\]\} organization=\{draft\.organization\}\/>/
   );
   assert.match(
     contacts,
@@ -23,7 +23,7 @@ test('the User Record shows the contacts for the user’s organization', () => {
   );
   assert.match(contacts, /sortContacts\(/, 'standard positions are listed first');
   assert.match(contacts, /mailto:\$\{value\}/);
-  assert.match(contacts, /No contacts are recorded for \{organization\}/);
+  assert.match(contacts, /None recorded\. Add them in Organization Contacts above the User Directory\./);
 });
 
 test('quick views start from the default filters and the less-used filters sit under More Filters', () => {
@@ -52,12 +52,12 @@ test('quick views start from the default filters and the less-used filters sit u
     'Search User Directory',
     'User Compliance Filter',
     'Compliance Status Filter',
-    'Storage Organization Filter'
+    'Organization Filter'
   ])
     assert.ok(visible.includes(`aria-label="${label}"`), `${label} is always visible`);
   for (const label of [
     'User Status Filter',
-    'Artifact Filter',
+    'Document Filter',
     'Role Filter',
     'Privileged User Type Filter',
     'SAAR Status Filter',
@@ -113,7 +113,7 @@ test('Share with Organizations replaces the status-file button and opens each fo
   assert.match(share, /services\.audit\(`EXPORT ORGANIZATION COMPLIANCE CSV:/, 'the CSV export is audited');
   assert.match(
     share,
-    /disabled=\{busy\|\|chosen\.length!==1\} title=\{[^}]*\} onClick=\{\(\)=>onStatusFile\(chosen\[0\]\)\}/,
+    /disabled=\{busy\|\|chosen\.length!==1\} title=\{[^}]*\} onClick=\{\(\)=>\{[^}]*const\[organization\]=chosen;if\(organization!==undefined\)onStatusFile\(organization\)\}\}/,
     'a single status file is for exactly one organization'
   );
 });

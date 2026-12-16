@@ -20,7 +20,7 @@ test('Review Sync Results leads with counts and folds the rule explanation away'
     /<div className="audit-summary sync-summary"><span><b>\{pending\.scanned\}<\/b>Files Scanned<\/span>/
   );
   assert.match(page, /finished in \{pending\.scanDurationMs<1000\?'under a second':/);
-  assert.match(page, /<details className="hint sync-rules"><summary>How Sync checked these files<\/summary>/);
+  assert.match(page, /<details className="hint sync-rules"><summary>How Sync Checked These Files<\/summary>/);
 });
 
 test('an unreadable SAAR is described in plain words, not as an internal parser fault', () => {
@@ -46,13 +46,14 @@ test('the user list fits more columns at laptop width and keeps status badges on
 });
 
 test('fields that had no accessible name are named for screen readers', () => {
-  assert.match(page, /placeholder="System Name" aria-label="System Name"/);
-  assert.match(page, /placeholder="System Type" aria-label="System Type"/);
-  assert.match(page, /placeholder="Organization" aria-label="System Organization"/);
+  // The set-up fields have visible labels, like the Edit System form, instead of placeholders that vanish on typing.
+  assert.match(page, /<label><span>System Name<span className="required-marker">\(required\)<\/span><\/span><input/);
+  assert.match(page, /<label><span>System Type<span className="required-marker">\(required\)<\/span><\/span><input/);
+  assert.match(page, /<label>Organization<input maxLength=\{200\} value=\{org\}/);
   assert.match(read('../app/components/OrganizationsModal.tsx'), /aria-label="New Organization Name"/);
   assert.match(
     read('../app/components/OperatorDashboardHeader.tsx'),
-    /<label>Information System<\/label><strong className="system-name">\{props\.system\?\.name\?\?'No System Set Up'\}<\/strong>/,
+    /<label>Information System<\/label><h2 className="system-name">\{props\.system\?\.name\?\?'No System Set Up'\}<\/h2>/,
     'the one system is named, not chosen'
   );
 });

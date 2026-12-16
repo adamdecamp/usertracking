@@ -2,6 +2,7 @@ import {readSource} from './support/read-source.ts';
 import assert from 'node:assert/strict';
 import {readdirSync} from 'node:fs';
 import test from 'node:test';
+import {defined} from './support/defined.ts';
 
 // A screen that announces itself as a modal dialog must keep keyboard focus inside it. AccessibleModal does that
 // itself; every other such screen must use the shared focus trap. Without it, Tab reaches the page behind a
@@ -21,7 +22,7 @@ test('every modal dialog outside AccessibleModal uses the shared focus trap on t
     assert.match(source, /import \{useFocusTrap\} from '\.\/useFocusTrap(?:\.ts)?';/, `${name} imports the focus trap`);
     const refs = new Set<string>();
     for (const dialog of dialogs) {
-      const ref = /ref=\{(\w+)\} tabIndex=\{-1\}/.exec(dialog[1])?.[1];
+      const ref = /ref=\{(\w+)\} tabIndex=\{-1\}/.exec(defined(dialog[1], 'the dialog attributes'))?.[1];
       assert.ok(ref, `${name} puts a ref and tabIndex on its modal dialog element`);
       refs.add(ref);
       screens.push(name);
@@ -84,7 +85,7 @@ test('the focus trap keeps Tab and focus on the newest screen and its notificati
   );
   assert.match(
     modal,
-    /const area=document\.querySelector<HTMLElement>\('\.notification-center'\),active=document\.activeElement,inNotes=!!area&&area\.contains\(active\);if\(!dialog\.contains\(active\)&&!inNotes\)return;/
+    /const area=document\.querySelector<HTMLElement>\('\.notification-center'\),active=document\.activeElement,inNotes=!!area&&area\.contains\(active\);(?:\/\/[^\n]*\n)?if\(active instanceof HTMLElement&&active!==document\.body&&!dialog\.contains\(active\)&&active\.closest\('\[aria-modal="true"\]'\)\)return;if\(!dialog\.contains\(active\)&&!inNotes\)\{const own=visibleControls\(dialog\);event\.preventDefault\(\);\(\(event\.shiftKey\?own\.at\(-1\):own\[0\]\)\?\?dialog\)\.focus\(\);return\}/
   );
   assert.match(
     modal,
@@ -117,7 +118,13 @@ test('the focus trap keeps Tab and focus on the newest screen and its notificati
     'LegacyWorkspaceRecoveryPanel.tsx',
     'ReadOnlyRecoveryPanel.tsx'
   ])
-    assert.doesNotMatch(read(name), /useFocusTrap\(\w+,[^)]/, `${name} must be answered, so Escape does nothing there`);
+    // A screen may pause its trap while a window above it is open (the access gate under the passphrase window), but
+    // it never gets an Escape action, the third argument.
+    assert.doesNotMatch(
+      read(name),
+      /useFocusTrap\(\w+,[^,)]*,/,
+      `${name} must be answered, so Escape does nothing there`
+    );
   assert.match(
     trap,
     /if\(!inScreen&&!inNotes\)\{stay\(event\.shiftKey\?items\[items\.length-1\]:items\[0\]\);return\}/,

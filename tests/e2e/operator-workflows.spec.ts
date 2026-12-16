@@ -6,6 +6,7 @@ import {
   organizationStatusTrustNote,
   type OrganizationStatusPayload
 } from '../../app/organization-status-package.ts';
+import {elementAt} from '../support/defined.ts';
 
 const snapshotPayload: OrganizationStatusPayload = {
   format: organizationStatusPackageFormat,
@@ -117,7 +118,7 @@ test('opens an integrity-checked organization snapshot as a populated read-only 
     buffer: Buffer.from(JSON.stringify(statusPackage))
   });
   await expect(page.getByRole('dialog', {name: 'Choose Your Access'})).toBeHidden();
-  await expect(page.getByRole('heading', {name: 'E2E Information System — GOV Snapshot'})).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'E2E Information System — GOV Status File'})).toBeVisible();
   await expect(page.getByText('Shaw, Vivian A')).toBeVisible();
   await expect(page.getByText('vivian.shaw@example.test')).toBeVisible();
   await expect(page.getByText(organizationStatusTrustNote(false))).toBeVisible();
@@ -125,13 +126,15 @@ test('opens an integrity-checked organization snapshot as a populated read-only 
 
   await page.getByRole('textbox', {name: 'Search User Directory'}).fill('no-match');
   await expect(page.getByText('Shaw, Vivian A')).toHaveCount(0);
-  await page.getByRole('button', {name: 'Reset Filters'}).click();
+  // The empty directory offers its own Reset Filters next to the header's; both reset the same filters.
+  await expect(page.getByRole('button', {name: 'Reset Filters'})).toHaveCount(2);
+  await page.locator('#user-directory').getByRole('button', {name: 'Reset Filters'}).last().click();
   await expect(page.getByText('Shaw, Vivian A')).toBeVisible();
 });
 
 test('rejects a tampered organization snapshot and keeps the access gate closed', async ({page}) => {
   const statusPackage = await createOrganizationStatusPackage(snapshotPayload);
-  statusPackage.payload.users[0].email = 'attacker@example.test';
+  elementAt(statusPackage.payload.users, 0).email = 'attacker@example.test';
   await page.goto('/');
   await (
     await statusFileInput(page)
@@ -140,7 +143,7 @@ test('rejects a tampered organization snapshot and keeps the access gate closed'
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(statusPackage))
   });
-  const notification = page.getByRole('alert').filter({hasText: 'Organization status file could not be opened'});
+  const notification = page.getByRole('alert').filter({hasText: 'Organization Status File could not be opened'});
   await expect(notification).toBeVisible();
   await expect(notification).toContainText(/failed.*integrity check|integrity check.*failed/i);
   await expect(page.getByRole('dialog', {name: 'Choose Your Access'})).toBeVisible();
@@ -151,14 +154,14 @@ test('a color scheme applies at once, closes without a prompt, and is remembered
     dialogs.push(dialog.message());
     void dialog.dismiss();
   });
-  const brandColor = () => page.evaluate(() => document.documentElement.style.getPropertyValue('--rc-277457'));
+  const brandColor = () => page.evaluate(() => document.documentElement.style.getPropertyValue('--brand-700'));
   await page.goto('/');
   await page.getByRole('dialog', {name: 'Choose Your Access'}).getByRole('button', {name: 'Read-Only Access'}).click();
   expect(await brandColor()).toBe('');
   await page.getByText('System Tools', {exact: true}).click();
   await page.getByRole('button', {name: 'Color Scheme'}).click();
   const schemes = page.getByRole('dialog', {name: 'Color Scheme'});
-  await schemes.getByRole('radio', {name: /Navy Blue/}).check();
+  await schemes.getByRole('radio', {name: /R\.A\.P\.T\.O\.R\. Green/}).check();
   expect(await brandColor()).not.toBe('');
   await page.keyboard.press('Escape');
   await expect(schemes).toBeHidden();
@@ -169,11 +172,11 @@ test('a color scheme applies at once, closes without a prompt, and is remembered
   expect(await brandColor()).toBe(chosen);
   await page.getByText('System Tools', {exact: true}).click();
   await page.getByRole('button', {name: 'Color Scheme'}).click();
-  await page.getByRole('dialog', {name: 'Color Scheme'}).getByRole('button', {name: 'Restore Original Colors'}).click();
+  await page.getByRole('dialog', {name: 'Color Scheme'}).getByRole('button', {name: 'Restore Default Colors'}).click();
   expect(await brandColor()).toBe('');
 });
 
-test('the compliance trend chart offers 3, 6, 9, and 12 months and reflects an organization status file', async ({
+test('the compliance trend chart reflects an organization status file and waits for a line before drawing', async ({
   page
 }) => {
   const statusPackage = await createOrganizationStatusPackage(snapshotPayload);
@@ -191,12 +194,10 @@ test('the compliance trend chart offers 3, 6, 9, and 12 months and reflects an o
   await expect(trend.getByText(/% Compliant Today$/)).toBeVisible();
   await expect(trend.getByText(/of 1 user\)/)).toBeVisible();
   await expect(trend.getByText(/An Organization Status File holds today.s status only/)).toBeVisible();
-  await expect(trend.getByRole('button', {name: '6 Months'})).toHaveAttribute('aria-pressed', 'true');
-  for (const months of [3, 9, 12]) {
-    await trend.getByRole('button', {name: `${months} Months`}).click();
-    await expect(trend.getByRole('button', {name: `${months} Months`})).toHaveAttribute('aria-pressed', 'true');
-    await expect(trend.getByRole('slider')).toHaveAttribute('aria-label', new RegExp(`over the last ${months} months`));
-  }
+  // One day of status is a dot, not a trend: the chart and its month choices wait until there is a line to draw.
+  await expect(trend.getByRole('slider')).toHaveCount(0);
+  await expect(trend.getByRole('button', {name: '6 Months'})).toHaveCount(0);
+  await expect(trend.getByText('The chart draws a line once two weeks')).toHaveCount(0);
   await trend.getByText('Show the Numbers').click();
   await expect(trend.getByRole('columnheader', {name: 'Week Of'})).toBeVisible();
   await page.getByRole('textbox', {name: 'Search User Directory'}).fill('no-match');

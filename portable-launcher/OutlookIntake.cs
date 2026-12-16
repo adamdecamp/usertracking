@@ -496,7 +496,7 @@ internal sealed partial class PortableStorage
                     received,
                     "Already recorded for "
                         + recordedFor
-                        + ". This exact PDF is already in the database, so it was not copied."
+                        + ". This exact PDF is already in the records, so it was not copied."
                 );
                 duplicate["recorded"] = true;
                 skipped.Add(duplicate);
@@ -547,7 +547,7 @@ internal sealed partial class PortableStorage
                     OutlookHeldSkip(
                         systemId,
                         OutlookHoldFilename,
-                        "The filename does not follow Last_First_(ORG)_Document_DDMMMYYYY.pdf. Enter the user, organization, artifact type, and date.",
+                        "The filename does not follow Last_First_(ORG)_Document_DDMMMYYYY.pdf. Enter the user, organization, document type, and date.",
                         filename,
                         null,
                         null,

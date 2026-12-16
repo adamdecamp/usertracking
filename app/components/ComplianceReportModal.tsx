@@ -10,6 +10,7 @@ import {daysOverdueFor, exceptionFor, requiredKinds, statusFor} from '../user-st
 import {applicationVersion, complianceRuleSetVersion} from '../version';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
 import {OrganizationEmailOptions} from './OrganizationEmailOptions';
+import {useMarkSaved} from './AccessibleModal';
 import {
   organizationEmailPlan,
   organizationReportBody,
@@ -39,7 +40,7 @@ export function ComplianceReportModal({
 }: {
   systems: SystemRecord[];
   users: UserRecord[];
-  preset?: ReportPreset;
+  preset?: ReportPreset | undefined;
   persistSystem: (systemId: string) => Promise<void>;
   onProcessing: (status: ProcessingStatus) => void;
 }) {
@@ -53,6 +54,7 @@ export function ComplianceReportModal({
     [reportingDate, setReportingDate] = useState(today),
     [generating, setGenerating] = useState(false),
     [result, setResult] = useState<{filename: string; sha256: string; drafts?: number} | null>(null),
+    markSaved = useMarkSaved(),
     [emailing, setEmailing] = useState(preset?.emailing ?? false),
     [positions, setPositions] = useState(['ISSM', 'ISSO']),
     availableOrganizations = Array.from(
@@ -81,7 +83,7 @@ export function ComplianceReportModal({
     setResult(null);
     onProcessing({
       title: 'Compliance Snapshot',
-      phase: 'Preparing Report Scope',
+      phase: 'Preparing Report',
       processed: 0,
       total: 9,
       unit: 'steps',
@@ -92,7 +94,7 @@ export function ComplianceReportModal({
       const missingMappings = systemIds.filter(systemId => !rootFor(systemId));
       if (missingMappings.length)
         throw new Error(
-          `Map the shared folder for: ${missingMappings.map(id => systems.find(system => system.id === id)?.name ?? id).join(', ')}.`
+          `Map the system folder for: ${missingMappings.map(id => systems.find(system => system.id === id)?.name ?? id).join(', ')}.`
         );
       const {createComplianceSnapshotPdf} = await import('../compliance-report'),
         systemsById = new Map(systems.map(system => [system.id, system])),
@@ -102,7 +104,7 @@ export function ComplianceReportModal({
         active = trackerWindow().__activeSystemId,
         draftSystem = active && systemIds.includes(active) ? active : systemIds[0],
         persisted = new Set<string>();
-      if (!sessionId) throw new Error('The current tracker session is unavailable.');
+      if (!sessionId) throw new Error('No active R.A.P.T.O.R. session was found. Reopen R.A.P.T.O.R. and try again.');
       // Emailing gives each organization its own report, stored and audited like any other, attached to a draft for its contacts.
       const scopes = emailing
         ? emailable.map(item => ({organizations: [item.organization], recipients: item.recipients}))
@@ -203,7 +205,9 @@ export function ComplianceReportModal({
             )
               throw new Error('The report was stored, but its audit entry could not be written.');
             if (emailing && systemId === draftSystem) {
-              const organization = scope.organizations[0];
+              // Each email scope is built from exactly one organization.
+              const [organization] = scope.organizations;
+              if (organization === undefined) throw new Error('An organization email scope has no organization.');
               if (
                 !(await appendAudit(
                   `PREPARE ORGANIZATION COMPLIANCE EMAIL: organization ${organization}; report ${reportId}; recipients ${scope.recipients.join(', ')}; attachment ${stored.filename}`,
@@ -240,7 +244,7 @@ export function ComplianceReportModal({
                   })
                 )) === null
               )
-                throw new Error('Emailing each organization requires the R.A.P.T.O.R. portable application.');
+                throw new Error('Emailing each organization requires R.A.P.T.O.R. opened from its Windows launcher.');
               opened++;
             }
           } finally {
@@ -270,6 +274,8 @@ export function ComplianceReportModal({
         }
       }
       setResult({filename, sha256: reportHash, ...(emailing ? {drafts: opened} : {})});
+      // The report is made from every choice in this window, so nothing in it is left unsaved.
+      markSaved();
       onProcessing({
         title: 'Compliance Snapshot',
         phase: 'Report Complete',
@@ -286,7 +292,7 @@ export function ComplianceReportModal({
             ? `${opened} organization draft${opened === 1 ? ' was' : 's were'} opened before this stopped. `
             : '') +
           (/failed to fetch/i.test(raw)
-            ? 'The local Windows launcher stopped responding while the Compliance Snapshot was being stored. No unverified report was recorded. Reopen the tracker and try again.'
+            ? 'R.A.P.T.O.R. stopped responding while storing the Compliance Snapshot. No unverified report was recorded. Reopen R.A.P.T.O.R. and try again.'
             : raw);
       const mapped = systemIds.filter(systemId => !!rootFor(systemId)),
         reports = await Promise.all(
@@ -311,13 +317,14 @@ export function ComplianceReportModal({
   }
   return (
     <>
-      <p className="eyebrow">Audit Reporting</p>
+      <p className="eyebrow">Reports &amp; Oversight</p>
       <h2>Compliance Snapshot</h2>
       <p className="hint">
-        Select the evidence scope. Disabled users are excluded. The PDF is downloaded and a checksum-protected copy is
-        stored in the system&apos;s Reports folder.
+        Choose the reporting date and organizations. Disabled users are left out. Each PDF is stored with its SHA-256
+        checksum in the system&apos;s Reports folder and, unless you email each organization, also downloaded.
       </p>
-      <div className="form-grid">
+      {/* The date and organizations choose what the report covers; they are not entries that closing would lose. */}
+      <div className="form-grid" data-ignore-unsaved>
         <label>
           Reporting Date
           <input
@@ -341,7 +348,7 @@ export function ComplianceReportModal({
           Clear
         </button>
       </div>
-      <div className="check-grid" role="group" aria-label="Organizations to Report">
+      <div className="check-grid" role="group" aria-label="Organizations to Report" data-ignore-unsaved>
         {availableOrganizations.map(organization => (
           <label key={organization}>
             <input
@@ -364,31 +371,13 @@ export function ComplianceReportModal({
       />
       <div className="message-summary">
         <strong>
-          {usersInScope.length} Active User{usersInScope.length === 1 ? '' : 's'} in Scope
+          {usersInScope.length} Active User{usersInScope.length === 1 ? '' : 's'} Included
         </strong>
         <span>
           {systems.find(system => system.id === systemIds[0])?.name ?? 'No System'} · {selectedOrganizations.length}{' '}
           Organization{selectedOrganizations.length === 1 ? '' : 's'}
         </span>
       </div>
-      <button
-        className="primary full"
-        disabled={
-          generating ||
-          !systemIds.length ||
-          !selectedOrganizations.length ||
-          !usersInScope.length ||
-          !reportingDate ||
-          (emailing && !emailable.length)
-        }
-        onClick={() => void generate()}
-      >
-        {generating
-          ? 'Generating and Storing…'
-          : emailing
-            ? `Generate and Open ${emailable.length} Outlook Draft${emailable.length === 1 ? '' : 's'}`
-            : 'Generate Compliance Snapshot'}
-      </button>
       {result &&
         (result.drafts === undefined ? (
           <p className="hint">
@@ -404,6 +393,26 @@ export function ComplianceReportModal({
             Review each draft before sending. Every organization&apos;s report is stored in the Reports folder.
           </p>
         ))}
+      <div className="dialog-actions">
+        <button
+          className="primary full"
+          disabled={
+            generating ||
+            !systemIds.length ||
+            !selectedOrganizations.length ||
+            !usersInScope.length ||
+            !reportingDate ||
+            (emailing && !emailable.length)
+          }
+          onClick={() => void generate()}
+        >
+          {generating
+            ? 'Generating and Storing…'
+            : emailing
+              ? `Generate and Open ${emailable.length} Outlook Draft${emailable.length === 1 ? '' : 's'}`
+              : 'Generate Compliance Snapshot'}
+        </button>
+      </div>
     </>
   );
 }

@@ -18,7 +18,7 @@ export const organizationServices: OrganizationServices = {
   },
   createOrganization: (systemId, name) => {
     const root = rootFor(systemId);
-    if (!root) throw new Error('Map this information system folder first.');
+    if (!root) throw new Error('Map the system folder first.');
     return createOrganizationFolder(root, name);
   },
   draft: async (systemId, request) => {

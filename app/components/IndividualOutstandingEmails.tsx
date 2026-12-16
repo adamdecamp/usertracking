@@ -4,6 +4,7 @@ import {useState} from 'react';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
 import type {NotificationIssue} from '../notification-utils';
 import {individualOutstandingDrafts} from '../application/outstanding-requirements';
+import {StatusLine} from './StatusLine';
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
@@ -29,7 +30,8 @@ export function IndividualOutstandingEmails({
     [prepared, setPrepared] = useState<string[]>([]),
     [status, setStatus] = useState(''),
     {ready, withoutEmail} = individualOutstandingDrafts(system, users, organization),
-    remaining = ready.filter(entry => !prepared.includes(entry.user.id));
+    remaining = ready.filter(entry => !prepared.includes(entry.user.id)),
+    [nextEntry] = remaining;
   async function prepare(entry: (typeof ready)[number]) {
     if (busy || disabled) return;
     setBusy(entry.user.id);
@@ -48,9 +50,9 @@ export function IndividualOutstandingEmails({
       <h3>Email Each User All Outstanding Requirements</h3>
       <p className="hint">
         Prepares one Outlook draft per user listing every requirement that is missing, overdue, or due within 30 days,
-        with the forms they need attached. Each draft is audited and noted in the User Record. Drafts open one at a time
-        so you can review each one; nothing is sent automatically. Requirements under an active exception are left out,
-        and users whose organization is emailed as a group are covered by its notice instead.
+        with the needed forms attached. Drafts open one at a time for review; nothing is sent automatically. Each is
+        audited and noted in the User Record. Items under an active exception are left out. Users in an organization
+        emailed as a group get its notice instead.
       </p>
       {ready.length ? (
         <>
@@ -66,13 +68,15 @@ export function IndividualOutstandingEmails({
           <div className="message-actions batch-actions">
             <button
               className="primary"
-              disabled={!!busy || disabled || !remaining.length}
-              onClick={() => void prepare(remaining[0])}
+              disabled={!!busy || disabled || !nextEntry}
+              onClick={() => {
+                if (nextEntry) void prepare(nextEntry);
+              }}
             >
               {busy
                 ? 'Preparing…'
-                : remaining.length
-                  ? `Prepare Next Draft: ${remaining[0].user.last}, ${remaining[0].user.first} (${plural(remaining[0].issues.length, 'requirement')})`
+                : nextEntry
+                  ? `Prepare Next Draft: ${nextEntry.user.last}, ${nextEntry.user.first} (${plural(nextEntry.issues.length, 'requirement')})`
                   : 'All Drafts Prepared'}
             </button>
           </div>
@@ -109,11 +113,7 @@ export function IndividualOutstandingEmails({
             : ''}
         </p>
       )}
-      {status && (
-        <p className="renamer-message" aria-live="polite">
-          {status}
-        </p>
-      )}
+      <StatusLine message={status} />
     </section>
   );
 }

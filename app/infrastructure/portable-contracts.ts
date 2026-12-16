@@ -14,7 +14,7 @@ import {
 const sha256 = (value: string) => /^[a-f0-9]{64}$/i.test(value);
 
 export type LeaseHolder = {actor: string; computer: string; startedAtUtc: string};
-export type LeaseAcquireResponse = {acquired: boolean; holder?: LeaseHolder};
+export type LeaseAcquireResponse = {acquired: boolean; holder?: LeaseHolder | undefined};
 export const decodeLeaseAcquireResponse: RuntimeDecoder<LeaseAcquireResponse> = value => {
   const context = 'Lease acquisition',
     record = objectValue(value, context),
@@ -92,8 +92,8 @@ export type WorkspaceStatusResponse = {
   evidenceWorkPending: boolean;
   saved: string;
   backup: string;
-  dirty?: boolean;
-  metadataCurrent?: boolean;
+  dirty?: boolean | undefined;
+  metadataCurrent?: boolean | undefined;
 };
 export const decodeWorkspaceStatusResponse: RuntimeDecoder<WorkspaceStatusResponse> = value => {
   const context = 'Workspace status',
@@ -133,7 +133,7 @@ export type WorkspacePublicationProgress = {
   processed: number;
   total: number;
   filename: string;
-  updatedAtUtc?: string;
+  updatedAtUtc?: string | undefined;
 };
 export const decodeWorkspacePublicationProgress: RuntimeDecoder<WorkspacePublicationProgress> = value => {
   const context = 'Workspace publication progress',
@@ -154,8 +154,8 @@ export type StoredEvidenceResponse = {
   filename: string;
   path: string;
   sha256: string;
-  pdfSha256?: string;
-  stored?: boolean;
+  pdfSha256?: string | undefined;
+  stored?: boolean | undefined;
 };
 export const decodeEvidenceFilenameResponse: RuntimeDecoder<{filename: string}> = value => {
   const context = 'Evidence storage',
@@ -182,7 +182,12 @@ export const decodeEvidenceStatusResponse: RuntimeDecoder<EvidenceStatusResponse
 };
 
 /** A folder chosen in the picker: inspected only. `selection` is the one-time token that `select-confirm` maps it with. */
-export type SelectedFolderResponse = {cancelled?: boolean; folderName?: string; selection?: string; manifest?: unknown};
+export type SelectedFolderResponse = {
+  cancelled?: boolean | undefined;
+  folderName?: string | undefined;
+  selection?: string | undefined;
+  manifest?: unknown;
+};
 export const decodeSelectedFolderResponse: RuntimeDecoder<SelectedFolderResponse> = value => {
   const context = 'Folder selection',
     record = objectValue(value, context);
@@ -199,14 +204,14 @@ export type CachedMappingContract = {
   systemId: string;
   folderName: string;
   manifest: unknown;
-  source?: 'local-cache' | 'shared' | 'shared-cache';
-  cachedAtUtc?: string;
-  stateHash?: string;
+  source?: 'local-cache' | 'shared' | 'shared-cache' | undefined;
+  cachedAtUtc?: string | undefined;
+  stateHash?: string | undefined;
 };
 export type CachedMappingResponse = {
-  lastSystemId?: string;
-  mappings?: CachedMappingContract[];
-  droppedMappings?: string[];
+  lastSystemId?: string | undefined;
+  mappings?: CachedMappingContract[] | undefined;
+  droppedMappings?: string[] | undefined;
 };
 export const decodeCachedMappingResponse: RuntimeDecoder<CachedMappingResponse> = value => {
   const context = 'Saved mappings',
@@ -290,16 +295,16 @@ export type StorageVerificationResponse = {
   auditEntries: number;
   auditHeadHash: string;
   manifestSha256: string;
-  lastLogon?: LastLogonRecord;
-  checksumInitialized?: boolean;
+  lastLogon?: LastLogonRecord | undefined;
+  checksumInitialized?: boolean | undefined;
   manifest?: unknown;
-  localWorkspace?: boolean;
-  workspacePath?: string;
-  workspaceResumed?: boolean;
-  workspaceRebased?: boolean;
-  backupRecoveryWarning?: string;
-  skippedBackupCount?: number;
-  backupRebuilt?: boolean;
+  localWorkspace?: boolean | undefined;
+  workspacePath?: string | undefined;
+  workspaceResumed?: boolean | undefined;
+  workspaceRebased?: boolean | undefined;
+  backupRecoveryWarning?: string | undefined;
+  skippedBackupCount?: number | undefined;
+  backupRebuilt?: boolean | undefined;
 };
 export const decodeStorageVerificationResponse: RuntimeDecoder<StorageVerificationResponse> = value => {
   const context = 'Storage verification',
@@ -414,7 +419,12 @@ export const decodeLegacyWorkspaceRecoveryResult: RuntimeDecoder<LegacyWorkspace
   };
 };
 
-export type PathMutationResponse = {path: string; collision?: boolean; existing?: string; missing?: boolean};
+export type PathMutationResponse = {
+  path: string;
+  collision?: boolean | undefined;
+  existing?: string | undefined;
+  missing?: boolean | undefined;
+};
 export function decodePathMutationResponse(field: string, context: string): RuntimeDecoder<PathMutationResponse> {
   return value => {
     const record = objectValue(value, context);
@@ -435,7 +445,7 @@ export const decodeOrganizationResponse: RuntimeDecoder<{organization: string}> 
   return {organization: stringValue(record.organization, context, '$.organization', 200)};
 };
 
-export const decodeOperationReceipt: RuntimeDecoder<{operationId?: string}> = value => {
+export const decodeOperationReceipt: RuntimeDecoder<{operationId?: string | undefined}> = value => {
   const context = 'Operation receipt',
     record = objectValue(value, context);
   return {operationId: optionalString(record, 'operationId', context, 100)};
@@ -443,14 +453,14 @@ export const decodeOperationReceipt: RuntimeDecoder<{operationId?: string}> = va
 
 export type StorageOperationReceipt = {
   completed: boolean;
-  running?: boolean;
-  failed?: boolean;
-  action?: string;
-  startedAtUtc?: string;
-  message?: string;
-  completedAtUtc?: string;
-  responseAvailable?: boolean;
-  response?: string;
+  running?: boolean | undefined;
+  failed?: boolean | undefined;
+  action?: string | undefined;
+  startedAtUtc?: string | undefined;
+  message?: string | undefined;
+  completedAtUtc?: string | undefined;
+  responseAvailable?: boolean | undefined;
+  response?: string | undefined;
 };
 export const decodeStorageOperationReceipt: RuntimeDecoder<StorageOperationReceipt> = value => {
   const context = 'Storage operation receipt',
@@ -485,7 +495,7 @@ export const decodeStorageOperationReceipt: RuntimeDecoder<StorageOperationRecei
 export type LauncherControlResponse = {
   activeStorageRequests: number;
   longOperationActive: boolean;
-  activeOperation?: string;
+  activeOperation?: string | undefined;
 };
 export const decodeLauncherControlResponse: RuntimeDecoder<LauncherControlResponse> = value => {
   const context = 'Launcher activity',
@@ -499,20 +509,20 @@ export const decodeLauncherControlResponse: RuntimeDecoder<LauncherControlRespon
 
 export type PublishResponse = {
   saved: string;
-  backup?: string;
-  unchanged?: boolean;
-  noChanges?: boolean;
-  evidenceFastPath?: boolean;
-  stateHash?: string;
-  publishedFiles?: number;
-  completedFiles?: number;
-  completionErrors?: string[];
-  manifestSha256?: string;
+  backup?: string | undefined;
+  unchanged?: boolean | undefined;
+  noChanges?: boolean | undefined;
+  evidenceFastPath?: boolean | undefined;
+  stateHash?: string | undefined;
+  publishedFiles?: number | undefined;
+  completedFiles?: number | undefined;
+  completionErrors?: string[] | undefined;
+  manifestSha256?: string | undefined;
   manifest?: unknown;
-  compressedForPublication?: number;
-  deferredLocalPdfs?: number;
-  reusedFiles?: number;
-  archivedConflicts?: number;
+  compressedForPublication?: number | undefined;
+  deferredLocalPdfs?: number | undefined;
+  reusedFiles?: number | undefined;
+  archivedConflicts?: number | undefined;
 };
 export const decodePublishResponse: RuntimeDecoder<PublishResponse> = value => {
   const context = 'Workspace publication',

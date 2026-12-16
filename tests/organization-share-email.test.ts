@@ -12,32 +12,32 @@ import {
 } from '../app/application/organization-share-email.ts';
 import {registerSystemTimeZones} from '../app/compliance-time-zone.ts';
 import type {SystemRecord, UserRecord} from '../app/domain/tracker-models.ts';
+import {elementAt} from './support/defined.ts';
 
 // Synthetic records only; no operational data.
 const system: SystemRecord = {id: 's1', name: 'Test System', type: 'Test', organization: 'GOV', archived: false};
-const user = (id: string, last: string, organization: string, disabled = false): UserRecord =>
-  ({
-    id,
-    systemId: 's1',
-    organization,
-    affiliatedOrganizations: [],
-    last,
-    first: 'Test',
-    middle: '',
-    email: `${id}@example.test`,
-    disabled,
-    roles: ['General'],
-    privilegedTypes: [],
-    privilegedUsernames: [],
-    artifacts: [
-      {
-        kind: 'SAAR',
-        filename: `${last}_Test_(${organization})_GEN_SAAR_01OCT2026.pdf.zip`,
-        path: `Organizations/${organization}/${organization} SAAR/x.pdf.zip`
-      }
-    ],
-    exceptions: []
-  }) as unknown as UserRecord;
+const user = (id: string, last: string, organization: string, disabled = false): UserRecord => ({
+  id,
+  systemId: 's1',
+  organization,
+  affiliatedOrganizations: [],
+  last,
+  first: 'Test',
+  middle: '',
+  email: `${id}@example.test`,
+  disabled,
+  roles: ['General'],
+  privilegedTypes: [],
+  privilegedUsernames: [],
+  artifacts: [
+    {
+      kind: 'SAAR',
+      filename: `${last}_Test_(${organization})_GEN_SAAR_01OCT2026.pdf.zip`,
+      path: `Organizations/${organization}/${organization} SAAR/x.pdf.zip`
+    }
+  ],
+  exceptions: []
+});
 const users = [
   user('u1', 'Ames', 'GOV'),
   user('u2', 'Birch', 'GOV', true),
@@ -102,7 +102,9 @@ test('the spreadsheet starts with exactly the header the launcher requires befor
       /attachmentText\.StartsWith\("((?:[^"\\]|\\.)*)", StringComparison\.Ordinal\)\) throw new InvalidDataException\("The organization CSV attachment/
     );
   assert.ok(required, 'the launcher checks the CSV header');
-  const prefix = required[1].replace(/\\uFEFF/g, '﻿').replace(/\\"/g, '"');
+  const prefix = elementAt(required, 1)
+    .replace(/\\uFEFF/g, '﻿')
+    .replace(/\\"/g, '"');
   assert.ok(
     organizationCsv(system, users, ['GOV'], asOf).csv.startsWith(prefix),
     `the CSV starts with ${JSON.stringify(prefix)}`
@@ -148,7 +150,7 @@ test('each organization gets its own Status File with its active and disabled us
     payload.generatedAtUtc,
     false
   );
-  assert.equal(email.subject, 'For Review — Test System — User Status Snapshot — GOV');
+  assert.equal(email.subject, 'For Review — Test System — Organization Status File — GOV');
   assert.match(email.body, /contains 3 user records \(2 active and 1 disabled\)/);
   assert.doesNotMatch(email.body, /passphrase/);
   assert.match(
@@ -159,13 +161,10 @@ test('each organization gets its own Status File with its active and disabled us
 
 test('Share with Organizations emails each organization the CSV or Status File as its own audited draft', () => {
   const share = read('../app/components/ShareWithOrganizationsModal.tsx');
-  assert.equal(
-    (share.match(/>Email Each Organization<\/button>/g) ?? []).length,
-    3,
-    'PDF, CSV, and Status File each offer it'
-  );
-  assert.match(share, /onClick=\{\(\)=>void emailEach\('csv'\)\}>Email Each Organization/);
-  assert.match(share, /onClick=\{\(\)=>void emailEach\('status'\)\}>Email Each Organization/);
+  // PDF, CSV, and Status File each offer it, and each button names what it sends.
+  assert.match(share, /onClick=\{\(\)=>onPdf\(chosen,true\)\}>Email PDF to Each Organization<\/button>/);
+  assert.match(share, /onClick=\{\(\)=>void emailEach\('csv'\)\}>Email CSV to Each Organization<\/button>/);
+  assert.match(share, /onClick=\{\(\)=>void emailEach\('status'\)\}>Email Status File to Each Organization<\/button>/);
   assert.match(share, /const emailPositions=\['ISSM','ISSO'\]/);
   assert.match(
     share,

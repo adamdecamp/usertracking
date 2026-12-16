@@ -56,7 +56,7 @@ export function OperatorIdentityGate({
         }}
       >
         <img className="access-mode-logo" src="/raptor-icon.png" alt="" />
-        <p className="eyebrow">Verified Operator Identity</p>
+        <p className="eyebrow">Start-Up</p>
         <h2 id="operator-identity-title">Enter Your Full Name</h2>
         <p>
           R.A.P.T.O.R. verified your Windows account as <strong>{windowsUser}</strong>. Enter your full name so audit
@@ -80,11 +80,11 @@ export function OperatorIdentityGate({
           </p>
         )}
         <button className="primary full" type="submit" disabled={saving}>
-          {saving ? 'Saving Identity…' : 'Continue'}
+          {saving ? 'Saving Name…' : 'Save Name'}
         </button>
         <small>
-          Your full name is stored only in your protected local Windows profile. The verified Windows alias remains part
-          of every recorded identity.
+          Your full name is saved in your Windows profile on this computer. Audit entries always show it with your
+          Windows account.
         </small>
       </form>
     </div>
@@ -94,16 +94,19 @@ export function OperatorIdentityGate({
 export function AccessModeGate({
   onReadOnly,
   onFull,
-  onOpenSnapshot
+  onOpenSnapshot,
+  blocked = false
 }: {
   onReadOnly: () => void;
   onFull: () => void;
   onOpenSnapshot: (file: File) => void | Promise<void>;
+  /** A window open above this screen (the status file passphrase) holds the keyboard until it closes. */
+  blocked?: boolean;
 }) {
   const firstAction = useRef<HTMLButtonElement>(null),
     screen = useRef<HTMLDivElement>(null),
     interactive = useInteractive();
-  useFocusTrap(screen);
+  useFocusTrap(screen, !blocked);
   useEffect(() => {
     if (interactive) firstAction.current?.focus();
   }, [interactive]);
@@ -120,22 +123,19 @@ export function AccessModeGate({
         <img className="access-mode-logo" src="/raptor-icon.png" alt="" />
         <p className="eyebrow">R.A.P.T.O.R. Session</p>
         <h2 id="access-mode-title">Choose Your Access</h2>
-        <p>
-          Use Read-Only Access to look up user and compliance status without changing shared records. Full Access
-          verifies the live database checksum, newest backup, and audit chain before enabling changes.
-        </p>
+        <p>Choose how you will work this session. You can switch later.</p>
         <div className="access-mode-options">
           <button ref={firstAction} type="button" disabled={!interactive} onClick={onReadOnly}>
             <strong>Read-Only Access</strong>
-            <span>Multiple viewers · No editor lock · 15-minute inactivity timeout</span>
+            <span>Look up users and compliance. Others can view at the same time. Closes after 15 idle minutes.</span>
           </button>
           <button type="button" className="primary" disabled={!interactive} onClick={onFull}>
             <strong>Full Access</strong>
-            <span>Required startup health check · One exclusive editor</span>
+            <span>Add, change and Sync records. One person at a time. Checks the records first.</span>
           </button>
           <label className="access-import">
             <strong>Open Organization Status File</strong>
-            <span>Offline · Damage checked · Read only</span>
+            <span>View a status file someone sent you. Nothing can be changed.</span>
             <input
               type="file"
               accept=".json,.raptor-status.json,application/json"
@@ -149,8 +149,8 @@ export function AccessModeGate({
           </label>
         </div>
         <small>
-          If startup integrity verification fails, R.A.P.T.O.R. keeps the mapped system available in Read-Only Access
-          for review and recovery.
+          If the records check finds a problem, you can still open the system in Read-Only Access and use the Recovery
+          Center.
         </small>
       </div>
     </div>
@@ -185,9 +185,7 @@ export function SessionLock({
       aria-labelledby="session-lock-title"
     >
       <div>
-        <p className="eyebrow">
-          {accessMode === 'read-only' ? 'Read-Only Session' : 'Exclusive Shared-System Session'}
-        </p>
+        <p className="eyebrow">{accessMode === 'read-only' ? 'Read-Only Session' : 'Full Access Session'}</p>
         <h2 id="session-lock-title">
           {state === 'idle'
             ? 'Are You Still Active?'
@@ -212,12 +210,12 @@ export function SessionLock({
         )}
         <small>
           {closing
-            ? 'Reopen the executable to start a new session. Folder mappings will be restored automatically.'
+            ? 'Open R.A.P.T.O.R. again to start a new session. Your folder mappings are kept.'
             : state === 'blocked'
-              ? 'Ending the session preserves the protected local recovery workspace and releases the editor lock when possible.'
+              ? 'Ending the session keeps your local copy for recovery and releases Full Access if it can.'
               : accessMode === 'read-only'
-                ? 'This session cannot modify the authoritative database.'
-                : 'The Windows launcher permits only one writer for each mapped system folder.'}
+                ? 'This session cannot change the records.'
+                : 'Only one person can have Full Access to a system folder at a time.'}
         </small>
       </div>
     </div>

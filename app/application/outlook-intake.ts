@@ -116,11 +116,16 @@ export function outlookIntakeRows(result: OutlookIntakeResult): OutlookIntakeRow
     duplicates = result.skipped.filter(file => !file.held && !file.recorded && file.duplicate),
     other = result.skipped.filter(file => !file.held && !file.recorded && !file.duplicate);
   return [
-    {key: 'copied', label: 'Copied to Intake', meaning: 'Waiting for your review in Daily Sync.', files: result.saved},
+    {
+      key: 'copied',
+      label: 'Copied to Organization Folder',
+      meaning: 'Waiting for your review in Daily Sync.',
+      files: result.saved
+    },
     {
       key: 'recorded',
       label: 'Already Recorded',
-      meaning: 'This exact PDF is already in the database, so it was not copied.',
+      meaning: 'This exact PDF is already in the records, so it was not copied.',
       files: recorded
     },
     {
@@ -158,6 +163,8 @@ export type OutlookHeldDraft = {
 };
 type DraftUser = IntakeUser & {id: string; organization: string; privilegedTypes: readonly string[]};
 
+/** The one item of a one-item list; undefined for any other length. */
+const onlyItem = <T>(items: readonly T[]) => (items.length === 1 ? items[0] : undefined);
 const isoDate = (date: Date | undefined) => (date ? date.toISOString().slice(0, 10) : '');
 
 /** Prefills the correction from the filename and sender so the operator usually changes only the field that failed. */
@@ -193,10 +200,7 @@ export function outlookHeldDraft(
     kind,
     date: isoDate(parseDate(item.filename)),
     role,
-    privilegedType:
-      role !== 'PRIV'
-        ? ''
-        : (label?.privilegedType ?? (user?.privilegedTypes.length === 1 ? user.privilegedTypes[0] : ''))
+    privilegedType: role !== 'PRIV' ? '' : (label?.privilegedType ?? onlyItem(user?.privilegedTypes ?? []) ?? '')
   };
 }
 
@@ -234,7 +238,7 @@ export function outlookHeldFilename(
   const user = users.find(candidate => candidate.id === draft.userId);
   if (!user) return {problem: 'Choose the user this file belongs to.'};
   if (!draft.organization) return {problem: 'Choose the organization.'};
-  if (!draft.kind) return {problem: 'Choose the artifact type.'};
+  if (!draft.kind) return {problem: 'Choose the document type.'};
   if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.date)) return {problem: 'Enter the document date.'};
   if (evidenceDateIsInFuture(new Date(`${draft.date}T00:00:00Z`)))
     return {problem: 'The document date cannot be in the future.'};

@@ -40,6 +40,7 @@ import type {
 import {decodeRenamerQueuePayload} from './application/renamer-queue-service';
 import {decodeSyncJobCheckpoint, type SyncJobCheckpoint} from './application/sync-job-state';
 import {decodeJsonResponse} from './infrastructure/runtime-decoders';
+import {decodeSyncJobEnvelope} from './infrastructure/launcher-response-decoders';
 import {launcherPost} from './infrastructure/launcher-session-client';
 import {
   decodeLastLogonRecord,
@@ -93,7 +94,9 @@ export async function persistSyncJob(root: StorageRoot, job: SyncJobCheckpoint) 
 export async function readSyncJob(root: StorageRoot) {
   if (!isPortableRoot(root)) return null;
   const response = await portableRequest(root, 'sync-job');
-  return decodeSyncJobCheckpoint(((await response.json()) as {checkpoint?: unknown}).checkpoint ?? null);
+  return decodeSyncJobCheckpoint(
+    (await decodeJsonResponse(response, 'Sync checkpoint', decodeSyncJobEnvelope)).checkpoint ?? null
+  );
 }
 export async function portableFile(ref: PortableFileRef, signal?: AbortSignal) {
   const response = await portableRequest(
@@ -127,7 +130,7 @@ export function trackedBackupWrite<T>(
         {
           timeoutMs,
           maxTimeoutMs: timeoutMs,
-          message: `The database and backup operation did not finish within ${limit}. The write queue was released; verify storage before making another change.`,
+          message: `The records and backup operation did not finish within ${limit}. The write queue was released; verify storage before making another change.`,
           signal: externalSignal
         }
       )
@@ -150,7 +153,7 @@ export async function releaseLease(root: StorageRoot, sessionId: string, signal?
 export function warnAuditFailure(ok: boolean) {
   if (!ok)
     notify(
-      `The action completed, but the tamper-evident audit log could not be verified or extended. Stop making changes and check the mapped shared folder.${lastAuditError ? `\n\nDetails: ${lastAuditError}` : ''}`,
+      `The action completed, but the tamper-evident audit log could not be verified or extended. Stop making changes and check the system folder.${lastAuditError ? `\n\nDetails: ${lastAuditError}` : ''}`,
       'error',
       'Audit Log Needs Attention'
     );
@@ -174,9 +177,9 @@ export async function flushPendingErrorReports(systemId: string) {
   void flushPendingAudits(systemId);
   if (!rootFor(systemId) || !pendingErrorReports.length) return;
   const pending = pendingErrorReports.splice(0);
-  for (let index = 0; index < pending.length; index++)
+  for (const [index, report] of pending.entries())
     try {
-      await writeErrorReport(`Deferred: ${pending[index].context}`, pending[index].detail, systemId);
+      await writeErrorReport(`Deferred: ${report.context}`, report.detail, systemId);
     } catch {
       pendingErrorReports.unshift(...pending.slice(index));
       break;
@@ -346,8 +349,8 @@ export async function readVerifiedBackup(root: FileSystemDirectoryHandle, filena
   if (!expected) throw new Error('The matching SHA-256 checksum file is missing or invalid.');
   const envelope = await verifyStoredBackupSnapshot(bytes, filename, expected),
     normalized = decodeTrackerManifest(envelope.database);
-  if (!normalized || normalized.systems.length !== 1 || normalized.systems[0].id !== systemId)
-    throw new Error('The backup does not contain a valid snapshot for the selected information system.');
+  if (!normalized || normalized.systems.length !== 1 || normalized.systems[0]?.id !== systemId)
+    throw new Error('The backup does not contain valid records for the selected information system.');
   return {created: envelope.created, contentHash: envelope.contentHash, data: stripDemoData(normalized)};
 }
 export async function listRestoreCandidates(root: FileSystemDirectoryHandle, systemId: string) {
@@ -358,6 +361,10 @@ export async function listRestoreCandidates(root: FileSystemDirectoryHandle, sys
     try {
       const backup = await readVerifiedBackup(root, filename, systemId),
         system = backup.data.systems[0];
+      // stripDemoData can remove the only system (when its id and name both match an old demo system). The old
+      // `system.name` then threw this TypeError, which the catch below lists as an invalid backup; that is kept
+      // as it was.
+      if (system === undefined) throw new TypeError("Cannot read properties of undefined (reading 'name')");
       items.push({
         filename,
         created: backup.created,
@@ -405,13 +412,13 @@ export async function verifyBrowserManifestChecksum(
   try {
     const handle = await directory.getFileHandle(manifestChecksumFilename),
       file = await handle.getFile();
-    if (file.size <= 0 || file.size > 1024) throw new Error('The live database integrity checksum file is invalid.');
+    if (file.size <= 0 || file.size > 1024) throw new Error('The records file integrity checksum file is invalid.');
     const expected = checksumFromText(await file.text(), manifestFilename);
-    if (!expected) throw new Error('The live database integrity checksum file is invalid.');
+    if (!expected) throw new Error('The records file integrity checksum file is invalid.');
     const actual = await sha256Hex(text);
     if (actual !== expected)
       throw new Error(
-        'The live database failed its SHA-256 integrity check. Full Access is blocked until an operator restores a verified backup.'
+        'The records file failed its SHA-256 integrity check. Full Access is blocked until an operator restores a verified backup.'
       );
     return actual;
   } catch (error) {
@@ -437,10 +444,10 @@ export async function hydrateBrowserManifest(directory: FileSystemDirectoryHandl
     expectedTotal < 0 ||
     expectedTotal > 100000
   )
-    throw new Error('The sharded database catalog is invalid.');
+    throw new Error('The records catalog is invalid.');
   const positionedUsers = new Map<number, unknown>();
   for (const value of references) {
-    if (!value || typeof value !== 'object') throw new Error('A database organization-shard reference is invalid.');
+    if (!value || typeof value !== 'object') throw new Error('A records section reference is invalid.');
     const reference = value as Record<string, unknown>,
       organization = String(reference.organization ?? ''),
       path = String(reference.file ?? ''),
@@ -455,17 +462,17 @@ export async function hydrateBrowserManifest(directory: FileSystemDirectoryHandl
       expectedRecords < 0 ||
       expectedRecords > 100000
     )
-      throw new Error('A database organization-shard reference is invalid.');
+      throw new Error('A records section reference is invalid.');
     let parent = directory;
     const segments = path.split('/');
     for (const segment of segments.slice(0, -1)) parent = await parent.getDirectoryHandle(segment);
     const handle = await parent.getFileHandle(segments.at(-1)!),
       file = await handle.getFile();
     if (file.size <= 0 || file.size > 50 * 1024 * 1024)
-      throw new Error('A database organization shard is empty or exceeds the safety limit.');
+      throw new Error('A records section is empty or exceeds the safety limit.');
     const bytes = new Uint8Array(await file.arrayBuffer());
     if ((await sha256Bytes(bytes)) !== expectedHash.toLowerCase())
-      throw new Error('A database organization shard failed its SHA-256 integrity check.');
+      throw new Error('A records section failed its SHA-256 integrity check.');
     const shard = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes)) as Record<string, unknown>,
       shardUsers = Array.isArray(shard.users) ? shard.users : [],
       positions = Array.isArray(shard.positions) ? shard.positions : [];
@@ -475,7 +482,7 @@ export async function hydrateBrowserManifest(directory: FileSystemDirectoryHandl
       shardUsers.length !== expectedRecords ||
       positions.length !== expectedRecords
     )
-      throw new Error('A database organization shard has an invalid envelope.');
+      throw new Error('A records section has an invalid envelope.');
     for (let index = 0; index < shardUsers.length; index++) {
       const position = Number(positions[index]),
         user = shardUsers[index] as Record<string, unknown>,
@@ -487,12 +494,12 @@ export async function hydrateBrowserManifest(directory: FileSystemDirectoryHandl
         positionedUsers.has(position) ||
         userOrganization.toUpperCase() !== organization.toUpperCase()
       )
-        throw new Error('A database organization shard has an invalid record position or organization.');
+        throw new Error('A records section has an invalid record position or organization.');
       positionedUsers.set(position, user);
     }
   }
   if (positionedUsers.size !== expectedTotal)
-    throw new Error('The sharded database catalog user count does not match its organization shards.');
+    throw new Error('The records catalog user count does not match its records sections.');
   const users = Array.from({length: expectedTotal}, (_, index) => positionedUsers.get(index));
   const recognitionAliases = Number(raw.version) >= 4 ? raw.recognitionAliases : [],
     logical = {
@@ -509,7 +516,7 @@ export async function hydrateBrowserManifest(directory: FileSystemDirectoryHandl
       ? {systems: logical.systems, users: logical.users, recognitionAliases}
       : {systems: logical.systems, users: logical.users};
   if ((await sha256Hex(JSON.stringify(hashedLogical))) !== String(raw.stateHash).toLowerCase())
-    throw new Error('The sharded database catalog content hash does not match its records.');
+    throw new Error('The records catalog content hash does not match its records.');
   return logical;
 }
 export async function readManifest(root: StorageRoot, signal?: AbortSignal, localOnly = false) {
@@ -520,7 +527,7 @@ export async function readManifest(root: StorageRoot, signal?: AbortSignal, loca
     throwIfSyncCancelled(signal);
     if (value === null) return null;
     const normalized = decodeTrackerManifest(value);
-    if (!normalized) throw new Error('The shared tracker manifest is invalid.');
+    if (!normalized) throw new Error('The records file is invalid.');
     return stripDemoData(normalized);
   }
   try {
@@ -528,12 +535,12 @@ export async function readManifest(root: StorageRoot, signal?: AbortSignal, loca
       handle = await directory.getFileHandle(manifestFilename),
       file = await handle.getFile();
     throwIfSyncCancelled(signal);
-    if (file.size > 50 * 1024 * 1024) throw new Error('The shared tracker manifest exceeds the 50 MB safety limit.');
+    if (file.size > 50 * 1024 * 1024) throw new Error('The records file exceeds the 50 MB safety limit.');
     const text = await file.text();
     await verifyBrowserManifestChecksum(directory, text);
     const normalized = decodeTrackerManifest(await hydrateBrowserManifest(directory, text));
     throwIfSyncCancelled(signal);
-    if (!normalized) throw new Error('The shared tracker manifest is invalid.');
+    if (!normalized) throw new Error('The records file is invalid.');
     return stripDemoData(normalized);
   } catch (error) {
     if (error instanceof DOMException && error.name === 'NotFoundError') return null;
@@ -546,11 +553,11 @@ export async function readManifestReadOnly(root: StorageRoot) {
     const directory = await root.getDirectoryHandle('System'),
       handle = await directory.getFileHandle(manifestFilename),
       file = await handle.getFile();
-    if (file.size > 50 * 1024 * 1024) throw new Error('The shared tracker manifest exceeds the 50 MB safety limit.');
+    if (file.size > 50 * 1024 * 1024) throw new Error('The records file exceeds the 50 MB safety limit.');
     const text = await file.text();
     await verifyBrowserManifestChecksum(directory, text);
     const normalized = decodeTrackerManifest(await hydrateBrowserManifest(directory, text));
-    if (!normalized) throw new Error('The shared tracker manifest is invalid.');
+    if (!normalized) throw new Error('The records file is invalid.');
     return stripDemoData(normalized);
   } catch (error) {
     if (error instanceof DOMException && error.name === 'NotFoundError') return null;
@@ -576,12 +583,12 @@ export async function verifyBrowserStorageHealth(
     manifestHandle = await operational.getFileHandle(manifestFilename),
     manifestFile = await manifestHandle.getFile();
   if (manifestFile.size <= 0 || manifestFile.size > 50 * 1024 * 1024)
-    throw new Error('The current database manifest is empty or exceeds the 50 MB safety limit.');
+    throw new Error('The current records file is empty or exceeds the 50 MB safety limit.');
   const text = await manifestFile.text(),
     raw = (await hydrateBrowserManifest(operational, text)) as BackupDatabase,
     normalized = decodeTrackerManifest(raw);
-  if (!normalized || normalized.systems.length !== 1 || normalized.systems[0].id !== systemId)
-    throw new Error('The current database manifest is invalid or belongs to another information system.');
+  if (!normalized || normalized.systems.length !== 1 || normalized.systems[0]?.id !== systemId)
+    throw new Error('The current records file is invalid or belongs to another information system.');
   const backupDirectory = await browserSupportDirectory(root, 'backup'),
     names = await snapshotNames(backupDirectory),
     auditDirectory = await browserSupportDirectory(root, 'Audit Logs'),
@@ -611,17 +618,17 @@ export async function verifyBrowserStorageHealth(
   if (!latest)
     throw new Error(
       manifestSha256
-        ? 'A replacement backup could not be verified after the live database and audit chain passed integrity checks.'
-        : 'No verified backup snapshot is available. The live database checksum cannot be initialized safely without a matching verified backup.'
+        ? 'A replacement backup could not be verified after the records file and audit chain passed integrity checks.'
+        : 'No verified backup snapshot is available. The checksum for the records file cannot be initialized safely without a matching verified backup.'
     );
   if (!manifestSha256) {
-    if (!allowChecksumBootstrap) throw new Error('The live database integrity checksum is missing.');
+    if (!allowChecksumBootstrap) throw new Error('The records file integrity checksum is missing.');
     const currentContentHash = await sha256Hex(
       JSON.stringify({systems: raw.systems, users: raw.users, recognitionAliases: raw.recognitionAliases ?? []})
     );
     if (currentContentHash !== latest.contentHash)
       throw new Error(
-        'The live database has no integrity checksum and does not match the newest verified backup. Full Access is blocked until an operator restores a verified backup.'
+        'The records file has no integrity checksum and does not match the newest verified backup. Full Access is blocked until an operator restores a verified backup.'
       );
     manifestSha256 = await sha256Hex(text);
     await writeTextFile(operational, manifestChecksumFilename, `${manifestSha256}  ${manifestFilename}\n`);
@@ -631,7 +638,7 @@ export async function verifyBrowserStorageHealth(
     skippedBackupCount === 0 && !backupRebuilt
       ? undefined
       : backupRebuilt
-        ? 'The backup set contained no usable snapshot. A new verified backup was created from the checksum-verified live database after the audit chain passed.'
+        ? 'The backup set contained no usable snapshot. A new checked backup was made from the checked records after the audit log passed its check.'
         : `${skippedBackupCount} newer or invalid backup snapshot(s) were skipped; the newest valid verified backup was used.`;
   return {
     saved: new Date(manifestFile.lastModified).toISOString(),

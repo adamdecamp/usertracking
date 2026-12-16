@@ -3,9 +3,12 @@
 import {useEffect, useRef, useState} from 'react';
 import type {SystemRecord} from '../domain/tracker-models';
 import type {AccessMode} from '../session-utils';
-import {SessionChangeIndicator, type SessionChangeSummary} from './SessionChangeIndicator';
+import type {SessionChangeSummary} from './SessionChangeIndicator';
 import {SlowLauncherNotice} from './SlowLauncherNotice';
 import {isOfflineSnapshotSystem} from '../application/offline-snapshot';
+
+/** The only labels the Sync button shows: idle, while scanning, and while a stop is in progress. */
+export type SyncButtonLabel = 'Sync' | 'Scanning…' | 'Stopping…';
 
 type Props = {
   dark: boolean;
@@ -15,12 +18,14 @@ type Props = {
   syncRunning: boolean;
   canWrite: boolean;
   portableHost: boolean;
-  system?: SystemRecord;
+  system?: SystemRecord | undefined;
   selectedSystemId: string;
-  folderName?: string;
+  folderName?: string | undefined;
   version: string;
-  syncText: string;
+  syncText: SyncButtonLabel;
   pendingCleanupCount: number;
+  /** Sync updates and new users still waiting in an unfinished Sync review. */
+  pendingReviewCount: number;
   storageStatus: string;
   sessionChanges: SessionChangeSummary;
   onMap: () => void;
@@ -35,7 +40,7 @@ type Props = {
   onUnarchive: () => void;
   onOperatorDirectory: () => void;
   onReconciliation: () => void;
-  onLastResults?: () => void;
+  onLastResults?: (() => void) | undefined;
   onAuditLog: () => void;
   onOpenWorkspace: () => void;
   onColorScheme: () => void;
@@ -45,14 +50,21 @@ type Props = {
   onComplianceSnapshot: () => void;
   /** Opens Contact Users: emails to individual users, organizations, or all users. */
   onContactUsers: () => void;
-  onSwitchAccess?: () => void;
-  switchAccessDisabled?: boolean;
+  onSwitchAccess?: (() => void) | undefined;
+  switchAccessDisabled?: boolean | undefined;
 };
+
+/** Focuses the button of the toolbar menu that holds focus, so hiding the menu does not drop focus to the page. */
+function focusOpenMenuSummary() {
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  active?.closest('details.action-menu')?.querySelector<HTMLElement>(':scope > summary')?.focus();
+}
 
 export function OperatorDashboardHeader(props: Props) {
   const mapped = Boolean(props.selectedSystemId && props.folderName),
     active = props.sessionState === 'active',
-    snapshot = isOfflineSnapshotSystem(props.selectedSystemId);
+    snapshot = isOfflineSnapshotSystem(props.selectedSystemId),
+    commitReady = Boolean(props.sessionChanges.databaseChangePending || props.sessionChanges.pendingEvidenceCount);
   const [openMenu, setOpenMenu] = useState<'users' | 'reports' | 'tools' | null>(null),
     menuGroup = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -60,7 +72,10 @@ export function OperatorDashboardHeader(props: Props) {
       if (!menuGroup.current?.contains(event.target as Node)) setOpenMenu(null);
     }
     function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape') setOpenMenu(null);
+      if (event.key !== 'Escape') return;
+      // Escape hides the focused menu item, so focus moves to that menu's button first instead of being lost.
+      if (menuGroup.current?.contains(document.activeElement)) focusOpenMenuSummary();
+      setOpenMenu(null);
     }
     document.addEventListener('pointerdown', outside);
     document.addEventListener('focusin', outside);
@@ -76,6 +91,8 @@ export function OperatorDashboardHeader(props: Props) {
       setOpenMenu(current => (current === menu ? null : menu));
     },
     runMenuAction = (action: () => void) => {
+      // A dialog returns focus to whatever had it when it opened: give it the menu's button, which stays on screen.
+      focusOpenMenuSummary();
       setOpenMenu(null);
       action();
     };
@@ -94,68 +111,99 @@ export function OperatorDashboardHeader(props: Props) {
             <p className="subtitle">Role-Based Access Personnel Tracking &amp; Oversight - RockNet</p>
             <p className="brand-tagline">NIST SP 800-53-Aligned Administrative Tracking</p>
             <a href="/user-guide" className="guide-link" target="_blank" rel="noopener noreferrer">
-              Open the User Guide →
+              Open the User Guide <span aria-hidden="true">→</span>
+              <span className="visually-hidden"> (opens in a new window)</span>
             </a>
           </div>
         </div>
         <div className="hero-actions daily-actions">
-          <span className={`access-mode-badge ${props.accessMode}`}>
-            {props.accessMode === 'read-only'
-              ? 'Read-Only Access'
-              : props.accessMode === 'full'
-                ? 'Full Access'
-                : 'Choose Access'}
-          </span>
-          {!snapshot && (
+          <div className="access-mode-row">
+            <span className={`access-mode-badge ${props.accessMode}`}>
+              {props.accessMode === 'read-only'
+                ? 'Read-Only Access'
+                : props.accessMode === 'full'
+                  ? 'Full Access'
+                  : 'Choose Access'}
+            </span>
+            {/* Read-Only Access offers Switch to Full Access in its banner below the header. */}
+            {props.accessMode === 'full' && !snapshot && props.onSwitchAccess && (
+              <button
+                type="button"
+                className="access-mode-switch"
+                disabled={props.switchAccessDisabled}
+                onClick={props.onSwitchAccess}
+              >
+                Switch to Read-Only Access
+              </button>
+            )}
+          </div>
+          {/* One main button: Map System Folder until a folder is mapped, then Sync. Commit Session stands out
+              while there are changes the shared folder does not have yet. */}
+          <div className="hero-main-actions">
+            {!snapshot && (
+              <button
+                className={mapped ? 'secondary' : 'primary'}
+                disabled={props.syncRunning || props.accessMode === 'unselected' || props.sessionState === 'starting'}
+                onClick={props.onMap}
+              >
+                {props.accessMode === 'read-only' ? 'Map Existing System Folder' : 'Map System Folder'}
+              </button>
+            )}
+            {props.canWrite && (
+              <button
+                className={mapped ? 'primary' : 'secondary'}
+                disabled={props.syncRunning || !props.system}
+                onClick={props.onSync}
+              >
+                {props.syncText}
+              </button>
+            )}
+            {props.canWrite && props.syncRunning && (
+              <button className="secondary" onClick={props.onStopSync}>
+                Stop Sync
+              </button>
+            )}
+            {props.canWrite && props.portableHost && (
+              <button
+                className={commitReady ? 'secondary commit-ready' : 'secondary'}
+                disabled={props.syncRunning || !mapped || props.storageStatus === 'saving'}
+                onClick={props.onCommit}
+              >
+                Commit Session
+                {/* Said in words too, so the waiting changes do not rely on the button's colour alone. */}
+                {commitReady && <span className="commit-waiting"> · Changes Waiting</span>}
+              </button>
+            )}
+            {props.canWrite && (
+              <button
+                className="secondary"
+                disabled={props.syncRunning || !(props.pendingCleanupCount || props.pendingReviewCount)}
+                onClick={props.onCleanup}
+              >
+                {/* With no clean-up left, the same button reopens an unfinished Sync review. */}
+                {props.pendingCleanupCount || !props.pendingReviewCount
+                  ? `Clean Up${props.pendingCleanupCount ? ` (${props.pendingCleanupCount})` : ''}`
+                  : `Resume Sync Review (${props.pendingReviewCount})`}
+              </button>
+            )}
+          </div>
+          {/* Settings and leaving sit apart from the daily work, as quiet links. */}
+          <div className="hero-utility">
+            <small>
+              Version {props.version} · {props.folderName ? `Folder: ${props.folderName}` : 'Folder Not Mapped'}
+            </small>
+            <button type="button" className="hero-link theme" aria-pressed={props.dark} onClick={props.onToggleTheme}>
+              Dark Mode
+            </button>
             <button
-              className="secondary"
-              disabled={props.syncRunning || props.accessMode === 'unselected' || props.sessionState === 'starting'}
-              onClick={props.onMap}
+              type="button"
+              className="hero-link"
+              disabled={props.syncRunning || !(active || props.sessionState === 'unmapped')}
+              onClick={props.onLogOff}
             >
-              {props.accessMode === 'read-only' ? 'Map Existing System Folder' : 'Map System Folder'}
+              Log Off
             </button>
-          )}
-          {props.canWrite && (
-            <button className="primary" disabled={props.syncRunning || !props.system} onClick={props.onSync}>
-              {props.syncText}
-            </button>
-          )}
-          {props.canWrite && props.syncRunning && (
-            <button className="secondary" onClick={props.onStopSync}>
-              Stop Sync
-            </button>
-          )}
-          {props.canWrite && (
-            <button
-              className="secondary"
-              disabled={props.syncRunning || !props.pendingCleanupCount}
-              onClick={props.onCleanup}
-            >
-              Clean Up{props.pendingCleanupCount ? ` (${props.pendingCleanupCount})` : ''}
-            </button>
-          )}
-          {props.canWrite && props.portableHost && (
-            <button
-              className="secondary"
-              disabled={props.syncRunning || !mapped || props.storageStatus === 'saving'}
-              onClick={props.onCommit}
-            >
-              Commit Session
-            </button>
-          )}
-          <button
-            className="secondary"
-            disabled={props.syncRunning || !(active || props.sessionState === 'unmapped')}
-            onClick={props.onLogOff}
-          >
-            Log Off
-          </button>
-          <button type="button" className="secondary theme" aria-pressed={props.dark} onClick={props.onToggleTheme}>
-            {props.dark ? '☀ Light Mode' : '◐ Dark Mode'}
-          </button>
-          <small>
-            Version {props.version} · {props.folderName ?? 'No Folder Mapped'}
-          </small>
+          </div>
         </div>
       </header>
       {!snapshot && <SlowLauncherNotice />}
@@ -164,8 +212,9 @@ export function OperatorDashboardHeader(props: Props) {
           <div>
             <strong>Read-Only Access</strong>
             <span>
-              You can review, search, filter, report, and export. To change records or files, switch to Full Access.
-              Only one person can have Full Access at a time.
+              You can review, search, and filter, and view the audit log and export its receipt. To export the
+              directory, run reports, or change records, switch to Full Access. Only one person can have Full Access at
+              a time.
             </span>
           </div>
           {props.onSwitchAccess && (
@@ -183,7 +232,7 @@ export function OperatorDashboardHeader(props: Props) {
       <section className="toolbar">
         <div className="system-select">
           <label>Information System</label>
-          <strong className="system-name">{props.system?.name ?? 'No System Set Up'}</strong>
+          <h2 className="system-name">{props.system?.name ?? 'No System Set Up'}</h2>
           <span>
             {props.system?.type ??
               (props.accessMode === 'full'
@@ -195,7 +244,7 @@ export function OperatorDashboardHeader(props: Props) {
           {props.canWrite && (
             <button
               type="button"
-              className="primary contact-users-button"
+              className="contact-users-button"
               disabled={props.syncRunning || !mapped}
               onClick={() => {
                 setOpenMenu(null);
@@ -284,7 +333,7 @@ export function OperatorDashboardHeader(props: Props) {
             <div>
               {props.canWrite && props.portableHost && (
                 <button disabled={props.syncRunning || !mapped} onClick={() => runMenuAction(props.onOpenWorkspace)}>
-                  Open Local Workspace
+                  Open Local Copy Folder
                 </button>
               )}
               {props.canWrite && (
@@ -302,7 +351,6 @@ export function OperatorDashboardHeader(props: Props) {
           </details>
         </div>
       </section>
-      {!snapshot && <SessionChangeIndicator summary={props.sessionChanges} />}
     </>
   );
 }

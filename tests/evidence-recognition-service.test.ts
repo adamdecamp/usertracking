@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {recognizeEvidence, normalizedRecognitionPattern} from '../app/application/evidence-recognition-service.ts';
+import {
+  normalizedRecognitionPattern,
+  parseRecognitionIdentity,
+  recognizeEvidence
+} from '../app/application/evidence-recognition-service.ts';
 import {
   approveRecognitionAlias,
   editRecognitionAlias,
@@ -8,6 +12,7 @@ import {
 } from '../app/application/recognition-alias-service.ts';
 import {buildTrackerFilename} from '../app/document-renamer-utils.ts';
 import type {RecognitionAlias, UserRecord} from '../app/domain/tracker-models.ts';
+import {elementAt} from './support/defined.ts';
 
 const user = (id: string, last: string, first: string, organization = 'LM'): UserRecord => ({
   id,
@@ -64,7 +69,7 @@ test('vetoes cross-organization names, ambiguous dates, conflicting PDF values, 
   assert.match(result.vetoes.join(' '), /ambiguous numeric date/i);
   assert.match(result.vetoes.join(' '), /same identity exists/i);
   assert.match(result.vetoes.join(' '), /conflicts with PDF identity/i);
-  assert.match(result.vetoes.join(' '), /multiple artifact types/i);
+  assert.match(result.vetoes.join(' '), /multiple document types/i);
 });
 
 test('uses same-organization fuzzy candidates first and exposes the top three with reasons', () => {
@@ -95,7 +100,7 @@ test('approved aliases are editable, revocable, audited metadata and revocation 
     };
   let aliases = approveRecognitionAlias([], alias);
   aliases = editRecognitionAlias(aliases, 'a1', {organization: 'LM', userId: 'u1', artifactKind: 'DoD Cyber Cert'});
-  assert.equal(aliases[0].artifactKind, 'DoD Cyber Cert');
+  assert.equal(elementAt(aliases, 0).artifactKind, 'DoD Cyber Cert');
   const tracked = {
       ...user('u1', 'Brown', 'Jacob'),
       artifacts: [
@@ -107,9 +112,9 @@ test('approved aliases are editable, revocable, audited metadata and revocation 
       ]
     },
     revoked = revokeRecognitionAlias(aliases, [tracked], 'a1', 'DOMAIN\\reviewer', '2026-11-22T13:00:00.000Z');
-  assert.equal(revoked.aliases[0].revokedBy, 'DOMAIN\\reviewer');
+  assert.equal(elementAt(revoked.aliases, 0).revokedBy, 'DOMAIN\\reviewer');
   assert.equal(revoked.affected, 1);
-  assert.equal(revoked.users[0].artifacts[0].recognitionReviewRequired, true);
+  assert.equal(elementAt(elementAt(revoked.users, 0).artifacts, 0).recognitionReviewRequired, true);
 });
 
 test('operator alias never bypasses encrypted-PDF strict filename validation', () => {
@@ -220,4 +225,31 @@ test('recognition remains bounded and deterministic for malformed filename input
   assert.deepEqual(first, second);
   assert.equal(first.automatic, false);
   assert.ok(first.normalizedPattern.length <= oversized.length);
+});
+
+test('a filename with only a last name and a suffix is refused, not thrown on', () => {
+  const cases: [filename: string, suffix: string][] = [
+    ['Sample Jr.pdf', 'Jr'],
+    ['Sample_III.pdf', 'III'],
+    ['Sample-Sr.pdf', 'Sr']
+  ];
+  for (const [filename, suffix] of cases) {
+    assert.deepEqual(
+      parseRecognitionIdentity(filename),
+      {
+        ambiguous: true,
+        tokens: ['Sample', suffix],
+        reason: 'The filename does not contain both Last and First Name values.'
+      },
+      filename
+    );
+    const result = recognizeEvidence({filename, users: [user('u1', 'Sample', 'Jordan')], canonicalFilename: () => ''});
+    assert.equal(result.automatic, false, filename);
+    assert.equal(result.proposal?.identity, undefined, filename);
+  }
+  // A suffix still counts as a suffix when a first name is present.
+  const withFirst = parseRecognitionIdentity('Sample_Jordan_Jr.pdf').identity;
+  assert.equal(withFirst?.last, 'Sample');
+  assert.equal(withFirst?.first, 'Jordan');
+  assert.equal(withFirst?.suffix, 'Jr');
 });

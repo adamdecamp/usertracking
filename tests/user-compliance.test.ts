@@ -67,7 +67,7 @@ test('one compliance rule: every required item current, due soon still counts, d
 test('the User Directory shows a Compliance column, filters by it, and the dashboard tiles open that filter', () => {
   const page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8'),
     header = readSource(new URL('../app/components/DirectoryHeader.tsx', import.meta.url), 'utf8');
-  assert.match(page, /<th>Account Status<\/th><th>Compliance<\/th>/);
+  assert.match(page, /<SortableHeading column="compliance" label="Compliance"/);
   assert.match(
     readSource(new URL('../app/components/DirectoryRow.tsx', import.meta.url), 'utf8'),
     /<td><ComplianceBadge user=\{u\} asOf=\{asOf\}\/><\/td>/
@@ -79,7 +79,7 @@ test('the User Directory shows a Compliance column, filters by it, and the dashb
     'Reset Filters clears the compliance filter'
   );
   assert.match(page, /onClick=\{\(\)=>showCompliance\(complianceLabels\.compliant\)\}><span>Compliant Users/);
-  assert.match(page, /onClick=\{\(\)=>showCompliance\(complianceLabels\.notCompliant\)\}><span>Non-Compliant Users/);
+  assert.match(page, /onClick=\{\(\)=>showCompliance\(complianceLabels\.notCompliant\)\}><span>Not Compliant Users/);
   assert.match(header, /aria-label="User Compliance Filter"/);
   assert.match(
     header,

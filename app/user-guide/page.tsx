@@ -59,32 +59,34 @@ export default function Guide() {
             Choose <b>Read-Only Access</b> or <b>Full Access</b>.
           </li>
           <li>
-            Choose <b>Map System Folder</b> to open the system&apos;s shared folder, or use{' '}
-            <b>User Administration → Set Up System</b> the first time.
+            Choose <b>Map System Folder</b> to open the system folder, or use <b>User Administration → Set Up System</b>{' '}
+            the first time.
           </li>
-          <li>For Full Access, wait for storage verification and the exclusive editor lock.</li>
+          <li>For Full Access, wait until storage is verified and Full Access is granted.</li>
           <li>
             Choose <b>Sync</b>, then select Daily Sync or Legacy Import and the required scope.
           </li>
           <li>Review proposed record changes, conflicts, REWORK items, and cleanup actions.</li>
           <li>
-            Apply verified updates, then choose <b>Commit Session</b> to publish local changes.
+            Apply verified updates, then choose <b>Commit Session</b> to save local changes to the system folder.
           </li>
           <li>
-            Choose <b>Log Off</b> when finished so pending work completes and the editor lock is released.
+            Choose <b>Log Off</b> when finished so pending work completes and Full Access is released.
           </li>
         </ol>
         <h3>Access Modes</h3>
         <ul>
           <li>
-            <b>Read-Only:</b> Search, filter, review, report, and export without changing records or evidence.
+            <b>Read-Only:</b> Review, search, and filter, and view the audit log and export its receipt, without
+            changing records or evidence. To export the directory, run reports, or change records, switch to Full
+            Access.
           </li>
           <li>
-            <b>Full Access:</b> Requires verified storage and the single-editor lease.
+            <b>Full Access:</b> Requires verified storage. Only one operator can hold Full Access at a time.
           </li>
           <li>
-            Read-Only Access is identified by a persistent banner and gold frame. Choose <b>Switch to Full Access</b> in
-            the banner to make changes.
+            Read-Only Access is identified by a persistent amber banner and frame. Choose <b>Switch to Full Access</b>{' '}
+            in the banner to make changes.
           </li>
           <li>
             Keyboard users can press Tab once after the page loads and choose <b>Skip to User Directory</b>. Windows
@@ -94,8 +96,8 @@ export default function Guide() {
           </li>
           <li>Multiple Read-Only operators may connect; only one Full Access operator may edit at a time.</li>
           <li>
-            If Full Access is already locked, R.A.P.T.O.R. identifies the current editor by full name, Windows ID,
-            workstation, and session start time.
+            If Full Access is in use by another operator, R.A.P.T.O.R. identifies the current editor by full name,
+            Windows ID, workstation, and session start time.
           </li>
           <li>
             Open <b>User Administration → Operator Directory</b> to view names and Windows IDs recorded in the selected
@@ -160,13 +162,14 @@ export default function Guide() {
             highlights. It is available in Read-Only and Full Access.
           </li>
           <li>
-            Pick one of the listed schemes or a custom color. Red and gold mean problems and warnings, so a red or gold
-            custom color is moved to the nearest other color. The choice applies at once and is remembered on this
+            Pick one of the listed schemes or a custom color. Red and amber mean problems and warnings, so a red or
+            amber custom color is moved to the nearest other color. The choice applies at once and is remembered on this
             computer for your Windows account.
           </li>
           <li>
-            Red and gold keep their meaning (problems and warnings) in every scheme. <b>Restore Original Colors</b>{' '}
-            returns to the default. Dark Mode is set separately.
+            Red and amber keep their meaning (problems and warnings) in every scheme. The default is Official Navy; the
+            earlier forest green is still available as R.A.P.T.O.R. Green. <b>Restore Default Colors</b> returns to the
+            default. Dark Mode is set separately.
           </li>
         </ul>
       </section>
@@ -185,11 +188,11 @@ export default function Guide() {
           <li>
             In Full Access, <b>Map System Folder</b> reopens only the current system&apos;s folder; a folder that
             belongs to another system is refused and nothing changes. To work on a different system, choose{' '}
-            <b>User Administration → Edit System → Use a Different System Folder</b>: pending changes are published
+            <b>User Administration → Edit System → Use a Different System Folder</b>: pending changes are committed
             first, then the other system replaces this one on this computer. In Read-Only, mapping another system&apos;s
             folder asks before opening it.
           </li>
-          <li>Remap only when the shared path changes or becomes unavailable.</li>
+          <li>Remap only when the system folder path changes or becomes unavailable.</li>
           <li>
             The system has a <b>Time Zone</b>. Full Access asks for it the first time the system is opened without one;
             change it later with <b>Edit System</b>. Until it is set, each computer uses its own time zone.
@@ -248,8 +251,8 @@ export default function Guide() {
             about it, or that nothing is needed and when the next item is due.
           </li>
           <li>
-            A User Record shows the contacts for that user&apos;s Storage Organization, so you can email or call them
-            while working the record.
+            A User Record shows the contacts for that user&apos;s Organization, so you can email or call them while
+            working the record.
           </li>
           <li>
             When you prepare a follow-up email from a User Record, check <b>CC</b> next to each contact you want copied.
@@ -258,15 +261,16 @@ export default function Guide() {
             record names them by position and name.
           </li>
           <li>
-            Contacts can be edited or removed at any time. Positions are not required, so an organization without a
-            contact is not flagged.
+            Contacts can be edited or removed at any time. Remove takes effect at once; select Undo in the message that
+            follows to put the contact back. Undo is offered until the next contact change, Add Contact, or Edit, or
+            until the window closes. Positions are not required, so an organization without a contact is not flagged.
           </li>
           <li>
-            Contacts are saved in the system database, included in Session Commit and backups, and every addition,
+            Contacts are saved in the system&apos;s records, included in each Commit and in backups, and every addition,
             change, or removal is recorded in the audit log by name and position.
           </li>
           <li>
-            Contacts need database version 8. After anyone saves a system with this version, operators on older
+            Contacts need records format version 8. After anyone saves a system with this version, operators on older
             R.A.P.T.O.R. releases must update before they can open that system.
           </li>
         </ul>
@@ -284,7 +288,7 @@ export default function Guide() {
             of its users shows <b>Prepare Organization Notice</b> in place of <b>Prepare Outlook Draft</b>.
           </li>
           <li>
-            A notice from <b>Contact Organizations</b> lists only the status and artifact type selected there. Check{' '}
+            A notice from <b>Contact Organizations</b> lists only the status and document type selected there. Check{' '}
             <b>Include All Overdue and Missing Documents</b> to have each organization&apos;s notice list every overdue
             or missing document for each of its users instead. Documents under an active exception are left out.
           </li>
@@ -305,8 +309,9 @@ export default function Guide() {
             from the group email named for another organization is held in <b>Needs Attention</b>.
           </li>
           <li>
-            Choose <b>Email Users Directly</b> to go back to emailing each user. The setting needs database version 12;
-            operators on R.A.P.T.O.R. 1.5 or earlier must update before they can open a system saved with it.
+            Choose <b>Email Users Directly</b> to go back to emailing each user. The setting needs records format
+            version 12; operators on R.A.P.T.O.R. 1.5 or earlier must update before they can open a system saved with
+            it.
           </li>
         </ul>
       </section>
@@ -351,7 +356,7 @@ export default function Guide() {
           <li>
             Drag in a completed SAAR or choose <b>Browse Files</b>.
           </li>
-          <li>Review the detected name, Storage Organization, Official Email, role, and Privileged User Type.</li>
+          <li>Review the detected name, Organization, Official Email, role, and Privileged User Type.</li>
           <li>Add available supporting evidence as a PDF or a ZIP containing exactly one PDF.</li>
           <li>
             If supporting evidence is unavailable, document the missing items and continue; each item remains marked
@@ -402,8 +407,8 @@ export default function Guide() {
           <li>
             <b>Add the returned SAARs.</b> Choose <b>Add Returned SAARs</b> and pick every completed PDF that came back,
             up to 50 at a time. Each goes to the open request with the same official email on the form; any that cannot
-            be matched are listed. SAARs that Sync or Outlook intake file for the person are linked automatically, or
-            with <b>Check Ingested SAARs</b>.
+            be matched are listed. SAARs that Sync files for the person, including copies from Outlook, are linked
+            automatically, or with <b>Check Filed SAARs</b>.
           </li>
           <li>
             <b>File and close.</b> When a request shows <b>Ready to close out</b>, choose <b>File Completed SAAR</b>. It
@@ -438,10 +443,10 @@ export default function Guide() {
             are still waiting in it, so nothing you picked is dropped.
           </li>
           <li>
-            <b>Changes save right away; files move at Session Commit.</b> Editing, disabling, re-enabling, deleting a
+            <b>Changes save right away; files move at the next Commit.</b> Editing, disabling, re-enabling, deleting a
             user, and moving evidence from one user to another save the record locally at once. The file renames and
-            moves they need are queued and run at the next <b>Session Commit</b> (or at logoff), before the database is
-            published, so you do not wait on the shared folder while you work.
+            moves they need are queued and run at the next Commit (or at logoff), before the records are saved to the
+            system folder, so you do not wait on it while you work.
           </li>
           <li>
             Queued moves follow the record as it stands at commit. If you disable a user and re-enable them before
@@ -463,34 +468,33 @@ export default function Guide() {
           <li>Disable normally requires an updated SAAR; a documented justification may override the upload.</li>
           <li>
             Disabling preserves supporting-document status. Its evidence moves to the organization Archive at the next
-            Session Commit.
+            Commit.
           </li>
-          <li>A newer active SAAR may propose reactivation, but an operator must approve it.</li>
+          <li>A newer active SAAR may propose a re-enable, but an operator must approve it.</li>
           <li>
-            Manual re-enable brings the newest disabled SAAR back to the active SAAR folder at the next Session Commit
-            when no replacement SAAR is supplied.
+            Manual re-enable brings the newest disabled SAAR back to the active SAAR folder at the next Commit when no
+            replacement SAAR is supplied.
           </li>
           <li>
             Deleting a user requires a written justification and confirmation. The record is removed right away; its
-            evidence is found and archived at the next Session Commit.
+            evidence is found and archived at the next Commit.
           </li>
           <li>
             At commit, a file that is already missing is logged and skipped. A file that cannot be moved for another
-            reason (for example, the shared folder is busy) stays queued and is tried again at the next commit; the
+            reason (for example, the system folder is busy) stays queued and is tried again at the next commit; the
             commit summary lists it as a warning.
           </li>
         </ul>
         <h3>User Directory</h3>
         <ul>
           <li>
-            Search by name, email, Storage Organization, Affiliated Organization, contractor, privileged account, or
-            type.
+            Search by name, email, Organization, Affiliated Organization, contractor, privileged account, or type.
           </li>
           <li>
-            Filter by organization, affiliated organization, status, role, privileged type, email, SAAR, artifact, and
-            compliance. Search, compliance, status, and Storage Org are always shown; choose <b>More Filters</b> for the
-            rest. More Filters stays open while one of its filters is set, so no filter is ever hidden while it narrows
-            the list.
+            Filter by organization, affiliated organization, status, role, privileged type, email, SAAR, document, and
+            compliance. Search, compliance, status, and Organization are always shown; choose <b>More Filters</b> for
+            the rest. More Filters stays open while one of its filters is set, so no filter is ever hidden while it
+            narrows the list.
           </li>
           <li>
             Choose a <b>Quick View</b> for common questions: <b>Not Compliant</b>, <b>Overdue</b>,{' '}
@@ -504,7 +508,7 @@ export default function Guide() {
           <li>
             The <b>Compliance</b> column shows <b>Compliant</b>, <b>Not Compliant</b>, or <b>Disabled</b> for each user.
             Use the compliance filter to show only one, or choose the <b>Compliant Users</b> or{' '}
-            <b>Non-Compliant Users</b> tile on the dashboard. The column, filter, tiles, and CSV export all use the same
+            <b>Not Compliant Users</b> tile on the dashboard. The column, filter, tiles, and CSV export all use the same
             rule.
           </li>
           <li>
@@ -554,11 +558,11 @@ export default function Guide() {
             DECEMEBER—are recognized only when they form a valid date.
           </li>
           <li>
-            Ambiguous short numeric and Julian dates are interpreted only when the result is deterministic; otherwise
-            the file keeps its REWORK_ prefix for operator correction.
+            Short numeric and Julian dates are used only when they can mean just one date; otherwise the file keeps its
+            REWORK_ prefix for operator correction.
           </li>
           <li>The immediate organization folder is authoritative and replaces an incorrect filename organization.</li>
-          <li>Files must pass the complete filename gate before entering a managed document folder.</li>
+          <li>A file goes into a document folder only after its whole name passes every naming rule.</li>
         </ul>
         <div className="formats">
           {formats.map(([label, format]) => (
@@ -586,22 +590,22 @@ export default function Guide() {
             rejected.
           </li>
         </ul>
-        <h3>Automatic Normalization</h3>
+        <h3>Automatic Renaming</h3>
         <ul>
-          <li>Filename normalization runs during Sync; there is no separate Document Renamer button.</li>
-          <li>Canonical unchanged files stay on the metadata-only fast path.</li>
-          <li>New, changed, loose, or corrected REWORK PDFs receive full applicable validation.</li>
+          <li>Sync gives files their standard names; there is no separate Document Renamer button.</li>
+          <li>Unchanged files that already have their standard name are not opened again.</li>
+          <li>New, changed, loose, and corrected REWORK PDFs get every check that applies to them.</li>
           <li>
             SAAR, DD Form 2875, Form 2875, Access Request, System Access Request, and System Authorization Access
-            Request indicators map to <code>SAAR</code>.
+            Request in a filename are named <code>SAAR</code>.
           </li>
           <li>
-            DoD Cyber, DoW Cyber, Cyber Cert, Cyber Certificate, Cyber Awareness, and Awareness Challenge normalize to{' '}
+            DoD Cyber, DoW Cyber, Cyber Cert, Cyber Certificate, Cyber Awareness, and Awareness Challenge are named{' '}
             <code>DoD_Cyber_Cert</code>.
           </li>
           <li>
-            User Agreement, General Agreement, Privileged Agreement, combined agreements, and Acceptable Use normalize
-            to <code>User_Agreement</code>.
+            User Agreement, General Agreement, Privileged Agreement, combined agreements, and Acceptable Use are named{' '}
+            <code>User_Agreement</code>.
           </li>
           <li>
             8140 Cert, 8140 Certification, 8140 Memo, 8140 Letter, Cert Memo, Certification Memo, Cert Letter,
@@ -633,10 +637,10 @@ export default function Guide() {
             organization, and document type.
           </li>
           <li>
-            Approved recognition aliases are audited and can be listed, edited, or revoked. Revocation flags affected
-            evidence for review and never silently routes it elsewhere.
+            Approved filename patterns are audited and can be listed, edited, or revoked. Revocation flags affected
+            documents for review and never silently routes them elsewhere.
           </li>
-          <li>No automatic proposal or approved alias bypasses the complete filename storage gate.</li>
+          <li>No automatic proposal or approved filename pattern skips the complete filename storage gate.</li>
           <li>Archive trees are historical and excluded from automatic renaming.</li>
         </ul>
         <h3>Unarchive for Correction</h3>
@@ -647,16 +651,19 @@ export default function Guide() {
           <li>Select a folder or individual ZIP files.</li>
           <li>Review 20 results at a time and select the page or all discovered files.</li>
           <li>Extraction never overwrites an existing PDF.</li>
-          <li>The source ZIP remains until the extracted PDF passes SHA-256 verification.</li>
+          <li>
+            The source ZIP is kept. The extracted PDF is checked by SHA-256; delete the ZIP by hand if you no longer
+            need it.
+          </li>
         </ul>
       </section>
 
       <section id="sync">
-        <h2>5. Shared-Folder Sync, Audit Logs, and Backups</h2>
+        <h2>5. System Folder Sync, Audit Logs, and Backups</h2>
         <h3>Choose the Correct Sync</h3>
         <ul>
           <li>
-            <b>Daily Sync:</b> Fast routine processing for organization-root intake files, including REWORK files.
+            <b>Daily Sync:</b> Fast routine processing for new files in each organization root, including REWORK files.
           </li>
           <li>
             <b>Legacy Import:</b> Historical recovery for unmanaged or inconsistently named repositories.
@@ -668,7 +675,7 @@ export default function Guide() {
             <b>Sync Scope — Entire Information System:</b> Processes every organization in the selected system.
           </li>
           <li>
-            <b>Full Rescan:</b> Ignores cached validation and inspects all active in-scope evidence.
+            <b>Full Rescan:</b> Checks every active file again, including network folders.
           </li>
           <li>Document-type subfolders cannot be selected as independent Sync scopes.</li>
         </ul>
@@ -676,7 +683,7 @@ export default function Guide() {
         <p>
           Open <b>Contact Users</b> and choose <b>Change</b> next to <b>Send From</b>, then enter the Exchange group
           mailbox address. The setting is kept on this computer and applies to every Outlook draft R.A.P.T.O.R.
-          prepares: artifact notifications, individual follow-ups, and ISSO snapshots.
+          prepares: document notifications, individual follow-ups, and Organization Status File emails.
         </p>
         <ul>
           <li>
@@ -715,14 +722,14 @@ export default function Guide() {
             up after time away.
           </li>
           <li>
-            Choose <b>Check Outlook</b>. PDF attachments from that period are copied into their organization intake
-            folder when the sender&apos;s address is the Official Email of a user in this system, the filename names an
-            existing organization, and the file is a real PDF.
+            Choose <b>Check Outlook</b>. PDF attachments from that period are copied into their organization folder when
+            the sender&apos;s address is the Official Email of a user in this system, the filename names an existing
+            organization, and the file is a real PDF.
           </li>
           <li>
-            Read the results table. It shows how many attachments were <b>Copied to Intake</b>, <b>Already Recorded</b>,{' '}
-            <b>Duplicates</b>, added to <b>Needs Attention</b>, or <b>Skipped</b>. Choose <b>Show Files</b> in any row
-            to see the files and the reason for each.
+            Read the results table. It shows how many attachments were <b>Copied to Organization Folder</b>,{' '}
+            <b>Already Recorded</b>, <b>Duplicates</b>, added to <b>Needs Attention</b>, or <b>Skipped</b>. Choose{' '}
+            <b>Show Files</b> in any row to see the files and the reason for each.
           </li>
           <li>
             Start <b>Daily Sync</b> and review the results as usual. No user record changes until you approve it.
@@ -747,7 +754,7 @@ export default function Guide() {
                 corrected to match.
               </li>
               <li>
-                <b>Filename Not Recognized:</b> choose the user, organization, artifact type, and document date (and the
+                <b>Filename Not Recognized:</b> choose the user, organization, document type, and document date (and the
                 SAAR type for a SAAR). R.A.P.T.O.R. builds the standard filename and shows it before copying.
               </li>
               <li>
@@ -766,10 +773,10 @@ export default function Guide() {
             </ul>
           </li>
           <li>
-            <b>Copy to Intake</b> places the corrected file in the organization intake folder, and Daily Sync still
-            checks its content, identity, and artifact type, marking mismatches REWORK as usual. <b>Dismiss</b> removes
-            only the held copy; the email stays in Outlook. Every correction and dismissal is audited, and at most 500
-            attachments are held.
+            <b>Copy to Organization Folder</b> places the corrected file in the organization folder, and Daily Sync
+            still checks its content, identity, and document type, marking mismatches REWORK as usual. <b>Dismiss</b>{' '}
+            removes only the held copy; the email stays in Outlook. Every correction and dismissal is audited, and at
+            most 500 attachments are held.
           </li>
           <li>
             Unusable files from unknown senders are skipped without being held. A file that could not be saved because
@@ -777,11 +784,11 @@ export default function Guide() {
           </li>
           <li>
             <b>Already recorded:</b> before anything is copied or held, each PDF is compared with the evidence already
-            recorded in this system&apos;s database. An exact copy, even when renamed or sent by someone else, is
-            skipped and reported as already recorded for that user and artifact type, so re-sent copies never reach Sync
-            review. Evidence stored as a .pdf.zip is compared by the PDF inside it. A stored file with the same name is
-            always compared; the rest are read for about 30 seconds per check and remembered on this computer, so on a
-            large system the full comparison builds up over the first few checks.
+            recorded in this system&apos;s records. An exact copy, even when renamed or sent by someone else, is skipped
+            and reported as already recorded for that user and document type, so re-sent copies never reach Sync review.
+            Evidence stored as a .pdf.zip is compared by the PDF inside it. A stored file with the same name is always
+            compared; the rest are read for about 30 seconds per check and remembered on this computer, so on a large
+            system the full comparison builds up over the first few checks.
           </li>
           <li>
             A file sent by one user but named for another, such as a supervisor sending for a team member, is marked so
@@ -812,34 +819,34 @@ export default function Guide() {
             common nicknames, close spelling, initials, organization, or Official Email.
           </li>
           <li>
-            The operator must select the correct existing profile or explicitly confirm a new user. R.A.P.T.O.R. never
-            merges a possible match automatically.
+            The operator must select the correct existing user record or explicitly confirm a new user. R.A.P.T.O.R.
+            never merges a possible match automatically.
           </li>
-          <li>Each confirmed evidence match displays the destination user profile before changes are applied.</li>
+          <li>Each confirmed evidence match displays the destination user record before changes are applied.</li>
           <li>The newest valid file date controls each user requirement.</li>
           <li>Duplicates, collisions, and conflicts are review items and do not stop unrelated work.</li>
           <li>Stop Sync discards uncommitted scan results while retaining safe recovery checkpoints.</li>
           <li>Failed individual files are logged while the remaining files continue.</li>
           <li>
-            If the exclusive editor session changes, Sync preserves the existing database, pauses without creating a
-            second audit failure, and provides a reconnect path.
+            If Full Access could not be renewed, Sync preserves the existing records, pauses without creating a second
+            audit failure, and provides a reconnect path.
           </li>
           <li>
             Deferred cleanup remains available from <b>Clean Up</b> after Sync Review closes.
           </li>
           <li>
             You may start another Sync without logging off. The new Sync starts a fresh review and does not carry the
-            previous result list forward. Updates already applied to the local database remain available for Session
+            previous result list forward. Updates already applied to the local copy remain available for the next
             Commit.
           </li>
         </ul>
         <h3>Local-First Session</h3>
         <ul>
-          <li>R.A.P.T.O.R. uses a Windows-user-protected local workspace for responsive editing.</li>
+          <li>R.A.P.T.O.R. uses a Windows-user-protected local copy for responsive editing.</li>
           <li>
-            Changes remain local until <b>Commit Session</b> publishes them to the shared system.
+            Changes remain local until <b>Commit Session</b> saves them to the system folder.
           </li>
-          <li>Only changed files and changed organization data are published.</li>
+          <li>Only changed files and changed organization data are written at each Commit.</li>
           <li>Successful files move to the local Complete area for manual review; nothing is deleted automatically.</li>
           <li>
             Files in Complete are final local copies and are never resubmitted; only Pending Upload or the organization
@@ -871,14 +878,18 @@ export default function Guide() {
         <h3>Backups and Recovery</h3>
         <ul>
           <li>
-            The app maintains checksum-protected daily snapshots under <code>System/backup</code>.
+            The app keeps a daily backup under <code>System/backup</code>. Backups are checked at start-up and before a
+            restore.
           </li>
           <li>
-            Use <b>Restore Backup</b> to verify and restore a selected snapshot.
+            Use <b>Restore Backup</b> to verify and restore a selected backup.
           </li>
-          <li>A restore backs up the current database first and never deletes evidence files.</li>
+          <li>A restore backs up the current records first and never deletes evidence files.</li>
           <li>The Recovery Center offers reconnect, remap, verify, refresh, restore, retry, or safe logoff.</li>
-          <li>Storage-integrity errors may restrict editing, but recovery actions remain available.</li>
+          <li>
+            If the records, backup, or audit log fail a check, editing may be limited, but recovery actions remain
+            available.
+          </li>
           <li>Idle shutdown begins only after active processing finishes.</li>
         </ul>
       </section>
@@ -887,7 +898,7 @@ export default function Guide() {
         <h2>6. Reconciliation and Temporary Exceptions</h2>
         <h3>Reconciliation</h3>
         <ul>
-          <li>Reconciliation compares database-recorded active evidence with current active locations.</li>
+          <li>Reconciliation compares the active evidence in the records with current active locations.</li>
           <li>
             It reports collisions, duplicate identities or emails, possible duplicate users, changed hashes,
             organization conflicts, and contradictory account states.
@@ -961,13 +972,13 @@ export default function Guide() {
             required breakdowns.
           </li>
           <li>
-            A checksum-protected copy is stored under <code>System/Reports</code>.
+            A copy is stored under <code>System/Reports</code>.
           </li>
         </ul>
         <h3>Email Each Organization Its Compliance Snapshot</h3>
         <ul>
           <li>
-            In <b>Compliance Snapshot</b>, check <b>Email each organization its own Compliance Snapshot</b>, then check
+            In <b>Compliance Snapshot</b>, check <b>Email Each Organization Its Own Compliance Snapshot</b>, then check
             the contact positions to address, such as <b>ISSM</b> and <b>ISSO</b>.
           </li>
           <li>
@@ -984,8 +995,8 @@ export default function Guide() {
           </li>
           <li>Drafts open one at a time. Review each draft before sending. R.A.P.T.O.R. never sends email.</li>
           <li>
-            This needs the R.A.P.T.O.R. portable application and Microsoft Outlook. If Outlook asks whether to allow
-            access, choose <b>Allow</b>.
+            This needs R.A.P.T.O.R. opened from its Windows launcher, and Microsoft Outlook. If Outlook asks whether to
+            allow access, choose <b>Allow</b>.
           </li>
         </ul>
         <h3>CSV Export</h3>
@@ -996,7 +1007,7 @@ export default function Guide() {
           </li>
           <li>The export contains the complete filtered result, not only the visible page.</li>
           <li>
-            To export one organization, choose it in the <b>Storage Org</b> filter first. The file is named with the
+            To export one organization, choose it in the <b>Organization</b> filter first. The file is named with the
             system, organization, and date.
           </li>
           <li>
@@ -1029,24 +1040,27 @@ export default function Guide() {
             Select one organization. Its ISSO email is filled in from Organization Contacts when one is recorded; you
             can change it.
           </li>
-          <li>Include disabled users in the snapshot.</li>
-          <li>Use passphrase encryption for transport outside the protected shared folder.</li>
+          <li>Include disabled users in the status file.</li>
+          <li>Use passphrase encryption for transport outside the protected system folder.</li>
           <li>
-            An unencrypted snapshot is checked for file damage only; anyone could edit it and recompute its checksum.
+            An unencrypted status file is checked for file damage only; anyone could edit it and recompute its checksum.
             Encrypt it when the recipient must trust that it was not altered.
           </li>
           <li>Send the passphrase separately.</li>
-          <li>The recipient opens the snapshot in the standalone R.A.P.T.O.R. executable without main-share access.</li>
+          <li>
+            The recipient opens the status file in the standalone R.A.P.T.O.R. executable without access to the system
+            folder.
+          </li>
         </ul>
         <h3>Contact Users</h3>
         <p>
-          With Full Access, select <b>Contact Users</b> beside the dashboard menus, or select Missing, Due Within 30
-          Days, or Overdue on the dashboard. Choose the <b>Organization</b>, <b>Compliance Status</b>, and{' '}
-          <b>Artifact Type</b> at the top, then how to contact:
+          With Full Access, select <b>Contact Users</b> beside the dashboard menus. If a Missing, Due Within 30 Days, or
+          Overdue figure set the directory&apos;s status filter, Contact Users opens on that status. Choose the{' '}
+          <b>Organization</b>, <b>Compliance Status</b>, and <b>Document Type</b> at the top, then how to contact:
         </p>
         <ul>
           <li>
-            <b>Contact Individual Users</b> emails every user with the selected status and artifact type in BCC batches,
+            <b>Contact Individual Users</b> emails every user with the selected status and document type in BCC batches,
             and below that prepares one draft per user listing all of their outstanding requirements. Check{' '}
             <b>Batch by Organization</b> to give each organization&apos;s users their own batches.
           </li>
@@ -1070,7 +1084,7 @@ export default function Guide() {
           <li>
             Open one User Record, or open <b>Contact Users</b>.
           </li>
-          <li>Select the organization, compliance status, and artifact type, then how to contact.</li>
+          <li>Select the organization, compliance status, and document type, then how to contact.</li>
           <li>Review recipients and exclusions.</li>
           <li>Open each Outlook draft and review it before sending.</li>
         </ol>
@@ -1080,7 +1094,7 @@ export default function Guide() {
             Every Outlook draft subject uses one format: <b>Tag — System — Topic — Detail</b>. Examples:{' '}
             <i>Action Required — ALPHA — DTA Training — Due Within 30 Days</i>,{' '}
             <i>Action Required — ALPHA — Account Documents — Contact Attempt 2</i>, and{' '}
-            <i>For Review — ALPHA — User Status Snapshot — GOV</i>.
+            <i>For Review — ALPHA — Organization Status File — GOV</i>.
           </li>
           <li>SAAR appears only in Missing notifications because it does not expire.</li>
           <li>User Agreement notices attach the approved User Agreement template.</li>

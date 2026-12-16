@@ -9,6 +9,7 @@ import {
   suggestedSaarStage,
   type SaarFieldMap
 } from '../app/domain/saar-stages.ts';
+import {elementAt} from './support/defined.ts';
 
 const fields = [
   '11 USER SIGNATURE',
@@ -20,12 +21,12 @@ const fields = [
   'DISABLED BY SIGNATURE'
 ];
 const full: SaarFieldMap = {
-  requester: fields[0],
-  supervisor: fields[1],
-  informationOwner: fields[2],
-  isso: fields[3],
-  securityManager: fields[4],
-  accountCreated: fields[5]
+  requester: elementAt(fields, 0),
+  supervisor: elementAt(fields, 1),
+  informationOwner: elementAt(fields, 2),
+  isso: elementAt(fields, 3),
+  securityManager: elementAt(fields, 4),
+  accountCreated: elementAt(fields, 5)
 };
 
 test('suggests a stage from the words in a signature field name, most specific first', () => {
@@ -61,26 +62,30 @@ test('a map needs every required stage, fields the form has, and each field once
     /form has no signature field named "Not A Field"/
   );
   assert.match(
-    saarFieldMapProblems({...full, isso: fields[1]}, fields).join(' '),
+    saarFieldMapProblems({...full, isso: elementAt(fields, 1)}, fields).join(' '),
     /is chosen for both Supervisor \/ Sponsor and ISSO \/ ISSM \/ IAO/
   );
 });
 
 test('the next stage is the first mapped stage not yet signed', () => {
   assert.equal(nextSaarStage(full, []), 'requester');
-  assert.equal(nextSaarStage(full, [fields[0]]), 'supervisor');
-  assert.equal(nextSaarStage(full, [fields[0], fields[1]]), 'informationOwner');
+  assert.equal(nextSaarStage(full, [elementAt(fields, 0)]), 'supervisor');
+  assert.equal(nextSaarStage(full, [elementAt(fields, 0), elementAt(fields, 1)]), 'informationOwner');
   assert.equal(
-    nextSaarStage(full, [fields[0], fields[3]]),
+    nextSaarStage(full, [elementAt(fields, 0), elementAt(fields, 3)]),
     'supervisor',
     'a later signature never skips an earlier unsigned stage'
   );
-  assert.deepEqual(signedSaarStages(full, [fields[3], fields[0]]), ['requester', 'isso']);
+  assert.deepEqual(signedSaarStages(full, [elementAt(fields, 3), elementAt(fields, 0)]), ['requester', 'isso']);
   const withoutOwner = {...full};
   delete withoutOwner.informationOwner;
-  assert.equal(nextSaarStage(withoutOwner, [fields[0], fields[1]]), 'isso', 'an unmapped optional stage is skipped');
+  assert.equal(
+    nextSaarStage(withoutOwner, [elementAt(fields, 0), elementAt(fields, 1)]),
+    'isso',
+    'an unmapped optional stage is skipped'
+  );
   assert.equal(nextSaarStage(full, fields.slice(0, 6)), 'complete');
-  assert.equal(nextSaarStage(full, [fields[6]]), 'requester', 'a Disabled By signature advances nothing');
+  assert.equal(nextSaarStage(full, [elementAt(fields, 6)]), 'requester', 'a Disabled By signature advances nothing');
 });
 
 /** The signature fields of a customized SAAR, in form order, as the organization's own blank form names them. */
@@ -127,15 +132,18 @@ test('the signing order follows the form: here the Security Manager signs on pag
     'isso',
     'accountCreated'
   ]);
-  assert.equal(nextSaarStage(map, [customized[0]], customized), 'securityManager');
+  assert.equal(nextSaarStage(map, [elementAt(customized, 0)], customized), 'securityManager');
   assert.equal(
-    nextSaarStage(map, [customized[0], customized[2]], customized),
+    nextSaarStage(map, [elementAt(customized, 0), elementAt(customized, 2)], customized),
     'securityManager',
     'the sponsor signing first never skips the Security Manager'
   );
   assert.equal(nextSaarStage(map, customized.slice(0, 6), customized), 'complete');
   assert.deepEqual(
-    saarStageOrder({...map, accountCreated: customized[5]}, [customized[5], ...customized.slice(0, 5)]).at(-1),
+    saarStageOrder({...map, accountCreated: elementAt(customized, 5)}, [
+      elementAt(customized, 5),
+      ...customized.slice(0, 5)
+    ]).at(-1),
     'accountCreated',
     'Part IV is always last'
   );

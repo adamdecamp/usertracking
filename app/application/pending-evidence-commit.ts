@@ -31,8 +31,8 @@ export type PendingEvidenceOperations = {
   isFatal(error: unknown): boolean;
   describe(error: unknown): string;
   actor: string;
-  now?: () => string;
-  onProgress?: (done: number, total: number, label: string) => void;
+  now?: (() => string) | undefined;
+  onProgress?: ((done: number, total: number, label: string) => void) | undefined;
 };
 
 export type PendingEvidenceCommitResult = {
@@ -129,7 +129,9 @@ export async function runPendingEvidenceMoves(
           try {
             let destination: string;
             if (outcomes) {
+              // One outcome per file not yet archived, in the same order as this loop meets them.
               const outcome = outcomes[position++];
+              if (outcome === undefined) throw new Error('The archive batch result count does not match the request.');
               if (!outcome.ok) throw outcome.error;
               destination = outcome.value;
             } else destination = await ops.archive(user, artifact);
@@ -146,7 +148,7 @@ export async function runPendingEvidenceMoves(
           next = change(
             next,
             'Archive Disabled User Evidence',
-            `Session Commit archived ${moved.length} file${moved.length === 1 ? '' : 's'} queued when the user was disabled${missing.length ? `; ${missing.length} already missing` : ''}${failed.length ? `; ${failed.length} kept for the next commit` : ''}.`,
+            `Commit Session archived ${moved.length} file${moved.length === 1 ? '' : 's'} queued when the user was disabled${missing.length ? `; ${missing.length} already missing` : ''}${failed.length ? `; ${failed.length} kept for the next commit` : ''}.`,
             moved.map(basename)
           );
         replaceUser(next);
@@ -186,7 +188,7 @@ export async function runPendingEvidenceMoves(
             change(
               {...user, artifacts: [...user.artifacts.filter(artifact => artifact.kind !== 'SAAR'), restored.artifact]},
               'Restore Disabled SAAR',
-              `Session Commit restored the disabled SAAR to the active SAAR folder as ${restored.artifact.filename}.`,
+              `Commit Session restored the disabled SAAR to the active SAAR folder as ${restored.artifact.filename}.`,
               [restored.artifact.filename]
             )
           );

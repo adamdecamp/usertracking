@@ -78,9 +78,12 @@ export function calendarDateIn(at: Date, timeZone: string): string {
 
 /** Whole days since 1970-01-01 for a YYYY-MM-DD calendar date, or undefined when invalid. */
 export function dayNumberOfCalendarDate(value: string): number | undefined {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return;
-  const [year, month, day] = match.slice(1).map(Number),
+  // The three groups always take part in a match, so they are set exactly when the value matched.
+  const [, yearText, monthText, dayText] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) ?? [];
+  if (yearText === undefined || monthText === undefined || dayText === undefined) return;
+  const year = Number(yearText),
+    month = Number(monthText),
+    day = Number(dayText),
     time = Date.UTC(year, month - 1, day),
     check = new Date(time);
   if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return;
@@ -96,6 +99,19 @@ export function calendarDateLabel(value: string): string {
   const day = dayNumberOfCalendarDate(value);
   if (day === undefined) return value;
   return new Date(day * millisecondsPerDay).toLocaleDateString(undefined, {timeZone: 'UTC'});
+}
+
+const shortMonthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * A YYYY-MM-DD calendar date as a fixed English label, such as 'Dec 1, 2026', for the Compliance Trend.
+ * Like calendarDateLabel, a value that is not a valid date is returned unchanged.
+ */
+export function calendarDateLongLabel(value: string): string {
+  const day = dayNumberOfCalendarDate(value);
+  if (day === undefined) return value;
+  const date = new Date(day * millisecondsPerDay);
+  return `${shortMonthNames[date.getUTCMonth()] ?? ''} ${date.getUTCDate()}, ${date.getUTCFullYear()}`;
 }
 
 /**
@@ -128,7 +144,7 @@ export function localDayNumber(asOf: Date, timeZone: string): number {
 const systemTimeZones = new Map<string, string>();
 
 /** Refresh the system-to-zone lookup used by compliance status helpers. */
-export function registerSystemTimeZones(systems: readonly {id: string; timeZone?: string}[]): void {
+export function registerSystemTimeZones(systems: readonly {id: string; timeZone?: string | undefined}[]): void {
   systemTimeZones.clear();
   for (const system of systems) if (isValidTimeZone(system.timeZone)) systemTimeZones.set(system.id, system.timeZone);
 }
@@ -170,16 +186,23 @@ export function timeZoneLabel(timeZone: string, at = new Date()): string {
 export function latestReportingDate(systemIds: readonly string[], now = new Date()): string {
   return (systemIds.length ? systemIds : [''])
     .map(id => calendarDateIn(now, complianceTimeZoneFor(id || undefined)))
-    .sort()[0];
+    .reduce((earliest, date) => (date < earliest ? date : earliest));
 }
 
 /** The longest a temporary compliance exception may run, counted from the day it is recorded. */
 export const exceptionMaximumYears = 1;
 
-/** The same calendar day `years` later (YYYY-MM-DD); 29 February becomes 28 February in a year without it. */
+/**
+ * The same calendar day `years` later (YYYY-MM-DD); 29 February becomes 28 February in a year without it.
+ * Like calendarDateLabel, a value that is not a valid YYYY-MM-DD date (or a non-whole number of years) is
+ * returned unchanged rather than turned into text such as '2027-undefined-NaN'.
+ */
 export function calendarDateYearsLater(date: string, years: number): string {
-  const [year, month, day] = date.split('-').map(Number),
-    target = year + years,
+  const dayNumber = dayNumberOfCalendarDate(date);
+  if (dayNumber === undefined || !Number.isInteger(years)) return date;
+  const start = new Date(dayNumber * millisecondsPerDay),
+    month = start.getUTCMonth() + 1,
+    target = start.getUTCFullYear() + years,
     lastDay = new Date(Date.UTC(target, month, 0)).getUTCDate();
-  return `${String(target).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
+  return `${String(target).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(Math.min(start.getUTCDate(), lastDay)).padStart(2, '0')}`;
 }

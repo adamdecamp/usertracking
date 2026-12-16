@@ -12,6 +12,7 @@ import {
 } from '../app/application/saar-form-setup.ts';
 import {decodeSaarFormStatus} from '../app/infrastructure/saar-form-contract.ts';
 import {readSaarSignatureFields} from '../app/saar-form-utils.ts';
+import {elementAt} from './support/defined.ts';
 
 /** A two-page blank form with signature widgets on the pages named, optionally with some already signed. */
 async function makeForm(fields: {name: string; page: number; signed?: boolean}[]) {
@@ -19,7 +20,7 @@ async function makeForm(fields: {name: string; page: number; signed?: boolean}[]
     pages = [pdf.addPage(), pdf.addPage()],
     form = pdf.getForm();
   for (const field of fields) {
-    const page = pages[field.page - 1],
+    const page = elementAt(pages, field.page - 1),
       entry: Record<string, unknown> = {
         FT: 'Sig',
         T: PDFString.of(field.name),
@@ -75,7 +76,7 @@ test('a blank DD 2875 is analyzed into its fields and suggested stages; a signed
     accountCreated: 'CREATED BY SIGNATURE'
   });
   await assert.rejects(
-    analyzeSaarForm(await makeForm([{...blank[0], signed: true}, ...blank.slice(1)])),
+    analyzeSaarForm(await makeForm([{...elementAt(blank, 0), signed: true}, ...blank.slice(1)])),
     /already signed \(11 USER SIGNATURE\)\. Choose the blank DD 2875/
   );
   await assert.rejects(analyzeSaarForm(await makeForm([])), /no signature fields, so it is not a fillable DD 2875/);
@@ -85,7 +86,7 @@ test('a blank DD 2875 is analyzed into its fields and suggested stages; a signed
 test('saving sends the form, its SHA-256 and only the chosen stages, after checking the map again', async () => {
   const bytes = await makeForm(blank),
     analysis = await analyzeSaarForm(bytes),
-    sent: {action: string; init?: RequestInit}[] = [];
+    sent: {action: string; init?: RequestInit | undefined}[] = [];
   const status = {
     configured: true,
     filename: 'DD2875_Blank.pdf',
@@ -99,9 +100,9 @@ test('saving sends the form, its SHA-256 and only the chosen stages, after check
     return new Response(JSON.stringify(status), {headers: {'Content-Type': 'application/json'}});
   };
   assert.deepEqual(await saveSaarForm(request, bytes, {...analysis.suggested, informationOwner: undefined}), status);
-  const body = JSON.parse(String(sent[0].init?.body));
-  assert.equal(sent[0].action, 'saar-form');
-  assert.equal(sent[0].init?.method, 'POST');
+  const body = JSON.parse(String(elementAt(sent, 0).init?.body));
+  assert.equal(elementAt(sent, 0).action, 'saar-form');
+  assert.equal(elementAt(sent, 0).init?.method, 'POST');
   assert.equal(body.sha256, await sha256Bytes(bytes));
   assert.deepEqual(new Uint8Array(Buffer.from(body.pdf, 'base64')), bytes);
   assert.deepEqual(body.map, analysis.suggested, 'an optional stage left blank is not sent');

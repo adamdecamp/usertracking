@@ -83,7 +83,11 @@ test('Add User and the User Record work the stored name out from the current use
     addUser,
     /storedUser=\{\.\.\.u,organization:existingOrganizationName\(u\.organization,organizations\)\}/
   );
-  assert.match(addUser, /manualEvidenceTarget\(storedUser,kind,uploadSources\[kind\]\)/, 'named as Add User stores it');
+  assert.match(
+    addUser,
+    /const source=uploadSources\[kind\];return source\?\[\[kind,manualEvidenceTarget\(storedUser,kind,source\)\]\]:\[\]/,
+    'named as Add User stores it'
+  );
   assert.match(userModal, /manualEvidenceTarget\(draft,'SAAR',saarSource,statusChange&&!user\.disabled\)/);
   // Store names the file with the same function, so the line and the stored file cannot disagree.
   const store = storage.slice(storage.indexOf('export async function storeEvidence('));

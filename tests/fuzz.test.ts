@@ -38,6 +38,7 @@ import {
   type DeletionEvidenceUser
 } from '../app/workflow-utils.ts';
 import {PDFDocument, PDFName, PDFString} from 'pdf-lib';
+import {elementAt} from './support/defined.ts';
 
 const configuredSeed = Number(process.env.ISUT_FUZZ_SEED ?? 0x53a91f27);
 let seed = (Number.isSafeInteger(configuredSeed) && configuredSeed !== 0 ? configuredSeed : 0x53a91f27) >>> 0;
@@ -47,8 +48,9 @@ function random() {
   seed ^= seed << 5;
   return (seed >>> 0) / 0x100000000;
 }
-function pick<T>(values: T[]) {
-  return values[Math.floor(random() * values.length)];
+function pick<T>(values: readonly T[]) {
+  // random() is in [0, 1), so the index is always inside a non-empty list.
+  return elementAt(values, Math.floor(random() * values.length));
 }
 function randomCase(value: string) {
   return Array.from(value, character =>
@@ -171,12 +173,12 @@ test('fuzzes organization-prefixed document folders for every supported artifact
       folder = organizationArtifactStorageFolder(kind, organization);
     assert.ok(folder, `${organization}: ${kind}`);
     assert.ok(
-      folder!.endsWith(
+      folder.endsWith(
         ` ${kind === '8140 Cert Memo' ? '8140 Certification Memo' : kind === 'Privileged User Training Cert' ? 'Privileged User Training' : kind}`
       ),
       folder
     );
-    assert.ok(!/[<>:"/\\|?*()]/.test(folder!), folder);
+    assert.ok(!/[<>:"/\\|?*()]/.test(folder), folder);
   }
 });
 
@@ -345,7 +347,7 @@ test('fuzzes tolerant filename inputs through canonical storage-gate round trips
       ),
       canonical = canonicalEvidenceFilename(raw, 'LM');
     assert.ok(canonical, raw);
-    assert.equal(evidenceFilenamePassesStorageGate(canonical!, 'LM'), true, canonical);
-    assert.equal(filenameIdentityMatches(canonical!, {last: 'Brown', first: 'Jacob'}), true, canonical);
+    assert.equal(evidenceFilenamePassesStorageGate(canonical, 'LM'), true, canonical);
+    assert.equal(filenameIdentityMatches(canonical, {last: 'Brown', first: 'Jacob'}), true, canonical);
   }
 });

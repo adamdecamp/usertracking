@@ -30,17 +30,17 @@ export const DirectoryRow = memo(function DirectoryRow({
   const asOf = new Date(asOfMinute * 60_000);
   return (
     <tr>
-      <td>
+      {/* The user's cell heads the row, so a screen reader names the user with each status in it. */}
+      <th scope="row">
         <button className="user-link" onClick={() => onOpen(u)}>
           {u.last}, {u.first} {u.middle}
         </button>
         <small>
           {u.email || <span className="status missing">Official Email Missing · Manual Entry Required</span>}
         </small>
-      </td>
-      <td>
-        <span className={`status ${u.disabled ? 'missing' : 'current'}`}>{u.disabled ? 'Disabled' : 'Active'}</span>
-      </td>
+        {/* Only a disabled account is marked; an account state is not a compliance problem, so it is grey. */}
+        {u.disabled && <span className="status not-applicable account-disabled">Disabled</span>}
+      </th>
       <td>
         <ComplianceBadge user={u} asOf={asOf} />
       </td>

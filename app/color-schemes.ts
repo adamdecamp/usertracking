@@ -1,120 +1,72 @@
 /**
- * Color schemes. Every brand (green-family) color in globals.css is written as var(--rc-<hex>,#<hex>), so with no
- * scheme the app looks exactly as designed. A scheme sets those variables to the same colors moved to another hue,
- * keeping each color's lightness so text contrast and the light/dark relationships stay the same. Gold, red, and
- * the other status colors are not brand colors and never change, so their meaning is the same in every scheme.
+ * Color schemes. globals.css defines two color ramps, the navy brand ramp (--brand-50 … --brand-900) and its tinted
+ * gray ramp (--tone-50 … --tone-950); every brand color in the app comes from them. With no scheme the app shows
+ * the default navy. A scheme sets those ramp variables to the same colors moved to another hue, keeping each step's
+ * lightness so text contrast and the light/dark relationships stay the same. The status colors (ok, due, bad,
+ * exception) are not on the ramps and never change, so their meaning is the same in every scheme.
  */
-export const brandColors = [
-  '08140f',
-  '101715',
-  '101915',
-  '103e32',
-  '111916',
-  '131c18',
-  '163f34',
-  '17231f',
-  '17392f',
-  '17654f',
-  '18251e',
-  '183127',
-  '18342b',
-  '19231f',
-  '1c755b',
-  '1e5848',
-  '1f6a4b',
-  '24322d',
-  '27352f',
-  '277457',
-  '2a6151',
-  '2c8067',
-  '2d3b35',
-  '2f4a40',
-  '31423b',
-  '344b41',
-  '3d966e',
-  '3f9e78',
-  '405049',
-  '41534b',
-  '42574e',
-  '4c776b',
-  '4d7769',
-  '4f9b78',
-  '52645d',
-  '52665e',
-  '56675f',
-  '596861',
-  '5c6d66',
-  '5e7069',
-  '61736c',
-  '677971',
-  '70b89f',
-  '80a397',
-  '84948d',
-  '85d7bb',
-  '86cfb2',
-  '8a9993',
-  '8cc3b0',
-  '8fd3bb',
-  '9fb4aa',
-  'a7b8b0',
-  'a9d4c6',
-  'afc0b9',
-  'b7c7bf',
-  'b9c9c2',
-  'bcd6ce',
-  'bdd5cb',
-  'bdf0dc',
-  'bfcac5',
-  'c7d3ce',
-  'cad8d2',
-  'ccd7d2',
-  'd5e2dc',
-  'd8e2dd',
-  'd8e6df',
-  'd8e7e1',
-  'daf0e5',
-  'dbe3df',
-  'dce4e0',
-  'dce5e0',
-  'e0e7e3',
-  'e4e9e6',
-  'e4ece8',
-  'e5f4ed',
-  'e7ece9',
-  'e7eeeb',
-  'e7f1ed',
-  'e7f4ef',
-  'e9eeec',
-  'eaf1ed',
-  'edf1ee',
-  'edf4f1',
-  'edf5f1',
-  'edf7f2',
-  'edf7f3',
-  'f2f7f4',
-  'f3f8f5',
-  'f4f7f5',
-  'f5f8f6',
-  'f8fbf9'
+export const rampColors = [
+  {name: 'brand-50', hex: 'eef3f9'},
+  {name: 'brand-100', hex: 'dee7f2'},
+  {name: 'brand-200', hex: 'c1d2e6'},
+  {name: 'brand-300', hex: '90add0'},
+  {name: 'brand-400', hex: '6388b6'},
+  {name: 'brand-500', hex: '42699a'},
+  {name: 'brand-600', hex: '2f5079'},
+  {name: 'brand-700', hex: '1f3651'},
+  {name: 'brand-800', hex: '15263a'},
+  {name: 'brand-900', hex: '0c151f'},
+  {name: 'tone-50', hex: 'f5f6f7'},
+  {name: 'tone-100', hex: 'ebedef'},
+  {name: 'tone-150', hex: 'e1e4e8'},
+  {name: 'tone-200', hex: 'd3d8de'},
+  {name: 'tone-300', hex: 'bec4cb'},
+  {name: 'tone-400', hex: '8b939c'},
+  {name: 'tone-500', hex: '6c747f'},
+  {name: 'tone-600', hex: '535b65'},
+  {name: 'tone-700', hex: '3f4750'},
+  {name: 'tone-800', hex: '2b323b'},
+  {name: 'tone-850', hex: '1e242c'},
+  {name: 'tone-900', hex: '161b22'},
+  {name: 'tone-950', hex: '0e1116'}
 ] as const;
 
-/** The hue and saturation of the app's main brand color (#277457), which every scheme is measured against. */
-const brandHue = 157,
-  brandSaturation = 0.5;
+/** The main brand color (--brand-700, the header and main buttons), which every scheme is measured against. */
+export const mainBrandColor = '1f3651';
+const brandHue = 213,
+  brandSaturation = 0.44;
 
 export type ColorScheme = {id: string; label: string; description: string; hue: number; saturation: number};
-export const defaultColorSchemeId = 'raptor';
-/** Hues avoid red and gold, which mean "problem" and "warning" throughout the app. */
+export const defaultColorSchemeId = 'navy';
+/** Hues avoid red and amber, which mean "problem" and "warning" throughout the app. */
+const defaultColorScheme: ColorScheme = {
+  id: 'navy',
+  label: 'Official Navy',
+  description: 'The default colors.',
+  hue: brandHue,
+  saturation: 1
+};
 export const colorSchemes: readonly ColorScheme[] = [
-  {id: 'raptor', label: 'R.A.P.T.O.R. Green', description: 'The original colors.', hue: brandHue, saturation: 1},
-  {id: 'navy', label: 'Navy Blue', description: 'Deep blue headers and accents.', hue: 214, saturation: 1},
-  {id: 'teal', label: 'Teal', description: 'Blue-green, close to the original.', hue: 186, saturation: 1},
+  defaultColorScheme,
+  {id: 'green', label: 'R.A.P.T.O.R. Green', description: 'The earlier forest green.', hue: 157, saturation: 1.15},
+  {id: 'teal', label: 'Teal', description: 'Blue-green.', hue: 186, saturation: 1},
   {id: 'slate', label: 'Slate Gray', description: 'Muted, nearly gray.', hue: 212, saturation: 0.25},
   {id: 'purple', label: 'Purple', description: 'Violet headers and accents.', hue: 268, saturation: 0.9}
 ];
 
 export type ColorSchemeChoice = {id: string; custom?: string};
-export const colorSchemeStorageKey = 'raptor-color-scheme-v1';
+/** Version 2 started with the navy default. Version 1 saved the old green default on every start, so it is only
+ * carried over when it holds a scheme someone actually picked. */
+export const colorSchemeStorageKey = 'raptor-color-scheme-v2';
+export const legacyColorSchemeStorageKey = 'raptor-color-scheme-v1';
+
+/** The saved choice: version 2 when present, otherwise a version 1 choice other than the old green default. */
+export function storedColorSchemeChoice(read: (key: string) => string | null): ColorSchemeChoice {
+  const current = read(colorSchemeStorageKey);
+  if (current !== null) return parseColorSchemeChoice(current);
+  const legacy = parseColorSchemeChoice(read(legacyColorSchemeStorageKey));
+  return legacy.id === 'raptor' ? {id: defaultColorSchemeId} : legacy;
+}
 
 type Hsl = {h: number; s: number; l: number};
 function toHsl(hex: string): Hsl {
@@ -142,7 +94,7 @@ function toHex({h, s, l}: Hsl) {
   return `#${channel(0)}${channel(8)}${channel(4)}`;
 }
 
-/** A custom color becomes a scheme with its hue and its saturation relative to the brand color. */
+/** A custom color becomes a scheme with its hue and its saturation relative to the main brand color. */
 export function customColorScheme(color: string): ColorScheme | undefined {
   const hex = /^#?([0-9a-f]{6})$/i.exec(color.trim())?.[1]?.toLowerCase();
   if (!hex) return undefined;
@@ -153,13 +105,13 @@ export function customColorScheme(color: string): ColorScheme | undefined {
   return {
     id: 'custom',
     label: 'Custom',
-    description: hue !== picked && s > 0 ? `Built from #${hex}, moved off red and gold.` : `Built from #${hex}.`,
+    description: hue !== picked && s > 0 ? `Built from #${hex}, moved off red and amber.` : `Built from #${hex}.`,
     hue,
     saturation: Math.max(0, Math.min(1.6, s / brandSaturation))
   };
 }
 
-/** Red and gold mean "problem" and "warning", so brand colors stay between these hues (yellow-green through magenta). */
+/** Red and amber mean "problem" and "warning", so brand colors stay between these hues (yellow-green through magenta). */
 export const allowedHueRange = {from: 70, to: 300} as const;
 /** The hue itself when allowed; otherwise the nearer edge of the allowed range, measured around the color wheel. */
 export function allowedHue(hue: number) {
@@ -171,7 +123,7 @@ export function allowedHue(hue: number) {
   return toFrom <= toTo ? from : to;
 }
 
-/** The color one brand color takes in a scheme: same lightness, the scheme's hue offset, and scaled saturation. */
+/** The color one ramp color takes in a scheme: same lightness, the scheme's hue offset, and scaled saturation. */
 export function schemeColor(scheme: ColorScheme, brand: string) {
   const {h, s, l} = toHsl(brand);
   return toHex({
@@ -181,10 +133,10 @@ export function schemeColor(scheme: ColorScheme, brand: string) {
   });
 }
 
-/** The CSS variables a scheme sets; the original scheme sets none, so the stylesheet's own colors show. */
+/** The CSS variables a scheme sets; the default navy sets none, so the stylesheet's own colors show. */
 export function schemeVariables(scheme: ColorScheme): Record<string, string> {
   if (scheme.id === defaultColorSchemeId) return {};
-  return Object.fromEntries(brandColors.map(brand => [`--rc-${brand}`, schemeColor(scheme, brand)]));
+  return Object.fromEntries(rampColors.map(({name, hex}) => [`--${name}`, schemeColor(scheme, hex)]));
 }
 
 export function resolveColorScheme(choice: ColorSchemeChoice | null | undefined): ColorScheme {
@@ -192,10 +144,10 @@ export function resolveColorScheme(choice: ColorSchemeChoice | null | undefined)
     const custom = customColorScheme(choice.custom);
     if (custom) return custom;
   }
-  return colorSchemes.find(scheme => scheme.id === choice?.id) ?? colorSchemes[0];
+  return colorSchemes.find(scheme => scheme.id === choice?.id) ?? defaultColorScheme;
 }
 
-/** Reads a saved choice; anything unexpected falls back to the original colors. */
+/** Reads a saved choice; anything unexpected falls back to the default navy. */
 export function parseColorSchemeChoice(raw: string | null): ColorSchemeChoice {
   try {
     const value = raw ? (JSON.parse(raw) as {id?: unknown; custom?: unknown}) : null;
@@ -208,14 +160,14 @@ export function parseColorSchemeChoice(raw: string | null): ColorSchemeChoice {
   return {id: defaultColorSchemeId};
 }
 
-/** Applies a scheme to the page by setting (or clearing) the brand color variables on the root element. */
+/** Applies a scheme to the page by setting (or clearing) the ramp color variables on the root element. */
 export function applyColorScheme(
   scheme: ColorScheme,
   root: {style: {setProperty(name: string, value: string): void; removeProperty(name: string): string}}
 ) {
   const variables = schemeVariables(scheme);
-  for (const brand of brandColors) {
-    const name = `--rc-${brand}`,
+  for (const {name: ramp} of rampColors) {
+    const name = `--${ramp}`,
       value = variables[name];
     if (value) root.style.setProperty(name, value);
     else root.style.removeProperty(name);

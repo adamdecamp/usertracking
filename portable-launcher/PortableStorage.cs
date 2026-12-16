@@ -622,8 +622,9 @@ internal sealed partial class PortableStorage : IDisposable
             );
         string manifestPath = Path.Combine(full, SystemDirectoryName, ManifestFilename);
         if (!File.Exists(manifestPath))
-            throw new FileNotFoundException(
-                "The selected folder does not contain an initialized R.A.P.T.O.R. system database."
+            // InvalidDataException, not FileNotFoundException: the launcher adds a stale-Sync hint to the latter.
+            throw new InvalidDataException(
+                "The selected folder does not contain an initialized R.A.P.T.O.R. records file."
             );
         bool manifestCacheHit;
         string manifestText = ReadManifestOptimized(full, manifestPath, out manifestCacheHit);
@@ -1042,7 +1043,7 @@ internal sealed partial class PortableStorage : IDisposable
         string actualHash = Sha256Bytes(bytes);
         if (IsSha256(expectedHash) && !String.Equals(expectedHash, actualHash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException(
-                "The live database failed its SHA-256 integrity check. Full Access is blocked until an operator restores a verified backup."
+                "The records file failed its SHA-256 integrity check. Full Access is blocked until an operator restores a verified backup."
             );
         string text;
         try
@@ -1051,7 +1052,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (DecoderFallbackException)
         {
-            throw new InvalidDataException("The live database is not valid UTF-8 text.");
+            throw new InvalidDataException("The records file is not valid UTF-8 text.");
         }
         Dictionary<string, object> logicalDatabase = ReadDatabaseManifest(root, text);
         string logical = json.Serialize(logicalDatabase);
@@ -1068,7 +1069,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (Exception)
         {
-            throw new InvalidDataException("The database manifest is invalid JSON.");
+            throw new InvalidDataException("The records file is invalid JSON.");
         }
         string storageFormat = stored.ContainsKey("storageFormat")
             ? Convert.ToString(stored["storageFormat"], CultureInfo.InvariantCulture)
@@ -1082,16 +1083,16 @@ internal sealed partial class PortableStorage : IDisposable
             || !stored.ContainsKey("stateHash")
             || !stored.ContainsKey("userCount")
         )
-            throw new InvalidDataException("The sharded database catalog is invalid.");
+            throw new InvalidDataException("The records catalog is invalid.");
         int catalogVersion = Convert.ToInt32(stored["version"], CultureInfo.InvariantCulture);
         if (catalogVersion < 2 || catalogVersion > 7)
-            throw new InvalidDataException("The sharded database catalog uses an unsupported version.");
+            throw new InvalidDataException("The records catalog uses an unsupported version.");
         int expectedTotal = Convert.ToInt32(stored["userCount"], CultureInfo.InvariantCulture);
         if (expectedTotal < 0 || expectedTotal > 100000)
-            throw new InvalidDataException("The sharded database catalog user count is invalid.");
+            throw new InvalidDataException("The records catalog user count is invalid.");
         object[] shardReferences = ObjectArray(stored["userShards"]);
         if (shardReferences.Length > 1000)
-            throw new InvalidDataException("The sharded database catalog exceeds its organization limit.");
+            throw new InvalidDataException("The records catalog exceeds its organization limit.");
         string systemDirectory = Path.Combine(root, SystemDirectoryName),
             shardRoot = Path.Combine(systemDirectory, ManifestShardDirectoryName),
             shardRootPrefix =
@@ -1108,7 +1109,7 @@ internal sealed partial class PortableStorage : IDisposable
                 || !reference.ContainsKey("sha256")
                 || !reference.ContainsKey("records")
             )
-                throw new InvalidDataException("A database organization-shard reference is invalid.");
+                throw new InvalidDataException("A records section reference is invalid.");
             string organization = Convert.ToString(reference["organization"], CultureInfo.InvariantCulture),
                 relative = Convert.ToString(reference["file"], CultureInfo.InvariantCulture),
                 expectedHash = Convert.ToString(reference["sha256"], CultureInfo.InvariantCulture);
@@ -1122,17 +1123,17 @@ internal sealed partial class PortableStorage : IDisposable
                 || expectedRecords < 0
                 || expectedRecords > 100000
             )
-                throw new InvalidDataException("A database organization-shard reference is invalid.");
+                throw new InvalidDataException("A records section reference is invalid.");
             string path = Path.GetFullPath(
                 Path.Combine(systemDirectory, relative.Replace('/', Path.DirectorySeparatorChar))
             );
             if (!path.StartsWith(shardRootPrefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
                 throw new InvalidDataException(
-                    "A required database organization shard is missing or outside managed storage."
+                    "A required records section is missing or outside managed storage."
                 );
             byte[] bytes = ReadAllBytesWithRetry(path, ManifestLimit);
             if (!String.Equals(Sha256Bytes(bytes), expectedHash, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("A database organization shard failed its SHA-256 integrity check.");
+                throw new InvalidDataException("A records section failed its SHA-256 integrity check.");
             Dictionary<string, object> shard;
             try
             {
@@ -1140,7 +1141,7 @@ internal sealed partial class PortableStorage : IDisposable
             }
             catch (Exception)
             {
-                throw new InvalidDataException("A database organization shard contains invalid JSON.");
+                throw new InvalidDataException("A records section contains invalid JSON.");
             }
             if (
                 !shard.ContainsKey("version")
@@ -1154,19 +1155,19 @@ internal sealed partial class PortableStorage : IDisposable
                     StringComparison.OrdinalIgnoreCase
                 )
             )
-                throw new InvalidDataException("A database organization shard has an invalid envelope.");
+                throw new InvalidDataException("A records section has an invalid envelope.");
             object[] shardUsers = ObjectArray(shard["users"]),
                 positions = ObjectArray(shard["positions"]);
             if (shardUsers.Length != expectedRecords || positions.Length != expectedRecords)
                 throw new InvalidDataException(
-                    "A database organization shard record count does not match its catalog."
+                    "The record count in a records section does not match the records catalog."
                 );
             for (int index = 0; index < shardUsers.Length; index++)
             {
                 int position = Convert.ToInt32(positions[index], CultureInfo.InvariantCulture);
                 if (position < 0 || position >= expectedTotal || !seenPositions.Add(position))
                     throw new InvalidDataException(
-                        "A database organization shard contains an invalid or duplicate record position."
+                        "A records section contains an invalid or duplicate record position."
                     );
                 Dictionary<string, object> user = ObjectDictionary(shardUsers[index]);
                 string userOrganization = user.ContainsKey("organization")
@@ -1179,15 +1180,15 @@ internal sealed partial class PortableStorage : IDisposable
                         StringComparison.OrdinalIgnoreCase
                     )
                 )
-                    throw new InvalidDataException("A user record is stored in the wrong organization shard.");
+                    throw new InvalidDataException("A user record is stored in the wrong records section.");
                 positionedUsers.Add(Tuple.Create(position, (object)user));
                 if (positionedUsers.Count > 100000)
-                    throw new InvalidDataException("The database manifest exceeds its user-record limit.");
+                    throw new InvalidDataException("The records file exceeds its user-record limit.");
             }
         }
         if (positionedUsers.Count != expectedTotal)
             throw new InvalidDataException(
-                "The sharded database catalog user count does not match its organization shards."
+                "The records catalog user count does not match its records sections."
             );
         object[] users = positionedUsers.OrderBy(value => value.Item1).Select(value => value.Item2).ToArray();
         var storedLogical = new Dictionary<string, object>
@@ -1220,7 +1221,7 @@ internal sealed partial class PortableStorage : IDisposable
                 StringComparison.OrdinalIgnoreCase
             )
         )
-            throw new InvalidDataException("The sharded database catalog content hash does not match its records.");
+            throw new InvalidDataException("The records catalog content hash does not match its records.");
         return MigrateDatabaseObject(storedLogical);
     }
 
@@ -1266,7 +1267,7 @@ internal sealed partial class PortableStorage : IDisposable
             };
             byte[] bytes = Encoding.UTF8.GetBytes(json.Serialize(envelope));
             if (bytes.LongLength > ManifestLimit)
-                throw new InvalidDataException("A database organization shard exceeds the 50 MB safety limit.");
+                throw new InvalidDataException("A records section exceeds the 50 MB safety limit.");
             string hash = Sha256Bytes(bytes),
                 filename =
                     "org-"
@@ -1280,14 +1281,14 @@ internal sealed partial class PortableStorage : IDisposable
             {
                 if (!String.Equals(TryFileHash(path), hash, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException(
-                        "An existing database organization shard failed its SHA-256 integrity check."
+                        "An existing records section failed its SHA-256 integrity check."
                     );
             }
             else
             {
                 AtomicWrite(path, bytes);
                 if (!String.Equals(TryFileHash(path), hash, StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("A database organization shard failed post-write SHA-256 verification.");
+                    throw new IOException("A records section failed SHA-256 verification after it was written.");
             }
             references.Add(
                 new Dictionary<string, object>
@@ -1314,7 +1315,7 @@ internal sealed partial class PortableStorage : IDisposable
         };
         byte[] catalogBytes = Encoding.UTF8.GetBytes(json.Serialize(catalog));
         if (catalogBytes.LongLength > ManifestLimit)
-            throw new InvalidDataException("The sharded database catalog exceeds the 50 MB safety limit.");
+            throw new InvalidDataException("The records catalog exceeds the 50 MB safety limit.");
         return catalogBytes;
     }
 
@@ -1356,12 +1357,13 @@ internal sealed partial class PortableStorage : IDisposable
         {
             if (allowMissing)
                 return null;
-            throw new FileNotFoundException("The live database integrity checksum is missing.");
+            // InvalidDataException so it reads as a records-integrity problem, not a stale Sync reference.
+            throw new InvalidDataException("The records file integrity checksum is missing.");
         }
         string checksum = ReadText(checksumPath, 1024).Trim();
         Match match = Regex.Match(checksum, "^([a-fA-F0-9]{64})\\s{2}" + Regex.Escape(ManifestFilename) + "$");
         if (!match.Success)
-            throw new InvalidDataException("The live database integrity checksum file is invalid.");
+            throw new InvalidDataException("The records file integrity checksum file is invalid.");
         return match.Groups[1].Value.ToLowerInvariant();
     }
 
@@ -1377,7 +1379,7 @@ internal sealed partial class PortableStorage : IDisposable
         string expectedHash = ReadManifestChecksumHash(manifestPath, allowMissingChecksum);
         if (IsSha256(expectedHash) && !String.Equals(expectedHash, catalogHash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException(
-                "The live database failed its SHA-256 integrity check. Full Access is blocked until an operator restores a verified backup."
+                "The records file failed its SHA-256 integrity check. Full Access is blocked until an operator restores a verified backup."
             );
         string text;
         try
@@ -1386,7 +1388,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (DecoderFallbackException)
         {
-            throw new InvalidDataException("The live database is not valid UTF-8 text.");
+            throw new InvalidDataException("The records file is not valid UTF-8 text.");
         }
         return ReadDatabaseManifest(root, text);
     }
@@ -1505,7 +1507,7 @@ internal sealed partial class PortableStorage : IDisposable
     public string SaveSystemState(string systemId, byte[] bytes)
     {
         if (bytes == null || bytes.LongLength <= 0 || bytes.LongLength > ManifestLimit * 2)
-            throw new InvalidDataException("The combined database commit is empty or exceeds the 100 MB safety limit.");
+            throw new InvalidDataException("The combined records save is empty or exceeds the 100 MB safety limit.");
         Dictionary<string, object> envelope;
         try
         {
@@ -1513,10 +1515,10 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (Exception)
         {
-            throw new InvalidDataException("The combined database commit is invalid JSON.");
+            throw new InvalidDataException("The combined records save is invalid JSON.");
         }
         if (!envelope.ContainsKey("database") || !envelope.ContainsKey("csv"))
-            throw new InvalidDataException("The combined database commit is missing its database or CSV backup.");
+            throw new InvalidDataException("The combined records save is missing its records or CSV backup.");
         Dictionary<string, object> database = ObjectDictionary(envelope["database"]);
         ValidateDatabaseObject(database);
         lock (RootLock(systemId))
@@ -1528,7 +1530,7 @@ internal sealed partial class PortableStorage : IDisposable
                 string sharedManifest = SystemFile(Root(systemId), ManifestFilename);
                 if (File.Exists(sharedManifest))
                     throw new InvalidDataException(
-                        "The local workspace has not been initialized from the verified shared master database. Reopen the mapped system before saving changes."
+                        "The local copy has not been initialized from the verified records in the system folder. Reopen the mapped system before saving changes."
                     );
                 WriteLocalWorkspaceState(
                     workspaceRoot,
@@ -1546,7 +1548,7 @@ internal sealed partial class PortableStorage : IDisposable
             }
             if (state == null || !IsSha256(state.BaseSharedSha256))
                 throw new InvalidDataException(
-                    "The local workspace has not been initialized from a verified shared master database."
+                    "The local copy has not been initialized from verified records in the system folder."
                 );
             string stateHash = StateHash(database),
                 existingHash = null;
@@ -1592,7 +1594,7 @@ internal sealed partial class PortableStorage : IDisposable
     private string SaveSharedSystemState(string systemId, byte[] bytes)
     {
         if (bytes == null || bytes.LongLength <= 0 || bytes.LongLength > ManifestLimit * 2)
-            throw new InvalidDataException("The combined database commit is empty or exceeds the 100 MB safety limit.");
+            throw new InvalidDataException("The combined records save is empty or exceeds the 100 MB safety limit.");
         Dictionary<string, object> envelope;
         try
         {
@@ -1600,10 +1602,10 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (Exception)
         {
-            throw new InvalidDataException("The combined database commit is invalid JSON.");
+            throw new InvalidDataException("The combined records save is invalid JSON.");
         }
         if (!envelope.ContainsKey("database") || !envelope.ContainsKey("csv"))
-            throw new InvalidDataException("The combined database commit is missing its database or CSV backup.");
+            throw new InvalidDataException("The combined records save is missing its records or CSV backup.");
         Dictionary<string, object> database = ObjectDictionary(envelope["database"]);
         string csv = Convert.ToString(envelope["csv"], CultureInfo.InvariantCulture) ?? "";
         byte[] csvBytes = Encoding.UTF8.GetBytes(csv);
@@ -1671,7 +1673,7 @@ internal sealed partial class PortableStorage : IDisposable
     public string PublishWorkspace(string systemId, byte[] bytes)
     {
         if (bytes == null || bytes.LongLength <= 0 || bytes.LongLength > ManifestLimit * 2)
-            throw new InvalidDataException("The combined database commit is empty or exceeds the 100 MB safety limit.");
+            throw new InvalidDataException("The Commit request is empty or exceeds the 100 MB safety limit.");
         Dictionary<string, object> requestEnvelope;
         try
         {
@@ -1679,10 +1681,10 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (Exception)
         {
-            throw new InvalidDataException("The combined database commit is invalid JSON.");
+            throw new InvalidDataException("The Commit request is invalid JSON.");
         }
         if (!requestEnvelope.ContainsKey("database") || !requestEnvelope.ContainsKey("csv"))
-            throw new InvalidDataException("The combined database commit is missing its database or CSV backup.");
+            throw new InvalidDataException("The Commit request is missing its records or CSV backup.");
         Dictionary<string, object> requestedDatabase = ObjectDictionary(requestEnvelope["database"]);
         ValidateDatabaseObject(requestedDatabase);
         string requestedStateHash = StateHash(requestedDatabase),
@@ -1725,7 +1727,8 @@ internal sealed partial class PortableStorage : IDisposable
             && !pendingEvidence
             && !interruptedPublication
             && !interruptedFileOperation
-            && !unindexedAssociatedEvidence;
+            && !unindexedAssociatedEvidence
+            && !ChangedRecordedEvidencePending(initialWorkspaceRoot);
         if (!databaseChangePending && evidenceFastPath)
         {
             CompleteLocalWorkspaceReview(workspaceReview);
@@ -1762,6 +1765,9 @@ internal sealed partial class PortableStorage : IDisposable
         var hashCache = new PublicationHashCache();
         var preparationWarnings = new List<string>();
         var isolatedEvidenceFilenames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Recorded artifacts whose local file differs from the record. They stay as recorded,
+        // the files stay local and unpublished, and the later checks pass them by.
+        var skips = new ChangedEvidenceSkips();
         int compressedForPublication = 0;
         Dictionary<string, string> renamedPdfs = evidenceFastPath
             ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -1771,6 +1777,7 @@ internal sealed partial class PortableStorage : IDisposable
                 hashCache,
                 preparationWarnings,
                 isolatedEvidenceFilenames,
+                skips,
                 out compressedForPublication
             );
         requestEnvelope["csv"] = PublicationCsvFilenames(
@@ -1792,7 +1799,7 @@ internal sealed partial class PortableStorage : IDisposable
             MigrateLegacyRetainedEvidence(systemId, workspaceRoot);
             LocalWorkspaceState state = ReadLocalWorkspaceState(workspaceRoot);
             if (state == null)
-                throw new InvalidDataException("The local workspace state is missing.");
+                throw new InvalidDataException("The local copy state is missing.");
             string currentSharedHash = File.Exists(sharedManifest)
                 ? ReadManifestChecksumHash(sharedManifest, false)
                 : AbsentSharedManifestHash;
@@ -1847,9 +1854,14 @@ internal sealed partial class PortableStorage : IDisposable
                 }
                 if (!source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (associatedPaths.Contains(relative))
+                    // A recorded PDF whose local file no longer matches the record was skipped
+                    // (left as recorded, warned and audited), even when R.A.P.T.O.R. registered
+                    // it itself: it stays here unpublished as a deferred local PDF rather than
+                    // failing every Commit.
+                    bool skippedSource = skips.Sources.Contains(Path.GetFullPath(source));
+                    if (associatedPaths.Contains(relative) && !skippedSource)
                         throw new InvalidDataException(
-                            "A locally associated evidence PDF must be compressed before publication: "
+                            "A locally associated evidence PDF must be compressed before Commit: "
                                 + Path.GetFileName(source)
                         );
                     deferredLocalPdfs++;
@@ -1857,7 +1869,7 @@ internal sealed partial class PortableStorage : IDisposable
                 }
                 if (!String.Equals(hashCache.Container(source), hash, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException(
-                        "A locally prepared evidence file changed before publication. The local session was preserved."
+                        "A locally prepared evidence file changed before Commit. The local changes were preserved."
                     );
                 relative = CanonicalPublicationRelative(requestedDatabase, relative, Path.GetFileName(source));
                 PublicationEvidence publication = PreparePublicationDestination(
@@ -1901,9 +1913,12 @@ internal sealed partial class PortableStorage : IDisposable
                         continue;
                     if (localFile.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (associatedPaths.Contains(relative))
+                        if (
+                            associatedPaths.Contains(relative)
+                            && !skips.Sources.Contains(Path.GetFullPath(localFile))
+                        )
                             throw new InvalidDataException(
-                                "A locally associated evidence PDF must be compressed before publication: "
+                                "A locally associated evidence PDF must be compressed before Commit: "
                                     + Path.GetFileName(localFile)
                             );
                         deferredLocalPdfs++;
@@ -1925,7 +1940,7 @@ internal sealed partial class PortableStorage : IDisposable
                     string sourceHash = hashCache.Container(localFile);
                     if (!IsSha256(sourceHash))
                         throw new IOException(
-                            "A locally staged evidence file failed SHA-256 verification before publication."
+                            "A locally staged evidence file failed SHA-256 verification before Commit."
                         );
                     staged.Add(PreparePublicationDestination(sharedRoot, localFile, relative, sourceHash, hashCache));
                 }
@@ -1952,6 +1967,8 @@ internal sealed partial class PortableStorage : IDisposable
                 })
                 .Concat(staged)
                 .ToArray();
+            // A skipped artifact may still be pointed at an already-published copy of its
+            // recorded version (same PDF SHA-256); its changed local file stays unpublished.
             ReconcilePublicationReferences(requestedDatabase, references, reconciledNames);
             requestEnvelope["csv"] = PublicationCsvFilenames(
                 Convert.ToString(requestEnvelope["csv"], CultureInfo.InvariantCulture) ?? "",
@@ -1976,7 +1993,7 @@ internal sealed partial class PortableStorage : IDisposable
                     );
                 if (!manifestAlreadyCommitted)
                     throw new InvalidDataException(
-                        "The shared master database changed during this session. No local records were published. Reopen the system and reconcile the newer shared copy before retrying."
+                        "The records file in the system folder changed during this session. No local records were committed. Reopen the system and reconcile the newer records in the system folder before retrying."
                     );
             }
             WritePublicationJournal(workspaceRoot, "prepared", state.BaseSharedSha256, requestedStateHash, staged, 0);
@@ -2021,7 +2038,7 @@ internal sealed partial class PortableStorage : IDisposable
             if (publicationFailures.Count > 0)
                 throw new IOException(
                     publicationFailures.Count.ToString(CultureInfo.InvariantCulture)
-                        + " organization-scoped evidence publication action(s) failed while independent files continued: "
+                        + " organization-scoped evidence Commit action(s) failed while independent files continued: "
                         + String.Join("; ", publicationFailures.Take(20))
                 );
             WritePublicationJournal(
@@ -2072,7 +2089,10 @@ internal sealed partial class PortableStorage : IDisposable
                 ObjectDictionary(json.DeserializeObject(json.Serialize(requestedDatabase))),
                 publishedHash
             );
-            var completionErrors = new List<string>(preparationWarnings);
+            // Changed-file warnings come first so they are never cut from a shortened list.
+            var completionErrors = new List<string>(skips.Warnings);
+            completionErrors.AddRange(preparationWarnings);
+            completionErrors.AddRange(AuditChangedRecordedEvidence(systemId, skips));
             int completedFiles = 0,
                 finalizationProcessed = 0;
             foreach (PublicationEvidence item in staged)
@@ -2081,7 +2101,7 @@ internal sealed partial class PortableStorage : IDisposable
                 {
                     if (!File.Exists(item.Source))
                         throw new FileNotFoundException(
-                            "The verified local publication copy was no longer available for transfer to Complete.",
+                            "The verified local Commit copy was no longer available for transfer to Complete.",
                             item.Source
                         );
                     string relative = Relative(workspaceRoot, item.Source);
@@ -2094,7 +2114,7 @@ internal sealed partial class PortableStorage : IDisposable
                         || !String.Equals(parts[0], "Organizations", StringComparison.OrdinalIgnoreCase)
                     )
                         throw new InvalidDataException(
-                            "The verified local publication copy was outside its organization workspace and could not be transferred to Complete."
+                            "The verified local Commit copy was outside its organization folder and could not be transferred to Complete."
                         );
                     string organization = parts[1],
                         completeRoot = Path.Combine(
@@ -2216,6 +2236,8 @@ internal sealed partial class PortableStorage : IDisposable
                     SystemFile(workspaceRoot, LocalWorkspaceEvidenceRecoveryMarkerFilename),
                     Encoding.ASCII.GetBytes("2" + Environment.NewLine)
                 );
+            if (!evidenceFastPath)
+                UpdateChangedRecordedEvidenceMarker(workspaceRoot, skips);
             DeletePublicationJournal(workspaceRoot);
             CompleteLocalWorkspaceReview(workspaceReview);
             Dictionary<string, object> result = ObjectDictionary(json.DeserializeObject(resultText));
@@ -2256,11 +2278,11 @@ internal sealed partial class PortableStorage : IDisposable
             && String.Equals(publicationParts[0], "Organizations", StringComparison.OrdinalIgnoreCase)
         )
             throw new InvalidDataException(
-                "Evidence cannot be published at an organization root. Associate it with a user and document type through Sync so it can be routed directly to its final shared folder."
+                "Evidence cannot be committed to an organization root. Associate it with a user and document type through Sync so Commit can route it directly to its final location in the system folder."
             );
         string validationError;
         if (!TryValidateEvidenceFile(source, out validationError))
-            throw new InvalidDataException("A locally staged publication ZIP failed validation: " + validationError);
+            throw new InvalidDataException("A locally staged Commit ZIP failed validation: " + validationError);
         var item = new PublicationEvidence
         {
             Source = source,
@@ -2407,7 +2429,7 @@ internal sealed partial class PortableStorage : IDisposable
                 if (match == null)
                 {
                     if (matches.Any(item => item.Source != null))
-                        throw new InvalidDataException("A recorded local ZIP changed before publication: " + filename);
+                        throw new InvalidDataException("A recorded local ZIP changed before Commit: " + filename);
                     continue;
                 }
                 string resolvedName = Path.GetFileName(match.Relative);
@@ -2589,7 +2611,7 @@ internal sealed partial class PortableStorage : IDisposable
         string manifestPath = SystemFile(Root(systemId), ManifestFilename),
             directory = SupportDirectory(Root(systemId), "backup");
         if (!File.Exists(manifestPath))
-            throw new FileNotFoundException("The current database manifest is missing.");
+            throw new FileNotFoundException("The current records file is missing.");
         string fullyVerifiedCatalogHash;
         Dictionary<string, object> manifestDatabase = ReadManifestFullyVerified(
             Root(systemId),
@@ -2625,19 +2647,19 @@ internal sealed partial class PortableStorage : IDisposable
             backupRebuilt = true;
             if (!TryLatestVerifiedSnapshot(directory, logicalSystemId, out latest, out envelope, rejectedBackups))
                 throw new InvalidDataException(
-                    "A replacement backup could not be verified after the live database and audit chain passed integrity checks."
+                    "A replacement backup could not be verified after the records file and audit chain passed integrity checks."
                 );
         }
         if (!hasVerifiedBackup && !backupRebuilt && manifestSha256 == null)
             throw new FileNotFoundException(
-                "No verified backup snapshot is available. The live database checksum cannot be initialized safely without a matching verified backup."
+                "No verified backup snapshot is available. The checksum for the records file cannot be initialized safely without a matching verified backup."
             );
         Dictionary<string, object> database = ObjectDictionary(envelope["database"]);
         if (manifestSha256 == null)
         {
             if (!String.Equals(StateHash(manifestDatabase), StateHash(database), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException(
-                    "The live database has no integrity checksum and does not match the newest verified backup. Full Access is blocked until an operator restores a verified backup."
+                    "The records file has no integrity checksum and does not match the newest verified backup. Full Access is blocked until an operator restores a verified backup."
                 );
             manifestSha256 = fullyVerifiedCatalogHash;
             WriteManifestChecksum(manifestPath, manifestSha256);
@@ -2667,7 +2689,7 @@ internal sealed partial class PortableStorage : IDisposable
                     )
                 )
                     throw new InvalidDataException(
-                        "The shared master database changed after this computer created its local working copy. The earlier workspace predates safe cross-computer reconciliation, so publishing remains blocked. Preserve or discard that local session before continuing."
+                        "The records file in the system folder changed after this computer created its local copy. The earlier workspace predates safe cross-computer reconciliation, so Commit remains blocked. Preserve or discard those local changes before continuing."
                     );
                 Dictionary<string, object> latestSharedDatabase = ObjectDictionary(
                     json.DeserializeObject(json.Serialize(manifestDatabase))
@@ -2695,7 +2717,7 @@ internal sealed partial class PortableStorage : IDisposable
                 ? ""
                 : (
                     backupRebuilt
-                        ? "The backup set contained no usable snapshot. A new verified backup was created from the checksum-verified live database after the audit chain passed."
+                        ? "The backup set contained no usable snapshot. A new checked backup was made from the checked records after the audit log passed its check."
                         : rejectedBackups.Count.ToString(CultureInfo.InvariantCulture)
                             + " newer or invalid backup snapshot(s) were skipped; the newest valid verified backup was used."
                 );
@@ -6266,7 +6288,7 @@ internal sealed partial class PortableStorage : IDisposable
             string normalized = Relative(root, source);
             if (!IsLocalWorkspaceRoot(systemId, root))
                 throw new InvalidOperationException(
-                    "Loose PDFs are compressed only in the protected local workspace. Shared-drive evidence is never modified by the compression workflow."
+                    "Loose PDFs are compressed only in the protected local copy. Evidence in the system folder is never modified by the compression workflow."
                 );
             if (ContainsManagedStorageDirectory(normalized))
                 throw new InvalidDataException("Only active evidence files can be compressed.");
@@ -6444,7 +6466,7 @@ internal sealed partial class PortableStorage : IDisposable
                 )
             )
                 throw new IOException(
-                    "The locally compressed evidence failed verification after transfer to the shared folder. The source PDF was preserved."
+                    "The locally compressed evidence failed verification after transfer to its folder in the local copy. The source PDF was preserved."
                 );
             string transaction = BeginTransaction(
                 root,
@@ -6506,7 +6528,7 @@ internal sealed partial class PortableStorage : IDisposable
             )
         )
             throw new InvalidOperationException(
-                "Compressed source PDFs may be removed only from the protected local workspace."
+                "Compressed source PDFs may be removed only from the protected local copy."
             );
         string validationError;
         if (
@@ -6909,12 +6931,12 @@ internal sealed partial class PortableStorage : IDisposable
             {
                 string workspace = LocalWorkspaceRoot(systemId),
                     path = Path.Combine(SupportDirectory(workspace, ErrorReportsDirectoryName), dailyName),
-                    warning = "Error-report shared-folder fallback: " + CleanLine(sharedError.Message, 500) + "\r\n";
+                    warning = "Error-report system-folder fallback: " + CleanLine(sharedError.Message, 500) + "\r\n";
                 AppendErrorReportBytes(path, Encoding.UTF8.GetBytes(warning + entry));
                 return json.Serialize(
                     new Dictionary<string, object>
                     {
-                        { "saved", "Protected Local Workspace/System/" + ErrorReportsDirectoryName + "/" + dailyName },
+                        { "saved", "Protected Local Copy/System/" + ErrorReportsDirectoryName + "/" + dailyName },
                         { "localFallback", true },
                     }
                 );
@@ -8140,7 +8162,7 @@ internal sealed partial class PortableStorage : IDisposable
     private static void WriteManifestChecksum(string manifestPath, string hash)
     {
         if (String.IsNullOrWhiteSpace(hash) || !Regex.IsMatch(hash, "^[a-fA-F0-9]{64}$"))
-            throw new InvalidDataException("The database manifest SHA-256 value is invalid.");
+            throw new InvalidDataException("The records file SHA-256 value is invalid.");
         AtomicWrite(manifestPath + ".sha256", Encoding.ASCII.GetBytes(ManifestChecksumText(hash)));
     }
 
@@ -8152,7 +8174,7 @@ internal sealed partial class PortableStorage : IDisposable
         string actual = Sha256Bytes(ReadAllBytesWithRetry(manifestPath, ManifestLimit));
         if (!String.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException(
-                "The live database failed its SHA-256 integrity check. Full Access is blocked until an operator restores a verified backup."
+                "The records file failed its SHA-256 integrity check. Full Access is blocked until an operator restores a verified backup."
             );
         return actual;
     }
@@ -8160,7 +8182,7 @@ internal sealed partial class PortableStorage : IDisposable
     private Dictionary<string, object> ValidateDatabase(string text)
     {
         if (Encoding.UTF8.GetByteCount(text) > ManifestLimit)
-            throw new InvalidDataException("The database manifest exceeds the 50 MB safety limit.");
+            throw new InvalidDataException("The records file exceeds the 50 MB safety limit.");
         Dictionary<string, object> value;
         try
         {
@@ -8168,7 +8190,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (Exception)
         {
-            throw new InvalidDataException("The database manifest is invalid JSON.");
+            throw new InvalidDataException("The records file is invalid JSON.");
         }
         return MigrateDatabaseObject(value);
     }
@@ -8181,7 +8203,7 @@ internal sealed partial class PortableStorage : IDisposable
         if (version == 1)
         {
             if (!value.ContainsKey("systems") || !value.ContainsKey("users"))
-                throw new InvalidDataException("The database manifest format is invalid.");
+                throw new InvalidDataException("The records file format is invalid.");
             value["version"] = 2;
             version = 2;
         }
@@ -8250,22 +8272,22 @@ internal sealed partial class PortableStorage : IDisposable
             || !value.ContainsKey("recognitionAliases")
         )
             throw new InvalidDataException(
-                "The database manifest format is invalid or uses a newer unsupported schema."
+                "The records file format is invalid or uses a newer unsupported schema."
             );
-        string minimumVersion = RequiredBoundedString(value, "minimumApplicationVersion", 40, false, "database"),
-            lastWriterVersion = RequiredBoundedString(value, "lastWriterVersion", 40, false, "database");
+        string minimumVersion = RequiredBoundedString(value, "minimumApplicationVersion", 40, false, "records file"),
+            lastWriterVersion = RequiredBoundedString(value, "lastWriterVersion", 40, false, "records file");
         if (CompareApplicationVersions(minimumVersion, CurrentApplicationVersion) > 0)
             throw new InvalidDataException(
-                "This shared system requires R.A.P.T.O.R. "
+                "This system requires R.A.P.T.O.R. "
                     + CleanLine(minimumVersion, 40)
                     + " or newer. Install the current approved release before opening this system."
             );
         if (!ValidApplicationVersion(lastWriterVersion))
-            throw new InvalidDataException("The database manifest contains an invalid writer version.");
+            throw new InvalidDataException("The records file contains an invalid writer version.");
         object[] systems = ObjectArray(value["systems"]),
             users = ObjectArray(value["users"]);
         if (systems.Length > 1000 || users.Length > 100000)
-            throw new InvalidDataException("The database manifest exceeds its record limits.");
+            throw new InvalidDataException("The records file exceeds its record limits.");
         var systemIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (object raw in systems)
         {
@@ -8282,7 +8304,7 @@ internal sealed partial class PortableStorage : IDisposable
             ValidateSystemOrganizationNoticePolicies(system);
             if (!systemIds.Add(id))
                 throw new InvalidDataException(
-                    "The database contains a duplicate system ID: " + CleanLine(id, 100) + "."
+                    "The records file contains a duplicate system ID: " + CleanLine(id, 100) + "."
                 );
             if (String.IsNullOrWhiteSpace(name))
                 throw new InvalidDataException("A system name cannot be blank.");
@@ -8320,7 +8342,7 @@ internal sealed partial class PortableStorage : IDisposable
                 systemId = RequiredBoundedString(user, "systemId", 100, false, "user");
             if (!userIds.Add(id))
                 throw new InvalidDataException(
-                    "The database contains a duplicate user ID: " + CleanLine(id, 100) + "."
+                    "The records file contains a duplicate user ID: " + CleanLine(id, 100) + "."
                 );
             if (!systemIds.Contains(systemId))
                 throw new InvalidDataException("A user references an unknown information system.");
@@ -8354,7 +8376,7 @@ internal sealed partial class PortableStorage : IDisposable
             ValidateUserComplianceLog(user);
             ValidateUserTrainingCompletions(user);
         }
-        object[] aliases = RequiredArray(value, "recognitionAliases", 100000, "database");
+        object[] aliases = RequiredArray(value, "recognitionAliases", 100000, "records file");
         var aliasIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (object raw in aliases)
         {
@@ -8394,14 +8416,18 @@ internal sealed partial class PortableStorage : IDisposable
     {
         object raw;
         if (!record.TryGetValue(key, out raw) || !(raw is string))
-            throw new InvalidDataException("A " + label + " record has an invalid " + key + " field.");
+            throw new InvalidDataException(
+                (label == "records file" ? "The records file" : "A " + label + " record") + " has an invalid " + key + " field."
+            );
         string value = (string)raw;
         if (
             value.Length > maximum
             || value.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0
             || (!allowEmpty && String.IsNullOrWhiteSpace(value))
         )
-            throw new InvalidDataException("A " + label + " record has an invalid " + key + " field.");
+            throw new InvalidDataException(
+                (label == "records file" ? "The records file" : "A " + label + " record") + " has an invalid " + key + " field."
+            );
         return value;
     }
 
@@ -8427,10 +8453,14 @@ internal sealed partial class PortableStorage : IDisposable
     {
         object raw;
         if (!record.TryGetValue(key, out raw))
-            throw new InvalidDataException("A " + label + " record is missing " + key + ".");
+            throw new InvalidDataException(
+                (label == "records file" ? "The records file" : "A " + label + " record") + " is missing " + key + "."
+            );
         object[] values = ObjectArray(raw);
         if (values.Length > maximum)
-            throw new InvalidDataException("A " + label + " record exceeds the " + key + " limit.");
+            throw new InvalidDataException(
+                (label == "records file" ? "The records file" : "A " + label + " record") + " exceeds the " + key + " limit."
+            );
         return values;
     }
 
@@ -8452,24 +8482,24 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static void ValidateArtifactRecord(Dictionary<string, object> artifact)
     {
-        RequiredBoundedString(artifact, "kind", 100, false, "artifact");
-        string filename = RequiredBoundedString(artifact, "filename", 500, false, "artifact");
-        string hash = OptionalBoundedString(artifact, "sha256", 64, "artifact"),
-            path = OptionalBoundedString(artifact, "path", 32767, "artifact"),
-            source = OptionalBoundedString(artifact, "source", 30, "artifact");
-        OptionalBoundedString(artifact, "storedAt", 50, "artifact");
-        OptionalBoundedString(artifact, "storedBy", 500, "artifact");
-        OptionalBoundedString(artifact, "recognitionAliasId", 100, "artifact");
+        RequiredBoundedString(artifact, "kind", 100, false, "Document");
+        string filename = RequiredBoundedString(artifact, "filename", 500, false, "Document");
+        string hash = OptionalBoundedString(artifact, "sha256", 64, "Document"),
+            path = OptionalBoundedString(artifact, "path", 32767, "Document"),
+            source = OptionalBoundedString(artifact, "source", 30, "Document");
+        OptionalBoundedString(artifact, "storedAt", 50, "Document");
+        OptionalBoundedString(artifact, "storedBy", 500, "Document");
+        OptionalBoundedString(artifact, "recognitionAliasId", 100, "Document");
         if (artifact.ContainsKey("recognitionReviewRequired"))
-            RequiredBoolean(artifact, "recognitionReviewRequired", "artifact");
+            RequiredBoolean(artifact, "recognitionReviewRequired", "Document");
         if (
             !String.Equals(filename, Path.GetFileName(filename), StringComparison.Ordinal)
             || filename == "."
             || filename == ".."
         )
-            throw new InvalidDataException("An artifact contains an invalid stored filename.");
+            throw new InvalidDataException("A Document record contains an invalid stored filename.");
         if (hash != null && !IsSha256(hash))
-            throw new InvalidDataException("An artifact contains an invalid SHA-256 value.");
+            throw new InvalidDataException("A Document record contains an invalid SHA-256 value.");
         if (
             path != null
             && (
@@ -8479,9 +8509,9 @@ internal sealed partial class PortableStorage : IDisposable
                     .Any(part => part == "." || part == "..")
             )
         )
-            throw new InvalidDataException("An artifact contains an invalid stored path.");
+            throw new InvalidDataException("A Document record contains an invalid stored path.");
         if (source != null && source != "Manual Add" && source != "Manual Update" && source != "Sync")
-            throw new InvalidDataException("An artifact contains an unsupported source.");
+            throw new InvalidDataException("A Document record contains an unsupported source.");
     }
 
     private static void ValidateChangeRecord(Dictionary<string, object> change)
@@ -8651,7 +8681,7 @@ internal sealed partial class PortableStorage : IDisposable
                 info.Refresh();
                 if (!info.Exists)
                     throw new FileNotFoundException(
-                        "A published evidence file disappeared before its publication receipt was recorded.",
+                        "A committed evidence file disappeared before its Commit receipt was recorded.",
                         item.Destination
                     );
                 string relative = item.Relative.Replace('\\', '/');
@@ -9042,16 +9072,16 @@ internal sealed partial class PortableStorage : IDisposable
         string path = LocalWorkspaceManifestPath(workspaceRoot),
             checksumPath = path + ".sha256";
         if (!File.Exists(path) || !File.Exists(checksumPath))
-            throw new FileNotFoundException("The local working database is missing or incomplete.");
+            throw new FileNotFoundException("The local copy is missing or incomplete.");
         byte[] bytes = File.ReadAllBytes(path);
         if (bytes.LongLength <= 0 || bytes.LongLength > ManifestLimit * 2)
             throw new InvalidDataException(
-                "The protected local working database is empty or exceeds the safety limit."
+                "The protected local copy is empty or exceeds the safety limit."
             );
         string expected = ReadText(checksumPath, 1024).Trim(),
             actual = Sha256Bytes(bytes);
         if (!IsSha256(expected) || !String.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("The local working database failed its SHA-256 integrity check.");
+            throw new InvalidDataException("The local copy failed its SHA-256 integrity check.");
         string text = ReadProtectedLocalJsonBytes(bytes, "workspace-database", ManifestLimit);
         return ValidateDatabase(text);
     }
@@ -9068,7 +9098,7 @@ internal sealed partial class PortableStorage : IDisposable
         database["updated"] = now;
         string clear = json.Serialize(database);
         if (Encoding.UTF8.GetByteCount(clear) > ManifestLimit)
-            throw new InvalidDataException("The local working database exceeds the 50 MB safety limit.");
+            throw new InvalidDataException("The local copy exceeds the 50 MB safety limit.");
         LocalWorkspaceState previous = ReadLocalWorkspaceState(workspaceRoot);
         LocalWorkspaceState writing =
             previous
@@ -9157,7 +9187,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (Exception)
         {
-            throw new InvalidDataException("A protected local workspace record has an invalid envelope.");
+            throw new InvalidDataException("A protected local copy file has an invalid envelope.");
         }
         if (
             !envelope.ContainsKey("version")
@@ -9173,7 +9203,7 @@ internal sealed partial class PortableStorage : IDisposable
                 StringComparison.Ordinal
             )
         )
-            throw new InvalidDataException("A protected local workspace record uses an invalid protection context.");
+            throw new InvalidDataException("A protected local copy file uses an invalid protection context.");
         byte[] protectedBytes,
             clear;
         try
@@ -9190,13 +9220,13 @@ internal sealed partial class PortableStorage : IDisposable
         catch (Exception error)
         {
             throw new InvalidDataException(
-                "The protected local workspace record could not be decrypted for the current Windows user. "
+                "The protected local copy file could not be decrypted for the current Windows user. "
                     + CleanLine(error.Message, 200)
             );
         }
         if (clear.LongLength <= 0 || clear.LongLength > clearLimit)
             throw new InvalidDataException(
-                "The protected local workspace record is empty or exceeds its safety limit."
+                "The protected local copy file is empty or exceeds its safety limit."
             );
         try
         {
@@ -9204,7 +9234,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (DecoderFallbackException)
         {
-            throw new InvalidDataException("The protected local workspace record is not valid UTF-8 JSON.");
+            throw new InvalidDataException("The protected local copy file is not valid UTF-8 text.");
         }
     }
 
@@ -9213,7 +9243,7 @@ internal sealed partial class PortableStorage : IDisposable
         SecurityIdentifier current = WindowsIdentity.GetCurrent().User;
         if (current == null)
             throw new UnauthorizedAccessException(
-                "The active Windows identity has no security identifier for local workspace protection."
+                "The active Windows account has no security identifier for local copy protection."
             );
         var security = new DirectorySecurity();
         security.SetAccessRuleProtection(true, false);
@@ -9276,6 +9306,7 @@ internal sealed partial class PortableStorage : IDisposable
         PublicationHashCache hashCache,
         List<string> warnings,
         HashSet<string> isolatedEvidenceFilenames,
+        ChangedEvidenceSkips skips,
         out int compressed
     )
     {
@@ -9338,66 +9369,58 @@ internal sealed partial class PortableStorage : IDisposable
                     string zipCanonical = canonical.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
                             ? canonical
                             : canonical + ".zip",
-                        lookup = String.IsNullOrWhiteSpace(previous) ? canonical : previous,
-                        source = FindLocalPublicationSource(root, organization, filename, expected);
-                    Dictionary<string, object> mapped;
+                        lookup = String.IsNullOrWhiteSpace(previous) ? canonical : previous;
+                    LocalPublicationSource found = FindLocalPublicationSource(root, organization, filename, expected);
                     // Prefer a newly staged Incoming copy over an older Published Evidence
                     // receipt. This lets an idempotent Session Commit verify and drain a
                     // duplicate that was added after the original evidence was published.
-                    if (String.IsNullOrWhiteSpace(source) && records.TryGetValue(zipCanonical, out mapped))
-                    {
-                        string candidate = SafeRelativePath(
-                            root,
-                            Convert.ToString(mapped["localPath"], CultureInfo.InvariantCulture)
-                        );
-                        if (
-                            Convert.ToBoolean(mapped["pending"], CultureInfo.InvariantCulture)
-                            || !IsFinalCompleteLocalEvidencePath(root, candidate)
-                        )
-                            source = candidate;
-                    }
-                    else if (String.IsNullOrWhiteSpace(source) && records.TryGetValue(lookup, out mapped))
-                    {
-                        string candidate = SafeRelativePath(
-                            root,
-                            Convert.ToString(mapped["localPath"], CultureInfo.InvariantCulture)
-                        );
-                        if (
-                            Convert.ToBoolean(mapped["pending"], CultureInfo.InvariantCulture)
-                            || !IsFinalCompleteLocalEvidencePath(root, candidate)
-                        )
-                            source = candidate;
-                    }
-                    else if (String.IsNullOrWhiteSpace(source))
-                        source = SafeRelativePath(root, lookup);
+                    string source = found.Path ?? MappedPublicationSource(records, root, zipCanonical, lookup);
                     if (String.IsNullOrWhiteSpace(source) || !File.Exists(source))
-                        continue;
-                    string sourceExpectedHash =
-                        source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && recordedZip
-                            ? hashCache.Container(source)
-                        : source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? hashCache.Pdf(source)
-                        : hashCache.Container(source);
-                    bool expectedMatches =
-                        !IsSha256(expected)
-                        || String.Equals(expected, sourceExpectedHash, StringComparison.OrdinalIgnoreCase);
-                    if (!expectedMatches && recordedZip && source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                     {
-                        Dictionary<string, object> receipt;
-                        string incomingPdfHash = hashCache.Pdf(source);
-                        expectedMatches =
-                            records.TryGetValue(zipCanonical, out receipt)
-                            && !Convert.ToBoolean(receipt["pending"], CultureInfo.InvariantCulture)
-                            && receipt.ContainsKey("pdfSha256")
-                            && String.Equals(
-                                incomingPdfHash,
-                                Convert.ToString(receipt["pdfSha256"], CultureInfo.InvariantCulture),
-                                StringComparison.OrdinalIgnoreCase
-                            );
+                        if (found.SameNamedFilesDiffer)
+                            SkipChangedRecordedEvidence(organization, filename, found, null, skips);
+                        continue;
+                    }
+                    bool expectedMatches = RecordedPublicationSourceMatches(
+                        source,
+                        expected,
+                        recordedZip,
+                        zipCanonical,
+                        records,
+                        hashCache
+                    );
+                    if (!expectedMatches && found.Path != null)
+                    {
+                        // The only same-named file differs from the record; a mapped copy
+                        // or the recorded location may still hold the recorded version.
+                        string mappedSource = TryMappedPublicationSource(records, root, zipCanonical, lookup);
+                        if (
+                            !String.IsNullOrWhiteSpace(mappedSource)
+                            && !String.Equals(mappedSource, source, StringComparison.OrdinalIgnoreCase)
+                            && File.Exists(mappedSource)
+                            && RecordedPublicationSourceMatches(
+                                mappedSource,
+                                expected,
+                                recordedZip,
+                                zipCanonical,
+                                records,
+                                hashCache
+                            )
+                        )
+                        {
+                            // The differing same-named file stays local and unpublished.
+                            skips.Sources.Add(Path.GetFullPath(source));
+                            source = mappedSource;
+                            expectedMatches = true;
+                        }
                     }
                     if (!expectedMatches)
-                        throw new InvalidDataException(
-                            "A recorded local evidence file changed before publication: " + filename
-                        );
+                    {
+                        // Never publish content that differs from its record, and never drop the
+                        // record: leave the artifact and the changed local file exactly as they are.
+                        SkipChangedRecordedEvidence(organization, filename, found, source, skips);
+                        continue;
+                    }
                     string zip = source;
                     bool compressedSource = source.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
                     if (compressedSource)
@@ -9408,7 +9431,7 @@ internal sealed partial class PortableStorage : IDisposable
                     string validationError;
                     if (!TryValidateEvidenceFile(zip, out validationError))
                         throw new InvalidDataException(
-                            "The prepared publication ZIP failed validation: " + validationError
+                            "The prepared Commit ZIP failed validation: " + validationError
                         );
                     string zipFilename = Path.GetFileName(zipCanonical);
                     hashCache.Invalidate(zip);
@@ -9457,7 +9480,7 @@ internal sealed partial class PortableStorage : IDisposable
                     : "";
                 if (!String.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException(
-                        "A retained local PDF changed before publication: " + Path.GetFileName(source)
+                        "A retained local PDF changed before Commit: " + Path.GetFileName(source)
                     );
                 bool alreadyCompleted;
                 string zip = CompressEvidenceFile(systemId, root, source, true, out alreadyCompleted);
@@ -9481,55 +9504,6 @@ internal sealed partial class PortableStorage : IDisposable
                 WriteLocalEvidenceMap(systemId, records);
         }
         return renamed;
-    }
-
-    private string FindLocalPublicationSource(
-        string workspaceRoot,
-        string organization,
-        string filename,
-        string expectedHash
-    )
-    {
-        string organizationRoot = Path.Combine(workspaceRoot, "Organizations", organization),
-            incoming = Path.Combine(organizationRoot, SafePart(organization, 80) + " Incoming", filename),
-            loose = Path.Combine(organizationRoot, filename);
-        var candidates = new List<string>();
-        foreach (string candidate in new[] { loose, incoming })
-            if (File.Exists(candidate) && !candidates.Contains(candidate, StringComparer.OrdinalIgnoreCase))
-                candidates.Add(candidate);
-        if (Directory.Exists(organizationRoot))
-        {
-            foreach (
-                string directory in Directory.EnumerateDirectories(organizationRoot, "*", SearchOption.TopDirectoryOnly)
-            )
-            {
-                string name = Path.GetFileName(directory);
-                if (IsReworkStorageDirectory(name) || IsCompleteStorageDirectory(name))
-                    continue;
-                string candidate = Path.Combine(directory, filename);
-                if (File.Exists(candidate) && !candidates.Contains(candidate, StringComparer.OrdinalIgnoreCase))
-                    candidates.Add(candidate);
-            }
-        }
-        if (candidates.Count == 1)
-            return candidates[0];
-        if (IsSha256(expectedHash))
-        {
-            string[] verified = candidates
-                .Where(candidate =>
-                    String.Equals(
-                        expectedHash,
-                        candidate.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-                            ? EvidencePdfSha256(candidate)
-                            : TryFileHash(candidate),
-                        StringComparison.OrdinalIgnoreCase
-                    )
-                )
-                .ToArray();
-            if (verified.Length == 1)
-                return verified[0];
-        }
-        return null;
     }
 
     private static string PublicationCsvFilenames(
@@ -12513,7 +12487,7 @@ internal sealed partial class PortableStorage : IDisposable
                 if (!info.Exists)
                     throw new FileNotFoundException("The staged evidence file no longer exists.", source);
                 if (info.Length > EvidenceLimit)
-                    throw new InvalidDataException("A staged evidence file exceeds the publication size limit.");
+                    throw new InvalidDataException("A staged evidence file exceeds the Commit size limit.");
                 long total = 0L;
                 byte[] buffer = new byte[1024 * 1024];
                 using (var sha = SHA256.Create())
@@ -12534,7 +12508,7 @@ internal sealed partial class PortableStorage : IDisposable
                         total += read;
                         if (total > EvidenceLimit)
                             throw new InvalidDataException(
-                                "A staged evidence file exceeds the publication size limit."
+                                "A staged evidence file exceeds the Commit size limit."
                             );
                         sha.TransformBlock(buffer, 0, read, buffer, 0);
                         output.Write(buffer, 0, read);
@@ -12627,7 +12601,7 @@ internal sealed partial class PortableStorage : IDisposable
                         StringComparison.OrdinalIgnoreCase
                     )
                 )
-                    throw new IOException("The network-share write completed but failed its SHA-256 verification.");
+                    throw new IOException("The write completed but failed its SHA-256 verification.");
                 TryDelete(previous);
                 return;
             }
@@ -12663,7 +12637,7 @@ internal sealed partial class PortableStorage : IDisposable
                     StringComparison.OrdinalIgnoreCase
                 )
             )
-                throw new IOException("The network-share fallback write failed its SHA-256 verification.");
+                throw new IOException("The fallback write failed its SHA-256 verification.");
             TryDelete(temporary);
         }
         catch

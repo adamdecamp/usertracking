@@ -18,15 +18,15 @@ export function approveRecognitionAlias(aliases: RecognitionAlias[], alias: Reco
 }
 
 export type ReviewedAliasItem = {
-  decisionSource?: 'automatic' | 'alias' | 'review';
-  normalizedPattern?: string;
-  candidates?: Array<{userId: string; last: string; first: string; organization: string}>;
+  decisionSource?: 'automatic' | 'alias' | 'review' | undefined;
+  normalizedPattern?: string | undefined;
+  candidates?: Array<{userId: string; last: string; first: string; organization: string}> | undefined;
   last: string;
   first: string;
   organization: string;
   kind: string;
   filename: string;
-  targetFilename?: string;
+  targetFilename?: string | undefined;
 };
 type AliasUser = {id: string; systemId: string; last: string; first: string; organization: string};
 const sameText = (left: string, right: string) => left.localeCompare(right, undefined, {sensitivity: 'accent'}) === 0;
@@ -46,7 +46,7 @@ export function approvedAliasUserId(
     sameText(value.first, item.first) &&
     sameText(value.organization, item.organization);
   const inSystem = users.filter(user => user.systemId === systemId && named(user));
-  if (inSystem.length) return inSystem.length === 1 ? inSystem[0].id : undefined;
+  if (inSystem.length) return inSystem.length === 1 ? inSystem[0]?.id : undefined;
   return item.candidates?.find(named)?.userId;
 }
 

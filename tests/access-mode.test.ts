@@ -38,8 +38,13 @@ test('startup requires an explicit Read-Only or Full Access choice', () => {
   assert.match(sessionPanels, /Choose Your Access/);
   assert.match(page, /chooseAccessMode\('read-only'\)/);
   assert.match(page, /chooseAccessMode\('full'\)/);
-  assert.match(sessionPanels, /Multiple viewers · No editor lock · 15-minute inactivity timeout/);
-  assert.match(sessionPanels, /Required startup health check · One exclusive editor/);
+  // Each choice says in plain words what it lets you do, who else can work, and the idle limit.
+  assert.match(
+    sessionPanels,
+    /Look up users and compliance\. Others can view at the same time\. Closes after 15 idle minutes\./
+  );
+  assert.match(sessionPanels, /Add, change and Sync records\. One person at a time\. Checks the records first\./);
+  assert.doesNotMatch(sessionPanels, /checksum|audit chain|exclusive editor/);
 });
 
 test('lease contention identifies the verified operator without exposing a session token', () => {
@@ -63,12 +68,16 @@ test('Read-Only sessions never acquire or renew the editor lease', () => {
 
 test('the dashboard can switch between Read-Only and Full Access without restarting', () => {
   assert.match(page, /async function switchAccessMode\(\)/);
-  assert.match(page, /Switch to Read-Only Access/);
-  assert.match(page, /Switch to Full Access/);
+  assert.match(operatorHeader, /Switch to Read-Only Access/);
+  assert.match(operatorHeader, /Switch to Full Access/);
   assert.match(page, /upgradeLauncherSession\(\)/);
   assert.match(page, /downgradeLauncherSession\(\)/);
   assert.match(launcher, /path == "\/api\/session-upgrade"/);
-  assert.match(styles, /\.mode-switch \.secondary\{background:#fff;color:var\(--rc-17654f,#17654f\)/);
+  // Full Access offers the switch beside its badge; Read-Only Access offers it in its banner.
+  assert.match(
+    operatorHeader,
+    /\{props\.accessMode==='full'&&!snapshot&&props\.onSwitchAccess&&<button type="button" className="access-mode-switch" disabled=\{props\.switchAccessDisabled\} onClick=\{props\.onSwitchAccess\}>Switch to Read-Only Access<\/button>\}/
+  );
 });
 
 test('Full Access requires startup integrity verification and safely falls back to Read-Only', () => {
@@ -77,7 +86,7 @@ test('Full Access requires startup integrity verification and safely falls back 
   assert.match(page, /verifyMappedStorageHealth\(root,systemId,true,true\)/);
   assert.match(
     page,
-    /Full Access was not opened because startup integrity verification failed\. Read-Only Access remains available\./
+    /Full Access was not opened because the start-up check failed\. Read-Only Access remains available\./
   );
   assert.match(page, /trackerWindow\(\)\.__trackerAccessMode='read-only'/);
 });
@@ -89,7 +98,8 @@ test('Read-Only controls expose lookup without mutation workflows', () => {
     /props\.canWrite&&<>[\s\S]{0,200}props\.onSnapshot[\s\S]{0,200}props\.onExport[\s\S]{0,200}props\.onAdd/
   );
   assert.match(page, /system\.archived\|\|trackerWindow\(\)\.__trackerAccessMode==='read-only'/);
-  assert.match(page, /accessMode==='read-only'\)\{setStatusFilter\(state\)/);
+  // The Due, Overdue and Missing figures filter the directory in every access mode; only Full Access can contact.
+  assert.match(page, /function showStatus\(state:NotificationState\)\{resetFilters\(\);setStatusFilter\(state\);/);
 });
 
 test('portable requests carry an authenticated launcher session and the launcher rejects Read-Only mutations', () => {
@@ -168,7 +178,7 @@ test('Read-Only mapping avoids shared-folder initialization and all session boun
 });
 
 test('the dashboard opens the selected protected local workspace in File Explorer', () => {
-  assert.match(dashboard, /Open Local Workspace/);
+  assert.match(dashboard, /Open Local Copy Folder/);
   assert.match(page, /portableRequest\(root,'workspace-open',\{method:'POST'\}\)/);
   assert.match(
     launcher,
@@ -214,7 +224,7 @@ test('the live JSON database has an independently verified SHA-256 sidecar', () 
   assert.match(storage, /ManifestChecksumFilename = ManifestFilename \+ "\.sha256"/);
   assert.match(storage, /WriteManifestChecksum\(manifest, destinationHash\)/);
   assert.match(storage, /VerifyManifestChecksum\(manifestPath, false\)/);
-  assert.match(storage, /live database failed its SHA-256 integrity check/i);
+  assert.match(storage, /records file failed its SHA-256 integrity check/i);
 });
 
 test('the local working database is Windows-user protected and publication is journaled', () => {
@@ -234,6 +244,6 @@ test('backend schema validation runs before local or shared database writes', ()
   assert.match(storage, /PublishWorkspace[\s\S]*?ValidateDatabaseObject\(requestedDatabase\)/);
   assert.match(storage, /duplicate system ID/);
   assert.match(storage, /user references an unknown information system/);
-  assert.match(storage, /artifact contains an invalid SHA-256 value/);
-  assert.match(storage, /artifact contains an invalid stored path/);
+  assert.match(storage, /Document record contains an invalid SHA-256 value/);
+  assert.match(storage, /Document record contains an invalid stored path/);
 });

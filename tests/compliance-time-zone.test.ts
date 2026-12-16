@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 
 import {
   calendarDateIn,
+  calendarDateLongLabel,
+  calendarDateYearsLater,
   complianceTimeZoneFor,
   dayNumberOfCalendarDate,
   fallbackTimeZone,
@@ -14,6 +16,7 @@ import {
 } from '../app/compliance-time-zone.ts';
 import {activeComplianceException} from '../app/workflow-utils.ts';
 import type {ComplianceException} from '../app/domain/tracker-models.ts';
+import {elementAt} from './support/defined.ts';
 
 test('accepts IANA zones and rejects anything else', () => {
   for (const zone of ['America/Denver', 'Pacific/Guam', 'UTC', 'Asia/Tokyo'])
@@ -105,8 +108,8 @@ test('cached date formatting gives the same calendar days as a fresh formatter, 
         assert.equal(calendarDateIn(at, zone), fresh(at, zone));
       }
   assert.equal(
-    calendarDateIn(moments[0], 'Not/AZone'),
-    fresh(moments[0], 'UTC'),
+    calendarDateIn(elementAt(moments, 0), 'Not/AZone'),
+    fresh(elementAt(moments, 0), 'UTC'),
     'an unknown zone still falls back to UTC'
   );
   assert.equal(isValidTimeZone('Not/AZone'), false);
@@ -119,6 +122,39 @@ test('cached date formatting gives the same calendar days as a fresh formatter, 
   );
   const started = performance.now(),
     at = new Date('2026-11-27T12:00:00Z');
-  for (let index = 0; index < 20000; index++) calendarDateIn(at, zones[index % zones.length]);
+  for (let index = 0; index < 20000; index++) calendarDateIn(at, elementAt(zones, index % zones.length));
   assert.ok(performance.now() - started < 1000, 'twenty thousand status dates take well under a second');
+});
+
+test('malformed calendar dates are returned unchanged, never as undefined or NaN text', () => {
+  for (const value of ['', '2026', '2026-13', '2026-02-30', '2026-1-5', 'not-a-date', '2026-12-01T00:00:00Z']) {
+    assert.equal(calendarDateYearsLater(value, 1), value, `years later: ${value}`);
+    assert.equal(calendarDateLongLabel(value), value, `long label: ${value}`);
+  }
+  assert.equal(calendarDateYearsLater('2026-12-01', 0.5), '2026-12-01', 'a part year is refused');
+});
+
+test('valid calendar dates keep their existing years-later and long-label text', () => {
+  assert.equal(calendarDateYearsLater('2026-12-01', 1), '2027-12-01');
+  assert.equal(calendarDateYearsLater('2028-02-29', 1), '2029-02-28');
+  assert.equal(calendarDateYearsLater('2028-02-29', 4), '2032-02-29');
+  assert.equal(calendarDateYearsLater('2026-01-31', -1), '2025-01-31');
+  assert.equal(calendarDateLongLabel('2026-01-05'), 'Jan 5, 2026');
+  assert.equal(calendarDateLongLabel('2026-12-31'), 'Dec 31, 2026');
+  // The same text the old implementations produced for every valid day of a common and a leap year.
+  const oldYearsLater = (date: string, years: number) => {
+    const [year, month, day] = date.split('-').map(Number),
+      target = (year ?? 0) + years,
+      lastDay = new Date(Date.UTC(target, month ?? 0, 0)).getUTCDate();
+    return `${String(target).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(Math.min(day ?? 0, lastDay)).padStart(2, '0')}`;
+  };
+  const oldLongDate = (date: string) => {
+    const [year, month, day] = date.split('-').map(Number);
+    return `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][(month ?? 0) - 1]} ${day}, ${year}`;
+  };
+  for (let day = Date.UTC(2027, 0, 1); day < Date.UTC(2029, 0, 1); day += 86_400_000) {
+    const date = new Date(day).toISOString().slice(0, 10);
+    assert.equal(calendarDateLongLabel(date), oldLongDate(date), date);
+    for (const years of [1, 3, -1]) assert.equal(calendarDateYearsLater(date, years), oldYearsLater(date, years), date);
+  }
 });

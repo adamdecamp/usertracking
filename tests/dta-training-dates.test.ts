@@ -17,6 +17,7 @@ import {organizationStatusPayload} from '../app/application/organization-share-e
 import {createOrganizationStatusPackage, parseOrganizationStatusPackage} from '../app/organization-status-package.ts';
 import {offlineSnapshotRecords} from '../app/application/offline-snapshot.ts';
 import type {SystemRecord, UserRecord} from '../app/domain/tracker-models.ts';
+import {elementAt} from './support/defined.ts';
 
 const completion = (completedOn: string, id = completedOn): TrainingCompletion => ({
     id,
@@ -106,7 +107,7 @@ test('new completions are kept in date order, newest 100', () => {
     ),
     added = withTrainingCompletion(many, completion('2026-03-01', 'new'));
   assert.equal(added.length, 100);
-  assert.equal(added[added.length - 1].id, 'new');
+  assert.equal(elementAt(added, added.length - 1).id, 'new');
   assert.deepEqual(
     withTrainingCompletion([completion('2026-03-01', 'b')], completion('2025-03-01', 'a')).map(item => item.id),
     ['a', 'b']
@@ -178,13 +179,15 @@ test('the compliance spreadsheet shows the recorded completion date', () => {
 test('organization snapshots carry recorded dates so shared copies show the same status', async () => {
   const user = dtaUser({trainingCompletions: [completion('2026-03-01')]}),
     payload = organizationStatusPayload(system, [user], 'LM', asOf);
-  assert.deepEqual(payload.users[0].trainingCompletions, [{kind: 'DTA Training', completedOn: '2026-03-01'}]);
+  assert.deepEqual(elementAt(payload.users, 0).trainingCompletions, [
+    {kind: 'DTA Training', completedOn: '2026-03-01'}
+  ]);
   const parsed = await parseOrganizationStatusPackage(JSON.stringify(await createOrganizationStatusPackage(payload))),
-    offline = offlineSnapshotRecords(parsed.payload).users[0];
+    offline = elementAt(offlineSnapshotRecords(parsed.payload).users, 0);
   assert.equal(statusFor(offline, 'DTA Training', asOf), 'Current');
   assert.equal(
     statusFor(
-      offlineSnapshotRecords(organizationStatusPayload(system, [dtaUser()], 'LM', asOf)).users[0],
+      elementAt(offlineSnapshotRecords(organizationStatusPayload(system, [dtaUser()], 'LM', asOf)).users, 0),
       'DTA Training',
       asOf
     ),
@@ -195,7 +198,7 @@ test('organization snapshots carry recorded dates so shared copies show the same
 test('the User Record records DTA Training by date, audited, in place of the file picker', () => {
   const modal = readSource(new URL('../app/components/UserModal.tsx', import.meta.url), 'utf8'),
     entry = readSource(new URL('../app/components/TrainingCompletionEntry.tsx', import.meta.url), 'utf8');
-  assert.match(modal, /isDateRecordedKind\(k\)\?<TrainingCompletionEntry/);
+  assert.match(modal, /\{dated&&<tr className="requirement-detail"><td colSpan=\{4\}><TrainingCompletionEntry/);
   assert.match(modal, /RECORD TRAINING COMPLETION:/);
   assert.match(modal, /disabled=\{systemArchived\|\|saving\}/);
   assert.match(modal, /allReactivationEvidenceSelected=newRequired\.every\(evidenceReady\)/);
@@ -211,7 +214,9 @@ test('Add User asks for no DTA Training file, and next steps ask for a date', as
     modal = readSource(new URL('../app/components/UserModal.tsx', import.meta.url), 'utf8');
   assert.match(addUser, /fileKinds=required\.filter\(kind=>!isDateRecordedKind\(kind\)\)/);
   assert.match(addUser, /requiredKinds:fileKinds/);
-  assert.match(addUser, /\{fileKinds\.map\(kind=>\(?<EvidenceFilePicker/);
+  // Every file kind gets a picker: the SAAR first, then the others.
+  assert.match(addUser, /\{fileKinds\.filter\(kind=>kind==='SAAR'\)\.map\(kind=>\(?<EvidenceFilePicker/);
+  assert.match(addUser, /\{fileKinds\.filter\(kind=>kind!=='SAAR'\)\.map\(kind=>\(?<EvidenceFilePicker/);
   assert.match(modal, /locked=\{modify\|\|statusChange\}/);
   const {userNextSteps} = await import('../app/application/user-next-steps.ts'),
     missing = userNextSteps(dtaUser(), asOf).steps.join('\n'),

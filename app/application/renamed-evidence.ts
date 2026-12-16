@@ -1,4 +1,4 @@
-type RenamedEvidence = {encryptedPdf?: boolean; unchanged?: boolean};
+type RenamedEvidence = {encryptedPdf?: boolean | undefined; unchanged?: boolean | undefined};
 
 /**
  * True when Sync must scan the folder again to verify files it just renamed or moved.
@@ -17,7 +17,7 @@ export function renamedEvidenceNeedsRescan(renamed: readonly RenamedEvidence[], 
  * The renamed items already carry their new path, so this marks them as new or changed (as a second
  * scan would, since the new path is not in the Sync index) and drops rejections recorded at the old paths.
  */
-export function keepScanAfterRenames<R extends {path?: string}>(
+export function keepScanAfterRenames<R extends {path?: string | undefined}>(
   scan: {rejected: R[]},
   renamed: readonly RenamedEvidence[],
   replacedPaths: ReadonlySet<string>,

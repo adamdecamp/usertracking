@@ -148,7 +148,7 @@ internal sealed partial class PortableStorage
             );
         if (candidates.Count == 0)
             throw new FileNotFoundException(
-                "The selected evidence file no longer exists at its recorded path and no indexed local or published location matched it. The user record can still be corrected; run Reconciliation to resolve the retained evidence association."
+                "The selected evidence file no longer exists at its recorded path and no indexed location in the local copy or the system folder matched it. The user record can still be corrected; run Reconciliation to resolve the retained evidence association."
             );
         evidenceRoot = candidates[0].Item1;
         return candidates[0].Item2;

@@ -7,7 +7,7 @@ export class OperationTimeoutError extends Error {
 
 export function withOperationTimeout<T>(
   operation: (signal: AbortSignal) => Promise<T>,
-  options: {timeoutMs: number; message: string; signal?: AbortSignal; maxTimeoutMs?: number}
+  options: {timeoutMs: number; message: string; signal?: AbortSignal | undefined; maxTimeoutMs?: number | undefined}
 ) {
   const maximum = Math.max(1, Math.min(Math.trunc(options.maxTimeoutMs ?? 120000), 30 * 60 * 1000)),
     timeoutMs = Math.max(1, Math.min(Math.trunc(options.timeoutMs), maximum)),
@@ -51,11 +51,11 @@ export async function withReadRetry<T>(
   operation: (signal: AbortSignal, attempt: 1 | 2) => Promise<T>,
   options: {
     timeoutMs: number;
-    retryTimeoutMs?: number;
+    retryTimeoutMs?: number | undefined;
     message: string;
-    retryMessage?: string;
-    signal?: AbortSignal;
-    onRetry?: () => void;
+    retryMessage?: string | undefined;
+    signal?: AbortSignal | undefined;
+    onRetry?: (() => void) | undefined;
   }
 ) {
   try {

@@ -13,6 +13,7 @@ import {
 import {describeSystemEdit} from '../app/application/system-edit.ts';
 import {currentManifestVersion, migrateManifestPayload, rollbackManifestV12ToV11} from '../app/data-migrations.ts';
 import {applicationVersion} from '../app/version.ts';
+import {elementAt} from './support/defined.ts';
 
 const policy = {organization: 'Example Org', groupEmails: ['accounts@example.test']};
 
@@ -89,10 +90,10 @@ test('manifest v12 keeps policies, and v11 rollback is refused while any exists'
       recognitionAliases: []
     });
   const kept = migrateManifestPayload(manifest([{...system, organizationNoticePolicies: [policy]}]))!;
-  assert.deepEqual((kept.systems as Record<string, unknown>[])[0].organizationNoticePolicies, [policy]);
+  assert.deepEqual(elementAt(kept.systems as Record<string, unknown>[], 0).organizationNoticePolicies, [policy]);
   const v11 = migrateManifestPayload({...manifest([system]), version: 11})!;
   assert.equal(v11.version, currentManifestVersion);
-  assert.equal('organizationNoticePolicies' in (v11.systems as Record<string, unknown>[])[0], false);
+  assert.equal('organizationNoticePolicies' in elementAt(v11.systems as Record<string, unknown>[], 0), false);
   const service = readSource(new URL('../app/application/manifest-service.ts', import.meta.url), 'utf8').replace(
     /\s+/g,
     ''

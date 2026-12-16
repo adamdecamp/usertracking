@@ -159,12 +159,12 @@ internal sealed partial class PortableStorage
                 RequiredBoolean(user, "disabled", "pending evidence move");
                 object[] artifacts = user.ContainsKey("artifacts") ? user["artifacts"] as object[] : null;
                 if (artifacts == null || artifacts.Length > 100)
-                    throw new InvalidDataException("A pending evidence move has an invalid artifact list.");
+                    throw new InvalidDataException("A pending evidence move has an invalid list of Documents.");
                 foreach (object artifact in artifacts)
                 {
                     Dictionary<string, object> item = artifact as Dictionary<string, object>;
                     if (item == null)
-                        throw new InvalidDataException("A pending evidence move has an invalid artifact.");
+                        throw new InvalidDataException("A pending evidence move has an invalid Document record.");
                     ValidateArtifactRecord(item);
                 }
             }

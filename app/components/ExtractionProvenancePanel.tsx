@@ -2,7 +2,7 @@ import type {UserExtractionProvenance} from '../domain/tracker-models';
 
 const labels: Record<keyof UserExtractionProvenance, string> = {
   identity: 'Name',
-  organization: 'Storage Organization',
+  organization: 'Organization',
   officialEmail: 'Official Email',
   designation: 'Designation',
   accountType: 'Account Type'
@@ -10,16 +10,21 @@ const labels: Record<keyof UserExtractionProvenance, string> = {
 
 export function ExtractionProvenancePanel({
   provenance,
-  snapshot = false
+  snapshot = false,
+  inline = false
 }: {
-  provenance?: UserExtractionProvenance;
-  snapshot?: boolean;
+  provenance?: UserExtractionProvenance | undefined;
+  snapshot?: boolean | undefined;
+  /** Inside the User Record's History, which supplies the heading: no box or heading of its own. */
+  inline?: boolean | undefined;
 }) {
+  const boxClass = inline ? 'provenance-inline' : 'change-box',
+    heading = inline ? null : <strong>Where the Details Came From</strong>;
   if (snapshot)
     return (
-      <section className="change-box">
-        <strong>Extraction Provenance</strong>
-        <p className="hint">Organization snapshots do not include source metadata.</p>
+      <section className={boxClass}>
+        {heading}
+        <p className="hint">Organization Status Files do not record where these details came from.</p>
       </section>
     );
   const entries = (
@@ -29,8 +34,8 @@ export function ExtractionProvenancePanel({
     ][]
   ).filter((entry): entry is [keyof UserExtractionProvenance, NonNullable<(typeof entry)[1]>] => !!entry[1]);
   return (
-    <section className="change-box">
-      <strong>Extraction Provenance</strong>
+    <section className={boxClass}>
+      {heading}
       {entries.length ? (
         <div className="record-meta">
           {entries.map(([field, item]) => (
@@ -46,7 +51,7 @@ export function ExtractionProvenancePanel({
         </div>
       ) : (
         <p className="hint">
-          No source metadata is available for this legacy record. The next verified Sync or operator edit will add it.
+          No source is recorded for these details yet. The next Sync or edit of this record will add it.
         </p>
       )}
     </section>

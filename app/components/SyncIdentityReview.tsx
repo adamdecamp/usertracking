@@ -96,7 +96,7 @@ export function SyncIdentityReview({
                 onChange={event => onChange(item.id, current => ({...current, included: event.target.checked}))}
               />
               <span>
-                <strong>{item.possibleMatches?.length ? 'Include Identity Review' : 'Include New User'}</strong>
+                <strong>{item.possibleMatches?.length ? 'Include This Person' : 'Include New User'}</strong>
                 <small>{item.source}</small>
               </span>
             </label>
@@ -114,7 +114,7 @@ export function SyncIdentityReview({
                     }))
                   }
                 >
-                  <option value="">Select An Existing Profile Or Confirm A New User</option>
+                  <option value="">Select an Existing User Record or Confirm a New User</option>
                   {item.possibleMatches.map(match => (
                     <option key={match.userId} value={`match:${match.userId}`}>
                       {match.label} — {match.reason}
@@ -123,8 +123,8 @@ export function SyncIdentityReview({
                   <option value="new">None Of These — Create A New User</option>
                 </select>
                 <small>
-                  R.A.P.T.O.R. found a reversed, abbreviated, similar, or nickname-based identity. Nothing is matched
-                  automatically; an operator must choose.
+                  This name is close to an existing user (reversed, shortened, similar or a nickname). Nothing is
+                  matched automatically; an operator must choose.
                 </small>
               </label>
             )}
@@ -187,7 +187,7 @@ export function SyncIdentityReview({
             </div>
             {matchedUser && (
               <small className="renamer-message">
-                Matched User Profile: {matchedUser.last}, {matchedUser.first} · {matchedUser.organization} ·{' '}
+                Matched User Record: {matchedUser.last}, {matchedUser.first} · {matchedUser.organization} ·{' '}
                 {matchedUser.email || 'Official Email Missing'} · {matchedUser.disabled ? 'Disabled' : 'Active'}
               </small>
             )}

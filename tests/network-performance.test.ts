@@ -29,7 +29,7 @@ test('local Complete evidence is never treated as a publication source', () => {
   assert.match(storage, /IsFinalCompleteLocalEvidencePath\(workspaceRoot, source\)/);
   assert.match(storage, /local Complete copy was excluded from publication/);
   assert.match(
-    storage,
+    recovery,
     /Convert\.ToBoolean\(mapped\["pending"\][\s\S]*?\|\| !IsFinalCompleteLocalEvidencePath\(root, candidate\)/
   );
   assert.match(recovery, /FindVerifiedMovedLocalEvidence\(workspaceRoot, item, hashCache, true\)/);
@@ -89,7 +89,7 @@ test('launcher discovery reuses one directory enumeration with file metadata', (
 test('compression stays in the protected local workspace and deletes its source only after ZIP verification', () => {
   assert.match(
     storage,
-    /if \(!IsLocalWorkspaceRoot\(systemId, root\)\) throw new InvalidOperationException\("Loose PDFs are compressed only in the protected local workspace/
+    /if \(!IsLocalWorkspaceRoot\(systemId, root\)\) throw new InvalidOperationException\("Loose PDFs are compressed only in the protected local copy/
   );
   const compression = storage.slice(
     storage.indexOf(
@@ -122,7 +122,7 @@ test('startup uses a protected verified local cache while shared verification ru
   assert.match(storage, /ProtectedData\.Protect[\s\S]*?DataProtectionScope\.CurrentUser/);
   assert.match(storage, /ReadLocalManifestCache/);
   assert.match(page, /readMappings\(true\)/);
-  assert.match(page, /Showing the protected local read cache while the selected shared folder is verified/);
+  assert.match(page, /Showing the local copy while the system folder is checked/);
   assert.match(page, /accessModeCanWrite\(accessMode\)&&sessionState==='active'/);
 });
 
@@ -140,7 +140,7 @@ test('VPN startup reads only the selected system and reuses its verified manifes
     startup,
     /if\(verification\.manifest\)await applyVerifiedSystemManifest\(target,verification\.manifest\)/
   );
-  assert.match(startup, /unrelated system folders were not opened/);
+  assert.match(startup, /Read-Only status refreshed from the records in the system folder\./);
   assert.match(
     storage,
     /SaveLocalManifestCache\(Root\(systemId\), json\.Serialize\(manifestDatabase\), manifestSha256\)/
@@ -266,7 +266,7 @@ test('startup reuses a recently fully verified audit checkpoint; explicit checks
   );
   for (const explicit of [
     'async function verifyStorage',
-    "updateProcessing('Verifying Restored Database And Audit Chain'"
+    "updateProcessing('Checking the Restored Records and Audit Log'"
   ]) {
     const start = page.indexOf(explicit);
     assert.ok(start >= 0, explicit);
@@ -310,7 +310,7 @@ test('authoritative database is organization-sharded while the launcher preserve
   assert.match(storage, /userShards/);
   assert.match(storage, /hash\.Substring\(0, 24\)/);
   assert.match(storage, /if \(File\.Exists\(path\)\)/);
-  assert.match(storage, /A database organization shard failed its SHA-256 integrity check/);
+  assert.match(storage, /A records section failed its SHA-256 integrity check/);
   assert.match(storage, /SaveLocalManifestCache\(root, logical, actualHash\)/);
 });
 

@@ -13,6 +13,7 @@ import {
   shouldReopenCleanupReview,
   supersedingEvidenceApproval
 } from '../app/cleanup-utils.ts';
+import {elementAt} from './support/defined.ts';
 
 type Item = {path: string; date: string; current: boolean};
 const select = (items: Item[]) =>
@@ -114,12 +115,12 @@ test('offers an eligible organization PDF for compression without a matching use
     items,
     [],
     () => false,
-    [items[1].path],
+    [elementAt(items, 1).path],
     item => item.path.includes('/LM DoD Cyber Cert/')
   );
   assert.deepEqual(
     result.map(item => item.path),
-    [items[0].path]
+    [elementAt(items, 0).path]
   );
 });
 
@@ -140,8 +141,8 @@ test('detects a loose PDF whose compression destination already exists', () => {
   ];
   const collisions = findLoosePdfZipCollisions(items);
   assert.equal(collisions.length, 1);
-  assert.equal(collisions[0].pdf.filename, 'Brown_Jacob_(GDMS)_DoD_Cyber_Cert_26AUG2026.pdf');
-  assert.equal(collisions[0].zip.filename, 'Brown_Jacob_(GDMS)_DoD_Cyber_Cert_26AUG2026.pdf.zip');
+  assert.equal(elementAt(collisions, 0).pdf.filename, 'Brown_Jacob_(GDMS)_DoD_Cyber_Cert_26AUG2026.pdf');
+  assert.equal(elementAt(collisions, 0).zip.filename, 'Brown_Jacob_(GDMS)_DoD_Cyber_Cert_26AUG2026.pdf.zip');
 });
 
 test('reuses first-scan evidence for cleanup immediately after a verified user is ingested', () => {
@@ -156,7 +157,7 @@ test('reuses first-scan evidence for cleanup immediately after a verified user i
   assert.equal(selectLoosePdfCleanupCandidates(scanned, [], matches).length, 0);
   assert.deepEqual(
     selectLoosePdfCleanupCandidates(scanned, [{identity: 'Shaw/Vivian'}], matches).map(item => item.path),
-    [scanned[0].path]
+    [elementAt(scanned, 0).path]
   );
 });
 
@@ -182,7 +183,7 @@ test('retags unchanged loose PDFs for compression on every rescan', () => {
   );
   assert.deepEqual(
     result.map(item => item.path),
-    [scanned[0].path]
+    [elementAt(scanned, 0).path]
   );
 });
 

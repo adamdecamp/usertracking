@@ -17,12 +17,13 @@ import {
   applyColorScheme,
   colorSchemeStorageKey,
   defaultColorSchemeId,
-  parseColorSchemeChoice,
+  storedColorSchemeChoice,
   resolveColorScheme,
   type ColorSchemeChoice
 } from './color-schemes';
 
 import {LiveProcessingStatus} from './components/LiveProcessingStatus';
+import {SidewaysScrollHint} from './components/SidewaysScrollHint';
 import {useProcessingStatus} from './components/useProcessingStatus';
 import {runEvidenceMoveBatches} from './application/evidence-move-batch';
 import {useRecoveryCenter} from './components/useRecoveryCenter';
@@ -34,13 +35,15 @@ import {ReadOnlyRecoveryPanel} from './components/ReadOnlyRecoveryPanel';
 import {DirectoryHeader} from './components/DirectoryHeader';
 
 import {AccessibleModal} from './components/AccessibleModal';
+import {PassphrasePrompt} from './components/PassphrasePrompt';
 import {ConfirmationCenter, requestConfirmation} from './components/ConfirmationCenter';
 import {NotificationCenter, notify} from './components/NotificationCenter';
 import type {SessionChangeSummary} from './components/SessionChangeIndicator';
-import {OperatorDashboardHeader} from './components/OperatorDashboardHeader';
+import {OperatorDashboardHeader, type SyncButtonLabel} from './components/OperatorDashboardHeader';
 import {configureRecognitionAliasBridge} from './components/RenamerReview';
 import type {RestoreCandidate, RestoreDrillResult} from './components/RecoveryPanel';
 import {DirectoryPagination, SyncScopeModal} from './components/TrackerViewParts';
+import {SortableHeading} from './components/SortableHeading';
 import {OutlookIntakePanel} from './components/OutlookIntakePanel';
 
 import {createAuditAnchorReceipt} from './audit-anchor';
@@ -76,6 +79,13 @@ import {
 import {errorAuditAction, errorDetail, isMissingEvidenceError, oneLineText as oneLine} from './error-utils';
 import {changeDescription} from './domain/change-description';
 import {installGlobalErrorReporting} from './error-report-events';
+import {
+  isDirectoryHandle,
+  isFileHandle,
+  requiredMapValue,
+  shutdownRequestReason,
+  storedDirectoryPreferences
+} from './page-type-guards';
 import {downloadJsonFile} from './file-download';
 import {emptyLastLogonRecord} from './last-logon-utils';
 import {
@@ -86,6 +96,7 @@ import {
 } from './evidence-validation';
 import {
   artifactKindFromFilename,
+  type ArtifactKind,
   artifactKinds,
   artifactStorageFolder,
   canRecoverNewUserSaarFromForm,
@@ -206,12 +217,27 @@ import {ShareWithOrganizationsModal} from './components/ShareWithOrganizationsMo
 import type {ContactView} from './components/MessageAutomation';
 import {complianceFilterAll, complianceLabels, matchesComplianceFilter} from './application/user-compliance';
 import {
+  type AccountFilter,
+  type ArtifactFilter,
+  type EmailFilter,
+  restoredFixedDirectoryFilters,
+  type RoleFilter,
+  type SaarFilter,
+  type StatusFilter
+} from './application/directory-filters';
+import {
+  defaultDirectorySort,
+  nextDirectorySort,
+  sortDirectoryUsers,
+  type DirectorySort
+} from './application/directory-sort';
+import {
   SaveGenerations,
   staleSyncReviewMessage,
   staleSyncReviewTitle,
   syncReviewIsCurrent
 } from './application/sync-review-guard';
-import {SystemCommitPayloadCache} from './application/system-commit-service';
+import {commitWarningsAuditSuffix, SystemCommitPayloadCache} from './application/system-commit-service';
 import {verificationSessionNotice} from './application/storage-verification';
 import {validateOperatorFullName} from './operator-identity';
 import type {
@@ -305,6 +331,15 @@ import {
 import {runPendingEvidenceMoves} from './application/pending-evidence-commit';
 
 import {decodeJsonResponse} from './infrastructure/runtime-decoders';
+import {
+  decodeAuditViewResponse,
+  decodeOperatorProfileResponse,
+  decodeRestoreCandidates,
+  decodeRestoreDrillResponse,
+  decodeStateCommitResponse,
+  decodeSyncPipelineResponse,
+  launcherSerializerByteLimit
+} from './infrastructure/launcher-response-decoders';
 
 import {
   downgradeLauncherSession,
@@ -445,6 +480,15 @@ const SyncReview = lazy(() => import('./components/SyncReview').then(module => (
   ComplianceReportModal = lazy(() =>
     import('./components/ComplianceReportModal').then(module => ({default: module.ComplianceReportModal}))
   );
+/**
+ * The item at an index the caller has already shown to be in range (a progress index from mapWithConcurrency, or the
+ * only item after a length check). It throws where an out-of-range read would have failed on its first property access.
+ */
+function itemAt<T>(items: readonly T[], index: number): T {
+  const item = items[index];
+  if (item === undefined) throw new Error(`Internal error: no item at index ${index} of ${items.length}.`);
+  return item;
+}
 /** Loads the pop-up windows in the background once the page is idle, so the first open is instant without slowing startup. */
 function preloadPopupWindows() {
   void import('./components/SyncReview');
@@ -493,6 +537,7 @@ function identityOrganizationKey(last: string, first: string, organization: stri
   return `${identityKey(last, first)}\u0000${oneLine(organization).toUpperCase()}`;
 }
 export default function Home() {
+  // The cast below stays: lib.dom types requestIdleCallback as always present, but some WebViews lack it.
   useEffect(() => {
     const idle = (globalThis as {requestIdleCallback?: (callback: () => void, options?: {timeout: number}) => number})
       .requestIdleCallback;
@@ -508,21 +553,25 @@ export default function Home() {
     [recognitionAliases, setRecognitionAliases] = useState<RecognitionAlias[]>([]),
     [selected, setSelected] = useState(''),
     [query, setQuery] = useState(''),
-    [accountFilter, setAccountFilter] = useState('Active users'),
-    [roleFilter, setRoleFilter] = useState('All roles'),
+    [accountFilter, setAccountFilter] = useState<AccountFilter>('Active users'),
+    [roleFilter, setRoleFilter] = useState<RoleFilter>('All roles'),
     [privTypeFilterChoice, setPrivTypeFilter] = useState('All privileged user types'),
     [orgFilterChoice, setOrgFilter] = useState('All organizations'),
     [affiliationFilterChoice, setAffiliationFilter] = useState('All affiliated organizations'),
-    [statusFilter, setStatusFilter] = useState('All statuses'),
+    [statusFilter, setStatusFilter] = useState<StatusFilter>('All statuses'),
     [complianceFilter, setComplianceFilter] = useState<string>(complianceFilterAll),
     [reportPreset, setReportPreset] = useState<ReportPreset>(),
     [statusOrganization, setStatusOrganization] = useState(''),
-    [artifactFilter, setArtifactFilter] = useState('All artifacts'),
+    [artifactFilter, setArtifactFilter] = useState<ArtifactFilter>('All artifacts'),
     [directoryPageIndex, setDirectoryPageIndex] = useState(0),
+    // Kept for this session only; the directory opens A-Z by name.
+    [directorySort, setDirectorySort] = useState<DirectorySort>(defaultDirectorySort),
     [directoryRowsPerPage, setDirectoryRowsPerPage] = useState(defaultDirectoryPageSize),
     [visibleColumnKinds, setVisibleColumnKinds] = useState<string[]>(directoryColumns.map(([, kind]) => kind));
-  const [emailFilter, setEmailFilter] = useState('All email statuses'),
-    [saarFilter, setSaarFilter] = useState('All SAAR statuses');
+  const [emailFilter, setEmailFilter] = useState<EmailFilter>('All email statuses'),
+    [saarFilter, setSaarFilter] = useState<SaarFilter>('All SAAR statuses');
+  const directoryTable = useRef<HTMLDivElement>(null),
+    directoryTopPager = useRef<HTMLDivElement>(null);
   const [handoffSaar, setHandoffSaar] = useState<File>(),
     [saarReturn, setSaarReturn] = useState<string>(),
     [closeAfterFiling, setCloseAfterFiling] = useState<string>();
@@ -573,7 +622,7 @@ export default function Home() {
     [dark, setDark] = useState(false),
     [colorScheme, setColorScheme] = useState<ColorSchemeChoice>({id: defaultColorSchemeId}),
     [folderNames, setFolderNames] = useState<Record<string, string>>({}),
-    [syncText, setSyncText] = useState('Sync'),
+    [syncText, setSyncText] = useState<SyncButtonLabel>('Sync'),
     [hydrated, setHydrated] = useState(false);
   // Only the Add User or user window opened by File Completed SAAR returns to SAAR Requests; closing it any other way forgets that.
   const [saarReturnModal, setSaarReturnModal] = useState(modal);
@@ -607,6 +656,10 @@ export default function Home() {
     [reconciliationReportStatus, setReconciliationReportStatus] = useState(''),
     [reconciliationSavedAt, setReconciliationSavedAt] = useState(''),
     [lastResults, setLastResults] = useState<LastResultsState | null>(null);
+  const [passphraseRequest, setPassphraseRequest] = useState<{
+    text: string;
+    resolve: (parsed: Awaited<ReturnType<typeof parseOrganizationStatusPackage>> | null) => void;
+  } | null>(null);
   const [legacyRecovery, setLegacyRecovery] = useState<{
     storageId: string;
     logicalSystemId: string;
@@ -641,21 +694,23 @@ export default function Home() {
       try {
         localStorage.removeItem('isut-data-v2');
         setDark(localStorage.getItem('isut-theme') === 'dark');
-        setColorScheme(parseColorSchemeChoice(localStorage.getItem(colorSchemeStorageKey)));
+        setColorScheme(storedColorSchemeChoice(key => localStorage.getItem(key)));
         const raw = localStorage.getItem(directoryPreferencesKey);
-        if (raw) {
-          const value = JSON.parse(raw) as Record<string, unknown>,
-            text = (key: string, fallback: string) =>
-              typeof value[key] === 'string' && String(value[key]).length <= 400 ? String(value[key]) : fallback;
-          setAccountFilter(text('accountFilter', 'Active users'));
-          setEmailFilter(text('emailFilter', 'All email statuses'));
-          setSaarFilter(text('saarFilter', 'All SAAR statuses'));
+        const value = raw ? storedDirectoryPreferences(JSON.parse(raw)) : null;
+        if (value) {
+          const text = (key: string, fallback: string) =>
+            typeof value[key] === 'string' && String(value[key]).length <= 400 ? String(value[key]) : fallback;
+          // Fixed-choice filters restore only a choice that still exists; anything else returns to its default.
+          const fixed = restoredFixedDirectoryFilters(value);
+          setAccountFilter(fixed.accountFilter);
+          setEmailFilter(fixed.emailFilter);
+          setSaarFilter(fixed.saarFilter);
           setOrgFilter(text('orgFilter', 'All organizations'));
           setAffiliationFilter(text('affiliationFilter', 'All affiliated organizations'));
-          setRoleFilter(text('roleFilter', 'All roles'));
+          setRoleFilter(fixed.roleFilter);
           setPrivTypeFilter(text('privTypeFilter', 'All privileged user types'));
-          setStatusFilter(text('statusFilter', 'All statuses'));
-          setArtifactFilter(text('artifactFilter', 'All artifacts'));
+          setStatusFilter(fixed.statusFilter);
+          setArtifactFilter(fixed.artifactFilter);
           setDirectoryRowsPerPage(directoryPageSize(Number(value.rowsPerPage)));
           const allowed = new Set<string>(directoryColumns.map(([, kind]) => kind)),
             columns = Array.isArray(value.visibleColumnKinds)
@@ -736,7 +791,9 @@ export default function Home() {
         if (!job || !job.recoverable || activeSyncJobs.has(systemId)) return;
         activeSyncJobs.set(systemId, job);
         setSessionMessage(
-          current => current || `Prior Sync stopped during ${job.stage}. Run Sync to resume from protected journals.`
+          current =>
+            current ||
+            `The last Sync stopped during ${job.stage}. Run Sync again: it finishes any file changes that were cut off and reuses the files it had already checked. Full Rescan checks every file again.`
         );
       })
       .catch(() => undefined);
@@ -745,7 +802,7 @@ export default function Home() {
   useEffect(() => {
     if (hydrated && sessionState === 'active' && accessModeCanWrite(accessMode))
       void loadLastResults(selected, true).catch(() => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loadLastResults is redefined every render; as a dependency it would reload the saved review on every render
   }, [hydrated, selected, sessionState, accessMode]);
   async function loadLastResults(systemId: string, announce: boolean) {
     const root = rootFor(systemId),
@@ -831,15 +888,20 @@ export default function Home() {
             const holder = leaseHolderMessage(result);
             setSessionMessage(`${holder} Reconnect to continue.`);
             setSessionState('blocked');
-            void reportOperationalError('Session lease renewal failed.', new SessionLeaseLostError(holder), systemId, {
-              audit: false
-            });
+            void reportOperationalError(
+              'Full Access could not be renewed.',
+              new SessionLeaseLostError(holder),
+              systemId,
+              {
+                audit: false
+              }
+            );
           }
         })
         .catch(async error => {
           if (protectedOperationActive(systemId)) return;
           syncAbort.current?.abort();
-          const reported = await reportOperationalError('Session lease renewal failed.', error, systemId, {
+          const reported = await reportOperationalError('Full Access could not be renewed.', error, systemId, {
             audit: false
           });
           setSessionMessage(reported.message);
@@ -855,7 +917,7 @@ export default function Home() {
       document.removeEventListener('wheel', activity);
       clearInterval(timer);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- disconnectForInactivity is redefined every render; as a dependency it would restart the idle and lease timers on every render
   }, [accessMode, sessionId, sessionState, systems, users]);
   // Processing time never counts as idle time: the idle clock restarts when a long process finishes.
   useEffect(() => {
@@ -873,7 +935,7 @@ export default function Home() {
     void (async () => {
       const headers = launcherHeaders();
       // R.A.P.T.O.R. keeps one system; the launcher reports, once, any extra folders an older workstation had mapped.
-      const noticeDroppedMappings = (cached: {droppedMappings?: string[]}) => {
+      const noticeDroppedMappings = (cached: {droppedMappings?: string[] | undefined}) => {
         if (cached.droppedMappings?.length)
           notify(droppedMappingsNotice(cached.droppedMappings), 'info', 'One Information System');
       };
@@ -883,19 +945,18 @@ export default function Home() {
           {credentials: 'same-origin', cache: 'no-store', headers}
         );
         if (!response.ok)
-          throw new Error(
-            localOnly ? 'The protected local cache could not be read.' : 'Saved folder mappings could not be read.'
-          );
+          throw new Error(localOnly ? 'The local copy could not be read.' : 'Saved folder mappings could not be read.');
         return decodeJsonResponse(response, 'Saved mappings', decodeCachedMappingResponse, 100 * 1024 * 1024);
       };
-      const applyMappings = (cached: {lastSystemId?: string; mappings?: CachedMapping[]}) => {
+      const applyMappings = (cached: {lastSystemId?: string | undefined; mappings?: CachedMapping[] | undefined}) => {
         const nextSystems: SystemRecord[] = [],
           nextUsers: UserRecord[] = [],
           nextAliases: RecognitionAlias[] = [],
           names: Record<string, string> = {};
         for (const mapping of cached.mappings ?? []) {
           const normalized = decodeTrackerManifest(mapping.manifest);
-          if (!normalized || normalized.systems.length !== 1 || normalized.systems[0].id !== mapping.systemId) continue;
+          if (!normalized || normalized.systems.length !== 1 || normalized.systems[0]?.id !== mapping.systemId)
+            continue;
           const clean = stripDemoData(normalized),
             stored = clean.systems[0];
           if (!stored) continue;
@@ -907,9 +968,10 @@ export default function Home() {
           names[stored.id] = mapping.folderName;
         }
         if (!nextSystems.length) return null;
-        const target = nextSystems.some(system => system.id === cached.lastSystemId && !system.archived)
-          ? cached.lastSystemId!
-          : (nextSystems.find(system => !system.archived)?.id ?? '');
+        const target =
+          nextSystems.find(system => system.id === cached.lastSystemId && !system.archived)?.id ??
+          nextSystems.find(system => !system.archived)?.id ??
+          '';
         setSystems(nextSystems);
         setUsers(nextUsers);
         setRecognitionAliases(nextAliases);
@@ -941,8 +1003,8 @@ export default function Home() {
           lastActivity.current = Date.now();
           setSessionMessage(
             accessMode === 'read-only'
-              ? 'Protected cached status is available while the selected shared database refreshes in the background.'
-              : 'Showing the protected local read cache while the selected shared folder is verified…'
+              ? 'Showing the local copy while the records in the system folder are refreshed in the background.'
+              : 'Showing the local copy while the system folder is checked…'
           );
           setStorageHealth(
             Object.fromEntries(
@@ -950,7 +1012,7 @@ export default function Home() {
                 item.id,
                 {
                   status: 'checking',
-                  message: `Protected local cache loaded${localResult?.cachedAtUtc ? ` from ${localResult.cachedAtUtc}` : ''}; only the selected shared database will be read.`
+                  message: `Local copy loaded${localResult?.cachedAtUtc ? ` from ${localResult.cachedAtUtc}` : ''}. Checking the records in the system folder…`
                 }
               ])
             )
@@ -970,10 +1032,10 @@ export default function Home() {
           if (localResult?.target) {
             await activateReadOnlyRecovery(
               localResult.target,
-              'Saved shared-folder restoration failed.',
-              new Error('The shared folder is unavailable.'),
-              'The shared folder is unavailable. Protected cached status is available in Read-Only mode.',
-              'Showing protected cached status; shared verification is unavailable.'
+              'The saved system folder could not be reopened.',
+              new Error('The system folder is unavailable.'),
+              'The system folder cannot be reached. The local copy is available in Read-Only Access.',
+              'Showing the local copy; the system folder cannot be checked.'
             );
           }
           return;
@@ -994,8 +1056,7 @@ export default function Home() {
               ...current,
               [target]: {
                 status: 'healthy',
-                message:
-                  'Read-Only status refreshed from the selected shared database; unrelated system folders were not opened.'
+                message: 'Read-Only status refreshed from the records in the system folder.'
               }
             }));
             warnAuditFailure(
@@ -1003,15 +1064,20 @@ export default function Home() {
             );
           } catch (error) {
             if (!localResult) throw error;
-            const reported = await reportOperationalError('Read-Only shared database refresh failed.', error, target, {
-              audit: false,
-              fallback: 'Shared refresh failed.'
-            });
+            const reported = await reportOperationalError(
+              'Read-Only refresh from the system folder failed.',
+              error,
+              target,
+              {
+                audit: false,
+                fallback: 'Refresh from the system folder failed.'
+              }
+            );
             setSessionState('active');
-            setSessionMessage(`Protected cached status remains available in Read-Only mode. ${reported.message}`);
+            setSessionMessage(`The local copy remains available in Read-Only Access. ${reported.message}`);
             updateHealth(target, {
               status: 'error',
-              message: 'Showing protected cached status; select Try to Reconnect when the shared folder is responsive.'
+              message: 'Showing the local copy; select Try to Reconnect when the system folder responds.'
             });
           }
           return;
@@ -1023,10 +1089,10 @@ export default function Home() {
           presentLastLogon(await readLastLogon(root).catch(() => emptyLastLogonRecord()), target, restored.nextSystems);
           await activateReadOnlyRecovery(
             target,
-            'Full Access editor lease acquisition failed.',
+            'Full Access is in use by another operator.',
             error,
-            `${holder} Protected cached status remains available in Read-Only mode.`,
-            `${holder} Protected Read-Only status remains available.`
+            `${holder} The local copy is available in Read-Only Access.`,
+            `${holder} Read-Only status remains available.`
           );
           warnAuditFailure(
             await appendAudit(
@@ -1039,7 +1105,7 @@ export default function Home() {
         try {
           updateHealth(target, {
             status: 'checking',
-            message: 'Running one combined database, backup, and audit integrity verification for the selected system…'
+            message: 'Checking records, backup, and audit log…'
           });
           const verification = await verifyMappedStorageHealth(root, target, true, true);
           if (verification.manifest) await applyVerifiedSystemManifest(target, verification.manifest);
@@ -1054,7 +1120,7 @@ export default function Home() {
               status: 'healthy',
               lastSaved: verification.saved,
               lastBackup: verification.backup,
-              message: `Startup health verified the selected live database checksum, ${verification.filename}, and ${verification.auditEntries} audit entries without a duplicate database read${verification.checksumInitialized ? ' and established the legacy database checksum baseline' : ''}.${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
+              message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked at start-up.${verification.checksumInitialized ? ' First check recorded for these older records.' : ''}${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
             }
           }));
           warnAuditFailure(
@@ -1073,7 +1139,7 @@ export default function Home() {
             target,
             'Startup storage verification failed.',
             error,
-            `Full Access was not opened because startup integrity verification failed. Read-Only Access remains available. ${reported.message}`,
+            `Full Access was not opened because the start-up check failed. Read-Only Access remains available. ${reported.message}`,
             reported.detail
           );
         }
@@ -1089,7 +1155,7 @@ export default function Home() {
             localResult.target,
             'Shared storage verification failed.',
             error,
-            `The shared folder could not be verified. Protected cached status is available in Read-Only mode. ${reported.message}`,
+            `The system folder could not be checked. The local copy is available in Read-Only Access. ${reported.message}`,
             reported.detail
           );
           return;
@@ -1098,7 +1164,7 @@ export default function Home() {
         setSessionMessage(reported.message);
       }
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the restore helpers are redefined every render; as dependencies they would re-run the folder restore on every render
   }, [accessMode, hydrated, sessionId]);
   // Persist only the actively leased system.
   useEffect(() => {
@@ -1111,35 +1177,30 @@ export default function Home() {
     const save = async (attempt = 0) => {
       try {
         await writeSystemManifest(root, systemId, systems, users);
-        if (!cancelled)
-          setSessionMessage(current => (current.startsWith('A background save was deferred') ? '' : current));
+        if (!cancelled) setSessionMessage(current => (current.startsWith('Automatic save is waiting') ? '' : current));
       } catch (error) {
         if (cancelled) return;
         if (error instanceof PortableStorageBusyError) {
           setSessionMessage(
-            'A background save was deferred while another verified storage operation was finishing. Your exclusive session remains active.'
+            'Automatic save is waiting for another storage operation to finish. You still have Full Access.'
           );
           updateHealth(systemId, {
             status: 'checking',
-            message: 'Background save deferred until the active storage operation completes.'
+            message: 'Automatic save is waiting for the current storage operation to finish.'
           });
           if (attempt < 12) {
             timer = window.setTimeout(() => void save(attempt + 1), 5000);
             return;
           }
-          await reportOperationalError(
-            'Automatic shared-system save remained deferred for one minute.',
-            error,
-            systemId
-          );
+          await reportOperationalError('Automatic save waited one minute and did not run.', error, systemId);
           updateHealth(systemId, {
             status: 'error',
             message:
-              'Background save remains pending; the session is still active and the next record change or shutdown will retry it.'
+              'Automatic save has not run yet. Your next record change or shutdown will retry it. Full Access is still active.'
           });
           return;
         }
-        const reported = await reportOperationalError('Automatic shared-system save failed.', error, systemId);
+        const reported = await reportOperationalError('Automatic save failed.', error, systemId);
         setSessionMessage(reported.message);
         setSessionState('blocked');
       }
@@ -1152,7 +1213,7 @@ export default function Home() {
       if (timer !== undefined) window.clearTimeout(timer);
     };
     // writeSystemManifest is component-scoped; the explicit state inputs below define when a background save is required.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- writeSystemManifest is redefined every render; as a dependency it would schedule an automatic save on every render
   }, [accessMode, hydrated, systems, users, recognitionAliases, sessionState, selected, syncRunning]);
   useEffect(() => {
     if (hydrated)
@@ -1160,12 +1221,12 @@ export default function Home() {
         localStorage.setItem('isut-theme', dark ? 'dark' : 'light');
       } catch {}
   }, [dark, hydrated]);
-  // The color scheme recolors the brand colors in globals.css; it is a display preference kept like Dark Mode.
+  // The color scheme recolors the brand ramps in globals.css; it is a display preference kept like Dark Mode.
   // The saved scheme is applied before the first paint, so the original colors never flash; after that the choice drives it.
   useLayoutEffect(() => {
     try {
       applyColorScheme(
-        resolveColorScheme(parseColorSchemeChoice(localStorage.getItem(colorSchemeStorageKey))),
+        resolveColorScheme(storedColorSchemeChoice(key => localStorage.getItem(key))),
         document.documentElement
       );
     } catch {}
@@ -1210,7 +1271,7 @@ export default function Home() {
   const syncDigests = useRef(createSyncDigests());
   /** A SAAR's fields from this Sync's content check when they are known; otherwise the file is read as before. */
   const readSaarOnce = async (
-    evidence: {ref: EvidenceHandle; path: string; size?: number; lastModifiedUnixMs?: number},
+    evidence: {ref: EvidenceHandle; path: string; size?: number | undefined; lastModifiedUnixMs?: number | undefined},
     signal: AbortSignal,
     recover: boolean
   ) => {
@@ -1223,7 +1284,13 @@ export default function Home() {
   };
   /** A PDF's content hash from this Sync's content check when it is known; otherwise the file is read and hashed. */
   const hashPdfOnce = async (
-    item: {ref: EvidenceHandle; path: string; filename: string; size?: number; lastModifiedUnixMs?: number},
+    item: {
+      ref: EvidenceHandle;
+      path: string;
+      filename: string;
+      size?: number | undefined;
+      lastModifiedUnixMs?: number | undefined;
+    },
     signal: AbortSignal
   ) => syncDigests.current.find(item)?.pdfSha256 ?? hashEvidencePdf(item.ref, item.filename, signal);
   // Filters are remembered across systems; one the selected system does not offer (another system's organization)
@@ -1259,9 +1326,7 @@ export default function Home() {
     onError: async (context, error, fallback) =>
       (await reportOperationalError(context, error, effectiveSelected, {audit: false, fallback})).message
   });
-  const health =
-      storageHealth[effectiveSelected] ??
-      ({status: rootFor(effectiveSelected) ? 'healthy' : 'unmapped'} as StorageHealth),
+  const health = storageHealth[effectiveSelected] ?? {status: rootFor(effectiveSelected) ? 'healthy' : 'unmapped'},
     snapshotView = isOfflineSnapshotSystem(effectiveSelected);
   async function saveOperatorIdentity(value: string) {
     const validation = validateOperatorFullName(value);
@@ -1279,18 +1344,10 @@ export default function Home() {
       body: JSON.stringify({fullName: validation.value})
     });
     if (!response.ok)
-      throw new Error(
-        (await response.text()).slice(0, 500) || 'The Windows launcher could not save the operator profile.'
-      );
-    const result = (await response.json()) as {user?: unknown; fullName?: unknown; actor?: unknown};
-    if (
-      typeof result.user !== 'string' ||
-      result.user !== trackerWindow().__windowsUser ||
-      typeof result.fullName !== 'string' ||
-      result.fullName !== validation.value ||
-      typeof result.actor !== 'string'
-    )
-      throw new Error('The Windows launcher returned an invalid operator identity confirmation.');
+      throw new Error((await response.text()).slice(0, 500) || 'Your operator name could not be saved.');
+    const result = await decodeJsonResponse(response, 'Operator profile', decodeOperatorProfileResponse);
+    if (result.user !== trackerWindow().__windowsUser || result.fullName !== validation.value)
+      throw new Error('Your operator name could not be confirmed. Try again.');
     trackerWindow().__operatorFullName = result.fullName;
     setOperatorFullName(result.fullName);
   }
@@ -1306,7 +1363,7 @@ export default function Home() {
         'Access mode selection failed.',
         error,
         trackerWindow().__activeSystemId,
-        {audit: false, fallback: 'The launcher could not open the selected access mode.'}
+        {audit: false, fallback: 'The selected access could not be opened.'}
       );
       setSessionMessage(reported.message);
       setSessionState('blocked');
@@ -1318,9 +1375,7 @@ export default function Home() {
     if (sessionState !== 'active' || accessMode === 'unselected' || syncRunning || !root) return;
     setSessionState('starting');
     setSessionMessage(
-      accessMode === 'full'
-        ? 'Saving changes and switching to Read-Only Access…'
-        : 'Requesting the exclusive Full Access editor session…'
+      accessMode === 'full' ? 'Saving changes and switching to Read-Only Access…' : 'Opening Full Access…'
     );
     if (accessMode === 'full')
       try {
@@ -1330,7 +1385,7 @@ export default function Home() {
         setAccessMode('read-only');
         lastActivity.current = Date.now();
         setSessionState('active');
-        setSessionMessage('Read-Only Access is active. Status lookup remains available; changes are blocked.');
+        setSessionMessage('Read-Only Access is active. You can look up status; changes are off.');
         warnAuditFailure(
           await appendAudit(
             'ACCESS MODE SWITCH: Full Access changed to Read-Only Access after verified publication and editor-lease release',
@@ -1359,7 +1414,7 @@ export default function Home() {
           status: 'healthy',
           lastSaved: verification.saved,
           lastBackup: verification.backup,
-          message: 'Full Access integrity verification passed and the exclusive editor lease is active.'
+          message: 'Checks passed. You have Full Access; other operators cannot edit while you hold it.'
         });
       } catch (error) {
         if (
@@ -1396,7 +1451,7 @@ export default function Home() {
         setSessionMessage('');
         updateHealth(systemId, {
           status: 'healthy',
-          message: 'Read-Only access is active. Status lookup and evidence viewing are available.'
+          message: 'Read-Only Access is active. You can look up status; changes are off.'
         });
         notify(
           `${error.message} Read-Only Access remains active; choose Switch to Full Access again after they log off.`,
@@ -1417,15 +1472,17 @@ export default function Home() {
   }
   async function openOrganizationStatusFile(file: File) {
     try {
-      await openLauncherSession('read-only');
       const text = await file.text(),
-        requiresPassphrase = organizationStatusPackageRequiresPassphrase(text),
-        entered = requiresPassphrase
-          ? window.prompt('This organization snapshot is encrypted. Enter the separately provided passphrase.')
-          : '';
-      if (requiresPassphrase && entered === null) return;
-      const parsed = await parseOrganizationStatusPackage(text, entered ?? ''),
-        payload = parsed.payload,
+        requiresPassphrase = organizationStatusPackageRequiresPassphrase(text);
+      // The passphrase is asked before the session opens, so Cancel leaves the access choice as it was.
+      const parsed = requiresPassphrase
+        ? await new Promise<Awaited<ReturnType<typeof parseOrganizationStatusPackage>> | null>(resolve =>
+            setPassphraseRequest({text, resolve})
+          )
+        : await parseOrganizationStatusPackage(text, '');
+      if (!parsed) return;
+      await openLauncherSession('read-only');
+      const payload = parsed.payload,
         {systemId: offlineSystemId, system: offlineSystem, users: offlineUsers} = offlineSnapshotRecords(payload);
       mappingRestoreStarted.current = true;
       systemRoots().clear();
@@ -1437,7 +1494,9 @@ export default function Home() {
       setUsers(offlineUsers);
       setRecognitionAliases([]);
       setSelected(offlineSystemId);
-      setFolderNames({[offlineSystemId]: `Offline Snapshot · ${new Date(payload.generatedAtUtc).toLocaleString()}`});
+      setFolderNames({
+        [offlineSystemId]: `Organization Status File · ${new Date(payload.generatedAtUtc).toLocaleString()}`
+      });
       setStorageHealth({
         [offlineSystemId]: {status: 'healthy', message: organizationStatusTrustNote(requiresPassphrase)}
       });
@@ -1445,7 +1504,7 @@ export default function Home() {
       setSessionMessage('');
     } catch (error) {
       await showOperationalError(
-        'Organization status file could not be opened.',
+        'Organization Status File could not be opened.',
         error,
         trackerWindow().__activeSystemId,
         {audit: false, fallback: 'The file is invalid or its integrity check failed.'}
@@ -1492,10 +1551,10 @@ export default function Home() {
       setLegacyRecovery({storageId: root.systemId, logicalSystemId, status});
       lastActivity.current = Date.now();
       setSessionState('active');
-      setSessionMessage('Full Access is paused until the legacy workspace is preserved or reset.');
+      setSessionMessage('Full Access is paused until the older local copy on this computer is recovered.');
       updateHealth(logicalSystemId, {
         status: 'error',
-        message: 'A stale legacy local workspace requires guided recovery before editing can continue.'
+        message: 'An older local copy on this computer must be recovered before you can edit.'
       });
       await reportOperationalError(context, error, logicalSystemId, {audit: false});
       return true;
@@ -1512,14 +1571,13 @@ export default function Home() {
     lastActivity.current = Date.now();
     setSessionState('active');
     setSessionMessage(
-      `Legacy workspace recovery completed. The stale workspace and review package remain preserved locally; Full Access now uses the newest verified shared master.`
+      `Recovery complete. The older local copy and its review ZIP are kept on this computer. Full Access now uses the latest records in the system folder.`
     );
     updateHealth(systemId, {
       status: 'healthy',
       lastSaved: result.saved,
       lastBackup: result.backup,
-      message:
-        'Legacy workspace recovery completed and the fresh protected local workspace passed integrity verification.'
+      message: 'Recovery complete. The new local copy passed its integrity checks.'
     });
   }
   async function continueReadOnlyAfterLegacyRecovery() {
@@ -1540,13 +1598,13 @@ export default function Home() {
     lastActivity.current = Date.now();
     setSessionState('active');
     setSessionMessage(
-      'The stale protected local workspace remains preserved. Read-Only Access is active; no shared data was changed.'
+      'The older local copy is kept on this computer. Read-Only Access is active; nothing in the system folder changed.'
     );
   }
   function recordVerificationRecovery(systemId: string, result: StorageVerificationResult) {
     if (result.backupRecoveryWarning)
       void reportOperationalError(
-        'Storage verification recovered from an invalid or incomplete backup snapshot.',
+        'Storage check recovered from a damaged or incomplete backup.',
         new Error(result.backupRecoveryWarning),
         systemId,
         {audit: false}
@@ -1559,11 +1617,20 @@ export default function Home() {
   }
   async function applyVerifiedSystemManifest(systemId: string, value: unknown) {
     const normalized = decodeTrackerManifest(value);
-    if (!normalized || normalized.systems.length !== 1 || normalized.systems[0].id !== systemId)
-      throw new Error('The verified shared database is invalid or belongs to another information system.');
+    if (!normalized || normalized.systems.length !== 1 || normalized.systems[0]?.id !== systemId)
+      throw new Error(
+        'The records in the system folder failed their integrity check or belong to another information system.'
+      );
     const clean = stripDemoData(normalized),
-      stored = clean.systems[0],
-      systemUsers = clean.users.filter(user => user.systemId === systemId),
+      stored = clean.systems[0];
+    // stripDemoData removes a system only when both its id and name match one of the old built-in demo
+    // systems (for example id 'atlas' with name 'Atlas Operations Network'), so a real system is never
+    // removed by name alone. If a genuine demo system is opened, stop here rather than add undefined.
+    if (stored === undefined)
+      throw new Error(
+        'This information system is one of the old built-in demo systems, so it was removed as demo data and cannot be opened.'
+      );
+    const systemUsers = clean.users.filter(user => user.systemId === systemId),
       systemAliases = clean.recognitionAliases.filter(alias => alias.systemId === systemId),
       stateHash = await sha256Hex(
         JSON.stringify({systems: [stored], users: systemUsers, recognitionAliases: systemAliases})
@@ -1645,7 +1712,7 @@ export default function Home() {
                   interruptedRecovery: status.interruptedRecovery,
                   lastCommittedAt: status.saved,
                   message: status.interruptedRecovery
-                    ? 'An interrupted publication or file transaction is preserved for recovery.'
+                    ? 'An interrupted Commit or file transaction is kept for recovery.'
                     : undefined
                 });
                 return;
@@ -1661,7 +1728,7 @@ export default function Home() {
               if (!controller.signal.aborted)
                 setSessionChangeSummary({
                   state: 'unavailable',
-                  message: errorDetail(error, 'Local commit status could not be read.')
+                  message: errorDetail(error, 'Uncommitted changes could not be checked.')
                 });
             }
           })(),
@@ -1759,10 +1826,50 @@ export default function Home() {
     setActiveUser(u);
     setModal('user');
   }, []);
-  const directoryPage = useMemo(
-    () => paginateItems(visible, directoryPageIndex, directoryPageSize(directoryRowsPerPage)),
-    [visible, directoryPageIndex, directoryRowsPerPage]
+  // A document column that is no longer shown stops sorting the list, so the order always matches a heading.
+  const effectiveDirectorySort =
+    ['user', 'compliance', 'organization'].includes(directorySort.column) ||
+    shownColumns.some(([, kind]) => kind === directorySort.column)
+      ? directorySort
+      : defaultDirectorySort;
+  // Only the screen is sorted; the CSV export keeps reading the filtered list as before.
+  const sortedVisible = useMemo(
+    () => sortDirectoryUsers(visible, effectiveDirectorySort, new Date()),
+    [visible, effectiveDirectorySort]
   );
+  const directoryPage = useMemo(
+    () => paginateItems(sortedVisible, directoryPageIndex, directoryPageSize(directoryRowsPerPage)),
+    [sortedVisible, directoryPageIndex, directoryRowsPerPage]
+  );
+  function sortDirectory(column: string) {
+    setDirectorySort(current => nextDirectorySort(current, column));
+    setDirectoryPageIndex(0);
+  }
+  // The User Directory's empty line; the top pager reads it out when nothing is listed. It is decided from the
+  // users the default filters would list (active users outside archived systems), so a system whose users are
+  // all disabled never blames filters that are already at their defaults.
+  const directoryFiltersSet =
+      accountFilter !== 'Active users' ||
+      emailFilter !== 'All email statuses' ||
+      saarFilter !== 'All SAAR statuses' ||
+      orgFilter !== 'All organizations' ||
+      affiliationFilter !== 'All affiliated organizations' ||
+      roleFilter !== 'All roles' ||
+      privTypeFilter !== 'All privileged user types' ||
+      statusFilter !== 'All statuses' ||
+      artifactFilter !== 'All artifacts' ||
+      complianceFilter !== complianceFilterAll ||
+      query.trim() !== '',
+    directoryListedUsers = systemUsers.filter(u => !systemsById.get(u.systemId)?.archived),
+    hasListableUsers = directoryListedUsers.some(u => !u.disabled),
+    onlyDisabledUsers = !hasListableUsers && directoryListedUsers.length > 0;
+  const directoryEmptyMessage = !system
+    ? 'Set up the system (User Administration → Set Up System) or map its folder to begin.'
+    : hasListableUsers || directoryFiltersSet
+      ? 'No users match these filters.'
+      : onlyDisabledUsers
+        ? 'All users in this system are disabled.'
+        : 'No users yet.';
   // Tiles summarize the whole selected system so directory filters never change them.
   const stats = useMemo(
     () => dashboardStats(systemUsers.filter(u => !u.disabled && !systemsById.get(u.systemId)?.archived)),
@@ -1791,9 +1898,7 @@ export default function Home() {
   ) {
     updateHealth(systemId, {
       status: 'saving',
-      message: isPortableRoot(h)
-        ? 'Saving changes to the local working database…'
-        : 'Saving database, integrity checksum, and backup…'
+      message: isPortableRoot(h) ? 'Saving changes to the local copy…' : 'Saving records and backup…'
     });
     try {
       const result = await trackedBackupWrite(
@@ -1814,7 +1919,7 @@ export default function Home() {
                 body: JSON.stringify({database, csv}),
                 signal: operationSignal
               }),
-              saved = (await commitResponse.json()) as {saved: string; backup?: string; unchanged?: boolean},
+              saved = await decodeJsonResponse(commitResponse, 'Records save', decodeStateCommitResponse),
               unchanged = !!saved.unchanged;
             committedStateHashes.current.set(systemId, stateHash);
             return {
@@ -1864,17 +1969,17 @@ export default function Home() {
         lastBackup: result.backup,
         message: isPortableRoot(h)
           ? result.unchanged
-            ? 'No new changes to save. Changes already saved locally are published by Commit Session or Log Off.'
-            : 'Changes are saved locally; the shared master will update when the session is committed or logged off.'
+            ? 'No new changes to save. Changes already saved on this computer reach the system folder at Commit Session or Log Off.'
+            : 'Changes are saved on this computer. They reach the system folder at Commit Session or Log Off.'
           : result.unchanged
-            ? 'Database is unchanged; the verified shared copy and backup remain current.'
-            : 'Database, integrity checksum, and backup are current.'
+            ? 'No changes. The records in the system folder and the backup are current.'
+            : 'Records and backup are saved.'
       });
       return result;
     } catch (error) {
       updateHealth(systemId, {
         status: 'error',
-        message: error instanceof Error ? error.message : 'Database, checksum, or backup write failed.'
+        message: error instanceof Error ? error.message : 'The records or backup could not be saved.'
       });
       throw error;
     }
@@ -1913,12 +2018,12 @@ export default function Home() {
             ? `Latest file: ${progress.filename}`
             : progress.total
               ? `${progress.total} evidence file${progress.total === 1 ? '' : 's'} planned.`
-              : 'Publishing database changes.';
+              : 'Committing record changes.';
           onPhase(publicationPhaseLabel(progress.phase), detail, progress.processed, progress.total, 'files');
         }
       } catch (error) {
         if (signal.aborted) return;
-        console.debug('Session Commit progress update was temporarily unavailable.', error);
+        console.debug('Commit progress update was temporarily unavailable.', error);
       }
       try {
         await publicationPollDelay(signal);
@@ -1936,11 +2041,11 @@ export default function Home() {
     onPhase?: (phase: string, detail?: string, processed?: number, total?: number, unit?: string) => void
   ): Promise<PublishResponse> {
     if (!isPortableRoot(h)) {
-      onPhase?.('Publishing to Shared Drive', 'Saving the browser-mapped database and backup.');
+      onPhase?.('Committing to System Folder', 'Saving the records and backup in the system folder.');
       return writeSystemManifest(h, systemId, nextSystems, nextUsers, signal);
     }
     throwIfSyncCancelled(signal);
-    onPhase?.('Checking Local Changes', 'Reading protected local commit metadata only.');
+    onPhase?.('Checking Local Changes', 'Checking for uncommitted changes on this computer.');
     const {stateHash} = await systemCommitState(nextSystems, nextUsers, systemId),
       inFlight = publicationBySystem.current.get(systemId);
     if (inFlight) {
@@ -1950,7 +2055,7 @@ export default function Home() {
     }
     const promise = (async (): Promise<PublishResponse> => {
       throwIfSyncCancelled(signal);
-      updateHealth(systemId, {status: 'saving', message: 'Checking protected local commit metadata…'});
+      updateHealth(systemId, {status: 'saving', message: 'Checking for uncommitted changes in the local copy…'});
       const statusResponse = await portableRequest(h, 'workspace-status', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
@@ -1973,7 +2078,7 @@ export default function Home() {
           status: 'healthy',
           lastSaved: status.saved,
           lastBackup: status.backup || status.saved,
-          message: 'No pending database or evidence changes were found in the protected local workspace.'
+          message: 'No record or evidence changes are waiting in the local copy.'
         });
         return {
           saved: status.saved,
@@ -1995,21 +2100,21 @@ export default function Home() {
         'Preparing Evidence',
         status.evidenceWorkPending
           ? `${status.pendingEvidenceCount} indexed evidence file${status.pendingEvidenceCount === 1 ? ' is' : 's are'} pending or recovery work is required.`
-          : 'Only database records changed; evidence processing will be skipped.'
+          : 'Only records changed; evidence files are not processed.'
       );
       const {database, csv} = await systemCommitPayload(nextSystems, nextUsers, systemId);
       throwIfSyncCancelled(signal);
       onPhase?.(
-        'Publishing to Shared Drive',
+        'Committing to System Folder',
         status.evidenceWorkPending
-          ? 'Transferring and verifying pending evidence before publishing the database.'
-          : 'Publishing the changed database and backup without scanning evidence.'
+          ? 'Copying and verifying pending evidence before committing the records.'
+          : 'Committing the changed records and backup without scanning evidence.'
       );
       updateHealth(systemId, {
         status: 'saving',
         message: status.evidenceWorkPending
-          ? 'Publishing pending evidence and database changes to the shared drive…'
-          : 'Publishing database changes to the shared drive…'
+          ? 'Committing pending evidence and record changes to the system folder…'
+          : 'Committing record changes to the system folder…'
       });
       const progressController = new AbortController(),
         stopProgress = () => progressController.abort();
@@ -2031,7 +2136,7 @@ export default function Home() {
         await progressMonitor;
       }
       throwIfSyncCancelled(signal);
-      onPhase?.('Verifying Shared Publication', 'Validating the launcher publication receipt and committed database.');
+      onPhase?.('Verifying Commit', 'Confirming the system folder received the changes.');
       const result = await decodeJsonResponse(
         response,
         'Workspace publication',
@@ -2041,7 +2146,7 @@ export default function Home() {
       throwIfSyncCancelled(signal);
       if (result.manifest && !result.noChanges) await applyVerifiedSystemManifest(systemId, result.manifest);
       else committedStateHashes.current.set(systemId, stateHash);
-      onPhase?.('Finalizing Session Commit', 'Updating local publication receipts and completion status.');
+      onPhase?.('Finishing Commit', 'Recording the Commit on this computer.');
       const deferredWarning = result.deferredLocalPdfs
           ? ` ${result.deferredLocalPdfs} unfinished local PDF${result.deferredLocalPdfs === 1 ? ' remains' : 's remain'} available for Sync review.`
           : '',
@@ -2049,13 +2154,13 @@ export default function Home() {
           ? ` ${result.compressedForPublication} associated PDF${result.compressedForPublication === 1 ? ' was' : 's were'} validated and zipped locally before upload.`
           : '';
       const completionWarning = result.completionErrors?.length
-        ? ` ${result.completionErrors.length} local publication warning${result.completionErrors.length === 1 ? ' needs' : 's need'} review; recoverable work and verified shared publication still succeeded.`
+        ? ` ${result.completionErrors.length} local warning${result.completionErrors.length === 1 ? ' needs' : 's need'} review. The Commit to the system folder succeeded.`
         : '';
       const message = result.noChanges
-        ? 'No pending changes were found. The database and evidence files were left untouched.'
+        ? 'No changes to commit. Records and evidence files were not changed.'
         : result.evidenceFastPath
-          ? 'Database changes were published without scanning, compressing, or verifying evidence files.'
-          : `Session published to the shared drive. ${result.publishedFiles ?? 0} verified evidence file${result.publishedFiles === 1 ? '' : 's'} published; ${result.completedFiles ?? 0} local cop${result.completedFiles === 1 ? 'y was' : 'ies were'} moved to Complete.${compressionSummary}${result.reusedFiles ? ` ${result.reusedFiles} existing shared ZIP${result.reusedFiles === 1 ? ' was' : 's were'} reused.` : ''}${result.archivedConflicts ? ` ${result.archivedConflicts} routed or conflicting file cop${result.archivedConflicts === 1 ? 'y was' : 'ies were'} preserved with a review filename.` : ''}${completionWarning}${deferredWarning}`;
+          ? 'Record changes were committed. No evidence files needed processing.'
+          : `Session committed to the system folder. ${result.publishedFiles ?? 0} verified evidence file${result.publishedFiles === 1 ? '' : 's'} copied to the system folder; ${result.completedFiles ?? 0} local cop${result.completedFiles === 1 ? 'y was' : 'ies were'} moved to Complete.${compressionSummary}${result.reusedFiles ? ` ${result.reusedFiles} existing shared ZIP${result.reusedFiles === 1 ? ' was' : 's were'} reused.` : ''}${result.archivedConflicts ? ` ${result.archivedConflicts} routed or conflicting file cop${result.archivedConflicts === 1 ? 'y was' : 'ies were'} preserved with a review filename.` : ''}${completionWarning}${deferredWarning}`;
       updateHealth(systemId, {
         status: 'healthy',
         lastSaved: result.saved,
@@ -2078,10 +2183,13 @@ export default function Home() {
     progress?: (done: number, total: number, label: string) => void
   ) {
     const system = systems.find(item => item.id === systemId);
-    if (!system?.pendingEvidenceMoves?.length) return {systems, users, warnings: [] as string[]};
+    const noWarnings: string[] = [];
+    if (!system?.pendingEvidenceMoves?.length) return {systems, users, warnings: noWarnings};
     const result = await runPendingEvidenceMoves(system, users, {
       archiveMany: (owner, artifacts) => archiveArtifactsBatch(root, owner, artifacts),
       archive: async (owner, artifact) => {
+        // The cast stays: artifactEvidenceReference types its user as UserRecord but reads only last, first and
+        // organization, which every owner has; its parameter type belongs to evidence-storage.ts.
         const located = await artifactEvidenceReference(root, owner as UserRecord, artifact);
         return withStorageMutationTimeout(`Archiving ${artifact.filename}`, signal =>
           archiveEvidence(
@@ -2111,8 +2219,10 @@ export default function Home() {
         return {user: reconciledRecord, issues: relabeled.issues.length, detail: issueDetails};
       },
       restoreSaar: user => restoreDisabledSaarForReactivation(root, user),
+      // The cast stays: archiveAllUserEvidence types its user as UserRecord but reads only the DeletedUserEvidence
+      // fields (id, names, organization, disabled, artifacts); its parameter type belongs to evidence-storage.ts.
       archiveDeletedUser: (user, systemUsers) =>
-        archiveAllUserEvidence(root, user as unknown as UserRecord, systemUsers, locateEvidenceForCheck),
+        archiveAllUserEvidence(root, user as UserRecord, systemUsers, locateEvidenceForCheck),
       isArchived: insideArchiveTree,
       isMissing: isMissingEvidenceError,
       isFatal: error => error instanceof SessionLeaseLostError,
@@ -2134,17 +2244,23 @@ export default function Home() {
         {
           timeoutMs: shutdownPublicationTimeoutMs,
           maxTimeoutMs: shutdownPublicationTimeoutMs,
-          message: 'Final shared publication is still running in the Windows launcher.'
+          message: 'The final Commit to the system folder is still running.'
         }
       );
-    return {performed: result.noChanges !== true, result};
+    // Warnings (for example a changed local file left as recorded) are added to the shutdown audit line.
+    return {
+      performed: result.noChanges !== true,
+      result,
+      auditSuffix: commitWarningsAuditSuffix(queued.warnings, result.completionErrors),
+      warningCount: queued.warnings.length + (result.completionErrors?.length ?? 0)
+    };
   }
   async function releaseLeaseForShutdown(root: StorageRoot) {
     return withOperationTimeout(signal => releaseLease(root, sessionId, signal), {
       timeoutMs: shutdownLeaseReleaseTimeoutMs,
       maxTimeoutMs: shutdownLeaseReleaseTimeoutMs,
       message:
-        'The shared-folder lease release did not finish within 15 seconds. Its short expiration period will still make the session recoverable.'
+        'Full Access was not released within 15 seconds. It expires on its own shortly, and Full Access can then be opened again.'
     });
   }
   async function disconnectForInactivity(systemId: string, root?: StorageRoot) {
@@ -2171,7 +2287,7 @@ export default function Home() {
         );
       if (accessMode === 'read-only') {
         if (root && !(await appendAudit('READ-ONLY SESSION END: inactivity timeout after 15 minutes', systemId)))
-          throw new Error('The tamper-evident audit record could not be extended before idle shutdown.');
+          throw new Error('The audit log could not be updated before the idle shutdown.');
       } else if (root) {
         let publication;
         try {
@@ -2190,14 +2306,12 @@ export default function Home() {
         if (
           !(await appendAudit(
             publication.performed
-              ? 'FULL ACCESS SESSION IDLE: local workspace published and shared backup completed before operator disconnect'
-              : 'FULL ACCESS SESSION IDLE: protected local status confirmed no pending database, evidence, or recovery changes before operator disconnect',
+              ? `FULL ACCESS SESSION IDLE: local workspace published and shared backup completed before operator disconnect${publication.auditSuffix}`
+              : `FULL ACCESS SESSION IDLE: protected local status confirmed no pending database, evidence, or recovery changes before operator disconnect${publication.auditSuffix}`,
             systemId
           ))
         )
-          throw new Error(
-            'The tamper-evident audit record could not be extended after the final idle publication check.'
-          );
+          throw new Error('The audit log could not be updated after the final idle Commit check.');
         await releaseLeaseForShutdown(root);
       }
       if (trackerWindow().__portableHost) {
@@ -2222,18 +2336,18 @@ export default function Home() {
     } catch (error) {
       if (trackerWindow().__portableHost) {
         void reportOperationalError(
-          'Idle disconnect publication failed; protected local recovery state was retained.',
+          'Commit at idle disconnect failed. Your changes are kept in the local copy.',
           error,
           systemId
         );
         if (accessMode === 'full') await launcherPost('/api/backup-failed', true);
         await launcherPost('/api/shutdown-ready', true);
         setSessionMessage(
-          'The shared publication did not finish before the shutdown limit. The protected local workspace was retained for recovery on the next launch.'
+          'The Commit did not finish before the shutdown limit. Your changes are kept in the local copy for recovery the next time R.A.P.T.O.R. starts.'
         );
         setSessionState('logged-off');
       } else {
-        const reported = await reportOperationalError('Idle disconnect publication failed.', error, systemId);
+        const reported = await reportOperationalError('Commit at idle disconnect failed.', error, systemId);
         setSessionMessage(
           `${reported.message}\n\nThe session remains recoverable. Select Try to Reconnect after the active operation finishes.`
         );
@@ -2259,8 +2373,8 @@ export default function Home() {
           warnAuditFailure(
             await appendAudit(
               publication.performed
-                ? `FULL ACCESS APPLICATION SHUTDOWN: local workspace published, final backup completed; reason ${oneLine(reason)}`
-                : `FULL ACCESS APPLICATION SHUTDOWN: protected local status confirmed no pending database, evidence, or recovery changes; reason ${oneLine(reason)}`,
+                ? `FULL ACCESS APPLICATION SHUTDOWN: local workspace published, final backup completed; reason ${oneLine(reason)}${publication.auditSuffix}`
+                : `FULL ACCESS APPLICATION SHUTDOWN: protected local status confirmed no pending database, evidence, or recovery changes; reason ${oneLine(reason)}${publication.auditSuffix}`,
               systemId
             )
           );
@@ -2268,11 +2382,7 @@ export default function Home() {
         }
       }
     } catch (error) {
-      void reportOperationalError(
-        'Final workspace publication failed; protected local recovery state was retained.',
-        error,
-        systemId
-      );
+      void reportOperationalError('Final Commit failed. Your changes are kept in the local copy.', error, systemId);
       if (accessMode === 'full') await launcherPost('/api/backup-failed', true);
     } finally {
       await launcherPost('/api/shutdown-ready', true);
@@ -2282,7 +2392,7 @@ export default function Home() {
   useEffect(() => {
     const requested = (event: Event) => {
         event.preventDefault();
-        void prepareShutdown((event as CustomEvent<{reason?: string}>).detail?.reason || 'idle');
+        void prepareShutdown(shutdownRequestReason(event));
       },
       closing = () => {
         void prepareShutdown('browser window closed');
@@ -2293,7 +2403,7 @@ export default function Home() {
       window.removeEventListener('tracker-shutdown-request', requested);
       window.removeEventListener('pagehide', closing);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- prepareShutdown is redefined every render; as a dependency it would re-register the listeners on every render
   }, [accessMode, systems, users, recognitionAliases, sessionId, sessionState]);
   /**
    * Maps the system folder. R.A.P.T.O.R. keeps one information system per computer: `replace` opens another system's folder
@@ -2319,11 +2429,11 @@ export default function Home() {
       if (
         !(await requestConfirmation({
           title: 'Open a Different System Folder?',
-          summary: `R.A.P.T.O.R. keeps one information system on this computer. Choose another system's shared folder next; it replaces ${leaving.name} here.`,
+          summary: `R.A.P.T.O.R. keeps one information system on this computer. Choose the system folder of another system next; it replaces ${leaving.name} here.`,
           items: [
             readOnly || !leavingRoot
-              ? `${leaving.name}'s shared folder is not changed.`
-              : `Pending changes to ${leaving.name} are published to its shared folder first; nothing else in it changes.`,
+              ? `${leaving.name}'s system folder is not changed.`
+              : `Pending changes to ${leaving.name} are committed to its system folder first; nothing else in it changes.`,
             `${leaving.name} can be opened again later the same way.`
           ],
           confirmLabel: 'Choose Folder'
@@ -2341,7 +2451,7 @@ export default function Home() {
           );
         } catch (error) {
           await showOperationalError(
-            'The current system could not be published before changing folders.',
+            'Pending changes to the current system could not be committed before changing folders.',
             error,
             leaving.id
           );
@@ -2380,14 +2490,14 @@ export default function Home() {
         h = {...provisional, name: selection.folderName ?? 'Mapped system folder'};
         if (selection.manifest) {
           const normalized = decodeTrackerManifest(selection.manifest);
-          if (!normalized) throw new Error('The selected folder contains an invalid system manifest.');
+          if (!normalized) throw new Error('The records in the selected folder are damaged.');
           existing = stripDemoData(normalized);
         } else existing = null;
       } else {
         const picker = trackerWindow().showDirectoryPicker;
         if (!picker) {
           notify(
-            'Folder mapping requires Chrome or Edge. Details: this browser does not expose the required folder-selection API. Audit: no mapped system audit log is available.',
+            'Mapping a system folder requires Chrome or Edge; this browser cannot open local folders. No audit entry was written because no system folder is open.',
             'warning',
             'Folder Mapping Unavailable'
           );
@@ -2400,11 +2510,11 @@ export default function Home() {
       let nextSystems = systems,
         nextUsers = users;
       if (existing) {
-        if (existing.systems.length !== 1)
+        const [stored] = existing.systems;
+        if (existing.systems.length !== 1 || stored === undefined)
           throw new Error(
-            'This folder does not contain a single-system tracker manifest. Select the shared folder for one information system.'
+            'This folder does not hold the records for exactly one information system. Choose the system folder for one information system.'
           );
-        const stored = existing.systems[0];
         if (current && stored.id !== current.id) {
           // Full Access keeps the current system's local workspace safe by changing systems only through the explicit action; Read-Only writes nothing, so it can switch here.
           if (!readOnly)
@@ -2414,7 +2524,7 @@ export default function Home() {
           if (
             !(await requestConfirmation({
               title: `Open ${stored.name} Instead?`,
-              summary: `R.A.P.T.O.R. keeps one information system on this computer. ${stored.name} replaces ${current.name} here; ${current.name}'s shared folder is not changed.`,
+              summary: `R.A.P.T.O.R. keeps one information system on this computer. ${stored.name} replaces ${current.name} here; ${current.name}'s system folder is not changed.`,
               confirmLabel: `Open ${stored.name}`
             }))
           )
@@ -2455,10 +2565,10 @@ export default function Home() {
         setRecognitionAliases(existing.recognitionAliases.filter(alias => alias.systemId === stored.id));
         setSelected(stored.id);
       } else {
-        if (readOnly) throw new Error('Read-Only Access requires an existing initialized R.A.P.T.O.R. system folder.');
+        if (readOnly) throw new Error('Read-Only Access requires an existing R.A.P.T.O.R. system folder.');
         if (leaving)
           throw new Error(
-            'That folder does not contain a R.A.P.T.O.R. system. Choose the shared folder of an existing system.'
+            'That folder does not contain a R.A.P.T.O.R. system. Choose the system folder of an existing system.'
           );
         if (!current)
           throw new Error(
@@ -2467,20 +2577,22 @@ export default function Home() {
         await confirmFolder();
         mappedSystemId = current.id;
       }
-      const mappedLease = readOnly ? {acquired: true} : await acquireLease(h, sessionId);
+      const mappedLease = readOnly ? {acquired: true} : await acquireLease(h, sessionId),
+        // h is not assigned again after confirmFolder above, so its name is final here.
+        mappedFolderName = h.name;
       if (!mappedLease.acquired) {
         const holder = leaseHolderMessage(mappedLease),
           error = new SessionLeaseLostError(holder);
         systemRoots().set(mappedSystemId, h);
         trackerWindow().__activeSystemId = mappedSystemId;
-        setFolderNames(names => ({...names, [mappedSystemId]: h!.name}));
+        setFolderNames(names => ({...names, [mappedSystemId]: mappedFolderName}));
         presentLastLogon(await readLastLogon(h).catch(() => emptyLastLogonRecord()), mappedSystemId, nextSystems);
         await activateReadOnlyRecovery(
           mappedSystemId,
-          'Mapped-folder editor lease acquisition failed.',
+          'Full Access is in use by another operator.',
           error,
-          `${holder} The mapped system is available in Read-Only mode.`,
-          `${holder} Protected Read-Only status is available.`
+          `${holder} The system is available in Read-Only Access.`,
+          `${holder} Read-Only status is available.`
         );
         warnAuditFailure(
           await appendAudit(
@@ -2494,7 +2606,7 @@ export default function Home() {
       systemRoots().set(mappedSystemId, h);
       trackerWindow().__activeSystemId = mappedSystemId;
       void flushPendingErrorReports(mappedSystemId);
-      setFolderNames(names => ({...names, [mappedSystemId!]: h!.name}));
+      setFolderNames(names => ({...names, [mappedSystemId]: mappedFolderName}));
       if (!readOnly) {
         try {
           if (!existing) {
@@ -2503,7 +2615,7 @@ export default function Home() {
           }
           updateHealth(mappedSystemId, {
             status: 'checking',
-            message: 'Running required startup integrity verification…'
+            message: 'Checking the records, backup and audit log…'
           });
           const verification = await verifyMappedStorageHealth(h, mappedSystemId, true, true);
           verifiedLastLogon = verification.lastLogon;
@@ -2512,7 +2624,7 @@ export default function Home() {
             status: 'healthy',
             lastSaved: verification.saved,
             lastBackup: verification.backup,
-            message: `Startup health verified the live database checksum, ${verification.filename}, and ${verification.auditEntries} audit entries${verification.checksumInitialized ? ' and established the legacy database checksum baseline' : ''}.${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
+            message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked at start-up.${verification.checksumInitialized ? ' First check recorded for these older records.' : ''}${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
           });
         } catch (error) {
           if (
@@ -2536,7 +2648,7 @@ export default function Home() {
             mappedSystemId,
             'Mapped-folder startup storage verification failed.',
             error,
-            `Full Access was not opened because startup integrity verification failed. Read-Only Access remains available. ${reported.message}`,
+            `Full Access was not opened because the start-up check failed. Read-Only Access remains available. ${reported.message}`,
             reported.detail
           );
           return {handle: h, systemId: mappedSystemId};
@@ -2556,7 +2668,7 @@ export default function Home() {
       if (readOnly)
         updateHealth(mappedSystemId, {
           status: 'healthy',
-          message: 'Read-Only access is active. Status lookup and evidence viewing are available.'
+          message: 'Read-Only Access is active. You can look up status; changes are off.'
         });
       return {handle: h, systemId: mappedSystemId};
     } catch (error) {
@@ -2602,7 +2714,7 @@ export default function Home() {
     if (depth === 0) syncDigests.current.clear();
     if (!isPortableRoot(dir) && !forceFull)
       throw new Error(
-        'Routine Sync requires the portable app local workspace. Select Full Rescan to scan a mapped folder.'
+        'Sync without Full Rescan works only when R.A.P.T.O.R. is opened from its Windows launcher. Select Full Rescan to sync this system folder.'
       );
     if (isPortableRoot(dir)) {
       const query = `scan?rules=${encodeURIComponent(evidenceValidationCacheVersion)}&full=${forceFull ? '1' : '0'}&legacy=${legacyImport ? '1' : '0'}${organization ? `&organization=${encodeURIComponent(organization)}` : ''}`,
@@ -2743,7 +2855,7 @@ export default function Home() {
     const ownsCache = !browserCache;
     if (!browserCache)
       browserCache = {
-        previous: await readBrowserSyncIndex(dir as FileSystemDirectoryHandle, forceFull),
+        previous: await readBrowserSyncIndex(dir, forceFull),
         next: [],
         unchanged: 0,
         validated: 0,
@@ -2752,6 +2864,7 @@ export default function Home() {
     if (depth > 25) throw new Error('Folder nesting limit exceeded');
     const historicalSaarDirectory = insidePermanentSaarArchive(relativeDirectory);
     const dailyIncomingOnly = !legacyImport && !forceFull;
+    // The cast stays: entries() is declared in lib dom.asynciterable, which tsconfig's lib list does not include.
     for await (const [name, entry] of (dir as DirectoryWithEntries).entries()) {
       throwIfSyncCancelled(signal);
       if (counter.value >= 100000) throw new Error('File scan limit exceeded');
@@ -2769,7 +2882,7 @@ export default function Home() {
         )
           continue;
       }
-      if (entry.kind === 'file') {
+      if (isFileHandle(entry)) {
         if (historicalSaarDirectory && (!acceptsEvidenceExtension(name) || !filenameMatchesKind(name, 'SAAR')))
           continue;
         if (browserRootControlFilename(name)) continue;
@@ -2782,8 +2895,8 @@ export default function Home() {
             kind: 'browser',
             path,
             name: cleanName,
-            parent: dir as FileSystemDirectoryHandle,
-            handle: entry as FileSystemFileHandle
+            parent: dir,
+            handle: entry
           };
         try {
           const file = await ref.handle.getFile(),
@@ -2910,9 +3023,9 @@ export default function Home() {
         } finally {
           onProgress?.(counter.value, undefined, cleanName);
         }
-      } else
+      } else if (isDirectoryHandle(entry))
         await scan(
-          entry as FileSystemDirectoryHandle,
+          entry,
           onProgress,
           signal,
           found,
@@ -2931,7 +3044,7 @@ export default function Home() {
     }
     if (ownsCache)
       try {
-        await writeBrowserSyncIndex(dir as FileSystemDirectoryHandle, browserCache.next);
+        await writeBrowserSyncIndex(dir, browserCache.next);
       } catch (error) {
         void reportOperationalError(
           'Shared Sync index save failed; validated scan results remain usable.',
@@ -2956,7 +3069,7 @@ export default function Home() {
       unchanged: browserCache.unchanged,
       validated: browserCache.validated,
       ignored: browserCache.ignored,
-      runId: undefined as string | undefined
+      runId: undefined
     };
   }
   function duplicateArchiveCandidates(
@@ -3065,7 +3178,7 @@ export default function Home() {
     activeSyncJobs.set(systemId, syncJob);
     startProcessing(
       forceFull ? `${scopeLabel} ${modeLabel} Full Rescan` : `${scopeLabel} ${modeLabel}`,
-      'Loading the Local JSON Database',
+      'Loading User Records',
       undefined,
       'files'
     );
@@ -3118,10 +3231,10 @@ export default function Home() {
         0,
         undefined,
         organization
-          ? `Checking only Organizations/${organization} within the selected Sync coverage.`
+          ? `Checking only the ${organization} organization folder.`
           : legacyImport || forceFull
-            ? 'Checking the selected scope for retention and storage repair.'
-            : 'Checking organization-root intake files, including REWORK files, without walking active evidence folders.',
+            ? 'Checking the selected folders for files to archive or repair.'
+            : 'Checking new files at the top of each organization folder, including REWORK files. Filed evidence is not rechecked.',
         'files'
       );
       let retention: ReworkRetentionResult,
@@ -3131,18 +3244,19 @@ export default function Home() {
         await requireActiveLease(h);
         const query = `sync-pipeline?rules=${encodeURIComponent(evidenceValidationCacheVersion)}&full=${forceFull ? '1' : '0'}&legacy=${legacyImport ? '1' : '0'}${organization ? `&organization=${encodeURIComponent(organization)}` : ''}`,
           response = await portableRequest(h, query, {method: 'POST', signal: controller.signal}),
-          pipeline = (await response.json()) as {
-            retention: ReworkRetentionResult;
-            scan: unknown;
-            diagnostics?: Record<string, unknown>;
-          };
+          pipeline = await decodeJsonResponse(
+            response,
+            'Sync pipeline',
+            decodeSyncPipelineResponse,
+            launcherSerializerByteLimit
+          );
         retention = pipeline.retention;
         portablePipelineScan = pipeline.scan;
         portablePipelineDiagnostics = pipeline.diagnostics;
       } else {
         if (!forceFull)
           throw new Error(
-            'Routine Sync requires the portable app local workspace. Select Full Rescan to scan a mapped folder.'
+            'Sync without Full Rescan works only when R.A.P.T.O.R. is opened from its Windows launcher. Select Full Rescan to sync this system folder.'
           );
         retention = await processReworkRetention(h, controller.signal, forceFull, organization, legacyImport);
       }
@@ -3230,7 +3344,7 @@ export default function Home() {
         scanResult.rejected.push({
           filename: error.path.split('/').pop() ?? error.path,
           path: error.path,
-          reason: `Archive preflight failed: ${error.message}`
+          reason: `Archive check failed: ${error.message}`
         });
       const reworkValidatedPaths = new Set(
           [...scanResult.evidence, ...scanResult.rejected].flatMap(item =>
@@ -3264,7 +3378,7 @@ export default function Home() {
             filename: item.filename,
             path: item.path,
             reason:
-              'Invalid ZIP filename: the compressed evidence is missing or has ambiguous Last Name, First Name, organization, artifact type, or complete date metadata. Extract its PDF to Rework for manual correction.',
+              'Invalid ZIP filename: the Last Name, First Name, organization, document type, or full date is missing or unclear. Extract the PDF to Rework and correct the name.',
             ref: item.ref
           })),
         invalidZipPaths = new Set(invalidZipCorrections.map(candidate => scanPathKey(candidate.path)));
@@ -3328,7 +3442,7 @@ export default function Home() {
           incoming: ScannedEvidence;
           targetPath: string;
           targetFilename: string;
-          targetFolder?: string;
+          targetFolder?: string | undefined;
         }[] = [],
         normalizationAudits: string[] = [],
         normalizationFailures: ScanRejection[] = [],
@@ -3462,7 +3576,7 @@ export default function Home() {
           'Reading Nonstandard PDF Names and Dates',
           0,
           syncRenamerCandidates.length,
-          `Applying the Document Renamer rules to up to ${renamerReadConcurrency} PDFs at a time.`,
+          'Reading each PDF for the name, organization, document type, and date.',
           'files'
         );
         const analyzed = await mapWithConcurrency(
@@ -3476,7 +3590,7 @@ export default function Home() {
                   'Reading Nonstandard PDF Names and Dates',
                   completed,
                   total,
-                  syncRenamerCandidates[index].filename,
+                  itemAt(syncRenamerCandidates, index).filename,
                   'files'
                 )
             }
@@ -3512,13 +3626,16 @@ export default function Home() {
               signal =>
                 normalizeEvidenceDateBatch(
                   h,
-                  batch.map(item => ({candidate: item, target: plan.targets.get(item.id)!})),
+                  batch.map(item => ({
+                    candidate: item,
+                    target: requiredMapValue(plan.targets, item.id, 'The rename target')
+                  })),
                   signal
                 ),
               controller.signal
             ),
           (item, outcome, index) => {
-            const target = plan.targets.get(item.id)!,
+            const target = requiredMapValue(plan.targets, item.id, 'The rename target'),
               previousPath = item.path;
             try {
               if (!outcome.ok) throw outcome.error;
@@ -3584,7 +3701,7 @@ export default function Home() {
           'Reading New-User SAAR Identity And Date Fields',
           0,
           formSaarPreparations.length,
-          `Reading fillable fields from up to ${saarReadConcurrency} SAARs at a time. Official Email text recovery is deferred until a new-user record is selected.`,
+          'Reading SAAR form fields. If a form has no Official Email, Sync reads the PDF text later, from the SAAR chosen for each new user.',
           'SAARs'
         );
         const reads = await mapWithConcurrency(
@@ -3598,7 +3715,7 @@ export default function Home() {
                 'Reading New-User SAAR Identity And Date Fields',
                 completed,
                 total,
-                `Completed ${completed} of ${total}: ${formSaarPreparations[index].item.filename}`,
+                `Completed ${completed} of ${total}: ${itemAt(formSaarPreparations, index).item.filename}`,
                 'SAARs'
               )
           }
@@ -3665,7 +3782,7 @@ export default function Home() {
           'Verifying Normalized Evidence',
           0,
           undefined,
-          `${renamedDuringSync} renamed file${renamedDuringSync === 1 ? '' : 's'} will be checked in one incremental pass.`,
+          `Checking ${renamedDuringSync} renamed file${renamedDuringSync === 1 ? '' : 's'} again.`,
           'files'
         );
         scanResult = await scan(
@@ -3787,10 +3904,10 @@ export default function Home() {
                 : artifactKinds.find(candidate => filenameMatchesKind(item.filename, candidate)),
               folder = kind && artifactStorageFolder(kind),
               canonicalFolder = folder && organizationArtifactStorageFolder(folder, folderOrganization);
-            return folder && canonicalFolder ? {item, kind: kind!, folder, canonicalFolder} : undefined;
+            return folder && canonicalFolder ? {item, kind: kind, folder, canonicalFolder} : undefined;
           })
           .filter(
-            (entry): entry is {item: ScannedEvidence; kind: string; folder: string; canonicalFolder: string} =>
+            (entry): entry is {item: ScannedEvidence; kind: ArtifactKind; folder: string; canonicalFolder: string} =>
               !!entry &&
               entry.item.path.replaceAll('\\', '/').split('/').slice(0, -1).at(-1)?.toUpperCase() !==
                 entry.canonicalFolder.toUpperCase()
@@ -3803,7 +3920,7 @@ export default function Home() {
           'Organizing Evidence by Document Type',
           0,
           organizationMoves.length,
-          'Corrected evidence that passes every rule loses its REWORK marker; accepted active evidence is organized by document type.',
+          'Moving accepted evidence into document-type folders. Corrected files that pass every rule lose the REWORK marker.',
           'files'
         );
         await runEvidenceMoveBatches(
@@ -3855,7 +3972,7 @@ export default function Home() {
                 filename: entry.item.filename,
                 path: source,
                 ref: entry.item.ref,
-                reason: `${fromRework ? 'Rework promotion' : 'Document-type organization'} failed: ${detail}`
+                reason: `${fromRework ? 'Filing the corrected Rework file' : 'Moving the file to its document-type folder'} failed: ${detail}`
               });
               organizationAudits.push(
                 errorAuditAction(
@@ -3889,10 +4006,10 @@ export default function Home() {
           );
         lastReported = 0;
         updateProcessing(
-          'Verifying Promoted Rework Evidence',
+          'Verifying Filed Rework Corrections',
           0,
           undefined,
-          `${promotedRework} corrected Rework file${promotedRework === 1 ? ' is' : 's are'} being rediscovered at the canonical destination.`,
+          `Checking ${promotedRework} corrected Rework file${promotedRework === 1 ? '' : 's'} in ${promotedRework === 1 ? 'its' : 'their'} new folder.`,
           'files'
         );
         scanResult = await scan(
@@ -3958,7 +4075,7 @@ export default function Home() {
                 filename: draft.incoming.filename,
                 path: draft.incoming.path,
                 ref: draft.incoming.ref,
-                reason: `Collision review could not locate the existing destination ${draft.targetPath}. Both files remain unchanged.`
+                reason: `The existing file at ${draft.targetPath} could not be found. Both files were left unchanged.`
               });
               return;
             }
@@ -3977,7 +4094,12 @@ export default function Home() {
                       user.organization.toUpperCase() === organization.toUpperCase()
                   )
                 : [];
-            return {...draft, existing, kind, userId: matchingUsers.length === 1 ? matchingUsers[0].id : undefined};
+            return {
+              ...draft,
+              existing,
+              kind,
+              userId: matchingUsers.length === 1 ? itemAt(matchingUsers, 0).id : undefined
+            };
           })
           .filter(
             (
@@ -4005,27 +4127,30 @@ export default function Home() {
               return {item, sha256: await hashPdfOnce(item, controller.signal)};
             } catch (error) {
               throwIfSyncCancelled(controller.signal);
-              return {item, error: errorDetail(error, 'The PDF content could not be hashed for collision review.')};
+              return {
+                item,
+                error: errorDetail(error, 'The PDF could not be read to compare it with the file of the same name.')
+              };
             }
           },
           {
             signal: controller.signal,
             onCompleted: (completed, total, index) =>
               updateProcessing(
-                'Classifying File Collisions',
+                'Comparing Files With the Same Name',
                 completed,
                 total,
-                collisionHashTargets[index].filename,
+                itemAt(collisionHashTargets, index).filename,
                 'files'
               )
           }
         );
         for (const result of hashResults)
-          if ('sha256' in result) collisionHashes.set(scanPathKey(result.item.path), result.sha256!);
+          if (result.sha256 !== undefined) collisionHashes.set(scanPathKey(result.item.path), result.sha256);
           else
             collisionHashErrors.set(
               scanPathKey(result.item.path),
-              result.error ?? 'The PDF content could not be hashed.'
+              result.error ?? 'The PDF could not be read for comparison.'
             );
       }
       const collisionCandidates: CollisionCandidate[] = collisionPairs.map((item, index) => {
@@ -4077,7 +4202,7 @@ export default function Home() {
           const folderOrganization = organizationFromFolderPath(item.path, h.name, identityFromFilename(item.filename)),
             reason = evidenceFilenamePassesStorageGate(item.filename, folderOrganization)
               ? 'The corrected evidence keeps its REWORK marker because it could not be filed during this Sync.'
-              : 'The corrected evidence keeps its REWORK marker because it does not pass the strict canonical filename gate.';
+              : 'The corrected evidence keeps its REWORK marker because its filename does not follow the required naming format.';
           scanResult.rejected.push({
             filename: item.filename,
             path: item.path,
@@ -4160,7 +4285,7 @@ export default function Home() {
           saarAccountConflicts.push({
             identity: key,
             detail:
-              'SAAR history for this identity appears in more than one organization. Automatic disabled-account matching is blocked until an operator reconciles the identity.',
+              'This person has SAAR history in more than one organization. Sync will not match disabled-account SAARs until you resolve this.',
             files: group.map(item => item.evidence.path)
           });
           continue;
@@ -4187,7 +4312,11 @@ export default function Home() {
         const key = identityOrganizationKey(user.last, user.first, user.organization),
           email = user.email.trim().toUpperCase(),
           selected = saarAccountSelections.get(key),
-          state = selected && newestSaarAccountState(saarAccountGroups.get(key)!.map(item => item.filename));
+          state =
+            selected &&
+            newestSaarAccountState(
+              requiredMapValue(saarAccountGroups, key, 'The SAAR account group').map(item => item.filename)
+            );
         if (
           sourceIdentityCounts.get(key) !== 1 ||
           (email && sourceEmailCounts.get(email) !== 1) ||
@@ -4240,8 +4369,8 @@ export default function Home() {
         identityConflicts: IdentityConflict[] = [
           ...saarAccountConflicts,
           ...duplicateIdentityGroups.map(([, group]) => ({
-            identity: `${group[0].last}, ${group[0].first} · ${group[0].organization}`,
-            detail: `${group.length} User Directory records share this Last Name, First Name, and Organization. Automatic evidence matching is blocked until the records are reconciled.`,
+            identity: `${itemAt(group, 0).last}, ${itemAt(group, 0).first} · ${itemAt(group, 0).organization}`,
+            detail: `${group.length} user records share this Last Name, First Name, and Organization. Sync will not match evidence to them until you correct the duplicates.`,
             files: group.map(
               user =>
                 `${user.last}, ${user.first} · ${user.organization} · ${user.email} · ${user.disabled ? 'Disabled' : 'Active'}`
@@ -4251,8 +4380,8 @@ export default function Home() {
             identity: email,
             detail:
               group.some(user => user.disabled) !== group.every(user => user.disabled)
-                ? 'The same Official Email is assigned to both Active and Disabled User Directory records. Account status is mutually exclusive, and Sync will not change either record until an operator resolves the conflict.'
-                : 'The same Official Email is assigned to multiple User Directory records. Official Email deconfliction blocked automatic matching.',
+                ? 'The same Official Email is on both an Active and a Disabled user record. Sync will not change either record until you resolve this.'
+                : 'The same Official Email is on more than one user record. Sync will not match evidence to them until you resolve this.',
             files: group.map(
               user => `${user.last}, ${user.first} · ${user.organization} · ${user.disabled ? 'Disabled' : 'Active'}`
             )
@@ -4303,7 +4432,7 @@ export default function Home() {
             'Matching Existing User Records',
             processed,
             sourceUsers.length,
-            `${candidates.length} potential artifact update${candidates.length === 1 ? '' : 's'} identified.`,
+            `${candidates.length} possible evidence update${candidates.length === 1 ? '' : 's'} found.`,
             'users'
           );
       }
@@ -4373,7 +4502,7 @@ export default function Home() {
           if (organization.toUpperCase() !== existing.organization.toUpperCase()) {
             identityConflicts.push({
               identity: key,
-              detail: `The SAAR organization ${organization} conflicts with the User Directory organization ${existing.organization}. Automatic matching is blocked until an operator resolves the identity.`,
+              detail: `The SAAR organization ${organization} conflicts with the organization ${existing.organization} on the user record. Sync will not match this SAAR until you resolve this.`,
               files: [filename, `${existing.last}, ${existing.first} · ${existing.organization} · ${existing.email}`]
             });
             continue;
@@ -4383,7 +4512,7 @@ export default function Home() {
           if (existing.disabled && !reactivation?.eligible) {
             identityConflicts.push({
               identity: key,
-              detail: `An active SAAR matches a Disabled User Directory record, but reactivation was not proposed: ${reactivation?.reason ?? 'the account dates could not be compared'} The account remains Disabled.`,
+              detail: `An active SAAR matches a Disabled user record, but Sync did not propose a Re-enable: ${reactivation?.reason ?? 'the account dates could not be compared'} The account remains Disabled.`,
               files: [
                 filename,
                 `${existing.last}, ${existing.first} · ${existing.organization} · ${existing.email} · Disabled`
@@ -4402,7 +4531,7 @@ export default function Home() {
                 identityConflicts.push({
                   identity: proposedEmail,
                   detail:
-                    'The SAAR Official Email belongs to another User Directory record. The SAAR can still be reviewed, but the email was not applied automatically.',
+                    'The SAAR Official Email belongs to another user record. The SAAR can still be reviewed, but the email was not applied automatically.',
                   files: [
                     filename,
                     ...otherOwners.map(
@@ -4519,10 +4648,10 @@ export default function Home() {
           identityConflicts.push({
             identity: emailAdmission.email,
             detail: statusConflict
-              ? 'This SAAR Official Email belongs to a Disabled User Directory record. Sync will not create an Active record or re-enable the disabled account automatically.'
+              ? 'This SAAR Official Email belongs to a Disabled user record. Sync will not create an Active user record or re-enable the account automatically.'
               : identityConflict
-                ? 'This SAAR Official Email belongs to a different User Directory identity. Official Email deconfliction blocked automatic user creation.'
-                : 'This SAAR Official Email already belongs to a User Directory record. Automatic duplicate creation was blocked.',
+                ? 'This SAAR Official Email belongs to a user record for a different person. Sync did not propose a new user.'
+                : 'This SAAR Official Email already belongs to a user record. Sync did not propose a duplicate user.',
             files: [
               selected.filename,
               ...emailMatches.map(
@@ -4565,7 +4694,7 @@ export default function Home() {
               organizationFromFolderPath(item.path, h.name, identityFromFilename(item.filename)).toUpperCase() ===
                 record.organization.toUpperCase()
           );
-          return matches.length === 1 ? {...artifact, path: matches[0].path} : artifact;
+          return matches.length === 1 ? {...artifact, path: itemAt(matches, 0).path} : artifact;
         });
         newUsers.push({
           id: record.id,
@@ -4584,7 +4713,9 @@ export default function Home() {
         );
       }
       for (const [key, selected] of saarAccountSelections) {
-        const state = newestSaarAccountState(saarAccountGroups.get(key)!.map(item => item.filename));
+        const state = newestSaarAccountState(
+          requiredMapValue(saarAccountGroups, key, 'The SAAR account group').map(item => item.filename)
+        );
         if (
           !state?.disabled ||
           existingIdentityScopes.has(key) ||
@@ -4667,7 +4798,7 @@ export default function Home() {
           });
           continue;
         }
-        const group = groups[0],
+        const group = itemAt(groups, 0),
           kinds = artifactKinds.filter(
             kind => kind !== 'SAAR' && group.items.some(item => filenameMatchesKind(item.filename, kind))
           ),
@@ -4744,10 +4875,10 @@ export default function Home() {
               filename: item.filename,
               path: item.path,
               reason: kind
-                ? `Recognized as ${kind}, but the filename failed the strict canonical Last_First_(ORG)_Artifact_DDMMMYYYY storage gate.`
-                : 'Unidentified PDF: no supported artifact type could be determined from the filename.',
+                ? `Recognized as ${kind}, but the filename does not follow the required format Last_First_(ORG)_Document_DDMMMYYYY.`
+                : 'Unidentified PDF: the filename does not name a supported document type.',
               ref: item.ref
-            } as ReworkCandidate;
+            };
           });
       const correctionSources: ReworkCandidate[] = [
           ...invalidZipCorrections,
@@ -4761,21 +4892,11 @@ export default function Home() {
               ref: item.evidence.ref
             })),
           ...incompleteActivePdfCorrections,
-          ...scanResult.rejected
-            .filter(
-              item =>
-                item.filename.toLowerCase().endsWith('.pdf') &&
-                !!item.path &&
-                !insideOrganizationRework(item.path!) &&
-                !!item.ref
-            )
-            .map(item => ({
-              id: `rework:${item.path}`,
-              filename: item.filename,
-              path: item.path!,
-              reason: item.reason,
-              ref: item.ref!
-            }))
+          ...scanResult.rejected.flatMap(({filename, path, reason, ref}) =>
+            filename.toLowerCase().endsWith('.pdf') && path && !insideOrganizationRework(path) && ref
+              ? [{id: `rework:${path}`, filename, path, reason, ref}]
+              : []
+          )
         ],
         archiveCandidates = distinctByPath(duplicateCandidates).filter(
           candidate => !inUsePaths.has(scanPathKey(candidate.path))
@@ -4836,14 +4957,14 @@ export default function Home() {
                 'Checking Duplicate PDF Content',
                 completed,
                 total,
-                `Completed ${completed} of ${total}: ${duplicateHashTargets[index].filename}`,
+                `Completed ${completed} of ${total}: ${itemAt(duplicateHashTargets, index).filename}`,
                 'files'
               )
           }
         );
         for (const result of hashResults)
-          if ('sha256' in result)
-            hashedEvidence.push({filename: result.item.filename, path: result.item.path, sha256: result.sha256!});
+          if (result.sha256 !== undefined)
+            hashedEvidence.push({filename: result.item.filename, path: result.item.path, sha256: result.sha256});
           else
             normalizationAudits.push(
               errorAuditAction(
@@ -4887,29 +5008,29 @@ export default function Home() {
           identityConflicts
         },
         retentionSummary = retention.moved.length
-          ? ` Archive preflight moved ${retention.moved.length} administrative or misplaced file${retention.moved.length === 1 ? '' : 's'} without using age as a compliance-removal gate.`
+          ? ` Archive check moved ${retention.moved.length} administrative or misplaced file${retention.moved.length === 1 ? '' : 's'}. File age alone did not remove any evidence.`
           : '',
         retentionModeSummary =
           retention.dailyFullSweep === false
-            ? ` Daily Archive preflight already completed; ${retention.unchangedSkipped ?? 0} unchanged preflight file${retention.unchangedSkipped === 1 ? ' was' : 's were'} skipped.`
-            : ' Daily Archive preflight completed.',
+            ? ` The daily Archive check already ran; ${retention.unchangedSkipped ?? 0} unchanged file${retention.unchangedSkipped === 1 ? ' was' : 's were'} skipped.`
+            : ' Archive check completed.',
         preservedCount = retention.preserved?.length ?? 0,
         preservationSummary = preservedCount
           ? ` Preserved ${preservedCount} operator-marked Incomplete file${preservedCount === 1 ? '' : 's'} for manual review; no file was automatically deleted.`
           : '',
         reworkSummary = legacyImport
           ? ` ${reworkValidatedPaths.size} REWORK file${reworkValidatedPaths.size === 1 ? ' was' : 's were'} fully revalidated.`
-          : ' Unchanged REWORK files used the validated Sync index.',
+          : ' Unchanged REWORK files were not rechecked.',
         promotionSummary = promotedRework
-          ? ` ${promotedRework} corrected Rework file${promotedRework === 1 ? ' was' : 's were'} normalized when needed, promoted, rediscovered, and included in database matching.`
+          ? ` ${promotedRework} corrected Rework file${promotedRework === 1 ? ' was' : 's were'} renamed if needed, filed, and checked against user records.`
           : '',
         encryptedSummary = encryptedFilenameOverrideCount
-          ? ` ${encryptedFilenameOverrideCount} encrypted PDF${encryptedFilenameOverrideCount === 1 ? ' was' : 's were'} accepted by the complete filename gate; contents were not verified.`
+          ? ` ${encryptedFilenameOverrideCount} encrypted PDF${encryptedFilenameOverrideCount === 1 ? ' was' : 's were'} accepted on a complete filename alone; contents were not checked.`
           : '',
         externalSummary = externalSharedAdditions.length
-          ? ` Warning: ${externalSharedAdditions.length} file${externalSharedAdditions.length === 1 ? ' was' : 's were'} found on the shared drive without a matching R.A.P.T.O.R. publication receipt.`
+          ? ` Warning: ${externalSharedAdditions.length} file${externalSharedAdditions.length === 1 ? ' in the system folder has' : 's in the system folder have'} no record of being added through R.A.P.T.O.R.`
           : '',
-        scanSummary = `${modeLabel}: ${scanResult.scanned} discovered in ${scopeLabel} in ${(scanDurationMs / 1000).toFixed(1)} seconds; ${scanResult.unchanged} unchanged evidence file${scanResult.unchanged === 1 ? '' : 's'} skipped; ${scanResult.validated} new or changed evidence file${scanResult.validated === 1 ? '' : 's'} fully validated; ${scanResult.ignored} non-evidence file${scanResult.ignored === 1 ? '' : 's'} ignored.${retentionModeSummary}${reworkSummary}${retentionSummary}${preservationSummary}${promotionSummary}${encryptedSummary} ${externalSummary}`;
+        scanSummary = `${modeLabel} (${scopeLabel}): ${scanResult.scanned} file${scanResult.scanned === 1 ? '' : 's'} found in ${(scanDurationMs / 1000).toFixed(1)} seconds; ${scanResult.unchanged} unchanged and skipped; ${scanResult.validated} new or changed and checked; ${scanResult.ignored} non-evidence file${scanResult.ignored === 1 ? '' : 's'} ignored.${retentionModeSummary}${reworkSummary}${retentionSummary}${preservationSummary}${promotionSummary}${encryptedSummary}${externalSummary}`;
       const hasReviewItems = !!(
         candidates.length ||
         archiveCandidates.length ||
@@ -4938,7 +5059,7 @@ export default function Home() {
           collisionCandidates.length ? 'Scan Complete With Review Items' : 'Scan Complete',
           scanResult.scanned,
           scanResult.scanned,
-          `${scanSummary} ${candidates.length} update${candidates.length === 1 ? '' : 's'}, ${newUsers.length} new user${newUsers.length === 1 ? '' : 's'}, and ${cleanUpCount} clean-up action${cleanUpCount === 1 ? '' : 's'} are ready for review${collisionCandidates.length ? `; ${collisionCandidates.length} safe filename collision${collisionCandidates.length === 1 ? ' requires' : 's require'} an operator decision` : ''}.`,
+          `${scanSummary} ${candidates.length} update${candidates.length === 1 ? '' : 's'}, ${newUsers.length} new user${newUsers.length === 1 ? '' : 's'}, and ${cleanUpCount} clean-up action${cleanUpCount === 1 ? '' : 's'} are ready for review${collisionCandidates.length ? `; ${collisionCandidates.length} file${collisionCandidates.length === 1 ? ' shares' : 's share'} a name with an existing file and need${collisionCandidates.length === 1 ? 's' : ''} your decision` : ''}.`,
           'files'
         );
       } else {
@@ -4961,8 +5082,7 @@ export default function Home() {
             sourceSystem.id
           )
         );
-        setSyncText('No Updates');
-        setTimeout(() => setSyncText('Sync'), 2200);
+        setSyncText('Sync');
         finishProcessing(
           'Scan Complete',
           scanResult.scanned,
@@ -4973,38 +5093,37 @@ export default function Home() {
       }
     } catch (error) {
       if (isSyncCancellation(error)) {
-        setSyncText('Sync Stopped');
+        setSyncText('Sync');
         setProcessing(current =>
           current
             ? {
                 ...current,
                 phase: 'Sync Stopped by Operator',
                 state: 'complete',
-                detail: 'No scan results or database updates were applied after cancellation.'
+                detail: 'Sync was stopped. No scan results or record changes were applied.'
               }
             : {title: 'System Sync', phase: 'Sync Stopped by Operator', processed: 0, unit: 'files', state: 'complete'}
         );
-        setTimeout(() => setSyncText('Sync'), 2200);
       } else if (error instanceof SessionLeaseLostError) {
         setSessionState('blocked');
         setSessionMessage(`${error.message} Reconnect, then restart Sync.`);
         const reported = await showOperationalError(
-          'Sync paused after the editor session changed; the database was not replaced.',
+          'Sync paused because Full Access was lost. The saved records were not replaced.',
           error,
           systemId,
-          {audit: false, fallback: 'The editor session changed during Sync.'}
+          {audit: false, fallback: 'Full Access was lost during Sync.'}
         );
         updateHealth(systemId, {status: 'error', message: reported.detail});
-        setSyncText('Sync Paused');
+        setSyncText('Sync');
         failProcessing('Sync Paused — Reconnect Required', reported.message);
       } else {
         const reported = await showOperationalError(
-          'Sync failed; the existing system database was not replaced.',
+          'Sync failed. The saved records were not replaced.',
           error,
           systemId
         );
         updateHealth(systemId, {status: 'error', message: reported.detail});
-        setSyncText('Sync Failed');
+        setSyncText('Sync');
         failProcessing('Sync Failed', reported.message);
       }
     } finally {
@@ -5102,10 +5221,7 @@ export default function Home() {
     for (const userId of approvedReactivations) {
       const candidate = pendingSync.reactivationCandidates.find(item => item.userId === userId);
       if (!candidate || !approved.has(candidate.candidateId)) {
-        notify(
-          'A reactivation requires approval of its newer active SAAR. Review the reactivation item and try again.',
-          'warning'
-        );
+        notify('To re-enable this user, also approve the newer active SAAR.', 'warning');
         return;
       }
     }
@@ -5132,7 +5248,7 @@ export default function Home() {
       if (organizations.size > 1) {
         const user = pendingSync.users.find(item => item.id === userId);
         notify(
-          `Conflicting organization tags were selected for ${user?.last}, ${user?.first}. Deselect the incorrect filename before applying.`,
+          `The selected files for ${user?.last}, ${user?.first} name different organizations. Deselect the wrong file, then apply.`,
           'warning',
           'Conflicting Organizations'
         );
@@ -5160,7 +5276,7 @@ export default function Home() {
     lastActivity.current = Date.now();
     setSyncRunning(true);
     let finishLauncherOperation: (() => void) | undefined;
-    startProcessing('Apply Verified Sync', 'Preparing Selected Actions', actionTotal, 'actions');
+    startProcessing('Apply Sync', 'Preparing Selected Actions', actionTotal, 'actions');
     try {
       finishLauncherOperation = await startLauncherProtectedOperation();
       const matchedResult = await applyConfirmedUserMatches({
@@ -5175,7 +5291,7 @@ export default function Home() {
               processedActions,
               actionTotal,
               target
-                ? `Matched User Profile: ${target.last}, ${target.first} · ${target.organization} · ${target.email || 'Official Email Missing'}`
+                ? `Matched User Record: ${target.last}, ${target.first} · ${target.organization} · ${target.email || 'Official Email Missing'}`
                 : item.source,
               'identities'
             );
@@ -5206,7 +5322,7 @@ export default function Home() {
         collisionWinners = new Map<string, {kind: string; filename: string; path: string; incoming: boolean}>(),
         collisionEvidenceResults = new Map<string, {filename: string; path: string}>();
       for (const candidate of selectedCollisions) {
-        const keep = collisionChoices.get(candidate.id)!;
+        const keep = requiredMapValue(collisionChoices, candidate.id, 'The collision choice');
         try {
           const result = await withStorageMutationTimeout(
             `Resolving collision for ${candidate.incoming.filename}`,
@@ -5228,10 +5344,10 @@ export default function Home() {
         } catch (error) {
           if (error instanceof SessionLeaseLostError) throw error;
           const reported = await reportOperationalError(
-            `Collision cleanup could not resolve ${candidate.incoming.filename}.`,
+            `Clean Up could not resolve the duplicate filename for ${candidate.incoming.filename}.`,
             error,
             pendingSync.systemId,
-            {fallback: 'Both collision files remain preserved for review.'}
+            {fallback: 'Both files are kept for review.'}
           );
           collisionFailures.push(`${candidate.incoming.filename}: ${reported.detail}`);
         } finally {
@@ -5257,7 +5373,7 @@ export default function Home() {
           } catch (error) {
             if (error instanceof SessionLeaseLostError) throw error;
             const reported = await reportOperationalError(
-              `Sync cleanup could not mark ${candidate.filename} REWORK.`,
+              `Clean Up could not mark ${candidate.filename} REWORK.`,
               error,
               pendingSync.systemId,
               {fallback: 'Marking the file REWORK failed.'}
@@ -5321,7 +5437,7 @@ export default function Home() {
           } catch (error) {
             if (error instanceof SessionLeaseLostError) throw error;
             const reported = await reportOperationalError(
-              `Sync cleanup could not archive ${candidate.filename}.`,
+              `Clean Up could not archive ${candidate.filename}.`,
               error,
               pendingSync.systemId,
               {fallback: 'Move to the organization Archive folder failed.'}
@@ -5501,7 +5617,7 @@ export default function Home() {
           'Refreshing Current Evidence Locations',
           processedActions,
           actionTotal,
-          'Reading filenames, paths, sizes, and modified times only; PDF contents are not reopened.',
+          'Reading file names, locations, sizes, and dates only. PDFs are not reopened.',
           'actions'
         );
         const provenanceLocations = await refreshEvidenceLocations(
@@ -5517,9 +5633,9 @@ export default function Home() {
         verifySyncProvenance(targets, currentEvidence, match => hashEvidenceContainer(match.ref, match.filename), {
           concurrency: 4,
           onCompleted: (completed, total, index) =>
-            updateProcessing(phase, completed, total, targets[index].artifact.filename, 'files')
+            updateProcessing(phase, completed, total, itemAt(targets, index).artifact.filename, 'files')
         });
-      let provenanceResult = await verifyProvenance(provenanceTargets, 'Verifying Updated Evidence Provenance');
+      let provenanceResult = await verifyProvenance(provenanceTargets, 'Checking Updated Evidence Files');
       const provenanceVerified = [...provenanceResult.verified];
       if (provenanceResult.failures.length) {
         updateProcessing(
@@ -5539,7 +5655,7 @@ export default function Home() {
         currentEvidence = currentProvenanceEvidence(retryLocations.evidence);
         provenanceResult = await verifyProvenance(
           provenanceResult.failures.map(result => result.target),
-          'Retrying Updated Evidence Provenance'
+          'Rechecking Updated Evidence Files'
         );
         provenanceVerified.push(...provenanceResult.verified);
       }
@@ -5679,7 +5795,7 @@ export default function Home() {
           matchedResult.candidates,
           verifiedTouchedArtifactKeys
         );
-      updateProcessing('Saving Verified Database and Backup', processedActions, actionTotal);
+      updateProcessing('Saving Records and Backup', processedActions, actionTotal);
       setSystems(pendingSync.systems);
       setUsers(nextUsers);
       setSelected(pendingSync.systemId);
@@ -5691,7 +5807,7 @@ export default function Home() {
         } catch (error) {
           if (error instanceof SessionLeaseLostError) throw error;
           const reported = await reportOperationalError(
-            'Sync database saved, but journal finalization needs review.',
+            'Sync results were saved, but the Sync run log could not be closed and needs review.',
             error,
             pendingSync.systemId
           );
@@ -5703,7 +5819,7 @@ export default function Home() {
         processedActions,
         actionTotal,
         newDiscoveries.length || appliedExistingMatchCount
-          ? `${newDiscoveries.length} newly ingested user record${newDiscoveries.length === 1 ? '' : 's'} and ${appliedExistingMatchCount} operator-confirmed existing profile match${appliedExistingMatchCount === 1 ? '' : 'es'} will be checked against the scanned evidence.`
+          ? `${newDiscoveries.length} new user record${newDiscoveries.length === 1 ? '' : 's'} and ${appliedExistingMatchCount} confirmed match${appliedExistingMatchCount === 1 ? '' : 'es'} to existing user records will be checked against the scanned evidence.`
           : undefined
       );
       const failures = [
@@ -5793,27 +5909,24 @@ export default function Home() {
       else pendingSyncBySystem.current.delete(pendingSync.systemId);
       setPendingSync(remainingSync);
       setModal(reopenCleanupReview ? 'sync-review' : null);
-      setSyncText(
-        `Applied ${appliedCandidateCount + appliedExistingMatchCount + appliedNewUserCount + pendingSync.disabledStatusUpdates.length + successfulReactivationIds.size + collisionResolvedIds.size} Updates`
-      );
-      setTimeout(() => setSyncText('Sync'), 2200);
+      setSyncText('Sync');
       const completedCleanUp = reworked.length + compressed.length + moved.length + collisionResolvedIds.size,
         completionPhase = failures.length
           ? 'Completed With Review Items'
           : continueToCleanup
             ? reopenCleanupReview
-              ? 'Verified Sync Complete · Clean Up Ready'
+              ? 'Sync Complete · Clean Up Ready'
               : 'Review Finished · Clean Up Deferred'
-            : 'Verified Sync Complete';
+            : 'Sync Complete';
       finishProcessing(
         completionPhase,
         processedActions,
         actionTotal,
-        `${appliedCandidateCount} artifact update${appliedCandidateCount === 1 ? '' : 's'}, ${appliedExistingMatchCount} operator-confirmed existing profile match${appliedExistingMatchCount === 1 ? '' : 'es'}, ${appliedNewUserCount} new user${appliedNewUserCount === 1 ? '' : 's'}, ${pendingSync.disabledStatusUpdates.length} disabled status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'}, ${successfulReactivationIds.size} operator-approved reactivation${successfulReactivationIds.size === 1 ? '' : 's'}, and ${completedCleanUp} clean-up action${completedCleanUp === 1 ? '' : 's'} completed.${remainingUpdateCount ? ` ${remainingUpdateCount} failed evidence update${remainingUpdateCount === 1 ? ' remains' : 's remain'} available for retry without rescanning.` : ''}${continueToCleanup ? ` ${remainingCount} clean-up action${remainingCount === 1 ? ' is' : 's are'} ready from the main Clean Up button.` : ''}${failures.length ? ` ${failures.length} independent action${failures.length === 1 ? '' : 's'} needs follow-up review.` : ''}`
+        `${appliedCandidateCount} document update${appliedCandidateCount === 1 ? '' : 's'}, ${appliedExistingMatchCount} confirmed user record match${appliedExistingMatchCount === 1 ? '' : 'es'}, ${appliedNewUserCount} new user${appliedNewUserCount === 1 ? '' : 's'}, ${pendingSync.disabledStatusUpdates.length} disabled status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'}, ${successfulReactivationIds.size} user${successfulReactivationIds.size === 1 ? '' : 's'} re-enabled, and ${completedCleanUp} Clean Up action${completedCleanUp === 1 ? '' : 's'} completed.${remainingUpdateCount ? ` ${remainingUpdateCount} failed evidence update${remainingUpdateCount === 1 ? ' remains' : 's remain'} available for retry without rescanning.` : ''}${continueToCleanup ? ` ${remainingCount} Clean Up action${remainingCount === 1 ? ' is' : 's are'} ready from the main Clean Up button.` : ''}${failures.length ? ` ${failures.length} action${failures.length === 1 ? ' needs' : 's need'} review.` : ''}`
       );
       if (failures.length)
         notify(
-          `${appliedCandidateCount} artifact update(s), ${appliedExistingMatchCount} existing profile match(es), ${appliedNewUserCount} new user(s), ${successfulReactivationIds.size} reactivation(s), and ${completedCleanUp} clean-up action(s) completed. ${failures.length} independent action(s) need follow-up review; the remaining review is still available:\n\n${failures.join('\n')}`,
+          `${appliedCandidateCount} document update(s), ${appliedExistingMatchCount} existing user record match(es), ${appliedNewUserCount} new user(s), ${successfulReactivationIds.size} re-enabled user(s), and ${completedCleanUp} Clean Up action(s) completed. ${failures.length} action(s) need review. The remaining Sync review is still available:\n\n${failures.join('\n')}`,
           'warning',
           'Sync Completed With Review Items'
         );
@@ -5825,28 +5938,28 @@ export default function Home() {
       if (error instanceof SessionLeaseLostError) {
         setSessionState('blocked');
         setSessionMessage(
-          'Verified Sync paused after the exclusive folder session was lost. Reconnect to resume the preserved review; completed file actions remain recoverable and will be reconciled.'
+          'Sync paused because Full Access was lost. Reconnect to resume the review. File actions already completed are kept and will be checked when you reconnect.'
         );
         const reported = await reportOperationalError(
-          'Verified Sync paused after session lease loss.',
+          'Sync paused because Full Access was lost.',
           error,
           failedSystemId,
-          {audit: false, fallback: 'The exclusive folder session was lost.'}
+          {audit: false, fallback: 'Full Access was lost.'}
         );
         setModal(null);
         failProcessing(
-          'Verified Sync Paused',
-          `${reported.message} The current Sync review was preserved so the remaining actions can be resumed after reconnection.`
+          'Sync Paused',
+          `${reported.message} Your Sync review was kept. Reconnect to finish the remaining actions.`
         );
         return;
       }
-      const reported = await showOperationalError('Verified Sync update failed.', error, failedSystemId, {
-        fallback: 'The verified Sync updates could not be applied.'
+      const reported = await showOperationalError('Sync update failed.', error, failedSystemId, {
+        fallback: 'The Sync updates could not be applied.'
       });
       setModal('sync-review');
       failProcessing(
-        'Verified Sync Failed',
-        `${reported.message} The current Sync review and Clean Up actions were preserved. Deselect or resolve the failed update, then continue other actions without rescanning.`
+        'Sync Failed',
+        `${reported.message} Your Sync review and Clean Up actions were kept. Deselect or fix the failed update, then apply the rest. No rescan is needed.`
       );
     } finally {
       finishLauncherOperation?.();
@@ -5869,9 +5982,25 @@ export default function Home() {
     setQuery('');
     setDirectoryPageIndex(0);
   }
+  /** Brings the User Directory into view and focus once the filter a figure set has rendered. */
+  function revealDirectory() {
+    requestAnimationFrame(() => {
+      const directory = document.getElementById('user-directory');
+      directory?.scrollIntoView?.({block: 'start'});
+      // Move to the list that just changed, so a keyboard or screen-reader user knows where the result is.
+      directory?.focus({preventScroll: true});
+    });
+  }
   function showCompliance(value: string) {
     resetFilters();
     setComplianceFilter(value);
+    revealDirectory();
+  }
+  /** The Due, Overdue and Missing figures list those users in the directory, the same way in every access mode. */
+  function showStatus(state: NotificationState) {
+    resetFilters();
+    setStatusFilter(state);
+    revealDirectory();
   }
   function changeDirectoryPageSize(value: number) {
     setDirectoryRowsPerPage(directoryPageSize(value));
@@ -5907,7 +6036,7 @@ export default function Home() {
   async function saveSaarRequests(systemId: string, requests: SaarRequest[], audit: string) {
     const root = rootFor(systemId),
       previous = systems.find(item => item.id === systemId);
-    if (!root || !previous) throw new Error('The information system folder is not mapped.');
+    if (!root || !previous) throw new Error('The system folder is not mapped.');
     if (trackerWindow().__activeSystemId !== systemId)
       throw new Error('Select this information system on the main page before changing its SAAR requests.');
     const kept = withinSaarRequestLimit(requests),
@@ -5950,7 +6079,7 @@ export default function Home() {
     const root = rootFor(next.id);
     if (root && trackerWindow().__activeSystemId !== next.id)
       throw new Error(
-        'Select this information system on the main page before editing its mapped record. This preserves the one-editor lock and verified backup.'
+        'Select this information system on the main page before editing it, so Full Access and the verified backup apply.'
       );
     const nextSystems = systems.map(item => (item.id === updated.id ? updated : item)),
       details = describeSystemEdit(previous, updated);
@@ -5961,19 +6090,13 @@ export default function Home() {
     setSystems(nextSystems);
     return true;
   }
-  function openMessages(state: NotificationState) {
-    if (accessMode === 'read-only') {
-      setStatusFilter(state);
-      setArtifactFilter('All artifacts');
-      setDirectoryPageIndex(0);
-      return;
-    }
-    setMessagePreset(state);
-    setMessageView('individual');
-    setModal('messages');
-  }
+  // A figure's Due, Overdue or Missing list carries into Contact Users; otherwise it opens on Missing.
   function openContactUsers() {
-    setMessagePreset('Missing');
+    setMessagePreset(
+      statusFilter === 'Due Within 30 Days' || statusFilter === 'Overdue' || statusFilter === 'Missing'
+        ? statusFilter
+        : 'Missing'
+    );
     setMessageView('individual');
     setModal('messages');
   }
@@ -6004,7 +6127,7 @@ export default function Home() {
       const root = rootFor(systemId);
       if (!root)
         throw new Error(
-          `The mapped folder for ${systems.find(system => system.id === systemId)?.name ?? systemId} is unavailable.`
+          `The system folder for ${systems.find(system => system.id === systemId)?.name ?? systemId} is unavailable.`
         );
       await writeSystemManifest(root, systemId, systems, nextUsers);
     }
@@ -6021,7 +6144,7 @@ export default function Home() {
       policy = noticePolicyFor(system?.organizationNoticePolicies ?? [], organization),
       root = rootFor(systemId);
     if (!system || !policy || !root)
-      throw new Error(`Map the information system and record a group email for ${organization} first.`);
+      throw new Error(`Map the system folder and record a group email for ${organization} first.`);
     let nextUsers = users;
     const result = await prepareOrganizationNotice(
       {
@@ -6070,10 +6193,10 @@ export default function Home() {
     }
     if (!root)
       throw new Error(
-        `Map the shared folder for ${systemName} before preparing this draft so its audit and User Record history can be saved.`
+        `Map the system folder for ${systemName} before preparing this draft so its audit entry and user record history can be saved.`
       );
     if (!validEmail(user.email.trim()))
-      throw new Error('Add a valid Official Email to this User Record before preparing an Outlook draft.');
+      throw new Error('Add a valid Official Email to this user record before preparing an Outlook draft.');
     if (!issues.length)
       throw new Error('This user has no missing, due-soon, or overdue requirements to include in a draft.');
     const templateTypes = Array.from(
@@ -6096,11 +6219,11 @@ export default function Home() {
       templateSummary = templateTypes.length ? templateTypes.join(', ') : 'none';
     if (templateTypes.length && !isPortableRoot(root))
       throw new Error(
-        'The portable Windows launcher is required to attach the applicable Template-folder documents. Open the packaged Windows application and try again.'
+        'Attaching Template-folder documents requires the R.A.P.T.O.R. Windows app. Open it and try again.'
       );
     const action = `PREPARE INDIVIDUAL OUTLOOK DRAFT: ${user.last}, ${user.first}; ${user.email}; contact attempt ${attemptNumber}; requirements ${issues.map(issue => `${issue.requirement} (${issue.state})`).join(', ')}; managed templates ${templateSummary}${cc.labels.length ? `; CC ${cc.labels.join(', ')}` : ''}`;
     if (!(await appendAudit(action, user.systemId)))
-      throw new Error('The tamper-evident audit record could not be written, so the Outlook draft was not prepared.');
+      throw new Error('The audit entry could not be written, so the Outlook draft was not prepared.');
     const timestamp = new Date().toISOString(),
       nextUsers = recordIndividualComplianceNotificationHistory(users, user.id, issues, timestamp, currentActor());
     await writeSystemManifest(root, user.systemId, systems, nextUsers);
@@ -6123,19 +6246,19 @@ export default function Home() {
         result = await decodeJsonResponse(response, 'Outlook draft', decodeOperationReceipt);
       return {
         user: updatedUser,
-        message: `Outlook draft queued${templateTypes.length ? ` with ${templateTypes.length} applicable template${templateTypes.length === 1 ? '' : 's'} attached` : ''}${result.operationId ? ` · Operation ${result.operationId}` : ''}. It may take a moment for Outlook to display it.`
+        message: `Outlook draft requested${templateTypes.length ? ` with ${templateTypes.length} applicable template${templateTypes.length === 1 ? '' : 's'} attached` : ''}${result.operationId ? ` · Reference ${result.operationId}` : ''}. It can take a few seconds to appear in Outlook.`
       };
     }
     window.location.assign(mailto);
     return {
       user: updatedUser,
       message:
-        'Opening the default email application. Attachments and rich filename highlighting require the portable Windows launcher.'
+        'Opening your default email app. Attachments and highlighted filenames require the R.A.P.T.O.R. Windows app.'
     };
   }
   async function saveUser(u: UserRecord, action: string, uploaded: Artifact[] = [], moves: PendingEvidenceMove[] = []) {
     const root = rootFor(u.systemId);
-    if (!root) throw new Error('The information system folder is not mapped.');
+    if (!root) throw new Error('The system folder is not mapped.');
     const previous = users.find(item => item.id === u.id);
     if (previous && previous.email.trim().toLowerCase() !== u.email.trim().toLowerCase()) {
       const emailUpdate = officialEmailUpdate(
@@ -6166,7 +6289,7 @@ export default function Home() {
               }
             })
           ];
-          destination = `${located.path} (Archive at the next Session Commit)`;
+          destination = `${located.path} (Archive at the next Commit)`;
         }
         released.push({ownerId: owner.id, ownerLabel: `${owner.last}, ${owner.first}`, artifact, destination});
       }
@@ -6258,14 +6381,14 @@ export default function Home() {
       throw new InputError('First and Last Name are required and limited to 100 characters.');
     if (middle.length > 20) throw new InputError('Middle Initial is limited to 20 characters.');
     if (!validOrganizationFolderName(organization))
-      throw new InputError('Select or enter a valid storage organization folder name.');
+      throw new InputError('Select or enter a valid Organization. It is also used as the organization folder name.');
     if (!emailResult.allowed) throw new InputError(emailResult.reason);
     const identityChanged =
       identityKey(previous.last, previous.first) !== identityKey(last, first) ||
       previous.organization.trim().toUpperCase() !== organization.toUpperCase();
     if (previous.disabled && identityChanged)
       throw new InputError(
-        'Re-enable a disabled user before changing the name or storage organization. Official Email, Middle Initial, and affiliations can still be corrected.'
+        'Re-enable a disabled user before changing the name or Organization. Official Email, Middle Initial, and affiliations can still be corrected.'
       );
     const conflictSummary = userInformationEditConflicts(
       previous,
@@ -6291,7 +6414,7 @@ export default function Home() {
             previous.last !== last || previous.first !== first || previous.middle !== middle
               ? 'Name or Middle Initial edited by the operator.'
               : '',
-          organization: previous.organization !== organization ? 'Storage Organization edited by the operator.' : '',
+          organization: previous.organization !== organization ? 'Organization edited by the operator.' : '',
           officialEmail: previous.email !== emailResult.email ? 'Official Email edited by the operator.' : ''
         }),
         details = [
@@ -6299,9 +6422,7 @@ export default function Home() {
             ? `name ${previous.last}, ${previous.first} to ${last}, ${first}`
             : '',
           previous.middle !== middle ? `Middle Initial ${previous.middle || 'blank'} to ${middle || 'blank'}` : '',
-          previous.organization !== organization
-            ? `storage organization ${previous.organization} to ${organization}`
-            : '',
+          previous.organization !== organization ? `organization ${previous.organization} to ${organization}` : '',
           affiliationsChanged
             ? `affiliated organizations ${formatAffiliatedOrganizations(previous.affiliatedOrganizations) || 'none'} to ${formatAffiliatedOrganizations(affiliatedOrganizations) || 'none'}`
             : '',
@@ -6314,7 +6435,7 @@ export default function Home() {
           actor: currentActor(),
           action: 'Edit User Information',
           description: changeDescription(
-            [...details, identityChanged ? 'Evidence files are renamed at the next Session Commit.' : '']
+            [...details, identityChanged ? 'Evidence files are renamed at the next Commit.' : '']
               .filter(Boolean)
               .join('; ')
           ),
@@ -6365,7 +6486,7 @@ export default function Home() {
   }
   async function deleteUserRecord(user: UserRecord, justification: string) {
     const root = rootFor(user.systemId);
-    if (!root) throw new Error('The information system folder is not mapped.');
+    if (!root) throw new Error('The system folder is not mapped.');
     const move = newPendingEvidenceMove('archive-deleted-user', user, currentActor(), {
         user: {
           id: user.id,
@@ -6411,12 +6532,12 @@ export default function Home() {
   async function openEvidenceLocation(user: UserRecord, artifact: Artifact) {
     const root = rootFor(user.systemId);
     if (!root) {
-      notify('Map this information system folder before opening the evidence location.', 'warning');
+      notify('Map the system folder before opening the evidence location.', 'warning');
       return;
     }
     if (!isPortableRoot(root)) {
       notify(
-        'Open the packaged Windows application to locate evidence in File Explorer. Browser-only access cannot open Windows folders.',
+        'Open the R.A.P.T.O.R. Windows app to locate evidence in File Explorer. The browser cannot open Windows folders.',
         'warning',
         'File Explorer Unavailable'
       );
@@ -6458,7 +6579,7 @@ export default function Home() {
     const root = rootFor(effectiveSelected);
     if (!root) {
       notify(
-        'Map the selected information system folder before running reconciliation. Details: reconciliation requires access to the evidence folder. Audit: no mapped system audit log is available.',
+        `Map ${system ? `the system folder for ${system.name}` : 'the selected system folder'} before running Reconciliation. Its documents are kept in that folder.`,
         'warning',
         'Reconciliation Unavailable'
       );
@@ -6493,19 +6614,25 @@ export default function Home() {
             } catch (error) {
               return {
                 item,
-                error: errorDetail(error, 'The recorded evidence could not be hashed within the safety limit.')
+                error: errorDetail(error, 'This evidence file could not be checked within the safety limit.')
               };
             }
           },
           {
             onCompleted: (completed, total, index) =>
-              updateProcessing('Hashing Recorded Evidence', completed, total, hashTargets[index].filename, 'files')
+              updateProcessing(
+                'Hashing Recorded Evidence',
+                completed,
+                total,
+                itemAt(hashTargets, index).filename,
+                'files'
+              )
           }
         ),
         hashes = new Map(
-          hashResults
-            .filter(result => 'sha256' in result)
-            .map(result => [scanPathKey(result.item.path), result.sha256!])
+          hashResults.flatMap((result): [string, string][] =>
+            result.sha256 === undefined ? [] : [[scanPathKey(result.item.path), result.sha256]]
+          )
         ),
         hashFailures: ScanRejection[] = hashResults
           .filter(result => 'error' in result)
@@ -6513,7 +6640,7 @@ export default function Home() {
             filename: result.item.filename,
             path: result.item.path,
             ref: result.item.ref,
-            reason: result.error ?? 'The recorded evidence could not be hashed within the safety limit.'
+            reason: result.error ?? 'This evidence file could not be checked within the safety limit.'
           })),
         evidenceWithHashes = recordedEvidence.map(item => {
           const base = {
@@ -6618,8 +6745,8 @@ export default function Home() {
     try {
       await portableRequest(root, 'workspace-open', {method: 'POST'});
     } catch (error) {
-      await showOperationalError('Local workspace could not be opened.', error, effectiveSelected, {
-        fallback: 'The local staging workspace could not be opened in File Explorer.'
+      await showOperationalError('The local copy could not be opened.', error, effectiveSelected, {
+        fallback: 'The local copy folder could not be opened in File Explorer.'
       });
     }
   }
@@ -6634,13 +6761,13 @@ export default function Home() {
     setSessionChangeSummary(current => ({
       ...current,
       state: 'committing',
-      message: 'Publishing protected local changes and verifying the shared result…'
+      message: 'Committing your changes to the system folder and checking the result…'
     }));
     startProcessing('Commit Session', 'Checking Local Changes', 0, 1, 'checks');
     try {
       finishLauncherOperation = await startLauncherProtectedOperation();
       const queued = await runQueuedEvidenceMoves(root, systemId, (done, total, label) =>
-        updateProcessing('Moving Files Recorded by Changes', done, total, label, 'requests')
+        updateProcessing('Applying Queued File Moves', done, total, label, 'requests')
       );
       const result = await publishSystemWorkspace(
           root,
@@ -6680,7 +6807,7 @@ export default function Home() {
           'No Pending Changes',
           1,
           1,
-          'The constant-time local status record found no database, evidence, or recovery changes. The shared drive was not opened and nothing was rewritten, compressed, or verified.',
+          'There were no changes to commit. The system folder was not opened.',
           'checks'
         );
         return;
@@ -6692,20 +6819,20 @@ export default function Home() {
         lastCommittedAt: result.saved
       });
       finishProcessing(
-        'Session Commit Complete',
+        'Commit Complete',
         result.evidenceFastPath ? 1 : (result.publishedFiles ?? 0),
         result.evidenceFastPath ? 1 : (result.publishedFiles ?? 0),
         result.evidenceFastPath
-          ? `Database changes were published. Evidence was unchanged, so no evidence processing ran.${warning}`
-          : `The shared master database and evidence are current.${warning}`,
+          ? `The records were updated in the system folder. No evidence files had changed.${warning}`
+          : `The records and evidence in the system folder are up to date.${warning}`,
         result.evidenceFastPath ? 'changes' : 'files'
       );
     } catch (error) {
-      const reported = await showOperationalError('Session commit failed.', error, systemId, {
-        fallback: 'The local workspace remains intact and can be retried.'
+      const reported = await showOperationalError('Commit Session failed.', error, systemId, {
+        fallback: 'Your changes are kept in the local copy. Select Commit Session again to retry.'
       });
       setSessionChangeSummary({state: 'attention', message: reported.detail});
-      failProcessing('Session Commit Failed', reported.message);
+      failProcessing('Commit Failed', reported.message);
     } finally {
       finishLauncherOperation?.();
       syncInProgress.current = false;
@@ -6734,28 +6861,32 @@ export default function Home() {
       );
       if (!request.ok) {
         shutdownStarted.current = false;
-        setSessionMessage('The Windows launcher did not accept the logoff request.');
+        setSessionMessage('R.A.P.T.O.R. could not start Log Off.');
         setSessionState('blocked');
         return;
       }
       setSessionMessage(
-        'Logoff started. You may close this window; R.A.P.T.O.R. will finish publishing in the system tray.'
+        accessMode === 'full' && root
+          ? 'Log Off started. You may close this window; R.A.P.T.O.R. will finish the Commit in the system tray.'
+          : 'Log Off started. You may close this window; R.A.P.T.O.R. will finish closing in the system tray.'
       );
       setSessionState('logged-off');
       setModal(null);
     }
-    let finalPublicationComplete = true;
+    let finalPublicationComplete = true,
+      logOffWarnings = 0;
     try {
       if (root && systemId) {
         if (accessMode === 'read-only')
           warnAuditFailure(await appendAudit('READ-ONLY SESSION END: operator logoff', systemId));
         else {
           const publication = await publishForShutdown(root, systemId);
+          logOffWarnings = publication.warningCount;
           warnAuditFailure(
             await appendAudit(
               publication.performed
-                ? 'FULL ACCESS OPERATOR LOG OFF: local workspace published, final shared backup completed, and shared-folder lock released'
-                : 'FULL ACCESS OPERATOR LOG OFF: protected local status confirmed no pending database, evidence, or recovery changes; shared-folder lock released',
+                ? `FULL ACCESS OPERATOR LOG OFF: local workspace published, final shared backup completed, and shared-folder lock released${publication.auditSuffix}`
+                : `FULL ACCESS OPERATOR LOG OFF: protected local status confirmed no pending database, evidence, or recovery changes; shared-folder lock released${publication.auditSuffix}`,
               systemId
             )
           );
@@ -6765,7 +6896,7 @@ export default function Home() {
     } catch (error) {
       finalPublicationComplete = false;
       void reportOperationalError(
-        'Operator logoff publication failed; protected local recovery state was retained.',
+        'The Commit at Log Off failed. Your changes are kept in the local copy.',
         error,
         systemId
       );
@@ -6774,8 +6905,8 @@ export default function Home() {
       setSessionMessage(
         trackerWindow().__portableHost
           ? finalPublicationComplete
-            ? 'Logoff is complete and the application is closing.'
-            : 'Background publication was not confirmed. Recovery data remains protected.'
+            ? `Log Off is complete.${logOffWarnings ? ` ${logOffWarnings} Commit warning${logOffWarnings === 1 ? ' was' : 's were'} written to the audit log for review.` : ''} R.A.P.T.O.R. is closing.`
+            : 'The Commit at Log Off was not confirmed. Your changes are kept in the local copy.'
           : `You are logged off. The ${accessMode === 'read-only' ? 'Read-Only' : 'Full Access'} session has ended.`
       );
       setSessionState('logged-off');
@@ -6790,10 +6921,8 @@ export default function Home() {
     syncAbort.current?.abort();
     if (systemId)
       void reportOperationalError(
-        'Operator ended a blocked session without publishing additional changes.',
-        new Error(
-          'The protected local recovery workspace was retained so the next Full Access session can resume safely.'
-        ),
+        'Operator ended a blocked session without committing more changes.',
+        new Error('The local copy was kept so the next Full Access session can resume safely.'),
         systemId,
         {audit: false}
       );
@@ -6807,8 +6936,8 @@ export default function Home() {
     if (trackerWindow().__portableHost) await launcherPost('/api/logoff', true);
     setSessionMessage(
       trackerWindow().__portableHost
-        ? 'The blocked session is closing. Protected local recovery data was retained.'
-        : 'The blocked session ended without publishing additional changes.'
+        ? 'The blocked session is closing. Your changes are kept in the local copy.'
+        : 'The blocked session ended without committing more changes.'
     );
     setSessionState('logged-off');
     setModal(null);
@@ -6826,7 +6955,7 @@ export default function Home() {
         const lease = await acquireLease(root, sessionId);
         if (!lease.acquired) throw new SessionLeaseLostError(leaseHolderMessage(lease));
         try {
-          updateHealth(systemId, {status: 'checking', message: 'Running required startup integrity verification…'});
+          updateHealth(systemId, {status: 'checking', message: 'Checking the records, backup and audit log…'});
           const verification = await verifyMappedStorageHealth(root, systemId, true, true);
           if (verification.manifest) await applyVerifiedSystemManifest(systemId, verification.manifest);
           recordVerificationRecovery(systemId, verification);
@@ -6834,7 +6963,7 @@ export default function Home() {
             status: 'healthy',
             lastSaved: verification.saved,
             lastBackup: verification.backup,
-            message: `Startup health verified the live database checksum, ${verification.filename}, and ${verification.auditEntries} audit entries without a duplicate database read.${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
+            message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked on reconnect.${verification.checksumInitialized ? ' First check recorded for these older records.' : ''}${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
           });
         } catch (error) {
           await releaseLease(root, sessionId);
@@ -6845,7 +6974,7 @@ export default function Home() {
             systemId,
             'Reconnection storage verification failed.',
             error,
-            `Full Access was not reopened because startup integrity verification failed. Read-Only Access remains available. ${reported.message}`,
+            `Full Access was not reopened because the reconnect check failed. Read-Only Access remains available. ${reported.message}`,
             reported.detail
           );
           return;
@@ -6864,7 +6993,7 @@ export default function Home() {
       const reported = await reportOperationalError('Session reconnection failed.', error, systemId, {audit: false});
       setSessionMessage(
         error instanceof PortableStorageBusyError
-          ? 'The previous verified storage operation is still finishing. Wait briefly, then select Try to Reconnect again.'
+          ? 'The previous system folder task is still finishing. Wait a moment, then select Try to Reconnect again.'
           : reported.message
       );
       setSessionState('blocked');
@@ -6875,7 +7004,7 @@ export default function Home() {
       root = rootFor(systemId);
     if (!root) {
       notify(
-        'Map the selected information system folder before restoring a backup. Details: the backup folder is unavailable without its mapping. Audit: no mapped system audit log is available.',
+        `Map ${system ? `the system folder for ${system.name}` : 'the selected system folder'} before restoring a backup. Backups are kept in that folder.`,
         'warning',
         'Restore Unavailable'
       );
@@ -6888,7 +7017,7 @@ export default function Home() {
     try {
       if (isPortableRoot(root)) {
         const response = await portableRequest(root, `backups?logical=${encodeURIComponent(systemId)}`);
-        setRestoreCandidates((await response.json()) as RestoreCandidate[]);
+        setRestoreCandidates(await decodeJsonResponse(response, 'Backup listing', decodeRestoreCandidates));
       } else setRestoreCandidates(await listRestoreCandidates(root, systemId));
     } catch (error) {
       await showOperationalError('Backup listing failed.', error, systemId, {
@@ -6913,17 +7042,18 @@ export default function Home() {
           `restore-drill?logical=${encodeURIComponent(systemId)}&file=${encodeURIComponent(filename)}`,
           {method: 'POST'}
         );
-        result = (await response.json()) as RestoreDrillResult;
+        result = await decodeJsonResponse(response, 'Restore drill', decodeRestoreDrillResponse);
       } else {
         const verified = await readVerifiedBackup(root, filename, systemId),
-          roundTrip = decodeTrackerManifest(JSON.parse(JSON.stringify(verified.data)));
-        if (!roundTrip || roundTrip.systems.length !== 1 || roundTrip.systems[0].id !== systemId)
+          roundTrip = decodeTrackerManifest(JSON.parse(JSON.stringify(verified.data))),
+          roundTripSystem = roundTrip?.systems[0];
+        if (!roundTrip || roundTrip.systems.length !== 1 || roundTripSystem?.id !== systemId)
           throw new Error('The backup records could not be reconstructed in memory.');
         result = {
           healthy: true,
           filename,
           created: verified.created,
-          systemName: roundTrip.systems[0].name,
+          systemName: roundTripSystem.name,
           userCount: roundTrip.users.length,
           contentHash: verified.contentHash,
           testedAtUtc: new Date().toISOString(),
@@ -6939,7 +7069,7 @@ export default function Home() {
       );
     } catch (error) {
       await showOperationalError('Non-destructive restore drill failed.', error, systemId, {
-        fallback: 'The selected snapshot could not be reconstructed without modifying live records.'
+        fallback: 'The selected backup could not be rebuilt in memory. The records were not changed.'
       });
     } finally {
       setRestoreDrillLoading(false);
@@ -6952,12 +7082,12 @@ export default function Home() {
     const recovering = accessMode === 'read-only' && readOnlyRecovery?.systemId === systemId;
     let recoveryLease = false;
     setRestoreSaving(true);
-    startProcessing('Restore Backup', 'Verifying Selected Snapshot', 4, 'steps');
+    startProcessing('Restore Backup', 'Verifying Selected Backup', 4, 'steps');
     try {
       if (recovering) {
         if (!isPortableRoot(root))
-          throw new Error('Guided Read-Only backup recovery requires the portable Windows launcher.');
-        updateProcessing('Acquiring Exclusive Recovery Session', 1, 4, filename, 'steps');
+          throw new Error('Guided Read-Only backup recovery requires the R.A.P.T.O.R. Windows app.');
+        updateProcessing('Taking Full Access', 1, 4, filename, 'steps');
         await upgradeLauncherSession();
         trackerWindow().__trackerAccessMode = 'full';
         const lease = await acquireLease(root, sessionId);
@@ -6973,17 +7103,17 @@ export default function Home() {
             {method: 'POST'}
           ),
           normalized = decodeTrackerManifest(await response.json());
-        if (!normalized || normalized.systems.length !== 1 || normalized.systems[0].id !== systemId)
-          throw new Error('The restored database is invalid.');
+        if (!normalized || normalized.systems.length !== 1 || normalized.systems[0]?.id !== systemId)
+          throw new Error('The restored records are invalid.');
         data = stripDemoData(normalized);
       } else {
         const verified = await readVerifiedBackup(root, filename, systemId);
-        updateProcessing('Backing Up Current Database', 1, 4, filename, 'steps');
+        updateProcessing('Backing Up Current Records', 1, 4, filename, 'steps');
         await writeSystemManifest(root, systemId, systems, users);
         created = verified.created;
         data = verified.data;
       }
-      updateProcessing('Writing Restored Database and Backup', 2, 4, `${data.users.length} user records`, 'steps');
+      updateProcessing('Writing Restored Records and Backup', 2, 4, `${data.users.length} user records`, 'steps');
       const restoredSystems = [...systems.filter(item => item.id !== systemId), ...data.systems],
         restoredUsers = [...users.filter(item => item.systemId !== systemId), ...data.users],
         restoredAliases = [
@@ -6992,19 +7122,19 @@ export default function Home() {
         ];
       await writeSystemManifest(root, systemId, restoredSystems, restoredUsers, undefined, restoredAliases);
       if (recovering) {
-        updateProcessing('Verifying Restored Database And Audit Chain', 3, 4, filename, 'steps');
+        updateProcessing('Checking the Restored Records and Audit Log', 3, 4, filename, 'steps');
         const verification = await verifyMappedStorageHealth(root, systemId, true);
         recordVerificationRecovery(systemId, verification);
         setAccessMode('full');
         setReadOnlyRecovery(null);
         lastActivity.current = Date.now();
         setSessionState('active');
-        setSessionMessage('Full Access recovered from a verified backup under the exclusive editor lease.');
+        setSessionMessage('Full Access reopened after restoring a verified backup.');
         updateHealth(systemId, {
           status: 'healthy',
           lastSaved: verification.saved,
           lastBackup: verification.backup,
-          message: 'The restored database, backup snapshot, and audit chain passed verification.'
+          message: 'The restored records, backup and audit log were checked.'
         });
       }
       setSystems(restoredSystems);
@@ -7018,8 +7148,7 @@ export default function Home() {
         )
       );
       setModal(null);
-      setSyncText('Backup Restored');
-      setTimeout(() => setSyncText('Sync'), 2500);
+      setSyncText('Sync');
       finishProcessing('Restore Complete', 4, 4, `${data.users.length} user records restored.`, 'steps');
     } catch (error) {
       if (recovering) {
@@ -7040,11 +7169,11 @@ export default function Home() {
     const systemId = effectiveSelected,
       root = rootFor(systemId);
     if (!root) return;
-    updateHealth(systemId, {status: 'checking', message: 'Verifying live database checksum, backup, and audit chain…'});
-    startProcessing('Storage Verification', 'Verifying Live Database, Backup, and Audit Chain', 3, 'checks');
+    updateHealth(systemId, {status: 'checking', message: 'Checking the records, backup and audit log…'});
+    startProcessing('Storage Verification', 'Checking the Records, Backup and Audit Log', 3, 'checks');
     try {
       const result = await verifyMappedStorageHealth(root, systemId, true),
-        detail = `Verified live database SHA-256 ${result.manifestSha256.slice(0, 12)}…, ${result.filename}, and ${result.auditEntries} audit entries${result.checksumInitialized ? '; established the legacy checksum baseline' : ''}${result.backupRecoveryWarning ? `; ${result.backupRecoveryWarning}` : ''}`;
+        detail = `Records, backup ${result.filename} and ${result.auditEntries} audit-log entries checked.${result.checksumInitialized ? ' First check recorded for these older records.' : ''}${result.backupRecoveryWarning ? ` ${result.backupRecoveryWarning}` : ''}`;
       recordVerificationRecovery(systemId, result);
       updateProcessing('Recording Verification Result', 2, 3, detail, 'checks');
       updateHealth(systemId, {
@@ -7065,7 +7194,7 @@ export default function Home() {
       updateHealth(systemId, {status: 'error', message: reported.detail});
       failProcessing(
         'Storage Verification Failed',
-        `${reported.message}\n\nThis error was not appended to the audit chain because storage or its audit chain could not be verified; it was written to the daily text error report when that folder remained writable.`
+        `${reported.message}\n\nThis error is not in the audit log because the system folder or its audit log could not be verified. It was written to the daily error report if that folder was writable.`
       );
     }
   }
@@ -7073,7 +7202,7 @@ export default function Home() {
     const root = rootFor(effectiveSelected);
     if (!root) {
       notify(
-        'Map the selected information system folder before viewing its audit log. Details: the audit directory is unavailable without its mapping. Audit: no mapped system audit log is available.',
+        `Map ${system ? `the system folder for ${system.name}` : 'the selected system folder'} before opening its audit log. The audit log is kept in that folder.`,
         'warning',
         'Audit Log Unavailable'
       );
@@ -7086,7 +7215,7 @@ export default function Home() {
     try {
       if (isPortableRoot(root)) {
         const response = await portableRequest(root, 'audit-view');
-        setAuditView((await response.json()) as AuditView);
+        setAuditView(await decodeJsonResponse(response, 'Audit log view', decodeAuditViewResponse));
       } else {
         const result = await verifyBrowserAudit(await browserSupportDirectory(root, 'Audit Logs'));
         setAuditView({
@@ -7106,7 +7235,7 @@ export default function Home() {
         fallback: 'The audit log could not be read or verified.'
       });
       setAuditError(
-        `${reported.message}\n\nThis error was not appended because an unverified audit chain must not be extended.`
+        `${reported.message}\n\nThis error was not added to the audit log. Nothing is added to an audit log that fails verification.`
       );
     } finally {
       setAuditLoading(false);
@@ -7186,6 +7315,13 @@ export default function Home() {
         pendingSync.reworkCandidates.length +
         pendingSync.collisionCandidates.length
       : 0,
+    // Updates an unfinished Sync review has not applied yet; the header offers the review again while any remain.
+    pendingReviewCount = pendingSync
+      ? pendingSync.candidates.length +
+        pendingSync.newUsers.length +
+        pendingSync.disabledStatusUpdates.length +
+        pendingSync.reactivationCandidates.length
+      : 0,
     directoryAsOfMinute = Math.floor(Date.now() / 60_000),
     canWrite = accessModeCanWrite(accessMode) && sessionState === 'active',
     displayedSessionSummary: SessionChangeSummary =
@@ -7194,7 +7330,9 @@ export default function Home() {
         : sessionChangeSummary;
   const modalLabel =
     modal === 'systems'
-      ? 'Manage Information Systems'
+      ? system
+        ? 'Edit System'
+        : 'Set Up Your Information System'
       : modal === 'organizations'
         ? 'Manage Organizations'
         : modal === 'contacts'
@@ -7216,7 +7354,7 @@ export default function Home() {
                         : modal === 'unarchive'
                           ? 'Unarchive Evidence'
                           : modal === 'reconciliation'
-                            ? 'Reconciliation'
+                            ? 'Reconciliation Center'
                             : modal === 'sync-review'
                               ? 'Review Sync Results'
                               : modal === 'last-results'
@@ -7234,6 +7372,8 @@ export default function Home() {
                                           : modal === 'saar-requests'
                                             ? 'SAAR Requests'
                                             : 'R.A.P.T.O.R. Dialog';
+  // Read once per render, so the JSX below can narrow it.
+  const windowsUser = trackerWindow().__windowsUser;
   return (
     <main
       className={['app', dark ? 'dark' : '', accessMode === 'read-only' ? 'read-only-mode' : '']
@@ -7257,6 +7397,7 @@ export default function Home() {
         version={applicationVersion}
         syncText={syncText}
         pendingCleanupCount={pendingCleanupCount}
+        pendingReviewCount={pendingReviewCount}
         storageStatus={health.status}
         sessionChanges={displayedSessionSummary}
         onMap={() => void mapFolder()}
@@ -7291,19 +7432,17 @@ export default function Home() {
       />
       <StorageHealthCard
         health={health}
+        changes={displayedSessionSummary}
         snapshot={snapshotView}
         canVerify={canWrite}
         verifyDisabled={!rootFor(effectiveSelected) || health.status === 'saving' || health.status === 'checking'}
         onVerify={() => void verifyStorage()}
+        recoveryDisabled={syncRunning || !recoveryRequest || !trackerWindow().__portableHost}
+        onRecovery={() => void recovery.show()}
       />
       {!snapshotView && (
         <Suspense fallback={null}>
-          <RecoveryCenterLayer
-            recovery={recovery}
-            canWrite={canWrite}
-            disabled={syncRunning || !recoveryRequest || !trackerWindow().__portableHost}
-            onRetrySync={() => void openSyncScope()}
-          />
+          <RecoveryCenterLayer recovery={recovery} canWrite={canWrite} onRetrySync={() => void openSyncScope()} />
         </Suspense>
       )}
       <LiveProcessingStatus
@@ -7316,32 +7455,47 @@ export default function Home() {
         <article>
           <span>Active Users</span>
           <strong>{stats.activeUsers}</strong>
-          <small>{system ? `In ${system.name}` : 'No System Selected'}</small>
+          <small>{system ? 'Disabled Users Not Counted' : 'No System Selected'}</small>
         </article>
         <button className="stat-card ok" onClick={() => showCompliance(complianceLabels.compliant)}>
           <span>Compliant Users</span>
           <strong>{stats.compliantUsers}</strong>
-          <small>All Required Artifacts Current</small>
+          <small>Every Required Item Current</small>
+          <em className="stat-action">
+            Show in Directory <span aria-hidden="true">→</span>
+          </em>
         </button>
         <button className="stat-card bad" onClick={() => showCompliance(complianceLabels.notCompliant)}>
-          <span>Non-Compliant Users</span>
+          <span>Not Compliant Users</span>
           <strong>{stats.nonCompliantUsers}</strong>
-          <small>One or More Missing or Overdue</small>
+          <small>An Item Missing or Overdue</small>
+          <em className="stat-action">
+            Show in Directory <span aria-hidden="true">→</span>
+          </em>
         </button>
-        <button className="stat-card due-soon" onClick={() => openMessages('Due Within 30 Days')}>
+        <button className="stat-card due-soon" onClick={() => showStatus('Due Within 30 Days')}>
           <span>Users Due Within 30 Days</span>
           <strong>{stats.due.users}</strong>
           <small>{issueItemsLabel(stats.due, 'due')}</small>
+          <em className="stat-action">
+            Show in Directory <span aria-hidden="true">→</span>
+          </em>
         </button>
-        <button className="stat-card overdue-card" onClick={() => openMessages('Overdue')}>
+        <button className="stat-card overdue-card" onClick={() => showStatus('Overdue')}>
           <span>Users Overdue</span>
           <strong>{stats.overdue.users}</strong>
           <small>{issueItemsLabel(stats.overdue, 'overdue')}</small>
+          <em className="stat-action">
+            Show in Directory <span aria-hidden="true">→</span>
+          </em>
         </button>
-        <button className="stat-card bad" onClick={() => openMessages('Missing')}>
+        <button className="stat-card bad" onClick={() => showStatus('Missing')}>
           <span>Users Missing Items</span>
           <strong>{stats.missing.users}</strong>
           <small>{issueItemsLabel(stats.missing, 'missing')}</small>
+          <em className="stat-action">
+            Show in Directory <span aria-hidden="true">→</span>
+          </em>
         </button>
       </section>
       <ComplianceTrendChart
@@ -7349,17 +7503,6 @@ export default function Home() {
         filtered={trendUsers.length !== stats.activeUsers}
         statusFile={Boolean(snapshotView)}
       />
-      {accessMode !== 'unselected' && !snapshotView && (
-        <section className="mode-switch">
-          <button
-            className="secondary"
-            disabled={syncRunning || sessionState !== 'active' || !rootFor(effectiveSelected)}
-            onClick={() => void switchAccessMode()}
-          >
-            {accessMode === 'full' ? 'Switch to Read-Only Access' : 'Switch to Full Access'}
-          </button>
-        </section>
-      )}
       <section className="directory" id="user-directory" tabIndex={-1} aria-label="User Directory">
         <DirectoryHeader
           title={system?.name}
@@ -7403,27 +7546,53 @@ export default function Home() {
           onExport={exportDirectoryCsv}
           onAdd={() => setModal('add')}
         />
-        <div className="table-wrap">
+        {/* The page controls sit outside the table's scroll box, so scrolling the columns sideways keeps them on
+            screen. */}
+        <div ref={directoryTopPager}>
           <DirectoryPagination
             {...directoryPage}
             pageSize={directoryRowsPerPage}
             onPage={setDirectoryPageIndex}
             onPageSize={changeDirectoryPageSize}
+            announce
+            emptyMessage={directoryEmptyMessage}
           />
+        </div>
+        {/* The column hint sits directly above the table it describes, below the top page controls. */}
+        <SidewaysScrollHint target={directoryTable} />
+        <div className="table-wrap" ref={directoryTable}>
           <table className={shownColumns.length > 3 ? 'wide-directory' : ''}>
-            <thead>
-              <tr>
-                <th>User</th>
-                <th>Account Status</th>
-                <th>Compliance</th>
-                <th>Organization</th>
-                <th>Role</th>
-                {roleFilter !== 'General' && <th>Privileged User Type</th>}
-                {shownColumns.map(([label, kind]) => (
-                  <th key={kind}>{label}</th>
-                ))}
-              </tr>
-            </thead>
+            <caption className="visually-hidden">User Directory</caption>
+            {visible.length > 0 && (
+              <thead>
+                <tr>
+                  <SortableHeading column="user" label="User" sort={effectiveDirectorySort} onSort={sortDirectory} />
+                  <SortableHeading
+                    column="compliance"
+                    label="Compliance"
+                    sort={effectiveDirectorySort}
+                    onSort={sortDirectory}
+                  />
+                  <SortableHeading
+                    column="organization"
+                    label="Organization"
+                    sort={effectiveDirectorySort}
+                    onSort={sortDirectory}
+                  />
+                  <th scope="col">Role</th>
+                  {roleFilter !== 'General' && <th scope="col">Privileged User Type</th>}
+                  {shownColumns.map(([label, kind]) => (
+                    <SortableHeading
+                      key={kind}
+                      column={kind}
+                      label={label}
+                      sort={effectiveDirectorySort}
+                      onSort={sortDirectory}
+                    />
+                  ))}
+                </tr>
+              </thead>
+            )}
             <tbody>
               {directoryPage.items.map(u => (
                 <DirectoryRow
@@ -7439,21 +7608,57 @@ export default function Home() {
           </table>
           {!visible.length && (
             <div className="empty">
-              {system
-                ? 'No users match these filters.'
-                : 'Set up the system (User Administration → Set Up System) or map its folder to begin.'}
+              <p>{directoryEmptyMessage}</p>
+              {system && !directoryListedUsers.length && canWrite && (
+                <>
+                  <p>Add a user, or run Sync to find users in the system folder.</p>
+                  <button type="button" className="secondary" onClick={() => setModal('add')}>
+                    + Add User
+                  </button>
+                </>
+              )}
+              {system && directoryFiltersSet && (
+                <button type="button" className="secondary" onClick={resetFilters}>
+                  Reset Filters
+                </button>
+              )}
+              {system && onlyDisabledUsers && !directoryFiltersSet && (
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => {
+                    setAccountFilter('Disabled users');
+                    setDirectoryPageIndex(0);
+                  }}
+                >
+                  Show Disabled Users
+                </button>
+              )}
             </div>
           )}
-          <DirectoryPagination
-            {...directoryPage}
-            pageSize={directoryRowsPerPage}
-            onPage={setDirectoryPageIndex}
-            onPageSize={changeDirectoryPageSize}
-          />
         </div>
+        <DirectoryPagination
+          {...directoryPage}
+          pageSize={directoryRowsPerPage}
+          onPage={setDirectoryPageIndex}
+          onPageSize={changeDirectoryPageSize}
+          onPaged={step => {
+            // The table scrolls inside its own box, so both the page and the box go back to the first rows, and
+            // the keyboard moves to the same button in the top pager, which is now in view.
+            const wrap = directoryTable.current,
+              top = directoryTopPager.current;
+            if (!wrap) return;
+            top?.scrollIntoView?.({block: 'start'});
+            wrap.scrollTop = 0;
+            (
+              top?.querySelector<HTMLButtonElement>(`[data-page-step="${step}"]:not([disabled])`) ??
+              top?.querySelector<HTMLButtonElement>('[data-page-step]:not([disabled])')
+            )?.focus();
+          }}
+        />
       </section>
       {canWrite && syncScopeOpen && (
-        <AccessibleModal label="Choose Sync Scope" onClose={() => setSyncScopeOpen(false)}>
+        <AccessibleModal label="Choose Sync Mode and Scope" onClose={() => setSyncScopeOpen(false)}>
           <SyncScopeModal
             organizations={syncOrganizations}
             hasPendingResults={!!pendingSync}
@@ -7472,13 +7677,14 @@ export default function Home() {
           />
         </AccessibleModal>
       )}
-      {trackerWindow().__portableHost && trackerWindow().__windowsUser && !operatorFullName ? (
-        <OperatorIdentityGate windowsUser={trackerWindow().__windowsUser!} onSave={saveOperatorIdentity} />
+      {trackerWindow().__portableHost && windowsUser && !operatorFullName ? (
+        <OperatorIdentityGate windowsUser={windowsUser} onSave={saveOperatorIdentity} />
       ) : (
         accessMode === 'unselected' && (
           <AccessModeGate
-            onReadOnly={() => chooseAccessMode('read-only')}
-            onFull={() => chooseAccessMode('full')}
+            blocked={!!passphraseRequest}
+            onReadOnly={() => void chooseAccessMode('read-only')}
+            onFull={() => void chooseAccessMode('full')}
             onOpenSnapshot={openOrganizationStatusFile}
           />
         )
@@ -7489,7 +7695,9 @@ export default function Home() {
           onClose={() => setModal(null)}
           closeDisabled={restoreSaving}
           backdropClassName={modal === 'evidence' ? 'evidence-backdrop' : ''}
-          contentClassName={modal === 'evidence' || modal === 'renamer' ? 'evidence-modal' : ''}
+          contentClassName={
+            modal === 'evidence' ? 'evidence-modal' : modal === 'renamer' ? 'evidence-modal renamer-modal' : ''
+          }
         >
           {system && (
             <SystemTimeZoneGate
@@ -7631,23 +7839,23 @@ export default function Home() {
               />
             </Suspense>
           )}{' '}
-          {modal === 'renamer' && system && rootFor(effectiveSelected) && (
+          {modal === 'renamer' && system && recoveryRoot && (
             <Suspense fallback={null}>
               <DocumentRenamerModal
                 key={effectiveSelected}
                 system={system}
                 users={systemUsers}
-                root={rootFor(effectiveSelected)!}
+                root={recoveryRoot}
                 onProcessing={setProcessing}
               />
             </Suspense>
           )}{' '}
-          {modal === 'unarchive' && system && rootFor(effectiveSelected) && (
+          {modal === 'unarchive' && system && recoveryRoot && (
             <Suspense fallback={null}>
               <EvidenceUnarchiveModal
                 key={effectiveSelected}
                 system={system}
-                root={rootFor(effectiveSelected)!}
+                root={recoveryRoot}
                 onProcessing={setProcessing}
               />
             </Suspense>
@@ -7786,6 +7994,27 @@ export default function Home() {
             </Suspense>
           )}
         </AccessibleModal>
+      )}
+      {passphraseRequest && (
+        <PassphrasePrompt
+          onSubmit={async passphrase => {
+            try {
+              const parsed = await parseOrganizationStatusPackage(passphraseRequest.text, passphrase);
+              passphraseRequest.resolve(parsed);
+              setPassphraseRequest(null);
+              return true;
+            } catch (error) {
+              // Only a passphrase that does not decrypt the file asks for it again; any other reason is shown as it is.
+              if (error instanceof Error && /could not be opened\. Confirm the passphrase/.test(error.message))
+                return false;
+              return error instanceof Error ? error.message : 'Organization Status File could not be opened.';
+            }
+          }}
+          onCancel={() => {
+            passphraseRequest.resolve(null);
+            setPassphraseRequest(null);
+          }}
+        />
       )}
       <NotificationCenter />
       <ConfirmationCenter />

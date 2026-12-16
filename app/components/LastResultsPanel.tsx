@@ -24,11 +24,11 @@ export function LastResultsPanel({results, onOpenSync, onOpenReconciliation, onD
     high = reconciliation?.issues.filter(issue => issue.severity === 'High').length ?? 0;
   return (
     <>
-      <p className="eyebrow">Saved on This Computer</p>
+      <p className="eyebrow">Reports &amp; Oversight</p>
       <h2>Last Results</h2>
       <p className="hint">
-        The last Sync or Full Scan review and the last Reconciliation are kept in this computer&apos;s protected local
-        workspace for {days} days, so they can be reopened after logging off or closing the window.
+        The last Sync or Full Rescan review and the last Reconciliation are kept in this computer&apos;s protected local
+        storage for {days} days, so they can be reopened after logging off or closing the window.
       </p>
       {!results && <div className="empty">Reading Saved Results…</div>}
       {results && !sync && !reconciliation && (

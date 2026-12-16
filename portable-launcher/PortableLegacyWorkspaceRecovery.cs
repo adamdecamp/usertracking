@@ -222,12 +222,12 @@ internal sealed partial class PortableStorage
                 WriteRecoveryZipEntry(
                     archive,
                     "README.txt",
-                    "R.A.P.T.O.R. legacy workspace review package\r\n\r\nThis package preserves the stale local database for operator review. Evidence files remain preserved in the archived local workspace. No shared database or evidence file was changed by this export.\r\n"
+                    "R.A.P.T.O.R. review ZIP for an older local copy\r\n\r\nThis review ZIP preserves the records from the older local copy for operator review. Evidence files remain in protected storage on this computer. This export did not change the records file or any evidence file in the system folder.\r\n"
                 );
             }
             string hash = TryFileHash(temporary);
             if (!IsSha256(hash))
-                throw new IOException("The protected recovery package could not be verified.");
+                throw new IOException("The review ZIP could not be verified.");
             File.Move(temporary, destination);
             AtomicWrite(
                 destination + ".sha256",
@@ -287,7 +287,7 @@ internal sealed partial class PortableStorage
                 )
             )
         )
-            throw new InvalidDataException("Type BACK UP AND RESET to confirm protected legacy workspace recovery.");
+            throw new InvalidDataException("Type BACK UP AND RESET to confirm recovery of the older protected local copy.");
         return request;
     }
 
@@ -295,7 +295,7 @@ internal sealed partial class PortableStorage
     {
         if (state == null || !state.Required || state.LocalDatabase == null || state.WorkspaceState == null)
             throw new InvalidOperationException(
-                "The selected system does not currently require legacy workspace recovery."
+                "The selected system does not currently require recovery of an older local copy."
             );
     }
 
@@ -327,7 +327,7 @@ internal sealed partial class PortableStorage
     {
         string sourceFull = Path.GetFullPath(source).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         if (!Directory.Exists(source))
-            throw new DirectoryNotFoundException("The protected workspace to archive no longer exists.");
+            throw new DirectoryNotFoundException("The protected local copy to archive no longer exists.");
         Directory.CreateDirectory(destination);
         HardenLocalWorkspaceAcl(destination);
         var moved = new List<KeyValuePair<string, string>>();
@@ -336,27 +336,27 @@ internal sealed partial class PortableStorage
             foreach (string directory in Directory.GetDirectories(source, "*", SearchOption.AllDirectories))
             {
                 if ((new DirectoryInfo(directory).Attributes & FileAttributes.ReparsePoint) != 0)
-                    throw new InvalidDataException("The protected workspace contains an unsupported reparse point.");
+                    throw new InvalidDataException("The protected local copy contains an unsupported reparse point.");
                 string full = Path.GetFullPath(directory);
                 if (!full.StartsWith(sourceFull, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("The protected workspace contains an unsafe directory path.");
+                    throw new InvalidDataException("The protected local copy contains an unsafe folder path.");
                 Directory.CreateDirectory(Path.Combine(destination, full.Substring(sourceFull.Length)));
             }
             foreach (string file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
             {
                 string full = Path.GetFullPath(file);
                 if (!full.StartsWith(sourceFull, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("The protected workspace contains an unsafe file path.");
+                    throw new InvalidDataException("The protected local copy contains an unsafe file path.");
                 string relative = full.Substring(sourceFull.Length),
                     target = Path.Combine(destination, relative),
                     hash = TryFileHash(full);
                 if (!IsSha256(hash))
-                    throw new IOException("A protected workspace file could not be verified before archival.");
+                    throw new IOException("A file in the protected local copy could not be verified before archiving.");
                 Directory.CreateDirectory(Path.GetDirectoryName(target));
                 File.Move(full, target);
                 moved.Add(new KeyValuePair<string, string>(full, target));
                 if (!String.Equals(hash, TryFileHash(target), StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("A protected workspace file failed verification after archival.");
+                    throw new IOException("A file in the protected local copy failed verification after archiving.");
             }
             lock (localWorkspaceAclGate)
                 hardenedLocalWorkspaces.Remove(source);

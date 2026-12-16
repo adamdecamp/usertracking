@@ -60,26 +60,25 @@ const saar = (filename: string, storedAt: string): Artifact => ({
   storedAt,
   source: 'Manual Add'
 });
-const user = (artifacts: Artifact[], extra: Partial<UserRecord> = {}): UserRecord =>
-  ({
-    id: 'u-1',
-    systemId: 'sys',
-    organization: 'Example Org',
-    affiliatedOrganizations: [],
-    last: 'Rivera',
-    first: 'Ana',
-    middle: '',
-    email: 'ana.rivera@example.test',
-    disabled: false,
-    roles: ['General'],
-    privilegedUsernames: [],
-    privilegedTypes: [],
-    artifacts,
-    changes: [],
-    exceptions: [],
-    extractionProvenance: {},
-    ...extra
-  }) as UserRecord;
+const user = (artifacts: Artifact[], extra: Partial<UserRecord> = {}): UserRecord => ({
+  id: 'u-1',
+  systemId: 'sys',
+  organization: 'Example Org',
+  affiliatedOrganizations: [],
+  last: 'Rivera',
+  first: 'Ana',
+  middle: '',
+  email: 'ana.rivera@example.test',
+  disabled: false,
+  roles: ['General'],
+  privilegedUsernames: [],
+  privilegedTypes: [],
+  artifacts,
+  changes: [],
+  exceptions: [],
+  extractionProvenance: {},
+  ...extra
+});
 
 test('the completed copy is the one with Part IV signed', () => {
   assert.equal(completedSaarCopy(complete)?.filename, '02.pdf');
@@ -113,7 +112,7 @@ test('the completed SAAR goes to Add User under the Document Renamer name, dated
   );
   // Every privileged type an operator can type reads back as Privileged with that type, so Add User opens the user as
   // Privileged instead of General with a GEN_SAAR name.
-  for (const [typed, expected] of [
+  const handoffCases: [typed: string, expected: string][] = [
     ['SA', 'SA'],
     ['sdta', 'S-DTA'],
     ['Domain Admin', 'DOMAIN-ADMIN'],
@@ -121,7 +120,8 @@ test('the completed SAAR goes to Add User under the Document Renamer name, dated
     ['SA.ADMIN', 'SA-ADMIN'],
     ['Tier 1', 'TIER-1'],
     ['A&B', 'A-B']
-  ]) {
+  ];
+  for (const [typed, expected] of handoffCases) {
     const privileged = completedSaarHandoffName(
         {...past, accountType: 'Privileged', privilegedTypes: [typed]},
         {requestDate: '2026-10-20'}

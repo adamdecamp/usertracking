@@ -111,7 +111,7 @@ function decodeDeletedUser(value: unknown): DeletedUserEvidence | undefined {
     artifacts.push({
       kind: item.kind,
       filename: item.filename,
-      ...(item.path !== undefined ? {path: item.path as string} : {}),
+      ...(item.path !== undefined ? {path: item.path} : {}),
       ...(item.sha256 !== undefined ? {sha256: item.sha256 as string} : {})
     });
   }
@@ -191,7 +191,7 @@ export function queuePendingEvidenceMove(
   if (duplicate) return next;
   if (next.length >= pendingEvidenceMoveLimit)
     throw new Error(
-      `More than ${pendingEvidenceMoveLimit} file moves are waiting. Run Session Commit before making more changes.`
+      `More than ${pendingEvidenceMoveLimit} file moves are waiting. Choose Commit Session before making more changes.`
     );
   return [...next, move];
 }
@@ -228,7 +228,7 @@ export function updatePendingEvidenceQueue(
 }
 
 /** The system with this queue, leaving the field off entirely when nothing is waiting. */
-export function withPendingMoves<T extends {pendingEvidenceMoves?: PendingEvidenceMove[]}>(
+export function withPendingMoves<T extends {pendingEvidenceMoves?: PendingEvidenceMove[] | undefined}>(
   system: T,
   queue: readonly PendingEvidenceMove[]
 ): T {

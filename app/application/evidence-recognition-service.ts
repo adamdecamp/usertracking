@@ -1,4 +1,5 @@
 import {
+  type ArtifactKind,
   artifactKindFromFilename,
   evidenceFilenamePassesStorageGate,
   organizationFrom,
@@ -13,7 +14,12 @@ import {
 import {possibleExistingUserMatches, type MatchableUser} from './user-match-service.ts';
 import type {RecognitionAlias} from '../domain/tracker-models.ts';
 
-export type RecognitionIdentity = {last: string; first: string; middle?: string; suffix?: string};
+export type RecognitionIdentity = {
+  last: string;
+  first: string;
+  middle?: string | undefined;
+  suffix?: string | undefined;
+};
 export type RecognitionCandidate = {
   userId: string;
   last: string;
@@ -24,16 +30,16 @@ export type RecognitionCandidate = {
   reasons: string[];
 };
 export type RecognitionProposal = {
-  identity?: RecognitionIdentity;
-  organization?: string;
-  artifactKind?: string;
-  date?: string;
-  role?: 'GEN' | 'PRIV' | '';
-  privilegedType?: string;
-  canonicalFilename?: string;
+  identity?: RecognitionIdentity | undefined;
+  organization?: string | undefined;
+  artifactKind?: string | undefined;
+  date?: string | undefined;
+  role?: 'GEN' | 'PRIV' | '' | undefined;
+  privilegedType?: string | undefined;
+  canonicalFilename?: string | undefined;
 };
 export type RecognitionDecision = {
-  proposal?: RecognitionProposal;
+  proposal?: RecognitionProposal | undefined;
   score: number;
   margin: number;
   reasons: string[];
@@ -46,18 +52,18 @@ export type RecognitionDecision = {
 
 export type EvidenceRecognitionInput = {
   filename: string;
-  authoritativeOrganization?: string;
+  authoritativeOrganization?: string | undefined;
   users: MatchableUser[];
-  pdfIdentity?: RecognitionIdentity;
-  pdfDate?: string;
-  pdfArtifactKinds?: string[];
-  contentCandidateUserIds?: string[];
-  role?: 'GEN' | 'PRIV' | '';
-  privilegedType?: string;
-  aliases?: RecognitionAlias[];
-  encryptedPdf?: boolean;
-  duplicateSha256Identity?: string;
-  canonicalFilename?: (proposal: RecognitionProposal) => string | undefined;
+  pdfIdentity?: RecognitionIdentity | undefined;
+  pdfDate?: string | undefined;
+  pdfArtifactKinds?: string[] | undefined;
+  contentCandidateUserIds?: string[] | undefined;
+  role?: 'GEN' | 'PRIV' | '' | undefined;
+  privilegedType?: string | undefined;
+  aliases?: RecognitionAlias[] | undefined;
+  encryptedPdf?: boolean | undefined;
+  duplicateSha256Identity?: string | undefined;
+  canonicalFilename?: ((proposal: RecognitionProposal) => string | undefined) | undefined;
 };
 
 const clean = (value: string) =>
@@ -106,14 +112,20 @@ const documentIdentityTokens = new Set([
   'UPLOADED',
   'USER'
 ]);
-const plausibleFilenameIdentity = (identity: RecognitionIdentity | undefined) =>
-  !!identity &&
-  !!comparable(identity.last) &&
-  !!comparable(identity.first) &&
-  !documentIdentityTokens.has(comparable(identity.last)) &&
-  !documentIdentityTokens.has(comparable(identity.first)) &&
-  !/^\d+$/.test(comparable(identity.last)) &&
-  !/^\d+$/.test(comparable(identity.first));
+/** A filename identity as parsed: a name with a suffix but no first name (`Smith Jr`) has no first name. */
+type ParsedIdentity = Omit<RecognitionIdentity, 'first'> & {first: string | undefined};
+const plausibleFilenameIdentity = (identity: ParsedIdentity | undefined): identity is RecognitionIdentity => {
+  if (!identity || !comparable(identity.last)) return false;
+  // Kept as it has always behaved: reading a missing first name fails here.
+  if (identity.first === undefined) throw new TypeError("Cannot read properties of undefined (reading 'normalize')");
+  return (
+    !!comparable(identity.first) &&
+    !documentIdentityTokens.has(comparable(identity.last)) &&
+    !documentIdentityTokens.has(comparable(identity.first)) &&
+    !/^\d+$/.test(comparable(identity.last)) &&
+    !/^\d+$/.test(comparable(identity.first))
+  );
+};
 
 export function normalizedRecognitionPattern(filename: string) {
   const withoutExtension = clean(filename)
@@ -139,7 +151,7 @@ export function artifactKindCandidates(filename: string) {
   const source = tokens(filename),
     set = new Set(source),
     compact = source.join(''),
-    matches: string[] = [];
+    matches: ArtifactKind[] = [];
   for (const rule of artifactRecognitionRules) {
     const any = rule.any?.some(value => set.has(value)) ?? false;
     const all = rule.all?.some(group => group.every(value => set.has(value))) ?? false;
@@ -173,20 +185,21 @@ function identityPrefix(filename: string) {
 }
 
 export function parseRecognitionIdentity(filename: string): {
-  identity?: RecognitionIdentity;
+  identity?: ParsedIdentity | undefined;
   ambiguous: boolean;
   tokens: string[];
-  reason?: string;
+  reason?: string | undefined;
 } {
   const prefix = identityPrefix(filename)
     .replace(/\b(?:EDIPI|DOD\s*ID|EMPLOYEE\s*ID)\b\s*[:#-]?\s*\d{6,10}\b/gi, '')
     .trim();
   if (!prefix) return {ambiguous: true, tokens: [], reason: 'No filename identity was available.'};
-  const comma = prefix.match(/^(.+?),\s*([^,]+)$/);
-  if (comma) {
+  // Both groups always take part in a match, so they are set exactly when the pattern matched.
+  const [, commaLast, commaRight] = prefix.match(/^(.+?),\s*([^,]+)$/) ?? [];
+  if (commaLast !== undefined && commaRight !== undefined) {
     // Keep the name's own case: tokens() upper-cases for matching only.
-    const last = clean(comma[1]),
-      right = clean(comma[2])
+    const last = clean(commaLast),
+      right = clean(commaRight)
         .split(/[_\-.\s(),]+/)
         .filter(Boolean);
     if (last && right[0])
@@ -205,10 +218,12 @@ export function parseRecognitionIdentity(filename: string): {
     .split(/[_\.\s-]+/)
     .map(clean)
     .filter(Boolean);
-  if (parts.length < 2)
+  const endsWithSuffix = nameSuffixes.has((parts.at(-1) ?? '').toUpperCase());
+  // A trailing suffix (for example 'Smith Jr') is not a first name, so it does not count as a name part.
+  if (parts.length < (endsWithSuffix ? 3 : 2))
     return {ambiguous: true, tokens: parts, reason: 'The filename does not contain both Last and First Name values.'};
   let suffix: string | undefined, middle: string | undefined;
-  if (nameSuffixes.has(parts.at(-1)!.toUpperCase())) suffix = parts.pop();
+  if (endsWithSuffix) suffix = parts.pop();
   if (parts.length >= 3 && parts.at(-1)!.length === 1) middle = parts.pop();
   const upper = parts.map(value => value.toUpperCase()),
     prefixMatch = surnamePrefixes.find(group => group.every((value, index) => upper[index] === value));
@@ -219,17 +234,20 @@ export function parseRecognitionIdentity(filename: string): {
       tokens: parts
     };
   }
+  // At least one part is left: there were two or more, and only a third can be taken as the middle initial.
+  const [lastPart, firstPart] = parts;
+  if (lastPart === undefined) throw new Error('A filename identity needs a last name.');
   if (parts.length === 2) {
     const separatorAmbiguous = !prefix.includes('_') && !prefix.includes(',') && !prefix.includes('.');
     return {
-      identity: {last: parts[0], first: parts[1], middle, suffix},
+      identity: {last: lastPart, first: firstPart, middle, suffix},
       ambiguous: separatorAmbiguous,
       tokens: parts,
       reason: separatorAmbiguous ? 'The two-name space-separated order may be First Last or Last First.' : undefined
     };
   }
   return {
-    identity: {last: parts[0], first: parts[1], middle, suffix},
+    identity: {last: lastPart, first: firstPart, middle, suffix},
     ambiguous: true,
     tokens: parts,
     reason: 'The filename contains extra name tokens that cannot be assigned safely.'
@@ -284,7 +302,7 @@ export function recognizeEvidence(input: EvidenceRecognitionInput): RecognitionD
   if (parsed.reason) reasons.push(parsed.reason);
   if (filenameIdentity) reasons.push(`Filename identity: ${filenameIdentity.last}, ${filenameIdentity.first}.`);
   if (organization) reasons.push(`Authoritative organization: ${organization}.`);
-  if (filenameKinds.length) reasons.push(`Filename artifact markers: ${filenameKinds.join(', ')}.`);
+  if (filenameKinds.length) reasons.push(`Filename document type markers: ${filenameKinds.join(', ')}.`);
   if (filenameDate) reasons.push(`Filename date: ${filenameDate}.`);
   const contentKinds = Array.from(new Set(input.pdfArtifactKinds ?? [])),
     allKinds = Array.from(new Set([...filenameKinds, ...contentKinds]));
@@ -292,7 +310,7 @@ export function recognizeEvidence(input: EvidenceRecognitionInput): RecognitionD
     artifactKind = alias?.artifactKind ?? (allKinds.length === 1 ? allKinds[0] : undefined);
   const date = input.pdfDate ?? filenameDate;
   if (alias) {
-    reasons.push(`Operator-approved alias ${alias.id} matched this normalized filename pattern.`);
+    reasons.push(`Approved filename pattern ${alias.id} matched this filename.`);
     const aliasUser = alias.userId ? input.users.find(user => user.id === alias.userId) : undefined;
     if (aliasUser) identity = {last: aliasUser.last, first: aliasUser.first};
     artifactKind = alias.artifactKind || artifactKind;
@@ -301,7 +319,7 @@ export function recognizeEvidence(input: EvidenceRecognitionInput): RecognitionD
   const ambiguousDate = ambiguousNumericDateToken(input.filename);
   if (ambiguousDate) vetoes.push(`Ambiguous numeric date ${ambiguousDate} requires operator review.`);
   if (filenameKinds.length > 1 || contentKinds.length > 1 || allKinds.length > 1)
-    vetoes.push(`Multiple artifact types were detected: ${allKinds.join(', ')}.`);
+    vetoes.push(`Multiple document types were detected: ${allKinds.join(', ')}.`);
   if (filenameIdentity && input.pdfIdentity && !sameIdentity(filenameIdentity, input.pdfIdentity)) {
     vetoes.push(
       `Filename identity ${filenameIdentity.last}, ${filenameIdentity.first} conflicts with PDF identity ${input.pdfIdentity.last}, ${input.pdfIdentity.first}.`
@@ -314,7 +332,7 @@ export function recognizeEvidence(input: EvidenceRecognitionInput): RecognitionD
   const identityOccurrences = identity
     ? input.users.filter(
         user =>
-          comparable(user.last) === comparable(identity!.last) && comparable(user.first) === comparable(identity!.first)
+          comparable(user.last) === comparable(identity.last) && comparable(user.first) === comparable(identity.first)
       )
     : [];
   if (new Set(identityOccurrences.map(user => user.organization.trim().toUpperCase())).size > 1)
@@ -329,7 +347,8 @@ export function recognizeEvidence(input: EvidenceRecognitionInput): RecognitionD
       score: match.score / 100,
       reasons: [match.reason]
     }));
-  const margin = candidates.length < 2 ? 1 : Math.max(0, candidates[0].score - candidates[1].score);
+  const [best, runnerUp] = candidates,
+    margin = best === undefined || runnerUp === undefined ? 1 : Math.max(0, best.score - runnerUp.score);
   if (candidates.length > 1 && margin < recognitionThresholds.minimumMargin)
     vetoes.push(`Candidate margin ${margin.toFixed(2)} is below ${recognitionThresholds.minimumMargin.toFixed(2)}.`);
   if ((input.contentCandidateUserIds?.length ?? 0) > 1)
@@ -337,7 +356,7 @@ export function recognizeEvidence(input: EvidenceRecognitionInput): RecognitionD
   if (
     filenameIdentity &&
     parsed.ambiguous &&
-    !(candidates[0]?.score >= 0.99 && margin >= recognitionThresholds.minimumMargin)
+    !(best !== undefined && best.score >= 0.99 && margin >= recognitionThresholds.minimumMargin)
   )
     vetoes.push(parsed.reason ?? 'Filename identity order is ambiguous.');
   if (input.duplicateSha256Identity)
@@ -346,7 +365,7 @@ export function recognizeEvidence(input: EvidenceRecognitionInput): RecognitionD
   if (input.encryptedPdf && !strictGate)
     vetoes.push('The encrypted PDF cannot be content-validated and does not already pass the strict canonical gate.');
   if (!identity) vetoes.push('Identity is unresolved.');
-  if (!artifactKind) vetoes.push('Artifact type is unresolved.');
+  if (!artifactKind) vetoes.push('Document type is unresolved.');
   if (!date) vetoes.push('Evidence date is unresolved.');
   const proposal: RecognitionProposal = {
     identity,

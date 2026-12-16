@@ -32,7 +32,8 @@ export function organizationCsv(
       system,
       asOf
     ),
-    label = organizations.length === 1 ? `${shareFilePart(organizations[0], 60)}_` : '';
+    onlyOrganization = organizations.length === 1 ? organizations[0] : undefined,
+    label = onlyOrganization === undefined ? '' : `${shareFilePart(onlyOrganization, 60)}_`;
   return {...result, filename: `${shareFilePart(system.name, 80)}_${label}Compliance_${day(system, asOf)}.csv`};
 }
 
@@ -111,7 +112,7 @@ export function organizationStatusEmail(
     ? ' The attachment is passphrase-encrypted; provide the passphrase through a separate approved channel.'
     : '';
   return {
-    subject: outlookDraftSubject('For Review', system.name, 'User Status Snapshot', organization),
-    body: `Sir/Ma'am,\n\nAttached is the R.A.P.T.O.R. user-status snapshot for ${organization} on ${system.name}. It contains ${counts.total} user record${counts.total === 1 ? '' : 's'} (${counts.active} active and ${counts.disabled} disabled) and was generated ${generatedAt}.\n\nOpen the attached .raptor-status.json file with the R.A.P.T.O.R. portable application, then choose Open Organization Status File (Open Organization Snapshot in older versions). The snapshot is read-only and checked for file damage when opened.${protection} It does not contain evidence documents, shared-folder paths, audit logs, or records from other organizations.\n\nPlease contact the system administration team if a record appears incorrect.`
+    subject: outlookDraftSubject('For Review', system.name, 'Organization Status File', organization),
+    body: `Sir/Ma'am,\n\nAttached is the R.A.P.T.O.R. Organization Status File for ${organization} on ${system.name}. It contains ${counts.total} user record${counts.total === 1 ? '' : 's'} (${counts.active} active and ${counts.disabled} disabled) and was generated ${generatedAt}.\n\nOpen the attached .raptor-status.json file with the R.A.P.T.O.R. portable application, then choose Open Organization Status File (Open Organization Snapshot in older versions). The file is read-only and checked for file damage when opened.${protection} It does not contain evidence documents, system folder paths, audit logs, or records from other organizations.\n\nPlease contact the system administration team if a record appears incorrect.`
   };
 }

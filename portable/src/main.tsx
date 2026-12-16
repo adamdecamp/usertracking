@@ -4,6 +4,11 @@ import Home from '../../app/page';
 import Guide from '../../app/user-guide/page';
 import '../../app/globals.css';
 import '../../app/user-guide/user-guide.css';
+import {
+  decodeLauncherShutdownControl,
+  decodeSessionUserResponse
+} from '../../app/infrastructure/launcher-response-decoders';
+import {decodeJsonResponse} from '../../app/infrastructure/runtime-decoders';
 
 type PortableWindow = Window & {
   __windowsUser?: string;
@@ -71,7 +76,11 @@ function installPortableLifecycle() {
             headers: sessionHeaders()
           });
           if (!response.ok) return;
-          const control = (await response.json()) as {shutdownRequested?: boolean; reason?: string};
+          const control = await decodeJsonResponse(
+            response,
+            'Launcher shutdown control',
+            decodeLauncherShutdownControl
+          );
           if (!control.shutdownRequested) {
             handlingShutdown = false;
             return;
@@ -97,7 +106,9 @@ const sessionUserAttempts = 4,
  * The verified operator from the launcher. A passing failure (the request could not be sent, or a 5xx reply) is tried
  * again a few times; 'refused' is any other reply, such as an expired session, which a retry cannot fix.
  */
-async function readSessionUser(): Promise<{user?: string; fullName?: string} | 'refused' | 'unreachable'> {
+async function readSessionUser(): Promise<
+  {user?: string | undefined; fullName?: string | undefined} | 'refused' | 'unreachable'
+> {
   for (let attempt = 1; attempt <= sessionUserAttempts; attempt++) {
     try {
       const response = await fetch('/api/session-user', {
@@ -105,7 +116,7 @@ async function readSessionUser(): Promise<{user?: string; fullName?: string} | '
         cache: 'no-store',
         headers: sessionHeaders()
       });
-      if (response.ok) return (await response.json()) as {user?: string; fullName?: string};
+      if (response.ok) return await decodeJsonResponse(response, 'Session user', decodeSessionUserResponse);
       if (response.status < 500) return 'refused';
     } catch {}
     if (attempt < sessionUserAttempts) await new Promise(resolve => setTimeout(resolve, sessionUserRetryMs * attempt));

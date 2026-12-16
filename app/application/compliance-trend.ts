@@ -94,8 +94,10 @@ export type ComplianceTrend = {
 
 /** The same calendar day `months` earlier (clamped to the end of a shorter month). */
 function monthsBefore(date: string, months: number) {
-  const [year, month, day] = date.split('-').map(Number),
-    first = new Date(Date.UTC(year, month - 1 - months, 1)),
+  const [year, month, day] = date.split('-').map(Number);
+  // Callers pass a YYYY-MM-DD date. A part missing here always failed below too: an invalid date has no ISO form.
+  if (year === undefined || month === undefined || day === undefined) throw new RangeError('Invalid time value');
+  const first = new Date(Date.UTC(year, month - 1 - months, 1)),
     lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
   return new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(day, lastDay)))
     .toISOString()
@@ -132,7 +134,8 @@ export function complianceTrend(users: readonly UserRecord[], months: number, no
       compliant = 0;
     for (const item of prepared) {
       const {user, documents, log} = item;
-      while (item.next < log.length && log[item.next].on <= date) item.recorded = log[item.next++].compliant;
+      for (let entry = log[item.next]; entry !== undefined && entry.on <= date; entry = log[++item.next])
+        item.recorded = entry.compliant;
       let state: boolean | undefined;
       if (day === endDay) state = userIsCompliant(user, now);
       else if (

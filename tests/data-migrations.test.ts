@@ -17,6 +17,7 @@ import {
   rollbackManifestV11ToV10
 } from '../app/data-migrations.ts';
 import {applicationVersion} from '../app/version.ts';
+import {elementAt} from './support/defined.ts';
 
 const fixture = (name: string) =>
   JSON.parse(readSource(new URL(`./fixtures/migrations/${name}`, import.meta.url), 'utf8')) as unknown;
@@ -30,7 +31,7 @@ const current = (value: Record<string, unknown>) => ({
 test('migrates released manifest v1 to the current schema without changing identity data', () => {
   const migrated = migrateManifestPayload(fixture('manifest-v1.json'))!;
   assert.equal(migrated.version, currentManifestVersion);
-  const user = (migrated.users as Record<string, unknown>[])[0];
+  const user = elementAt(migrated.users as Record<string, unknown>[], 0);
   assert.equal(user.last, 'Sample');
   assert.deepEqual(user.affiliatedOrganizations, []);
   assert.deepEqual(user.privilegedTypes, []);
@@ -42,7 +43,7 @@ test('accepts each currently released persisted format and rejects future versio
   assert.equal(v2.version, currentManifestVersion);
   assert.deepEqual(v2.users, []);
   const v2User = migrateManifestPayload({version: 2, systems: [], users: [{id: 'legacy-v2'}]})!;
-  assert.deepEqual((v2User.users as Record<string, unknown>[])[0].affiliatedOrganizations, []);
+  assert.deepEqual(elementAt(v2User.users as Record<string, unknown>[], 0).affiliatedOrganizations, []);
   assert.equal(
     (migrateBackupPayload(fixture('backup-v1.json'))!.database as Record<string, unknown>).version,
     currentManifestVersion
@@ -82,7 +83,7 @@ test('migrates v6 to v7 without inventing a system time zone and preserves one t
       users: []
     })
   )!;
-  assert.equal((zoned.systems as Record<string, unknown>[])[0].timeZone, 'America/Denver');
+  assert.equal(elementAt(zoned.systems as Record<string, unknown>[], 0).timeZone, 'America/Denver');
 });
 
 test('rolls v7 back to v6 by removing only the system time zone', () => {
@@ -122,7 +123,11 @@ test('normalizes multi-value affiliated organizations in current manifests', () 
     })
   )!;
   const users = migrated.users as Array<{affiliatedOrganizations: string[]}>;
-  assert.deepEqual(users[0].affiliatedOrganizations, ['Agency One', 'Prime Contractor', 'Subcontractor Blue']);
+  assert.deepEqual(elementAt(users, 0).affiliatedOrganizations, [
+    'Agency One',
+    'Prime Contractor',
+    'Subcontractor Blue'
+  ]);
 });
 
 test('normalizes privileged account types case-insensitively in current manifests', () => {
@@ -130,7 +135,7 @@ test('normalizes privileged account types case-insensitively in current manifest
     current({systems: [{id: 's1'}], users: [{id: 'u1', privilegedTypes: ['DEV', 'dev', '_Dev', 'DTA']}]})
   )!;
   const users = migrated.users as Array<{privilegedTypes: string[]}>;
-  assert.deepEqual(users[0].privilegedTypes, ['DEV', 'DTA']);
+  assert.deepEqual(elementAt(users, 0).privilegedTypes, ['DEV', 'DTA']);
 });
 
 test('repairs historical change entries that predate the persisted array fields', () => {
@@ -155,7 +160,7 @@ test('repairs historical change entries that predate the persisted array fields'
   const users = migrated.users as Array<{
     changes: Array<{rolesBefore: string[]; rolesAfter: string[]; files: string[]}>;
   }>;
-  assert.deepEqual(users[0].changes[0], {
+  assert.deepEqual(elementAt(users, 0).changes[0], {
     timestamp: '2026-01-01T00:00:00Z',
     actor: 'operator',
     action: 'Legacy update',
@@ -200,14 +205,14 @@ test('does not use compatibility defaults to hide malformed persisted arrays', (
   });
   const migrated = migrateManifestPayload(malformed)!;
   const users = migrated.users as Array<{changes: Array<{files: unknown}>}>;
-  assert.equal(users[0].changes[0].files, null);
+  assert.equal(elementAt(elementAt(users, 0).changes, 0).files, null);
 });
 
 test('migrates version 3 manifests through extraction provenance and client compatibility schema version 5', () => {
   const migrated = migrateManifestPayload({version: 3, systems: [], users: [{id: 'u1'}]})!;
   assert.equal(migrated.version, currentManifestVersion);
   assert.equal(migrated.minimumApplicationVersion, applicationVersion);
-  assert.deepEqual((migrated.users as Array<{extractionProvenance: unknown}>)[0].extractionProvenance, {});
+  assert.deepEqual(elementAt(migrated.users as Array<{extractionProvenance: unknown}>, 0).extractionProvenance, {});
 });
 
 test('rejects a current manifest that omits its client compatibility metadata', () => {
@@ -264,7 +269,7 @@ test('migrates v7 to v8 without inventing contacts and preserves organization co
     recognitionAliases: []
   })!;
   assert.equal(v7.version, currentManifestVersion);
-  assert.equal('organizationContacts' in (v7.systems as Record<string, unknown>[])[0], false);
+  assert.equal('organizationContacts' in elementAt(v7.systems as Record<string, unknown>[], 0), false);
   const withContacts = migrateManifestPayload(
     current({
       systems: [
@@ -274,7 +279,7 @@ test('migrates v7 to v8 without inventing contacts and preserves organization co
       recognitionAliases: []
     })
   )!;
-  assert.deepEqual((withContacts.systems as Record<string, unknown>[])[0].organizationContacts, [contact]);
+  assert.deepEqual(elementAt(withContacts.systems as Record<string, unknown>[], 0).organizationContacts, [contact]);
 });
 
 test('rolls v8 back to v7 by removing only organization contacts', () => {
@@ -327,7 +332,7 @@ test('migrates v8 forward without inventing pending file moves and keeps a queue
     recognitionAliases: []
   })!;
   assert.equal(v8.version, currentManifestVersion);
-  assert.equal('pendingEvidenceMoves' in (v8.systems as Record<string, unknown>[])[0], false);
+  assert.equal('pendingEvidenceMoves' in elementAt(v8.systems as Record<string, unknown>[], 0), false);
   const withQueue = migrateManifestPayload(
     current({
       systems: [
@@ -337,7 +342,7 @@ test('migrates v8 forward without inventing pending file moves and keeps a queue
       recognitionAliases: []
     })
   )!;
-  assert.deepEqual((withQueue.systems as Record<string, unknown>[])[0].pendingEvidenceMoves, [queued]);
+  assert.deepEqual(elementAt(withQueue.systems as Record<string, unknown>[], 0).pendingEvidenceMoves, [queued]);
 });
 
 test('rolls v9 back to v8 only when no file move is still waiting', () => {
@@ -388,7 +393,7 @@ test('migrates v9 to v10 without inventing compliance history, and rolls v10 bac
     recognitionAliases: []
   })!;
   assert.equal(v9.version, currentManifestVersion);
-  assert.equal('complianceLog' in (v9.users as Record<string, unknown>[])[0], false);
+  assert.equal('complianceLog' in elementAt(v9.users as Record<string, unknown>[], 0), false);
   const log = [
       {on: '2026-11-01', compliant: false},
       {on: '2026-11-20', compliant: true}
@@ -398,7 +403,10 @@ test('migrates v9 to v10 without inventing compliance history, and rolls v10 bac
       users: [{id: 'u1', systemId: 's1', complianceLog: log}],
       recognitionAliases: []
     });
-  assert.deepEqual((migrateManifestPayload(withLog)!.users as Record<string, unknown>[])[0].complianceLog, log);
+  assert.deepEqual(
+    elementAt(migrateManifestPayload(withLog)!.users as Record<string, unknown>[], 0).complianceLog,
+    log
+  );
   const rolled = rollbackManifestV10ToV9({...withLog, version: 10})!;
   assert.equal(rolled.version, 9);
   assert.deepEqual(rolled.users, [{id: 'u1', systemId: 's1'}]);
@@ -416,12 +424,13 @@ test('migrates v10 to v11 without inventing SAAR requests, and rolls v11 back on
     recognitionAliases: []
   })!;
   assert.equal(v10.version, currentManifestVersion);
-  assert.equal('saarRequests' in (v10.systems as Record<string, unknown>[])[0], false);
+  assert.equal('saarRequests' in elementAt(v10.systems as Record<string, unknown>[], 0), false);
   const request = {id: 'r1', status: 'open'},
     withRequest = current({systems: [{...system, saarRequests: [request]}], users: [], recognitionAliases: []});
-  assert.deepEqual((migrateManifestPayload(withRequest)!.systems as Record<string, unknown>[])[0].saarRequests, [
-    request
-  ]);
+  assert.deepEqual(
+    elementAt(migrateManifestPayload(withRequest)!.systems as Record<string, unknown>[], 0).saarRequests,
+    [request]
+  );
   assert.equal(rollbackManifestV11ToV10({...withRequest, version: 11}), undefined, 'v10 would forget the SAAR request');
   const rolled = rollbackManifestV11ToV10({
     ...current({systems: [{...system, saarRequests: []}], users: [], recognitionAliases: []}),

@@ -19,6 +19,7 @@ import {
 import type {OutlookDraftSubjectTag} from '../notification-utils';
 import {batchLabel} from '../application/organization-batches';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
+import {StatusLine} from './StatusLine';
 
 type DraftRequest = (action: 'outlook-draft', init?: RequestInit) => Promise<Response>;
 
@@ -33,7 +34,7 @@ export function AllUsersEmail({
   systems: readonly SystemRecord[];
   users: readonly UserRecord[];
   systemId: string;
-  request?: DraftRequest;
+  request?: DraftRequest | undefined;
   audit: (action: string, systemId: string) => Promise<boolean>;
 }) {
   const [tag, setTag] = useState<OutlookDraftSubjectTag>('Notice'),
@@ -49,7 +50,7 @@ export function AllUsersEmail({
     return (
       <section className="outlook-intake" aria-label="Email All Active Users">
         <h3>Email All Active Users</h3>
-        <p className="hint">Map the information system&apos;s folder to email all of its active users.</p>
+        <p className="hint">Map the system folder to email all of this system&apos;s active users.</p>
       </section>
     );
   const policies = system.organizationNoticePolicies ?? [],
@@ -86,7 +87,7 @@ export function AllUsersEmail({
           decodeOperationReceipt
         );
         setStatus(
-          `${batch.organization ? `${batch.organization} ` : ''}Batch ${batch.number} of ${batch.total} queued in Outlook with ${batch.emails.length} BCC recipients${result.operationId ? ` · Operation ${result.operationId}` : ''}. Review it before sending.`
+          `${batch.organization ? `${batch.organization} ` : ''}Batch ${batch.number} of ${batch.total} opening in Outlook with ${batch.emails.length} BCC recipients${result.operationId ? ` · Operation ${result.operationId}` : ''}. Review it before sending.`
         );
       } else {
         window.location.assign(
@@ -196,11 +197,7 @@ export function AllUsersEmail({
         ))}
       </div>
       {!batches.length && <p className="hint">No active user of {system.name} has a valid Official Email.</p>}
-      {status && (
-        <p className="renamer-message" aria-live="polite">
-          {status}
-        </p>
-      )}
+      <StatusLine message={status} />
       {error && (
         <p className="restore-warning" role="alert">
           {error}

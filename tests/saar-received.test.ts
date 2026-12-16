@@ -18,6 +18,7 @@ import {
 } from '../app/domain/saar-requests.ts';
 import {saarStageLabels, type SaarFieldMap} from '../app/domain/saar-stages.ts';
 import type {UserRecord} from '../app/domain/tracker-models.ts';
+import {elementAt} from './support/defined.ts';
 
 const actor = 'Synthetic Operator',
   started = '2026-12-01T15:00:00.000Z';
@@ -38,26 +39,25 @@ const map: SaarFieldMap = {
   accountCreated: signatureNames[5]
 };
 const receivedSigned = signatureNames.slice(0, 3);
-const user = (id: string, email: string, extra: Partial<UserRecord> = {}): UserRecord =>
-  ({
-    id,
-    systemId: 'sys',
-    organization: 'Example Org',
-    affiliatedOrganizations: [],
-    last: 'Chen',
-    first: 'Li',
-    middle: '',
-    email,
-    disabled: false,
-    roles: ['General'],
-    privilegedUsernames: [],
-    privilegedTypes: [],
-    artifacts: [],
-    changes: [],
-    exceptions: [],
-    extractionProvenance: {},
-    ...extra
-  }) as UserRecord;
+const user = (id: string, email: string, extra: Partial<UserRecord> = {}): UserRecord => ({
+  id,
+  systemId: 'sys',
+  organization: 'Example Org',
+  affiliatedOrganizations: [],
+  last: 'Chen',
+  first: 'Li',
+  middle: '',
+  email,
+  disabled: false,
+  roles: ['General'],
+  privilegedUsernames: [],
+  privilegedTypes: [],
+  artifacts: [],
+  changes: [],
+  exceptions: [],
+  extractionProvenance: {},
+  ...extra
+});
 
 async function makeSaar(
   signed: readonly string[],
@@ -201,7 +201,7 @@ test('starting from a received SAAR keeps it as the first copy and waits on the 
     actor,
     filename: 'Rivera SAAR.pdf'
   });
-  assert.match(sent[0], /^saar-copy\?request=req-r&sha256=/);
+  assert.match(elementAt(sent, 0), /^saar-copy\?request=req-r&sha256=/);
   assert.equal(result.request.stage, 'informationOwner');
   assert.equal(result.request.stageSince, started);
   assert.deepEqual(result.request.copies, [
@@ -211,10 +211,10 @@ test('starting from a received SAAR keeps it as the first copy and waits on the 
       received: started,
       receivedBy: actor,
       signedStages: ['requester', 'securityManager', 'supervisor'],
-      size: result.request.copies[0].size
+      size: elementAt(result.request.copies, 0).size
     }
   ]);
-  assert.ok((result.request.copies[0].size ?? 0) > 0, 'the copy records how large it is');
+  assert.ok((elementAt(result.request.copies, 0).size ?? 0) > 0, 'the copy records how large it is');
   assert.match(
     result.audit,
     /^SAAR REQUEST STARTED FROM RECEIVED SAAR: Rivera, Ana \(Example Org\); CIV; General; account created by the system owner; new person; Rivera SAAR\.pdf stored as 01\.pdf; SHA-256 [0-9a-f]{64}; signed: Requester, Security Manager, Supervisor \/ Sponsor; now waiting on Information Owner \/ PM$/

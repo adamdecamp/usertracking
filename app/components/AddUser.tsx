@@ -1,6 +1,7 @@
 'use client';
 
 import {useEffect, useRef, useState} from 'react';
+import {RoleChecks} from './RoleChecks';
 import {existingOrganizationName} from '../organization-name';
 import {EvidenceFilePicker} from './EvidenceFilePicker';
 import {isDateRecordedKind} from '../domain/training-completions';
@@ -51,11 +52,11 @@ export function AddUser({
   onInitialSaarUsed
 }: {
   system: SystemRecord;
-  organizations?: string[];
-  existingEmails?: readonly string[];
+  organizations?: string[] | undefined;
+  existingEmails?: readonly string[] | undefined;
   onAdd: (u: UserRecord) => void;
-  /** A completed SAAR handed over from SAAR Requests > File Completed SAAR. */ initialSaar?: File;
-  onInitialSaarUsed?: () => void;
+  /** A completed SAAR handed over from SAAR Requests > File Completed SAAR. */ initialSaar?: File | undefined;
+  onInitialSaarUsed?: (() => void) | undefined;
 }) {
   const [u, setU] = useState<UserRecord>({
       id: uid(),
@@ -120,9 +121,10 @@ export function AddUser({
     // organization, Access Roles or privileged usernames after choosing a file never leaves a stale stored name.
     storedUser = {...u, organization: existingOrganizationName(u.organization, organizations)},
     uploadTargets: Record<string, string | undefined> = Object.fromEntries(
-      fileKinds
-        .filter(kind => uploadSources[kind])
-        .map(kind => [kind, manualEvidenceTarget(storedUser, kind, uploadSources[kind])])
+      fileKinds.flatMap(kind => {
+        const source = uploadSources[kind];
+        return source ? [[kind, manualEvidenceTarget(storedUser, kind, source)]] : [];
+      })
     ),
     unnameableKinds = fileKinds.filter(kind => uploads[kind] && uploadSources[kind] && !uploadTargets[kind]),
     saarLabelChange = uploadSources.SAAR
@@ -175,12 +177,12 @@ export function AddUser({
         setSaarPrefill({
           state: 'error',
           message:
-            'This SAAR filename is marked DISABLED. It cannot create an active user record; place it in the mapped system folder and run Sync so the Archive preflight can retain it.'
+            'This SAAR is marked DISABLED and cannot be used to add a user. To keep it, place it at the top of its organization folder and run Sync, which moves it to the SAAR Archive.'
         });
         return;
       }
       const sequence = ++saarReadSequence.current;
-      setSaarPrefill({state: 'reading', message: 'Reading the SAAR filename and fillable PDF fields…'});
+      setSaarPrefill({state: 'reading', message: 'Reading the SAAR…'});
       const read = await readSaarFile(file);
       if (sequence !== saarReadSequence.current) return;
       const prefill = manualSaarPrefill(file.name, read, read.pdfName),
@@ -233,22 +235,22 @@ export function AddUser({
       if (read.error && !read.manualEntryAllowed) {
         setSaarPrefill({
           state: 'error',
-          message: `${populated.length ? `Prepopulated ${populated.join(', ')} where available. ` : ''}${read.error}`
+          message: `${populated.length ? `Filled in ${populated.join(', ')} where available. ` : ''}${read.error}`
         });
         return;
       }
       if (read.manualEntryAllowed) {
         setSaarPrefill({
           state: 'ready',
-          message: `${populated.length ? `Prepopulated ${populated.join(', ')}. ` : ''}Enter Official Email manually because the SAAR field is blank or invalid.`
+          message: `${populated.length ? `Filled in ${populated.join(', ')}. ` : ''}The SAAR email field is blank or invalid. Enter Official Email below.`
         });
         return;
       }
       setSaarPrefill({
         state: 'ready',
         message: populated.length
-          ? `Prepopulated ${populated.join(', ')} from the filename and verified SAAR fields.`
-          : 'The SAAR was read, but no identity, organization, Official Email, or Designation of Person values were available.'
+          ? `Filled in ${populated.join(', ')} from the SAAR and its filename.`
+          : 'The SAAR was read, but no name, organization, Official Email, or Designation of Person could be filled in from it.'
       });
     } catch (error) {
       const reported = await reportOperationalError(
@@ -273,9 +275,9 @@ export function AddUser({
     const root = rootFor(system.id);
     if (!root) {
       notify(
-        `Map the shared folder for ${system.name} before adding a user. Details: evidence cannot be stored without its mapped system folder. Audit: no mapped system audit log is available.`,
+        `Map the system folder for ${system.name} before adding a user. Documents and the audit log are kept in that folder.`,
         'warning',
-        'Mapped Folder Required'
+        'System Folder Required'
       );
       return;
     }
@@ -292,19 +294,21 @@ export function AddUser({
         throw new InputError(
           decision.missingKinds.includes('SAAR')
             ? 'A completed SAAR is required to create a user record and cannot be overridden.'
-            : 'Select every required supporting artifact or authorize the missing evidence with an override and justification.'
+            : 'Add every other required document, or check Override Missing Supporting Documents and enter a justification.'
         );
       if (!saar) throw new InputError('A completed SAAR is required to create a user record and cannot be overridden.');
       if (disabledSaarFilename(saar.name))
-        throw new InputError('A SAAR marked DISABLED is archive-only and cannot be attached to a new user profile.');
+        throw new InputError('A SAAR marked DISABLED is archive-only and cannot be attached to a new user record.');
       if (existingEmails.some(value => value.trim().toLowerCase() === u.email.trim().toLowerCase()))
         throw new InputError(
           'That Official Email is already assigned to another user record. Open that user to update it instead of adding a second record.'
         );
-      const uploadedKinds = fileKinds.filter(kind => !!uploads[kind]);
-      let total = 0;
-      for (const kind of uploadedKinds) {
+      const uploaded = fileKinds.flatMap(kind => {
         const file = uploads[kind];
+        return file ? [{kind, file}] : [];
+      });
+      let total = 0;
+      for (const {kind, file} of uploaded) {
         if (!acceptsEvidenceExtension(file.name))
           throw new InputError(`${kind}: select a PDF or a ZIP containing one PDF.`);
         if (file.size > evidenceFileLimit) throw new InputError(`${file.name} exceeds the 100 MB file limit.`);
@@ -320,8 +324,8 @@ export function AddUser({
           : 'entered manually because the uploaded SAAR Official Email field was blank or invalid',
         artifacts: Artifact[] = [],
         user: UserRecord = {...u, organization: existingOrganizationName(u.organization, organizations)};
-      for (const kind of uploadedKinds)
-        artifacts.push(await storeEvidenceArtifact(root, user, kind, uploads[kind], 'Manual Add'));
+      for (const {kind, file} of uploaded)
+        artifacts.push(await storeEvidenceArtifact(root, user, kind, file, 'Manual Add'));
       const cleanJustification = oneLine(decision.justification),
         overrideDetail = decision.overrideApplied
           ? `; missing evidence override for ${decision.missingKinds.join(', ')}; justification: ${cleanJustification}`
@@ -368,28 +372,50 @@ export function AddUser({
   }
   return (
     <>
-      <p className="eyebrow">New Access Record</p>
+      <p className="eyebrow">User Directory</p>
       <h2>Add User</h2>
-      <p className="hint">
-        Start by dropping the SAAR below or choosing it with File Explorer. The app uses its filename first, then
-        supported fillable SAAR fields, to prepopulate the user details.
-      </p>
+      {/* The SAAR comes first: reading it fills in the details below, so there is less to type. */}
+      <h3>1. Add the Signed SAAR</h3>
+      <p className="hint">Drop the SAAR here or choose it with File Explorer. Its details fill in the form below.</p>
+      <div className="artifact-list upload-list add-user-saar">
+        {fileKinds
+          .filter(kind => kind === 'SAAR')
+          .map(kind => (
+            <EvidenceFilePicker
+              key={kind}
+              kind={kind}
+              file={uploads[kind]}
+              canonicalName={uploadTargets[kind]}
+              nameWarning={saarLabelChange}
+              onFile={file => selectUpload(kind, file)}
+            />
+          ))}
+      </div>
+      {saarPrefill && <p className={`saar-prefill ${saarPrefill.state}`}>{saarPrefill.message}</p>}
+      <h3>2. Check the Details</h3>
       <div className="form-grid">
         <label>
-          Last Name
-          <input maxLength={100} value={u.last} onChange={e => set('last', e.target.value)} />
+          <span>
+            Last Name<span className="required-marker">(required)</span>
+          </span>
+          <input aria-required="true" maxLength={100} value={u.last} onChange={e => set('last', e.target.value)} />
         </label>
         <label>
-          First Name
-          <input maxLength={100} value={u.first} onChange={e => set('first', e.target.value)} />
+          <span>
+            First Name<span className="required-marker">(required)</span>
+          </span>
+          <input aria-required="true" maxLength={100} value={u.first} onChange={e => set('first', e.target.value)} />
         </label>
         <label>
           Middle Initial
           <input maxLength={1} value={u.middle} onChange={e => set('middle', e.target.value)} />
         </label>
         <label>
-          Storage Organization
+          <span>
+            Organization<span className="required-marker">(required)</span>
+          </span>
           <input
+            aria-required="true"
             maxLength={200}
             list="add-user-organizations"
             value={u.organization}
@@ -400,7 +426,7 @@ export function AddUser({
               <option key={value} value={value} />
             ))}
           </datalist>
-          <small>Controls evidence folder placement and filename routing.</small>
+          <small>Sets this user&apos;s document folder and file names.</small>
         </label>
         <label className="span2">
           Affiliated Organization(s)
@@ -415,28 +441,33 @@ export function AddUser({
           />
           <small>
             Optional. Separate multiple values with commas or semicolons. These values are searchable and do not move
-            evidence files.
+            documents.
           </small>
         </label>
         <label className="span2">
-          Official Email
-          <input maxLength={254} type="email" value={u.email} onChange={e => set('email', e.target.value)} />
+          <span>
+            Official Email<span className="required-marker">(required)</span>
+          </span>
+          <input
+            aria-required="true"
+            maxLength={254}
+            type="email"
+            value={u.email}
+            onChange={e => set('email', e.target.value)}
+          />
           <small>
-            When present, Official Email is read from the uploaded fillable SAAR. Manual entry remains available when
-            that SAAR field is blank or invalid.
+            Read from the SAAR when its email field is filled in. Type it here if that field is blank or invalid.
           </small>
         </label>
+        <RoleChecks value={u.roles} onChange={setRoles} />
         <label>
-          Access Roles
-          <select multiple value={u.roles} onChange={e => setRoles(Array.from(e.target.selectedOptions, o => o.value))}>
-            <option>General</option>
-            <option>Privileged</option>
-          </select>
-        </label>
-        <label>
-          Privileged Username(s)
+          <span>
+            Privileged Username(s)
+            {needsPrivilegedAccount && <span className="required-marker">(required)</span>}
+          </span>
           <input
             maxLength={2000}
+            aria-required={needsPrivilegedAccount}
             disabled={!needsPrivilegedAccount}
             placeholder="username_admin, username_dta"
             value={privilegedAccountText}
@@ -451,23 +482,28 @@ export function AddUser({
           <input readOnly value={u.privilegedTypes.join(', ')} placeholder="Derived from the Username Suffix" />
         </label>
       </div>
-      <h3>Required Evidence Documents</h3>
-      <div className="artifact-list upload-list">
-        {fileKinds.map(kind => (
-          <EvidenceFilePicker
-            key={kind}
-            kind={kind}
-            file={uploads[kind]}
-            canonicalName={uploadTargets[kind]}
-            nameWarning={kind === 'SAAR' ? saarLabelChange : undefined}
-            onFile={file => selectUpload(kind, file)}
-          />
-        ))}
-      </div>
+      {fileKinds.some(kind => kind !== 'SAAR') && (
+        <>
+          <h3>3. Add the Other Required Documents</h3>
+          <div className="artifact-list upload-list">
+            {fileKinds
+              .filter(kind => kind !== 'SAAR')
+              .map(kind => (
+                <EvidenceFilePicker
+                  key={kind}
+                  kind={kind}
+                  file={uploads[kind]}
+                  canonicalName={uploadTargets[kind]}
+                  onFile={file => selectUpload(kind, file)}
+                />
+              ))}
+          </div>
+        </>
+      )}
       {dateKinds.length > 0 && (
         <p className="hint">
-          {dateKinds.join(', ')} is recorded by completion date, not by file. After adding the user, open their User
-          Record and record the date; until then it shows Missing.
+          {dateKinds.join(', ')} is recorded by completion date, not by file. After adding the user, enter the date in
+          their User Record. Until then it shows Missing.
         </p>
       )}
       {missingSupportingKinds.length > 0 && (
@@ -482,7 +518,7 @@ export function AddUser({
                   if (!e.target.checked) setOverrideJustification('');
                 }}
               />{' '}
-              Override Missing Supporting Evidence
+              Override Missing Supporting Documents
             </span>
             <small>
               Create the user now and leave these requirements marked Missing: {missingSupportingKinds.join(', ')}. A
@@ -497,43 +533,45 @@ export function AddUser({
                 maxLength={500}
                 value={overrideJustification}
                 onChange={e => setOverrideJustification(e.target.value)}
-                placeholder="Explain why the user must be added before the missing evidence is available."
+                placeholder="Explain why the user must be added before the missing documents are available."
               />
             </label>
           )}
         </div>
       )}
-      {saarPrefill && <p className={`saar-prefill ${saarPrefill.state}`}>{saarPrefill.message}</p>}
       <p className="hint">
-        Destination: {system.name} mapped folder / Organizations / storage organization / user. ZIP filenames preserve
-        the evidence name so Missing and Overdue checks continue to work.
+        Files go to the {system.name} system folder under Organizations / organization, in that organization&apos;s
+        folder for each document type (for example, &lt;organization&gt; SAAR), under the standard name shown for each
+        file.
       </p>
-      {!saving && (!complete || saarPrefill?.state === 'reading') && (
-        <p className="add-user-blockers" role="status">
-          Still needed to add this user:{' '}
-          {addUserBlockers({
-            last: u.last,
-            first: u.first,
-            organization: u.organization,
-            emailValid: validEmail(u.email),
-            privilegedNeeded: needsPrivilegedAccount,
-            privilegedValid: u.privilegedUsernames.length > 0 && u.privilegedUsernames.every(validPrivilegedUsername),
-            missingKinds: evidenceGate.missingKinds,
-            overrideSelected: missingEvidenceOverride,
-            overrideComment: overrideJustification,
-            saarReading: saarPrefill?.state === 'reading',
-            unnameableKinds
-          }).join('; ')}
-          .
-        </p>
-      )}
-      <button
-        className="primary full"
-        disabled={!complete || saving || saarPrefill?.state === 'reading'}
-        onClick={() => void submit()}
-      >
-        {saving ? 'Validating and Storing…' : 'Add User'}
-      </button>
+      <div className="dialog-actions">
+        {!saving && (!complete || saarPrefill?.state === 'reading') && (
+          <p className="add-user-blockers" role="status">
+            Still needed to add this user:{' '}
+            {addUserBlockers({
+              last: u.last,
+              first: u.first,
+              organization: u.organization,
+              emailValid: validEmail(u.email),
+              privilegedNeeded: needsPrivilegedAccount,
+              privilegedValid: u.privilegedUsernames.length > 0 && u.privilegedUsernames.every(validPrivilegedUsername),
+              missingKinds: evidenceGate.missingKinds,
+              overrideSelected: missingEvidenceOverride,
+              overrideComment: overrideJustification,
+              saarReading: saarPrefill?.state === 'reading',
+              unnameableKinds
+            }).join('; ')}
+            .
+          </p>
+        )}
+        <button
+          className="primary full"
+          disabled={!complete || saving || saarPrefill?.state === 'reading'}
+          onClick={() => void submit()}
+        >
+          {saving ? 'Validating and Storing…' : 'Add User'}
+        </button>
+      </div>
     </>
   );
 }

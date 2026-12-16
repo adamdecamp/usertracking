@@ -2,6 +2,7 @@ import {readSource} from './support/read-source.ts';
 import assert from 'node:assert/strict';
 import {readdirSync, statSync} from 'node:fs';
 import test from 'node:test';
+import {defined} from './support/defined.ts';
 
 // The launcher guards the data, so it should answer only what the application asks for. These tests compare the
 // requests the launcher serves with the requests the client code names, in both directions.
@@ -21,7 +22,9 @@ const launcher = read('portable-launcher/Program.cs'),
   policy = read('portable-launcher/LauncherPolicy.cs');
 // The page code and the portable start-up code (portable/src) are the only clients.
 const client = [...sources('app/'), ...sources('portable/src/')].join('\n');
-const served = [...new Set([...launcher.matchAll(/action == "([a-z0-9-]+)"/g)].map(match => match[1]))];
+const served = [
+  ...new Set([...launcher.matchAll(/action == "([a-z0-9-]+)"/g)].map(match => defined(match[1], 'the action name')))
+];
 const named = (action: string) => new RegExp(`['"\`/]${action}['"\`?]`).test(client);
 
 test('every storage request the launcher serves is one the application makes', () => {
@@ -52,7 +55,11 @@ test('every launcher path and storage request the application makes is served', 
     'the launcher answers every path the client names'
   );
   const requested = [
-    ...new Set([...client.matchAll(/portableRequest\([^,()]+,['`]([a-z0-9-]+)/g)].map(match => match[1]))
+    ...new Set(
+      [...client.matchAll(/portableRequest\([^,()]+,['`]([a-z0-9-]+)/g)].map(match =>
+        defined(match[1], 'the request name')
+      )
+    )
   ];
   assert.ok(requested.length >= 10, `the client requests were read (${requested.length})`);
   assert.deepEqual(

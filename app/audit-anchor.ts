@@ -11,7 +11,13 @@ export type AuditAnchorRecord = {
   applicationVersion: string;
   ruleSetVersion: string;
   system: {id: string; name: string};
-  audit: {entries: number; files: number; firstTimestamp?: string; lastTimestamp?: string; headHash: string};
+  audit: {
+    entries: number;
+    files: number;
+    firstTimestamp?: string | null | undefined;
+    lastTimestamp?: string | null | undefined;
+    headHash: string;
+  };
   storageInstruction: string;
 };
 
@@ -25,12 +31,18 @@ const clean = (value: string, max: number) =>
 const hashPattern = /^[a-f0-9]{64}$/i;
 
 export async function createAuditAnchorReceipt(input: {
-  generatedAtUtc?: string;
+  generatedAtUtc?: string | undefined;
   operator: string;
   applicationVersion: string;
   ruleSetVersion: string;
   system: {id: string; name: string};
-  audit: {entries: number; files: number; firstTimestamp?: string; lastTimestamp?: string; headHash: string};
+  audit: {
+    entries: number;
+    files: number;
+    firstTimestamp?: string | null | undefined;
+    lastTimestamp?: string | null | undefined;
+    headHash: string;
+  };
 }): Promise<AuditAnchorReceipt> {
   const generatedAtUtc = input.generatedAtUtc ?? new Date().toISOString();
   if (!generatedAtUtc.endsWith('Z') || !Number.isFinite(Date.parse(generatedAtUtc)))

@@ -22,7 +22,7 @@ export type ReadOnlyRecovery = {
 export function droppedMappingsNotice(folders: readonly string[]) {
   const list =
     folders.length === 1 ? folders[0] : `${folders.slice(0, -1).join(', ')} and ${folders[folders.length - 1]}`;
-  return `R.A.P.T.O.R. tracks one information system, so this computer now keeps only the system you used last. ${list} ${folders.length === 1 ? 'is' : 'are'} no longer mapped here; nothing in ${folders.length === 1 ? 'that shared folder' : 'those shared folders'} was changed.`;
+  return `R.A.P.T.O.R. tracks one information system, so this computer now keeps only the system you used last. ${list} ${folders.length === 1 ? 'is' : 'are'} no longer mapped here; nothing in ${folders.length === 1 ? 'that system folder' : 'those system folders'} was changed.`;
 }
 
 function recoveryDetail(error: unknown) {
@@ -44,7 +44,7 @@ export function readOnlyRecoveryFor(systemId: string, context: string, error: un
       category: 'audit-integrity',
       title: 'Audit Integrity Requires Attention',
       guidance:
-        'The audit chain must be repaired or independently reviewed before Full Access can reopen. A database backup cannot replace audit history.',
+        'The audit chain must be repaired or independently reviewed before Full Access can reopen. A backup cannot replace audit history.',
       retryLabel: 'Verify Audit And Retry',
       backupRestoreAvailable: false
     };
@@ -60,7 +60,11 @@ export function readOnlyRecoveryFor(systemId: string, context: string, error: un
       retryLabel: 'Retry After Updating',
       backupRestoreAvailable: false
     };
-  if (/another operator|exclusive|editor lease|lease.*(?:owned|held|acquire)|in use/i.test(combined))
+  if (
+    /another operator|exclusive|editor lease|lease.*(?:owned|held|acquire)|in use|full access (?:hold|fencing)/i.test(
+      combined
+    )
+  )
     return {
       systemId,
       context,
@@ -72,16 +76,16 @@ export function readOnlyRecoveryFor(systemId: string, context: string, error: un
       retryLabel: 'Retry Full Access',
       backupRestoreAvailable: false
     };
-  if (/protected local|local workspace|decrypt|windows account|dpapi|local working database/i.test(combined))
+  if (/protected local|local workspace|local copy|decrypt|windows account|dpapi|local working database/i.test(combined))
     return {
       systemId,
       context,
       detail,
       category: 'local-workspace',
-      title: 'Protected Local Workspace Requires Attention',
+      title: 'Protected Local Copy Requires Attention',
       guidance:
-        'Keep the workspace preserved. Retry after confirming the same Windows account is in use, or use the dedicated legacy-workspace recovery when it is offered.',
-      retryLabel: 'Retry Protected Workspace',
+        'Leave the local copy in place. Retry after confirming the same Windows account is in use, or use the legacy local copy recovery when it is offered.',
+      retryLabel: 'Retry Protected Local Copy',
       backupRestoreAvailable: false
     };
   if (
@@ -94,23 +98,25 @@ export function readOnlyRecoveryFor(systemId: string, context: string, error: un
       context,
       detail,
       category: 'availability',
-      title: 'Shared Storage Is Unavailable',
+      title: 'System Folder Is Unavailable',
       guidance:
-        'Protected cached status remains available. Confirm the mapped drive or VPN is connected, then retry the verified Full Access check.',
-      retryLabel: 'Retry Shared Connection',
+        'The protected local copy remains available for lookup. Confirm the system folder or VPN is connected, then retry the verified Full Access check.',
+      retryLabel: 'Retry System Folder',
       backupRestoreAvailable: false
     };
   if (
-    /database|manifest|checksum|sha-?256|snapshot|backup|content hash|integrity|malformed|invalid data/i.test(combined)
+    /database|manifest|records file|records catalog|records section|checksum|sha-?256|snapshot|backup|content hash|integrity|malformed|invalid data/i.test(
+      combined
+    )
   )
     return {
       systemId,
       context,
       detail,
       category: 'database-integrity',
-      title: 'Database Integrity Requires Recovery',
+      title: 'Records Integrity Requires Recovery',
       guidance:
-        'Retry verification first. If it still fails, select and drill a verified snapshot before restoring it under an exclusive editor lease.',
+        'Retry verification first. If it still fails, select a verified backup and run Test Restore before restoring it with Full Access.',
       retryLabel: 'Verify And Retry Full Access',
       backupRestoreAvailable: true
     };

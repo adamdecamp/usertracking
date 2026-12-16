@@ -43,6 +43,7 @@ import {noticePolicyFor} from '../domain/organization-notice-policy';
 import type {OrganizationNoticeEntry} from '../application/organization-notice';
 import {directOverdueOrMissing, overdueOrMissingNotices} from '../application/outstanding-requirements';
 import {batchByOrganization, batchLabel} from '../application/organization-batches';
+import {StatusLine} from './StatusLine';
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 /** "3 users · 5 documents" for a notice that covers every overdue or missing document. */
@@ -115,9 +116,9 @@ export function MessageAutomation({
   users: UserRecord[];
   initialState: NotificationState;
   initialSystem: string;
-  initialView?: ContactView;
+  initialView?: ContactView | undefined;
   /** Opens Share with Organizations, which emails status to each organization's ISSM and ISSO. */
-  onShareWithOrganizations?: () => void;
+  onShareWithOrganizations?: (() => void) | undefined;
   onRecordNotices: (
     userIds: string[],
     state: NotificationState,
@@ -331,13 +332,13 @@ export function MessageAutomation({
       notify(
         `Map the system folder before opening this draft so its audit record can be written: ${unmapped.map(systemId => systems.find(system => system.id === systemId)?.name ?? systemId).join(', ')}.`,
         'warning',
-        'Mapped Folder Required'
+        'System Folder Required'
       );
       return;
     }
     setDraftBusyKey(batch.key);
     setDraftStatus(
-      'Preparing and auditing the Outlook draft… A slow network share may take several minutes while notification history and its verified backup are saved.'
+      'Preparing and auditing the Outlook draft… On a slow network share, saving notification history and its verified backup can take several minutes.'
     );
     const action = batch.allIssues
         ? `PREPARE OUTLOOK DRAFT BATCH ${batch.number} OF ${batch.total}: system ${systemName}; ${batch.emails.length} BCC recipients; ${batch.notices.length} users with overdue or missing documents (${requirements.join(', ')}); organization ${batch.organization ?? selectedOrg}; managed templates ${templateTypes.length ? templateTypes.join(', ') : 'none'}`
@@ -352,14 +353,14 @@ export function MessageAutomation({
         throw new Error('Each notification draft must contain recipients from exactly one information system.');
       if (templateTypes.length && (!draftRoot || !isPortableRoot(draftRoot)))
         throw new Error(
-          'The portable Windows launcher is required to attach the requested Template-folder document. Open the packaged Windows application and try again.'
+          'Attaching the Template-folder document requires R.A.P.T.O.R. opened from its Windows launcher. Open it there and try again.'
         );
       for (const systemId of systemIds) {
         if (systemId === activeSystemId) continue;
         const root = rootFor(systemId)!;
         if (!sessionId)
           throw new Error(
-            `${systems.find(system => system.id === systemId)?.name ?? systemId} cannot be locked without an active session.`
+            `${systems.find(system => system.id === systemId)?.name ?? systemId} cannot take Full Access without an active session.`
           );
         const lease = await acquireLease(root, sessionId);
         if (!lease.acquired)
@@ -397,7 +398,7 @@ export function MessageAutomation({
             ? ` with ${templateFilename} attached`
             : '';
         setDraftStatus(
-          `Outlook draft queued for ${batch.organization ? `${batch.organization} on ` : ''}${systemName}${attached}${result.operationId ? ` · Operation ${result.operationId}` : ''}. It may take a moment for Outlook to display it.`
+          `Opening the Outlook draft for ${batch.organization ? `${batch.organization} on ` : ''}${systemName}${attached}${result.operationId ? ` · Operation ${result.operationId}` : ''}. It can take a moment to appear in Outlook.`
         );
       }
     } catch (error) {
@@ -425,17 +426,17 @@ export function MessageAutomation({
       for (const lease of temporaryLeases.reverse())
         await releaseLease(lease.root, sessionId).catch(async error => {
           const reported = await reportOperationalError(
-            `Temporary notification lease release failed for ${lease.systemId}.`,
+            `Temporary Full Access for ${systems.find(system => system.id === lease.systemId)?.name ?? lease.systemId} could not be released after the notification draft.`,
             error,
             lease.systemId
           );
-          notify(reported.message, 'error', 'Temporary Session Release Failed');
+          notify(reported.message, 'error', 'Full Access Not Released');
         });
       if (!openedByLauncher) setDraftBusyKey(null);
     }
     if (!openedByLauncher) {
       setDraftStatus(
-        'Opening the default email application. Rich yellow highlighting is available through the portable Windows launcher.'
+        'Opening the draft in the default email application. Yellow highlighting is available only when R.A.P.T.O.R. is opened from its Windows launcher.'
       );
       window.location.assign(mailto);
     } else setTimeout(() => setDraftBusyKey(null), 5000);
@@ -470,7 +471,7 @@ export function MessageAutomation({
           </select>
         </label>
         <label>
-          Artifact Type
+          Document Type
           <select value={selectedKind} disabled={view === 'all'} onChange={e => setKind(e.target.value)}>
             {availableKinds.map(k => (
               <option key={k}>{k}</option>
@@ -507,11 +508,9 @@ export function MessageAutomation({
             {state} {selectedKind}
           </h3>
           <p className="hint">
-            One email to every user with {stateDescription} {selectedKind}, using the filters above. Recipients are
-            split into safe-size BCC batches, and the System Name appears in every subject line. Every prepared draft
-            batch receives a separate audit entry and dated entry in each affected User Record. The user-record notice
-            clears automatically when that record or its evidence is updated. Active temporary exceptions remain visible
-            but are excluded from drafts.
+            Prepares BCC drafts to every user with {stateDescription} {selectedKind} under the filters above, in batches
+            with the system name in each subject. Each draft is noted in the audit log and on each user’s record until
+            that record is updated. Users with an active temporary exception are left out.
             {templateType ? ` Each draft has Template/${templateFilename} attached.` : ''}
           </p>
           <div className="message-summary" aria-live="polite">
@@ -520,7 +519,7 @@ export function MessageAutomation({
               {batches.length === 1 ? '' : 'es'}
             </strong>
             <span>
-              {issueCount} actionable record{issueCount === 1 ? '' : 's'}
+              {issueCount} user{issueCount === 1 ? '' : 's'} to contact
               {exempt.length ? ` · ${exempt.length} active exception${exempt.length === 1 ? '' : 's'} excluded` : ''}
               {withoutEmail ? ` · ${withoutEmail} without a valid Official Email, not in any draft` : ''}
               {organizationNotices.length
@@ -543,7 +542,7 @@ export function MessageAutomation({
           </label>
           <p className="hint">
             {allDocuments
-              ? 'Each batch and notice covers every overdue or missing document of each user, not only the artifact type selected above. Documents under an active exception are left out.'
+              ? 'Each batch and notice covers every overdue or missing document of each user, not only the document type selected above. Documents under an active exception are left out.'
               : `Each batch and notice covers only ${stateDescription} ${selectedKind}.`}
           </p>
           <section className="change-box" aria-label="Email Each Organization's Users">
@@ -551,7 +550,7 @@ export function MessageAutomation({
             <p className="hint">
               BCC drafts to the users of each organization that is emailed directly, one organization per batch.
               {allDocuments
-                ? ' Each draft lists the overdue or missing documents found in that batch and asks each user to check which apply to them, with the forms they need attached. Each User Record records only that user’s own documents.'
+                ? ' Each draft lists the overdue or missing documents found in that batch and asks each user to check which apply to them, with the forms they need attached. Each user’s record lists only that user’s own documents.'
                 : ''}
             </p>
             <BatchButtons
@@ -613,8 +612,8 @@ export function MessageAutomation({
             <section className="change-box">
               <strong>Share Status with Organization Contacts</strong>
               <p className="hint">
-                Email each organization its Compliance Snapshot, spreadsheet, or status file, addressed to its ISSM and
-                ISSO, or to its group email when it has one.
+                Email each organization its Compliance Snapshot, spreadsheet, or Organization Status File, addressed to
+                its ISSM and ISSO, or to its group email when it has one.
               </p>
               <div className="message-actions">
                 <button type="button" onClick={onShareWithOrganizations}>
@@ -644,11 +643,7 @@ export function MessageAutomation({
           <BatchButtons batches={batches} busyKey={draftBusyKey} disabled={!!noticeBusy} onOpen={openOutlook} />
         </>
       )}
-      {draftStatus && view !== 'all' && (
-        <p className="renamer-message" aria-live="polite">
-          {draftStatus}
-        </p>
-      )}
+      <StatusLine message={view !== 'all' ? draftStatus : ''} />
       {view === 'individual' && (
         <>
           <div key={resultKey} className="message-list" aria-live="polite">

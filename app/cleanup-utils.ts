@@ -13,8 +13,10 @@ export function selectSupersededEvidence<T>(
         Number(isPreferred(right)) - Number(isPreferred(left)) ||
         keyOf(left).localeCompare(keyOf(right))
     );
-  if (ordered.length < 2 || !isCurrent(ordered[0])) return {current: undefined, superseded: [] as T[]};
-  return {current: ordered[0], superseded: ordered.slice(1)};
+  const [newest] = ordered;
+  if (ordered.length < 2 || newest === undefined || !isCurrent(newest))
+    return {current: undefined, superseded: [] as T[]};
+  return {current: newest, superseded: ordered.slice(1)};
 }
 
 export function distinctByPath<T extends {path: string}>(items: T[]) {

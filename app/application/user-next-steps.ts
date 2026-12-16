@@ -24,7 +24,7 @@ export function userNextSteps(user: UserRecord, asOf = new Date()): UserNextStep
   if (user.disabled)
     return {
       summary: 'This user is disabled.',
-      steps: ['No compliance action is needed unless the user is reactivated.']
+      steps: ['No compliance action is needed unless the user is re-enabled.']
     };
   const steps: string[] = [];
   let attention = 0,

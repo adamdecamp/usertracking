@@ -34,7 +34,7 @@ internal sealed partial class PortableStorage
                 || generation == Int64.MaxValue
             )
                 throw new InvalidDataException(
-                    "The exclusive editor fencing record is invalid. Use Recovery Center before starting another Full Access session."
+                    "The Full Access fencing record is invalid. Use Recovery Center before starting another Full Access session."
                 );
         }
         held.Generation = generation + 1;

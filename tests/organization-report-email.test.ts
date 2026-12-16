@@ -14,6 +14,7 @@ import {
 } from '../app/application/organization-report-email.ts';
 import type {OrganizationContact} from '../app/domain/organization-contacts.ts';
 import {readPageSource} from './page-source.ts';
+import {elementAt} from './support/defined.ts';
 
 // Synthetic contacts only; no operational data.
 const contact = (
@@ -63,8 +64,8 @@ test('the plan gives one draft per organization and reports organizations with n
       ['Delta', 0]
     ]
   );
-  assert.deepEqual(plan[0].contacts, ['Pat Example (ISSO)', 'Sam Example (ISSM)']);
-  assert.equal(plan[0].overLimit, false);
+  assert.deepEqual(elementAt(plan, 0).contacts, ['Pat Example (ISSO)', 'Sam Example (ISSM)']);
+  assert.equal(elementAt(plan, 0).overLimit, false);
 });
 
 test('an organization with a group email is emailed there instead of its ISSM and ISSO', () => {
@@ -80,8 +81,8 @@ test('an organization with a group email is emailed there instead of its ISSM an
     groupEmail: true
   });
   assert.equal(plan[0].recipients.includes('isso@alpha.example'), false, 'the ISSO is not on the To line');
-  assert.equal(plan[1].groupEmail, false);
-  assert.deepEqual(plan[1].recipients, [], 'an organization without a group email still uses its contacts');
+  assert.equal(elementAt(plan, 1).groupEmail, false);
+  assert.deepEqual(elementAt(plan, 1).recipients, [], 'an organization without a group email still uses its contacts');
   assert.deepEqual(organizationRecipients(contacts, policies, 'alpha', ['ISSO']), {
     groupEmail: true,
     emails: ['alpha-accounts@example.test', 'alpha-security@example.test']
@@ -109,7 +110,7 @@ test('the To line is capped at the launcher limit', () => {
   const many = Array.from({length: organizationEmailRecipientLimit + 3}, (_, index) =>
     contact(`m${index}`, 'Echo', 'ISSO', `Person ${index}`, `person${index}@echo.example`)
   );
-  const [plan] = organizationEmailPlan(['Echo'], many, ['ISSO']);
+  const plan = elementAt(organizationEmailPlan(['Echo'], many, ['ISSO']), 0);
   assert.equal(plan.recipients.length, organizationEmailRecipientLimit);
   assert.equal(plan.overLimit, true);
 });

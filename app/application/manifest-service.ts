@@ -6,16 +6,16 @@ import {decodeSaarRequests} from '../domain/saar-requests';
 import {decodeOrganizationNoticePolicies} from '../domain/organization-notice-policy';
 import {decodeComplianceLog} from '../domain/compliance-log';
 import {decodeTrainingCompletions} from '../domain/training-completions';
-import {artifactKinds, canonicalArtifactKind} from '../filename-utils';
+import {canonicalArtifactKind, isArtifactKind} from '../filename-utils';
 import {validManifestArtifactPath} from '../manifest-validation';
 import {normalizePrivilegedTypes} from '../privileged-type-utils';
 import {normalizeAffiliatedOrganizations} from '../affiliated-organization-utils';
 import type {
   Artifact,
+  ArtifactSource,
   ChangeRecord,
   ComplianceException,
   ExtractionSource,
-  FieldProvenance,
   RecognitionAlias,
   SystemRecord,
   TrackerDatabase,
@@ -23,11 +23,23 @@ import type {
   UserRecord
 } from '../domain/tracker-models';
 
+/**
+ * The object test this decoder has always used (`!!value && typeof value === 'object'`). Arrays still pass, as
+ * before, and are then refused by the field checks that follow. The fields are read as unknown and checked one by one.
+ */
+function objectLike(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object';
+}
+
 function stringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(item => typeof item === 'string');
 }
 const boundedString = (value: unknown, max: number): value is string =>
   typeof value === 'string' && value.length <= max;
+const optionalBoundedString = (value: unknown, max: number): value is string | undefined =>
+  value === undefined || boundedString(value, max);
+const artifactSources: readonly ArtifactSource[] = ['Manual Add', 'Manual Update', 'Sync'];
+const isArtifactSource = (value: unknown): value is ArtifactSource => artifactSources.some(source => source === value);
 const provenanceKeys = ['identity', 'organization', 'officialEmail', 'designation', 'accountType'] as const,
   provenanceSources: ExtractionSource[] = [
     'Filename',
@@ -37,26 +49,29 @@ const provenanceKeys = ['identity', 'organization', 'officialEmail', 'designatio
     'Selectable PDF Text',
     'Operator'
   ];
+type ProvenanceKey = (typeof provenanceKeys)[number];
+const isProvenanceKey = (key: string): key is ProvenanceKey => provenanceKeys.some(known => known === key);
+const isExtractionSource = (value: unknown): value is ExtractionSource =>
+  provenanceSources.some(source => source === value);
 function decodeProvenance(value: unknown): UserExtractionProvenance | undefined {
   if (value === undefined) return {};
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
-  const raw = value as Record<string, unknown>,
+  if (!objectLike(value) || Array.isArray(value)) return;
+  const raw = value,
     decoded: UserExtractionProvenance = {};
   for (const key of Object.keys(raw)) {
-    if (!provenanceKeys.includes(key as (typeof provenanceKeys)[number])) return;
-    const item = raw[key];
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return;
-    const entry = item as Partial<FieldProvenance>;
+    if (!isProvenanceKey(key)) return;
+    const entry = raw[key];
+    if (!objectLike(entry) || Array.isArray(entry)) return;
     if (
-      !provenanceSources.includes(entry.source as ExtractionSource) ||
+      !isExtractionSource(entry.source) ||
       !boundedString(entry.detail, 500) ||
       !boundedString(entry.verifiedAtUtc, 50) ||
       Number.isNaN(Date.parse(entry.verifiedAtUtc)) ||
-      (entry.filename !== undefined && !boundedString(entry.filename, 500))
+      !optionalBoundedString(entry.filename, 500)
     )
       return;
-    decoded[key as (typeof provenanceKeys)[number]] = {
-      source: entry.source as ExtractionSource,
+    decoded[key] = {
+      source: entry.source,
       detail: entry.detail,
       verifiedAtUtc: entry.verifiedAtUtc,
       filename: entry.filename
@@ -69,7 +84,7 @@ function decodeProvenance(value: unknown): UserExtractionProvenance | undefined 
 export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefined {
   const migrated = migrateManifestPayload(value);
   if (!migrated) return;
-  const raw = migrated as {systems?: unknown; users?: unknown; recognitionAliases?: unknown};
+  const raw = migrated;
   if (
     !Array.isArray(raw.systems) ||
     !Array.isArray(raw.users) ||
@@ -81,8 +96,8 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
     return;
   const systems: SystemRecord[] = [];
   for (const item of raw.systems) {
-    if (!item || typeof item !== 'object') return;
-    const s = item as Partial<SystemRecord>;
+    if (!objectLike(item)) return;
+    const s = item;
     if (
       !boundedString(s.id, 100) ||
       !boundedString(s.name, 200) ||
@@ -122,13 +137,15 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
   const ids = new Set(systems.map(system => system.id)),
     users: UserRecord[] = [];
   for (const item of raw.users) {
-    if (!item || typeof item !== 'object') return;
-    const u = item as Partial<UserRecord>;
+    if (!objectLike(item)) return;
+    const u = item;
+    // A local const, so the validUsernames check below narrows it to string[] | undefined.
+    const storedUsernames = u.privilegedUsernames;
     const validUsernames =
-      u.privilegedUsernames === undefined ||
-      (stringArray(u.privilegedUsernames) &&
-        u.privilegedUsernames.length <= 50 &&
-        u.privilegedUsernames.every(username => username.length <= 200));
+      storedUsernames === undefined ||
+      (stringArray(storedUsernames) &&
+        storedUsernames.length <= 50 &&
+        storedUsernames.every(username => username.length <= 200));
     if (
       !boundedString(u.id, 100) ||
       !boundedString(u.systemId, 100) ||
@@ -155,19 +172,19 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
       return;
     const artifacts: Artifact[] = [];
     for (const artifact of u.artifacts) {
-      if (!artifact || typeof artifact !== 'object') return;
-      const a = artifact as Partial<Artifact>;
+      if (!objectLike(artifact)) return;
+      const a = artifact;
       if (!boundedString(a.kind, 100) || !boundedString(a.filename, 500)) return;
       if (
         (a.sha256 !== undefined && (typeof a.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(a.sha256))) ||
         (a.path !== undefined && !validManifestArtifactPath(a.path)) ||
-        (a.storedAt !== undefined && !boundedString(a.storedAt, 50)) ||
-        (a.storedBy !== undefined && !boundedString(a.storedBy, 500)) ||
-        (a.source !== undefined && !['Manual Add', 'Manual Update', 'Sync'].includes(a.source))
+        !optionalBoundedString(a.storedAt, 50) ||
+        !optionalBoundedString(a.storedBy, 500) ||
+        (a.source !== undefined && !isArtifactSource(a.source))
       )
         return;
       if (
-        (a.recognitionAliasId !== undefined && !boundedString(a.recognitionAliasId, 100)) ||
+        !optionalBoundedString(a.recognitionAliasId, 100) ||
         (a.recognitionReviewRequired !== undefined && typeof a.recognitionReviewRequired !== 'boolean')
       )
         return;
@@ -185,7 +202,7 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
     }
     const legacyDta = u.roles.includes('DTA'),
       roles = Array.from(new Set(u.roles.map(role => (role === 'DTA' ? 'Privileged' : role)))),
-      privilegedUsernames = roles.includes('Privileged') ? (u.privilegedUsernames ?? []) : [],
+      privilegedUsernames = roles.includes('Privileged') ? (storedUsernames ?? []) : [],
       derivedTypes = normalizePrivilegedTypes(
         privilegedUsernames.map(value => {
           const separator = value.lastIndexOf('_');
@@ -198,40 +215,37 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
     const changes =
       Array.isArray(u.changes) && u.changes.length <= 10000
         ? u.changes.filter(
-            (change): change is ChangeRecord =>
-              !!change &&
-              typeof change === 'object' &&
-              boundedString((change as ChangeRecord).timestamp, 50) &&
-              boundedString((change as ChangeRecord).actor, 500) &&
-              boundedString((change as ChangeRecord).action, 500) &&
-              boundedString((change as ChangeRecord).description, 500) &&
-              stringArray((change as ChangeRecord).rolesBefore) &&
-              (change as ChangeRecord).rolesBefore.length <= 20 &&
-              stringArray((change as ChangeRecord).rolesAfter) &&
-              (change as ChangeRecord).rolesAfter.length <= 20 &&
-              stringArray((change as ChangeRecord).files) &&
-              (change as ChangeRecord).files.length <= 100
+            (change: unknown): change is ChangeRecord =>
+              objectLike(change) &&
+              boundedString(change.timestamp, 50) &&
+              boundedString(change.actor, 500) &&
+              boundedString(change.action, 500) &&
+              boundedString(change.description, 500) &&
+              stringArray(change.rolesBefore) &&
+              change.rolesBefore.length <= 20 &&
+              stringArray(change.rolesAfter) &&
+              change.rolesAfter.length <= 20 &&
+              stringArray(change.files) &&
+              change.files.length <= 100
           )
         : [];
     const exceptions =
       Array.isArray(u.exceptions) && u.exceptions.length <= 1000
         ? u.exceptions
             .filter(
-              (exception): exception is ComplianceException =>
-                !!exception &&
-                typeof exception === 'object' &&
-                boundedString((exception as ComplianceException).id, 100) &&
-                boundedString((exception as ComplianceException).artifact, 100) &&
-                artifactKinds.includes(canonicalArtifactKind((exception as ComplianceException).artifact)) &&
-                boundedString((exception as ComplianceException).reason, 500) &&
-                boundedString((exception as ComplianceException).approvedBy, 200) &&
-                boundedString((exception as ComplianceException).createdAt, 50) &&
-                boundedString((exception as ComplianceException).createdBy, 500) &&
-                /^\d{4}-\d{2}-\d{2}$/.test((exception as ComplianceException).expiresOn) &&
-                ((exception as ComplianceException).revokedAt === undefined ||
-                  boundedString((exception as ComplianceException).revokedAt, 50)) &&
-                ((exception as ComplianceException).revokedBy === undefined ||
-                  boundedString((exception as ComplianceException).revokedBy, 500))
+              (exception: unknown): exception is ComplianceException =>
+                objectLike(exception) &&
+                boundedString(exception.id, 100) &&
+                boundedString(exception.artifact, 100) &&
+                isArtifactKind(canonicalArtifactKind(exception.artifact)) &&
+                boundedString(exception.reason, 500) &&
+                boundedString(exception.approvedBy, 200) &&
+                boundedString(exception.createdAt, 50) &&
+                boundedString(exception.createdBy, 500) &&
+                typeof exception.expiresOn === 'string' &&
+                /^\d{4}-\d{2}-\d{2}$/.test(exception.expiresOn) &&
+                (exception.revokedAt === undefined || boundedString(exception.revokedAt, 50)) &&
+                (exception.revokedBy === undefined || boundedString(exception.revokedBy, 500))
             )
             .map(exception => ({...exception, artifact: canonicalArtifactKind(exception.artifact)}))
         : [];
@@ -265,8 +279,8 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
   }
   const recognitionAliases: RecognitionAlias[] = [];
   for (const item of raw.recognitionAliases) {
-    if (!item || typeof item !== 'object') return;
-    const alias = item as Partial<RecognitionAlias>;
+    if (!objectLike(item)) return;
+    const alias = item;
     if (
       !boundedString(alias.id, 100) ||
       !boundedString(alias.systemId, 100) ||
@@ -277,14 +291,14 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
       !boundedString(alias.createdAtUtc, 50) ||
       Number.isNaN(Date.parse(alias.createdAtUtc)) ||
       !boundedString(alias.originalFilename, 500) ||
-      !Array.isArray(alias.affectedFilenames) ||
+      !stringArray(alias.affectedFilenames) ||
       alias.affectedFilenames.length > 100 ||
       !alias.affectedFilenames.every(value => boundedString(value, 500)) ||
-      (alias.userId !== undefined && !boundedString(alias.userId, 100)) ||
-      (alias.artifactKind !== undefined && !boundedString(alias.artifactKind, 100)) ||
+      !optionalBoundedString(alias.userId, 100) ||
+      !optionalBoundedString(alias.artifactKind, 100) ||
       (alias.revokedAtUtc !== undefined &&
         (!boundedString(alias.revokedAtUtc, 50) || Number.isNaN(Date.parse(alias.revokedAtUtc)))) ||
-      (alias.revokedBy !== undefined && !boundedString(alias.revokedBy, 500))
+      !optionalBoundedString(alias.revokedBy, 500)
     )
       return;
     if (alias.userId && !users.some(user => user.id === alias.userId && user.systemId === alias.systemId)) return;
@@ -306,17 +320,18 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
   return {systems, users, recognitionAliases};
 }
 
+// The old built-in demo systems. Each one always had both this id and this name, so a system counts as demo
+// data only when its id and name match the same pair. A real system gets a random UUID id, so it is never
+// removed just because the operator gave it the same name as a demo system.
+const demoSystemNamesById: ReadonlyMap<string, string> = new Map([
+  ['atlas', 'Atlas Operations Network'],
+  ['sentinel', 'Sentinel Records Environment'],
+  ['legacy', 'Legacy Personnel Portal']
+]);
+
 export function stripDemoData(data: TrackerDatabase): TrackerDatabase {
   const demoSystemIds = new Set(
-      data.systems
-        .filter(
-          system =>
-            ['atlas', 'sentinel', 'legacy'].includes(system.id) ||
-            ['Atlas Operations Network', 'Sentinel Records Environment', 'Legacy Personnel Portal'].includes(
-              system.name
-            )
-        )
-        .map(system => system.id)
+      data.systems.filter(system => demoSystemNamesById.get(system.id) === system.name).map(system => system.id)
     ),
     systems = data.systems.filter(system => !demoSystemIds.has(system.id)),
     validSystems = new Set(systems.map(system => system.id)),

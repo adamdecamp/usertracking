@@ -43,9 +43,9 @@ export function TimeZoneSelect({
 }: {
   value: string;
   onChange: (value: string) => void;
-  id?: string;
-  disabled?: boolean;
-  unsetLabel?: string;
+  id?: string | undefined;
+  disabled?: boolean | undefined;
+  unsetLabel?: string | undefined;
 }) {
   const options = useMemo(() => {
     const all = timeZoneOptions();
@@ -101,29 +101,38 @@ export function TimeZonePrompt({
       closeDisabled={busy}
       contentClassName="confirmation-dialog time-zone-dialog"
     >
-      <p className="eyebrow">Information System Setup</p>
-      <h2>Choose a Time Zone</h2>
-      <p className="hint">
-        Select the time zone where <b>{systemName}</b> is administered. Evidence becomes Due and Overdue at midnight in
-        this zone, so every operator sees the same dates. This computer is set to {timeZoneLabel(fallbackTimeZone())}.
-      </p>
-      <label className="time-zone-field" htmlFor="system-time-zone">
-        Time Zone
-      </label>
-      <TimeZoneSelect id="system-time-zone" value={timeZone} onChange={setTimeZone} disabled={busy} />
-      {error && (
-        <p className="restore-warning" role="alert">
-          {error}
+      <form
+        noValidate
+        onSubmit={event => {
+          event.preventDefault();
+          if (!busy) void save();
+        }}
+      >
+        <p className="eyebrow">Information System Setup</p>
+        <h2>Choose a Time Zone</h2>
+        <p className="hint">
+          Select the time zone where <b>{systemName}</b> is administered. Evidence becomes Due and Overdue at midnight
+          in this zone, so every operator sees the same dates. This computer is set to{' '}
+          {timeZoneLabel(fallbackTimeZone())}.
         </p>
-      )}
-      <div className="confirmation-actions">
-        <button type="button" disabled={busy} onClick={onLater}>
-          Remind Me Later
-        </button>
-        <button type="button" className="primary" disabled={busy} onClick={() => void save()}>
-          {busy ? 'Saving…' : 'Save Time Zone'}
-        </button>
-      </div>
+        <label className="time-zone-field" htmlFor="system-time-zone">
+          Time Zone
+        </label>
+        <TimeZoneSelect id="system-time-zone" value={timeZone} onChange={setTimeZone} disabled={busy} />
+        {error && (
+          <p className="restore-warning" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="confirmation-actions">
+          <button type="button" disabled={busy} onClick={onLater}>
+            Remind Me Later
+          </button>
+          <button type="submit" className="primary" disabled={busy}>
+            {busy ? 'Saving…' : 'Save Time Zone'}
+          </button>
+        </div>
+      </form>
     </AccessibleModal>
   );
 }

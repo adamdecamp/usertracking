@@ -32,14 +32,17 @@ test('offers only entire-system or immediate-organization Sync scope', () => {
   assert.match(syncUi, /<option value="legacy">Legacy Import — Historical Recovery<\/option>/);
   assert.match(syncUi, /<option value="system">Entire Information System<\/option>/);
   assert.match(syncUi, /<option value="organization"[^>]*>One Organization<\/option>/);
-  assert.match(syncUi, /deeper subfolders cannot be selected as a separate scope/);
   assert.match(
     syncUi,
-    /place new evidence directly in the applicable organization folder and leave evidence that needs correction there with REWORK_ at the start of its filename/
+    /You can scan the whole information system or one folder directly under <b>Organizations<\/b>, not a deeper subfolder/
   );
-  assert.match(syncUi, /Full Rescan — Inspect Active Document Folders and Ignore Cached Validation/);
+  assert.match(
+    syncUi,
+    /put new documents directly in their organization folder, leave any file that needs correction there with REWORK_ at the start of its name/
+  );
+  assert.match(syncUi, /Full Rescan — Check Every Active File Again, Including Network Folders/);
   assert.match(page, /dailyIncomingOnly=!legacyImport&&!forceFull/);
-  assert.match(page, /Checking organization-root intake files, including REWORK files/);
+  assert.match(page, /Checking new files at the top of each organization folder, including REWORK files/);
   assert.doesNotMatch(page, /onClick=\{\(\)=>void sync\(true\)\}/);
 });
 
@@ -90,7 +93,10 @@ test('Daily Sync retains renaming while same-year supporting discovery applies t
     /syncRenamerCandidates=scanResult\.evidence\.filter\(item=>shouldReadPdfForFilenameNormalization\(syncMode,item\.unchanged\)/
   );
   assert.match(syncFlow, /saarPreparations=legacyImport\?/);
-  assert.match(syncFlow, /sameYearSupportingEvidenceEligible\(item\.filename,scanDate,complianceTimeZoneFor\(sourceSystem\.id\)\)/);
+  assert.match(
+    syncFlow,
+    /sameYearSupportingEvidenceEligible\(item\.filename,scanDate,complianceTimeZoneFor\(sourceSystem\.id\)\)/
+  );
   assert.doesNotMatch(syncFlow, /if\(legacyImport\)\{for\(const item of activeEvidence\)/);
   assert.match(syncFlow, /requiresSaarFormClassification\(item\.filename\)&&\(legacyImport\|\|!item\.unchanged/);
 });

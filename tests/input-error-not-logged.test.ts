@@ -21,7 +21,7 @@ test('user information checks throw InputError', () => {
   for (const check of [
     "throw new InputError('First and Last Name are required and limited to 100 characters.')",
     "throw new InputError('Middle Initial is limited to 20 characters.')",
-    "throw new InputError('Select or enter a valid storage organization folder name.')",
+    "throw new InputError('Select or enter a valid Organization. It is also used as the organization folder name.')",
     'if(!emailResult.allowed)throw new InputError(emailResult.reason)',
     "throw new InputError('Re-enable a disabled user"
   ])

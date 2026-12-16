@@ -2,11 +2,11 @@ import {useState} from 'react';
 
 export type RestoreCandidate = {
   filename: string;
-  created?: string;
-  systemName?: string;
-  userCount?: number;
+  created?: string | undefined;
+  systemName?: string | undefined;
+  userCount?: number | undefined;
   valid: boolean;
-  error?: string;
+  error?: string | undefined;
 };
 export type RestoreDrillResult = {
   healthy: boolean;
@@ -40,12 +40,11 @@ export function RestoreModal({
     chosen = candidates.find(item => item.filename === selected && item.valid);
   return (
     <>
-      <p className="eyebrow">Verified Recovery</p>
+      <p className="eyebrow">System Tools</p>
       <h2>Restore Backup</h2>
       <p className="hint">
-        Select a full database snapshot. Its SHA-256 checksum and internal content hash are verified again immediately
-        before restoration. Run the non-destructive drill first to reconstruct and validate the snapshot entirely in
-        memory without changing live records.
+        Select a backup. It is checked again for damage or changes just before it is restored. Run Test Restore first:
+        it rebuilds the backup in memory to confirm it is usable, without changing current records.
       </p>
       {loading ? (
         <div className="empty">Verifying Available Backups…</div>
@@ -81,10 +80,10 @@ export function RestoreModal({
       {drill && (
         <div className="audit-summary">
           <span>
-            <b>Passed</b>Restore Drill
+            <b>Passed</b>Test Restore
           </span>
           <span>
-            <b>{drill.userCount}</b>Users Reconstructed
+            <b>{drill.userCount}</b>Users Found
           </span>
           <span>
             <b>{new Date(drill.testedAtUtc).toLocaleString()}</b>Tested
@@ -96,19 +95,21 @@ export function RestoreModal({
         disabled={!chosen || saving || drillLoading}
         onClick={() => chosen && onDrill(chosen.filename)}
       >
-        {drillLoading ? 'Running Non-Destructive Drill…' : 'Run Non-Destructive Restore Drill'}
+        {drillLoading ? 'Testing Restore…' : 'Test Restore (No Changes)'}
       </button>
       <p className="restore-warning">
-        Restoring replaces the selected system&apos;s current database records with the chosen snapshot. Evidence files
-        are not deleted.
+        Restoring replaces the selected system&apos;s current records with the chosen backup. Evidence files are not
+        deleted.
       </p>
-      <button
-        className="primary full"
-        disabled={!chosen || saving || drillLoading}
-        onClick={() => chosen && onRestore(chosen.filename)}
-      >
-        {saving ? 'Backing Up Current Data and Restoring…' : 'Restore Selected Backup'}
-      </button>
+      <div className="dialog-actions">
+        <button
+          className="primary full"
+          disabled={!chosen || saving || drillLoading}
+          onClick={() => chosen && onRestore(chosen.filename)}
+        >
+          {saving ? 'Backing Up Current Data and Restoring…' : 'Restore Selected Backup'}
+        </button>
+      </div>
     </>
   );
 }
