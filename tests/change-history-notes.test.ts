@@ -47,9 +47,16 @@ test('an Edit User Information entry before the claim does not count as a later 
   assert.equal(falseEmailHistoryNote('doe_jane@example.test', changes, 1), null);
 });
 
-test('an entry written on or after 2026-09-28 is false even when the record now has an email', () => {
-  const changes = [change('2026-09-28T00:00:00Z', 'added missing Official Email; disabled user')];
-  assert.equal(falseEmailHistoryNote('doe_jane@example.test', changes, 0), falseEmailNoteText);
+test('an entry written on or after local 2026-09-28 is false even when the record now has an email', () => {
+  for (const at of [new Date(2026, 8, 28), new Date(2026, 8, 28, 1, 0)]) {
+    const changes = [change(at.toISOString(), 'added missing Official Email; disabled user')];
+    assert.equal(falseEmailHistoryNote('doe_jane@example.test', changes, 0), falseEmailNoteText);
+  }
+});
+
+test('an entry late on local 2026-09-27 is not caught by the date rule', () => {
+  const changes = [change(new Date(2026, 8, 27, 21, 0).toISOString(), 'added missing Official Email; disabled user')];
+  assert.equal(falseEmailHistoryNote('doe_jane@example.test', changes, 0), null);
 });
 
 test('an older entry on a record that now has an email cannot be told apart from a real one and gets no note', () => {

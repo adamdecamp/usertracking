@@ -13,9 +13,10 @@ export const falseEmailCannedDescription = 'Official Email added to a record whe
 
 /**
  * 1.2.63 (2026-09-28) removed the only Official Email field the main button used. From then until the fix, that
- * button could not save an email, so every entry it wrote claiming one is false.
+ * button could not save an email, so every entry it wrote claiming one is false. The cutoff is local midnight, to match
+ * the local date the User Record shows, so an entry shown on 2026-09-27 is never caught by this rule.
  */
-const mainButtonEmailRemovedAt = Date.parse('2026-09-28T00:00:00Z');
+const mainButtonEmailRemovedAt = new Date(2026, 8, 28).getTime();
 
 /** Edit User Information records an email it saved on a record without one as "Official Email blank to <email>". */
 const emailSavedLaterPattern = /Official Email blank to /;
