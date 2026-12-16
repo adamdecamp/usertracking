@@ -26,6 +26,7 @@ import {
   showPdfPreviewWindowError
 } from '../application/pdf-preview-window';
 import {changedSinceRecordedLabel, initiallyApprovedCandidateIds} from '../application/sync-changed-evidence';
+import {preflightArchivedProposalFilenames} from '../application/sync-saar-account';
 import {withReworkMarker} from '../rework-marker';
 import {reportOperationalError} from '../storage-session';
 import {readEvidencePayload} from '../evidence-storage';
@@ -52,7 +53,8 @@ export function SyncReview({
     collisionResolutions: CollisionResolution[]
   ) => void;
 }) {
-  const reactivationCandidateIdSet = new Set(pending.reactivationCandidates.map(item => item.candidateId)),
+  const preflightArchivedProposals = preflightArchivedProposalFilenames(pending),
+    reactivationCandidateIdSet = new Set(pending.reactivationCandidates.map(item => item.candidateId)),
     [approved, setApproved] = useState<string[]>(() =>
       initiallyApprovedCandidateIds(pending.candidates, reactivationCandidateIdSet)
     ),
@@ -353,6 +355,20 @@ export function SyncReview({
               <small key={item.userId}>
                 {item.userLabel} · {item.filename}
               </small>
+            ))}
+          </div>
+        </>
+      )}
+      {preflightArchivedProposals.length > 0 && (
+        <>
+          <h3>DISABLED SAARs Already Archived</h3>
+          <p className="hint">
+            This Sync moved these DISABLED SAARs to the SAAR Archive before this review. Apply this review to disable
+            each user or add the disabled user. Later Syncs do not read the SAAR Archive and will not offer these again.
+          </p>
+          <div className="unmatched-list">
+            {preflightArchivedProposals.map(filename => (
+              <small key={filename}>{filename}</small>
             ))}
           </div>
         </>

@@ -3,8 +3,12 @@ import test from 'node:test';
 import {
   accountStateSaarPassesStorageGate,
   placeSaarCandidate,
-  preflightArchivedDisabledSaars
+  preflightArchivedDisabledSaars,
+  preflightArchivedProposalFilenames,
+  preflightArchivedSaarArtifacts,
+  syncProvenanceEvidence
 } from '../app/application/sync-saar-account.ts';
+import {resolveSyncProvenanceEvidence, verifySyncProvenance} from '../app/provenance-utils.ts';
 import {insideArchiveTree, organizationFromFolderPath} from '../app/document-renamer-utils.ts';
 import {
   evidenceFilenamePassesStorageGate,
@@ -188,6 +192,120 @@ test('a DISABLED SAAR the Archive preflight moved from the organization folder s
   const state = newestSaarAccountState(['Doe_Jane_(EXAMPLE)_GEN_SAAR_01JAN2026.pdf.zip', entry.filename]);
   assert.equal(shouldDisableUserFromSaarState(false, state), true);
   // Both the launcher and browser-folder Sync feed the preflight's moved list into the account-state grouping.
-  assert.match(page, /\.\.\.preflightArchivedDisabledSaars\(retention\.moved,skipAccountStatePath\)/);
+  assert.match(page, /preflightDisabledSaars=preflightArchivedDisabledSaars\(retention\.moved,skipAccountStatePath\);/);
+  assert.match(page, /\.\.\.scanResult\.evidence\.map\([^;]*\),\.\.\.preflightDisabledSaars\]\)\{/);
   assert.match(page, /if\(!accountStateSaarPassesStorageGate\(evidence\.filename,folderOrganization\)\)continue;/);
+});
+
+test('Apply verifies a disabled historical user against the exact SAAR the Archive preflight moved to the SAAR Archive', async () => {
+  // Same test as the page's insidePermanentSaarArchive; evidence-storage.ts cannot load under the test runner.
+  const insideSaarArchive = (path: string) => path.split('/').some(part => /^(?:.* )?saar archive$/i.test(part.trim())),
+    disabledName = 'Doe_Jane_(EXAMPLE)_GEN_SAAR_DISABLED_10DEC2026.pdf.zip',
+    archivedPath = `Organizations/EXAMPLE/EXAMPLE SAAR Archive/${disabledName}`,
+    otherSaar = {
+      path: 'Organizations/EXAMPLE/Doe_Jane_(EXAMPLE)_GEN_SAAR_01JAN2026.pdf.zip',
+      filename: 'Doe_Jane_(EXAMPLE)_GEN_SAAR_01JAN2026.pdf.zip',
+      folderOrganization: 'EXAMPLE'
+    },
+    olderArchived = {
+      path: 'Organizations/EXAMPLE/EXAMPLE SAAR Archive/Doe_Jane_(EXAMPLE)_GEN_SAAR_DISABLED_01JAN2025.pdf.zip',
+      filename: 'Doe_Jane_(EXAMPLE)_GEN_SAAR_DISABLED_01JAN2025.pdf.zip',
+      folderOrganization: 'EXAMPLE'
+    },
+    historical = {
+      record: {
+        id: 'h1',
+        last: 'Doe',
+        first: 'Jane',
+        organization: 'EXAMPLE',
+        artifacts: [{kind: 'SAAR', filename: disabledName, path: archivedPath}]
+      }
+    },
+    active = {
+      record: {
+        id: 'n1',
+        last: 'Roe',
+        first: 'Sam',
+        organization: 'EXAMPLE',
+        artifacts: [{kind: 'SAAR', filename: 'Roe_Sam_(EXAMPLE)_GEN_SAAR_01DEC2026.pdf.zip', path: 'x.pdf.zip'}]
+      }
+    },
+    preflight = [{path: archivedPath, filename: disabledName}],
+    targets = preflightArchivedSaarArtifacts(preflight, [historical, active]);
+  assert.deepEqual(
+    targets.map(item => item.artifact.path),
+    [archivedPath]
+  );
+  // The scan and the location refresh never list the SAAR Archive copy; Apply adds it at its exact path.
+  const scanned = [otherSaar, olderArchived],
+    archived = targets.map(item => ({
+      path: item.artifact.path,
+      filename: item.artifact.filename,
+      folderOrganization: 'EXAMPLE'
+    })),
+    evidence = syncProvenanceEvidence(scanned, archived, insideSaarArchive),
+    target = {user: historical.record, artifact: first(historical.record.artifacts)};
+  assert.deepEqual(
+    evidence.map(item => item.path),
+    [otherSaar.path, archivedPath]
+  );
+  const resolved = resolveSyncProvenanceEvidence(target, evidence);
+  assert.ok('evidence' in resolved);
+  assert.equal(resolved.evidence.path, archivedPath);
+  // Without the archived path, the same-kind fallback would check the historical user against another SAAR.
+  const withoutArchived = resolveSyncProvenanceEvidence(
+    target,
+    scanned.filter(item => !insideSaarArchive(item.path))
+  );
+  assert.ok('evidence' in withoutArchived);
+  assert.equal(withoutArchived.evidence.path, otherSaar.path);
+  const hashed: string[] = [],
+    result = await verifySyncProvenance([target], evidence, async item => {
+      hashed.push(item.path);
+      return 'a'.repeat(64);
+    });
+  assert.equal(result.failures.length, 0);
+  assert.deepEqual(hashed, [archivedPath]);
+  // A SAAR Archive file this Sync did not move stays out, and nothing is added without a preflight entry.
+  assert.deepEqual(
+    syncProvenanceEvidence(scanned, [], insideSaarArchive).map(item => item.path),
+    [otherSaar.path]
+  );
+  assert.deepEqual(preflightArchivedSaarArtifacts(undefined, [historical]), []);
+  // Sync keeps the preflight list in the review, and Apply builds its provenance evidence from it.
+  assert.match(
+    page,
+    /preflightDisabledSaars:preflightDisabledSaars\.map\(\(\{path,filename\}\)=>\(\{path,filename\}\)\)/
+  );
+  assert.match(page, /preflightArchivedSaarArtifacts\(pendingSync\.preflightDisabledSaars,newDiscoveries\)/);
+  assert.match(page, /syncProvenanceEvidence\(items,archivedHistoricalSaars,insidePermanentSaarArchive\)/);
+});
+
+test('the Sync review names the proposals whose DISABLED SAAR this Sync already archived', () => {
+  const disabledName = 'Doe_Jane_(EXAMPLE)_GEN_SAAR_DISABLED_10DEC2026.pdf.zip',
+    historicalName = 'Roe_Sam_(EXAMPLE)_GEN_SAAR_DISABLED_09DEC2026.pdf.zip',
+    archive = 'Organizations/EXAMPLE/EXAMPLE SAAR Archive';
+  assert.deepEqual(
+    preflightArchivedProposalFilenames({
+      preflightDisabledSaars: [
+        {path: `${archive}/${disabledName}`, filename: disabledName},
+        {path: `${archive}/${historicalName}`, filename: historicalName}
+      ],
+      disabledStatusUpdates: [
+        {filename: disabledName},
+        {filename: 'Poe_Ann_(EXAMPLE)_GEN_SAAR_DISABLED_01DEC2026.pdf.zip'}
+      ],
+      newUsers: [
+        {record: {artifacts: [{kind: 'SAAR', filename: historicalName, path: `${archive}/${historicalName}`}]}},
+        {record: {artifacts: [{kind: 'SAAR', filename: 'Roe_Kim_(EXAMPLE)_GEN_SAAR_01DEC2026.pdf.zip', path: 'y.zip'}]}}
+      ]
+    }),
+    [disabledName, historicalName]
+  );
+  assert.deepEqual(
+    preflightArchivedProposalFilenames({disabledStatusUpdates: [{filename: disabledName}], newUsers: []}),
+    []
+  );
+  const review = readSource(new URL('../app/components/SyncReview.tsx', import.meta.url), 'utf8');
+  assert.match(review, /Later Syncs do not read the SAAR Archive and will not offer these again\./);
 });

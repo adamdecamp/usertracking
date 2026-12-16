@@ -86,7 +86,9 @@ import {changeDescription} from './domain/change-description';
 import {
   accountStateSaarPassesStorageGate,
   placeSaarCandidate,
-  preflightArchivedDisabledSaars
+  preflightArchivedDisabledSaars,
+  preflightArchivedSaarArtifacts,
+  syncProvenanceEvidence
 } from './application/sync-saar-account';
 import {installGlobalErrorReporting} from './error-report-events';
 import {
@@ -4330,10 +4332,11 @@ export default function Home() {
         }[]
       >();
       const skipAccountStatePath = (path: string) =>
-        insideArchiveTree(path) || insidePermanentSaarArchive(path) || insideOrganizationRework(path);
+          insideArchiveTree(path) || insidePermanentSaarArchive(path) || insideOrganizationRework(path),
+        preflightDisabledSaars = preflightArchivedDisabledSaars(retention.moved, skipAccountStatePath);
       for (const evidence of [
         ...scanResult.evidence.map(item => ({path: item.path, folderPath: item.path, filename: item.filename})),
-        ...preflightArchivedDisabledSaars(retention.moved, skipAccountStatePath)
+        ...preflightDisabledSaars
       ]) {
         if (skipAccountStatePath(evidence.folderPath) || !filenameMatchesKind(evidence.filename, 'SAAR')) continue;
         const identity = identityFromFilename(evidence.filename),
@@ -5106,6 +5109,7 @@ export default function Home() {
           collisionCandidates,
           newUsers,
           disabledStatusUpdates,
+          preflightDisabledSaars: preflightDisabledSaars.map(({path, filename}) => ({path, filename})),
           reactivationCandidates,
           unmatched,
           rejected: scanResult.rejected,
@@ -5673,17 +5677,32 @@ export default function Home() {
           changes: [...(user.changes ?? []), ...collisionChanges]
         };
       });
-      const currentProvenanceEvidence = (items: ScannedEvidence[]) =>
-          items
-            .filter(item => !insidePermanentSaarArchive(item.path))
-            .map(item => ({
-              ...item,
-              folderOrganization: organizationFromFolderPath(
-                item.path,
-                pendingSync.handle.name,
-                identityFromFilename(item.filename)
-              )
-            })),
+      // A disabled historical user's only SAAR is the file this Sync's Archive preflight moved to the SAAR Archive, which
+      // the scan and the location refresh leave out; it is checked at its exact archived path.
+      const archivedHistoricalSaars = (
+          await Promise.all(
+            preflightArchivedSaarArtifacts(pendingSync.preflightDisabledSaars, newDiscoveries).map(
+              async ({user, artifact}): Promise<ScannedEvidence[]> => {
+                try {
+                  const {path, ref} = await artifactEvidenceReference(pendingSync.handle, user, artifact);
+                  return [{id: path, path, filename: artifact.filename, ref}];
+                } catch {
+                  // A file that cannot be opened is left out; Apply then reports that it could not be located.
+                  return [];
+                }
+              }
+            )
+          )
+        ).flat(),
+        currentProvenanceEvidence = (items: ScannedEvidence[]) =>
+          syncProvenanceEvidence(items, archivedHistoricalSaars, insidePermanentSaarArchive).map(item => ({
+            ...item,
+            folderOrganization: organizationFromFolderPath(
+              item.path,
+              pendingSync.handle.name,
+              identityFromFilename(item.filename)
+            )
+          })),
         provenanceTargets = structuralUsers.flatMap(user =>
           user.artifacts
             .filter(artifact => touchedArtifactKeys.has(`${user.id}:${artifact.kind}`))
