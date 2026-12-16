@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {decodeSavedSyncReview, restoredSyncReview, savedSyncReview} from '../app/application/last-results.ts';
 import {
+  addSaarCandidate,
   committedNamesake,
   committedNamesakeFrom,
   committedNamesakeLabel,
@@ -71,6 +72,42 @@ const candidate = (id: string, extra: Partial<SyncCandidate> = {}): SyncCandidat
   ...extra
 });
 
+test('the recorded ZIP is recognised as the match whatever its case', () => {
+  const nameOf = (item: {filename: string}) => item.filename,
+    possible = [{filename: zip.toUpperCase()}, {filename: pdf}];
+  assert.equal(
+    preferCommittedNamesake(newestMatch(possible, kind, nameOf, now), possible, {filename: zip}, kind, nameOf)
+      ?.filename,
+    pdf,
+    'a recorded ZIP listed in a different case still yields to its PDF'
+  );
+  assert.equal(
+    preferCommittedNamesake(possible[0], possible, {filename: zip.toLowerCase()}, kind, nameOf)?.filename,
+    pdf,
+    'the recorded filename case does not matter either'
+  );
+});
+
+test('in the SAAR gate a re-sent PDF replaces the row of its recorded ZIP, and otherwise the first row wins', () => {
+  const saar = 'Doe_Jane_(EXA)_GEN_SAAR_24AUG2026.pdf',
+    row = (filename: string, extra: Partial<SyncCandidate> = {}) =>
+      candidate('u1:SAAR', {kind: 'SAAR', filename, path: `Organizations/EXA/${filename}`, ...extra}),
+    namesake = row(saar, {committedNamesake: {recordedFilename: `${saar}.zip`}}),
+    zipFirst = [row(`${saar}.ZIP`)];
+  addSaarCandidate(zipFirst, namesake);
+  assert.deepEqual(zipFirst, [namesake], 'the PDF replaces the row for its recorded ZIP');
+  const other = [row(saar.replace('24AUG2026', '01SEP2026'))];
+  addSaarCandidate(other, namesake);
+  assert.equal(other.length, 1);
+  assert.equal(other[0]?.filename, saar.replace('24AUG2026', '01SEP2026'), 'a row for another file stays first');
+  const plain = [row(`${saar}.zip`)];
+  addSaarCandidate(plain, row(saar));
+  assert.equal(plain[0]?.filename, `${saar}.zip`, 'an unflagged file never replaces a row');
+  const empty: SyncCandidate[] = [];
+  addSaarCandidate(empty, namesake);
+  assert.deepEqual(empty, [namesake]);
+});
+
 test('a committed-namesake row starts unchecked and survives a saved review', () => {
   const rows = [candidate('normal'), candidate('namesake', {committedNamesake: {recordedFilename: zip}})];
   assert.deepEqual(initiallyApprovedCandidateIds(rows, new Set()), ['normal']);
@@ -130,6 +167,10 @@ test('both Sync gates carry the flag and the review shows it under the matched r
   assert.ok(
     page.includes('committedNamesake=committedNamesakeFrom(currentArtifact,filename)'),
     'the SAAR gate flags it'
+  );
+  assert.ok(
+    page.includes("addSaarCandidate(candidates,{id:candidateId,userId:existing.id,kind:'SAAR',"),
+    'the SAAR gate lets a re-sent PDF replace the row of its recorded ZIP'
   );
   assert.equal(page.split('...(committedNamesake?{committedNamesake}:{})').length - 1, 2, 'both gates carry it');
   assert.ok(

@@ -10,11 +10,36 @@ internal sealed partial class PortableStorage
     // Complete.
     internal static bool FailCommitCompletionMapRestoreForTests { get; set; }
 
-    // Commit completion failed after the file moved to Complete, and the caller has restored the in-memory map. The
-    // saved map may already hold the committed receipt, so save the restored map again and move the file back only
-    // when that save worked. Otherwise the file stays in Complete, where the saved receipt, or the next Commit's
-    // reconciliation of a pending entry, finds it. Nothing is deleted.
-    private void RestoreCommitCompletionFile(
+    // Commit completion for one staged item failed after its receipt was put in the in-memory map. Put the earlier
+    // entries back, then, when the file moved to Complete, try to move it back. If it stays in Complete, the receipt
+    // goes back into memory too, so a later item's map save keeps the saved receipt pointing at the file in Complete.
+    private void RollBackCommitCompletion(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> localEvidence,
+        PublicationEvidence item,
+        Dictionary<string, object> committedEntry,
+        Dictionary<string, object> originalEntry,
+        Dictionary<string, object> resolvedEntry,
+        string completed
+    )
+    {
+        localEvidence.Remove(item.Relative);
+        if (resolvedEntry != null)
+            localEvidence[item.Relative] = resolvedEntry;
+        if (originalEntry != null)
+            localEvidence[item.OriginalRelative] = originalEntry;
+        if (completed == null || committedEntry == null)
+            return;
+        if (RestoreCommitCompletionFile(systemId, localEvidence, completed, item.Source))
+            return;
+        localEvidence.Remove(item.OriginalRelative);
+        localEvidence[item.Relative] = committedEntry;
+    }
+
+    // The saved map may already hold the committed receipt, so save the restored map again and move the file back only
+    // when that save worked. Returns true only when it saved the map and moved the file back. Otherwise the file stays
+    // in Complete, where the saved receipt finds it. Nothing is deleted.
+    private bool RestoreCommitCompletionFile(
         string systemId,
         Dictionary<string, Dictionary<string, object>> localEvidence,
         string completed,
@@ -22,7 +47,7 @@ internal sealed partial class PortableStorage
     )
     {
         if (!File.Exists(completed) || File.Exists(source))
-            return;
+            return false;
         try
         {
             if (FailCommitCompletionMapRestoreForTests)
@@ -31,9 +56,10 @@ internal sealed partial class PortableStorage
         }
         catch (Exception)
         {
-            return;
+            return false;
         }
         File.Move(completed, source);
+        return true;
     }
 
     private int MoveEquivalentCommittedIntakeCopies(

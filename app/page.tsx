@@ -158,6 +158,7 @@ import {type SaarReadResult} from './application/saar-reader';
 import {saarReadFromFields} from './application/saar-read-result';
 import {createSyncDigests, digestOfCheckedBytes, type FileDigest} from './application/sync-file-digests';
 import {
+  addSaarCandidate,
   changedVersionAuditLines,
   committedNamesakeFrom,
   contentChangedFrom,
@@ -4664,23 +4665,22 @@ export default function Home() {
                 {kind: 'SAAR', filename}
               ]
             };
-            if (!candidates.some(candidate => candidate.id === candidateId))
-              candidates.push({
-                id: candidateId,
-                userId: existing.id,
-                kind: 'SAAR',
-                filename,
-                path: evidence.path,
-                status: statusFor(preview, 'SAAR'),
-                organization,
-                roles: detectedAccount.roles,
-                privilegedTypes: detectedAccount.privilegedTypes,
-                affiliatedOrganizations: detectedAffiliations,
-                extractionProvenance: saarExtractionProvenance(read, filename, organization),
-                ...(detectedEmail ? {email: detectedEmail} : {}),
-                ...(contentChanged ? {contentChanged} : {}),
-                ...(committedNamesake ? {committedNamesake} : {})
-              });
+            addSaarCandidate(candidates, {
+              id: candidateId,
+              userId: existing.id,
+              kind: 'SAAR',
+              filename,
+              path: evidence.path,
+              status: statusFor(preview, 'SAAR'),
+              organization,
+              roles: detectedAccount.roles,
+              privilegedTypes: detectedAccount.privilegedTypes,
+              affiliatedOrganizations: detectedAffiliations,
+              extractionProvenance: saarExtractionProvenance(read, filename, organization),
+              ...(detectedEmail ? {email: detectedEmail} : {}),
+              ...(contentChanged ? {contentChanged} : {}),
+              ...(committedNamesake ? {committedNamesake} : {})
+            });
           }
           if (existing.disabled && reactivation?.eligible && reactivation.activeDate && reactivation.disabledDate)
             reactivationCandidates.push({

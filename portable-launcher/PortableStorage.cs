@@ -2144,13 +2144,14 @@ internal sealed partial class PortableStorage : IDisposable
                     if (moved)
                         File.Move(item.Source, completed);
                     Dictionary<string, object> originalEntry,
-                        resolvedEntry;
-                    bool hadOriginal = localEvidence.TryGetValue(item.OriginalRelative, out originalEntry),
-                        hadResolved = localEvidence.TryGetValue(item.Relative, out resolvedEntry);
+                        resolvedEntry,
+                        committedEntry = null;
+                    localEvidence.TryGetValue(item.OriginalRelative, out originalEntry);
+                    localEvidence.TryGetValue(item.Relative, out resolvedEntry);
                     try
                     {
                         localEvidence.Remove(item.OriginalRelative);
-                        localEvidence[item.Relative] = new Dictionary<string, object>
+                        committedEntry = new Dictionary<string, object>
                         {
                             { "destination", item.Relative },
                             {
@@ -2163,18 +2164,21 @@ internal sealed partial class PortableStorage : IDisposable
                             { "publicationSourceDestination", item.OriginalRelative },
                             { "pending", false },
                         };
+                        localEvidence[item.Relative] = committedEntry;
                         WriteLocalEvidenceMap(systemId, localEvidence);
                         FailAfter("commit-completion-map-written");
                     }
                     catch
                     {
-                        localEvidence.Remove(item.Relative);
-                        if (hadResolved)
-                            localEvidence[item.Relative] = resolvedEntry;
-                        if (hadOriginal)
-                            localEvidence[item.OriginalRelative] = originalEntry;
-                        if (moved)
-                            RestoreCommitCompletionFile(systemId, localEvidence, completed, item.Source);
+                        RollBackCommitCompletion(
+                            systemId,
+                            localEvidence,
+                            item,
+                            committedEntry,
+                            originalEntry,
+                            resolvedEntry,
+                            moved ? completed : null
+                        );
                         throw;
                     }
                     completedFiles++;

@@ -95,9 +95,9 @@ export const committedNamesakeLabel = (recordedFilename: string) =>
   `A ZIP of a PDF with this name is already recorded: ${recordedFilename}. Open both files before you record it.`;
 
 /**
- * The newest match, except that when it is the recorded ZIP itself, a PDF with the same name wins. Both carry the same
- * filename date and newestMatch keeps the first of equal dates, so without this a recorded X.pdf.zip listed before a
- * re-sent X.pdf would hide the PDF from the review.
+ * The newest match, except that when it is the recorded ZIP itself (case ignored), a PDF with the same name wins. Both
+ * carry the same filename date and newestMatch keeps the first of equal dates, so without this a recorded X.pdf.zip
+ * listed before a re-sent X.pdf would hide the PDF from the review.
  */
 export function preferCommittedNamesake<T>(
   match: T | undefined,
@@ -106,7 +106,7 @@ export function preferCommittedNamesake<T>(
   kind: string,
   nameOf: (item: T) => string
 ) {
-  if (!match || !artifact || nameOf(match) !== artifact.filename) return match;
+  if (!match || !artifact || nameOf(match).toLowerCase() !== artifact.filename.toLowerCase()) return match;
   return (
     newestMatch(
       possible.filter(item => committedNamesake(artifact, nameOf(item))),
@@ -114,6 +114,21 @@ export function preferCommittedNamesake<T>(
       nameOf
     ) ?? match
   );
+}
+
+/**
+ * Adds a SAAR gate row unless a row with its id is already listed, so the first file wins. The exception is a re-sent
+ * X.pdf flagged as a committed namesake: it replaces a row for the recorded X.pdf.zip itself (case ignored), so the ZIP
+ * cannot hide the PDF, as preferCommittedNamesake does for the existing-user gate.
+ */
+export function addSaarCandidate(candidates: SyncCandidate[], row: SyncCandidate) {
+  const index = candidates.findIndex(candidate => candidate.id === row.id);
+  if (index < 0) candidates.push(row);
+  else if (
+    row.committedNamesake &&
+    candidates[index]?.filename.toLowerCase() === row.committedNamesake.recordedFilename.toLowerCase()
+  )
+    candidates[index] = row;
 }
 
 /**
