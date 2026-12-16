@@ -57,6 +57,7 @@ import {UserOrganizationContacts} from './UserOrganizationContacts';
 import {UserNextStepsPanel} from './UserNextSteps';
 import {isOfflineSnapshotSystem} from '../application/offline-snapshot';
 import {operatorProvenance} from '../application/extraction-provenance';
+import {falseEmailHistoryNote} from '../application/change-history-notes';
 import {IndividualEmailCc} from './IndividualEmailCc';
 import {newPendingEvidenceMove, type PendingEvidenceMove} from '../domain/pending-evidence-moves';
 import {appendAudit, currentActor, rootFor, trackerWindow} from '../storage-session';
@@ -780,7 +781,14 @@ export function UserModal({
     }
   }
   const notificationHistory = (draft.changes ?? []).filter(isComplianceNotificationChange),
-    administrativeChanges = (draft.changes ?? []).filter(change => !isComplianceNotificationChange(change));
+    administrativeChanges = (draft.changes ?? []).filter(change => !isComplianceNotificationChange(change)),
+    // The last 5 entries shown, each with any note worked out over the full history, so "a later change" is read in
+    // stored order and not in this shortened list.
+    recentAdministrativeChanges = (draft.changes ?? [])
+      .map((change, index, all) => ({change, note: falseEmailHistoryNote(user.email, all, index)}))
+      .filter(({change}) => !isComplianceNotificationChange(change))
+      .slice(-5)
+      .reverse();
   return (
     <>
       <p className="eyebrow">
@@ -1416,21 +1424,24 @@ export function UserModal({
           <details className="record-history">
             <summary>Administrative Change History ({administrativeChanges.length})</summary>
             <div className="system-list">
-              {administrativeChanges
-                .slice(-5)
-                .reverse()
-                .map((change, index) => (
-                  <div key={`${change.timestamp}-${index}`}>
-                    <div>
-                      <strong>{change.action}</strong>
-                      <small>
-                        {new Date(change.timestamp).toLocaleString()} · {change.actor}
-                        <br />
-                        {change.description}
-                      </small>
-                    </div>
+              {recentAdministrativeChanges.map(({change, note}, index) => (
+                <div key={`${change.timestamp}-${index}`}>
+                  <div>
+                    <strong>{change.action}</strong>
+                    <small>
+                      {new Date(change.timestamp).toLocaleString()} · {change.actor}
+                      <br />
+                      {change.description}
+                      {note && (
+                        <>
+                          <br />
+                          <em>{note}</em>
+                        </>
+                      )}
+                    </small>
                   </div>
-                ))}
+                </div>
+              ))}
             </div>
           </details>
         )}
