@@ -1,4 +1,5 @@
 import {disabledSaarFilename} from '../filename-utils.ts';
+import {usableFilenameIdentity} from '../manual-saar-utils.ts';
 import {reactivationSaarEligibility, type ReactivationEvidenceUser} from '../workflow-utils.ts';
 import type {SaarReadResult} from './saar-read-result.ts';
 
@@ -20,26 +21,43 @@ export function userRecordSaarRefusal(
   return undefined;
 }
 
-// Spacing, hyphens, and apostrophes are not a different name: "Doe-Smith" and "Doe Smith" are the same person.
-const nameKey = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+// Spacing, hyphens, apostrophes, and accents are not a different name: "Doe-Smith" and "Doe Smith", and "José" and
+// "Jose", are the same person.
+const nameKey = (value: string) =>
+    value
+      .normalize('NFD')
+      .replace(/\p{M}/gu, '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, ''),
+  namesDiffer = (record: {last: string; first: string}, last: string, first: string) =>
+    (!!nameKey(last) && nameKey(last) !== nameKey(record.last)) ||
+    (!!nameKey(first) && nameKey(first) !== nameKey(record.first));
 
 /**
- * Where the SAAR form clearly names someone other than the record: a last or first name that differs, or an Official
- * Email that differs (case is ignored). A value the form or the record does not have is not compared.
+ * Where the SAAR clearly names someone other than the record: a last or first name on the form that differs, a name in
+ * the SAAR filename (or in the name of the PDF inside its ZIP) that differs, or an Official Email that differs (case is
+ * ignored). The stored name is built from the record, not from the filename, so a filename that names someone else is
+ * reported even when the form's name cannot be read. A value the SAAR or the record does not have is not compared.
  */
 export function userRecordSaarDifferences(
   record: {last: string; first: string; email: string},
-  read: Pick<SaarReadResult, 'identity' | 'email'>
+  read: Pick<SaarReadResult, 'identity' | 'email' | 'pdfName'>,
+  filename = ''
 ) {
   const differences: string[] = [],
     formLast = read.identity?.last.trim() ?? '',
     formFirst = read.identity?.first.trim() ?? '';
-  if (
-    (formLast && nameKey(formLast) && nameKey(formLast) !== nameKey(record.last)) ||
-    (formFirst && nameKey(formFirst) && nameKey(formFirst) !== nameKey(record.first))
-  )
+  if (namesDiffer(record, formLast, formFirst))
     differences.push(
       `Name on the SAAR: ${formLast || record.last}, ${formFirst || record.first} (record: ${record.last}, ${record.first})`
+    );
+  const filenameIdentity = [filename, read.pdfName ?? '']
+    .filter(Boolean)
+    .map(usableFilenameIdentity)
+    .find(identity => identity && namesDiffer(record, identity.last, identity.first));
+  if (filenameIdentity)
+    differences.push(
+      `Name in the SAAR filename: ${filenameIdentity.last}, ${filenameIdentity.first} (record: ${record.last}, ${record.first})`
     );
   const formEmail = read.email.trim(),
     recordEmail = record.email.trim();

@@ -136,6 +136,10 @@ export function UserModal({
     [saarSource, setSaarSource] = useState<ManualEvidenceSource | null>(null),
     // The change record note for a chosen SAAR whose form differs from the record and that the operator confirmed.
     [saarNotes, setSaarNotes] = useState<{row?: string; updated?: string}>({}),
+    // Which SAAR picker is reading its SAAR, and how many files each picker has been given: a file that finishes
+    // reading or validating after a newer file was chosen, or after its change form closed, is dropped.
+    [saarReading, setSaarReading] = useState<{row?: boolean; updated?: boolean}>({}),
+    selectionSequence = useRef<Record<string, number>>({}),
     [accessOverride, setAccessOverride] = useState(false),
     [accessOverrideComment, setAccessOverrideComment] = useState(''),
     [uploads, setUploads] = useState<Record<string, File>>({}),
@@ -246,8 +250,16 @@ export function UserModal({
   // The Updated SAAR belongs to the change form; once neither change is chosen the form is gone, and so is its file.
   function dropUpdatedSaarUnless(stillOpen: boolean) {
     if (stillOpen) return;
+    nextSelection('Updated SAAR');
+    setSaarReading(current => ({...current, updated: false}));
     setSaar(null);
     setSaarSource(null);
+  }
+  /** Starts a new pick for a picker; the returned check is false once a newer pick (or a reset) has started. */
+  function nextSelection(picker: string) {
+    const sequence = (selectionSequence.current[picker] ?? 0) + 1;
+    selectionSequence.current[picker] = sequence;
+    return () => selectionSequence.current[picker] === sequence;
   }
   function toggleStatusChange() {
     const next = !statusChange;
@@ -304,13 +316,20 @@ export function UserModal({
   /**
    * Reads a chosen SAAR the way Add User does and refuses one that cannot be used. A SAAR whose form names someone
    * other than the record is used only after the operator confirms it; the note for the change record is returned, or
-   * undefined when the operator cancels.
+   * undefined when the operator cancels or a newer pick has started (current() is false).
    */
-  async function checkChosenSaar(file: File, disabling: boolean) {
-    const read = await readSaarFile(file),
-      refusal = userRecordSaarRefusal(file.name, read, disabling);
+  async function checkChosenSaar(file: File, disabling: boolean, picker: 'row' | 'updated', current: () => boolean) {
+    setSaarReading(reading => ({...reading, [picker]: true}));
+    let read: Awaited<ReturnType<typeof readSaarFile>>;
+    try {
+      read = await readSaarFile(file);
+    } finally {
+      if (current()) setSaarReading(reading => ({...reading, [picker]: false}));
+    }
+    if (!current()) return undefined;
+    const refusal = userRecordSaarRefusal(file.name, read, disabling);
     if (refusal) throw new InputError(refusal);
-    const differences = userRecordSaarDifferences(draft, read);
+    const differences = userRecordSaarDifferences(draft, read, file.name);
     if (
       differences.length &&
       !(await requestConfirmation({
@@ -321,19 +340,23 @@ export function UserModal({
       }))
     )
       return undefined;
-    return userRecordSaarDifferenceNote(differences);
+    return current() ? userRecordSaarDifferenceNote(differences) : undefined;
   }
   async function selectEvidenceUpload(kind: string, file: File) {
+    const current = nextSelection(kind);
     try {
       const {pdfName} = await validateManualEvidenceSelection(draft, kind, file);
+      if (!current()) return;
       if (kind === 'SAAR') {
-        const note = await checkChosenSaar(file, false);
+        const note = await checkChosenSaar(file, false, 'row', current);
         if (note === undefined) return;
-        setSaarNotes(current => ({...current, row: note}));
+        setSaarNotes(notes => ({...notes, row: note}));
       }
-      setUploads(current => ({...current, [kind]: file}));
-      setUploadSources(current => ({...current, [kind]: {filename: file.name, pdfName}}));
+      setUploads(uploaded => ({...uploaded, [kind]: file}));
+      setUploadSources(sources => ({...sources, [kind]: {filename: file.name, pdfName}}));
+      // A file replaced by a newer pick while it was checked is not reported (below and in selectUpdatedSaar).
     } catch (error) {
+      if (!current()) return;
       if (error instanceof InputError) {
         notify(error.message, 'warning', 'Check the Selected File');
         return;
@@ -367,16 +390,19 @@ export function UserModal({
     }
   });
   async function selectUpdatedSaar(file: File) {
+    const current = nextSelection('Updated SAAR');
     try {
       const disabling = statusChange && !user.disabled,
-        {pdfName} = await validateManualEvidenceSelection(draft, 'SAAR', file, disabling),
-        note = await checkChosenSaar(file, disabling);
+        {pdfName} = await validateManualEvidenceSelection(draft, 'SAAR', file, disabling);
+      if (!current()) return;
+      const note = await checkChosenSaar(file, disabling, 'updated', current);
       if (note === undefined) return;
-      setSaarNotes(current => ({...current, updated: note}));
+      setSaarNotes(notes => ({...notes, updated: note}));
       setSaar(file);
       setSaarSource({filename: file.name, pdfName});
       setAccessOverride(false);
     } catch (error) {
+      if (!current()) return;
       if (error instanceof InputError) {
         notify(error.message, 'warning', 'Check the Selected File');
         return;
@@ -1116,6 +1142,9 @@ export function UserModal({
                         ? ' · Will Remain Missing After the Role Change'
                         : ''}
                       {!dated && reactivating && !uploads[k] && !accessOverride ? ' · Required to Re-enable User' : ''}
+                      {k === 'SAAR' && (
+                        <StatusLine className="hint" message={saarReading.row ? 'Reading the SAAR…' : ''} />
+                      )}
                       {!dated && (
                         <EvidenceSelectionNotes
                           file={uploads[k]}
@@ -1357,6 +1386,7 @@ export function UserModal({
                   onFile={selectUpdatedSaar}
                 />
               )}{' '}
+              <StatusLine className="hint span2" message={saarReading.updated ? 'Reading the SAAR…' : ''} />
               {reactivating && (
                 <p className="hint span2">
                   Upload a new SAAR and every other required document above, or, if re-enabling after inactivity is

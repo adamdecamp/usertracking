@@ -25,7 +25,8 @@ const clean = (value?: string, max = 200) =>
     .trim()
     .slice(0, max);
 
-function usableFilenameIdentity(filename: string) {
+/** The last and first name a SAAR filename gives, unless it is a placeholder such as LAST_FIRST. */
+export function usableFilenameIdentity(filename: string) {
   const identity = identityFromFilename(filename);
   return identity &&
     !reservedIdentityTokens.has(identity.last.toUpperCase()) &&
