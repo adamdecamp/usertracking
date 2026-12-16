@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -26,6 +27,9 @@ internal sealed partial class PortableStorage
         OutlookHoldInvalid = "invalid",
         OutlookHoldSameName = "same-name";
     private static readonly Regex OutlookHeldId = new Regex("^[0-9a-f]{32}$", RegexOptions.CultureInvariant);
+
+    // Called with the system id inside the recorded-name check of a Needs Attention correction; a test can throw.
+    internal static Action<string> OutlookHeldNameCheckForTests { get; set; }
 
     // Document types people commonly send instead of a PDF. Images are left out
     // because signature logos arrive as attachments on almost every message.
@@ -265,8 +269,9 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // Works out the name a correction would copy to and checks it against recorded documents, without RootLock.
-    // Returns null when the request is not valid; the locked path then reports why.
+    // Works out the name a correction would copy to and checks it against recorded documents, before RootLock.
+    // Returns null when the request is not valid; the locked path then reports why. Any other error is kept in
+    // Failure, so the locked path reports the real cause instead of saying the attachment changed.
     private OutlookHeldNameCheck OutlookHeldCheckRecordedName(
         string systemId,
         string id,
@@ -287,6 +292,8 @@ internal sealed partial class PortableStorage
             var held = json.DeserializeObject(File.ReadAllText(metaPath, Encoding.UTF8)) as Dictionary<string, object>;
             if (held == null || !held.ContainsKey("filename"))
                 return null;
+            if (OutlookHeldNameCheckForTests != null)
+                OutlookHeldNameCheckForTests(systemId);
             string chosen = ((object[])json.DeserializeObject(ListOrganizations(systemId)))
                 .Select(value => Convert.ToString(value))
                 .FirstOrDefault(value =>
@@ -303,9 +310,23 @@ internal sealed partial class PortableStorage
                     );
             check.Sha256 = Sha256Bytes(File.ReadAllBytes(pdfPath));
         }
-        catch (Exception)
+        catch (InvalidDataException)
+        {
+            // A filename the locked path also rejects, with its own message.
+            return null;
+        }
+        catch (FileNotFoundException)
+        {
+            // The hold went away meanwhile; the locked path says it no longer needs attention.
+            return null;
+        }
+        catch (DirectoryNotFoundException)
         {
             return null;
+        }
+        catch (Exception error)
+        {
+            return new OutlookHeldNameCheck { Failure = error };
         }
         // Unreadable records name no recorded document, as when Check Outlook copies a new attachment.
         OutlookRecordedIndex recordedIndex = OutlookRecordedEvidence(systemId, TimeSpan.Zero);
@@ -341,8 +362,10 @@ internal sealed partial class PortableStorage
         Func<string, string> text = key =>
             request.ContainsKey(key) && request[key] != null ? Convert.ToString(request[key]) : "";
         Func<string, bool> flag = key => request.ContainsKey(key) && request[key] is bool && (bool)request[key];
-        // Reading the records (and maybe a recorded zip on the shared folder) happens before RootLock, so a slow
-        // share does not block other storage work. The locked path trusts it only for the same name and content.
+        // Reading the records (and maybe a recorded zip on the shared folder) happens before RootLock. A slow share
+        // still holds up other storage work for this system: outlook-held waits in the per-system storage queue
+        // (LauncherPolicy.StorageActionRequiresSerialization). The locked path trusts it only for the same name and
+        // content.
         OutlookHeldNameCheck nameCheck =
             flag("dismissAll") || flag("dismiss")
                 ? null
@@ -426,6 +449,9 @@ internal sealed partial class PortableStorage
                     ? ValidOutlookIntakeFilename(text("filename"), chosen)
                     : ValidOutlookIntakeFilename(OutlookIntakeCorrectedFilename(filename, chosen), chosen);
             // A corrected name gets the same recorded-name check as a new attachment; only Copy for Review passes it.
+            // The request passed every check above, so an error from the earlier name check is reported as itself.
+            if (nameCheck != null && nameCheck.Failure != null)
+                ExceptionDispatchInfo.Capture(nameCheck.Failure).Throw();
             if (
                 nameCheck == null
                 || !String.Equals(nameCheck.Corrected, corrected, StringComparison.Ordinal)
