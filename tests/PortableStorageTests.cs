@@ -15,6 +15,26 @@ internal static class PortableStorageTests
 {
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 100 * 1024 * 1024 };
 
+    // The launcher's workspace watcher rewrites the review flag on its own when a test places a file
+    // in the organization folder, so a direct write can briefly collide with it. Retry those collisions.
+    private static void WriteReviewFlag(string path)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                File.WriteAllText(path, "changed");
+                return;
+            }
+            catch (IOException)
+            {
+                if (attempt >= 40)
+                    throw;
+                Thread.Sleep(50);
+            }
+        }
+    }
+
     private static void Assert(bool condition, string message)
     {
         if (!condition)
@@ -9062,7 +9082,7 @@ internal static class PortableStorageTests
                 "A recorded PDF with no local file must commit without a warning."
             );
             File.WriteAllBytes(changedLocal, changedBytes);
-            File.WriteAllText(Path.Combine(workspace, "System", "workspace-review-required.flag"), "changed");
+            WriteReviewFlag(Path.Combine(workspace, "System", "workspace-review-required.flag"));
             var result =
                 (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("changed-b", request));
             var changed =
@@ -9108,7 +9128,7 @@ internal static class PortableStorageTests
             );
             Directory.CreateDirectory(Path.GetDirectoryName(changedLocal));
             File.WriteAllBytes(changedLocal, changedBytes);
-            File.WriteAllText(Path.Combine(workspace, "System", "workspace-review-required.flag"), "changed");
+            WriteReviewFlag(Path.Combine(workspace, "System", "workspace-review-required.flag"));
             // The second Commit has no local file activity in between; the marker keeps it checking.
             for (int commit = 0; commit < 2; commit++)
             {
@@ -9164,7 +9184,7 @@ internal static class PortableStorageTests
             storage.PublishWorkspace("changed-b3", request);
             Directory.CreateDirectory(Path.GetDirectoryName(matchingLocal));
             File.WriteAllBytes(matchingLocal, recordedBytes);
-            File.WriteAllText(reviewFlag, "changed");
+            WriteReviewFlag(reviewFlag);
             var result =
                 (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("changed-b3", request));
             Dictionary<string, object> published = ChangedEvidenceArtifact(result, 0);
@@ -9177,7 +9197,7 @@ internal static class PortableStorageTests
                 "A hand-placed file matching the recorded SHA-256 in a document-type folder must be published as from the organization root."
             );
             File.WriteAllBytes(matchingLocal + ".zip", EvidenceZip(changedName, recordedBytes));
-            File.WriteAllText(reviewFlag, "changed");
+            WriteReviewFlag(reviewFlag);
             var control =
                 (Dictionary<string, object>)
                     Json.DeserializeObject(
@@ -9228,7 +9248,7 @@ internal static class PortableStorageTests
             for (int attempt = 0; ; attempt++)
                 try
                 {
-                    File.WriteAllText(Path.Combine(workspace, "System", "workspace-review-required.flag"), "changed");
+                    WriteReviewFlag(Path.Combine(workspace, "System", "workspace-review-required.flag"));
                     break;
                 }
                 catch (IOException)
@@ -9315,7 +9335,7 @@ internal static class PortableStorageTests
                 "The receipt scenario needs the recorded version published first."
             );
             File.WriteAllBytes(changedLocal, changedBytes);
-            File.WriteAllText(Path.Combine(workspace, "System", "workspace-review-required.flag"), "changed");
+            WriteReviewFlag(Path.Combine(workspace, "System", "workspace-review-required.flag"));
             var result =
                 (Dictionary<string, object>)
                     Json.DeserializeObject(storage.PublishWorkspace("changed-e", ChangedEvidenceRequest(stale())));
