@@ -8,7 +8,7 @@ import {IndividualOutstandingEmails} from './IndividualOutstandingEmails';
 import {detailedErrorMessage, errorDetail} from '../error-utils';
 import {artifactKinds} from '../filename-utils';
 import {calendarDateLabel} from '../compliance-time-zone';
-import {exceptionFor, isDueWithin30Days, requiredKinds, statusFor} from '../user-status-utils';
+import {gapExceptionFor, isDueWithin30Days, requiredKinds, statusFor} from '../user-status-utils';
 import {
   availableNotificationKinds,
   groupOutstandingNotificationBody,
@@ -185,7 +185,7 @@ export function MessageAutomation({
             ? isDueWithin30Days(u, selectedKind, asOf)
             : statusFor(u, selectedKind, asOf) === state)
       ),
-      excepted = new Set(matching.filter(user => !!exceptionFor(user, selectedKind, asOf))),
+      excepted = new Set(matching.filter(user => !!gapExceptionFor(user, selectedKind, asOf))),
       exempt = matching.filter(user => excepted.has(user)),
       policies = systemsById.get(sys)?.organizationNoticePolicies ?? [],
       actionable = matching.filter(user => !excepted.has(user)).map(user => ({user})),
@@ -668,7 +668,7 @@ export function MessageAutomation({
               </article>
             ))}
             {exempt.map(user => {
-              const item = exceptionFor(user, selectedKind, asOf)!;
+              const item = gapExceptionFor(user, selectedKind, asOf)!;
               return (
                 <article className="exempt" key={`exception:${selectedKind}:${user.systemId}:${user.id}`}>
                   <div>

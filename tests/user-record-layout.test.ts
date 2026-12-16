@@ -116,7 +116,8 @@ test('requirements are one ruled row per item: item, status, file or date, actio
   assert.match(modal, /<th scope="col">Item<\/th><th scope="col">Status<\/th><th scope="col">File or Date<\/th>/);
   assert.match(modal, /<span className="visually-hidden">Actions<\/span>/);
   assert.match(modal, /<th scope="row">\{k\}<\/th>/);
-  // An active exception shows on its own row, with who approved it, why, and Revoke.
+  // An active exception on a Missing or Overdue item shows on its own row, with who approved it, why, and Revoke.
+  // One still on record for a Current item shows as on record, with Revoke.
   assert.match(modal, /Exception through \{calendarDateLabel\(exception\.expiresOn\)\}/);
   assert.match(
     modal,
@@ -124,7 +125,7 @@ test('requirements are one ruled row per item: item, status, file or date, actio
   );
   assert.match(
     modal,
-    /\{exception&&!systemArchived&&<button type="button" aria-label=\{`Revoke \$\{k\} Exception`\} disabled=\{saving\} onClick=\{\(\)=>void revokeException\(exception\)\}>Revoke Exception<\/button>/
+    /\{recordedException&&!systemArchived&&<button type="button" aria-label=\{`Revoke \$\{k\} Exception`\} disabled=\{saving\} onClick=\{\(\)=>void revokeException\(recordedException\)\}>Revoke Exception<\/button>/
   );
   assert.match(modal, /canExcept=!systemArchived&&exceptionKinds\.includes\(k\)/);
   assert.match(

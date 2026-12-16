@@ -931,8 +931,16 @@ export default function Guide() {
             exception when it ends.
           </li>
           <li>The underlying Missing or Overdue status remains visible.</li>
-          <li>Active exceptions appear in the directory, reports, and CSV exports.</li>
-          <li>Active exceptions are excluded from notification drafts.</li>
+          <li>
+            An exception covers an item only while it is Missing or Overdue. Those items show the exception in the
+            directory, reports, and CSV exports, and are left out of notification drafts.
+          </li>
+          <li>
+            Once the item is current again, the exception stays on record through its end date but no longer applies:
+            the item is not shown as excepted and due-soon reminders go out. The User Record shows{' '}
+            <i>Exception on record through</i> the end date with <b>Revoke Exception</b>. If the item lapses again
+            before then, the exception covers it again.
+          </li>
           <li>Expired exceptions stop applying but remain in history.</li>
         </ul>
       </section>
@@ -1140,9 +1148,9 @@ export default function Guide() {
           </li>
           <li>Each draft is audited and recorded in the User Record as a contact attempt.</li>
           <li>
-            Requirements under an active exception are left out. Users whose organization is emailed as a group are left
-            out because its Organization Notice covers them, and users without a valid Official Email are counted but
-            not emailed.
+            Missing or overdue requirements under an active exception are left out. Users whose organization is emailed
+            as a group are left out because its Organization Notice covers them, and users without a valid Official
+            Email are counted but not emailed.
           </li>
         </ul>
         <h3>Email All Active Users</h3>
