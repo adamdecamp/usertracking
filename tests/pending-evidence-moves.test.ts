@@ -362,6 +362,34 @@ test('a SAAR restore is skipped when the re-enabled user still has an active SAA
   assert.equal(result.retained, 0);
 });
 
+test('a SAAR restore reads the artifact kind in any case or spacing', async () => {
+  // A record added outside the manifest decoder could carry a non-canonical spelling of the SAAR kind.
+  const spaced = user('u1', 'Spaced', [file('Spaced', 'saar ', 'GEN_SAAR', 'GOV SAAR')]);
+  const mixed = user('u2', 'Mixed', [
+    file('Mixed', 'Saar', 'GEN_SAAR', 'GOV Archive/2026-11-01'),
+    file('Mixed', 'DoD Cyber Cert', 'DoD_Cyber_Cert')
+  ]);
+  const {ops, calls} = operations();
+  const result = await runPendingEvidenceMoves(
+    system([move('restore-saar', spaced), move('restore-saar', mixed)]),
+    [spaced, mixed],
+    ops
+  );
+  assert.deepEqual(calls, ['restore Mixed'], 'an active SAAR spelled "saar " still counts as an active SAAR');
+  assert.match(
+    elementAt(result.audit, 0),
+    /SAAR restore for Spaced, Test skipped; the user already has an active SAAR/
+  );
+  const restored = elementAt(result.users, 1).artifacts;
+  assert.deepEqual(
+    restored.map(item => item.kind),
+    ['DoD Cyber Cert', 'SAAR'],
+    'the archived "Saar" entry is replaced by the restored SAAR, leaving one SAAR and the other evidence'
+  );
+  assert.equal(restored.find(item => item.kind === 'SAAR')?.path, 'Organizations/GOV/GOV SAAR/restored.pdf.zip');
+  assert.deepEqual(result.warnings, []);
+});
+
 test('released files and deleted users are archived at commit, and a blocked deletion waits for the next commit', async () => {
   const deleted = move(
     'archive-deleted-user',

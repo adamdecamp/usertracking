@@ -37,6 +37,14 @@ const jsxAttribute = /^[A-Za-z_$][\w$-]*(?:=["'{]|[ \t]*\n)/;
 const jsxWrapperContext = /(?:&&|\|\||\?\?|[?:=(,]|=>|return)$/;
 /** What can come before a `<` that opens a JSX element (rather than a comparison or type arguments). */
 const jsxElementContext = /(?:^|[(,=:?&|{}[!]|=>|[^A-Za-z0-9_$]return)$/;
+/**
+ * The start of a TSX type-parameter list after a `<`: `<T,>`, `<T = …>` or `<T extends …>`, each optionally with a
+ * `const` modifier (`<const T,>`). TSX reads only these as generics (plain `<T>` is JSX). A JSX tag name is followed
+ * by an attribute, `>` or `/` instead. An attribute named `extends` stays JSX when it has a value
+ * (`<Item extends="x" />`) or is the last one (`<Item extends>`); followed by another attribute, it stays JSX unless
+ * a `>(` comes later in the window, which every generic arrow has before its parameters.
+ */
+const typeParameters = /^(?:const\s+)?[A-Za-z_$][\w$]*\s*(?:,|=(?!=)|\s+extends\s+(?![=/>])(?=[^]*?>\s*\())/;
 /** Stands for `{" "}`, the explicit space Prettier writes where it wraps JSX text, until the end. */
 const jsxSpace = '\u0001';
 
@@ -207,6 +215,7 @@ export function compactSource(source: string, mode: Mode = 'code'): string {
       frame.kind === 'code' &&
       character === '<' &&
       /[A-Za-z>]/.test(text[index + 1] ?? '') &&
+      !typeParameters.test(text.slice(index + 1, index + 200)) &&
       jsxElementContext.test(out.replace(/ $/, ''))
     ) {
       emit('<');
