@@ -23,6 +23,6 @@ export function addUserDuplicatePersonMessage(
   if (!existing) return undefined;
   const name = `${oneLine(existing.last)}, ${oneLine(existing.first)} (${oneLine(existing.organization)})`;
   return existing.disabled
-    ? `${name} already has a Disabled user record in this system. Open that user record and choose Re-enable User under Account Changes instead of adding a second record.`
+    ? `${name} already has a Disabled user record in this system. To find it in the User Directory, choose More Filters and change Active Users to Disabled Users, then open that user record and choose Re-enable User under Account Changes instead of adding a second record.`
     : `${name} already has an Active user record in this system. Open that user record to update it instead of adding a second record.`;
 }
