@@ -99,6 +99,9 @@ export function officialEmailUpdate(currentEmail: string, nextEmail: string, oth
 
 export function missingOfficialEmailUpdate(currentEmail: string, nextEmail: string, otherEmails: string[] = []) {
   const current = currentEmail.trim();
+  // A blank entry fills nothing in. Allowing it once let the User Record offer "Save Official Email" for every
+  // record missing one, then store the record unchanged and report the email as added.
+  if (!nextEmail.trim()) return {allowed: false, reason: 'Enter the missing Official Email.'} as const;
   if (current)
     return {
       allowed: false,
