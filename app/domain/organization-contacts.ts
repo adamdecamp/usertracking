@@ -1,16 +1,23 @@
 /**
  * Points of contact for each organization in an information system, stored on
- * the system record (manifest v8). The five standard positions are dropdown
+ * the system record (manifest v8). The standard positions are dropdown
  * choices only; operators may add any other position, which is then offered
- * for the rest of the system.
+ * for the rest of the system. Distro List and GRP Email hold an organization's
+ * shared mailboxes rather than a person.
  */
 export const standardContactPositions = [
   'Program Manager',
   'CPSO/FSO/GSSO',
   'ISSM',
   'ISSO',
-  'System Administrator'
+  'System Administrator',
+  'Distro List',
+  'GRP Email'
 ] as const;
+/** Positions that name a shared mailbox rather than a person; individual emails never copy them. */
+export const groupMailboxPositions: readonly string[] = ['Distro List', 'GRP Email'];
+export const isGroupMailboxPosition = (position: string) =>
+  groupMailboxPositions.some(value => value.toUpperCase() === position.trim().toUpperCase());
 export const contactMethodTypes = ['Email', 'Phone'] as const;
 export type ContactMethodType = (typeof contactMethodTypes)[number];
 export type ContactMethod = {type: ContactMethodType; value: string};
@@ -162,12 +169,16 @@ export function decodeOrganizationContacts(value: unknown): OrganizationContact[
 /** Most CC addresses an individual email may carry; the launcher enforces the same limit. */
 export const individualEmailCcLimit = 20;
 
-/** The organization's contacts that have an email address, offered as individual CC choices. */
+/**
+ * The organization's contacts that have an email address, offered as individual CC choices. Distro List and GRP Email
+ * contacts are left out: an email about one user's records is copied to people, not to a shared mailbox.
+ */
 export function ccContactChoices(contacts: readonly OrganizationContact[], organization: string) {
   return sortContacts(
     contacts.filter(
       contact =>
         contact.organization.toUpperCase() === organization.toUpperCase() &&
+        !isGroupMailboxPosition(contact.position) &&
         contact.methods.some(method => method.type === 'Email')
     )
   );

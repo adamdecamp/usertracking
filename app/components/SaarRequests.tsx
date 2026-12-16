@@ -24,6 +24,7 @@ import {
 import {SaarAccountCreationDrafts} from './SaarAccountCreationDrafts';
 import {SaarBatchIntake} from './SaarBatchIntake';
 import {SaarRequestActions} from './SaarRequestActions';
+import {OrganizationRecipientPicker} from './OrganizationRecipientPicker';
 import {
   cancelSaarRequest,
   createSaarRequest,
@@ -863,6 +864,17 @@ export function SaarRequests({
                 />
               </label>
             )}
+            {draft.delegatedTo && (
+              <OrganizationRecipientPicker
+                contacts={system.organizationContacts ?? []}
+                noticePolicies={system.organizationNoticePolicies ?? []}
+                organization={draft.delegatedTo.organization}
+                purpose="the Return Email"
+                onPick={email =>
+                  setDraft({...draft, delegatedTo: {organization: draft.delegatedTo?.organization ?? '', email}})
+                }
+              />
+            )}
           </div>
           <label className="wide">
             <span>
@@ -900,6 +912,7 @@ export function SaarRequests({
           rows={receivedBatch}
           organizations={organizations}
           contacts={system.organizationContacts ?? []}
+          noticePolicies={system.organizationNoticePolicies ?? []}
           busy={busy}
           onStart={startBatch}
           onCancel={() => {
@@ -915,6 +928,7 @@ export function SaarRequests({
           send={send}
           templates={templates}
           contacts={system.organizationContacts ?? []}
+          noticePolicies={system.organizationNoticePolicies ?? []}
           systemName={system.name}
           systemOrganization={system.organization}
           actor={actor}

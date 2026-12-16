@@ -40,6 +40,19 @@ test("CC choices are the user's organization contacts that have an email address
   );
 });
 
+test('Distro List and GRP Email contacts are never offered as CC on an email about one user', () => {
+  const mailboxes = [
+    ...contacts,
+    contact('d1', 'ORG', 'Distro List', 'ORG Users', {type: 'Email', value: 'org-users@example.test'}),
+    contact('d2', 'ORG', 'grp email', 'ORG Accounts', {type: 'Email', value: 'org-accounts@example.test'})
+  ];
+  assert.deepEqual(
+    ccContactChoices(mailboxes, 'ORG').map(item => item.id),
+    ['c5', 'c2', 'c1']
+  );
+  assert.deepEqual(individualEmailCc(mailboxes, 'ORG', ['d1', 'd2'], 'user@example.test').emails, []);
+});
+
 test("CC recipients use each chosen contact's first email, without duplicates or the user's own address", () => {
   assert.deepEqual(individualEmailCc(contacts, 'ORG', ['c1', 'c2', 'c3', 'c4'], 'user@example.test'), {
     emails: ['issm@example.test', 'isso@example.test'],

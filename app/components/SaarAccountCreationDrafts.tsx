@@ -12,8 +12,10 @@ import {
 import type {SaarFormRequest} from '../application/saar-form-setup';
 import {requestSaarTemplate} from '../application/saar-routing';
 import type {OrganizationContact} from '../domain/organization-contacts';
+import type {OrganizationNoticePolicy} from '../domain/organization-notice-policy';
 import {saarFollowUpDays, saarRequestLabel, type SaarRequest} from '../domain/saar-requests';
 import type {SaarTemplateSet} from '../domain/saar-templates';
+import {OrganizationRecipientPicker} from './OrganizationRecipientPicker';
 
 export type SaarAccountCreationDraftsProps = {
   requests: readonly SaarRequest[];
@@ -21,6 +23,8 @@ export type SaarAccountCreationDraftsProps = {
   /** The system's DD 2875 templates; each request's Part IV field comes from the template its latest copy matches. */
   templates: SaarTemplateSet;
   contacts: readonly OrganizationContact[];
+  /** Group emails from Direct User Email, offered with each organization's contacts. */
+  noticePolicies?: readonly OrganizationNoticePolicy[] | undefined;
   systemName: string;
   systemOrganization: string;
   actor: string;
@@ -38,6 +42,7 @@ export function SaarAccountCreationDrafts({
   send,
   templates,
   contacts,
+  noticePolicies = [],
   systemName,
   systemOrganization,
   actor,
@@ -124,6 +129,14 @@ export function SaarAccountCreationDrafts({
                   }}
                 />
               </label>
+              <OrganizationRecipientPicker
+                contacts={contacts}
+                noticePolicies={noticePolicies}
+                organization={batch.organization}
+                purpose={`the ${followUp ? 'follow-up' : 'account creation draft'} to ${batch.organization}`}
+                disabled={!!busy}
+                onPick={email => setTo(current => ({...current, [id]: email}))}
+              />
               <button
                 type="button"
                 className={followUp ? undefined : 'primary'}

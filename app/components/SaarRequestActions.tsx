@@ -14,6 +14,7 @@ import {
   withReturnedSaarCopy,
   withSaarDraft
 } from '../application/saar-routing';
+import {OrganizationRecipientPicker} from './OrganizationRecipientPicker';
 import type {OrganizationContact} from '../domain/organization-contacts';
 import type {OrganizationNoticePolicy} from '../domain/organization-notice-policy';
 import {
@@ -110,7 +111,13 @@ export function SaarRequestActions({
   const input = useRef<HTMLInputElement>(null),
     label = saarRequestLabel(request),
     followUp = !!firstSaarDraftForStage(request, stage),
-    last = lastSaarDraftForStage(request);
+    last = lastSaarDraftForStage(request),
+    // Whose contacts the stage's signer is chosen from: Part IV goes to the delegated organization or the system
+    // owner's organization; every other stage is signed in the person's own organization.
+    signerOrganization =
+      stage === 'accountCreated'
+        ? (request.delegatedTo?.organization ?? systemOrganization)
+        : request.person.organization;
   const handOff = stage === 'accountCreated' && request.stage === 'accountCreated';
   const draftLabel =
     stage === 'accountCreated'
@@ -246,6 +253,14 @@ export function SaarRequestActions({
                 onChange={event => setTo(event.target.value)}
               />
             </label>
+            <OrganizationRecipientPicker
+              contacts={contacts}
+              noticePolicies={noticePolicies}
+              organization={signerOrganization}
+              purpose={`the signer of ${label}`}
+              disabled={busy}
+              onPick={setTo}
+            />
             <button
               type="button"
               className={handOff ? 'primary' : undefined}
