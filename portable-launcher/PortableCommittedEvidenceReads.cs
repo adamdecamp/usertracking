@@ -14,7 +14,7 @@ internal sealed partial class PortableStorage
     private readonly object committedCopyHashGate = new object();
 
     // Test hook: runs with the local copy's path just before its receipt sizes and times are recorded.
-    internal static Action<string> BeforeCommittedCopyReceiptForTests;
+    internal static Action<string> BeforeCommittedCopyReceiptForTests { get; set; }
 
     // Commit adds the size and time of both copies to the receipt. A later read uses them to tell, from file metadata
     // alone, that neither copy changed since Commit. The local size and time are recorded only when the local copy
