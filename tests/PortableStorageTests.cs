@@ -4213,6 +4213,63 @@ internal static class PortableStorageTests
                     Json.DeserializeObject(
                         storage.OutlookIntakeHeld("intake", "POST", Encoding.UTF8.GetBytes(requestJson))
                     );
+            Exception nameCheckFailure = null;
+            int nameCheckCalls = 0;
+            PortableStorage.OutlookHeldNameCheckForTests = delegate(string ignored)
+            {
+                if (nameCheckCalls++ == 0)
+                    throw new IOException("The shared folder for Doe_Jane test evidence is offline.");
+            };
+            try
+            {
+                post("{\"id\":\"" + heldId + "\",\"organization\":\"GOV\"}");
+            }
+            catch (Exception error)
+            {
+                nameCheckFailure = error;
+            }
+            finally
+            {
+                PortableStorage.OutlookHeldNameCheckForTests = null;
+            }
+            var stillHeld =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.OutlookIntakeHeld("intake", "GET", null));
+            Assert(
+                nameCheckFailure is IOException
+                    && nameCheckFailure.Message == "The shared folder for Doe_Jane test evidence is offline."
+                    && nameCheckCalls == 1
+                    && ((object[])stillHeld["held"])
+                        .Cast<Dictionary<string, object>>()
+                        .Any(entry => Convert.ToString(entry["id"]) == heldId),
+                "An unexpected failure while checking a correction against recorded names must be reported as itself, not as the attachment changing, and must leave the hold in place."
+            );
+            Exception notFoundFailure = null;
+            PortableStorage.OutlookHeldNameCheckForTests = delegate(string ignored)
+            {
+                throw new FileNotFoundException("The organization list for Doe_Jane test evidence is missing.");
+            };
+            try
+            {
+                post("{\"id\":\"" + heldId + "\",\"organization\":\"GOV\"}");
+            }
+            catch (Exception error)
+            {
+                notFoundFailure = error;
+            }
+            finally
+            {
+                PortableStorage.OutlookHeldNameCheckForTests = null;
+            }
+            stillHeld =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.OutlookIntakeHeld("intake", "GET", null));
+            Assert(
+                notFoundFailure is FileNotFoundException
+                    && notFoundFailure.Message == "The organization list for Doe_Jane test evidence is missing."
+                    && ((object[])stillHeld["held"])
+                        .Cast<Dictionary<string, object>>()
+                        .Any(entry => Convert.ToString(entry["id"]) == heldId),
+                "A not-found error while the hold's own files are still there must be reported as itself, not as the hold going away or the attachment changing."
+            );
             File.WriteAllBytes(Path.Combine(workspace, "Organizations", "GOV", good), xyzPdf);
             var sameAssigned = post("{\"id\":\"" + heldId + "\",\"organization\":\"gov\"}");
             Assert(
