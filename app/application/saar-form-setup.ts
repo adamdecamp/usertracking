@@ -22,16 +22,30 @@ import {readSaarSignatureFields, type SaarSignatureField} from '../saar-form-uti
 export type SaarFormRequest = (action: string, init?: RequestInit) => Promise<Response>;
 export type SaarFormAnalysis = {fields: SaarSignatureField[]; suggested: SaarFieldMap};
 
+/**
+ * How the stage picker names a field: its name, then its page and the label printed above it when known, for example
+ * "Signature13 — page 1: ORGANIZATION PM/GOV SPONSOR'S DIGITAL SIGNATURE". A leading block number is left off the label.
+ */
+export function saarFieldChoiceLabel(field: Pick<SaarSignatureField, 'name' | 'page' | 'label'>): string {
+  const printed = (field.label ?? '').replace(/^\d{1,2}[a-z]?\.\s*/i, '').trim(),
+    label = printed.length > 120 ? `${printed.slice(0, 119)}…` : printed,
+    where = field.page ? `page ${field.page}` : '';
+  if (where && label) return `${field.name} — ${where}: ${label}`;
+  if (where) return `${field.name} (${where})`;
+  return label ? `${field.name} — ${label}` : field.name;
+}
+
 /** The launcher keeps the blank form within the 25 MB report limit. */
 export const saarFormLimit = 25 * 1024 * 1024;
 
 /**
- * Reads a chosen blank DD 2875: its signature fields and the stage each one's name suggests. A form with any field
- * already signed is refused, because RAPTOR fills this form for every new request.
+ * Reads a chosen blank DD 2875: its signature fields in layout order, the label printed above each one, and the stage
+ * each one's name suggests, or, for a field whose name says nothing (for example "Signature13"), its printed label. A
+ * form with any field already signed is refused, because RAPTOR fills this form for every new request.
  */
 export async function analyzeSaarForm(bytes: Uint8Array): Promise<SaarFormAnalysis> {
   if (!bytes.length || bytes.length > saarFormLimit) throw new Error('Choose a DD 2875 PDF of up to 25 MB.');
-  const fields = await readSaarSignatureFields(bytes);
+  const fields = await readSaarSignatureFields(bytes, {labels: true});
   if (!fields.length)
     throw new Error(
       'This PDF has no signature fields, so it is not a fillable DD 2875. Choose the official blank form.'
@@ -41,7 +55,7 @@ export async function analyzeSaarForm(bytes: Uint8Array): Promise<SaarFormAnalys
     throw new Error(
       `This form is already signed (${signed.map(field => field.name).join(', ')}). Choose the blank DD 2875.`
     );
-  return {fields, suggested: suggestSaarFieldMap(fields.map(field => field.name))};
+  return {fields, suggested: suggestSaarFieldMap(fields)};
 }
 
 /** Only the stages that have a field chosen, so an optional stage left blank is not sent. */

@@ -4,6 +4,7 @@ import {useEffect, useRef, useState} from 'react';
 import {
   analyzeSaarForm,
   readSaarTemplateStatus,
+  saarFieldChoiceLabel,
   saarFormLimit,
   saveSaarForm,
   setSaarDefaultTemplate,
@@ -262,8 +263,10 @@ export function SaarFormSetup({
                 </p>
               )}
               <p className="hint">
-                Choose the signature field each stage signs. Suggestions come from your form&apos;s field names; check
-                each one against the form. Signing order follows the form, with Part IV last.
+                Choose the signature field each stage signs. Suggestions come from your form&apos;s field names or,
+                where a name says nothing (such as Signature13), from the label printed above the field. Each field
+                shows its page and, when one is printed, its label; check each one against the form. Signing order
+                follows the form, with Part IV last.
               </p>
               <div className="form-grid">
                 <label>
@@ -288,8 +291,7 @@ export function SaarFormSetup({
                       <option value="">{saarStageOptional(stage) ? 'Not on this form' : 'Choose…'}</option>
                       {chosen.analysis.fields.map(field => (
                         <option key={field.name} value={field.name}>
-                          {field.name}
-                          {field.page ? ` (page ${field.page})` : ''}
+                          {saarFieldChoiceLabel(field)}
                         </option>
                       ))}
                     </select>

@@ -1,3 +1,5 @@
+import {laterChangeSignatureRow} from './saar-signature-labels.ts';
+
 /**
  * The signature stages a DD 2875 (SAAR) passes through. Each information system maps every stage to one signature
  * field of its own blank form, because organizations and form revisions name, number and order their signature blocks
@@ -35,14 +37,15 @@ const normalized = (name: string) =>
 
 /**
  * Words that name each stage's signature field, checked most specific first so that, for example, a field named
- * "Supervisor User Signature" is the supervisor's and "PM/GOV Sponsor" is the sponsor's, not the PM's.
+ * "Supervisor User Signature" is the supervisor's and "PM/GOV Sponsor" is the sponsor's, not the PM's (the sponsor is
+ * checked before "PM" and "PROGRAM MANAGER").
  */
 const stagePatterns: readonly [SaarStageKey, RegExp][] = [
   ['accountCreated', /\b(?:CREATED|PROCESSED)\b/],
   ['securityManager', /\bSECURITY ?MANAGER\b|\bSEC ?MGR\b|\bSECMGR\b/],
   ['isso', /\b(?:IAO|ISSO|IASO|ISSM|APPOINTEE)\b/],
   ['supervisor', /\b(?:SUPERVISOR|SUPV|SPONSOR)\b/],
-  ['informationOwner', /\b(?:OWNER|OPR|PM)\b/],
+  ['informationOwner', /\b(?:OWNER|OPR|PM)\b|\bPROGRAM MANAGER\b/],
   ['requester', /\b(?:USER|REQUESTER|REQUESTOR|APPLICANT)\b/]
 ];
 
@@ -51,20 +54,68 @@ const stagePatterns: readonly [SaarStageKey, RegExp][] = [
  * after the first, which record later accounts on the same form.
  */
 const notARequestStage = /\b(?:DISABLED|MOD|MODIFICATION)\b|\bROW [2-9]\b/;
+/** A printed label also rules out the annual revalidation blocks. */
+const notARequestLabel = /\b(?:DISABLED|MOD|MODIFICATION|REVALIDATION)\b/;
 
-/** The stage a signature field's name suggests, or undefined when the name does not say. */
-export function suggestedSaarStage(fieldName: string): SaarStageKey | undefined {
+/** A signature field as setup reads it: its name and, when the page prints one, the label above it and that row. */
+export type SaarSignatureFieldText = {name: string; label?: string | undefined; labelRow?: string | undefined};
+
+const stageFromWords = (words: string) => stagePatterns.find(([, pattern]) => pattern.test(words))?.[0];
+
+/** True when a signature field's name says nothing about whose signature it is, for example "Signature13". */
+export function saarSignatureNameIsGeneric(fieldName: string): boolean {
   const name = normalized(fieldName);
-  if (notARequestStage.test(name)) return;
-  return stagePatterns.find(([, pattern]) => pattern.test(name))?.[0];
+  return !notARequestStage.test(name) && !stageFromWords(name);
 }
 
-/** A stage is suggested only when exactly one signature field names it; otherwise the operator chooses. */
-export function suggestSaarFieldMap(fieldNames: readonly string[]): SaarFieldMap {
-  const map: SaarFieldMap = {};
+/**
+ * The stage a field suggests, and whether only its printed label said so. The name decides first; the label is read
+ * only when the name says nothing at all (for example "Signature13"), and never in an account-modification or
+ * revalidation row.
+ */
+function stageSource(field: SaarSignatureFieldText): {stage: SaarStageKey; fromLabel: boolean} | undefined {
+  const name = normalized(field.name);
+  if (notARequestStage.test(name)) return;
+  const fromName = stageFromWords(name);
+  if (fromName) return {stage: fromName, fromLabel: false};
+  if (!field.label || laterChangeSignatureRow({label: field.label, row: field.labelRow ?? ''})) return;
+  const label = normalized(field.label);
+  if (notARequestLabel.test(label)) return;
+  const fromLabel = stageFromWords(label);
+  return fromLabel ? {stage: fromLabel, fromLabel: true} : undefined;
+}
+
+/**
+ * The stage a signature field suggests, or undefined when it does not say. The field name decides first; only a name
+ * that says nothing (for example "Signature13") falls back to the label printed above the field.
+ */
+export function suggestedSaarStage(
+  fieldName: string,
+  printed: {label?: string | undefined; labelRow?: string | undefined} = {}
+): SaarStageKey | undefined {
+  return stageSource({...printed, name: fieldName})?.stage;
+}
+
+/**
+ * A stage is suggested only when exactly one signature field's name says it, or, when no name does, exactly one
+ * field's printed label; otherwise the operator chooses. The one exception is Part IV on a form whose rows all print
+ * "Created By" over generically named fields: the first of them, the top row as fields come in form order, is suggested.
+ * Fields are names, or names with their printed labels.
+ */
+export function suggestSaarFieldMap(fields: readonly (string | SaarSignatureFieldText)[]): SaarFieldMap {
+  const map: SaarFieldMap = {},
+    read = fields.map(field => {
+      const text = typeof field === 'string' ? {name: field} : field;
+      return {name: text.name, source: stageSource(text)};
+    });
   for (const stage of saarStageKeys) {
-    const matches = fieldNames.filter(name => suggestedSaarStage(name) === stage);
-    if (matches.length === 1) map[stage] = matches[0];
+    const byName = read.filter(field => field.source?.stage === stage && !field.source.fromLabel),
+      byLabel = read.filter(field => field.source?.stage === stage && field.source.fromLabel),
+      [onlyName] = byName,
+      [firstLabel] = byLabel;
+    if (byName.length === 1 && onlyName) map[stage] = onlyName.name;
+    else if (!byName.length && firstLabel && (byLabel.length === 1 || stage === 'accountCreated'))
+      map[stage] = firstLabel.name;
   }
   return map;
 }
