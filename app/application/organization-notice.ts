@@ -73,7 +73,7 @@ export function organizationNoticeTemplates(entries: readonly OrganizationNotice
 }
 
 /** Every source of notice entries leaves out Missing or Overdue items under an active exception, so the notice says so. */
-export const exceptedNotListed = 'Requirements under an active compliance exception are not listed.';
+export const exceptedNotListed = 'Missing or overdue requirements under an active compliance exception are not listed.';
 
 /** Subject and message to the organization's group email. The full list is in the attached report. */
 export function organizationNoticeEmail(input: OrganizationNoticeInput, templates: readonly string[]) {

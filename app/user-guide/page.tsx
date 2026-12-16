@@ -292,8 +292,8 @@ export default function Guide() {
           <li>
             A notice from <b>Contact Organizations</b> lists only the status and document type selected there. Check{' '}
             <b>Include All Overdue and Missing Documents</b> to have each organization&apos;s notice list every overdue
-            or missing document for each of its users instead. Documents under an active exception are left out, and the
-            notice says so.
+            or missing document for each of its users instead. Overdue or missing documents under an active exception
+            are left out, and the notice says so.
           </li>
           <li>
             Either one stores an <b>Organization Notice</b> PDF in the system&apos;s Reports folder, records its SHA-256

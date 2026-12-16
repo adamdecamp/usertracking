@@ -219,6 +219,11 @@ test('the organization emails break out users only under exception and say excep
     },
     []
   );
+  assert.equal(
+    exceptedNotListed,
+    'Missing or overdue requirements under an active compliance exception are not listed.',
+    'due-soon items with an exception on record are still listed'
+  );
   assert.ok(email.body.includes(`\n\n${exceptedNotListed}\n\n`));
   const notice = readSource(new URL('../app/application/organization-notice.ts', import.meta.url), 'utf8');
   assert.match(notice, /or overdue\. \$\{exceptedNotListed\} Please have them provide/, 'the PDF says so too');
