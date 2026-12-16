@@ -2400,7 +2400,9 @@ internal sealed partial class TrackerContext : ApplicationContext
                 templateTypes.Select(value =>
                     String.Equals(value, "8140-qualification-memo", StringComparison.Ordinal)
                         ? PortableStorage.QualificationMemoTemplatePattern
-                        : PortableStorage.UserAgreementTemplateFilename
+                        : String.Equals(value, "saar-form", StringComparison.Ordinal)
+                            ? storage.SaarFormAttachmentName(systemId)
+                            : PortableStorage.UserAgreementTemplateFilename
                 )
             )
             .Concat(saarCopies.Select(copy => copy[2]))

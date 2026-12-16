@@ -297,7 +297,13 @@ test('routing is for Full Access with the launcher; the launcher attaches only a
   assert.match(kinds, /if \(!snapshot \|\| !spreadsheet \|\| saarCopy\)/, 'nor added to an Organization Notice');
   assert.match(
     storage,
-    /if \(String\.Equals\(templateType, "saar-form", StringComparison\.Ordinal\)\) return StageOutlookAttachmentBytes\(ReadSaarFile\(systemId, null, null\), SaarFormFilename\);/
+    /if \(String\.Equals\(templateType, "saar-form", StringComparison\.Ordinal\)\) return StageSaarFormAttachment\(systemId\);/
+  );
+  const forms = readSource(new URL('../portable-launcher/PortableSaarTemplates.cs', import.meta.url), 'utf8');
+  assert.match(
+    forms,
+    /ReadSaarTemplateBytes\(systemId, null, out filename\);\s*return StageOutlookAttachmentBytes\(bytes, filename\);/,
+    'the default form is attached only after its hash check, under its own file name'
   );
 });
 
