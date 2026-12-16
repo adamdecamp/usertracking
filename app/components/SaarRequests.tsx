@@ -23,7 +23,6 @@ import {
 } from '../application/saar-batch-intake';
 import {SaarAccountCreationDrafts} from './SaarAccountCreationDrafts';
 import {SaarBatchIntake} from './SaarBatchIntake';
-import {readSaarFormFields} from '../saar-form-utils';
 import {SaarRequestActions} from './SaarRequestActions';
 import {
   cancelSaarRequest,
@@ -484,7 +483,8 @@ export function SaarRequests({
     setMessage('');
     try {
       const bytes = await readSaarCopy(send, request, copy.filename),
-        fields = await readSaarFormFields(bytes).catch(() => undefined);
+        // Off the page thread: the handoff name uses the Part IV Created By date, which may need the form's printed labels.
+        fields = await (await import('../pdf-check-client')).readSaarFieldsOffThread(bytes).catch(() => undefined);
       onFileCompletedSaar(
         request.id,
         saarRequestUser(request, users, system.id)?.id,

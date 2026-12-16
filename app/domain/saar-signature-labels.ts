@@ -11,9 +11,12 @@ export type WidgetRect = {x: number; y: number; width: number; height: number};
 /** What is printed above a signature field: the words over its box, and the whole line(s) they sit on. */
 export type SignatureFieldLabel = {label: string; row: string};
 
-/** A label's baseline sits this far above the bottom of its box: at least `labelGapMin` and at most `labelGapMax`. */
+/**
+ * A label's baseline sits at least `labelGapMin` above the bottom of its box and at most `labelGapAboveTop` above its
+ * top, so a tall box still finds the label printed over it.
+ */
 const labelGapMin = 4,
-  labelGapMax = 36,
+  labelGapAboveTop = 24,
   /** Runs whose baselines are this close are on the same line. */
   sameLine = 2.5,
   /** A label split over two lines has them about one line apart; anything further is another block. */
@@ -37,29 +40,45 @@ function textLines(items: readonly PositionedText[]): Line[] {
 
 const overlaps = (item: PositionedText, rect: WidgetRect) =>
   item.x < rect.x + rect.width && item.x + Math.max(item.width, 0) > rect.x;
+/**
+ * A run that starts well left of the box or runs well past it is a whole row that pdf.js read as one item (cells drawn
+ * together often come back that way), not the box's own label, so it cannot say which column the box is in.
+ */
+const spansPastBox = (item: PositionedText, rect: WidgetRect) =>
+  item.x < rect.x - rect.width / 2 || item.x + Math.max(item.width, 0) > rect.x + rect.width * 1.5;
 const lineText = (items: readonly PositionedText[]) => tidy(items.map(item => item.text).join(' '));
 
 /**
- * The label printed above a signature box: the nearest line above it (within a few dozen points) with words over the
- * box, joined with the line right above that when the label is split over two lines. `row` is the full width of those
- * lines, so words at the start of the row (for example "Account Modification") can rule the field out. Undefined when
- * nothing is printed above the box.
+ * The label printed above a signature box: the nearest line above it (from just over its bottom to a little over its
+ * top) with words over the box, joined with the line right above that when the label is split over two lines. A run
+ * that spans far past the box is not its label. `row` is every line from the box up to about one line over the label,
+ * at full width, so words beside or between the label's lines (for example an "Account Modification" heading) can rule
+ * the field out. Undefined when nothing is printed above the box.
  */
 export function signatureFieldLabel(
   items: readonly PositionedText[],
   rect: WidgetRect
 ): SignatureFieldLabel | undefined {
-  const above = textLines(items)
-    .filter(line => line.y >= rect.y + labelGapMin && line.y <= rect.y + labelGapMax)
-    .map(line => ({line, over: line.items.filter(item => overlaps(item, rect))}))
+  // Top of the page first, as textLines returns them.
+  const band = textLines(items).filter(
+    line => line.y >= rect.y + labelGapMin && line.y <= rect.y + Math.max(rect.height, 0) + labelGapAboveTop
+  );
+  const above = band
+    .map(line => ({line, over: line.items.filter(item => overlaps(item, rect) && !spansPastBox(item, rect))}))
     .filter(entry => entry.over.length > 0)
     // Nearest first.
     .sort((left, right) => left.line.y - right.line.y);
   const [nearest, next] = above;
   if (!nearest) return;
   const used = next && next.line.y - nearest.line.y <= splitLineGap ? [next, nearest] : [nearest],
+    labelTop = Math.max(...used.map(entry => entry.line.y)),
     label = tidy(used.map(entry => lineText(entry.over)).join(' ')),
-    row = tidy(used.map(entry => lineText(entry.line.items)).join(' '));
+    row = tidy(
+      band
+        .filter(line => line.y <= labelTop + splitLineGap)
+        .map(line => lineText(line.items))
+        .join(' ')
+    );
   return label ? {label: label.slice(0, 300), row: row.slice(0, 500)} : undefined;
 }
 
@@ -77,14 +96,20 @@ export function laterChangeSignatureRow(printed: Partial<SignatureFieldLabel> | 
   return laterChangeRow.test(normalized(`${printed?.label ?? ''} ${printed?.row ?? ''}`));
 }
 
+/** True when a label names both Part IV columns: a whole row read as one, which says neither column. */
+export function labelNamesBothPartIvColumns(label: string): boolean {
+  const words = normalized(label);
+  return /\bDISABLED BY\b/.test(words) && /\b(?:CREATED|PROCESSED) BY\b/.test(words);
+}
+
 /**
  * The Part IV column a signature field's printed label names: "created" for Created By or Processed By, "disabled" for
- * Disabled By. Modification and revalidation rows are neither.
+ * Disabled By. Modification and revalidation rows are neither, and so is a label that names both columns.
  */
 export function partIvSignatureColumn(
   printed: Partial<SignatureFieldLabel> | undefined
 ): 'created' | 'disabled' | undefined {
-  if (!printed?.label || laterChangeSignatureRow(printed)) return;
+  if (!printed?.label || laterChangeSignatureRow(printed) || labelNamesBothPartIvColumns(printed.label)) return;
   const label = normalized(printed.label);
   if (/\bDISABLED BY\b/.test(label)) return 'disabled';
   if (/\b(?:CREATED|PROCESSED) BY\b/.test(label)) return 'created';

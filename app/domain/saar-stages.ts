@@ -1,4 +1,4 @@
-import {laterChangeSignatureRow} from './saar-signature-labels.ts';
+import {labelNamesBothPartIvColumns, laterChangeSignatureRow} from './saar-signature-labels.ts';
 
 /**
  * The signature stages a DD 2875 (SAAR) passes through. Each information system maps every stage to one signature
@@ -71,14 +71,19 @@ export function saarSignatureNameIsGeneric(fieldName: string): boolean {
 /**
  * The stage a field suggests, and whether only its printed label said so. The name decides first; the label is read
  * only when the name says nothing at all (for example "Signature13"), and never in an account-modification or
- * revalidation row.
+ * revalidation row or from a label that names both Part IV columns (a whole row read as one).
  */
 function stageSource(field: SaarSignatureFieldText): {stage: SaarStageKey; fromLabel: boolean} | undefined {
   const name = normalized(field.name);
   if (notARequestStage.test(name)) return;
   const fromName = stageFromWords(name);
   if (fromName) return {stage: fromName, fromLabel: false};
-  if (!field.label || laterChangeSignatureRow({label: field.label, row: field.labelRow ?? ''})) return;
+  if (
+    !field.label ||
+    laterChangeSignatureRow({label: field.label, row: field.labelRow ?? ''}) ||
+    labelNamesBothPartIvColumns(field.label)
+  )
+    return;
   const label = normalized(field.label);
   if (notARequestLabel.test(label)) return;
   const fromLabel = stageFromWords(label);

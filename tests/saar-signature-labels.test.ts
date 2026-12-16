@@ -12,7 +12,7 @@ import {
 } from '../app/domain/saar-signature-labels.ts';
 import {nextSaarStage, saarStageOrder, suggestSaarFieldMap, suggestedSaarStage} from '../app/domain/saar-stages.ts';
 import type {SaarTemplate, SaarTemplateSet} from '../app/domain/saar-templates.ts';
-import {readSaarFormFields, readSaarSignatureFields} from '../app/saar-form-utils.ts';
+import {officialEmailFromText, readSaarFormFields, readSaarSignatureFields} from '../app/saar-form-utils.ts';
 import {saarTemplate} from './support/saar-templates.ts';
 
 const run = (text: string, x: number, y: number, width = text.length * 4): PositionedText => ({text, x, y, width});
@@ -128,7 +128,8 @@ test('a field name decides first; only a name that says nothing falls back to it
 });
 
 type FieldSpec = {name: string; page: number; x: number; y: number; width: number};
-type LabelSpec = {text: string; page: number; x: number; y: number};
+/** A printed line, drawn as one run at 7 points unless `size` says otherwise. */
+type LabelSpec = {text: string; page: number; x: number; y: number; size?: number};
 type Layout = {
   pages: number;
   fields: FieldSpec[];
@@ -248,7 +249,9 @@ const newLayout: Layout = {
 async function buildForm(
   layout: Layout,
   signed: Record<string, string> = {},
-  values: Record<string, string> = {}
+  values: Record<string, string> = {},
+  /** Leave /P out of the signature widgets, and write each Rect from its top-right corner, as some producers do. */
+  {omitPage = false, flipRect = false}: {omitPage?: boolean; flipRect?: boolean} = {}
 ): Promise<Uint8Array> {
   const pdf = await PDFDocument.create({updateMetadata: false}),
     font = await pdf.embedFont(StandardFonts.Helvetica),
@@ -259,7 +262,8 @@ async function buildForm(
       if (!found) throw new Error(`The synthetic layout has no page ${page}.`);
       return found;
     };
-  for (const item of layout.labels) pageAt(item.page).drawText(item.text, {x: item.x, y: item.y, size: 7, font});
+  for (const item of layout.labels)
+    pageAt(item.page).drawText(item.text, {x: item.x, y: item.y, size: item.size ?? 7, font});
   for (const item of layout.text ?? []) {
     const text = form.createTextField(item.name);
     if (values[item.name]) text.setText(values[item.name]);
@@ -272,8 +276,10 @@ async function buildForm(
         T: PDFString.of(item.name),
         Type: 'Annot',
         Subtype: 'Widget',
-        Rect: [item.x, item.y, item.x + item.width, item.y + 14],
-        P: page.ref
+        Rect: flipRect
+          ? [item.x + item.width, item.y + 14, item.x, item.y]
+          : [item.x, item.y, item.x + item.width, item.y + 14],
+        ...(omitPage ? {} : {P: page.ref})
       },
       date = signed[item.name];
     if (date)
@@ -450,6 +456,7 @@ test('approver emails are skipped whatever their block number, and the request d
     )
   );
   assert.equal(oldWithOfficial.email, 'jane.doe@example.test');
+  // No-regression check: the current layout's approver email fields were already skipped before this change.
   const current = await readSaarFormFields(
     await buildForm(
       newLayout,
@@ -467,4 +474,144 @@ test('approver emails are skipped whatever their block number, and the request d
     )
   );
   assert.equal(renumbered.requestDate, '2026-09-15');
+});
+
+test('in page text, an email after a plural approver heading is not the official email', () => {
+  assert.equal(
+    officialEmailFromText('5. OFFICIAL EMAIL ADDRESS 20a. SUPERVISORS EMAIL ADDRESS boss@example.test'),
+    undefined
+  );
+  assert.equal(officialEmailFromText('5. OFFICIAL EMAIL ADDRESS 19. SPONSORS E-MAIL boss@example.test'), undefined);
+  assert.equal(
+    officialEmailFromText(
+      '5. OFFICIAL EMAIL ADDRESS jane.doe@example.test 20a. SUPERVISORS EMAIL ADDRESS boss@example.test'
+    ),
+    'jane.doe@example.test'
+  );
+});
+
+test('a requester date field with any block number is the request date; an approver date never is', async () => {
+  const dates: Layout = {
+    pages: 1,
+    fields: [field('Signature1', 1, 171, 300, 289)],
+    labels: [],
+    text: [
+      {name: '17 SUPERVISOR DATE', page: 1, y: 640},
+      {name: '13 USER SIGNATURE DATE', page: 1, y: 600}
+    ]
+  };
+  const both = await readSaarFormFields(
+    await buildForm(dates, {}, {'17 SUPERVISOR DATE': '10/01/2026', '13 USER SIGNATURE DATE': '09/15/2026'})
+  );
+  assert.equal(both.requestDate, '2026-09-15');
+  const approverOnly = await readSaarFormFields(await buildForm(dates, {}, {'17 SUPERVISOR DATE': '10/01/2026'}));
+  assert.equal(approverOnly.requestDate, undefined);
+});
+
+test('a Part IV row read as one run says neither column, so a Created By signature is never "disabled"', () => {
+  const merged = [
+      run('User Name GEN PRIV Created By (Digital Signature Only) Disabled By (Digital Signature Only)', 20, 314, 520)
+    ],
+    created = signatureFieldLabel(merged, {x: 169, y: 292, width: 156, height: 14}),
+    disabled = signatureFieldLabel(merged, {x: 380, y: 292, width: 156, height: 14});
+  assert.equal(created, undefined, 'a run that spans the whole row is not the label of one box');
+  assert.equal(disabled, undefined);
+  const both = {label: 'Created By (Digital Signature Only) Disabled By (Digital Signature Only)', row: ''};
+  assert.equal(partIvSignatureColumn(both), undefined);
+  assert.equal(suggestedSaarStage('Signature2', {label: both.label}), undefined);
+});
+
+test('a heading between the label lines still marks an account-modification row', () => {
+  const printed = signatureFieldLabel(
+    [
+      run('SIGNATURE OF XYZ PROGRAM', 169, 171),
+      run('Account Modification (Access Added or Removed)', 20, 166, 140),
+      run('MANAGER (Or Delegate)', 169, 161)
+    ],
+    {x: 169, y: 139, width: 156, height: 14}
+  );
+  assert.equal(printed?.label, 'SIGNATURE OF XYZ PROGRAM MANAGER (Or Delegate)');
+  assert.equal(laterChangeSignatureRow(printed), true);
+  assert.equal(suggestedSaarStage('Signature29', {label: printed?.label, labelRow: printed?.row}), undefined);
+});
+
+test('a tall box finds the label printed above its top', () => {
+  assert.equal(
+    signatureFieldLabel([run('SIGNATURE OF XYZ ISSM/O', 102, 610)], {x: 102, y: 547, width: 150, height: 48})?.label,
+    'SIGNATURE OF XYZ ISSM/O'
+  );
+});
+
+test('on the older layout with each Part IV row drawn as one run, no Part IV column is guessed', async () => {
+  const merged: Layout = {
+    ...oldLayout,
+    labels: oldLayout.labels
+      .filter(item => !(item.page === 3 && [314, 278, 242, 206].includes(item.y)))
+      .concat(
+        [314, 278, 242, 206].map(y => ({
+          // pdf.js returns a line drawn with single spaces as one item; at 10 points it reaches over both columns.
+          text: 'User Name GEN PRIV Created By (Digital Signature Only) Disabled By (Digital Signature Only)',
+          page: 3,
+          x: 20,
+          y,
+          size: 10
+        }))
+      )
+  };
+  const {accountCreated, ...rest} = oldExpected;
+  assert.equal(accountCreated, 'Signature2');
+  assert.deepEqual(
+    (await analyzeSaarForm(await buildForm(merged))).suggested,
+    rest,
+    'every other stage is still suggested; Part IV is left to the operator'
+  );
+  const fields = await readSaarFormFields(await buildForm(merged, {Signature2: '2026-11-20'}));
+  assert.equal(fields.disabledBySigned, false, 'a Created By signature is never reported as a disabled account');
+  assert.equal(fields.disabledDate, undefined);
+});
+
+test('on the older layout with the modification heading between its label lines, the real ISSO is still suggested', async () => {
+  const heading: Layout = {
+    ...oldLayout,
+    labels: oldLayout.labels
+      .filter(item => item.text !== 'Account Modification' && item.text !== '(Access Added or Removed)')
+      .concat([166, 111].map(y => label('Account Modification (Access Added or Removed)', 3, 20, y)))
+  };
+  assert.deepEqual((await analyzeSaarForm(await buildForm(heading))).suggested, oldExpected);
+  const fields = await readSaarFormFields(
+    await buildForm(heading, {Signature29: '2026-12-01', Signature30: '2026-12-01'})
+  );
+  assert.equal(fields.createdBySigned, false);
+  assert.equal(fields.disabledBySigned, false);
+});
+
+test('widgets without /P, and with Rect written from the top-right corner, are still placed and labelled', async () => {
+  const options = {omitPage: true, flipRect: true},
+    analysis = await analyzeSaarForm(await buildForm(oldLayout, {}, {}, options));
+  assert.deepEqual(analysis.suggested, oldExpected);
+  assert.equal(analysis.fields.find(item => item.name === 'Signature13')?.page, 1);
+  const fields = await readSaarFormFields(await buildForm(oldLayout, {Signature2: '2026-11-20'}, {}, options));
+  assert.equal(fields.createdBySigned, true);
+  assert.equal(fields.createdDate, '2026-11-20');
+});
+
+test('a stored template whose form lists its fields out of page order signs in layout order', async () => {
+  // The form lists the sponsor before the Security Manager, who signs on page 1.
+  const shuffled: Layout = {
+      ...newLayout,
+      fields: [...newLayout.fields.slice(2, 3), ...newLayout.fields.slice(0, 2), ...newLayout.fields.slice(3)]
+    },
+    blank = await buildForm(shuffled),
+    names = (await readSaarSignatureFields(blank)).map(item => item.name);
+  assert.deepEqual(names.slice(0, 3), [
+    '12 User Signature',
+    '14a Security Manager Digital Signature',
+    '20 ORGANIZATION PM/GOV SPONSOR DIGITAL SIGNATURE'
+  ]);
+  const templates: SaarTemplateSet = {
+      templates: [saarTemplate(newExpected, {id: 'rev2', fields: names})],
+      defaultId: 'rev2'
+    },
+    copy = await readSaarCopyForm(await buildForm(shuffled, {'12 User Signature': '2026-11-02'}), templates);
+  assert.equal(nextSaarStage(copy.map, copy.copy.signedFieldNames, copy.copy.formFieldOrder), 'securityManager');
 });

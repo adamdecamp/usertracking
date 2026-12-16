@@ -232,7 +232,8 @@ export async function readSaarCopyForm(
     );
   }
   const {template} = match,
-    form = await readSaarFormFields(bytes).catch(() => undefined),
+    // Only the person and email are needed here, so the printed Part IV labels are not read.
+    form = await readSaarFormFields(bytes, {partIvLabels: false}).catch(() => undefined),
     email = form?.email?.trim().toLowerCase();
   return {
     copy: {
