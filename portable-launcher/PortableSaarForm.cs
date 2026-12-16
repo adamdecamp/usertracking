@@ -89,11 +89,10 @@ internal sealed partial class PortableStorage
         return label != null && ValidSaarTemplateLabel(label) ? label.Trim() : "";
     }
 
+    // Reads never create the Template folder; every write goes through AtomicWrite, which creates it.
     private string SaarFormPath(string systemId, string filename)
     {
-        string directory = Path.Combine(Root(systemId), TemplateDirectoryName);
-        Directory.CreateDirectory(directory);
-        return Path.Combine(directory, filename);
+        return Path.Combine(Root(systemId), TemplateDirectoryName, filename);
     }
 
     /// <summary>

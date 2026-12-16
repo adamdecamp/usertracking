@@ -28,8 +28,11 @@ internal sealed partial class PortableStorage
 
     private string SaarRequestDirectory(string systemId, string requestId, bool create)
     {
+        // Reading a copy never creates folders on the system folder.
         string directory = Path.Combine(
-            SupportDirectory(Root(systemId), SaarInProgressDirectoryName),
+            create
+                ? SupportDirectory(Root(systemId), SaarInProgressDirectoryName)
+                : SupportDirectoryPath(Root(systemId), SaarInProgressDirectoryName),
             ValidSaarRequestId(requestId)
         );
         if (create)

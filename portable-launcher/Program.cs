@@ -823,10 +823,8 @@ internal sealed partial class TrackerContext : ApplicationContext
                     );
                     return;
                 }
-                if (
-                    StorageActionRequiresLease(action, parts[0])
-                    && (String.IsNullOrWhiteSpace(leaseSession) || !storage.OwnsLease(systemId, leaseSession))
-                )
+                // Before queueing, the lease held in memory is enough; the fenced check runs once, after queueing.
+                if (StorageActionRequiresLease(action, parts[0]) && !storage.HoldsLease(systemId, leaseSession))
                 {
                     await Respond(
                         stream,
@@ -932,7 +930,10 @@ internal sealed partial class TrackerContext : ApplicationContext
                     }
                     if (
                         StorageActionRequiresLease(action, parts[0])
-                        && (String.IsNullOrWhiteSpace(leaseSession) || !storage.OwnsLease(systemId, leaseSession))
+                        && (
+                            String.IsNullOrWhiteSpace(leaseSession)
+                            || !storage.OwnsLease(systemId, leaseSession, LauncherPolicy.LeaseFenceReuse(action, parts[0]))
+                        )
                     )
                     {
                         await Respond(

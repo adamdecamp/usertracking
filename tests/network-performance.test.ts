@@ -87,9 +87,14 @@ test('launcher discovery reuses one directory enumeration with file metadata', (
 });
 
 test('compression stays in the protected local workspace and deletes its source only after ZIP verification', () => {
+  // The refusal comes before any transaction recovery, so refusing system-folder evidence touches nothing there.
   assert.match(
     storage,
-    /if \(!IsLocalWorkspaceRoot\(systemId, root\)\) throw new InvalidOperationException\("Loose PDFs are compressed only in the protected local copy/
+    /if \(!IsLocalWorkspaceRoot\(systemId, root\)\) throw new InvalidOperationException\(CompressSharedRefusal\);RecoverTransactions\(root\);/
+  );
+  assert.match(
+    readSource(new URL('../portable-launcher/PortableCompressionSource.cs', import.meta.url), 'utf8'),
+    /CompressSharedRefusal = "Loose PDFs are compressed only in the protected local copy/
   );
   const compression = storage.slice(
     storage.indexOf(

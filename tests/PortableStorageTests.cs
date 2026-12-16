@@ -363,6 +363,129 @@ internal static class PortableStorageTests
         );
     }
 
+    // Local-first: a request that writes only the local copy makes no system-folder operation within the fence
+    // reuse window, a changed fence still stops every request that writes the system folder, and compressing a
+    // file that is only in the system folder is refused without touching the share.
+    private static void RunLocalFirstShareTouches(string parent)
+    {
+        string root = Path.Combine(parent, "share-touch-e2e"),
+            mapped = Path.Combine(root, "mapped");
+        Directory.CreateDirectory(root);
+        var context = new TrackerContext(root);
+        try
+        {
+            var storage = (PortableStorage)
+                typeof(TrackerContext)
+                    .GetField("storage", BindingFlags.NonPublic | BindingFlags.Instance)
+                    .GetValue(context);
+            Func<string, byte[]> recordsSave = email =>
+                Encoding.UTF8.GetBytes("{\"database\":" + Database(email) + ",\"csv\":\"share touch\"}");
+            Func<string, byte[], string> post = (action, body) =>
+                RawLauncherRequest(context, "POST", "/api/storage/e2e-system/" + action, body, true, true);
+            string first = post("state-commit", recordsSave("first@example.mil"));
+            Assert(
+                first.StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
+                "The first local records save should succeed. Response: " + first
+            );
+            ShareTouchProbe.Start();
+            string second = post("state-commit", recordsSave("second@example.mil")),
+                status = post(
+                    "workspace-status",
+                    Encoding.UTF8.GetBytes("{\"stateHash\":\"" + new string('a', 64) + "\"}")
+                );
+            string[] touches = ShareTouchProbe.Stop(mapped);
+            Assert(
+                second.StartsWith("HTTP/1.1 200", StringComparison.Ordinal)
+                    && status.StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
+                "Local records saves and Commit preflight should succeed. Responses: " + second + " / " + status
+            );
+            Assert(
+                touches.Length == 0,
+                "A local records save and Commit preflight within 60 seconds of a fence check must make no system-folder operation: "
+                    + String.Join("; ", touches)
+            );
+
+            ShareTouchProbe.Start();
+            bool reused = storage.OwnsLease("e2e-system", "e2e-session", LauncherPolicy.LocalOnlyFenceReuse);
+            Thread.Sleep(30);
+            bool expired = storage.OwnsLease("e2e-system", "e2e-session", TimeSpan.FromMilliseconds(10));
+            touches = ShareTouchProbe.Stop(mapped);
+            Assert(
+                reused && expired && touches.Count(item => item.StartsWith("fence-read ", StringComparison.Ordinal)) == 1,
+                "Only a fence check older than the reuse window reads the fence again: " + String.Join("; ", touches)
+            );
+            Assert(
+                LauncherPolicy.LeaseFenceReuse("state-commit", "POST") == TimeSpan.FromSeconds(60)
+                    && LauncherPolicy.LeaseFenceReuse("organizations", "POST") == TimeSpan.FromSeconds(60)
+                    && LauncherPolicy.LeaseFenceReuse("workspace-publish", "POST") == TimeSpan.Zero
+                    && LauncherPolicy.LeaseFenceReuse("saar-copy", "POST") == TimeSpan.Zero
+                    && LauncherPolicy.LeaseFenceReuse("restore", "POST") == TimeSpan.Zero
+                    && LauncherPolicy.LeaseFenceReuse("saar-form", "POST") == TimeSpan.Zero
+                    && LauncherPolicy.LeaseFenceReuse("archive", "POST") == TimeSpan.Zero
+                    && LauncherPolicy.LeaseFenceReuse("state-commit", "GET") == TimeSpan.Zero,
+                "Only requests that write nothing but the local copy may reuse a recent fence check."
+            );
+
+            // Another session takes the fence (a synthetic newer generation) while this one still holds its lock.
+            File.WriteAllText(
+                Path.Combine(mapped, "System", "exclusive-editor-fence.json"),
+                "{\"version\":1,\"generation\":999,\"sessionId\":\"other-session\",\"actor\":\"RAPTOR\\\\Other\",\"computer\":\"SYNTHETIC\",\"createdAtUtc\":\"2026-12-16T00:00:00.0000000Z\"}"
+            );
+            string withinWindow = post("state-commit", recordsSave("third@example.mil"));
+            Assert(
+                withinWindow.StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
+                "Within 60 seconds of a good fence check, a local records save is accepted (owner decision B). Response: "
+                    + withinWindow
+            );
+            ShareTouchProbe.Start();
+            string publish = post("workspace-publish", Encoding.UTF8.GetBytes("{}"));
+            touches = ShareTouchProbe.Stop(mapped);
+            Assert(
+                publish.StartsWith("HTTP/1.1 403", StringComparison.Ordinal)
+                    && publish.Contains("Full Access lease")
+                    && touches.Any(item => item.StartsWith("fence-read ", StringComparison.Ordinal)),
+                "Session Commit must read the fence again and refuse a stale one. Response: "
+                    + publish
+                    + " Touches: "
+                    + String.Join("; ", touches)
+            );
+            Assert(
+                post("state-commit", recordsSave("fourth@example.mil")).StartsWith("HTTP/1.1 403", StringComparison.Ordinal),
+                "A failed fence check must end the reuse window, so the next local save reads the fence and is refused."
+            );
+        }
+        finally
+        {
+            context.StopE2E();
+        }
+
+        string shared = Path.Combine(parent, "share-touch-compress"),
+            cache = Path.Combine(parent, "share-touch-compress-cache", "mappings.json");
+        Directory.CreateDirectory(Path.Combine(shared, "Organizations", "GOV"));
+        File.WriteAllText(Path.Combine(shared, "Organizations", "GOV", "Shared_Only_SAAR.pdf"), "%PDF-1.4 synthetic");
+        using (var storage = new PortableStorage("DOMAIN\\share-touch", cache))
+        {
+            storage.Map("share-touch", shared);
+            storage.LocalWorkspacePath("share-touch");
+            bool refused = false;
+            ShareTouchProbe.Start();
+            try
+            {
+                storage.CompressEvidence("share-touch", "Organizations/GOV/Shared_Only_SAAR.pdf");
+            }
+            catch (InvalidOperationException error)
+            {
+                refused = error.Message.Contains("compressed only in the protected local copy");
+            }
+            string[] touches = ShareTouchProbe.Stop(shared);
+            Assert(refused, "Compression must refuse a PDF that exists only in the system folder.");
+            Assert(
+                touches.Length == 0,
+                "Refusing to compress a system-folder PDF must not touch the share: " + String.Join("; ", touches)
+            );
+        }
+    }
+
     private static void RunLauncherE2E(string parent)
     {
         string root = Path.Combine(parent, "launcher-e2e");
@@ -10326,6 +10449,7 @@ internal static class PortableStorageTests
         storage.Dispose();
         competingStorage.Dispose();
         RunLauncherE2E(Path.GetDirectoryName(root));
+        RunLocalFirstShareTouches(Path.GetDirectoryName(root));
 
         Console.WriteLine("Portable storage integration tests passed.");
         return 0;

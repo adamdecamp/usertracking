@@ -230,6 +230,7 @@ internal sealed partial class PortableStorage : IDisposable
         public FileStream Stream;
         public DateTime LastRenewedUtc;
         public long Generation;
+        public long FenceCheckedTimestamp;
     }
 
     private sealed class AuditState
@@ -6287,12 +6288,11 @@ internal sealed partial class PortableStorage : IDisposable
                 if (committed != null)
                     return committed;
             }
+            // Refuse system-folder evidence before recovery, so the refusal touches nothing on the share.
+            if (!IsLocalWorkspaceRoot(systemId, root))
+                throw new InvalidOperationException(CompressSharedRefusal);
             RecoverTransactions(root);
             string normalized = Relative(root, source);
-            if (!IsLocalWorkspaceRoot(systemId, root))
-                throw new InvalidOperationException(
-                    "Loose PDFs are compressed only in the protected local copy. Evidence in the system folder is never modified by the compression workflow."
-                );
             if (ContainsManagedStorageDirectory(normalized))
                 throw new InvalidDataException("Only active evidence files can be compressed.");
             string previous = File.Exists(source)
@@ -7944,6 +7944,12 @@ internal sealed partial class PortableStorage : IDisposable
 
     public bool OwnsLease(string systemId, string sessionId)
     {
+        return OwnsLease(systemId, sessionId, TimeSpan.Zero);
+    }
+
+    // fenceReuse comes from LauncherPolicy.LeaseFenceReuse; it is nonzero only for local-copy-only requests.
+    public bool OwnsLease(string systemId, string sessionId, TimeSpan fenceReuse)
+    {
         if (String.IsNullOrWhiteSpace(sessionId))
             return false;
         try
@@ -7962,7 +7968,7 @@ internal sealed partial class PortableStorage : IDisposable
             bool owns =
                 held != null
                 && String.Equals(held.SessionId, sessionId, StringComparison.Ordinal)
-                && LeaseFenceMatches(systemId, held);
+                && LeaseFenceCurrent(systemId, held, fenceReuse);
             if (owns)
                 lock (mapGate)
                     held.LastRenewedUtc = DateTime.UtcNow;
@@ -8746,7 +8752,10 @@ internal sealed partial class PortableStorage : IDisposable
         {
             string root;
             if (roots.TryGetValue(systemId, out root))
+            {
+                RegisterSharedRoot(root);
                 return root;
+            }
         }
         throw new InvalidOperationException("Map the selected information system folder first.");
     }
@@ -10075,17 +10084,15 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static string SupportDirectory(string root, string name)
     {
-        string system = Path.Combine(root, SystemDirectoryName),
-            directory = Path.Combine(system, name);
-        Directory.CreateDirectory(directory);
+        string directory = SupportDirectoryPath(root, name);
+        EnsureDirectory(directory);
         return directory;
     }
 
     private static string SystemFile(string root, string name)
     {
-        string system = Path.Combine(root, SystemDirectoryName);
-        Directory.CreateDirectory(system);
-        return Path.Combine(system, name);
+        EnsureDirectory(Path.Combine(root, SystemDirectoryName));
+        return SystemFilePath(root, name);
     }
 
     private static void MigrateSupportDirectories(string root)
@@ -10244,6 +10251,7 @@ internal sealed partial class PortableStorage : IDisposable
 
     private void RecoverTransactions(string root)
     {
+        ShareTouchProbe.Record("recover-transactions", root);
         string directory = SupportDirectory(root, "Storage Transactions");
         string[] paths = Directory
             .EnumerateFiles(directory, "transaction-*.json", SearchOption.TopDirectoryOnly)
@@ -10655,6 +10663,7 @@ internal sealed partial class PortableStorage : IDisposable
         string full = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
         if (!full.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
             throw new UnauthorizedAccessException("The requested file is outside the mapped system folder.");
+        ShareTouchProbe.Record("path", full);
         EnsureReparseSafePath(fullRoot.TrimEnd(Path.DirectorySeparatorChar), full);
         return full;
     }
@@ -10739,8 +10748,18 @@ internal sealed partial class PortableStorage : IDisposable
 
     private string ResolveEvidencePath(string systemId, string relative, out string evidenceRoot)
     {
-        string localRoot = LocalEvidenceRoot(systemId),
-            localPath = null,
+        string local = ResolveLocalEvidencePath(systemId, relative, out evidenceRoot);
+        if (local != null)
+            return local;
+        evidenceRoot = Root(systemId);
+        return SafeRelativePath(evidenceRoot, relative);
+    }
+
+    // The local-copy file for relative, or null when only the system folder can hold it. localRoot is always set.
+    private string ResolveLocalEvidencePath(string systemId, string relative, out string localRoot)
+    {
+        localRoot = LocalEvidenceRoot(systemId);
+        string localPath = null,
             normalizedRelative = relative.Replace('\\', '/');
         Dictionary<string, object> staged;
         var records = ReadLocalEvidenceMap(systemId);
@@ -10754,10 +10773,7 @@ internal sealed partial class PortableStorage : IDisposable
                 Convert.ToString(staged["localPath"], CultureInfo.InvariantCulture)
             );
             if (File.Exists(localPath))
-            {
-                evidenceRoot = localRoot;
                 return localPath;
-            }
             if (Convert.ToBoolean(staged["pending"], CultureInfo.InvariantCulture))
                 throw new FileNotFoundException("The pending local evidence file no longer exists.");
         }
@@ -10767,10 +10783,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (PathTooLongException) { }
         if (!String.IsNullOrEmpty(localPath) && (File.Exists(localPath) || Directory.Exists(localPath)))
-        {
-            evidenceRoot = localRoot;
             return localPath;
-        }
         foreach (Dictionary<string, object> record in records.Values)
         {
             if (
@@ -10790,14 +10803,9 @@ internal sealed partial class PortableStorage : IDisposable
                 Convert.ToString(record["localPath"], CultureInfo.InvariantCulture)
             );
             if (File.Exists(localPath))
-            {
-                evidenceRoot = localRoot;
                 return localPath;
-            }
         }
-        string sharedRoot = Root(systemId);
-        evidenceRoot = sharedRoot;
-        return SafeRelativePath(sharedRoot, relative);
+        return null;
     }
 
     private static bool IsArchiveEvidencePath(string relative)

@@ -2307,7 +2307,8 @@ export default function Home() {
     await writeSystemManifest(root, systemId, nextSystems, result.users);
     setSystems(nextSystems);
     setUsers(result.users);
-    for (const line of result.audit) warnAuditFailure(await appendAudit(line, systemId));
+    // One audit batch for every queued move, not one shared audit append per line.
+    if (result.audit.length) warnAuditFailure(await appendAudits(result.audit, systemId));
     return {systems: nextSystems, users: result.users, warnings: result.warnings};
   }
   async function publishForShutdown(root: StorageRoot, systemId: string) {

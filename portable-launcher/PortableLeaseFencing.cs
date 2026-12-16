@@ -8,9 +8,10 @@ internal sealed partial class PortableStorage
     private const int LeaseFenceVersion = 1;
     private const long LeaseFenceLimit = 16L * 1024;
 
+    // Reading the fence never creates the System folder; writing it creates the folder through AtomicWrite.
     private string LeaseFencePath(string systemId)
     {
-        return SystemFile(Root(systemId), "exclusive-editor-fence.json");
+        return SystemFilePath(Root(systemId), "exclusive-editor-fence.json");
     }
 
     private void InitializeLeaseFence(string systemId, HeldLease held)
@@ -55,6 +56,7 @@ internal sealed partial class PortableStorage
         try
         {
             string path = LeaseFencePath(systemId);
+            ShareTouchProbe.Record("fence-read", path);
             if (!File.Exists(path))
                 return false;
             Dictionary<string, object> current = ObjectDictionary(
