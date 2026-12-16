@@ -208,7 +208,10 @@ export function SaarRequestActions({
       )}
       {last && (
         <p className="hint">
-          Last email: {new Date(last.at).toLocaleDateString()} to {last.to}.
+          {last.stage === 'accountCreated'
+            ? 'Last account creation email'
+            : `Last email for ${saarStageLabels[last.stage]} signature`}
+          : {new Date(last.at).toLocaleDateString()} to {last.to}.
         </p>
       )}
       <div className="directory-actions">

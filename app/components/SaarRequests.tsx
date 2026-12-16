@@ -52,7 +52,7 @@ const failure = (caught: unknown, fallback: string) => (caught instanceof Error 
 const designations: SaarDesignationCode[] = ['MIL', 'CIV', 'CTR'];
 /** What a system with no readable DD 2875 form cannot do: the SAAR file buttons and the signer drafts need the form. */
 const formUnreadEffect =
-  'Until then RAPTOR cannot read signed SAARs or draft signer emails; you can still start a request.';
+  'Until then RAPTOR cannot read signed SAARs or draft any SAAR email; you can still start a request.';
 const blank: NewSaarRequest = {
   person: {last: '', first: '', middle: '', organization: '', email: '', designation: '' as SaarDesignationCode},
   accountType: 'General',
@@ -175,7 +175,9 @@ export function SaarRequests({
         });
         const added = result.outcomes.filter(item => item.added).length;
         setReturnedOutcomes(result.outcomes);
-        setMessage(`Added ${added} of ${files.length} signed cop${files.length === 1 ? 'y' : 'ies'}.`);
+        // A file that was not added shows as an error, so a batch where nothing worked does not read as a success.
+        if (added) setMessage(`Added ${added} of ${files.length} signed cop${files.length === 1 ? 'y' : 'ies'}.`);
+        if (added < files.length) setError(`${files.length - added} not added; see Each file below.`);
       } catch (caught) {
         setError(failure(caught, 'The signed copies could not be added.'));
       } finally {
@@ -406,9 +408,12 @@ export function SaarRequests({
         setReceivedOutcomes(result.outcomes);
         markSaved(batchForm.current);
         setReceivedBatch(undefined);
-        setMessage(
-          `Started ${started} of ${result.outcomes.length} SAAR request${result.outcomes.length === 1 ? '' : 's'}.`
-        );
+        if (started)
+          setMessage(
+            `Started ${started} of ${result.outcomes.length} SAAR request${result.outcomes.length === 1 ? '' : 's'}.`
+          );
+        if (started < result.outcomes.length)
+          setError(`${result.outcomes.length - started} not started; see Each file below.`);
       } catch (caught) {
         setError(failure(caught, 'The SAAR requests could not be started.'));
       } finally {
@@ -485,6 +490,7 @@ export function SaarRequests({
   const closeOut = async (request: SaarRequest, onFiling = false) => {
     const evidence = saarCloseOutEvidence(request, users, system.id);
     if (!evidence) {
+      clearResult();
       setError('File the completed SAAR on the user record first.');
       return;
     }
@@ -492,6 +498,7 @@ export function SaarRequests({
     try {
       result = closeSaarRequest(request, evidence, {now: today.toISOString(), actor});
     } catch (caught) {
+      clearResult();
       setError(failure(caught, 'The SAAR request could not be closed.'));
       return;
     }
@@ -537,6 +544,7 @@ export function SaarRequests({
     try {
       ended = cancelSaarRequest(request, {now: today.toISOString(), actor, reason: cancelling.reason});
     } catch (caught) {
+      clearResult();
       setError(failure(caught, 'The SAAR request could not be cancelled.'));
       return;
     }

@@ -30,7 +30,12 @@ test('the SAAR buttons say what they do with one signed PDF, and the old names a
   assert.match(actions, /\{busy==='draft'\?'Preparing…':draftLabel\}/);
   assert.match(drafts, /`\$\{followUp\?'Draft Follow-up':'Draft Email'\} \(\$\{batch\.requests\.length\} SAAR/);
   assert.match(actions, /Open copy \{copy\.filename\}/);
-  assert.match(actions, /Last email: \{new Date\(last\.at\)\.toLocaleDateString\(\)\} to \{last\.to\}\./);
+  // The last email line names its stage, because the Stage select can point at another one.
+  assert.match(
+    actions,
+    /\{last\.stage==='accountCreated'\?'Last account creation email':`Last email for \$\{saarStageLabels\[last\.stage\]\} signature`\}: \{new Date\(last\.at\)\.toLocaleDateString\(\)\} to \{last\.to\}\./
+  );
+  assert.doesNotMatch(actions, /Last email: /);
   assert.match(actions, /'The account creator signs Part IV "Created By" and returns it\.'/);
   assert.match(drafts, /batch\.organization\?`\$\{batch\.organization\} \(system owner\)`:'System owner'/);
 });
@@ -42,7 +47,16 @@ test('the messages say what happened and what comes next, without promising more
   );
   assert.match(list, /`Cancelled the SAAR request for \$\{saarRequestLabel\(ended\)\}\.`/);
   assert.match(list, /'File the completed SAAR on the user record first\.'/);
-  assert.match(list, /`Added \$\{added\} of \$\{files\.length\} signed cop\$\{files\.length===1\?'y':'ies'\}\.`/);
+  // A batch shows its successes in green and its failures in red: none added or started is only an error.
+  assert.match(
+    list,
+    /if\(added\)setMessage\(`Added \$\{added\} of \$\{files\.length\} signed cop\$\{files\.length===1\?'y':'ies'\}\.`\);if\(added<files\.length\)setError\(`\$\{files\.length-added\} not added; see Each file below\.`\)/
+  );
+  assert.match(
+    list,
+    /if\(started\)setMessage\(`Started \$\{started\} of \$\{result\.outcomes\.length\} SAAR request\$\{result\.outcomes\.length===1\?'':'s'\}\.`\);if\(started<result\.outcomes\.length\)setError\(`\$\{result\.outcomes\.length-started\} not started; see Each file below\.`\)/
+  );
+  assert.doesNotMatch(list, /;setMessage\(`(?:Added|Started) \$\{(?:added|started)\}/);
   // Copies are removed by a best-effort cleanup after the request ends, so the warning says "later".
   assert.match(
     list,
@@ -75,7 +89,11 @@ test('a missing form and a form that could not be read are told apart, and loadi
   );
   assert.match(
     list,
-    /const formUnreadEffect='Until then RAPTOR cannot read signed SAARs or draft signer emails; you can still start a request\.';/
+    /const formUnreadEffect='Until then RAPTOR cannot read signed SAARs or draft any SAAR email; you can still start a request\.';/
+  );
+  assert.match(
+    read('../app/user-guide/page.tsx'),
+    /Requests can start requests but cannot read signed SAARs or draft any SAAR email\./
   );
   assert.match(list, /'Reading the DD 2875 form…'/);
   assert.match(list, /DD 2875 form problems \(fix in System Tools &gt; DD 2875 Form\):/);
@@ -119,6 +137,13 @@ test('the window shell: wider, no eyebrow or intro, one result line per region w
     'the per-file results are folded under the result line'
   );
   assert.doesNotMatch(list, /<details className="saar-batch-outcomes" open/);
+  // An error that ends an action early still replaces the window's earlier result.
+  for (const early of [
+    /if\(!evidence\)\{clearResult\(\);setError\('File the completed SAAR on the user record first\.'\);return\}/,
+    /catch\(caught\)\{clearResult\(\);setError\(failure\(caught,'The SAAR request could not be closed\.'\)\);return\}/,
+    /catch\(caught\)\{clearResult\(\);setError\(failure\(caught,'The SAAR request could not be cancelled\.'\)\);return\}/
+  ])
+    assert.match(list, early);
   assert.match(
     list,
     /const clearResult=\(\)=>\{setError\(''\);setMessage\(''\);setReceivedOutcomes\(undefined\);setReturnedOutcomes\(undefined\)\};/

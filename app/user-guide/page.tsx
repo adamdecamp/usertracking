@@ -409,7 +409,7 @@ export default function Guide() {
             Returned, received and filed SAARs on any stored form are recognized and read with that form&apos;s fields,
             so keep the old form stored while old-format requests are still coming in. <b>Replace</b> on a form fixes
             its file or fields; copies already added keep the stages recorded for them. Until a form is set up, SAAR
-            Requests can start requests but cannot read signed SAARs or draft signer emails.
+            Requests can start requests but cannot read signed SAARs or draft any SAAR email.
           </li>
           <li>
             <b>Start a request.</b> Choose <b>Start SAAR Request</b>, pick the person&apos;s <b>User Record</b> (or{' '}
