@@ -5,18 +5,21 @@ import {
   accountCreationBatches,
   accountCreationFollowUps,
   openAccountCreationDraft,
+  sharedAccountCreatedField,
   withAccountCreationDraft,
   type AccountCreationBatch
 } from '../application/saar-batch-send';
 import type {SaarFormRequest} from '../application/saar-form-setup';
+import {requestSaarTemplate} from '../application/saar-routing';
 import type {OrganizationContact} from '../domain/organization-contacts';
 import {saarFollowUpDays, saarRequestLabel, type SaarRequest} from '../domain/saar-requests';
-import type {SaarFieldMap} from '../domain/saar-stages';
+import type {SaarTemplateSet} from '../domain/saar-templates';
 
 export type SaarAccountCreationDraftsProps = {
   requests: readonly SaarRequest[];
   send: SaarFormRequest;
-  map: SaarFieldMap;
+  /** The system's DD 2875 templates; each request's Part IV field comes from the template its latest copy matches. */
+  templates: SaarTemplateSet;
   contacts: readonly OrganizationContact[];
   systemName: string;
   systemOrganization: string;
@@ -33,7 +36,7 @@ export type SaarAccountCreationDraftsProps = {
 export function SaarAccountCreationDrafts({
   requests,
   send,
-  map,
+  templates,
   contacts,
   systemName,
   systemOrganization,
@@ -60,12 +63,17 @@ export function SaarAccountCreationDrafts({
     setError('');
     setMessage('');
     try {
+      // The draft names the Part IV field only when every SAAR in it is on a form that names it the same way.
+      // Copies are read one at a time (and only once per session), so a large batch never holds them all at once.
+      const maps = [];
+      for (const request of batch.requests) maps.push((await requestSaarTemplate(send, request, templates))?.map);
+      const fieldName = sharedAccountCreatedField(maps);
       const {receipt, attachments} = await openAccountCreationDraft(
         send,
         batch.requests,
         address,
         systemName,
-        map.accountCreated,
+        fieldName,
         followUp
       );
       const result = withAccountCreationDraft(requests, batch.requests, address, {

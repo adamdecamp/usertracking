@@ -9,10 +9,20 @@ import {
   PDFNumber,
   PDFRawStream,
   PDFSignature,
+  PDFStream,
   PDFString,
   PDFTextField,
-  type PDFField
+  type PDFField,
+  type PDFWidgetAnnotation
 } from 'pdf-lib';
+import {
+  partIvSignatureColumn,
+  signatureFieldLabel,
+  type PositionedText,
+  type SignatureFieldLabel,
+  type WidgetRect
+} from './domain/saar-signature-labels.ts';
+import {saarSignatureNameIsGeneric} from './domain/saar-stages.ts';
 
 const clean = (value: string, max = 500) =>
   value
@@ -137,7 +147,9 @@ export function officialEmailFromText(text: string) {
       match = emailOccurrences(window)[0];
     if (!match) continue;
     const before = window.slice(0, match.index);
-    if (/\b(?:SUPERVISOR|SPONSOR|SECURITY\s+MANAGER|APPROVING\s+OFFICIAL)\b.{0,60}\bE[\s-]*MAIL\b/i.test(before))
+    if (
+      /\b(?:SUPERVISORS?|SPONSORS?|SECURITY\s+MANAGERS?|APPROVING\s+OFFICIALS?)\b.{0,60}\bE[\s-]*MAIL\b/i.test(before)
+    )
       continue;
     return match.value;
   }
@@ -196,7 +208,8 @@ function fieldKind(name: string): 'name' | 'organization' | 'email' | 'requestDa
   )
     return 'email';
   if (
-    /^(?:12A? )?(?:USER|REQUESTER)(?: SIGNATURE)? (?:SIGNED )?DATE$/.test(normalized) ||
+    // Any block number: revisions renumber the requester's block (12 on the current form).
+    /^(?:\d{1,2}[A-Z]? )?(?:USER|REQUESTER)(?: SIGNATURE)? (?:SIGNED )?DATE$/.test(normalized) ||
     normalized === 'SIGNEDDATE12' ||
     normalized === 'TYPE REQUEST DATE'
   )
@@ -219,7 +232,8 @@ function emailFieldPriority(name: string) {
 
 function signatureRequestDate(field: PDFSignature) {
   const name = normalizedName(field.getName());
-  if (!/^(?:12 )?USER SIGNATURE$|^REQUESTER SIGNATURE$/.test(name)) return;
+  // Any block number and letter, as in "12 User Signature" or an older "User Signature".
+  if (!/^(?:\d{1,2}[A-Z]? )?(?:USER|REQUESTER) SIGNATURE$/.test(name)) return;
   const value = field.acroField.V();
   if (!(value instanceof PDFDict)) return;
   const signed = value.lookup(PDFName.of('M'));
@@ -245,39 +259,212 @@ function signedSignature(field: PDFSignature) {
   return {name: clean(field.getName(), 300), date};
 }
 
-export type SaarSignatureField = {name: string; page?: number | undefined; signed: boolean};
+export type SaarSignatureField = {
+  name: string;
+  page?: number | undefined;
+  signed: boolean;
+  /** The words printed just above the field, when they were read (see readSaarSignatureFields). */
+  label?: string | undefined;
+  /** The whole printed line(s) the label sits on, so a row such as "Account Modification" can rule the field out. */
+  labelRow?: string | undefined;
+};
+
+type PlacedSignature = {field: PDFSignature; name: string; page?: number | undefined; rect?: WidgetRect | undefined};
+
+/** Rows on a page closer than this are the same row, read left to right. */
+const sameRow = 3;
 
 /**
- * Every signature field in the form, in document order, with the page it is on (1-based) when the form records it
- * and whether it holds a completed signature. Setup uses it to map stages; returned copies use it to see what is signed.
+ * A widget's box with its corners in either order (some producers write Rect from top right to bottom left), or
+ * undefined when it has no usable box: no /Rect, or one with no area.
  */
-export function saarSignatureFields(pdf: PDFDocument): SaarSignatureField[] {
+function widgetRect(widget: PDFWidgetAnnotation | undefined): WidgetRect | undefined {
+  try {
+    const box = widget?.getRectangle();
+    if (!box || ![box.x, box.y, box.width, box.height].every(Number.isFinite)) return undefined;
+    const rect = {
+      x: Math.min(box.x, box.x + box.width),
+      y: Math.min(box.y, box.y + box.height),
+      width: Math.abs(box.width),
+      height: Math.abs(box.height)
+    };
+    return rect.width > 0 && rect.height > 0 ? rect : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The page (1-based) of each annotation on the pages' /Annots lists, for widgets that leave out their optional /P. */
+function annotationPages(pdf: PDFDocument): Map<PDFDict, number> {
+  const pages = new Map<PDFDict, number>();
+  for (const [index, page] of pdf.getPages().entries()) {
+    const annotations = page.node.lookup(PDFName.of('Annots'));
+    if (!(annotations instanceof PDFArray)) continue;
+    for (let item = 0; item < annotations.size(); item++) {
+      const annotation = annotations.lookup(item);
+      if (annotation instanceof PDFDict && !pages.has(annotation)) pages.set(annotation, index + 1);
+    }
+  }
+  return pages;
+}
+
+/**
+ * Every signature field with the page (1-based) and box of its first widget. The page comes from the widget's /P or,
+ * when it has none, from the page whose /Annots lists it. When every field has both, they come in layout order: page
+ * by page, rows top to bottom, left to right on a row. Otherwise they keep the form's own order.
+ */
+function placedSignatures(pdf: PDFDocument): PlacedSignature[] {
   const pages = pdf.getPages().map(page => page.ref);
-  return pdf
+  let listed: Map<PDFDict, number> | undefined;
+  const placed = pdf
     .getForm()
     .getFields()
     .filter((field): field is PDFSignature => field instanceof PDFSignature)
-    .map(field => {
+    .map((field): PlacedSignature => {
       const widget = field.acroField.getWidgets()[0],
         pageRef = widget?.P(),
         index = pageRef ? pages.findIndex(ref => ref === pageRef || ref.toString() === pageRef.toString()) : -1;
+      let page = index >= 0 ? index + 1 : undefined;
+      if (page === undefined && widget) page = (listed ??= annotationPages(pdf)).get(widget.dict);
       return {
+        field,
         name: clean(field.getName(), 300),
-        ...(index >= 0 ? {page: index + 1} : {}),
-        signed: !!signedSignature(field)
+        ...(page !== undefined ? {page} : {}),
+        rect: widgetRect(widget)
       };
     });
+  const located = placed.flatMap((item, order) =>
+    item.page !== undefined && item.rect
+      ? [{item, order, page: item.page, x: item.rect.x, top: item.rect.y + item.rect.height}]
+      : []
+  );
+  if (located.length !== placed.length) return placed;
+  // Rows first, so the order is the same however close the fields sit: each row starts at its highest field and takes
+  // every field within `sameRow` below it.
+  located.sort((left, right) => left.page - right.page || right.top - left.top || left.order - right.order);
+  const rows: (typeof located)[] = [];
+  for (const entry of located) {
+    const row = rows.at(-1),
+      [first] = row ?? [];
+    if (row && first && first.page === entry.page && first.top - entry.top <= sameRow) row.push(entry);
+    else rows.push([entry]);
+  }
+  return rows
+    .flatMap(row => row.sort((left, right) => left.x - right.x || left.order - right.order))
+    .map(({item}) => item);
 }
 
+/** The size of a page's content streams, so two forms with the same fields but different printed text differ. */
+function pageContentSize(pdf: PDFDocument, page: number): number {
+  try {
+    const contents = pdf.getPage(page - 1).node.Contents(),
+      streams = contents instanceof PDFArray ? contents.asArray().map(item => pdf.context.lookup(item)) : [contents];
+    return streams.reduce((total, stream) => total + (stream instanceof PDFStream ? stream.getContentsSize() : 0), 0);
+  } catch {
+    return 0;
+  }
+}
+
+/** Labels already read, by form layout, so every SAAR filled from the same blank reads its page text once. */
+const labelCache = new Map<string, Promise<(SignatureFieldLabel | undefined)[]>>(),
+  labelCacheLimit = 32;
+
+/** A form layout: its page count, each signature field's name, page and rounded box, and its pages' content sizes. */
+function layoutKey(pdf: PDFDocument, fields: readonly PlacedSignature[]): string {
+  const pageNumbers = [
+    ...new Set(fields.map(field => field.page).filter((page): page is number => page !== undefined))
+  ];
+  return JSON.stringify([
+    pdf.getPageCount(),
+    pageNumbers.map(page => [page, pageContentSize(pdf, page)]),
+    fields.map(field => [
+      field.name,
+      field.page ?? 0,
+      ...(field.rect ? [field.rect.x, field.rect.y, field.rect.width, field.rect.height].map(Math.round) : [])
+    ])
+  ]);
+}
+
+/**
+ * The printed label above each field, read from the text of the pages those fields are on. A field with no page or
+ * box, or a page whose text cannot be read, gets none; a PDF whose text cannot be read at all gets none for any field.
+ * A layout read in full is remembered; one that could not be read in full is read again next time.
+ */
+function printedLabels(
+  bytes: Uint8Array,
+  pdf: PDFDocument,
+  fields: readonly PlacedSignature[]
+): Promise<(SignatureFieldLabel | undefined)[]> {
+  const key = layoutKey(pdf, fields),
+    cached = labelCache.get(key);
+  if (cached) return cached;
+  const pageNumbers = fields
+      .filter(field => field.rect)
+      .map(field => field.page)
+      .filter((page): page is number => page !== undefined),
+    read = (async () => {
+      let text: Map<number, PositionedText[]>;
+      try {
+        text = await (await import('./pdf-positioned-text.ts')).readPositionedPdfText(bytes, pageNumbers);
+      } catch {
+        labelCache.delete(key);
+        return fields.map(() => undefined);
+      }
+      if (!pageNumbers.every(page => text.has(page))) labelCache.delete(key);
+      return fields.map(field => {
+        const items = field.page === undefined ? undefined : text.get(field.page);
+        if (!items || !field.rect) return undefined;
+        const printed = signatureFieldLabel(items, field.rect);
+        return printed ? {label: clean(printed.label, 300), row: clean(printed.row, 500)} : undefined;
+      });
+    })();
+  const oldest = labelCache.keys().next();
+  if (labelCache.size >= labelCacheLimit && !oldest.done) labelCache.delete(oldest.value);
+  labelCache.set(key, read);
+  return read;
+}
+
+/**
+ * Every signature field in the form, with the page it is on (1-based) when the form records it and whether it holds a
+ * completed signature, in layout order when every field's place is known (see placedSignatures). Setup uses it to map
+ * stages; returned copies use it to see what is signed.
+ */
+export function saarSignatureFields(pdf: PDFDocument): SaarSignatureField[] {
+  return placedSignatures(pdf).map(item => ({
+    name: item.name,
+    ...(item.page !== undefined ? {page: item.page} : {}),
+    signed: !!signedSignature(item.field)
+  }));
+}
+
+export type ReadSaarSignatureFieldsOptions = {
+  /** Also read the label printed above each field from the page text (for setup; it costs a text read). */
+  labels?: boolean | undefined;
+};
+
 /** Loads a PDF and lists its signature fields; an encrypted or broken PDF is refused with the reason. */
-export async function readSaarSignatureFields(pdfBytes: Uint8Array): Promise<SaarSignatureField[]> {
+export async function readSaarSignatureFields(
+  pdfBytes: Uint8Array,
+  {labels = false}: ReadSaarSignatureFieldsOptions = {}
+): Promise<SaarSignatureField[]> {
   let pdf: PDFDocument;
   try {
     pdf = await PDFDocument.load(pdfBytes, {updateMetadata: false});
   } catch (error) {
     throw new Error(`The PDF could not be opened as a form: ${error instanceof Error ? error.message : String(error)}`);
   }
-  return saarSignatureFields(pdf);
+  if (!labels) return saarSignatureFields(pdf);
+  const placed = placedSignatures(pdf),
+    printed = await printedLabels(pdfBytes, pdf, placed);
+  return placed.map((item, index) => {
+    const label = printed[index];
+    return {
+      name: item.name,
+      ...(item.page !== undefined ? {page: item.page} : {}),
+      signed: !!signedSignature(item.field),
+      ...(label ? {label: label.label, labelRow: label.row} : {})
+    };
+  });
 }
 
 /** True when any signature field in the PDF holds a completed digital signature. */
@@ -299,13 +486,42 @@ function latestDate(values: (string | undefined)[]) {
     .at(-1);
 }
 
-function signatureSummary(fields: PDFField[]): PdfDigitalSignatureSummary {
+const createdByName = /\bCREATED\s+BY\b|\bPROCESSED\s+BY\b/i,
+  disabledByName = /\bDISABLED\s+BY\b/i;
+
+/**
+ * True for a signed field whose name says nothing (for example "Signature4"), so only the label printed above it can
+ * tell a Part IV Created By or Disabled By signature. Forms whose names say it never need their page text read.
+ */
+const signedGenericSignature = (item: PlacedSignature) =>
+  !createdByName.test(item.name) &&
+  !disabledByName.test(item.name) &&
+  saarSignatureNameIsGeneric(item.name) &&
+  !!signedSignature(item.field);
+
+export type ReadSaarFormFieldsOptions = {
+  /**
+   * Read the printed Part IV column of signed fields whose names say nothing, for createdBySigned and disabledBySigned
+   * (the default). Callers that need only the person and email pass false, so no page text is read.
+   */
+  partIvLabels?: boolean | undefined;
+};
+
+/**
+ * Which signed fields count as Part IV Created By and Disabled By: by name, or, for a field whose name says nothing,
+ * by the column its printed label names. Account-modification and revalidation rows count as neither.
+ */
+function signatureSummary(
+  fields: PDFField[],
+  labels: ReadonlyMap<string, SignatureFieldLabel> = new Map()
+): PdfDigitalSignatureSummary {
   const signed = fields
       .filter((field): field is PDFSignature => field instanceof PDFSignature)
       .map(signedSignature)
       .filter((item): item is NonNullable<ReturnType<typeof signedSignature>> => !!item),
-    created = signed.filter(item => /\bCREATED\s+BY\b|\bPROCESSED\s+BY\b/i.test(item.name)),
-    disabled = signed.filter(item => /\bDISABLED\s+BY\b/i.test(item.name));
+    column = (item: {name: string}) => partIvSignatureColumn(labels.get(item.name)),
+    created = signed.filter(item => createdByName.test(item.name) || column(item) === 'created'),
+    disabled = signed.filter(item => disabledByName.test(item.name) || column(item) === 'disabled');
   return {
     signedFieldNames: signed.map(item => item.name),
     createdBySigned: created.length > 0,
@@ -363,9 +579,10 @@ function designationKind(name: string): SaarDesignation | undefined {
 const approverEmailFieldName = (name: string) => /^EMAIL(?:14|17|19)$/i.test(name);
 /** The last part of a field name, without its index: form1[0].#subform[0].Email14[0] is Email14. */
 const fieldLeafName = (name: string) => (name.split('.').pop() ?? '').replace(/\[\d+\]$/, '');
-// An XFA SAAR also carries AcroForm widgets named after its XFA fields, so they skip the same approver fields.
+// An XFA SAAR also carries AcroForm widgets named after its XFA fields, so they skip the same approver fields. Any block
+// number: revisions renumber these blocks (an older form has "20a SUPERVISORS EMAIL ADDRESS").
 const nonUserEmailField = (name: string) =>
-  /\b(?:SUPERVISOR|SPONSOR|SECURITY\s+MANAGER|APPROVING|SIGNER)\b/i.test(normalizedName(name)) ||
+  /\b(?:SUPERVISORS?|SPONSORS?|SECURITY\s+MANAGERS?|APPROV[A-Z]*|SIGNERS?)\b/i.test(normalizedName(name)) ||
   approverEmailFieldName(fieldLeafName(name));
 
 function inheritedWidgetText(widget: PDFDict, key: string) {
@@ -536,7 +753,10 @@ function xfaDatasets(pdf: PDFDocument) {
   return {present: true as const};
 }
 
-export async function readSaarFormFields(pdfBytes: Uint8Array): Promise<SaarFormFields> {
+export async function readSaarFormFields(
+  pdfBytes: Uint8Array,
+  {partIvLabels = true}: ReadSaarFormFieldsOptions = {}
+): Promise<SaarFormFields> {
   const pdf = await PDFDocument.load(pdfBytes, {ignoreEncryption: false, updateMetadata: false});
   const xfa = xfaDatasets(pdf),
     xfaName = xfa.xml ? xmlValue(xfa.xml, ['name1']) : undefined,
@@ -577,8 +797,15 @@ export async function readSaarFormFields(pdfBytes: Uint8Array): Promise<SaarForm
   if (xfaEmail) emailCandidates.push({priority: -1, page: 0, top: Infinity, order: -1, value: xfaEmail});
   try {
     const fields = pdf.getForm().getFields(),
-      signatures = signatureSummary(fields),
+      placed = partIvLabels ? placedSignatures(pdf) : [],
+      printed = placed.some(signedGenericSignature) ? await printedLabels(pdfBytes, pdf, placed) : [],
+      labels = new Map<string, SignatureFieldLabel>(),
       acroDesignationValues: Partial<Record<SaarDesignation, boolean>> = {};
+    for (const [index, item] of placed.entries()) {
+      const label = printed[index];
+      if (label && signedGenericSignature(item)) labels.set(item.name, label);
+    }
+    const signatures = signatureSummary(fields, labels);
     for (const [order, field] of fields.entries()) {
       if (field instanceof PDFSignature) {
         signedRequestDate = signedRequestDate ?? signatureRequestDate(field);

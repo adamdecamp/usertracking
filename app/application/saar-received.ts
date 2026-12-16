@@ -6,16 +6,18 @@ import {
   type SaarRequest,
   type SaarRequestPerson
 } from '../domain/saar-requests.ts';
-import {
-  nextSaarStage,
-  saarStageLabels,
-  signedSaarStages,
-  type SaarFieldMap,
-  type SaarStageKey
-} from '../domain/saar-stages.ts';
+import {nextSaarStage, saarStageLabels, signedSaarStages, type SaarStageKey} from '../domain/saar-stages.ts';
+import type {SaarTemplateSet} from '../domain/saar-templates.ts';
 import type {UserRecord} from '../domain/tracker-models.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
-import {readSaarCopyForm, storeSaarCopy, withReturnedSaarCopy, type ReturnedSaarCopy} from './saar-routing.ts';
+import {
+  readSaarCopyForm,
+  saarTemplateAudit,
+  saarTemplateMessage,
+  storeSaarCopy,
+  withReturnedSaarCopy,
+  type ReturnedSaarCopy
+} from './saar-routing.ts';
 
 /** A SAAR that reached the operator partly signed, read before a request exists for it. */
 export type ReceivedSaar = {
@@ -37,13 +39,13 @@ const lower = (value: string) => value.trim().toLowerCase();
  */
 export async function readReceivedSaar(
   bytes: Uint8Array,
-  map: SaarFieldMap,
+  templates: SaarTemplateSet,
   context: {users: readonly UserRecord[]; systemId: string; organizations: readonly string[]}
 ): Promise<ReceivedSaar> {
-  const {copy, form} = await readSaarCopyForm(bytes, map);
+  const {copy, form, map} = await readSaarCopyForm(bytes, templates);
   if (!copy.email)
     throw new Error(
-      'RAPTOR could not read the official email (Block 4) on this SAAR. Check that it is the filled-in form, not a scan or a flattened copy.'
+      'RAPTOR could not read the official email address on this SAAR. Check that it is the filled-in form, not a scan or a flattened copy.'
     );
   const matches = context.users.filter(
       user => user.systemId === context.systemId && !user.disabled && lower(user.email) === copy.email
@@ -88,7 +90,6 @@ export async function startFromReceivedSaar(
   send: SaarFormRequest,
   input: NewSaarRequest,
   received: ReceivedSaar,
-  map: SaarFieldMap,
   existing: readonly SaarRequest[],
   context: {id: string; now: string; actor: string; filename: string}
 ): Promise<ReceivedStartResult> {
@@ -103,7 +104,7 @@ export async function startFromReceivedSaar(
       `This SAAR is for ${received.copy.email}, not ${request.person.email}. Keep the official email the form shows.`
     );
   const stored = await storeSaarCopy(send, request, received.copy.bytes),
-    next = withReturnedSaarCopy(request, stored, received.copy, map, context.now, context.actor);
+    next = withReturnedSaarCopy(request, stored, received.copy, context.now, context.actor);
   const signed =
       next.copies
         .at(-1)!
@@ -116,7 +117,7 @@ export async function startFromReceivedSaar(
       : 'created by the system owner';
   return {
     request: next,
-    audit: `SAAR REQUEST STARTED FROM RECEIVED SAAR: ${saarRequestLabel(next)}; ${next.person.designation}; ${access}; account ${creator}${next.userId ? '' : '; new person'}; ${context.filename.slice(0, 120)} stored as ${stored.filename}; SHA-256 ${stored.sha256}; signed: ${signed}; now ${now}`,
-    message: `The SAAR request for ${saarRequestLabel(next)} is started from ${context.filename}. Signed: ${signed}. The request is ${now}.`
+    audit: `SAAR REQUEST STARTED FROM RECEIVED SAAR: ${saarRequestLabel(next)}; ${next.person.designation}; ${access}; account ${creator}${next.userId ? '' : '; new person'}; ${context.filename.slice(0, 120)} stored as ${stored.filename}; SHA-256 ${stored.sha256}; signed: ${signed}; now ${now}${saarTemplateAudit(received.copy)}`,
+    message: `The SAAR request for ${saarRequestLabel(next)} is started from ${context.filename}. Signed: ${signed}. The request is ${now}.${saarTemplateMessage(received.copy)}`
   };
 }

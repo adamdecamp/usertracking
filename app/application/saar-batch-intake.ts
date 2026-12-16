@@ -5,7 +5,7 @@ import {
   type NewSaarRequest,
   type SaarRequest
 } from '../domain/saar-requests.ts';
-import type {SaarFieldMap} from '../domain/saar-stages.ts';
+import type {SaarTemplateSet} from '../domain/saar-templates.ts';
 import type {UserRecord} from '../domain/tracker-models.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
 import {readReceivedSaar, startFromReceivedSaar, type ReceivedSaar} from './saar-received.ts';
@@ -31,7 +31,7 @@ export const receivedSaarJustification = 'As stated in Block 13 of the received 
  */
 export async function readReceivedSaarBatch(
   files: readonly {name: string; bytes: Uint8Array}[],
-  map: SaarFieldMap,
+  templates: SaarTemplateSet,
   context: {
     users: readonly UserRecord[];
     systemId: string;
@@ -45,7 +45,7 @@ export async function readReceivedSaarBatch(
   for (const file of files) {
     const name = file.name.slice(0, 200);
     try {
-      const received = await readReceivedSaar(file.bytes, map, context),
+      const received = await readReceivedSaar(file.bytes, templates, context),
         email = received.copy.email!,
         open = openSaarRequestFor(context.requests, email),
         earlier = seen.get(email);
@@ -95,7 +95,6 @@ export type ReceivedSaarOutcome = {file: string; started: boolean; message: stri
 export async function startReceivedSaarBatch(
   send: SaarFormRequest,
   rows: readonly ReceivedSaarRow[],
-  map: SaarFieldMap,
   requests: readonly SaarRequest[],
   context: {
     newId: () => string;
@@ -114,7 +113,7 @@ export async function startReceivedSaarBatch(
       continue;
     }
     try {
-      const result = await startFromReceivedSaar(send, row.input!, row.received!, map, current, {
+      const result = await startFromReceivedSaar(send, row.input!, row.received!, current, {
           id: context.newId(),
           now: context.now(),
           actor: context.actor,

@@ -1147,7 +1147,8 @@ internal static class PortableStorageTests
         string pdfPath = Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormFilename),
             mapPath = Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormMapFilename);
         Assert(
-            storage.SaarFormSetting("mapping-key", "GET", null) == "{\"configured\":false}",
+            storage.SaarFormSetting("mapping-key", "GET", null)
+                == "{\"configured\":false,\"default\":null,\"templates\":[]}",
             "A system with no form reports that none is set up."
         );
         byte[] pdf = PdfBytes();
@@ -1225,7 +1226,13 @@ internal static class PortableStorageTests
         Assert(
             (
                 (Func<string, bool>)(
-                    audit => audit.Contains("DD 2875 FORM SET: Template") && audit.Contains("; SHA-256 " + hash)
+                    audit =>
+                        audit.Contains(
+                            Json.Serialize(
+                                    "DD 2875 TEMPLATE ADDED: Template\\DD2875_Blank.pdf; label (none); SHA-256 " + hash
+                                )
+                                .Trim('"')
+                        )
                 )
             )(storage.ReadAuditLogs("mapping-key")),
             "Setting the form is audited with its hash."
@@ -1921,6 +1928,452 @@ internal static class PortableStorageTests
         Directory.Delete(Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName), true);
         File.Delete(Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormFilename));
         File.Delete(Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormMapFilename));
+    }
+
+    private static void RunSaarTemplates(PortableStorage storage, string sharedRoot)
+    {
+        const string system = "mapping-key";
+        string templates = Path.Combine(sharedRoot, "Template");
+        Func<Action, string, bool> rejected = (action, text) =>
+        {
+            try
+            {
+                action();
+                return false;
+            }
+            catch (InvalidDataException error)
+            {
+                return text == null || error.Message.Contains(text);
+            }
+        };
+        Func<string, byte[]> form = tag =>
+            Encoding.ASCII.GetBytes("%PDF-1.4\n% " + tag + "\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
+        Func<string, Dictionary<string, object>> map = prefix => new Dictionary<string, object>
+        {
+            { "requester", prefix + " USER SIGNATURE" },
+            { "supervisor", prefix + " SUPERVISOR SIGNATURE" },
+            { "isso", prefix + " IAO SIGNATURE" },
+            { "securityManager", prefix + " SECURITY MANAGER SIGNATURE" },
+            { "accountCreated", prefix + " CREATED BY SIGNATURE" },
+        };
+        Func<byte[], string, Dictionary<string, object>> upload = (pdf, prefix) =>
+            new Dictionary<string, object>
+            {
+                { "pdf", Convert.ToBase64String(pdf) },
+                { "sha256", Sha256(pdf) },
+                { "map", map(prefix) },
+            };
+        Func<Dictionary<string, object>, Dictionary<string, object>> post = request =>
+            (Dictionary<string, object>)
+                Json.DeserializeObject(
+                    storage.SaarFormSetting(system, "POST", Encoding.UTF8.GetBytes(Json.Serialize(request)))
+                );
+        Func<Dictionary<string, object>> get = () =>
+            (Dictionary<string, object>)Json.DeserializeObject(storage.SaarFormSetting(system, "GET", null));
+        Func<Dictionary<string, object>, Dictionary<string, object>[]> rows = reply =>
+            ((object[])reply["templates"]).Cast<Dictionary<string, object>>().ToArray();
+        Func<Dictionary<string, object>, string, Dictionary<string, object>> row = (reply, id) =>
+            rows(reply).FirstOrDefault(value => Convert.ToString(value["id"]) == id);
+        Func<string, bool> audited = text => storage.ReadAuditLogs(system).Contains(Json.Serialize(text).Trim('"'));
+        Func<string, string> path = name => Path.Combine(templates, name);
+        Action clear = () =>
+        {
+            foreach (string file in Directory.GetFiles(templates, "DD2875_*"))
+                File.Delete(file);
+        };
+        clear();
+
+        byte[] first = form("first form");
+        var added = upload(first, "A");
+        added["label"] = "  2026 revision  ";
+        var status = post(added);
+        Assert(
+            File.Exists(path("DD2875_Blank.pdf"))
+                && File.Exists(path("DD2875_Blank.json"))
+                && !File.Exists(path("DD2875_rev2.pdf"))
+                && Convert.ToString(status["default"]) == "blank"
+                && rows(status).Length == 1
+                && Convert.ToString(row(status, "blank")["label"]) == "2026 revision"
+                && Equals(row(status, "blank")["default"], true),
+            "The first form on a system goes into the original Blank pair, with its label trimmed."
+        );
+        clear();
+
+        // A pair written by the single-form release: no label, no index.
+        byte[] legacy = form("legacy form");
+        File.WriteAllBytes(path("DD2875_Blank.pdf"), legacy);
+        File.WriteAllText(
+            path("DD2875_Blank.json"),
+            Json.Serialize(
+                new Dictionary<string, object>
+                {
+                    { "version", 1 },
+                    { "sha256", Sha256(legacy) },
+                    { "saved", "2026-10-01T12:00:00.0000000Z" },
+                    { "map", map("OLD") },
+                }
+            ),
+            Encoding.UTF8
+        );
+        status = get();
+        var topLevel = status
+            .Where(entry => entry.Key != "default" && entry.Key != "templates")
+            .Select(entry => entry.Key)
+            .ToArray();
+        Assert(
+            Convert.ToString(status["default"]) == "blank"
+                && rows(status).Length == 1
+                && Convert.ToString(row(status, "blank")["label"]) == ""
+                && topLevel.SequenceEqual(new[] { "configured", "filename", "sha256", "size", "saved", "map" })
+                && Equals(status["configured"], true)
+                && Convert.ToString(status["filename"]) == "DD2875_Blank.pdf"
+                && Convert.ToString(status["sha256"]) == Sha256(legacy)
+                && Convert.ToString(status["saved"]) == "2026-10-01T12:00:00.0000000Z"
+                && Json.Serialize(storage.SaarFormStatus(system))
+                    == Json.Serialize(
+                        status.Where(entry => topLevel.Contains(entry.Key)).ToDictionary(e => e.Key, e => e.Value)
+                    ),
+            "A legacy Blank pair alone is the one default form, and the top level reads exactly as before."
+        );
+
+        DateTime legacyWritten = File.GetLastWriteTimeUtc(path("DD2875_Blank.pdf"));
+        byte[] second = form("second form");
+        added = upload(second, "B");
+        added["label"] = "2022 revision";
+        status = post(added);
+        Assert(
+            File.ReadAllBytes(path("DD2875_rev2.pdf")).SequenceEqual(second)
+                && File.Exists(path("DD2875_rev2.json"))
+                && Sha256(File.ReadAllBytes(path("DD2875_Blank.pdf"))) == Sha256(legacy)
+                && File.GetLastWriteTimeUtc(path("DD2875_Blank.pdf")) == legacyWritten
+                && !File.Exists(path(PortableStorage.SaarTemplateIndexFilename))
+                && Convert.ToString(status["default"]) == "blank"
+                && Convert.ToString(status["filename"]) == "DD2875_Blank.pdf"
+                && rows(status).Select(value => Convert.ToString(value["id"])).SequenceEqual(new[] { "blank", "rev2" })
+                && Equals(row(status, "rev2")["default"], false)
+                && Convert.ToString(row(status, "rev2")["sha256"]) == Sha256(second),
+            "Adding a form writes the next revN pair and leaves the Blank pair and the default alone."
+        );
+        Assert(
+            audited(
+                "DD 2875 TEMPLATE ADDED: Template\\DD2875_rev2.pdf; label 2022 revision; SHA-256 "
+                    + Sha256(second)
+                    + "; signature stages requester=B USER SIGNATURE"
+            ),
+            "Adding a form is audited with its file, label, hash and stages."
+        );
+        Assert(
+            rejected(() => post(upload(legacy, "C")), "This form is already stored as DD2875_Blank.pdf.")
+                && rejected(
+                    () =>
+                    {
+                        var replace = upload(second, "C");
+                        replace["id"] = "blank";
+                        post(replace);
+                    },
+                    "This form is already stored as 2022 revision."
+                )
+                && !File.Exists(path("DD2875_rev3.pdf")),
+            "A form already stored under another id is refused."
+        );
+        foreach (
+            string id in new[]
+            {
+                "../x",
+                "REV2",
+                "rev0",
+                "rev1",
+                "rev01",
+                "templates",
+                "Templates",
+                "rev10000",
+                "rev2\n",
+                "",
+            }
+        )
+        {
+            string bad = id;
+            var replace = upload(form("bad " + bad), "D");
+            replace["id"] = bad;
+            Assert(
+                !PortableStorage.SaarTemplateId(bad)
+                    && rejected(() => post(replace), "The DD 2875 form id is invalid.")
+                    && rejected(
+                        () => post(new Dictionary<string, object> { { "op", "default" }, { "id", bad } }),
+                        "The DD 2875 form id is invalid."
+                    )
+                    && (
+                        bad.Length == 0
+                        || rejected(() => storage.ReadSaarFile(system, null, bad), "The DD 2875 form id is invalid.")
+                    ),
+                "The form id " + Json.Serialize(bad) + " is refused before any path is built."
+            );
+        }
+        Assert(
+            PortableStorage.SaarTemplateId("rev2")
+                && PortableStorage.SaarTemplateId("rev9999")
+                && PortableStorage.SaarTemplateId("blank")
+                && Directory.GetFiles(templates, "DD2875_*").Length == 4,
+            "Valid ids pass, and refused ids wrote nothing."
+        );
+        Assert(
+            rejected(
+                () =>
+                {
+                    var replace = upload(form("third form"), "E");
+                    replace["id"] = "rev9";
+                    post(replace);
+                },
+                "That DD 2875 form is not stored, so it cannot be replaced."
+            )
+                && rejected(
+                    () => post(new Dictionary<string, object> { { "op", "default" }, { "id", "rev9" } }),
+                    "Only a stored DD 2875 form with no problem can be the default."
+                )
+                && rejected(
+                    () => post(new Dictionary<string, object> { { "op", "delete" }, { "id", "rev2" } }),
+                    "unknown operation"
+                )
+                && rejected(
+                    () =>
+                    {
+                        var labelled = upload(form("third form"), "E");
+                        labelled["label"] = new string('x', 81);
+                        post(labelled);
+                    },
+                    "up to 80 printable characters"
+                )
+                && rejected(
+                    () =>
+                    {
+                        var labelled = upload(form("third form"), "E");
+                        labelled["label"] = "2022\r\nrevision";
+                        post(labelled);
+                    },
+                    "up to 80 printable characters"
+                )
+                && !File.Exists(path("DD2875_rev3.pdf")),
+            "Replacing or defaulting an unknown form, deleting, and bad labels are refused."
+        );
+
+        byte[] third = form("third form");
+        added = upload(third, "E");
+        added["makeDefault"] = true;
+        status = post(added);
+        Assert(
+            Convert.ToString(status["default"]) == "rev3"
+                && Convert.ToString(status["filename"]) == "DD2875_rev3.pdf"
+                && Convert.ToString(status["sha256"]) == Sha256(third)
+                && Equals(row(status, "rev3")["default"], true)
+                && Equals(row(status, "blank")["default"], false)
+                && File.ReadAllText(path(PortableStorage.SaarTemplateIndexFilename))
+                    == "{\"version\":1,\"default\":\"rev3\"}"
+                && audited("DD 2875 DEFAULT TEMPLATE: Template\\DD2875_rev3.pdf"),
+            "Make Default on an added form writes the index, and the top level then describes that form."
+        );
+        status = post(new Dictionary<string, object> { { "op", "default" }, { "id", "rev2" } });
+        Assert(
+            Convert.ToString(status["default"]) == "rev2"
+                && Convert.ToString(status["filename"]) == "DD2875_rev2.pdf"
+                && Convert.ToString(((Dictionary<string, object>)status["map"])["requester"]) == "B USER SIGNATURE"
+                && audited("DD 2875 DEFAULT TEMPLATE: Template\\DD2875_rev2.pdf (2022 revision)"),
+            "A stored form can be made the default on its own, and that is audited with its label."
+        );
+
+        byte[] blankBefore = File.ReadAllBytes(path("DD2875_Blank.pdf")),
+            rev2Before = File.ReadAllBytes(path("DD2875_rev2.pdf"));
+        string blankMap = File.ReadAllText(path("DD2875_Blank.json")),
+            rev2Map = File.ReadAllText(path("DD2875_rev2.json"));
+        byte[] thirdFixed = form("third form fixed");
+        var replaced = upload(thirdFixed, "F");
+        replaced["id"] = "rev3";
+        status = post(replaced);
+        Assert(
+            File.ReadAllBytes(path("DD2875_rev3.pdf")).SequenceEqual(thirdFixed)
+                && Convert.ToString(row(status, "rev3")["sha256"]) == Sha256(thirdFixed)
+                && File.ReadAllBytes(path("DD2875_Blank.pdf")).SequenceEqual(blankBefore)
+                && File.ReadAllBytes(path("DD2875_rev2.pdf")).SequenceEqual(rev2Before)
+                && File.ReadAllText(path("DD2875_Blank.json")) == blankMap
+                && File.ReadAllText(path("DD2875_rev2.json")) == rev2Map
+                && Convert.ToString(status["default"]) == "rev2"
+                && audited(
+                    "DD 2875 TEMPLATE REPLACED: Template\\DD2875_rev3.pdf; label (none); SHA-256 " + Sha256(thirdFixed)
+                ),
+            "Replacing a form by id changes only that pair, and is audited."
+        );
+
+        Assert(
+            storage.ReadSaarFile(system, null, "rev3").SequenceEqual(thirdFixed)
+                && storage.ReadSaarFile(system, null, "blank").SequenceEqual(legacy)
+                && storage.ReadSaarFile(system, null, null).SequenceEqual(second)
+                && storage.ReadSaarFile(system, null, "").SequenceEqual(second)
+                && rejected(
+                    () => storage.ReadSaarFile(system, null, "rev9"),
+                    "That DD 2875 form is not stored on this system."
+                ),
+            "Each stored form reads back by id, no id reads the default, and an unknown id is refused."
+        );
+        Assert(
+            rejected(() => storage.ReadSaarFile(system, "../x", "rev2"), "The SAAR request ID is invalid.")
+                && rejected(
+                    () => storage.ReadSaarFile(system, "bad id", "not a copy"),
+                    "The SAAR request ID is invalid."
+                )
+                && rejected(() => storage.ReadSaarFile(system, "req-1", "rev2"), "The SAAR copy name is invalid."),
+            "With a request id the request id is checked first, and a form id is never read as a copy."
+        );
+        string staged = storage.StageOutlookTemplateAttachment(system, "saar-form");
+        Assert(
+            Path.GetFileName(staged) == "DD2875_rev2.pdf"
+                && File.ReadAllBytes(staged).SequenceEqual(second)
+                && storage.SaarFormAttachmentName(system) == "DD2875_rev2.pdf",
+            "Outlook attaches the default form and reports it under that form's file name."
+        );
+        File.Delete(staged);
+        Directory.Delete(Path.GetDirectoryName(staged));
+
+        File.AppendAllText(path("DD2875_rev3.pdf"), "% replaced by hand\n");
+        status = get();
+        Assert(
+            Equals(status["configured"], true)
+                && Convert.ToString(status["default"]) == "rev2"
+                && Convert
+                    .ToString(row(status, "rev3")["problem"])
+                    .Contains("Template\\DD2875_rev3.pdf changed after it was set up")
+                && !row(status, "rev3").ContainsKey("sha256")
+                && !row(status, "blank").ContainsKey("problem")
+                && !row(status, "rev2").ContainsKey("problem")
+                && rejected(() => storage.ReadSaarFile(system, null, "rev3"), "changed after it was set up")
+                && rejected(
+                    () => post(new Dictionary<string, object> { { "op", "default" }, { "id", "rev3" } }),
+                    "Only a stored DD 2875 form with no problem can be the default."
+                ),
+            "A form replaced by hand shows a problem on its own row only, and cannot be read or made the default."
+        );
+
+        File.WriteAllText(path(PortableStorage.SaarTemplateIndexFilename), "{\"version\":1,\"default\":\"rev7\"}");
+        status = get();
+        Assert(
+            Convert.ToString(status["default"]) == "blank"
+                && Convert.ToString(status["filename"]) == "DD2875_Blank.pdf"
+                && rows(status)
+                    .Select(value => Convert.ToString(value["id"]))
+                    .SequenceEqual(new[] { "blank", "rev2", "rev3", "rev7" })
+                && Convert.ToString(row(status, "rev7")["filename"]) == "DD2875_rev7.pdf"
+                && Convert.ToString(row(status, "rev7")["problem"])
+                    == "Template\\DD2875_Templates.json names this form as the default, but it is not stored, so DD2875_Blank.pdf is the default instead.",
+            "An index naming a missing form falls back to Blank and reports the missing form on its own row."
+        );
+        File.WriteAllText(path(PortableStorage.SaarTemplateIndexFilename), "{\"version\":1,\"default\":\"rev3\"}");
+        status = get();
+        Assert(
+            Convert.ToString(status["default"]) == "blank"
+                && rows(status).Length == 3
+                && Convert
+                    .ToString(row(status, "rev3")["problem"])
+                    .StartsWith(
+                        "Template\\DD2875_Templates.json names this form as the default, but it is not usable, so DD2875_Blank.pdf is the default instead. Template\\DD2875_rev3.pdf changed"
+                    ),
+            "An index naming a broken form falls back and says why on that form's row."
+        );
+        File.WriteAllText(path(PortableStorage.SaarTemplateIndexFilename), "not json");
+        status = get();
+        Assert(
+            Convert.ToString(status["default"]) == "blank"
+                && rows(status).Length == 3
+                && rows(status).All(value => Convert.ToString(value["id"]) != "Templates"),
+            "An unreadable index falls back to Blank, and the index file is never read as a form."
+        );
+        File.Delete(path("DD2875_Blank.pdf"));
+        status = get();
+        Assert(
+            Convert.ToString(status["default"]) == "rev2"
+                && Convert.ToString(status["filename"]) == "DD2875_rev2.pdf"
+                && Convert.ToString(row(status, "blank")["problem"])
+                    == "Template\\DD2875_Blank.pdf is missing. Set up the form again.",
+            "With Blank unusable and no index the lowest usable revN is the default."
+        );
+        Assert(
+            !LauncherPolicy.ReadOnlyStorageActionAllowed("saar-form", "POST")
+                && LauncherPolicy.ReadOnlyStorageActionAllowed("saar-form", "GET")
+                && LauncherPolicy.ReadOnlyStorageActionAllowed("saar-file", "GET")
+                && LauncherPolicy.StorageActionRequiresLease("saar-form", "POST"),
+            "Read-Only Access can list the forms but every change needs Full Access and the lease."
+        );
+
+        // An add that stopped after the PDF was written is completed by the same add, not refused as a duplicate.
+        foreach (string orphan in new[] { "DD2875_rev2.pdf", "DD2875_Blank.pdf" })
+        {
+            clear();
+            byte[] half = form("half written " + orphan);
+            File.WriteAllBytes(path(orphan), half);
+            status = post(upload(half, "G"));
+            string orphanId = orphan == "DD2875_Blank.pdf" ? "blank" : "rev2";
+            Assert(
+                rows(status).Length == 1
+                    && Convert.ToString(status["default"]) == orphanId
+                    && Convert.ToString(row(status, orphanId)["sha256"]) == Sha256(half)
+                    && !File.Exists(path("DD2875_rev3.pdf"))
+                    && (orphanId == "rev2" || !File.Exists(path("DD2875_rev2.pdf")))
+                    && audited("DD 2875 TEMPLATE ADDED: Template\\" + orphan),
+                "Adding the form " + orphan + " already holds without its map completes that pair."
+            );
+        }
+        clear();
+        File.WriteAllBytes(path("DD2875_rev2.pdf"), first);
+        post(upload(second, "B"));
+        Assert(
+            rejected(
+                () =>
+                {
+                    var replace = upload(first, "H");
+                    replace["id"] = "rev3";
+                    post(replace);
+                },
+                "This form is already stored as DD2875_rev2.pdf, which is not usable. Use Replace on that form."
+            ),
+            "Replacing another form with bytes an unusable form holds points at Replace on that form."
+        );
+
+        // The index names rev4, which has no files: an add skips it, and Replace on its row fills it in.
+        clear();
+        post(upload(first, "A"));
+        post(upload(second, "B"));
+        File.WriteAllText(path(PortableStorage.SaarTemplateIndexFilename), "{\"version\":1,\"default\":\"rev4\"}");
+        File.WriteAllBytes(path("DD2875_Rev5.pdf"), form("hand placed"));
+        status = post(upload(third, "E"));
+        Assert(
+            File.Exists(path("DD2875_rev6.pdf"))
+                && !File.Exists(path("DD2875_rev3.pdf"))
+                && Convert.ToString(status["default"]) == "blank"
+                && Convert.ToString(row(status, "rev4")["problem"]).Contains("but it is not stored"),
+            "An add goes after the form the index names and after any revN file in another letter case."
+        );
+        var fill = upload(form("fills rev4"), "I");
+        fill["id"] = "rev4";
+        status = post(fill);
+        Assert(
+            Convert.ToString(status["default"]) == "rev4"
+                && !row(status, "rev4").ContainsKey("problem")
+                && audited("DD 2875 TEMPLATE ADDED: Template\\DD2875_rev4.pdf"),
+            "Replace on the row of a form the index names but that has no files stores that form."
+        );
+        foreach (string label in new[] { "2022\u202Erevision", "2022\u200Brevision", "x; SHA-256 0", "a\u2028b" })
+        {
+            var labelled = upload(form("label " + label), "J");
+            labelled["label"] = label;
+            Assert(
+                rejected(() => post(labelled), "up to 80 printable characters, with no semicolon"),
+                "The label " + Json.Serialize(label) + " is refused."
+            );
+        }
+        var malformed = upload(Encoding.ASCII.GetBytes("not a pdf at all, just text"), "K");
+        malformed["id"] = "rev2";
+        Assert(
+            rejected(() => post(malformed), "The DD 2875 form does not contain a valid PDF header."),
+            "A malformed upload is reported against the uploaded form, not DD2875_Blank.pdf."
+        );
+        clear();
     }
 
     private static void RunIndividualEmailCc()
@@ -6523,6 +6976,7 @@ internal static class PortableStorageTests
         RunLastResultsStore(storage, root);
         RunSaarFormSetting(storage, root);
         RunSaarCopies(storage, root);
+        RunSaarTemplates(storage, root);
         Assert(
             !File.Exists(Path.Combine(root, "information-system-user-tracker.json"))
                 && File.Exists(Path.Combine(root, "System", "information-system-user-tracker.json"))

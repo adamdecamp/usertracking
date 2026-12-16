@@ -165,7 +165,10 @@ test('why a button is disabled is on screen, not only in a tooltip', () => {
   assert.match(share, /id="status-file-one-organization">Create Status File: Select exactly one organization\.<\/p>/);
   const saar = component('SaarRequests.tsx');
   assert.match(saar, /<p className="hint" id="saar-form-problem">\{formProblem\}<\/p>/);
-  assert.equal((saar.match(/aria-describedby=\{!map&&formProblem\?'saar-form-problem':undefined\}/g) ?? []).length, 2);
+  assert.equal(
+    (saar.match(/aria-describedby=\{!templates&&formProblem\?'saar-form-problem':undefined\}/g) ?? []).length,
+    2
+  );
 });
 
 test('Escape in a recognition alias field undoes the field and leaves the Document Renamer open', () => {

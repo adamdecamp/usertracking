@@ -84,6 +84,12 @@ import {
 import {identityOrganizationKey} from './application/user-identity-duplicate';
 import {errorAuditAction, errorDetail, isMissingEvidenceError, oneLineText as oneLine} from './error-utils';
 import {changeDescription} from './domain/change-description';
+import {
+  accountStateSaarPassesStorageGate,
+  preflightArchivedDisabledSaars,
+  preflightArchivedSaarArtifacts,
+  syncProvenanceEvidence
+} from './application/sync-saar-account';
 import {installGlobalErrorReporting} from './error-report-events';
 import {
   isDirectoryHandle,
@@ -209,7 +215,7 @@ import {
   removePreflightArchivedArtifacts,
   requiresSaarFormClassification,
   saarAccountMetadata,
-  saarAccountMetadataChanged,
+  saarAccountMetadataUpdate,
   sameYearSupportingEvidenceEligible,
   shouldDisableUserFromSaarState,
   type ReconciliationIssue
@@ -4317,7 +4323,7 @@ export default function Home() {
       const saarAccountGroups = new Map<
         string,
         {
-          evidence: ScannedEvidence;
+          path: string;
           filename: string;
           identity: {last: string; first: string};
           organization: string;
@@ -4325,28 +4331,24 @@ export default function Home() {
           privilegedTypes: string[];
         }[]
       >();
-      for (const evidence of scanResult.evidence) {
-        if (
-          insideArchiveTree(evidence.path) ||
-          insidePermanentSaarArchive(evidence.path) ||
-          insideOrganizationRework(evidence.path) ||
-          !filenameMatchesKind(evidence.filename, 'SAAR')
-        )
-          continue;
+      const skipAccountStatePath = (path: string) =>
+          insideArchiveTree(path) || insidePermanentSaarArchive(path) || insideOrganizationRework(path),
+        preflightDisabledSaars = preflightArchivedDisabledSaars(retention.moved, skipAccountStatePath);
+      for (const evidence of [
+        ...scanResult.evidence.map(item => ({path: item.path, folderPath: item.path, filename: item.filename})),
+        ...preflightDisabledSaars
+      ]) {
+        if (skipAccountStatePath(evidence.folderPath) || !filenameMatchesKind(evidence.filename, 'SAAR')) continue;
         const identity = identityFromFilename(evidence.filename),
-          folderOrganization = organizationFromFolderPath(evidence.path, h.name, identity);
-        if (
-          !insidePermanentSaarArchive(evidence.path) &&
-          !evidenceFilenamePassesStorageGate(evidence.filename, folderOrganization)
-        )
-          continue;
+          folderOrganization = organizationFromFolderPath(evidence.folderPath, h.name, identity);
+        if (!accountStateSaarPassesStorageGate(evidence.filename, folderOrganization)) continue;
         const validation = validateNewUserSaarFilename(evidence.filename, {
           organization: folderOrganization,
           allowDisabled: true
         });
         if (!validation.valid) continue;
         const candidate = {
-            evidence,
+            path: evidence.path,
             filename: evidence.filename,
             ...validation,
             organization: folderOrganization || validation.organization
@@ -4359,7 +4361,7 @@ export default function Home() {
       const saarAccountSelections = new Map<
           string,
           {
-            evidence: ScannedEvidence;
+            path: string;
             filename: string;
             identity: {last: string; first: string};
             organization: string;
@@ -4375,7 +4377,7 @@ export default function Home() {
             identity: key,
             detail:
               'This person has SAAR history in more than one organization. Sync will not match disabled-account SAARs until you resolve this.',
-            files: group.map(item => item.evidence.path)
+            files: group.map(item => item.path)
           });
           continue;
         }
@@ -4607,8 +4609,13 @@ export default function Home() {
             committedNamesake = committedNamesakeFrom(currentArtifact, filename),
             organization = validation.organization,
             candidateId = `${existing.id}:SAAR`,
-            detectedAccount = saarAccountMetadata(validation.role, validation.privilegedTypes),
-            accountChanged = saarAccountMetadataChanged(existing, validation.role, validation.privilegedTypes);
+            filenameAccount = saarAccountMetadata(validation.role, validation.privilegedTypes),
+            detectedAccount = saarAccountMetadataUpdate(
+              existing,
+              filenameAccount.roles,
+              filenameAccount.privilegedTypes
+            ),
+            accountChanged = detectedAccount.changed;
           if (organization.toUpperCase() !== existing.organization.toUpperCase()) {
             identityConflicts.push({
               identity: key,
@@ -4849,7 +4856,7 @@ export default function Home() {
           roles: [selected.role],
           privilegedUsernames: [],
           privilegedTypes: normalizePrivilegedTypes(selected.privilegedTypes),
-          artifacts: [{kind: 'SAAR', filename: selected.filename, path: selected.evidence.path}],
+          artifacts: [{kind: 'SAAR', filename: selected.filename, path: selected.path}],
           extractionProvenance: filenameExtractionProvenance(
             selected.filename,
             'Historical disabled account identity parsed from the canonical SAAR filename.',
@@ -5112,6 +5119,7 @@ export default function Home() {
           collisionCandidates,
           newUsers,
           disabledStatusUpdates,
+          preflightDisabledSaars: preflightDisabledSaars.map(({path, filename}) => ({path, filename})),
           reactivationCandidates,
           unmatched,
           rejected: scanResult.rejected,
@@ -5679,17 +5687,32 @@ export default function Home() {
           changes: [...(user.changes ?? []), ...collisionChanges]
         };
       });
-      const currentProvenanceEvidence = (items: ScannedEvidence[]) =>
-          items
-            .filter(item => !insidePermanentSaarArchive(item.path))
-            .map(item => ({
-              ...item,
-              folderOrganization: organizationFromFolderPath(
-                item.path,
-                pendingSync.handle.name,
-                identityFromFilename(item.filename)
-              )
-            })),
+      // A disabled historical user's only SAAR is the file this Sync's Archive preflight moved to the SAAR Archive, which
+      // the scan and the location refresh leave out; it is checked at its exact archived path.
+      const archivedHistoricalSaars = (
+          await Promise.all(
+            preflightArchivedSaarArtifacts(pendingSync.preflightDisabledSaars, newDiscoveries).map(
+              async ({user, artifact}): Promise<ScannedEvidence[]> => {
+                try {
+                  const {path, ref} = await artifactEvidenceReference(pendingSync.handle, user, artifact);
+                  return [{id: path, path, filename: artifact.filename, ref}];
+                } catch {
+                  // A file that cannot be opened is left out; Apply then reports that it could not be located.
+                  return [];
+                }
+              }
+            )
+          )
+        ).flat(),
+        currentProvenanceEvidence = (items: ScannedEvidence[]) =>
+          syncProvenanceEvidence(items, archivedHistoricalSaars, insidePermanentSaarArchive).map(item => ({
+            ...item,
+            folderOrganization: organizationFromFolderPath(
+              item.path,
+              pendingSync.handle.name,
+              identityFromFilename(item.filename)
+            )
+          })),
         provenanceTargets = structuralUsers.flatMap(user =>
           user.artifacts
             .filter(artifact => touchedArtifactKeys.has(`${user.id}:${artifact.kind}`))
@@ -5821,12 +5844,12 @@ export default function Home() {
               candidate.kind === 'SAAR' && candidate.roles && verifiedTouchedArtifactKeys.has(`${user.id}:SAAR`)
           );
           if (!match?.roles) return user;
-          const roles = [...match.roles],
-            privilegedTypes = normalizePrivilegedTypes(match.privilegedTypes ?? []);
-          if (
-            !saarAccountMetadataChanged(user, roles.includes('Privileged') ? 'Privileged' : 'General', privilegedTypes)
-          )
-            return user;
+          const {roles, privilegedTypes, changed} = saarAccountMetadataUpdate(
+            user,
+            match.roles,
+            match.privilegedTypes ?? []
+          );
+          if (!changed) return user;
           const change: ChangeRecord = {
             timestamp: reactivationTimestamp,
             actor: currentActor(),
@@ -5842,7 +5865,6 @@ export default function Home() {
             ...user,
             roles,
             privilegedTypes,
-            privilegedUsernames: roles.includes('Privileged') ? user.privilegedUsernames : [],
             changes: [...(user.changes ?? []), change]
           };
         }),

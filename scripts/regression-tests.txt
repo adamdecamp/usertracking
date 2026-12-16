@@ -83,6 +83,8 @@ tests/saar-received.test.ts
 tests/saar-closeout.test.ts
 tests/saar-batch-returns.test.ts
 tests/saar-batch-intake.test.ts
+tests/saar-templates.test.ts
+tests/saar-signature-labels.test.ts
 tests/guide-saar-requests.test.ts
 tests/operation-timeout.test.ts
 tests/portable-request-utils.test.ts
@@ -223,4 +225,6 @@ tests/error-report-delivery.test.ts
 tests/user-record-email-save.test.ts
 tests/change-history-notes.test.ts
 tests/sync-changed-evidence.test.ts
+tests/user-record-saar-checks.test.ts
+tests/sync-saar-account.test.ts
 tests/sync-committed-namesake.test.ts
