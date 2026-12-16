@@ -636,6 +636,13 @@ test('normalizes and detects account metadata from a privileged SAAR', () => {
     false
   );
   assert.deepEqual(saarAccountMetadata('General', ['DEV']), {roles: ['General'], privilegedTypes: []});
+  // A record that already holds the SAAR's role and type is unchanged; Sync never removes a role or type.
+  assert.equal(
+    saarAccountMetadataChanged({roles: ['General', 'Privileged'], privilegedTypes: ['DEV', 'ADM']}, 'Privileged', [
+      'DEV'
+    ]),
+    false
+  );
   for (const type of ['DADM', 'ADM', 'PADM', 'CYBER', 'DTA', 'DEV', 'CDA', 'CCL']) {
     assert.deepEqual(saarAccountMetadata('Privileged', [`_${type.toLowerCase()}`]), {
       roles: ['Privileged'],
