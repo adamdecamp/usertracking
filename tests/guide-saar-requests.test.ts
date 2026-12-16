@@ -9,7 +9,7 @@ test('the User Guide walks through SAAR Requests with the names the app uses', (
   const guide = read('../app/user-guide/page.tsx'),
     list = read('../app/components/SaarRequests.tsx'),
     send = read('../app/components/SaarAccountCreationDrafts.tsx'),
-    actions = read('../app/components/SaarRequestActions.tsx');
+    actions = read('../app/components/SaarRequestPanel.tsx');
   assert.match(guide, /<h3>SAAR Requests<\/h3>/);
   for (const label of [
     'Start SAAR Request',
@@ -26,7 +26,7 @@ test('the User Guide walks through SAAR Requests with the names the app uses', (
     'Follow Up'
   ]) {
     assert.ok(guide.includes(`<b>${label}</b>`), `the guide names ${label}`);
-    assert.ok(list.includes(label), `${label} is still in SAAR Requests`);
+    assert.ok(list.includes(label) || actions.includes(label), `${label} is still in SAAR Requests`);
   }
   assert.ok(
     guide.includes('<b>Add Signed Copy</b>') && actions.includes('Add Signed Copy…'),

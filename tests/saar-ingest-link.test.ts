@@ -319,7 +319,11 @@ test('Full Access links ingested SAARs when SAAR Requests opens and on request; 
     /if\(!send\|\|!readEvidence\|\|!templates\|\|!canWrite\)return;/,
     'Read-Only Access never links'
   );
-  assert.match(component, />Check Filed SAARs<\/button>\}/);
+  // Check Filed SAARs is in the overview, beside the requests it can move.
+  assert.match(
+    component,
+    /\{readEvidence&&<div className="saar-panel-section"><button type="button" disabled=\{busy\|\|!templates\}[^>]*onClick=\{\(\)=>void linkIngested\(true\)\}>Check Filed SAARs<\/button><\/div>\}/
+  );
   assert.match(validation, /OptionalBoundedString\(copy, "evidence", 260, "SAAR request copy"\);/);
 });
 

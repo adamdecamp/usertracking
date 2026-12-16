@@ -320,10 +320,10 @@ test('the queue counts open requests by who they wait on, and flags the ones due
 
 test('Full Access starts from a received SAAR and sends for account creation in one step', () => {
   const list = readSource(new URL('../app/components/SaarRequests.tsx', import.meta.url), 'utf8'),
-    actions = readSource(new URL('../app/components/SaarRequestActions.tsx', import.meta.url), 'utf8');
+    actions = readSource(new URL('../app/components/SaarRequestPanel.tsx', import.meta.url), 'utf8');
   assert.match(
     list,
-    /\{canWrite&&send&&!draft&&<><input ref=\{receivedInput\} type="file"[^>]*aria-label="Start from Signed SAARs" disabled=\{busy\|\|!templates\}[\s\S]*?\/><button type="button" disabled=\{busy\|\|!templates\}[\s\S]*?onClick=\{\(\)=>receivedInput\.current\?\.click\(\)\}>Start from Signed SAARs…<\/button><\/>\}/
+    /\{canWrite&&send&&<><input ref=\{receivedInput\} type="file"[^>]*aria-label="Start from Signed SAARs" disabled=\{busy\|\|!templates\}[\s\S]*?\/><button ref=\{receivedButton\} type="button" disabled=\{busy\|\|!templates\}[\s\S]*?onClick=\{\(\)=>\{opener\.current='received';receivedInput\.current\?\.click\(\)\}\}>Start from Signed SAARs…<\/button><\/>\}/
   );
   for (const source of [
     list,
@@ -334,7 +334,11 @@ test('Full Access starts from a received SAAR and sends for account creation in 
   assert.match(list, /readOnly=\{!!received\}/, 'the official email stays the one on the form');
   assert.match(
     actions,
-    /stage==='accountCreated'\?followUp\?'Draft Account Creation Follow-up':request\.delegatedTo\?`Draft Email to \$\{request\.delegatedTo\.organization\} for Account Creation`:'Draft Account Creation Email'/
+    /draftLabel=\(stage:SaarStageKey,followUp:boolean\)=>stage==='accountCreated'\?followUp\?'Draft Account Creation Follow-up':request\.delegatedTo\?`Draft Email to \$\{request\.delegatedTo\.organization\} for Account Creation`:'Draft Account Creation Email'/
   );
-  assert.match(actions, /className=\{handOff\?'primary':undefined\}/);
+  // Part IV's main step drafts the account creation email for the batch holding the request.
+  assert.match(
+    actions,
+    /<button type="button" className="primary" disabled=\{off\|\|formMissing\|\|!address\.trim\(\)\}[^>]*onClick=\{\(\)=>void draftBatch\(batch,followUp\)\}>/
+  );
 });

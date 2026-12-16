@@ -175,13 +175,12 @@ test('why a button is disabled is on screen, not only in a tooltip', () => {
   assert.match(saar, /const formNote=formProblem\|\|'Reading the DD 2875 form…';/);
   // Start from Signed SAARs, Add Signed Copies and Check Filed SAARs all wait for the form.
   assert.equal((saar.match(/aria-describedby=\{templates\?undefined:'saar-form-problem'\}/g) ?? []).length, 3);
-  // Each request's draft and Add Signed Copy point to the same line.
+  // The request panel's draft buttons and Add Signed Copy point to the same line.
   assert.equal(
-    (
-      component('SaarRequestActions.tsx').match(/aria-describedby=\{formMissing\?'saar-form-problem':undefined\}/g) ??
-      []
-    ).length,
-    2
+    (component('SaarRequestPanel.tsx').match(/aria-describedby=\{formMissing\?'saar-form-problem':undefined\}/g) ?? [])
+      .length,
+    4,
+    'the next step draft, the account creation draft, the different-signature draft and Add Signed Copy'
   );
 });
 
