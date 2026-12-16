@@ -47,7 +47,7 @@ function random() {
   seed ^= seed << 5;
   return (seed >>> 0) / 0x100000000;
 }
-function pick<T>(values: T[]) {
+function pick<T>(values: readonly T[]) {
   return values[Math.floor(random() * values.length)];
 }
 function randomCase(value: string) {

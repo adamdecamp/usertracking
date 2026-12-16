@@ -26,7 +26,12 @@ const render = (rows: string[][]) =>
 const source = (user: UserRecord, key: 'identity' | 'organization' | 'officialEmail' | 'accountType') =>
   user.extractionProvenance?.[key]?.source ?? '';
 
-export function csvRows(users: UserRecord[], systems: SystemRecord[], kinds: string[] = artifactKinds, state = 'all') {
+export function csvRows(
+  users: UserRecord[],
+  systems: SystemRecord[],
+  kinds: readonly string[] = artifactKinds,
+  state = 'all'
+) {
   const asOf = new Date(),
     systemsById = new Map(systems.map(system => [system.id, system])),
     rows = [
