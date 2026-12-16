@@ -38,6 +38,8 @@ tests/contact-users.test.ts
 tests/speed-caches.test.ts
 tests/organization-batches.test.ts
 tests/outstanding-requirements.test.ts
+tests/exception-gap-only.test.ts
+tests/only-under-exception.test.ts
 tests/organization-notice.test.ts
 tests/organization-notice-routing.test.ts
 tests/sync-job-state.test.ts
@@ -218,4 +220,5 @@ tests/ts-type-modelling.test.ts
 tests/strip-demo-data.test.ts
 tests/error-report-delivery.test.ts
 tests/user-record-email-save.test.ts
+tests/change-history-notes.test.ts
 tests/sync-changed-evidence.test.ts

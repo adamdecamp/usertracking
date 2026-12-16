@@ -30,7 +30,7 @@ test('the sections come in working order: Requirements, Follow-Up, Account Chang
 test('the header names the person, status, facts and progress, and stays at the top', () => {
   assert.match(modal, /<span className=\{`status \$\{draft\.disabled\?'missing':'current'\}`\}>/);
   assert.match(modal, /<span className="record-facts">\{draft\.organization\} · /);
-  assert.match(modal, /<span className="record-progress">\{requirementProgress\(/);
+  assert.match(modal, /<span className="record-progress">\{userComplianceDetail\(draft\)\} · \{requirementProgress\(/);
   assert.match(modal, /className="link-button"/);
   assert.match(css, /\.modal \.record-name\{position:sticky;top:-28px;/);
   assert.equal(requirementProgress(4, 6, 0), '4 of 6 required items current');
@@ -41,7 +41,7 @@ test('the header names the person, status, facts and progress, and stays at the 
 
 test('Follow-Up holds the advice, the contacts and the draft, with no boxes and no second main button', () => {
   const followUp = modal.slice(modal.indexOf('id="record-follow-up"'), modal.indexOf('id="record-account-changes"'));
-  assert.match(followUp, /<UserNextStepsPanel user=\{draft\}\/>/);
+  assert.match(followUp, /<UserNextStepsPanel user=\{draft\} organizationNotice=\{!!noticePolicy\}\/>/);
   assert.match(followUp, /<UserOrganizationContacts /);
   assert.match(followUp, /className="prepare-draft"/);
   assert.doesNotMatch(followUp, /className="primary"/);
@@ -116,7 +116,8 @@ test('requirements are one ruled row per item: item, status, file or date, actio
   assert.match(modal, /<th scope="col">Item<\/th><th scope="col">Status<\/th><th scope="col">File or Date<\/th>/);
   assert.match(modal, /<span className="visually-hidden">Actions<\/span>/);
   assert.match(modal, /<th scope="row">\{k\}<\/th>/);
-  // An active exception shows on its own row, with who approved it, why, and Revoke.
+  // An active exception on a Missing or Overdue item shows on its own row, with who approved it, why, and Revoke.
+  // One still on record for a Current item shows as on record, with Revoke.
   assert.match(modal, /Exception through \{calendarDateLabel\(exception\.expiresOn\)\}/);
   assert.match(
     modal,
@@ -124,7 +125,7 @@ test('requirements are one ruled row per item: item, status, file or date, actio
   );
   assert.match(
     modal,
-    /\{exception&&!systemArchived&&<button type="button" aria-label=\{`Revoke \$\{k\} Exception`\} disabled=\{saving\} onClick=\{\(\)=>void revokeException\(exception\)\}>Revoke Exception<\/button>/
+    /\{recordedException&&!systemArchived&&<button type="button" aria-label=\{`Revoke \$\{k\} Exception`\} disabled=\{saving\} onClick=\{\(\)=>void revokeException\(recordedException\)\}>Revoke Exception<\/button>/
   );
   assert.match(modal, /canExcept=!systemArchived&&exceptionKinds\.includes\(k\)/);
   assert.match(

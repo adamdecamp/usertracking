@@ -68,6 +68,17 @@ export function summarizeCompliance(input: ComplianceReportInput) {
     missing = input.requirements.filter(row => row.status === 'Missing').length,
     overdue = input.requirements.filter(row => row.status === 'Overdue').length,
     exceptions = input.requirements.filter(row => !!row.exceptionThrough).length;
+  // A user is not compliant when any required item is not Current; "only under exception" when every such item has
+  // an active exception. Disabled users are neither, matching the dashboard and the User Directory.
+  const disabledUsers = new Set(input.users.filter(user => user.disabled).map(user => user.id)),
+    openByUser = new Map<string, ReportRequirement[]>();
+  for (const row of input.requirements)
+    if (row.status !== 'Current' && !disabledUsers.has(row.userId))
+      openByUser.set(row.userId, [...(openByUser.get(row.userId) ?? []), row]);
+  const notCompliantUsers = openByUser.size,
+    usersOnlyUnderException = Array.from(openByUser.values()).filter(rows =>
+      rows.every(row => !!row.exceptionThrough)
+    ).length;
   const aging = {'1-30 days': 0, '31-60 days': 0, '61-90 days': 0, 'Over 90 days': 0};
   for (const row of input.requirements)
     if (row.status === 'Overdue') {
@@ -86,6 +97,8 @@ export function summarizeCompliance(input: ComplianceReportInput) {
     missing,
     overdue,
     exceptions,
+    notCompliantUsers,
+    usersOnlyUnderException,
     aging,
     byOrganization: breakdown(input.requirements, row => [row.organization]),
     byAffiliatedOrganization: breakdown(input.requirements, row => row.affiliatedOrganizations),
@@ -284,6 +297,8 @@ export async function createComplianceSnapshotPdf(input: ComplianceReportInput, 
     {label: 'Current Requirements', value: String(summary.current), color: green},
     {label: 'Missing Requirements', value: String(summary.missing), color: red},
     {label: 'Overdue Requirements', value: String(summary.overdue), color: amber},
+    {label: 'Not Compliant Users', value: String(summary.notCompliantUsers), color: red},
+    {label: 'Not Compliant Only Under Exception', value: String(summary.usersOnlyUnderException), color: amber},
     {label: 'Active Exceptions', value: String(summary.exceptions), color: amber}
   ]);
   text(
@@ -320,7 +335,7 @@ export async function createComplianceSnapshotPdf(input: ComplianceReportInput, 
   table('Breakdown by Document Type', summary.byArtifact);
   section('Methodology and Limitations');
   text(
-    `Statuses were calculated as of ${input.reportingDate} using rule set ${input.ruleSetVersion}. SAAR records are labeled Present or Missing and do not expire; Present SAARs are included in Current requirement totals. Other required artifacts become Overdue one year after the valid DDMMMYYYY filename date. Active exceptions are counted separately and do not alter the underlying Missing or Overdue status.`
+    `Statuses were calculated as of ${input.reportingDate} using rule set ${input.ruleSetVersion}. SAAR records are labeled Present or Missing and do not expire; Present SAARs are included in Current requirement totals. Other required artifacts become Overdue one year after the valid DDMMMYYYY filename date. Active exceptions are counted separately and do not alter the underlying Missing or Overdue status. A user whose only Missing or Overdue items are under an active exception is still counted as not compliant.`
   );
   text(
     'This report is an administrative evidence summary. It supports audit and inspection evidence gathering but does not independently establish that technical or organizational controls are effective.',

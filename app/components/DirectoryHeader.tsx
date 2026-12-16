@@ -1,5 +1,10 @@
 import {useState, type Dispatch, type SetStateAction} from 'react';
-import {complianceFilterAll, complianceFilterChoices, complianceLabels} from '../application/user-compliance';
+import {
+  complianceFilterAll,
+  complianceFilterChoices,
+  complianceFilterOnlyUnderException,
+  complianceLabels
+} from '../application/user-compliance';
 import {
   type AccountFilter,
   type ArtifactFilter,
@@ -73,6 +78,11 @@ const quickViews: QuickView[] = [
     label: 'Not Compliant',
     matches: props => props.complianceFilter === complianceLabels.notCompliant,
     apply: props => props.setComplianceFilter(complianceLabels.notCompliant)
+  },
+  {
+    label: 'Only Under Exception',
+    matches: props => props.complianceFilter === complianceFilterOnlyUnderException,
+    apply: props => props.setComplianceFilter(complianceFilterOnlyUnderException)
   },
   {
     label: 'Overdue',
