@@ -819,7 +819,7 @@ export function UserModal({
             {requirementProgress(
               newRequired.filter(kind => statusFor(draft, kind) === 'Current').length,
               newRequired.length,
-              newRequired.filter(kind => statusFor(draft, kind) !== 'Current' && exceptionFor(draft, kind)).length
+              newRequired.filter(kind => !!gapExceptionFor(draft, kind)).length
             )}
           </span>
         </div>
@@ -1241,8 +1241,8 @@ export function UserModal({
         )}
         {!draft.disabled && !notificationIssues.length && (
           <p className="hint">
-            No follow-up draft is needed. Nothing is missing, overdue, or due within 30 days, other than items under an
-            active exception.
+            No follow-up draft is needed. Nothing is due within 30 days, and nothing is missing or overdue other than
+            items under an active exception.
           </p>
         )}
         {!draft.disabled && notificationIssues.length > 0 && !noticePolicy && !validEmail(draft.email.trim()) && (
