@@ -58,6 +58,8 @@ export type SyncCandidate = {
   extractionProvenance?: UserExtractionProvenance | undefined;
   /** Set when the file has the recorded filename but its SHA-256 differs from the recorded one (never preselected). */
   contentChanged?: {recordedSha256: string} | undefined;
+  /** Set when the file is X.pdf and the recorded artifact is X.pdf.zip (never preselected). */
+  committedNamesake?: {recordedFilename: string} | undefined;
 };
 export type ArchiveCandidate = {
   id: string;

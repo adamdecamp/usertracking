@@ -6116,6 +6116,8 @@ internal static class PortableStorageTests
         RunChangedRecordedEvidenceCommit(Path.GetDirectoryName(root));
         RunResubmittedCompletedEvidence(Path.GetDirectoryName(root));
         RunArchivedAfterCommitCompression(Path.GetDirectoryName(root));
+        RunCommitCompletionReceipt(Path.GetDirectoryName(root));
+        RunCommitCompletionReceiptTwoItems(Path.GetDirectoryName(root));
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));
         RunOutlookIntakeSameName(Path.GetDirectoryName(root));
@@ -10744,6 +10746,208 @@ internal static class PortableStorageTests
                     && Directory.GetFiles(archiveFolder, "*", SearchOption.AllDirectories).Length == 1,
                 "After the next Commit the archived copy must be published and the committed ZIP kept."
             );
+        }
+    }
+
+    // A Commit whose completion step fails after the receipt is saved must leave the saved receipt and the file in the
+    // same place, and a recovered receipt must name the Complete copy it found. Nothing is deleted.
+    private static void RunCommitCompletionReceipt(string parent)
+    {
+        const string name = "Doe_Jane_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf";
+        byte[] pdf = Encoding.ASCII.GetBytes(
+            "%PDF-1.4\n% completion receipt\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+        );
+        string canonical = "Organizations/GOV/GOV DoD Cyber Cert/" + name;
+        foreach (string mode in new[] { "rewritten", "rewrite-fails", "recovered" })
+        {
+            string systemId = "complete-receipt-" + mode,
+                shared;
+            using (PortableStorage storage = ChangedEvidenceStorage(parent, systemId, out shared))
+            {
+                string organizationRoot = Path.Combine(storage.LocalWorkspacePath(systemId), "Organizations", "GOV"),
+                    intake = Path.Combine(organizationRoot, name),
+                    completeZip = Path.Combine(organizationRoot, "GOV Complete", name + ".zip");
+                File.WriteAllBytes(intake, pdf);
+                storage.OrganizeEvidence(systemId, "Organizations/GOV/" + name, "DoD Cyber Cert");
+                storage.CompressEvidence(systemId, canonical);
+                string stagedZip = LocalEvidenceFile(storage, systemId, canonical + ".zip");
+                byte[] request = ChangedEvidenceRequest(
+                    new Dictionary<string, object>
+                    {
+                        { "kind", "DoD Cyber Cert" },
+                        { "filename", name + ".zip" },
+                        { "path", canonical + ".zip" },
+                        { "sha256", Sha256(File.ReadAllBytes(stagedZip)) },
+                    }
+                );
+                if (mode == "recovered")
+                {
+                    // The shared ZIP and master are committed, then the local copy reaches Complete outside this
+                    // Commit, so the next Commit finds a pending entry whose recorded file is gone.
+                    PortableStorage.FailAfterStageForTests = "publication-manifest-committed";
+                    try
+                    {
+                        storage.PublishWorkspace(systemId, request);
+                    }
+                    catch (IOException) { }
+                    finally
+                    {
+                        PortableStorage.FailAfterStageForTests = null;
+                    }
+                    Directory.CreateDirectory(Path.GetDirectoryName(completeZip));
+                    File.Move(stagedZip, completeZip);
+                    storage.PublishWorkspace(systemId, request);
+                    Dictionary<string, object> recovered = LocalEvidenceRecord(storage, systemId, canonical + ".zip");
+                    Assert(
+                        recovered != null
+                            && !Convert.ToBoolean(recovered["pending"])
+                            && Convert.ToString(recovered["localPath"])
+                                == "Organizations/GOV/GOV Complete/" + name + ".zip"
+                            && File.Exists(completeZip),
+                        "A recovered receipt must name the Complete copy it found; got: "
+                            + (recovered == null ? "no record" : Convert.ToString(recovered["localPath"]))
+                    );
+                    string compressed = storage.CompressEvidence(systemId, canonical);
+                    Assert(
+                        compressed.Contains("\"alreadyCompleted\":true") && File.Exists(completeZip),
+                        "Compressing after a recovered receipt must report the committed ZIP; got: " + compressed
+                    );
+                    continue;
+                }
+                PortableStorage.FailAfterStageForTests = "commit-completion-map-written";
+                PortableStorage.FailCommitCompletionMapRestoreForTests = mode == "rewrite-fails";
+                Dictionary<string, object> result;
+                try
+                {
+                    result = (Dictionary<string, object>)
+                        Json.DeserializeObject(storage.PublishWorkspace(systemId, request));
+                }
+                finally
+                {
+                    PortableStorage.FailAfterStageForTests = null;
+                    PortableStorage.FailCommitCompletionMapRestoreForTests = false;
+                }
+                Dictionary<string, object> record = LocalEvidenceRecord(storage, systemId, canonical + ".zip");
+                Assert(
+                    ((object[])result["completionErrors"]).Any(item =>
+                        Convert.ToString(item).Contains("Injected interruption")
+                    )
+                        && record != null
+                        && ShareHoldsPdf(shared, pdf),
+                    "The completion fixture must fail after the shared copy was published."
+                );
+                if (mode == "rewritten")
+                {
+                    Assert(
+                        Convert.ToBoolean(record["pending"])
+                            && File.Exists(stagedZip)
+                            && !File.Exists(completeZip)
+                            && LocalEvidenceFile(storage, systemId, canonical + ".zip")
+                                .Equals(stagedZip, StringComparison.OrdinalIgnoreCase),
+                        "When the map is saved again, the file must move back and the saved map must list it as pending; got localPath "
+                            + Convert.ToString(record["localPath"])
+                    );
+                    storage.PublishWorkspace(systemId, request);
+                    record = LocalEvidenceRecord(storage, systemId, canonical + ".zip");
+                    Assert(
+                        !Convert.ToBoolean(record["pending"]) && File.Exists(completeZip) && !File.Exists(stagedZip),
+                        "The next Commit must finish moving the file to Complete."
+                    );
+                }
+                else
+                {
+                    Assert(
+                        !Convert.ToBoolean(record["pending"])
+                            && Convert.ToString(record["localPath"])
+                                == "Organizations/GOV/GOV Complete/" + name + ".zip"
+                            && File.Exists(completeZip)
+                            && !File.Exists(stagedZip),
+                        "When the map cannot be saved again, the file must stay in Complete where the saved receipt points."
+                    );
+                    string compressed = storage.CompressEvidence(systemId, canonical);
+                    Assert(
+                        compressed.Contains("\"alreadyCompleted\":true"),
+                        "Compressing after the kept receipt must report the committed ZIP; got: " + compressed
+                    );
+                }
+            }
+        }
+    }
+
+    // When the first of two staged items fails its completion step and its map cannot be saved again, its file stays
+    // in Complete. The second item's completion map save must keep the first item's committed receipt pointing at that
+    // Complete copy, not a pending entry naming the old staged path.
+    private static void RunCommitCompletionReceiptTwoItems(string parent)
+    {
+        var names = new[] { "Doe_Jane_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf", "Doe_Jane_(GOV)_GEN_SAAR_02JAN2026.pdf" };
+        var kinds = new[] { "DoD Cyber Cert", "SAAR" };
+        string systemId = "complete-receipt-two-items",
+            shared;
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, systemId, out shared))
+        {
+            string organizationRoot = Path.Combine(storage.LocalWorkspacePath(systemId), "Organizations", "GOV");
+            var zipPaths = new string[2];
+            var artifacts = new object[2];
+            for (int index = 0; index < 2; index++)
+            {
+                byte[] pdf = Encoding.ASCII.GetBytes(
+                    "%PDF-1.4\n% two item receipt " + index + "\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+                );
+                File.WriteAllBytes(Path.Combine(organizationRoot, names[index]), pdf);
+                var organized =
+                    (Dictionary<string, object>)
+                        Json.DeserializeObject(
+                            storage.OrganizeEvidence(systemId, "Organizations/GOV/" + names[index], kinds[index])
+                        );
+                var compressed =
+                    (Dictionary<string, object>)
+                        Json.DeserializeObject(
+                            storage.CompressEvidence(systemId, Convert.ToString(organized["organized"]))
+                        );
+                zipPaths[index] = Convert.ToString(compressed["compressed"]);
+                artifacts[index] = new Dictionary<string, object>
+                {
+                    { "kind", kinds[index] },
+                    { "filename", names[index] + ".zip" },
+                    { "path", zipPaths[index] },
+                    { "sha256", Sha256(File.ReadAllBytes(LocalEvidenceFile(storage, systemId, zipPaths[index]))) },
+                };
+            }
+            PortableStorage.FailAfterStageForTests = "commit-completion-map-written";
+            PortableStorage.FailCommitCompletionMapRestoreForTests = true;
+            Dictionary<string, object> result;
+            try
+            {
+                result =
+                    (Dictionary<string, object>)
+                        Json.DeserializeObject(storage.PublishWorkspace(systemId, ChangedEvidenceRequest(artifacts)));
+            }
+            finally
+            {
+                PortableStorage.FailAfterStageForTests = null;
+                PortableStorage.FailCommitCompletionMapRestoreForTests = false;
+            }
+            Assert(
+                ((object[])result["completionErrors"]).Count(item =>
+                    Convert.ToString(item).Contains("Injected interruption")
+                ) == 1,
+                "The two-item completion fixture must fail exactly one item's completion step."
+            );
+            for (int index = 0; index < 2; index++)
+            {
+                Dictionary<string, object> record = LocalEvidenceRecord(storage, systemId, zipPaths[index]);
+                string localPath = record == null ? null : Convert.ToString(record["localPath"]);
+                Assert(
+                    record != null
+                        && !Convert.ToBoolean(record["pending"])
+                        && localPath == "Organizations/GOV/GOV Complete/" + names[index] + ".zip"
+                        && File.Exists(Path.Combine(organizationRoot, "GOV Complete", names[index] + ".zip")),
+                    "After the other item's completion map save, each saved record must stay committed and name its Complete copy; got "
+                        + names[index]
+                        + " at "
+                        + (localPath ?? "no record")
+                );
+            }
         }
     }
 
