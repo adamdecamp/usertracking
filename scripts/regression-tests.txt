@@ -182,6 +182,7 @@ tests/user-field-limits.test.ts
 tests/regression-test-list.test.ts
 tests/launcher-route-usage.test.ts
 tests/focus-trap.test.ts
+tests/body-scroll-lock.test.ts
 tests/unsaved-entries.test.ts
 tests/audit-entry.test.ts
 tests/directory-filter-scope.test.ts
