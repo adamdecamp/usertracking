@@ -37,6 +37,7 @@ import {launcherHeaders, readLauncherControl} from './infrastructure/launcher-se
 import {
   decodeLeaseAcquireResponse,
   decodeLeaseRenewResponse,
+  type FullAccessWatch,
   type LauncherControlResponse,
   type LeaseAcquireResponse
 } from './infrastructure/portable-contracts';
@@ -101,6 +102,11 @@ const leaseRenewedAt = new Map<string, number>();
  * The launcher renewed the lease no earlier than that, so the page measures its renewal grace period from it.
  */
 const leaseConfirmedAt = new Map<string, number>();
+/** The launcher's latest Full Access check, from the last lease renewal it answered, keyed by system and session. */
+const fullAccessWatches = new Map<string, FullAccessWatch | undefined>();
+export function lastFullAccessWatch(root: StorageRoot, sessionId: string) {
+  return isPortableRoot(root) ? fullAccessWatches.get(`${root.systemId}\u0000${sessionId}`) : undefined;
+}
 export function leaseConfirmedAtMs(root: StorageRoot, sessionId: string) {
   return isPortableRoot(root) ? leaseConfirmedAt.get(`${root.systemId}\u0000${sessionId}`) : undefined;
 }
@@ -296,6 +302,7 @@ export async function renewLease(root: StorageRoot, sessionId: string) {
       }),
       result = await decodeJsonResponse(response, 'Lease renewal', decodeLeaseRenewResponse);
     if (result.renewed) leaseConfirmedAt.set(`${root.systemId}\u0000${sessionId}`, started);
+    fullAccessWatches.set(`${root.systemId}\u0000${sessionId}`, result.fullAccess);
     return result.renewed;
   }
   const current = await readLease(root);

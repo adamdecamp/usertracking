@@ -932,7 +932,11 @@ internal sealed partial class TrackerContext : ApplicationContext
                         StorageActionRequiresLease(action, parts[0])
                         && (
                             String.IsNullOrWhiteSpace(leaseSession)
-                            || !storage.OwnsLease(systemId, leaseSession, LauncherPolicy.LeaseFenceReuse(action, parts[0]))
+                            || !(
+                                LauncherPolicy.LeaseCheckReadsFence(action, parts[0])
+                                    ? storage.OwnsLease(systemId, leaseSession)
+                                    : storage.HoldsLease(systemId, leaseSession)
+                            )
                         )
                     )
                     {
@@ -1387,10 +1391,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                             + "}";
                     }
                     else if (action == "lease-renew" && parts[0] == "POST")
-                        response =
-                            "{\"renewed\":"
-                            + (storage.RenewLease(systemId, QueryValue(target, "session")) ? "true" : "false")
-                            + "}";
+                        response = storage.RenewLeaseJson(systemId, QueryValue(target, "session"));
                     else if (action == "lease-release" && parts[0] == "POST")
                     {
                         storage.ReleaseLease(systemId, QueryValue(target, "session"));

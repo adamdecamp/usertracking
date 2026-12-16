@@ -96,14 +96,13 @@ internal static class LauncherPolicy
         return !ReadOnlyStorageActionAllowed(action, method);
     }
 
-    // Owner decision B: a request that writes only the local copy may rely on a Full Access fence check made in
-    // the last 60 seconds. Every other lease-gated request, including any that writes the system folder and
-    // Session Commit, reads the fence again.
-    internal static readonly TimeSpan LocalOnlyFenceReuse = TimeSpan.FromSeconds(60);
-
-    internal static TimeSpan LeaseFenceReuse(string action, string method)
+    // Owner decision: a request that writes only the local copy makes no Full Access check on the system folder;
+    // the lease held in memory is enough (HoldsLease). The launcher checks the fence in the background instead
+    // (PortableLeaseFencing.cs). Every other lease-gated request, including any that writes the system folder and
+    // Session Commit, reads the fence after queueing (OwnsLease).
+    internal static bool LeaseCheckReadsFence(string action, string method)
     {
-        return StorageActionWritesOnlyLocalCopy(action, method) ? LocalOnlyFenceReuse : TimeSpan.Zero;
+        return !StorageActionWritesOnlyLocalCopy(action, method);
     }
 
     // Each of these handlers reads and writes only the per-user local copy (records, Commit preflight, Sync

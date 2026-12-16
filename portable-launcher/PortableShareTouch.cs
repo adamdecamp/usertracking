@@ -155,8 +155,9 @@ internal sealed partial class PortableStorage
         return Path.Combine(root, SystemDirectoryName, name);
     }
 
-    // True when this launcher holds the session's lease in memory. Before the request queue this is enough;
-    // the fenced check runs after queueing, which is the time of check that matters.
+    // True when this launcher holds the session's lease in memory. It reads nothing from the system folder. It is
+    // the whole check before the request queue, and after it for requests that write only the local copy; requests
+    // that write the system folder read the fence after queueing (OwnsLease).
     public bool HoldsLease(string systemId, string sessionId)
     {
         if (String.IsNullOrWhiteSpace(sessionId))
@@ -165,21 +166,5 @@ internal sealed partial class PortableStorage
         lock (mapGate)
             return heldLeases.TryGetValue(systemId ?? "", out held)
                 && String.Equals(held.SessionId, sessionId, StringComparison.Ordinal);
-    }
-
-    // Call under LeaseLock(systemId). Reuses a successful fence check younger than reuse; otherwise reads the
-    // fence on the system folder. A failed check clears the reusable result.
-    private bool LeaseFenceCurrent(string systemId, HeldLease held, TimeSpan reuse)
-    {
-        long now = Stopwatch.GetTimestamp();
-        if (
-            reuse > TimeSpan.Zero
-            && held.FenceCheckedTimestamp != 0
-            && now - held.FenceCheckedTimestamp < ElapsedTicks(reuse)
-        )
-            return true;
-        bool matches = LeaseFenceMatches(systemId, held);
-        held.FenceCheckedTimestamp = matches ? now : 0;
-        return matches;
     }
 }

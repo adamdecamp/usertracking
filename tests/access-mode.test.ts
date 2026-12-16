@@ -144,7 +144,7 @@ test('every protected mutation is authorized by the backend lease owner', () => 
   );
   assert.match(
     launcher,
-    /!storage\.OwnsLease\(systemId, leaseSession, LauncherPolicy\.LeaseFenceReuse\(action, parts\[0\]\)\)/
+    /!\(LauncherPolicy\.LeaseCheckReadsFence\(action, parts\[0\]\) \? storage\.OwnsLease\(systemId, leaseSession\) : storage\.HoldsLease\(systemId, leaseSession\)\)/
   );
   assert.match(launcher, /storage\.MapForFullSession\(systemId, pending\.Path, leaseSession\)/);
   assert.match(launcher, /The exclusive Full Access lease is missing or is owned by another session/);

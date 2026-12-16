@@ -96,6 +96,13 @@ export default function Guide() {
           </li>
           <li>Multiple Read-Only operators may connect; only one Full Access operator may edit at a time.</li>
           <li>
+            Saves go to the local copy on your computer without checking the system folder. Every two minutes,
+            R.A.P.T.O.R. checks in the background that you still hold Full Access. If it was lost (for example, another
+            session took Full Access), a red <b>Full Access Lost</b> notice shows when and why. Your saves keep going to
+            the local copy, but <b>Commit Session</b> and other changes to the system folder are refused until this
+            computer has Full Access again. A network hiccup during the check does not count as a loss.
+          </li>
+          <li>
             If Full Access is in use by another operator, R.A.P.T.O.R. identifies the current editor by full name,
             Windows ID, workstation, and session start time.
           </li>

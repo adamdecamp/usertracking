@@ -23,26 +23,30 @@ test("Session Commit sends its queued file moves' audit lines as one batch", () 
   assert.doesNotMatch(moves, /for\(const line of result\.audit\)/, 'one shared audit append per line is gone');
 });
 
-test('a storage request reads the Full Access fence once, after queueing', () => {
+const postQueueCheck =
+  '!(LauncherPolicy.LeaseCheckReadsFence(action, parts[0]) ? storage.OwnsLease(systemId, leaseSession) : storage.HoldsLease(systemId, leaseSession))';
+
+test('a storage request reads the Full Access fence at most once, after queueing', () => {
   assert.equal(
     launcher.split('storage.OwnsLease(').length - 1,
     2,
     'Program.cs checks the fence after queueing and in the batch lease callback, nowhere else'
   );
   assert.ok(
-    launcher.indexOf('!storage.HoldsLease(systemId, leaseSession)') <
-      launcher.indexOf('!storage.OwnsLease(systemId, leaseSession, LauncherPolicy.LeaseFenceReuse(action, parts[0]))'),
+    launcher.indexOf('!storage.HoldsLease(systemId, leaseSession)') < launcher.indexOf(postQueueCheck),
     'the in-memory lease check comes before the queue, the fenced check after it'
   );
-  const holds = shareTouch.slice(
-    shareTouch.indexOf('public bool HoldsLease'),
-    shareTouch.indexOf('private bool LeaseFenceCurrent')
-  );
-  assert.doesNotMatch(holds, /LeaseFence|File\.|Root\(/, 'the pre-queue check reads nothing from the system folder');
+  const holds = shareTouch.slice(shareTouch.indexOf('public bool HoldsLease'));
+  assert.doesNotMatch(holds, /LeaseFence|File\.|Root\(/, 'the in-memory check reads nothing from the system folder');
 });
 
-test('only requests that write nothing but the local copy may reuse a recent fence check', () => {
-  assert.match(policy, /LocalOnlyFenceReuse = TimeSpan\.FromSeconds\(60\)/);
+test('requests that write nothing but the local copy make no fence check at all', () => {
+  assert.doesNotMatch(policy, /FenceReuse|FromSeconds\(60\)/, 'the 60-second reuse window is gone');
+  assert.doesNotMatch(fencing + shareTouch + storage, /FenceCheckedTimestamp/);
+  assert.match(
+    policy,
+    /internal static bool LeaseCheckReadsFence\(string action, string method\) \{ return !StorageActionWritesOnlyLocalCopy\(action, method\);/
+  );
   const localOnly = policy.slice(
     policy.indexOf('internal static bool StorageActionWritesOnlyLocalCopy'),
     policy.indexOf('internal static bool StorageActionUsesOperationReceipt')
@@ -57,11 +61,29 @@ test('only requests that write nothing but the local copy may reuse a recent fen
     'sync-job',
     'last-results'
   ]);
-  assert.match(
-    storage,
-    /public bool OwnsLease\(string systemId, string sessionId\) \{ return OwnsLease\(systemId, sessionId, TimeSpan\.Zero\);/
+  assert.equal(storage.split('public bool OwnsLease(').length - 1, 1, 'one OwnsLease, and it always reads the fence');
+  const owns = storage.slice(storage.indexOf('public bool OwnsLease('), storage.indexOf('public void ReleaseLease('));
+  assert.match(owns, /&& LeaseFenceCurrent\(systemId, held\);/);
+});
+
+test('the background Full Access check runs every two minutes off the request path and never calls a failed read lost', () => {
+  assert.match(fencing, /DefaultFullAccessWatchInterval = TimeSpan\.FromMinutes\(2\);/);
+  const pass = fencing.slice(
+    fencing.indexOf('internal void CheckFullAccessNow()'),
+    fencing.indexOf('private void RecordFullAccessWatch')
   );
-  assert.match(shareTouch, /held\.FenceCheckedTimestamp = matches \? now : 0;/, 'a failed fence check ends reuse');
+  assert.ok(pass.length > 0);
+  assert.doesNotMatch(pass, /RootLock|LeaseLock|StorageQueue/, 'the background pass takes no storage lock');
+  assert.match(pass, /ReadLeaseFence\(lease\.Key, lease\.Value, false, out reason\)/);
+  const read = fencing.slice(
+    fencing.indexOf('private LeaseFenceState ReadLeaseFence'),
+    fencing.indexOf('internal static readonly TimeSpan DefaultFullAccessWatchInterval')
+  );
+  assert.equal(read.split('return LeaseFenceState.Lost;').length - 1, 2, 'lock closed or taken over');
+  assert.match(read, /return folderReadable \? LeaseFenceState\.Lost : LeaseFenceState\.Unknown;/);
+  assert.equal(read.split('reason = "unreadable";return LeaseFenceState.Unknown;').length - 1, 2);
+  assert.match(storage, /heldLeases\[systemId\] = held;StartFullAccessWatch\(\);/);
+  assert.match(launcher, /response = storage\.RenewLeaseJson\(systemId, QueryValue\(target, "session"\)\);/);
 });
 
 test('reading the fence or a DD 2875 form never creates folders on the system folder', () => {

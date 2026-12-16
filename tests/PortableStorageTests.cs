@@ -363,9 +363,76 @@ internal static class PortableStorageTests
         );
     }
 
-    // Local-first: a request that writes only the local copy makes no system-folder operation within the fence
-    // reuse window, a changed fence still stops every request that writes the system folder, and compressing a
-    // file that is only in the system folder is refused without touching the share.
+    // The background Full Access check finds a synthetic takeover within one short interval, reports a failed read as
+    // unknown rather than lost, and never turns an earlier loss back into unknown.
+    private static void RunFullAccessWatch(
+        PortableStorage storage,
+        string fencePath,
+        string goodFence,
+        string staleFence,
+        Func<string> renew
+    )
+    {
+        Func<string, string, bool> waitFor = (expected, reason) =>
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 5000)
+            {
+                string answer = renew();
+                if (answer.Contains("\"state\":\"" + expected + "\"") && answer.Contains("\"reason\":" + reason))
+                    return true;
+                Thread.Sleep(10);
+            }
+            return false;
+        };
+        File.WriteAllText(fencePath, goodFence);
+        Assert(storage.OwnsLease("e2e-system", "e2e-session"), "Restoring the fence should pass a fresh check.");
+        Assert(renew().Contains("\"state\":\"current\""), "A good fresh check clears the reported loss.");
+        storage.FullAccessWatchInterval = TimeSpan.FromMilliseconds(50);
+        try
+        {
+            File.WriteAllText(fencePath, staleFence);
+            var detection = System.Diagnostics.Stopwatch.StartNew();
+            Assert(waitFor("lost", "\"taken-over\""), "The background check must report a takeover as lost.");
+            // One 50 ms interval plus scheduling slack on a busy test machine.
+            Assert(
+                detection.ElapsedMilliseconds < 2000,
+                "The background check should report a takeover within about one interval, took "
+                    + detection.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture)
+                    + " ms."
+            );
+
+            File.WriteAllText(fencePath, goodFence);
+            Assert(waitFor("current", "null"), "The background check reports current once the fence names the lease.");
+            using (new FileStream(fencePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                Assert(
+                    waitFor("unknown", "\"unreadable\""),
+                    "A fence that cannot be read (here, locked by another process) is unknown, not lost."
+                );
+
+            File.WriteAllText(fencePath, staleFence);
+            Assert(waitFor("lost", "\"taken-over\""), "The background check reports the second takeover.");
+            using (new FileStream(fencePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Thread.Sleep(300);
+                string answer = renew();
+                Assert(
+                    answer.Contains("\"state\":\"lost\"") && answer.Contains("\"lostAtUtc\":\"2"),
+                    "A failed read after a loss keeps the loss reported. Response: " + answer
+                );
+            }
+        }
+        finally
+        {
+            storage.FullAccessWatchInterval = PortableStorage.DefaultFullAccessWatchInterval;
+            File.WriteAllText(fencePath, goodFence);
+        }
+        Assert(storage.OwnsLease("e2e-system", "e2e-session"), "The fence is restored after the background check test.");
+    }
+
+    // Local-first: a request that writes only the local copy makes no system-folder operation at any time, even after
+    // a takeover; a changed fence still stops every request that writes the system folder, Session Commit included;
+    // and compressing a file that is only in the system folder is refused without touching the share.
     private static void RunLocalFirstShareTouches(string parent)
     {
         string root = Path.Combine(parent, "share-touch-e2e"),
@@ -387,43 +454,65 @@ internal static class PortableStorageTests
                 first.StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
                 "The first local records save should succeed. Response: " + first
             );
+            // Every request that writes only the local copy, with no time limit since any fence check.
+            Func<string[]> localOnlyRequests = () =>
+            {
+                string syncJob =
+                    "{\"version\":1,\"systemId\":\"e2e-system\",\"runId\":\"11111111-1111-4111-8111-111111111111\",\"mode\":\"Daily Sync\",\"scope\":\"Entire System\",\"stage\":\"Discovery\",\"startedAtUtc\":\"2026-12-16T12:00:00.000Z\",\"updatedAtUtc\":\"2026-12-16T12:01:00.000Z\",\"processed\":1,\"total\":2,\"message\":\"Synthetic.\",\"recoverable\":true}";
+                return new[]
+                {
+                    post("state-commit", recordsSave("local-" + Guid.NewGuid().ToString("N") + "@example.mil")),
+                    post(
+                        "workspace-status",
+                        Encoding.UTF8.GetBytes("{\"stateHash\":\"" + new string('a', 64) + "\"}")
+                    ),
+                    post("sync-job", Encoding.UTF8.GetBytes(syncJob)),
+                    RawLauncherRequest(context, "DELETE", "/api/storage/e2e-system/sync-job", null, true, true),
+                    post(
+                        "last-results",
+                        Encoding.UTF8.GetBytes(
+                            "{\"version\":1,\"kind\":\"reconciliation\",\"systemId\":\"logical-id\",\"savedAtUtc\":\"2026-12-16T12:00:00.000Z\",\"savedBy\":\"E2E\",\"scanned\":1,\"issues\":[]}"
+                        )
+                    ),
+                    RawLauncherRequest(
+                        context,
+                        "DELETE",
+                        "/api/storage/e2e-system/last-results?kind=reconciliation",
+                        null,
+                        true,
+                        true
+                    ),
+                    post("organizations?name=GOV", null),
+                };
+            };
             ShareTouchProbe.Start();
-            string second = post("state-commit", recordsSave("second@example.mil")),
-                status = post(
-                    "workspace-status",
-                    Encoding.UTF8.GetBytes("{\"stateHash\":\"" + new string('a', 64) + "\"}")
-                );
+            string[] localAnswers = localOnlyRequests();
             string[] touches = ShareTouchProbe.Stop(mapped);
             Assert(
-                second.StartsWith("HTTP/1.1 200", StringComparison.Ordinal)
-                    && status.StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
-                "Local records saves and Commit preflight should succeed. Responses: " + second + " / " + status
+                localAnswers.All(answer => answer.StartsWith("HTTP/1.1 200", StringComparison.Ordinal)),
+                "Every local-only request should succeed. Responses: " + String.Join(" / ", localAnswers)
             );
             Assert(
                 touches.Length == 0,
-                "A local records save and Commit preflight within 60 seconds of a fence check must make no system-folder operation: "
+                "A request that writes only the local copy must make no system-folder operation, not even a fence read: "
                     + String.Join("; ", touches)
             );
-
-            ShareTouchProbe.Start();
-            bool reused = storage.OwnsLease("e2e-system", "e2e-session", LauncherPolicy.LocalOnlyFenceReuse);
-            Thread.Sleep(30);
-            bool expired = storage.OwnsLease("e2e-system", "e2e-session", TimeSpan.FromMilliseconds(10));
-            touches = ShareTouchProbe.Stop(mapped);
             Assert(
-                reused && expired && touches.Count(item => item.StartsWith("fence-read ", StringComparison.Ordinal)) == 1,
-                "Only a fence check older than the reuse window reads the fence again: " + String.Join("; ", touches)
-            );
-            Assert(
-                LauncherPolicy.LeaseFenceReuse("state-commit", "POST") == TimeSpan.FromSeconds(60)
-                    && LauncherPolicy.LeaseFenceReuse("organizations", "POST") == TimeSpan.FromSeconds(60)
-                    && LauncherPolicy.LeaseFenceReuse("workspace-publish", "POST") == TimeSpan.Zero
-                    && LauncherPolicy.LeaseFenceReuse("saar-copy", "POST") == TimeSpan.Zero
-                    && LauncherPolicy.LeaseFenceReuse("restore", "POST") == TimeSpan.Zero
-                    && LauncherPolicy.LeaseFenceReuse("saar-form", "POST") == TimeSpan.Zero
-                    && LauncherPolicy.LeaseFenceReuse("archive", "POST") == TimeSpan.Zero
-                    && LauncherPolicy.LeaseFenceReuse("state-commit", "GET") == TimeSpan.Zero,
-                "Only requests that write nothing but the local copy may reuse a recent fence check."
+                new[]
+                {
+                    "state-commit|POST",
+                    "workspace-status|POST",
+                    "sync-job|POST",
+                    "sync-job|DELETE",
+                    "last-results|POST",
+                    "last-results|DELETE",
+                    "organizations|POST",
+                }.All(item => !LauncherPolicy.LeaseCheckReadsFence(item.Split('|')[0], item.Split('|')[1]))
+                    && new[] { "workspace-publish", "saar-copy", "restore", "saar-form", "archive", "evidence" }.All(
+                        action => LauncherPolicy.LeaseCheckReadsFence(action, "POST")
+                    )
+                    && LauncherPolicy.LeaseCheckReadsFence("state-commit", "GET"),
+                "Only requests that write nothing but the local copy skip the fence read."
             );
 
             // Another session takes the fence (a synthetic newer generation) while this one still holds its lock.
@@ -454,11 +543,16 @@ internal static class PortableStorageTests
                 );
             }
             takeOverAfterGoodCheck();
-            string withinWindow = post("state-commit", recordsSave("third@example.mil"));
+            ShareTouchProbe.Start();
+            localAnswers = localOnlyRequests();
+            touches = ShareTouchProbe.Stop(mapped);
             Assert(
-                withinWindow.StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
-                "Within 60 seconds of a good fence check, a local records save is accepted (owner decision B). Response: "
-                    + withinWindow
+                localAnswers.All(answer => answer.StartsWith("HTTP/1.1 200", StringComparison.Ordinal))
+                    && touches.Length == 0,
+                "After a takeover, local-only requests still go to the local copy without a fence read. Responses: "
+                    + String.Join(" / ", localAnswers)
+                    + " Touches: "
+                    + String.Join("; ", touches)
             );
             ShareTouchProbe.Start();
             string publish = post("workspace-publish", Encoding.UTF8.GetBytes("{}"));
@@ -473,9 +567,27 @@ internal static class PortableStorageTests
                     + String.Join("; ", touches)
             );
             Assert(
-                post("state-commit", recordsSave("fourth@example.mil")).StartsWith("HTTP/1.1 403", StringComparison.Ordinal),
-                "A failed fence check must end the reuse window, so the next local save reads the fence and is refused."
+                post("state-commit", recordsSave("fourth@example.mil")).StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
+                "A refused Commit does not stop local saves; they only touch the local copy."
             );
+            Func<string> renew = () =>
+                RawLauncherRequest(
+                    context,
+                    "POST",
+                    "/api/storage/e2e-system/lease-renew?session=e2e-session",
+                    null,
+                    true,
+                    true
+                );
+            string lostAnswer = renew();
+            Assert(
+                lostAnswer.Contains("\"renewed\":true")
+                    && lostAnswer.Contains("\"state\":\"lost\"")
+                    && lostAnswer.Contains("\"reason\":\"taken-over\""),
+                "The refused Commit's fresh check reports the loss on the lease heartbeat. Response: " + lostAnswer
+            );
+
+            RunFullAccessWatch(storage, fencePath, goodFence, staleFence, renew);
         }
         finally
         {

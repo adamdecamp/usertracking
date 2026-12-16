@@ -230,7 +230,7 @@ internal sealed partial class PortableStorage : IDisposable
         public FileStream Stream;
         public DateTime LastRenewedUtc;
         public long Generation;
-        public long FenceCheckedTimestamp;
+        public readonly FullAccessWatch Watch = new FullAccessWatch();
     }
 
     private sealed class AuditState
@@ -7910,6 +7910,7 @@ internal sealed partial class PortableStorage : IDisposable
                 WriteLeaseMetadata(held, false);
                 lock (mapGate)
                     heldLeases[systemId] = held;
+                StartFullAccessWatch();
                 RememberLastSystem(systemId);
                 return true;
             }
@@ -7927,8 +7928,8 @@ internal sealed partial class PortableStorage : IDisposable
         // The open FileStream is the authoritative Windows/SMB exclusive lock.
         // A periodic browser heartbeat must never turn into a second synchronous
         // network write while a long Session Commit is already using the share.
-        // Actual storage mutations still call OwnsLease before they start (and
-        // again after queueing), which validates the shared fencing metadata.
+        // Requests that write the system folder call OwnsLease after queueing,
+        // which validates the shared fencing metadata; see PortableLeaseFencing.cs.
         lock (mapGate)
         {
             HeldLease held;
@@ -7942,13 +7943,8 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
+    // Reads the shared fence every time. Requests that write only the local copy check HoldsLease instead.
     public bool OwnsLease(string systemId, string sessionId)
-    {
-        return OwnsLease(systemId, sessionId, TimeSpan.Zero);
-    }
-
-    // fenceReuse comes from LauncherPolicy.LeaseFenceReuse; it is nonzero only for local-copy-only requests.
-    public bool OwnsLease(string systemId, string sessionId, TimeSpan fenceReuse)
     {
         if (String.IsNullOrWhiteSpace(sessionId))
             return false;
@@ -7968,7 +7964,7 @@ internal sealed partial class PortableStorage : IDisposable
             bool owns =
                 held != null
                 && String.Equals(held.SessionId, sessionId, StringComparison.Ordinal)
-                && LeaseFenceCurrent(systemId, held, fenceReuse);
+                && LeaseFenceCurrent(systemId, held);
             if (owns)
                 lock (mapGate)
                     held.LastRenewedUtc = DateTime.UtcNow;
@@ -8019,6 +8015,7 @@ internal sealed partial class PortableStorage : IDisposable
             backupTimer.Dispose();
         }
         catch { }
+        StopFullAccessWatch();
         DisposeWorkspaceStatusWatchers();
         // The launcher normally finalizes backups before disposal. Forced shutdown
         // deliberately skips a second network flush so a stalled share cannot hold
