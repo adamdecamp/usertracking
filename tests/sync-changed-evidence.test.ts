@@ -12,6 +12,7 @@ import {
 } from '../app/application/sync-changed-evidence.ts';
 import {createSyncDigests, digestOfCheckedBytes} from '../app/application/sync-file-digests.ts';
 import {sha256Bytes} from '../app/backup-utils.ts';
+import type {UserRecord} from '../app/domain/tracker-models.ts';
 import type {PendingSync, SyncCandidate} from '../app/tracker-workflow-types.ts';
 import {verifySyncProvenance} from '../app/provenance-utils.ts';
 import {applySyncArtifactProvenance} from '../app/workflow-utils.ts';
@@ -325,14 +326,51 @@ test('a browser-picked folder (no launcher) records a digest from the bytes it a
 
 test('a recorded .pdf with a SHA-256 is read on every Sync, so a later Sync flags it again', () => {
   const other = 'Doe_Jane_(EXA)_User_Agreement_01JAN2026.pdf',
+    superseded = 'Sample_Alex_(EXA)_DoD_Cyber_Cert_01JAN2025.pdf',
+    record = (id: string, artifacts: UserRecord['artifacts'], roles = ['General']): UserRecord => ({
+      id,
+      systemId: 'sys-a',
+      organization: 'EXA',
+      affiliatedOrganizations: [],
+      last: 'Sample',
+      first: 'Alex',
+      middle: '',
+      email: `${id}@example.test`,
+      disabled: false,
+      roles,
+      privilegedUsernames: [],
+      privilegedTypes: [],
+      artifacts
+    }),
     keys = recordedPdfRecheckKeys([
-      {systemId: 'sys-a', artifacts: [{filename: pdf, sha256: recorded}]},
-      {systemId: 'sys-a', artifacts: [{filename: `${other}.zip`, sha256: recorded}]},
-      {systemId: 'sys-a', artifacts: [{filename: 'Doe_Jane_(EXA)_SAAR_01JAN2026.pdf'}]},
-      {systemId: 'sys-a', artifacts: [{filename: 'Doe_Jane_(EXA)_8140_Cert_Memo_01JAN2026.pdf', sha256: 'bad'}]}
+      record('u1', [
+        {kind: 'DoD Cyber Cert', filename: superseded, sha256: recorded},
+        {kind: 'DoD Cyber Cert', filename: pdf, sha256: recorded}
+      ]),
+      record('u2', [{kind: 'User Agreement', filename: `${other}.zip`, sha256: recorded}]),
+      record('u3', [{kind: 'SAAR', filename: 'Doe_Jane_(EXA)_SAAR_01JAN2026.pdf'}]),
+      record(
+        'u4',
+        [{kind: '8140 Cert Memo', filename: 'Doe_Jane_(EXA)_8140_Cert_Memo_01JAN2026.pdf', sha256: 'bad'}],
+        ['Privileged']
+      )
     ]);
-  assert.equal(contentRecheckDue(keys, 'sys-a', pdf), true, 'a recorded .pdf with a SHA-256 is read');
-  assert.equal(contentRecheckDue(keys, 'sys-a', pdf.toLowerCase()), true, 'filename case does not matter');
+  assert.equal(contentRecheckDue(keys, 'sys-a', pdf), true, 'the newest recorded .pdf with a SHA-256 is read');
+  assert.equal(
+    contentRecheckDue(keys, 'sys-a', `REWORK_${pdf}`),
+    true,
+    'a marked file is read under its unmarked name, as Sync matches it'
+  );
+  assert.equal(
+    contentRecheckDue(keys, 'sys-a', superseded),
+    false,
+    'an older, superseded record can never be flagged, so it is not read'
+  );
+  assert.equal(
+    contentRecheckDue(keys, 'sys-a', pdf.toLowerCase()),
+    false,
+    'a name that differs only in case is not the exact filename Sync flags, so it is not read'
+  );
   assert.equal(contentRecheckDue(keys, 'sys-b', pdf), false, 'a record in another system does not force a read');
   assert.equal(contentRecheckDue(keys, 'sys-a', other), false, 'a .pdf.zip record does not force a read');
   assert.equal(contentRecheckDue(keys, 'sys-a', `${other}.zip`), false, 'nor does the .pdf.zip file itself');
