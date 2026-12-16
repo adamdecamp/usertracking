@@ -9084,6 +9084,166 @@ internal static class PortableStorageTests
                 "A different same-named PDF that appears later must be left local with a warning instead of blocking every Commit."
             );
         }
+        // (B2) Dormant, but the different same-named PDF was placed by hand in the record's
+        // document-type folder instead of the organization root. Commit must still check it.
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, "changed-b2", out shared))
+        {
+            string workspace = storage.LocalWorkspacePath("changed-b2"),
+                changedLocal = Path.Combine(workspace, changedPath.Replace('/', Path.DirectorySeparatorChar)),
+                marker = Path.Combine(workspace, "System", "workspace-changed-evidence.v1");
+            byte[] request = ChangedEvidenceRequest(
+                new Dictionary<string, object>
+                {
+                    { "kind", "DoD Cyber Cert" },
+                    { "filename", changedName },
+                    { "path", changedPath },
+                    { "sha256", Sha256(recordedBytes) },
+                }
+            );
+            var dormant =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("changed-b2", request));
+            Assert(
+                !((object[])dormant["completionErrors"]).Any(),
+                "A recorded PDF with no local file must commit without a warning."
+            );
+            Directory.CreateDirectory(Path.GetDirectoryName(changedLocal));
+            File.WriteAllBytes(changedLocal, changedBytes);
+            File.WriteAllText(Path.Combine(workspace, "System", "workspace-review-required.flag"), "changed");
+            // The second Commit has no local file activity in between; the marker keeps it checking.
+            for (int commit = 0; commit < 2; commit++)
+            {
+                var result =
+                    (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("changed-b2", request));
+                Dictionary<string, object> changed = ChangedEvidenceArtifact(result, 0);
+                Assert(
+                    !Convert.ToBoolean(result["evidenceFastPath"])
+                        && ((object[])result["completionErrors"]).Count(item => Convert.ToString(item) == warning) == 1
+                        && Convert.ToString(changed["filename"]) == changedName
+                        && Convert.ToString(changed["sha256"]) == Sha256(recordedBytes)
+                        && File.ReadAllBytes(changedLocal).SequenceEqual(changedBytes)
+                        && !File.Exists(changedLocal + ".zip")
+                        && File.Exists(marker)
+                        && !ShareHoldsPdf(shared, changedBytes),
+                    "A different same-named PDF placed by hand in a document-type folder must be checked, left local and warned about on every Commit; commit "
+                        + commit
+                );
+            }
+            string audit = storage.ReadAuditLogs("changed-b2");
+            Assert(
+                audit.Contains("COMMIT EVIDENCE LEFT AS RECORDED: " + changedName + " (GOV)"),
+                "The launcher must audit a hand-placed changed file in a document-type folder."
+            );
+        }
+
+        // (B3) A hand-placed copy with the recorded SHA-256 in the record's document-type folder
+        // is published, as it is from the organization root. Afterwards a local .pdf.zip of a
+        // recorded artifact in that folder keeps the evidence fast path.
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, "changed-b3", out shared))
+        {
+            string workspace = storage.LocalWorkspacePath("changed-b3"),
+                matchingLocal = Path.Combine(workspace, changedPath.Replace('/', Path.DirectorySeparatorChar)),
+                reviewFlag = Path.Combine(workspace, "System", "workspace-review-required.flag");
+            // A second dormant .pdf record keeps the document-type folder scan active for the control.
+            var dormantOther = new Dictionary<string, object>
+            {
+                { "kind", "Privileged User Training" },
+                { "filename", otherName },
+                { "path", otherPath },
+                { "sha256", Sha256(changedBytes) },
+            };
+            byte[] request = ChangedEvidenceRequest(
+                new Dictionary<string, object>
+                {
+                    { "kind", "DoD Cyber Cert" },
+                    { "filename", changedName },
+                    { "path", changedPath },
+                    { "sha256", Sha256(recordedBytes) },
+                },
+                dormantOther
+            );
+            storage.PublishWorkspace("changed-b3", request);
+            Directory.CreateDirectory(Path.GetDirectoryName(matchingLocal));
+            File.WriteAllBytes(matchingLocal, recordedBytes);
+            File.WriteAllText(reviewFlag, "changed");
+            var result =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("changed-b3", request));
+            Dictionary<string, object> published = ChangedEvidenceArtifact(result, 0);
+            Assert(
+                !Convert.ToBoolean(result["evidenceFastPath"])
+                    && Convert.ToInt32(result["publishedFiles"]) == 1
+                    && Convert.ToString(published["filename"]) == changedName + ".zip"
+                    && ShareHoldsPdf(shared, recordedBytes)
+                    && !((object[])result["completionErrors"]).Any(item => Convert.ToString(item) == warning),
+                "A hand-placed file matching the recorded SHA-256 in a document-type folder must be published as from the organization root."
+            );
+            File.WriteAllBytes(matchingLocal + ".zip", EvidenceZip(changedName, recordedBytes));
+            File.WriteAllText(reviewFlag, "changed");
+            var control =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.PublishWorkspace(
+                            "changed-b3",
+                            ChangedEvidenceRequest(published, ChangedEvidenceArtifact(result, 1))
+                        )
+                    );
+            Assert(
+                Convert.ToBoolean(control["evidenceFastPath"]) && !((object[])control["completionErrors"]).Any(),
+                "A published local .pdf.zip in a document-type folder must keep the evidence fast path."
+            );
+        }
+
+        // (B4) The document-type folder scan stays narrow: same-named files in Complete and
+        // Rework folders, and a same-named file for a .pdf record without a SHA-256, keep the
+        // evidence fast path.
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, "changed-b4", out shared))
+        {
+            string workspace = storage.LocalWorkspacePath("changed-b4"),
+                organizationRoot = Path.Combine(workspace, "Organizations", "GOV"),
+                completeFolder = Path.Combine(organizationRoot, "GOV Complete"),
+                reworkFolder = Path.Combine(organizationRoot, "GOV Rework"),
+                unhashedLocal = Path.Combine(workspace, otherPath.Replace('/', Path.DirectorySeparatorChar));
+            byte[] request = ChangedEvidenceRequest(
+                new Dictionary<string, object>
+                {
+                    { "kind", "DoD Cyber Cert" },
+                    { "filename", changedName },
+                    { "path", changedPath },
+                    { "sha256", Sha256(recordedBytes) },
+                },
+                new Dictionary<string, object>
+                {
+                    { "kind", "Privileged User Training" },
+                    { "filename", otherName },
+                    { "path", otherPath },
+                }
+            );
+            storage.PublishWorkspace("changed-b4", request);
+            Directory.CreateDirectory(completeFolder);
+            Directory.CreateDirectory(reworkFolder);
+            Directory.CreateDirectory(Path.GetDirectoryName(unhashedLocal));
+            File.WriteAllBytes(Path.Combine(completeFolder, changedName), changedBytes);
+            File.WriteAllBytes(Path.Combine(reworkFolder, changedName), changedBytes);
+            File.WriteAllBytes(unhashedLocal, changedBytes);
+            // The folder watcher may be writing the same review marker for the new folders.
+            for (int attempt = 0; ; attempt++)
+                try
+                {
+                    File.WriteAllText(Path.Combine(workspace, "System", "workspace-review-required.flag"), "changed");
+                    break;
+                }
+                catch (IOException)
+                {
+                    if (attempt >= 20)
+                        throw;
+                    Thread.Sleep(50);
+                }
+            var result =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.PublishWorkspace("changed-b4", request));
+            Assert(
+                Convert.ToBoolean(result["evidenceFastPath"]) && !((object[])result["completionErrors"]).Any(),
+                "Same-named files in Complete or Rework folders, or for a recorded .pdf without a SHA-256, must keep the evidence fast path."
+            );
+        }
 
         // (C) Two same-named files, one matching the record: the matching one publishes as before.
         using (PortableStorage storage = ChangedEvidenceStorage(parent, "changed-c", out shared))
