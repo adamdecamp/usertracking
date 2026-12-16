@@ -2,6 +2,7 @@
 
 import {createContext, useCallback, useContext, useEffect, useId, useRef, type ReactNode} from 'react';
 import {requestConfirmation} from './ConfirmationCenter';
+import {lockBodyScroll, unlockBodyScroll} from './body-scroll-lock';
 import {forgetSavedEntries} from './unsaved-entries';
 
 const modalStack: string[] = [];
@@ -145,8 +146,7 @@ export function AccessibleModal({
       }
     };
     document.addEventListener('keydown', keydown);
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    lockBodyScroll(document.body, id);
     return () => {
       dialog?.removeEventListener('input', markDirty);
       dialog?.removeEventListener('change', markDirty);
@@ -154,7 +154,7 @@ export function AccessibleModal({
       document.removeEventListener('keydown', keydown);
       const index = modalStack.lastIndexOf(id);
       if (index >= 0) modalStack.splice(index, 1);
-      if (!modalStack.length) document.body.style.overflow = previousOverflow;
+      unlockBodyScroll(document.body, id);
       queueMicrotask(() => returnFocus.current?.focus());
     };
   }, [closeDisabled, id]);
