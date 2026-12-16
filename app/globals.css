@@ -4219,6 +4219,28 @@ label.checkbox input {
     padding-right: 0;
   }
 }
+/* The Not Compliant figure and, under it, the users who are not compliant only under exception. The second line
+   continues the figure's hairline and filters the directory to those users. */
+.stats .stat-group {
+  display: flex;
+  flex-direction: column;
+}
+.stats .stat-group .stat-card {
+  flex: 1;
+}
+.stats .stat-sub {
+  align-self: stretch;
+  text-align: left;
+  border-left: 1px solid var(--rule);
+  padding: 0 16px 12px;
+  font-size: var(--text-xs);
+}
+@media (max-width: 999px) {
+  .stats .stat-sub {
+    border-left: 0;
+    padding: 0 0 12px;
+  }
+}
 /* Recent Activity and a finished processing result are sections of the page too, closed by a rule; the result says
    its state in color in its heading. Only the running panel, which floats over the page, keeps a window surface. */
 .operation-history,

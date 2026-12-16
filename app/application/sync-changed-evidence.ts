@@ -1,3 +1,5 @@
+import {withoutReworkMarker} from '../rework-marker.ts';
+import type {UserRecord} from '../domain/tracker-models.ts';
 import type {SyncCandidate} from '../tracker-workflow-types.ts';
 
 /**
@@ -24,6 +26,34 @@ export function changedSinceRecorded(artifact: RecordedArtifact | undefined, dig
   const recorded = artifact.sha256 ?? '';
   if (!sha256Pattern.test(recorded) || !sha256Pattern.test(digest.containerSha256)) return false;
   return recorded.toLowerCase() !== digest.containerSha256.toLowerCase();
+}
+
+// Sync reads a marked file under its unmarked name and flags it only when that name equals the newest record's
+// filename exactly, so the key keeps the filename's case.
+const recheckKey = (systemId: string, filename: string) => `${systemId}|${filename}`;
+
+/**
+ * Filenames, per information system, of every recorded .pdf with a valid SHA-256. Sync flags a file only against the
+ * newest record, but which record is newest can change during a Sync (an archived newer record drops out), so older
+ * records are kept too; each costs at most one extra read. Built once per Sync.
+ */
+export function recordedPdfRecheckKeys(users: readonly UserRecord[]): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const user of users)
+    for (const artifact of user.artifacts)
+      if (artifact.filename.toLowerCase().endsWith('.pdf') && sha256Pattern.test(artifact.sha256 ?? ''))
+        keys.add(recheckKey(user.systemId, artifact.filename));
+  return keys;
+}
+
+/**
+ * True when Sync must read this file even though it looks unchanged since the last Sync. Digests last one Sync, so a
+ * skipped file has none and its "Changed since recorded" row would show on one Sync only. Reading every file whose
+ * unmarked name is exactly a recorded .pdf with a SHA-256 keeps the row coming back until the operator records
+ * or replaces the file.
+ */
+export function contentRecheckDue(keys: ReadonlySet<string>, systemId: string, filename: string) {
+  return filename.toLowerCase().endsWith('.pdf') && keys.has(recheckKey(systemId, withoutReworkMarker(filename)));
 }
 
 /** The candidate's contentChanged value when its file changed since it was recorded, otherwise undefined. */
