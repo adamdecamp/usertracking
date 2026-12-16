@@ -28,8 +28,15 @@ internal sealed partial class PortableStorage
             localEvidence[item.Relative] = resolvedEntry;
         if (originalEntry != null)
             localEvidence[item.OriginalRelative] = originalEntry;
-        if (completed == null || committedEntry == null)
+        if (completed == null)
             return;
+        // No receipt was built, so the saved map never held one: move the file back as before.
+        if (committedEntry == null)
+        {
+            if (File.Exists(completed) && !File.Exists(item.Source))
+                File.Move(completed, item.Source);
+            return;
+        }
         if (RestoreCommitCompletionFile(systemId, localEvidence, completed, item.Source))
             return;
         localEvidence.Remove(item.OriginalRelative);
@@ -37,8 +44,8 @@ internal sealed partial class PortableStorage
     }
 
     // The saved map may already hold the committed receipt, so save the restored map again and move the file back only
-    // when that save worked. Returns true only when it saved the map and moved the file back. Otherwise the file stays
-    // in Complete, where the saved receipt finds it. Nothing is deleted.
+    // when that save worked. Returns false only when that save failed: the file then stays in Complete, where the saved
+    // receipt finds it. Nothing is deleted.
     private bool RestoreCommitCompletionFile(
         string systemId,
         Dictionary<string, Dictionary<string, object>> localEvidence,
@@ -46,8 +53,6 @@ internal sealed partial class PortableStorage
         string source
     )
     {
-        if (!File.Exists(completed) || File.Exists(source))
-            return false;
         try
         {
             if (FailCommitCompletionMapRestoreForTests)
@@ -58,7 +63,8 @@ internal sealed partial class PortableStorage
         {
             return false;
         }
-        File.Move(completed, source);
+        if (File.Exists(completed) && !File.Exists(source))
+            File.Move(completed, source);
         return true;
     }
 
