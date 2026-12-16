@@ -18,7 +18,7 @@ import {
   saarStageOrder,
   type SaarFieldMap
 } from '../domain/saar-stages';
-import {saarTemplateLabel, type StoredSaarTemplate} from '../domain/saar-templates';
+import {saarTemplateLabel, saarTemplateProblemText, type StoredSaarTemplate} from '../domain/saar-templates';
 import type {SaarTemplatesStatus} from '../infrastructure/saar-form-contract';
 
 const failure = (caught: unknown, fallback: string) => (caught instanceof Error ? caught.message : fallback);
@@ -204,7 +204,7 @@ export function SaarFormSetup({
             )}
             {rowProblems.map(problem => (
               <p key={problem.problem} className="restore-warning" role="alert">
-                Template\{problem.filename}: {problem.problem}
+                {saarTemplateProblemText(problem)}
               </p>
             ))}
             {canWrite && request && (

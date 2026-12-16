@@ -90,3 +90,9 @@ export function matchSaarTemplate(
     return {template: pool.find(template => template.id === defaultId) ?? first};
   return {problem: 'ambiguous', labels: pool.map(saarTemplateLabel)};
 }
+
+/** A template problem as shown on its own, naming the file once (most launcher problems already name it). */
+export function saarTemplateProblemText(problem: SaarTemplateProblem): string {
+  const file = `Template\\${problem.filename}`;
+  return problem.problem.includes(file) ? problem.problem : `${file}: ${problem.problem}`;
+}

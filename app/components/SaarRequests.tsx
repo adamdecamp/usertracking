@@ -41,7 +41,7 @@ import {
   type SaarRequest
 } from '../domain/saar-requests';
 import {saarStageLabels} from '../domain/saar-stages';
-import type {SaarTemplateSet} from '../domain/saar-templates';
+import {saarTemplateProblemText, type SaarTemplateSet} from '../domain/saar-templates';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
 import {StatusLine} from './StatusLine';
 import {useMarkSaved} from './AccessibleModal';
@@ -109,7 +109,7 @@ export function SaarRequests({
     readSaarTemplates(send).then(
       read => {
         if (!active) return;
-        const problems = read.problems.map(item => `Template\\${item.filename}: ${item.problem}`);
+        const problems = read.problems.map(saarTemplateProblemText);
         if (read.templates.length) {
           setTemplates({templates: read.templates, defaultId: read.defaultId});
           setTemplateProblems(problems);

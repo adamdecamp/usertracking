@@ -28,6 +28,7 @@ import {
   sameSignatureFieldSet,
   saarTemplateIdPattern,
   saarTemplateLabel,
+  saarTemplateProblemText,
   type SaarTemplateSet
 } from '../app/domain/saar-templates.ts';
 import type {Artifact, UserRecord} from '../app/domain/tracker-models.ts';
@@ -65,7 +66,8 @@ const oldMap: SaarFieldMap = {
 
 /** A synthetic AcroForm DD 2875 built in memory, with the named signature fields and some of them signed. */
 async function makeForm(names: readonly string[], signed: readonly string[] = [], email?: string) {
-  const pdf = await PDFDocument.create(),
+  // No metadata dates, so the same fields always give the same bytes and SHA-256, whatever second the test runs in.
+  const pdf = await PDFDocument.create({updateMetadata: false}),
     page = pdf.addPage(),
     form = pdf.getForm();
   if (email !== undefined) form.createTextField('4 OFFICIAL EMAIL ADDRESS').setText(email);
@@ -286,6 +288,71 @@ test("a launcher reply with one form is read as the template 'blank'; a template
     assert.throws(() => decodeSaarTemplatesStatus({...single, templates: [bad]}), pattern);
   assert.throws(() => decodeSaarTemplatesStatus({...single, templates: [row, row]}), /template id used once/);
   assert.throws(() => decodeSaarTemplatesStatus({...single, templates: {}}), /array of DD 2875 templates/);
+});
+
+test('the replies the launcher writes decode as written, and each problem names its file once', () => {
+  // The exact shapes PortableSaarTemplates.cs serializes: no forms yet, and two forms plus two with a problem.
+  assert.deepEqual(decodeSaarTemplatesStatus(JSON.parse('{"configured":false,"default":null,"templates":[]}')), {
+    form: {configured: false},
+    defaultId: null,
+    templates: [],
+    problems: []
+  });
+  const hash = 'b'.repeat(64),
+    usable = (id: string, label: string, sha256: string, isDefault: boolean) => ({
+      id,
+      label,
+      filename: id === 'blank' ? 'DD2875_Blank.pdf' : `DD2875_${id}.pdf`,
+      sha256,
+      size: 2048,
+      saved: started,
+      map: newMap,
+      default: isDefault
+    }),
+    reply = JSON.parse(
+      JSON.stringify({
+        configured: true,
+        filename: 'DD2875_rev2.pdf',
+        sha256: hash,
+        size: 2048,
+        saved: started,
+        map: newMap,
+        default: 'rev2',
+        templates: [
+          usable('blank', '', 'c'.repeat(64), false),
+          usable('rev2', 'Current form', hash, true),
+          {
+            id: 'rev3',
+            filename: 'DD2875_rev3.pdf',
+            problem:
+              'Template\\DD2875_rev3.pdf changed after it was set up, so its signature map no longer applies. Set up the form again.'
+          },
+          {
+            id: 'rev4',
+            filename: 'DD2875_rev4.pdf',
+            problem: 'The DD 2875 signature map has no field for the isso stage. Set up the form again.'
+          }
+        ]
+      })
+    ),
+    status = decodeSaarTemplatesStatus(reply);
+  assert.equal(status.defaultId, 'rev2');
+  assert.deepEqual(
+    status.templates.map(item => [item.id, saarTemplateLabel(item)]),
+    [
+      ['blank', 'DD 2875 (first template)'],
+      ['rev2', 'Current form']
+    ]
+  );
+  assert.deepEqual(status.problems.map(saarTemplateProblemText), [
+    'Template\\DD2875_rev3.pdf changed after it was set up, so its signature map no longer applies. Set up the form again.',
+    'Template\\DD2875_rev4.pdf: The DD 2875 signature map has no field for the isso stage. Set up the form again.'
+  ]);
+  // The launcher refuses any control character in a label, C1 included, so the client does too.
+  assert.throws(
+    () => decodeSaarTemplatesStatus({...reply, templates: [usable('rev2', 'a\u0085b', hash, true)]}),
+    /label/
+  );
 });
 
 test("each template's blank is downloaded by its id, checked against its SHA-256, and read once", async () => {

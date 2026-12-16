@@ -136,7 +136,7 @@ export async function saveSaarForm(
     problems = saarFieldMapProblems(chosen, names),
     label = (options.label ?? '').trim();
   if (problems.length) throw new Error(problems.join(' '));
-  if (label.length > 80 || /[\u0000-\u001f\u007f]/.test(label))
+  if (label.length > 80 || /[\u0000-\u001f\u007f-\u009f]/.test(label))
     throw new Error('Keep the label to 80 characters of plain text.');
   if (options.id !== undefined && !saarTemplateIdPattern.test(options.id))
     throw new Error('That is not a DD 2875 template RAPTOR keeps.');
