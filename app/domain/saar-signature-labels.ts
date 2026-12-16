@@ -1,5 +1,5 @@
 /**
- * The printed label of a DD 2875 signature field: the words on the page just above its box. Older revisions give their
+ * The printed label of a DD 2875 signature field: the words printed in the cell beside its box, or else just above it. Older revisions give their
  * signature fields generic names such as "Signature13", so the label is what says whose signature it is. Everything
  * here works on positions already read from the page (PDF points, origin at the bottom left), so it needs no PDF.
  */
@@ -20,7 +20,11 @@ const labelGapMin = 4,
   /** Runs whose baselines are this close are on the same line. */
   sameLine = 2.5,
   /** A label split over two lines has them about one line apart; anything further is another block. */
-  splitLineGap = 13;
+  splitLineGap = 13,
+  /** A label in the cell beside a box ends at most this far before the box's left edge (or runs into it). */
+  leftLabelGap = 60,
+  /** Words in one cell are at most this far apart; a wider gap starts the next cell. */
+  cellGap = 15;
 
 type Line = {y: number; items: PositionedText[]};
 
@@ -46,10 +50,47 @@ const overlaps = (item: PositionedText, rect: WidgetRect) =>
  */
 const spansPastBox = (item: PositionedText, rect: WidgetRect) =>
   item.x < rect.x - rect.width / 2 || item.x + Math.max(item.width, 0) > rect.x + rect.width * 1.5;
-const lineText = (items: readonly PositionedText[]) => tidy(items.map(item => item.text).join(' '));
+/** Runs that touch are one word that pdf.js split (for example "I" + "SSM/O"), so they join without a space. */
+const touching = 1;
+const lineText = (items: readonly PositionedText[]) =>
+  tidy(
+    items
+      .map((item, index) => {
+        const previous = items[index - 1];
+        return previous && item.x <= previous.x + Math.max(previous.width, 0) + touching ? item.text : ` ${item.text}`;
+      })
+      .join('')
+  );
 
 /**
- * The label printed above a signature box: the nearest line above it (from just over its bottom to a little over its
+ * The label printed in the cell beside a signature box: on each line within the box's height, the run of words that
+ * ends just before the box or runs into it, without the cells further left. Many forms print "23. SIGNATURE OF ...
+ * ISSM/O" this way, with the box on the same row, while the line above the box belongs to the block before it.
+ */
+function besideLabel(lines: readonly Line[], rect: WidgetRect): Line[] {
+  const end = (item: PositionedText) => item.x + Math.max(item.width, 0);
+  return lines
+    .filter(line => line.y >= rect.y - sameLine && line.y <= rect.y + Math.max(rect.height, 0) + sameLine)
+    .map(line => {
+      const cells: PositionedText[][] = [];
+      for (const item of line.items) {
+        const cell = cells[cells.length - 1],
+          last = cell?.[cell.length - 1];
+        if (cell && last && item.x - end(last) <= cellGap) cell.push(item);
+        else cells.push([item]);
+      }
+      const beside = cells.filter(cell => {
+        const from = cell[0]?.x ?? rect.x,
+          to = Math.max(...cell.map(end));
+        return from < rect.x && (to > rect.x || rect.x - to <= leftLabelGap);
+      });
+      return {y: line.y, items: beside[beside.length - 1] ?? []};
+    })
+    .filter(line => line.items.length > 0);
+}
+
+/**
+ * The label of a signature box: the words in the cell beside it when there are any; otherwise the nearest line above it (from just over its bottom to a little over its
  * top) with words over the box, joined with the line right above that when the label is split over two lines. A run
  * that spans far past the box is not its label. `row` is every line from the box up to about one line over the label,
  * at full width, so words beside or between the label's lines (for example an "Account Modification" heading) can rule
@@ -60,7 +101,10 @@ export function signatureFieldLabel(
   rect: WidgetRect
 ): SignatureFieldLabel | undefined {
   // Top of the page first, as textLines returns them.
-  const band = textLines(items).filter(
+  const lines = textLines(items),
+    left = besideLabel(lines, rect),
+    leftText = tidy(left.map(line => lineText(line.items)).join(' '));
+  const band = lines.filter(
     line => line.y >= rect.y + labelGapMin && line.y <= rect.y + Math.max(rect.height, 0) + labelGapAboveTop
   );
   const above = band
@@ -69,6 +113,16 @@ export function signatureFieldLabel(
     // Nearest first.
     .sort((left, right) => left.line.y - right.line.y);
   const [nearest, next] = above;
+  if (leftText) {
+    const top = Math.max(...left.map(line => line.y)),
+      row = tidy(
+        lines
+          .filter(line => line.y >= rect.y - sameLine && line.y <= top + splitLineGap)
+          .map(line => lineText(line.items))
+          .join(' ')
+      );
+    return {label: leftText.slice(0, 300), row: row.slice(0, 500)};
+  }
   if (!nearest) return;
   const used = next && next.line.y - nearest.line.y <= splitLineGap ? [next, nearest] : [nearest],
     labelTop = Math.max(...used.map(entry => entry.line.y)),

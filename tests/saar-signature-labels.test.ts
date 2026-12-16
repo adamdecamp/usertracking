@@ -52,6 +52,33 @@ test('the label is the nearest printed line above the box, joined when it is spl
   );
 });
 
+test('a label printed in the cell beside the box wins over the line above, which belongs to the block before', () => {
+  const items = [
+    // The block above: its label runs over this box's top.
+    run('22. DIGITAL SIGNATURE OF XYZ PROGRAM MANAGER (Or Delegate)', 22, 598, 262),
+    // This box's own label, in the cell to its left, with pdf.js splitting "ISSM/O" into touching runs.
+    run('23. SIGNATURE OF', 22, 569, 74),
+    run('XYZ', 35, 559, 12),
+    run('I', 50, 559, 2),
+    run('SSM/O', 52, 559, 26),
+    // The next cell on the same line, right of the box.
+    run('24. ORGANIZATION/DEPARTMENT', 265, 570, 124),
+    // A cell further left on a label line that runs into the box.
+    run('20. SECURITY MANAGER EMAIL', 23, 634, 130),
+    run('21. ORGANIZATION', 266, 634, 75),
+    run('SECURITY MANAGER', 344, 634, 84),
+    run('DIGITAL SIGNATURE', 266, 624, 81)
+  ];
+  assert.equal(
+    signatureFieldLabel(items, {x: 102, y: 547, width: 150, height: 30})?.label,
+    '23. SIGNATURE OF XYZ ISSM/O'
+  );
+  assert.equal(
+    signatureFieldLabel(items, {x: 352, y: 611, width: 230, height: 22})?.label,
+    '21. ORGANIZATION SECURITY MANAGER DIGITAL SIGNATURE'
+  );
+});
+
 test('a Part IV column is read from the label; modification and revalidation rows are neither column', () => {
   const header = [
     run('User Name', 20, 314),
