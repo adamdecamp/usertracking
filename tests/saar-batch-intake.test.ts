@@ -23,6 +23,7 @@ import {createSaarRequest, type SaarRequest} from '../app/domain/saar-requests.t
 import type {OrganizationContact} from '../app/domain/organization-contacts.ts';
 import type {SaarFieldMap} from '../app/domain/saar-stages.ts';
 import {elementAt} from './support/defined.ts';
+import {oneSaarTemplate} from './support/saar-templates.ts';
 
 const actor = 'Synthetic Operator',
   at = '2026-12-02T10:00:00.000Z';
@@ -42,6 +43,7 @@ const map: SaarFieldMap = {
   isso: names[4],
   accountCreated: names[5]
 };
+const templates = oneSaarTemplate(map);
 const approved = names.slice(0, 5);
 
 async function saar(person: {name: string; organization: string; email: string}, signed: readonly string[] = approved) {
@@ -140,7 +142,7 @@ test('a batch of received SAARs is read for review; repeats, open requests and u
       },
       {name: 'notes.pdf', bytes: new Uint8Array([1, 2, 3])}
     ],
-    map,
+    templates,
     {...context, requests: [open]}
   );
   assert.deepEqual(
@@ -166,7 +168,7 @@ test('a batch of received SAARs is read for review; repeats, open requests and u
   await assert.rejects(
     readReceivedSaarBatch(
       Array.from({length: maxReceivedSaarBatch + 1}, () => ({name: 'x.pdf', bytes: rivera})),
-      map,
+      templates,
       {...context, requests: []}
     ),
     /up to 50 SAARs/
@@ -189,7 +191,7 @@ test('starting a batch saves each request before the next and skips rows the ope
         bytes: await saar({name: 'Park, Lena', organization: 'Partner Org', email: 'lena.park@example.test'})
       }
     ],
-    map,
+    templates,
     {...context, requests: []}
   );
   const third = elementAt(rows, 2);
@@ -199,7 +201,7 @@ test('starting a batch saves each request before the next and skips rows the ope
   };
   const {send} = launcher(),
     saves: string[] = [];
-  const result = await startReceivedSaarBatch(send, rows, map, [], {
+  const result = await startReceivedSaarBatch(send, rows, [], {
     newId,
     now: () => at,
     actor,
@@ -419,7 +421,7 @@ test('SAAR Requests takes several received SAARs at once and offers one account-
   const list = readSource(new URL('../app/components/SaarRequests.tsx', import.meta.url), 'utf8');
   assert.match(
     list,
-    /aria-label="Start from Received SAAR" disabled=\{busy\|\|!map\} multiple hidden onChange=\{event=>pickReceivedFiles\(event\.target\.files\)\}/
+    /aria-label="Start from Received SAAR" disabled=\{busy\|\|!templates\} multiple hidden onChange=\{event=>pickReceivedFiles\(event\.target\.files\)\}/
   );
   assert.match(
     list,
@@ -427,11 +429,11 @@ test('SAAR Requests takes several received SAARs at once and offers one account-
     'one file still opens the single form'
   );
   assert.match(list, /\{canWrite&&receivedBatch&&<SaarBatchIntake /);
-  assert.match(list, /\{canWrite&&send&&map&&!receivedBatch&&<SaarAccountCreationDrafts /);
+  assert.match(list, /\{canWrite&&send&&templates&&!receivedBatch&&<SaarAccountCreationDrafts /);
   const drafts = readSource(new URL('../app/components/SaarAccountCreationDrafts.tsx', import.meta.url), 'utf8');
   assert.match(
     drafts,
-    /openAccountCreationDraft\(send,batch\.requests,address,systemName,map\.accountCreated,followUp\)/
+    /maps\.push\(\(await requestSaarTemplate\(send,request,templates\)\)\?\.map\);const fieldName=sharedAccountCreatedField\(maps\);const\{receipt,attachments\}=await openAccountCreationDraft\(send,batch\.requests,address,systemName,fieldName,followUp\)/
   );
   assert.match(
     drafts,

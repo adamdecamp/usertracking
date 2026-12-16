@@ -14,6 +14,13 @@ import {
   type SaarFieldMap,
   type SaarStageKey
 } from '../domain/saar-stages.ts';
+import {
+  defaultSaarTemplate,
+  matchSaarTemplate,
+  saarTemplateLabel,
+  type SaarTemplate,
+  type SaarTemplateSet
+} from '../domain/saar-templates.ts';
 import {decodeOperationReceipt} from '../infrastructure/portable-contracts.ts';
 import {decodeJsonResponse} from '../infrastructure/runtime-decoders.ts';
 import {readSaarFormFields, readSaarSignatureFields, type SaarFormFields} from '../saar-form-utils.ts';
@@ -118,7 +125,7 @@ export function saarDraftMessage(request: SaarRequest, stage: SaarStageKey, syst
 }
 
 /**
- * Opens an Outlook draft for one stage. The first draft attaches the system's blank DD 2875; later drafts attach the
+ * Opens an Outlook draft for one stage. The first draft attaches the system's default blank DD 2875; later drafts attach the
  * latest stored copy, so each signer receives the earlier signatures. RAPTOR never sends the message.
  */
 export async function openSaarDraft(
@@ -160,15 +167,37 @@ export type ReturnedSaarCopy = {
   signedFieldNames: string[];
   formFieldOrder: string[];
   email?: string;
+  /** The signature map of the template this copy matched; its stages are read with it. */
+  map: SaarFieldMap;
+  /** The matched template. */
+  template: {id: string; label: string; filename: string};
+  /** True when the system keeps more than one template, so confirmations name the one used. */
+  severalTemplates: boolean;
 };
+
+/** "; read with template …" for audit lines when the system keeps more than one template, else nothing. */
+export const saarTemplateAudit = (copy: ReturnedSaarCopy) =>
+  copy.severalTemplates ? `; read with template ${copy.template.label} (Template\\${copy.template.filename})` : '';
+
+/** " It was read with template …." for confirmations when the system keeps more than one template, else nothing. */
+export const saarTemplateMessage = (copy: ReturnedSaarCopy) =>
+  copy.severalTemplates ? ` It was read with template ${copy.template.label}.` : '';
+
+/** A PDF that is none of the system's DD 2875 templates. */
+export class SaarFormMismatchError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SaarFormMismatchError';
+  }
+}
 
 /** Reads a returned copy: which signature fields are signed and whose SAAR it is. Refuses a different form or person. */
 export async function readReturnedSaarCopy(
   bytes: Uint8Array,
-  map: SaarFieldMap,
+  templates: SaarTemplateSet,
   request: SaarRequest
 ): Promise<ReturnedSaarCopy> {
-  const {copy} = await readSaarCopyForm(bytes, map);
+  const {copy} = await readSaarCopyForm(bytes, templates);
   if (copy.email && copy.email !== lower(request.person.email))
     throw new Error(
       `This SAAR is for ${copy.email}, not ${request.person.email}. Choose the copy for ${saarRequestLabel(request)}.`
@@ -176,29 +205,48 @@ export async function readReturnedSaarCopy(
   return copy;
 }
 
-/** Reads any SAAR PDF against this system's form map: its signature fields, which are signed, and the person fields it holds. */
+/**
+ * Reads any SAAR PDF against this system's DD 2875 templates: which template it is, its signature fields, which are
+ * signed, and the person fields it holds. A PDF that matches no template, or more than one that would read its stages
+ * differently, is refused; RAPTOR never guesses.
+ */
 export async function readSaarCopyForm(
   bytes: Uint8Array,
-  map: SaarFieldMap
-): Promise<{copy: ReturnedSaarCopy; form?: SaarFormFields}> {
+  templates: SaarTemplateSet
+): Promise<{copy: ReturnedSaarCopy; form?: SaarFormFields; template: SaarTemplate; map: SaarFieldMap}> {
   if (!bytes.length || bytes.length > 25 * 1024 * 1024) throw new Error('Choose a signed SAAR PDF of up to 25 MB.');
+  if (!templates.templates.length)
+    throw new Error("Set up this system's DD 2875 form in System Tools > DD 2875 Form first.");
   const fields = await readSaarSignatureFields(bytes),
     names = fields.map(field => field.name),
-    missing = Object.values(map).filter((name): name is string => !!name && !names.includes(name));
-  if (missing.length)
-    throw new Error(
-      `This PDF is not this system's DD 2875: it has no signature field named ${missing.map(name => `"${name}"`).join(', ')}.`
+    match = matchSaarTemplate(names, templates.templates, templates.defaultId);
+  if ('problem' in match) {
+    if (match.problem === 'ambiguous')
+      throw new Error(
+        `This PDF matches more than one DD 2875 template (${match.labels.join(', ')}), and RAPTOR will not guess. Ask for the copy as returned, or fix the templates.`
+      );
+    throw new SaarFormMismatchError(
+      `This PDF does not match any of this system's DD 2875 templates (${match.missing
+        .map(item => `${item.label}: missing ${item.names.map(name => `"${name}"`).join(', ')}`)
+        .join('; ')}). Add its blank form in System Tools > DD 2875 Form.`
     );
-  const form = await readSaarFormFields(bytes).catch(() => undefined),
+  }
+  const {template} = match,
+    form = await readSaarFormFields(bytes).catch(() => undefined),
     email = form?.email?.trim().toLowerCase();
   return {
     copy: {
       bytes,
       signedFieldNames: fields.filter(field => field.signed).map(field => field.name),
       formFieldOrder: names,
-      ...(email ? {email} : {})
+      ...(email ? {email} : {}),
+      map: template.map,
+      template: {id: template.id, label: saarTemplateLabel(template), filename: template.filename},
+      severalTemplates: templates.templates.length > 1
     },
-    ...(form ? {form} : {})
+    ...(form ? {form} : {}),
+    template,
+    map: template.map
   };
 }
 
@@ -207,14 +255,13 @@ export function withReturnedSaarCopy(
   request: SaarRequest,
   copy: {filename: string; sha256: string; size?: number},
   read: ReturnedSaarCopy,
-  map: SaarFieldMap,
   at: string,
   by: string,
   ingested?: {evidence: string; userId: string}
 ): SaarRequest {
   if (request.status !== 'open') throw new Error('Only an open SAAR request takes returned copies.');
-  const signedStages = signedSaarStages(map, read.signedFieldNames, read.formFieldOrder),
-    stage = nextSaarStage(map, read.signedFieldNames, read.formFieldOrder);
+  const signedStages = signedSaarStages(read.map, read.signedFieldNames, read.formFieldOrder),
+    stage = nextSaarStage(read.map, read.signedFieldNames, read.formFieldOrder);
   return {
     ...request,
     ...(ingested && !request.userId ? {userId: ingested.userId} : {}),
@@ -269,4 +316,35 @@ export async function storeSaarCopy(
     return {filename: record.filename, sha256};
   });
   return {filename: stored.filename, sha256: stored.sha256, size: bytes.length};
+}
+
+/** The template each request's latest copy matched, by copy and template set, so a copy is read once per session. */
+const requestTemplates = new Map<string, string | null>();
+
+/**
+ * The template a request is on: the one its latest stored copy matches, or the default when no copy has come back.
+ * Undefined when the copy cannot be read or matches no single template.
+ */
+export async function requestSaarTemplate(
+  send: SaarFormRequest,
+  request: SaarRequest,
+  templates: SaarTemplateSet
+): Promise<SaarTemplate | undefined> {
+  const latest = request.copies.at(-1);
+  if (!latest) return defaultSaarTemplate(templates);
+  const key = `${latest.sha256}|${templates.templates.map(item => `${item.id}:${item.sha256}`).join(',')}`;
+  if (!requestTemplates.has(key)) {
+    try {
+      const names = (await readSaarSignatureFields(await readSaarCopy(send, request, latest.filename))).map(
+        field => field.name
+      );
+      const match = matchSaarTemplate(names, templates.templates, templates.defaultId);
+      requestTemplates.set(key, 'template' in match ? match.template.id : null);
+    } catch {
+      // A copy that cannot be read now (for example while the launcher is busy) is tried again next time.
+      return undefined;
+    }
+  }
+  const id = requestTemplates.get(key);
+  return templates.templates.find(template => template.id === id);
 }

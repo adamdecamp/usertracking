@@ -1,11 +1,14 @@
 'use client';
 
-import {useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import type {SaarFormRequest} from '../application/saar-form-setup';
 import {
   openSaarDraft,
   readReturnedSaarCopy,
   readSaarCopy,
+  requestSaarTemplate,
+  saarTemplateAudit,
+  saarTemplateMessage,
   storeSaarCopy,
   suggestedSaarRecipient,
   withReturnedSaarCopy,
@@ -19,15 +22,16 @@ import {
   saarRequestLabel,
   type SaarRequest
 } from '../domain/saar-requests';
-import {saarStageKeys, saarStageLabels, type SaarFieldMap, type SaarStageKey} from '../domain/saar-stages';
+import {saarStageKeys, saarStageLabels, type SaarStageKey} from '../domain/saar-stages';
+import {defaultSaarTemplate, type SaarTemplate, type SaarTemplateSet} from '../domain/saar-templates';
 
 const failure = (caught: unknown, fallback: string) => (caught instanceof Error ? caught.message : fallback);
 
 export type SaarRequestActionsProps = {
   request: SaarRequest;
   send: SaarFormRequest;
-  /** The system's DD 2875 signature map; absent until the form is set up in System Tools. */
-  map?: SaarFieldMap | undefined;
+  /** The system's DD 2875 templates; absent until one is set up in System Tools. */
+  templates?: SaarTemplateSet | undefined;
   contacts: readonly OrganizationContact[];
   /** Organizations whose users are not emailed directly; the requester stage suggests the group email. */
   noticePolicies?: readonly OrganizationNoticePolicy[] | undefined;
@@ -46,7 +50,7 @@ export type SaarRequestActionsProps = {
 export function SaarRequestActions({
   request,
   send,
-  map,
+  templates,
   contacts,
   noticePolicies = [],
   systemName,
@@ -69,6 +73,25 @@ export function SaarRequestActions({
     setStage(waiting);
     setTo(suggestedSaarRecipient(request, waiting, contacts, systemOrganization, noticePolicies));
   }
+  // The request's signature map: from the template its latest copy matches, or the default before any copy is back.
+  const latestSha = request.copies.at(-1)?.sha256,
+    [resolved, setResolved] = useState<{key: string; template?: SaarTemplate | undefined}>(),
+    latest = useRef({send, request});
+  useEffect(() => {
+    latest.current = {send, request};
+  });
+  useEffect(() => {
+    let active = true;
+    if (!templates) return;
+    const key = latestSha ?? '';
+    void requestSaarTemplate(latest.current.send, latest.current.request, templates).then(template => {
+      if (active) setResolved({key, template});
+    });
+    return () => {
+      active = false;
+    };
+  }, [latestSha, templates]);
+  const map = templates && resolved?.key === (latestSha ?? '') ? resolved.template?.map : undefined;
   const input = useRef<HTMLInputElement>(null),
     label = saarRequestLabel(request),
     followUp = !!firstSaarDraftForStage(request, stage),
@@ -98,10 +121,15 @@ export function SaarRequestActions({
   };
   const draft = () =>
     run(async () => {
-      if (!map) throw new Error("Set up this system's DD 2875 form in System Tools > DD 2875 Form first.");
-      const receipt = await openSaarDraft(send, request, stage, to, systemName, map[stage]),
+      if (!templates) throw new Error("Set up this system's DD 2875 form in System Tools > DD 2875 Form first.");
+      // A field name is given only when the request's template is known; the attached blank is always the default.
+      const receipt = await openSaarDraft(send, request, stage, to, systemName, map?.[stage]),
         at = now().toISOString(),
-        attached = request.copies.at(-1) ? `copy ${request.copies.at(-1)!.filename}` : 'the blank DD 2875';
+        latestCopy = request.copies.at(-1),
+        blank = defaultSaarTemplate(templates),
+        attached = latestCopy
+          ? `copy ${latestCopy.filename}`
+          : `the blank DD 2875${blank ? ` (Template\\${blank.filename})` : ''}`;
       await onChange(
         withSaarDraft(request, stage, to, at, actor),
         `SAAR DRAFT PREPARED: ${label}; ${saarStageLabels[stage]}${followUp ? '; follow-up' : ''}; to ${to.trim().toLowerCase()}; attached ${attached}${receipt.operationId ? `; operation ${receipt.operationId}` : ''}`
@@ -112,11 +140,11 @@ export function SaarRequestActions({
     if (input.current) input.current.value = '';
     if (!file) return;
     void run(async () => {
-      if (!map) throw new Error("Set up this system's DD 2875 form in System Tools > DD 2875 Form first.");
-      const read = await readReturnedSaarCopy(new Uint8Array(await file.arrayBuffer()), map, request),
+      if (!templates) throw new Error("Set up this system's DD 2875 form in System Tools > DD 2875 Form first.");
+      const read = await readReturnedSaarCopy(new Uint8Array(await file.arrayBuffer()), templates, request),
         stored = await storeSaarCopy(send, request, read.bytes),
         at = now().toISOString(),
-        next = withReturnedSaarCopy(request, stored, read, map, at, actor);
+        next = withReturnedSaarCopy(request, stored, read, at, actor);
       const signed =
         next.copies
           .at(-1)!
@@ -125,9 +153,9 @@ export function SaarRequestActions({
       const waitingNow = next.stage === 'complete' ? 'ready to close out' : `waiting on ${saarStageLabels[next.stage]}`;
       await onChange(
         next,
-        `SAAR COPY ADDED: ${label}; ${file.name.slice(0, 120)} stored as ${stored.filename}; SHA-256 ${stored.sha256}; signed: ${signed}; now ${waitingNow}`
+        `SAAR COPY ADDED: ${label}; ${file.name.slice(0, 120)} stored as ${stored.filename}; SHA-256 ${stored.sha256}; signed: ${signed}; now ${waitingNow}${saarTemplateAudit(read)}`
       );
-      return `${file.name} is stored as copy ${stored.filename}. Signed: ${signed}. The request is ${waitingNow}.`;
+      return `${file.name} is stored as copy ${stored.filename}. Signed: ${signed}. The request is ${waitingNow}.${saarTemplateMessage(read)}`;
     });
   };
   const view = (filename: string) =>

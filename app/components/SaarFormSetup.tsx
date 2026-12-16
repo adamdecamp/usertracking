@@ -3,9 +3,10 @@
 import {useEffect, useRef, useState} from 'react';
 import {
   analyzeSaarForm,
-  readSaarFormStatus,
+  readSaarTemplateStatus,
   saarFormLimit,
   saveSaarForm,
+  setSaarDefaultTemplate,
   type SaarFormAnalysis,
   type SaarFormRequest
 } from '../application/saar-form-setup';
@@ -17,13 +18,21 @@ import {
   saarStageOrder,
   type SaarFieldMap
 } from '../domain/saar-stages';
-import type {SaarFormStatus} from '../infrastructure/saar-form-contract';
+import {saarTemplateLabel, type StoredSaarTemplate} from '../domain/saar-templates';
+import type {SaarTemplatesStatus} from '../infrastructure/saar-form-contract';
 
 const failure = (caught: unknown, fallback: string) => (caught instanceof Error ? caught.message : fallback);
+/** Template rows in the launcher's order: the first template, then rev2, rev3 and on. */
+const templateOrder = (id: string) => (id === 'blank' ? 0 : Number(id.slice(3)));
+
+/** What the chosen PDF is for: a new template, or replacing one that is stored. */
+type Target = {kind: 'add'} | {kind: 'replace'; id: string; name: string; label: string; isDefault: boolean};
 
 /**
- * System Tools > DD 2875 Form. The operator chooses the official blank DD 2875 and confirms which signature field
- * belongs to each stage; RAPTOR keeps both in the system's Template folder. Read-Only Access sees the status only.
+ * System Tools > DD 2875 Form. A system keeps one or more blank DD 2875 templates, for example the current revision and
+ * the one being phased out, each with the signature field chosen for every stage; RAPTOR keeps them in the system's
+ * Template folder. New requests attach the default template; returned copies on any stored template are recognized.
+ * Read-Only Access sees the list only.
  */
 export function SaarFormSetup({
   systemId,
@@ -34,13 +43,16 @@ export function SaarFormSetup({
   request?: SaarFormRequest | undefined;
   canWrite: boolean;
 }) {
-  const [status, setStatus] = useState<SaarFormStatus>(),
-    [chosen, setChosen] = useState<{name: string; bytes: Uint8Array; analysis: SaarFormAnalysis}>(),
+  const [status, setStatus] = useState<SaarTemplatesStatus>(),
+    [chosen, setChosen] = useState<{name: string; bytes: Uint8Array; analysis: SaarFormAnalysis; target: Target}>(),
     [map, setMap] = useState<SaarFieldMap>({}),
+    [label, setLabel] = useState(''),
+    [makeDefault, setMakeDefault] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [message, setMessage] = useState('');
   const input = useRef<HTMLInputElement>(null),
+    pending = useRef<Target>({kind: 'add'}),
     latest = useRef(request);
   useEffect(() => {
     latest.current = request;
@@ -52,7 +64,7 @@ export function SaarFormSetup({
       setError("Map this system's folder in RAPTOR to set up its DD 2875 form.");
       return;
     }
-    readSaarFormStatus(current).then(
+    readSaarTemplateStatus(current).then(
       value => {
         if (active) setStatus(value);
       },
@@ -64,6 +76,10 @@ export function SaarFormSetup({
       active = false;
     };
   }, [systemId]);
+  const pick = (target: Target) => {
+    pending.current = target;
+    input.current?.click();
+  };
   const choose = async (file: File | undefined) => {
     setError('');
     setMessage('');
@@ -76,9 +92,12 @@ export function SaarFormSetup({
     setBusy(true);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer()),
-        analysis = await analyzeSaarForm(bytes);
-      setChosen({name: file.name, bytes, analysis});
+        analysis = await analyzeSaarForm(bytes),
+        target = pending.current;
+      setChosen({name: file.name, bytes, analysis, target});
       setMap(analysis.suggested);
+      setLabel(target.kind === 'replace' ? target.label : '');
+      setMakeDefault(false);
     } catch (caught) {
       setError(failure(caught, 'The PDF could not be read.'));
     } finally {
@@ -86,59 +105,127 @@ export function SaarFormSetup({
       if (input.current) input.current.value = '';
     }
   };
+  const templates = status?.templates ?? [],
+    problems = status?.problems ?? [];
   const save = async () => {
     if (!chosen || !request) return;
     setBusy(true);
     setError('');
     try {
-      const next = await saveSaarForm(request, chosen.bytes, map);
+      const {target} = chosen,
+        next = await saveSaarForm(request, chosen.bytes, map, {
+          label,
+          ...(target.kind === 'replace' ? {id: target.id} : {}),
+          makeDefault
+        });
       setStatus(next);
       setChosen(undefined);
-      setMessage(`${chosen.name} is now this system's DD 2875 form.`);
+      setMessage(
+        target.kind === 'replace'
+          ? `${target.name} now uses ${chosen.name}.${makeDefault ? ' New requests attach it.' : ''}`
+          : templates.length
+            ? `${chosen.name} is added as a DD 2875 template.${makeDefault ? ' New requests attach it.' : ''}`
+            : `${chosen.name} is now this system's DD 2875 form.`
+      );
     } catch (caught) {
       setError(failure(caught, 'The DD 2875 form could not be saved.'));
     } finally {
       setBusy(false);
     }
   };
+  const chooseDefault = async (template: StoredSaarTemplate) => {
+    if (!request) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      setStatus(await setSaarDefaultTemplate(request, template.id));
+      setMessage(`New requests now attach ${saarTemplateLabel(template)}.`);
+    } catch (caught) {
+      setError(failure(caught, 'The default DD 2875 template could not be changed.'));
+    } finally {
+      setBusy(false);
+    }
+  };
   const fieldNames = chosen?.analysis.fields.map(field => field.name) ?? [],
-    problems = chosen ? saarFieldMapProblems(map, fieldNames) : [];
+    mapProblems = chosen ? saarFieldMapProblems(map, fieldNames) : [];
+  const rows = [
+    ...templates.map(template => ({id: template.id, template})),
+    ...problems
+      .filter(problem => !templates.some(template => template.id === problem.id))
+      .filter((problem, index, all) => all.findIndex(item => item.id === problem.id) === index)
+      .map(problem => ({id: problem.id, template: undefined}))
+  ].sort((left, right) => templateOrder(left.id) - templateOrder(right.id));
+  const offerDefault =
+    !!chosen && templates.length > 0 && !(chosen.target.kind === 'replace' && chosen.target.isDefault);
   return (
     <section className="saar-form-setup" aria-label="DD 2875 Form">
       <p className="eyebrow">System Tools</p>
       <h2>DD 2875 Form</h2>
       <p className="hint">
-        RAPTOR attaches this blank DD 2875 to the first draft of a SAAR request, checks that returned copies are this
-        form, and tracks each signature stage from the signature field chosen for it. Use the current official form.
-        Signers still sign in their own PDF reader; RAPTOR never signs.
+        RAPTOR attaches the default template to the first draft of every new SAAR request. Returned, received and filed
+        SAARs are recognized on any template stored here, and each one&apos;s signature stages are read with that
+        template&apos;s fields. While you move to a new revision, keep the old form stored as long as old-format
+        requests are still coming in. Signers still sign in their own PDF reader; RAPTOR never signs.
       </p>
-      {status?.configured && (
-        <div className="audit-summary">
-          <span>
-            <b>Set Up</b>Template\{status.filename}
-          </span>
-          <span>
-            <b>{new Date(status.saved).toLocaleString()}</b>Saved
-          </span>
-          <span>
-            <b>{status.sha256.slice(0, 12)}…</b>SHA-256
-          </span>
-        </div>
-      )}
-      {status?.configured && (
-        <ul className="saar-stage-map">
-          {saarStageKeys.map(stage => (
-            <li key={stage}>
-              <b>{saarStageLabels[stage]}</b> <span>{status.map[stage] ?? 'Not on this form'}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {status && !status.configured && (
-        <p className={status.problem ? 'restore-warning' : 'hint'} role={status.problem ? 'alert' : undefined}>
-          {status.problem ?? 'No DD 2875 form is set up for this system yet.'}
-        </p>
-      )}
+      {status && !rows.length && <p className="hint">No DD 2875 form is set up for this system yet.</p>}
+      {rows.map(({id, template}) => {
+        const rowProblems = problems.filter(problem => problem.id === id),
+          filename = template?.filename ?? rowProblems[0]?.filename ?? '',
+          name = template ? saarTemplateLabel(template) : filename,
+          isDefault = !!template && status?.defaultId === template.id;
+        return (
+          <div key={id} className="saar-template">
+            <h3>
+              {name}
+              {isDefault ? ' (Default)' : ''}
+            </h3>
+            {template && (
+              <div className="audit-summary">
+                <span>
+                  <b>{isDefault ? 'Default' : 'Stored'}</b>Template\{template.filename}
+                </span>
+                <span>
+                  <b>{new Date(template.saved).toLocaleString()}</b>Saved
+                </span>
+                <span>
+                  <b>{template.sha256.slice(0, 12)}…</b>SHA-256
+                </span>
+              </div>
+            )}
+            {template && (
+              <ul className="saar-stage-map">
+                {saarStageKeys.map(stage => (
+                  <li key={stage}>
+                    <b>{saarStageLabels[stage]}</b> <span>{template.map[stage] ?? 'Not on this form'}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {rowProblems.map(problem => (
+              <p key={problem.problem} className="restore-warning" role="alert">
+                Template\{problem.filename}: {problem.problem}
+              </p>
+            ))}
+            {canWrite && request && (
+              <span className="directory-actions">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => pick({kind: 'replace', id, name, label: template?.label ?? '', isDefault})}
+                >
+                  Replace…
+                </button>
+                {template && !isDefault && (
+                  <button type="button" disabled={busy} onClick={() => void chooseDefault(template)}>
+                    Make Default
+                  </button>
+                )}
+              </span>
+            )}
+          </div>
+        );
+      })}
       {message && (
         <p className="hint" role="status">
           {message}
@@ -161,18 +248,35 @@ export function SaarFormSetup({
               onChange={event => void choose(event.target.files?.[0])}
               hidden
             />
-            <button type="button" disabled={busy} onClick={() => input.current?.click()}>
-              {busy && !chosen ? 'Reading…' : status?.configured ? 'Replace Blank DD 2875…' : 'Choose Blank DD 2875…'}
+            <button type="button" disabled={busy} onClick={() => pick({kind: 'add'})}>
+              {busy && !chosen ? 'Reading…' : 'Add Blank DD 2875…'}
             </button>
           </div>
           {chosen && (
             <>
               <h3>Signature Fields in {chosen.name}</h3>
+              {chosen.target.kind === 'replace' && (
+                <p className="hint">
+                  This replaces {chosen.target.name} only. Copies already added keep the stages recorded for them;
+                  copies of open requests on this template that come back later are read with the fields chosen here.
+                </p>
+              )}
               <p className="hint">
                 Choose the signature field each stage signs. Suggestions come from your form&apos;s field names; check
                 each one against the form. Signing order follows the form, with Part IV last.
               </p>
               <div className="form-grid">
+                <label>
+                  <span>Label</span>
+                  <input
+                    type="text"
+                    aria-label="Template Label"
+                    placeholder="For example, Current revision"
+                    value={label}
+                    maxLength={80}
+                    onChange={event => setLabel(event.target.value)}
+                  />
+                </label>
                 {saarStageKeys.map(stage => (
                   <label key={stage}>
                     <span>{saarStageLabels[stage]}</span>
@@ -192,7 +296,17 @@ export function SaarFormSetup({
                   </label>
                 ))}
               </div>
-              {problems.length === 0 && (
+              {offerDefault && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={makeDefault}
+                    onChange={event => setMakeDefault(event.target.checked)}
+                  />{' '}
+                  Use for New Requests
+                </label>
+              )}
+              {mapProblems.length === 0 && (
                 <p className="hint">
                   Signing order on this form:{' '}
                   {saarStageOrder(map, fieldNames)
@@ -201,9 +315,9 @@ export function SaarFormSetup({
                   .
                 </p>
               )}
-              {problems.length > 0 && (
+              {mapProblems.length > 0 && (
                 <ul className="hint">
-                  {problems.map(problem => (
+                  {mapProblems.map(problem => (
                     <li key={problem}>{problem}</li>
                   ))}
                 </ul>
@@ -215,7 +329,7 @@ export function SaarFormSetup({
                 <button
                   type="button"
                   className="primary"
-                  disabled={busy || problems.length > 0}
+                  disabled={busy || mapProblems.length > 0}
                   onClick={() => void save()}
                 >
                   {busy ? 'Saving…' : 'Save DD 2875 Form'}

@@ -1,11 +1,19 @@
 import {sha256Bytes} from '../backup-utils.ts';
 import {saarRequestLabel, type SaarRequest} from '../domain/saar-requests.ts';
-import {saarStageLabels, type SaarFieldMap} from '../domain/saar-stages.ts';
+import {saarStageLabels} from '../domain/saar-stages.ts';
+import type {SaarTemplateSet} from '../domain/saar-templates.ts';
 import type {Artifact, UserRecord} from '../domain/tracker-models.ts';
 import {inspectEvidenceBytes} from '../evidence-validation.ts';
 import {canonicalArtifactKind} from '../filename-utils.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
-import {readReturnedSaarCopy, storeSaarCopy, withReturnedSaarCopy} from './saar-routing.ts';
+import {
+  readReturnedSaarCopy,
+  SaarFormMismatchError,
+  saarTemplateAudit,
+  saarTemplateMessage,
+  storeSaarCopy,
+  withReturnedSaarCopy
+} from './saar-routing.ts';
 
 /** An ingested SAAR that may belong to an open request: filed on the request's person after the request started. */
 export type IngestedSaarCandidate = {
@@ -72,14 +80,14 @@ export function ingestedSaarCandidates(
 export type IngestLinkResult = {request: SaarRequest; audit: string; message: string};
 
 /**
- * Links one ingested SAAR to its request: reads the filed evidence, checks it is the hash Sync recorded, that it is this
- * system's form and this person's SAAR, keeps a copy with the request, and moves the request to the first unsigned stage.
+ * Links one ingested SAAR to its request: reads the filed evidence, checks it is the hash Sync recorded, that it is one
+ * of this system's DD 2875 templates and this person's SAAR, keeps a copy with the request, and moves the request to the first unsigned stage.
  */
 export async function linkIngestedSaar(
   send: SaarFormRequest,
   request: SaarRequest,
   candidate: IngestedSaarCandidate,
-  map: SaarFieldMap,
+  templates: SaarTemplateSet,
   readEvidence: (path: string, name: string) => Promise<Uint8Array>,
   at: string,
   by: string
@@ -97,9 +105,9 @@ export async function linkIngestedSaar(
       `${artifact.filename} could not be opened: ${caught instanceof Error ? caught.message : 'it is not a PDF or a ZIP with one PDF.'}`
     );
   }
-  const read = await readReturnedSaarCopy(bytes, map, request),
+  const read = await readReturnedSaarCopy(bytes, templates, request),
     stored = await storeSaarCopy(send, request, bytes);
-  const next = withReturnedSaarCopy(request, stored, read, map, at, by, {
+  const next = withReturnedSaarCopy(request, stored, read, at, by, {
     evidence: artifact.filename,
     userId: candidate.userId
   });
@@ -111,8 +119,8 @@ export async function linkIngestedSaar(
     now = next.stage === 'complete' ? 'ready to close out' : `waiting on ${saarStageLabels[next.stage]}`;
   return {
     request: next,
-    audit: `SAAR INGESTED LINKED: ${saarRequestLabel(next)}; ${artifact.filename.slice(0, 180)} stored as ${stored.filename}; SHA-256 ${stored.sha256}; signed: ${signed}; now ${now}`,
-    message: `${artifact.filename} was linked to ${saarRequestLabel(next)}. Signed: ${signed}. The request is ${now}.`
+    audit: `SAAR INGESTED LINKED: ${saarRequestLabel(next)}; ${artifact.filename.slice(0, 180)} stored as ${stored.filename}; SHA-256 ${stored.sha256}; signed: ${signed}; now ${now}${saarTemplateAudit(read)}`,
+    message: `${artifact.filename} was linked to ${saarRequestLabel(next)}. Signed: ${signed}. The request is ${now}.${saarTemplateMessage(read)}`
   };
 }
 
@@ -122,7 +130,7 @@ export async function linkIngestedSaars(input: {
   requests: readonly SaarRequest[];
   users: readonly UserRecord[];
   systemId: string;
-  map: SaarFieldMap;
+  templates: SaarTemplateSet;
   readEvidence: (path: string, name: string) => Promise<Uint8Array>;
   now: () => Date;
   actor: string;
@@ -139,7 +147,7 @@ export async function linkIngestedSaars(input: {
         input.send,
         request,
         candidate,
-        input.map,
+        input.templates,
         input.readEvidence,
         input.now().toISOString(),
         input.actor
@@ -149,8 +157,9 @@ export async function linkIngestedSaars(input: {
       requests = next;
       linked.push(result.message);
     } catch (caught) {
+      // A filed SAAR on a form no template matches stays a candidate and is checked again each time; say how it stops.
       skipped.push(
-        `${candidate.artifact.filename}: ${caught instanceof Error ? caught.message : 'it could not be read.'}`
+        `${candidate.artifact.filename}: ${caught instanceof Error ? caught.message : 'it could not be read.'}${caught instanceof SaarFormMismatchError ? ' RAPTOR checks it again each time SAAR Requests opens; this message stops once its blank form is added and it is linked.' : ''}`
       );
     }
   }
