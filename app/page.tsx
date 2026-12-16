@@ -26,6 +26,11 @@ import {LiveProcessingStatus} from './components/LiveProcessingStatus';
 import {SidewaysScrollHint} from './components/SidewaysScrollHint';
 import {useProcessingStatus} from './components/useProcessingStatus';
 import {runEvidenceMoveBatches} from './application/evidence-move-batch';
+import {
+  leaseRenewFailureSuperseded,
+  leaseRenewGraceRemainingMs,
+  leaseRenewalFailureBlocks
+} from './application/lease-renewal';
 import {useRecoveryCenter} from './components/useRecoveryCenter';
 import {AccessModeGate, OperatorIdentityGate, SessionLock} from './components/SessionPanels';
 import {LastLogonNotice} from './components/LastLogonNotice';
@@ -379,6 +384,7 @@ import {
   browserSupportDirectory,
   currentActor,
   isPortableRoot,
+  leaseConfirmedAtMs,
   leaseHolderMessage,
   leaseRenewMs,
   manifestChecksumFilename,
@@ -653,6 +659,10 @@ export default function Home() {
   } = useProcessingStatus();
   const [sessionChangeSummary, setSessionChangeSummary] = useState<SessionChangeSummary>({state: 'unavailable'});
   const [storageHealth, setStorageHealth] = useState<Record<string, StorageHealth>>({});
+  // The last lease renewal that timed out or found the launcher busy, and the confirmed lease its grace period runs from.
+  const [leaseRenewFailure, setLeaseRenewFailure] = useState<{error: unknown; confirmedAt: number | undefined} | null>(
+    null
+  );
   const [reconciliationReportGenerating, setReconciliationReportGenerating] = useState(false),
     [reconciliationReportStatus, setReconciliationReportStatus] = useState(''),
     [reconciliationSavedAt, setReconciliationSavedAt] = useState(''),
@@ -856,6 +866,42 @@ export default function Home() {
     if (request) await clearLastResult(request, kind).catch(() => undefined);
     setLastResults(current => current && {...current, [kind]: null});
   }
+  // A renewal that timed out or found the launcher busy ends Full Access once the grace period after the last lease
+  // the launcher accepted runs out, so the page never claims Full Access after the launcher could have dropped it.
+  useEffect(() => {
+    if (!leaseRenewFailure || sessionState !== 'active' || accessMode !== 'full') return;
+    const systemId = trackerWindow().__activeSystemId,
+      root = rootFor(systemId);
+    if (!systemId || !root) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => {
+      // Sync and publication keep launcher requests running, which keeps the lease, as the renewal tick assumes.
+      // Check again shortly so Full Access still ends once they finish, even if no renewal answers.
+      if (syncInProgress.current || publicationBySystem.current.has(systemId)) {
+        timer = setTimeout(check, 1000);
+        return;
+      }
+      // A lease the launcher accepted since the failure (a later renewal, a renewal before a save, or a reconnect after
+      // a block or disconnect) supersedes it, so it never ends a later Full Access session.
+      if (leaseRenewFailureSuperseded(leaseRenewFailure.confirmedAt, leaseConfirmedAtMs(root, sessionId))) {
+        setLeaseRenewFailure(null);
+        return;
+      }
+      const remaining = leaseRenewGraceRemainingMs(leaseRenewFailure.confirmedAt, Date.now());
+      if (remaining > 0) {
+        timer = setTimeout(check, remaining);
+        return;
+      }
+      syncAbort.current?.abort();
+      void reportOperationalError('Full Access could not be renewed.', leaseRenewFailure.error, systemId, {
+        audit: false
+      }).then(reported => setSessionMessage(reported.message));
+      setLeaseRenewFailure(null);
+      setSessionState('blocked');
+    };
+    timer = setTimeout(check, leaseRenewGraceRemainingMs(leaseRenewFailure.confirmedAt, Date.now()));
+    return () => clearTimeout(timer);
+  }, [leaseRenewFailure, accessMode, sessionId, sessionState]);
   // The state values in this dependency list intentionally refresh the lease timer's backup snapshot.
   useEffect(() => {
     trackerWindow().__trackerSessionId = sessionId;
@@ -897,10 +943,17 @@ export default function Home() {
                 audit: false
               }
             );
-          }
+          } else setLeaseRenewFailure(null);
         })
         .catch(async error => {
           if (protectedOperationActive(systemId)) return;
+          // A renewal that timed out or found the launcher busy is retried on the next tick while the launcher still
+          // holds the lease; the launcher checks the lease again before every save.
+          const confirmedAt = leaseConfirmedAtMs(root, sessionId);
+          if (!leaseRenewalFailureBlocks(error, confirmedAt, Date.now())) {
+            setLeaseRenewFailure({error, confirmedAt});
+            return;
+          }
           syncAbort.current?.abort();
           const reported = await reportOperationalError('Full Access could not be renewed.', error, systemId, {
             audit: false

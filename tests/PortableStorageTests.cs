@@ -247,6 +247,122 @@ internal static class PortableStorageTests
         }
     }
 
+    private static string LeaseRequestWithOperation(TrackerContext context, string action, string operationId)
+    {
+        string authority = "localhost:" + context.E2EPort.ToString(CultureInfo.InvariantCulture);
+        return RawLauncherHeaders(
+            context,
+            "POST /api/storage/e2e-system/"
+                + action
+                + "?session=e2e-session HTTP/1.1\r\nHost: "
+                + authority
+                + "\r\nOrigin: http://"
+                + authority
+                + "\r\nX-RAPTOR-Session-Token: "
+                + context.E2ESessionToken
+                + "\r\nX-RAPTOR-Lease-Session: e2e-session\r\nX-Tracker-Operation-Id: "
+                + operationId
+                + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+    }
+
+    // A field renewal timed out because its operation receipt waited on the per-system root lock that a long storage
+    // operation held on a slow network share. Renewal must answer from the lease alone; acquisition and release keep
+    // their operation receipts.
+    private static void RunLeaseRequestsWhileRootLockHeld(TrackerContext context)
+    {
+        var storage = (PortableStorage)
+            typeof(TrackerContext)
+                .GetField("storage", BindingFlags.NonPublic | BindingFlags.Instance)
+                .GetValue(context);
+        object rootGate = typeof(PortableStorage)
+            .GetMethod("RootLock", BindingFlags.NonPublic | BindingFlags.Instance)
+            .Invoke(storage, new object[] { "e2e-system" });
+        var rootHeld = new ManualResetEvent(false);
+        var releaseRoot = new ManualResetEvent(false);
+        var rootThread = new Thread(
+            new ThreadStart(
+                delegate
+                {
+                    lock (rootGate)
+                    {
+                        rootHeld.Set();
+                        releaseRoot.WaitOne(30000);
+                    }
+                }
+            )
+        );
+        string renewId = "6d2f8a10-4c3b-4e7d-9a55-000000000001",
+            acquireId = "6d2f8a10-4c3b-4e7d-9a55-000000000002",
+            releaseId = "6d2f8a10-4c3b-4e7d-9a55-000000000003",
+            renewResponse = null;
+        bool leaseAnswered = false;
+        var leaseDone = new ManualResetEvent(false);
+        var leaseThread = new Thread(
+            new ThreadStart(
+                delegate
+                {
+                    try
+                    {
+                        renewResponse = LeaseRequestWithOperation(context, "lease-renew", renewId);
+                    }
+                    catch (Exception error)
+                    {
+                        renewResponse = error.ToString();
+                    }
+                    finally
+                    {
+                        leaseDone.Set();
+                    }
+                }
+            )
+        );
+        rootThread.Start();
+        try
+        {
+            Assert(rootHeld.WaitOne(5000), "The lease test must hold the per-system root lock.");
+            leaseThread.Start();
+            leaseAnswered = leaseDone.WaitOne(3000);
+        }
+        finally
+        {
+            releaseRoot.Set();
+            rootThread.Join(10000);
+            leaseThread.Join(15000);
+        }
+        Assert(
+            leaseAnswered
+                && renewResponse != null
+                && renewResponse.StartsWith("HTTP/1.1 200", StringComparison.Ordinal)
+                && renewResponse.Contains("\"renewed\":true"),
+            "Lease renewal must answer while a long storage operation holds the per-system root lock. Response: "
+                + renewResponse
+        );
+        Assert(
+            storage.ReadOperationReceipt("e2e-system", renewId).Contains("\"completed\":false"),
+            "Lease renewal must not write an operation receipt."
+        );
+        string acquireResponse = LeaseRequestWithOperation(context, "lease-acquire", acquireId);
+        Assert(
+            acquireResponse.StartsWith("HTTP/1.1 200", StringComparison.Ordinal)
+                && acquireResponse.Contains("\"acquired\":true")
+                && storage.ReadOperationReceipt("e2e-system", acquireId).Contains("\"completed\":true"),
+            "Lease acquisition must keep its operation receipt. Response: " + acquireResponse
+        );
+        string releaseResponse = LeaseRequestWithOperation(context, "lease-release", releaseId);
+        Assert(
+            releaseResponse.StartsWith("HTTP/1.1 200", StringComparison.Ordinal)
+                && releaseResponse.Contains("\"released\":true")
+                && storage.ReadOperationReceipt("e2e-system", releaseId).Contains("\"completed\":true"),
+            "Lease release must keep its operation receipt. Response: " + releaseResponse
+        );
+        Assert(
+            LeaseRequestWithOperation(context, "lease-acquire", "6d2f8a10-4c3b-4e7d-9a55-000000000004")
+                .Contains("\"acquired\":true"),
+            "The E2E session should reacquire its lease after the root-lock lease test."
+        );
+    }
+
     private static void RunLauncherE2E(string parent)
     {
         string root = Path.Combine(parent, "launcher-e2e");
@@ -597,6 +713,7 @@ internal static class PortableStorageTests
                     .Contains("\"acquired\":true"),
                 "The E2E session should reacquire its lease after the deferral test."
             );
+            RunLeaseRequestsWhileRootLockHeld(context);
             Assert(
                 RawLauncherRequest(context, "POST", "/api/session-downgrade", null, true, true)
                     .StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
@@ -5774,6 +5891,12 @@ internal static class PortableStorageTests
                 && !LauncherPolicy.StorageActionUsesOperationReceipt("select-readonly")
                 && LauncherPolicy.StorageActionUsesOperationReceipt("workspace-publish"),
             "First mapping must not depend on or replay a system-scoped operation receipt."
+        );
+        Assert(
+            !LauncherPolicy.StorageActionUsesOperationReceipt("lease-renew")
+                && LauncherPolicy.StorageActionUsesOperationReceipt("lease-acquire")
+                && LauncherPolicy.StorageActionUsesOperationReceipt("lease-release"),
+            "Lease renewal must not use an operation receipt, while lease acquisition and release keep theirs."
         );
         string[] mutationActions =
         {
