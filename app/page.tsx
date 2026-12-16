@@ -159,9 +159,12 @@ import {type SaarReadResult} from './application/saar-reader';
 import {saarReadFromFields} from './application/saar-read-result';
 import {createSyncDigests, digestOfCheckedBytes, type FileDigest} from './application/sync-file-digests';
 import {
+  addSaarCandidate,
   changedVersionAuditLines,
+  committedNamesakeFrom,
   contentChangedFrom,
   contentRecheckDue,
+  preferCommittedNamesake,
   recordedPdfRecheckKeys
 } from './application/sync-changed-evidence';
 import {
@@ -4483,9 +4486,16 @@ export default function Home() {
         );
         for (const kind of requiredKinds(u)) {
           if (u.disabled && kind === 'SAAR') continue;
-          const match = newestMatch(possible, kind, item => item.filename),
-            currentArtifact = newestArtifactFor(u, kind),
+          const currentArtifact = newestArtifactFor(u, kind),
             current = currentArtifact?.filename ?? '',
+            match = preferCommittedNamesake(
+              newestMatch(possible, kind, item => item.filename),
+              possible,
+              currentArtifact,
+              kind,
+              item => item.filename
+            ),
+            committedNamesake = match ? committedNamesakeFrom(currentArtifact, match.filename) : undefined,
             organization = match
               ? organizationFromFolderPath(match.path, h.name, {last: u.last, first: u.first})
               : undefined,
@@ -4515,7 +4525,8 @@ export default function Home() {
               path: match.path,
               status: statusFor(preview, kind),
               organization,
-              ...(contentChanged ? {contentChanged} : {})
+              ...(contentChanged ? {contentChanged} : {}),
+              ...(committedNamesake ? {committedNamesake} : {})
             });
           }
         }
@@ -4593,6 +4604,7 @@ export default function Home() {
               filename === current
                 ? contentChangedFrom(currentArtifact, syncDigests.current.find(evidence))
                 : undefined,
+            committedNamesake = committedNamesakeFrom(currentArtifact, filename),
             organization = validation.organization,
             candidateId = `${existing.id}:SAAR`,
             detectedAccount = saarAccountMetadata(validation.role, validation.privilegedTypes),
@@ -4656,22 +4668,22 @@ export default function Home() {
                 {kind: 'SAAR', filename}
               ]
             };
-            if (!candidates.some(candidate => candidate.id === candidateId))
-              candidates.push({
-                id: candidateId,
-                userId: existing.id,
-                kind: 'SAAR',
-                filename,
-                path: evidence.path,
-                status: statusFor(preview, 'SAAR'),
-                organization,
-                roles: detectedAccount.roles,
-                privilegedTypes: detectedAccount.privilegedTypes,
-                affiliatedOrganizations: detectedAffiliations,
-                extractionProvenance: saarExtractionProvenance(read, filename, organization),
-                ...(detectedEmail ? {email: detectedEmail} : {}),
-                ...(contentChanged ? {contentChanged} : {})
-              });
+            addSaarCandidate(candidates, {
+              id: candidateId,
+              userId: existing.id,
+              kind: 'SAAR',
+              filename,
+              path: evidence.path,
+              status: statusFor(preview, 'SAAR'),
+              organization,
+              roles: detectedAccount.roles,
+              privilegedTypes: detectedAccount.privilegedTypes,
+              affiliatedOrganizations: detectedAffiliations,
+              extractionProvenance: saarExtractionProvenance(read, filename, organization),
+              ...(detectedEmail ? {email: detectedEmail} : {}),
+              ...(contentChanged ? {contentChanged} : {}),
+              ...(committedNamesake ? {committedNamesake} : {})
+            });
           }
           if (existing.disabled && reactivation?.eligible && reactivation.activeDate && reactivation.disabledDate)
             reactivationCandidates.push({
