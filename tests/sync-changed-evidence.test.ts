@@ -363,8 +363,8 @@ test('a recorded .pdf with a SHA-256 is read on every Sync, so a later Sync flag
   );
   assert.equal(
     contentRecheckDue(keys, 'sys-a', superseded),
-    false,
-    'an older, superseded record can never be flagged, so it is not read'
+    true,
+    'an older record is read too, because it becomes the newest if a newer record is archived during the Sync'
   );
   assert.equal(
     contentRecheckDue(keys, 'sys-a', pdf.toLowerCase()),
