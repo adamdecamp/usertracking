@@ -44,6 +44,110 @@ internal static class PortableStorageTests
     [ThreadStatic]
     private static int longestRetryPause;
 
+    private static bool StrictJsonText(string text)
+    {
+        // JavaScriptSerializer accepts raw control characters inside strings; a browser's JSON.parse does not.
+        return text.All(item => item >= '\u0020' && item != '\u2028' && item != '\u2029');
+    }
+
+    private static string JsonStringRoundTrip(string value)
+    {
+        string text = "{\"value\":\"" + TrackerContext.Json(value) + "\"}";
+        Assert(StrictJsonText(text), "Launcher JSON text should not carry raw control characters.");
+        return Convert.ToString(
+            Json.Deserialize<Dictionary<string, object>>(text)["value"],
+            CultureInfo.InvariantCulture
+        );
+    }
+
+    private static void LauncherJsonEscaperTests()
+    {
+        var special = new List<string>();
+        for (int code = 0; code < 0x20; code++)
+            special.Add(((char)code).ToString());
+        special.Add("\"");
+        special.Add("\\");
+        special.Add("\u2028");
+        special.Add("\u2029");
+        foreach (string character in special)
+        {
+            string value = "Synthetic" + character + "Name";
+            string escaped = TrackerContext.Json(value);
+            Assert(
+                escaped.All(item => item >= '\u0020' && item != '\u2028' && item != '\u2029'),
+                "The launcher JSON escaper left U+" + ((int)character[0]).ToString("X4") + " unescaped."
+            );
+            Assert(
+                JsonStringRoundTrip(value) == value,
+                "The launcher JSON escaper did not round-trip U+" + ((int)character[0]).ToString("X4") + "."
+            );
+        }
+        string allSpecial = String.Concat(special) + "Synthetic\tFolder\r\nName";
+        Assert(JsonStringRoundTrip(allSpecial) == allSpecial, "Mixed special characters did not round-trip.");
+        Assert(
+            TrackerContext.Json("a\tb\u0000c\u001f\"\\\u2028") == "a\\tb\\u0000c\\u001f\\\"\\\\\\u2028",
+            "The launcher JSON escaper should use the short escapes and lowercase \\u00XX for the rest."
+        );
+        string[] ordinary =
+        {
+            "",
+            "Synthetic Folder",
+            "2026-12-15T12:34:56.789Z",
+            "Evidence/Org A/report-1.pdf",
+            "C:\\Synthetic\\Path\\file.pdf",
+            "Quote \"name\" & <tag> 'single' \u00e9 \u00f1 \u6f22\u5b57 \uD83D\uDE00",
+        };
+        foreach (string value in ordinary)
+        {
+            string previous = value.Replace("\\", "\\\\").Replace("\"", "\\\"");
+            Assert(
+                TrackerContext.Json(value) == previous,
+                "Ordinary launcher JSON text should keep its previous bytes: " + value
+            );
+            Assert(JsonStringRoundTrip(value) == value, "Ordinary launcher JSON text should round-trip: " + value);
+        }
+        Assert(TrackerContext.Json(null) == "", "A missing launcher JSON value should be written as empty.");
+
+        string control = LauncherPolicy.ControlJson(
+            true,
+            "operator-exit",
+            false,
+            true,
+            false,
+            2,
+            true,
+            "state\tcommit\u0000x"
+        );
+        Assert(
+            StrictJsonText(control),
+            "The /api/control reply should escape control characters so a strict JSON parser accepts it."
+        );
+        var parsed = Json.Deserialize<Dictionary<string, object>>(control);
+        Assert(
+            String.Join(",", parsed.Keys)
+                == "shutdownRequested,reason,backupClean,shutdownFinalizationActive,shutdownFinalizationComplete,activeStorageRequests,longOperationActive,activeOperation",
+            "The /api/control reply should keep its field names and order."
+        );
+        Assert(
+            (bool)parsed["shutdownRequested"]
+                && (string)parsed["reason"] == "operator-exit"
+                && !(bool)parsed["backupClean"]
+                && (bool)parsed["shutdownFinalizationActive"]
+                && !(bool)parsed["shutdownFinalizationComplete"]
+                && Convert.ToInt32(parsed["activeStorageRequests"], CultureInfo.InvariantCulture) == 2
+                && (bool)parsed["longOperationActive"]
+                && (string)parsed["activeOperation"] == "state\tcommit\u0000x",
+            "The /api/control reply should stay valid JSON when activeOperation carries control characters."
+        );
+        var idle = Json.Deserialize<Dictionary<string, object>>(
+            LauncherPolicy.ControlJson(false, null, true, false, false, 0, false, null)
+        );
+        Assert(
+            (string)idle["reason"] == "" && (string)idle["activeOperation"] == "" && (bool)idle["backupClean"],
+            "An idle /api/control reply should write empty strings for a missing reason and operation."
+        );
+    }
+
     private static string LocalEvidenceFile(PortableStorage storage, string systemId, string relative)
     {
         object[] arguments = { systemId, relative, null };
@@ -5226,6 +5330,14 @@ internal static class PortableStorageTests
             TrackerContext.StorageActionDisplayName("workspace-publish?ignored=1") == "workspace publish",
             "Busy-storage diagnostics should name the active operation without exposing query values."
         );
+        string controlName = TrackerContext.StorageActionDisplayName(
+            Uri.UnescapeDataString("state%09commit%00x%1F-sync?ignored=%09")
+        );
+        Assert(
+            controlName == "statecommitx sync" && controlName.All(character => character >= ' '),
+            "Busy-storage diagnostics should drop control characters from the active operation name."
+        );
+        LauncherJsonEscaperTests();
         Assert(
             !TrackerContext.ShutdownShouldExit("operator-logoff", TimeSpan.FromSeconds(30), true, false, false, false),
             "An active storage operation must receive its bounded graceful-shutdown window."
@@ -9282,6 +9394,33 @@ internal static class PortableStorageTests
                     && File.ReadAllBytes(changedLocal).SequenceEqual(changedBytes)
                     && !ShareHoldsPdf(shared, changedBytes),
                 "A different same-named PDF that appears later must be left local with a warning instead of blocking every Commit."
+            );
+            // Sync review "Changed since recorded": once the operator records the new version, its
+            // SHA-256 replaces the old one and the next Commit publishes it without the warning.
+            string marker = Path.Combine(workspace, "System", "workspace-changed-evidence.v1");
+            Assert(File.Exists(marker), "A changed file left local must leave the pending marker.");
+            var rerecorded =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        storage.PublishWorkspace(
+                            "changed-b",
+                            ChangedEvidenceRequest(
+                                new Dictionary<string, object>
+                                {
+                                    { "kind", "DoD Cyber Cert" },
+                                    { "filename", changedName },
+                                    { "path", changedPath },
+                                    { "sha256", Sha256(changedBytes) },
+                                }
+                            )
+                        )
+                    );
+            Assert(
+                !((object[])rerecorded["completionErrors"]).Any(item => Convert.ToString(item) == warning)
+                    && Convert.ToInt32(rerecorded["publishedFiles"]) == 1
+                    && ShareHoldsPdf(shared, changedBytes)
+                    && !File.Exists(marker),
+                "After the changed version is recorded, Commit must publish it, stop the warning and remove the pending marker."
             );
         }
         // (B2) Dormant, but the different same-named PDF was placed by hand in the record's
