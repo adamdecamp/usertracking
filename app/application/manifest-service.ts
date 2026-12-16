@@ -320,17 +320,18 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
   return {systems, users, recognitionAliases};
 }
 
+// The old built-in demo systems. Each one always had both this id and this name, so a system counts as demo
+// data only when its id and name match the same pair. A real system gets a random UUID id, so it is never
+// removed just because the operator gave it the same name as a demo system.
+const demoSystemNamesById: ReadonlyMap<string, string> = new Map([
+  ['atlas', 'Atlas Operations Network'],
+  ['sentinel', 'Sentinel Records Environment'],
+  ['legacy', 'Legacy Personnel Portal']
+]);
+
 export function stripDemoData(data: TrackerDatabase): TrackerDatabase {
   const demoSystemIds = new Set(
-      data.systems
-        .filter(
-          system =>
-            ['atlas', 'sentinel', 'legacy'].includes(system.id) ||
-            ['Atlas Operations Network', 'Sentinel Records Environment', 'Legacy Personnel Portal'].includes(
-              system.name
-            )
-        )
-        .map(system => system.id)
+      data.systems.filter(system => demoSystemNamesById.get(system.id) === system.name).map(system => system.id)
     ),
     systems = data.systems.filter(system => !demoSystemIds.has(system.id)),
     validSystems = new Set(systems.map(system => system.id)),

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {recognizeEvidence, normalizedRecognitionPattern} from '../app/application/evidence-recognition-service.ts';
+import {
+  normalizedRecognitionPattern,
+  parseRecognitionIdentity,
+  recognizeEvidence
+} from '../app/application/evidence-recognition-service.ts';
 import {
   approveRecognitionAlias,
   editRecognitionAlias,
@@ -221,4 +225,31 @@ test('recognition remains bounded and deterministic for malformed filename input
   assert.deepEqual(first, second);
   assert.equal(first.automatic, false);
   assert.ok(first.normalizedPattern.length <= oversized.length);
+});
+
+test('a filename with only a last name and a suffix is refused, not thrown on', () => {
+  const cases: [filename: string, suffix: string][] = [
+    ['Sample Jr.pdf', 'Jr'],
+    ['Sample_III.pdf', 'III'],
+    ['Sample-Sr.pdf', 'Sr']
+  ];
+  for (const [filename, suffix] of cases) {
+    assert.deepEqual(
+      parseRecognitionIdentity(filename),
+      {
+        ambiguous: true,
+        tokens: ['Sample', suffix],
+        reason: 'The filename does not contain both Last and First Name values.'
+      },
+      filename
+    );
+    const result = recognizeEvidence({filename, users: [user('u1', 'Sample', 'Jordan')], canonicalFilename: () => ''});
+    assert.equal(result.automatic, false, filename);
+    assert.equal(result.proposal?.identity, undefined, filename);
+  }
+  // A suffix still counts as a suffix when a first name is present.
+  const withFirst = parseRecognitionIdentity('Sample_Jordan_Jr.pdf').identity;
+  assert.equal(withFirst?.last, 'Sample');
+  assert.equal(withFirst?.first, 'Jordan');
+  assert.equal(withFirst?.suffix, 'Jr');
 });

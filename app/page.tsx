@@ -1623,12 +1623,12 @@ export default function Home() {
       );
     const clean = stripDemoData(normalized),
       stored = clean.systems[0];
-    // stripDemoData removes a system whose id or name matches a demo system (for example 'atlas' or
-    // 'Atlas Operations Network'). The old code then added undefined to the systems list and returned
-    // normally; it now stops here instead. This is a deliberate behaviour change awaiting the owner's decision.
+    // stripDemoData removes a system only when both its id and name match one of the old built-in demo
+    // systems (for example id 'atlas' with name 'Atlas Operations Network'), so a real system is never
+    // removed by name alone. If a genuine demo system is opened, stop here rather than add undefined.
     if (stored === undefined)
       throw new Error(
-        'This information system has the same id or name as one of the built-in demo systems, so it was removed as demo data and cannot be opened. Rename the information system or change its id, then try again.'
+        'This information system is one of the old built-in demo systems, so it was removed as demo data and cannot be opened.'
       );
     const systemUsers = clean.users.filter(user => user.systemId === systemId),
       systemAliases = clean.recognitionAliases.filter(alias => alias.systemId === systemId),

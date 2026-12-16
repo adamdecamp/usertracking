@@ -218,10 +218,12 @@ export function parseRecognitionIdentity(filename: string): {
     .split(/[_\.\s-]+/)
     .map(clean)
     .filter(Boolean);
-  if (parts.length < 2)
+  const endsWithSuffix = nameSuffixes.has((parts.at(-1) ?? '').toUpperCase());
+  // A trailing suffix (for example 'Smith Jr') is not a first name, so it does not count as a name part.
+  if (parts.length < (endsWithSuffix ? 3 : 2))
     return {ambiguous: true, tokens: parts, reason: 'The filename does not contain both Last and First Name values.'};
   let suffix: string | undefined, middle: string | undefined;
-  if (nameSuffixes.has(parts.at(-1)!.toUpperCase())) suffix = parts.pop();
+  if (endsWithSuffix) suffix = parts.pop();
   if (parts.length >= 3 && parts.at(-1)!.length === 1) middle = parts.pop();
   const upper = parts.map(value => value.toUpperCase()),
     prefixMatch = surnamePrefixes.find(group => group.every((value, index) => upper[index] === value));

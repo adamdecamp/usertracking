@@ -101,6 +101,19 @@ export function calendarDateLabel(value: string): string {
   return new Date(day * millisecondsPerDay).toLocaleDateString(undefined, {timeZone: 'UTC'});
 }
 
+const shortMonthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * A YYYY-MM-DD calendar date as a fixed English label, such as 'Dec 1, 2026', for the Compliance Trend.
+ * Like calendarDateLabel, a value that is not a valid date is returned unchanged.
+ */
+export function calendarDateLongLabel(value: string): string {
+  const day = dayNumberOfCalendarDate(value);
+  if (day === undefined) return value;
+  const date = new Date(day * millisecondsPerDay);
+  return `${shortMonthNames[date.getUTCMonth()] ?? ''} ${date.getUTCDate()}, ${date.getUTCFullYear()}`;
+}
+
 /**
  * A moment that falls on the calendar day `date` (YYYY-MM-DD) in `timeZone`, so
  * day-based statuses are computed for that day there. A fixed UTC time would
@@ -179,11 +192,17 @@ export function latestReportingDate(systemIds: readonly string[], now = new Date
 /** The longest a temporary compliance exception may run, counted from the day it is recorded. */
 export const exceptionMaximumYears = 1;
 
-/** The same calendar day `years` later (YYYY-MM-DD); 29 February becomes 28 February in a year without it. */
+/**
+ * The same calendar day `years` later (YYYY-MM-DD); 29 February becomes 28 February in a year without it.
+ * Like calendarDateLabel, a value that is not a valid YYYY-MM-DD date (or a non-whole number of years) is
+ * returned unchanged rather than turned into text such as '2027-undefined-NaN'.
+ */
 export function calendarDateYearsLater(date: string, years: number): string {
-  // A part missing from a malformed date still becomes NaN in the arithmetic, exactly as an undefined part always did.
-  const [year, month, day] = date.split('-').map(Number),
-    target = (year ?? NaN) + years,
-    lastDay = new Date(Date.UTC(target, month ?? NaN, 0)).getUTCDate();
-  return `${String(target).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(Math.min(day ?? NaN, lastDay)).padStart(2, '0')}`;
+  const dayNumber = dayNumberOfCalendarDate(date);
+  if (dayNumber === undefined || !Number.isInteger(years)) return date;
+  const start = new Date(dayNumber * millisecondsPerDay),
+    month = start.getUTCMonth() + 1,
+    target = start.getUTCFullYear() + years,
+    lastDay = new Date(Date.UTC(target, month, 0)).getUTCDate();
+  return `${String(target).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(Math.min(start.getUTCDate(), lastDay)).padStart(2, '0')}`;
 }
