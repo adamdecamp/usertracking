@@ -270,8 +270,9 @@ internal sealed partial class PortableStorage
     }
 
     // Works out the name a correction would copy to and checks it against recorded documents, before RootLock.
-    // Returns null when the request is not valid; the locked path then reports why. Any other error is kept in
-    // Failure, so the locked path reports the real cause instead of saying the attachment changed.
+    // Returns null when the request is not valid or the hold's files are gone; the locked path then reports why.
+    // Any other error is kept in Failure, so the locked path reports the real cause instead of saying the
+    // attachment changed.
     private OutlookHeldNameCheck OutlookHeldCheckRecordedName(
         string systemId,
         string id,
@@ -280,13 +281,15 @@ internal sealed partial class PortableStorage
     )
     {
         var check = new OutlookHeldNameCheck();
+        string metaPath = null,
+            pdfPath = null;
         try
         {
             if (!OutlookHeldId.IsMatch(id))
                 return null;
-            string directory = OutlookHeldDirectory(systemId),
-                metaPath = Path.Combine(directory, id + ".json"),
-                pdfPath = Path.Combine(directory, id + ".pdf");
+            string directory = OutlookHeldDirectory(systemId);
+            metaPath = Path.Combine(directory, id + ".json");
+            pdfPath = Path.Combine(directory, id + ".pdf");
             if (!File.Exists(metaPath) || !File.Exists(pdfPath))
                 return null;
             var held = json.DeserializeObject(File.ReadAllText(metaPath, Encoding.UTF8)) as Dictionary<string, object>;
@@ -315,17 +318,17 @@ internal sealed partial class PortableStorage
             // A filename the locked path also rejects, with its own message.
             return null;
         }
-        catch (FileNotFoundException)
-        {
-            // The hold went away meanwhile; the locked path says it no longer needs attention.
-            return null;
-        }
-        catch (DirectoryNotFoundException)
-        {
-            return null;
-        }
         catch (Exception error)
         {
+            // A not-found error means the hold went away meanwhile only when its own files are gone; the locked
+            // path then says it no longer needs attention. A not-found error from anywhere else (for example
+            // listing organizations) is kept like any other failure.
+            if (
+                (error is FileNotFoundException || error is DirectoryNotFoundException)
+                && metaPath != null
+                && (!File.Exists(metaPath) || !File.Exists(pdfPath))
+            )
+                return null;
             return new OutlookHeldNameCheck { Failure = error };
         }
         // Unreadable records name no recorded document, as when Check Outlook copies a new attachment.
