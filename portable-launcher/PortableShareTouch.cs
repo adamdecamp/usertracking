@@ -111,6 +111,38 @@ internal sealed partial class PortableStorage
                 ensuredSharedFolders[directory] = now;
     }
 
+    // Forgets every remembered folder under root, so mapping a system folder (possibly one re-created at the same
+    // path) creates its support folders again.
+    private static void ForgetEnsuredDirectories(string root)
+    {
+        string prefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        lock (ensuredFolderGate)
+            foreach (
+                string directory in ensuredSharedFolders
+                    .Keys.Where(key => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    .ToArray()
+            )
+                ensuredSharedFolders.Remove(directory);
+    }
+
+    // For code that lists, appends to or locks in a remembered system-folder directory. A folder deleted by hand or
+    // lost in a share failover inside the 60-second window is created again and the action runs once more, as it
+    // would have before the folder was remembered.
+    private static T WithSharedDirectory<T>(string directory, Func<T> action)
+    {
+        try
+        {
+            return action();
+        }
+        catch (DirectoryNotFoundException)
+        {
+            lock (ensuredFolderGate)
+                ensuredSharedFolders.Remove(directory);
+            EnsureDirectory(directory);
+            return action();
+        }
+    }
+
     // The path of a support folder, without creating it, for code that only reads.
     private static string SupportDirectoryPath(string root, string name)
     {

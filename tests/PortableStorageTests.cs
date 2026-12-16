@@ -427,10 +427,33 @@ internal static class PortableStorageTests
             );
 
             // Another session takes the fence (a synthetic newer generation) while this one still holds its lock.
-            File.WriteAllText(
-                Path.Combine(mapped, "System", "exclusive-editor-fence.json"),
-                "{\"version\":1,\"generation\":999,\"sessionId\":\"other-session\",\"actor\":\"RAPTOR\\\\Other\",\"computer\":\"SYNTHETIC\",\"createdAtUtc\":\"2026-12-16T00:00:00.0000000Z\"}"
-            );
+            string fencePath = Path.Combine(mapped, "System", "exclusive-editor-fence.json"),
+                goodFence = File.ReadAllText(fencePath),
+                staleFence =
+                    "{\"version\":1,\"generation\":999,\"sessionId\":\"other-session\",\"actor\":\"RAPTOR\\\\Other\",\"computer\":\"SYNTHETIC\",\"createdAtUtc\":\"2026-12-16T00:00:00.0000000Z\"}";
+            Action takeOverAfterGoodCheck = () =>
+            {
+                File.WriteAllText(fencePath, goodFence);
+                Assert(storage.OwnsLease("e2e-system", "e2e-session"), "Restoring the fence should pass a fresh check.");
+                File.WriteAllText(fencePath, staleFence);
+            };
+            // Each request that writes the system folder reads the fence again, end to end, even right after a good check.
+            foreach (string action in new[] { "archive", "saar-copy", "restore", "saar-form" })
+            {
+                takeOverAfterGoodCheck();
+                ShareTouchProbe.Start();
+                // Archive and restore take their arguments in the query and accept no body.
+                bool takesBody = LauncherPolicy.RequestBodyLimit("/api/storage/e2e-system/" + action, "POST") > 0;
+                string refused = post(action, takesBody ? Encoding.UTF8.GetBytes("{}") : null);
+                touches = ShareTouchProbe.Stop(mapped);
+                Assert(
+                    refused.StartsWith("HTTP/1.1 403", StringComparison.Ordinal)
+                        && refused.Contains("Full Access lease")
+                        && touches.Any(item => item.StartsWith("fence-read ", StringComparison.Ordinal)),
+                    action + " must read the fence again and refuse a stale one. Response: " + refused
+                );
+            }
+            takeOverAfterGoodCheck();
             string withinWindow = post("state-commit", recordsSave("third@example.mil"));
             Assert(
                 withinWindow.StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
@@ -482,6 +505,70 @@ internal static class PortableStorageTests
             Assert(
                 touches.Length == 0,
                 "Refusing to compress a system-folder PDF must not touch the share: " + String.Join("; ", touches)
+            );
+        }
+
+        // A records save into a local copy that was never initialized only checks whether the system folder has
+        // records; it creates no folder there.
+        string fresh = Path.Combine(parent, "share-touch-uninitialized");
+        Directory.CreateDirectory(fresh);
+        using (
+            var storage = new PortableStorage(
+                "DOMAIN\\share-touch",
+                Path.Combine(parent, "share-touch-uninitialized-cache", "mappings.json")
+            )
+        )
+        {
+            storage.Map("share-fresh", fresh);
+            ShareTouchProbe.Start();
+            storage.SaveSystemState(
+                "share-fresh",
+                Encoding.UTF8.GetBytes("{\"database\":" + Database("fresh@example.mil") + ",\"csv\":\"fresh\"}")
+            );
+            string[] created = ShareTouchProbe
+                .Stop(fresh)
+                .Where(item => item.StartsWith("create-directory ", StringComparison.Ordinal))
+                .ToArray();
+            Assert(
+                created.Length == 0,
+                "A first local records save must not create folders in the system folder: " + String.Join("; ", created)
+            );
+
+            // A remembered support folder that disappears inside the 60-second window is created again.
+            MethodInfo recover = typeof(PortableStorage).GetMethod(
+                "RecoverTransactions",
+                BindingFlags.NonPublic | BindingFlags.Instance
+            );
+            string transactions = Path.Combine(fresh, "System", "Storage Transactions");
+            recover.Invoke(storage, new object[] { fresh });
+            Directory.Delete(transactions, true);
+            try
+            {
+                recover.Invoke(storage, new object[] { fresh });
+            }
+            catch (TargetInvocationException error)
+            {
+                throw new InvalidOperationException(
+                    "Transaction recovery must recreate a support folder deleted inside the 60-second window: "
+                        + error.InnerException.Message
+                );
+            }
+            Assert(Directory.Exists(transactions), "Transaction recovery should recreate its folder.");
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            bool missingReported = false;
+            try
+            {
+                typeof(PortableStorage)
+                    .GetMethod("AcquireAuditFileLock", BindingFlags.NonPublic | BindingFlags.Static)
+                    .Invoke(null, new object[] { Path.Combine(fresh, "System", "Missing Audit Logs") });
+            }
+            catch (TargetInvocationException error)
+            {
+                missingReported = error.InnerException is DirectoryNotFoundException;
+            }
+            Assert(
+                missingReported && stopwatch.Elapsed < TimeSpan.FromSeconds(5),
+                "A missing audit folder must be reported at once, so it can be recreated, not as a busy audit chain."
             );
         }
     }

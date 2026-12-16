@@ -941,7 +941,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                             403,
                             "text/plain; charset=utf-8",
                             Encoding.UTF8.GetBytes(
-                                "The exclusive Full Access lease was released while this operation was waiting to begin."
+                                "The exclusive Full Access lease is missing or is owned by another session."
                             ),
                             false,
                             "no-store"

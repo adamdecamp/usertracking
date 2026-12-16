@@ -502,6 +502,7 @@ internal sealed partial class PortableStorage : IDisposable
                 "The selected system folder is unavailable after network-aware retries."
             );
         ProbeMappedFolder(full);
+        ForgetEnsuredDirectories(full);
         MigrateSupportDirectories(full);
         Directory.CreateDirectory(Path.Combine(full, "Organizations"));
         Directory.CreateDirectory(Path.Combine(full, TemplateDirectoryName));
@@ -1535,8 +1536,7 @@ internal sealed partial class PortableStorage : IDisposable
             LocalWorkspaceState state = ReadLocalWorkspaceState(workspaceRoot);
             if (state == null)
             {
-                string sharedManifest = SystemFile(Root(systemId), ManifestFilename);
-                if (File.Exists(sharedManifest))
+                if (File.Exists(SystemFilePath(Root(systemId), ManifestFilename)))
                     throw new InvalidDataException(
                         "The local copy has not been initialized from the verified records in the system folder. Reopen the mapped system before saving changes."
                     );
@@ -7089,9 +7089,7 @@ internal sealed partial class PortableStorage : IDisposable
         lock (RootLock(systemId))
         {
             string directory = SupportDirectory(Root(systemId), "Audit Logs");
-            AuditState state = VerifyAuditChainWithRetry(directory);
-            EnsureAuditAnchor(directory, state);
-            SaveAuditCheckpoint(directory, state);
+            AuditState state = WithSharedDirectory(directory, () => VerifyAuditAndAnchor(directory, true));
             return json.Serialize(
                 new Dictionary<string, object>
                 {
@@ -7115,9 +7113,7 @@ internal sealed partial class PortableStorage : IDisposable
         lock (RootLock(systemId))
         {
             string directory = SupportDirectory(Root(systemId), "Audit Logs");
-            AuditState state = VerifyAuditChain(directory);
-            EnsureAuditAnchor(directory, state);
-            SaveAuditCheckpoint(directory, state);
+            AuditState state = WithSharedDirectory(directory, () => VerifyAuditAndAnchor(directory, false));
             if (state.Recent.Count > 500)
                 state.Recent.RemoveRange(0, state.Recent.Count - 500);
             state.Recent.Reverse();
@@ -7175,7 +7171,7 @@ internal sealed partial class PortableStorage : IDisposable
         lock (RootLock(systemId))
         {
             string directory = SupportDirectory(Root(systemId), "Audit Logs");
-            using (FileStream auditLock = AcquireAuditFileLock(directory))
+            using (FileStream auditLock = WithSharedDirectory(directory, () => AcquireAuditFileLock(directory)))
             {
                 AuditState state = VerifyAuditChainIncrementalWithRetry(directory);
                 EnsureAuditAnchor(directory, state);
@@ -7253,6 +7249,10 @@ internal sealed partial class PortableStorage : IDisposable
                     FileShare.None,
                     4096
                 );
+            }
+            catch (DirectoryNotFoundException)
+            {
+                throw;
             }
             catch (IOException)
             {
@@ -10253,11 +10253,15 @@ internal sealed partial class PortableStorage : IDisposable
     {
         ShareTouchProbe.Record("recover-transactions", root);
         string directory = SupportDirectory(root, "Storage Transactions");
-        string[] paths = Directory
-            .EnumerateFiles(directory, "transaction-*.json", SearchOption.TopDirectoryOnly)
-            .OrderBy(path => path, StringComparer.Ordinal)
-            .Take(1001)
-            .ToArray();
+        string[] paths = WithSharedDirectory(
+            directory,
+            () =>
+                Directory
+                    .EnumerateFiles(directory, "transaction-*.json", SearchOption.TopDirectoryOnly)
+                    .OrderBy(path => path, StringComparer.Ordinal)
+                    .Take(1001)
+                    .ToArray()
+        );
         if (paths.Length > 1000)
             throw new InvalidDataException("The recoverable storage transaction count exceeds the safety limit.");
         foreach (string path in paths)

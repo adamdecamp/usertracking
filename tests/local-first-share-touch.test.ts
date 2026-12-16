@@ -10,6 +10,7 @@ const policy = readSource(new URL('../portable-launcher/LauncherPolicy.cs', impo
 const storage = readSource(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8');
 const shareTouch = readSource(new URL('../portable-launcher/PortableShareTouch.cs', import.meta.url), 'utf8');
 const fencing = readSource(new URL('../portable-launcher/PortableLeaseFencing.cs', import.meta.url), 'utf8');
+const request = readSource(new URL('../app/infrastructure/portable-storage-request.ts', import.meta.url), 'utf8');
 const saarForm = readSource(new URL('../portable-launcher/PortableSaarForm.cs', import.meta.url), 'utf8');
 
 test("Session Commit sends its queued file moves' audit lines as one batch", () => {
@@ -80,4 +81,19 @@ test('reading the fence or a DD 2875 form never creates folders on the system fo
     'SupportDirectory and SystemFile reuse recently ensured folders'
   );
   assert.doesNotMatch(helpers, /Directory\.CreateDirectory/);
+});
+
+test('a stale or superseded Full Access lease is refused with wording that is true without a wait', () => {
+  assert.doesNotMatch(launcher, /lease was released while this operation was waiting to begin/);
+  assert.equal(
+    launcher.split('"The exclusive Full Access lease is missing or is owned by another session."').length - 1,
+    2,
+    'the pre-queue and post-queue refusals use the same neutral wording'
+  );
+  assert.match(request, /\/exclusive Full Access lease\/i\.test\(message\)/, 'the client still recognizes the refusal');
+});
+
+test('a records save into an uninitialized local copy only checks the shared manifest', () => {
+  assert.match(storage, /if \(File\.Exists\(SystemFilePath\(Root\(systemId\), ManifestFilename\)\)\)/);
+  assert.doesNotMatch(storage, /string sharedManifest = SystemFile\(Root\(systemId\), ManifestFilename\);/);
 });
