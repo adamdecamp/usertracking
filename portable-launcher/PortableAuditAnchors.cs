@@ -9,7 +9,9 @@ using System.Text;
 // incremental check, which verifies only the anchors added since this run last verified the log.
 internal sealed partial class PortableStorage
 {
-    private void EnsureAuditAnchor(string directory, AuditState audit)
+    // repair is true only for an append, which holds audit-chain.lock: it writes the first anchor, or one that catches
+    // up with entries written without one. Reads (Verify, the viewer, operators, last logon) check the log and never write.
+    private void EnsureAuditAnchor(string directory, AuditState audit, bool repair)
     {
         string root = Path.GetDirectoryName(Path.GetDirectoryName(directory));
         if (String.IsNullOrWhiteSpace(root))
@@ -23,7 +25,9 @@ internal sealed partial class PortableStorage
                     "The cryptographic audit-anchor log is missing after this Windows user previously verified it."
                 );
             audit.AnchorHash = AuditGenesisHash;
-            AppendAuditAnchor(directory, audit);
+            audit.AnchoredEntries = 0;
+            if (repair)
+                AppendAuditAnchor(directory, audit);
             return;
         }
         var info = new FileInfo(path);
@@ -105,7 +109,7 @@ internal sealed partial class PortableStorage
         audit.AnchoredEntries = anchors.Entries;
         long confirmedEntries = anchors.Entries;
         string confirmedHead = anchors.HeadHash;
-        if (anchors.Entries < audit.Entries)
+        if (repair && anchors.Entries < audit.Entries)
         {
             AppendAuditAnchor(directory, audit);
             confirmedEntries = audit.Entries;
