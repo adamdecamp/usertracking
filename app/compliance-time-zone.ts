@@ -78,9 +78,12 @@ export function calendarDateIn(at: Date, timeZone: string): string {
 
 /** Whole days since 1970-01-01 for a YYYY-MM-DD calendar date, or undefined when invalid. */
 export function dayNumberOfCalendarDate(value: string): number | undefined {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return;
-  const [year, month, day] = match.slice(1).map(Number),
+  // The three groups always take part in a match, so they are set exactly when the value matched.
+  const [, yearText, monthText, dayText] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) ?? [];
+  if (yearText === undefined || monthText === undefined || dayText === undefined) return;
+  const year = Number(yearText),
+    month = Number(monthText),
+    day = Number(dayText),
     time = Date.UTC(year, month - 1, day),
     check = new Date(time);
   if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return;
@@ -170,7 +173,7 @@ export function timeZoneLabel(timeZone: string, at = new Date()): string {
 export function latestReportingDate(systemIds: readonly string[], now = new Date()): string {
   return (systemIds.length ? systemIds : [''])
     .map(id => calendarDateIn(now, complianceTimeZoneFor(id || undefined)))
-    .sort()[0];
+    .reduce((earliest, date) => (date < earliest ? date : earliest));
 }
 
 /** The longest a temporary compliance exception may run, counted from the day it is recorded. */
@@ -178,8 +181,9 @@ export const exceptionMaximumYears = 1;
 
 /** The same calendar day `years` later (YYYY-MM-DD); 29 February becomes 28 February in a year without it. */
 export function calendarDateYearsLater(date: string, years: number): string {
+  // A part missing from a malformed date still becomes NaN in the arithmetic, exactly as an undefined part always did.
   const [year, month, day] = date.split('-').map(Number),
-    target = year + years,
-    lastDay = new Date(Date.UTC(target, month, 0)).getUTCDate();
-  return `${String(target).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
+    target = (year ?? NaN) + years,
+    lastDay = new Date(Date.UTC(target, month ?? NaN, 0)).getUTCDate();
+  return `${String(target).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(Math.min(day ?? NaN, lastDay)).padStart(2, '0')}`;
 }

@@ -6,6 +6,7 @@ import {complianceOn, decodeComplianceLog, recordCompliance, complianceLogLimit}
 import {complianceTrend, recordComplianceHistory, trendRanges} from '../app/application/compliance-trend.ts';
 import {registerSystemTimeZones} from '../app/compliance-time-zone.ts';
 import type {UserRecord} from '../app/domain/tracker-models.ts';
+import {elementAt} from './support/defined.ts';
 
 // Synthetic records only; no operational data.
 registerSystemTimeZones([{id: 's1', timeZone: 'UTC'}]);
@@ -110,7 +111,7 @@ test('recording adds an entry only when a user’s state changed, and leaves eve
         : item
     );
   const second = recordComplianceHistory(fixed, systems, later);
-  assert.deepEqual(second[1].complianceLog, [
+  assert.deepEqual(elementAt(second, 1).complianceLog, [
     {on: '2026-11-27', compliant: false},
     {on: '2026-12-04', compliant: true}
   ]);
@@ -124,7 +125,7 @@ test('a lapse from an expired document is dated to the day it began, even if the
     complianceLog: [{on: '2026-11-27', compliant: true}]
   };
   const recorded = recordComplianceHistory([ames], systems, new Date('2026-12-20T12:00:00Z'));
-  assert.deepEqual(recorded[0].complianceLog, [
+  assert.deepEqual(elementAt(recorded, 0).complianceLog, [
     {on: '2026-11-27', compliant: true},
     {on: '2026-12-11', compliant: false}
   ]);
@@ -145,10 +146,10 @@ test('the trend is weekly, ends today with the live status, and leaves out users
     at = (date: string) => trend.points.find(point => point.date === date)!;
   assert.equal(trend.points.at(-1)!.date, '2026-11-27');
   assert.ok(
-    trend.points.every((point, index) => index === 0 || point.day - trend.points[index - 1].day === 7),
+    trend.points.every((point, index) => index === 0 || point.day - elementAt(trend.points, index - 1).day === 7),
     'one point per week'
   );
-  assert.equal(trend.points[0].day - trend.startDay < 7, true);
+  assert.equal(elementAt(trend.points, 0).day - trend.startDay < 7, true);
   assert.equal(trend.historyStartedOn, '2026-10-01');
   assert.deepEqual(
     [at('2026-11-27').known, at('2026-11-27').compliant, at('2026-11-27').percent],

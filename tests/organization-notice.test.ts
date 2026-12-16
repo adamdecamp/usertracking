@@ -16,6 +16,7 @@ import {
 } from '../app/application/organization-notice.ts';
 import {recordOrganizationNoticeHistory, isComplianceNotificationChange} from '../app/workflow-utils.ts';
 import type {SystemRecord, UserRecord} from '../app/domain/tracker-models.ts';
+import {elementAt} from './support/defined.ts';
 
 const system: SystemRecord = {id: 's1', name: 'Synthetic System', type: 'Test', organization: 'GOV', archived: false},
   person = (id: string, last: string, first: string, organization = 'LM'): UserRecord => ({
@@ -148,14 +149,17 @@ test('preparing a notice stores the report, audits, records history, then opens 
     ['store', 'audit', 'history', 'draft']
   );
   assert.match(
-    calls[1],
+    elementAt(calls, 1),
     /^audit:PREPARE ORGANIZATION NOTICE: organization LM; group email lm-accounts@example\.test, lm-security@example\.test; 2 users; 2 requirements; notice A1B2C3D4; report Organization-Notice_LM_20261209_A1B2C3D4\.pdf; SHA-256 a{64}; spreadsheet .+\.csv; managed templates user-agreement$/
   );
   assert.equal(request!.to, 'lm-accounts@example.test; lm-security@example.test');
   assert.equal(request!.reportFilename, 'Organization-Notice_LM_20261209_A1B2C3D4.pdf');
   assert.deepEqual(request!.templateTypes, ['user-agreement']);
   assert.ok(request!.attachmentText.startsWith('﻿"Compliance"'));
-  assert.match(history[0], /via organization group email lm-accounts@example\.test, lm-security@example\.test/);
+  assert.match(
+    elementAt(history, 0),
+    /via organization group email lm-accounts@example\.test, lm-security@example\.test/
+  );
   assert.match(result.message, /queued to lm-accounts@example\.test/);
 
   await assert.rejects(
@@ -169,15 +173,18 @@ test('preparing a notice stores the report, audits, records history, then opens 
 });
 
 test('notice history counts as a contact attempt and clears with the other notice entries', () => {
-  const [next] = recordOrganizationNoticeHistory(
-    [reyes],
-    [reyes.id],
-    () => 'Organization notice prepared',
-    '2026-12-09T15:00:00.000Z',
-    'Synthetic Operator'
+  const next = elementAt(
+    recordOrganizationNoticeHistory(
+      [reyes],
+      [reyes.id],
+      () => 'Organization notice prepared',
+      '2026-12-09T15:00:00.000Z',
+      'Synthetic Operator'
+    ),
+    0
   );
   assert.equal(next.changes!.filter(isComplianceNotificationChange).length, 1);
-  assert.equal(next.changes![0].description, 'Organization notice prepared');
+  assert.equal(elementAt(next.changes!, 0).description, 'Organization notice prepared');
 });
 
 test('Notifications and the User Record route a locked organization through its notice', () => {

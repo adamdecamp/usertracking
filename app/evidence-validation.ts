@@ -120,11 +120,15 @@ export function inspectEvidenceBytes(filename: string, bytes: Uint8Array): Inspe
   if (!lower.endsWith('.zip'))
     throw new Error(`${filename} is not accepted. Select a PDF or a ZIP containing one PDF.`);
   const entries = centralEntries(bytes),
-    files = entries.filter(entry => !entry.directory);
-  if (files.length !== 1 || entries.some(entry => !entry.directory && !entry.name.toLowerCase().endsWith('.pdf')))
+    files = entries.filter(entry => !entry.directory),
+    [entry] = files;
+  if (
+    files.length !== 1 ||
+    entry === undefined ||
+    entries.some(entry => !entry.directory && !entry.name.toLowerCase().endsWith('.pdf'))
+  )
     throw new Error(`${filename} must contain exactly one PDF and no other files.`);
-  const entry = files[0],
-    unzipped = unzipSync(bytes),
+  const unzipped = unzipSync(bytes),
     pdfBytes = unzipped[entry.name];
   if (!pdfBytes || pdfBytes.length !== entry.uncompressed)
     throw new Error(`${filename} could not be safely extracted.`);

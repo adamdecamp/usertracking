@@ -108,12 +108,11 @@ export async function portableStorageRequest(options: StorageRequestOptions) {
       quickStepTimeoutMs
     } = options,
     method = (init?.method ?? 'GET').toUpperCase(),
-    stage = action.split('?')[0],
+    // The action up to its query string, as split('?')[0] gives it.
+    stage = action.includes('?') ? action.slice(0, action.indexOf('?')) : action,
     leaseRenewal = method === 'POST' && stage === 'lease-renew',
-    quickStep =
-      Object.hasOwn(quickStepTimeouts, stage) && quickStepTimeouts[stage].method === method
-        ? quickStepTimeouts[stage]
-        : undefined,
+    ownQuickStep = Object.hasOwn(quickStepTimeouts, stage) ? quickStepTimeouts[stage] : undefined,
+    quickStep = ownQuickStep?.method === method ? ownQuickStep : undefined,
     // Renewing or acquiring the same session's lease again is harmless, and the quick steps are reads.
     retrySafe =
       leaseRenewal ||

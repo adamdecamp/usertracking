@@ -11,6 +11,7 @@ import {
 import {formatStepDuration, slowestStep, trackProcessingStep, type StepTimeline} from '../app/processing-steps.ts';
 import {SessionLeaseLostError} from '../app/portable-request-utils.ts';
 import {readPageSource} from './page-source.ts';
+import {defined, elementAt} from './support/defined.ts';
 
 const read = (path: string) => readSource(new URL(path, import.meta.url), 'utf8');
 const page = read('../app/page.tsx'),
@@ -100,9 +101,12 @@ test('launcher batch results keep each file result, error, and a lost lease', ()
     (value: {organized: string}) => value.organized
   );
   assert.deepEqual(outcomes[0], {ok: true, value: 'Organizations/GOV/GOV SAAR/a.pdf'});
-  assert.equal(!outcomes[1].ok && outcomes[1].error.message, 'The selected evidence file no longer exists.');
-  assert.ok(!outcomes[2].ok && outcomes[2].error instanceof SessionLeaseLostError);
-  assert.equal(!outcomes[3].ok && outcomes[3].error.message, 'The evidence file could not be changed.');
+  const second = elementAt(outcomes, 1),
+    third = elementAt(outcomes, 2),
+    fourth = elementAt(outcomes, 3);
+  assert.equal(!second.ok && second.error.message, 'The selected evidence file no longer exists.');
+  assert.ok(!third.ok && third.error instanceof SessionLeaseLostError);
+  assert.equal(!fourth.ok && fourth.error.message, 'The evidence file could not be changed.');
   assert.throws(() => evidenceMoveOutcomes([{ok: true, result: {}}], 2, value => value), /does not match the request/);
 });
 
@@ -230,7 +234,8 @@ test('the finished status and Recent Activity show the step timings', () => {
 });
 
 test('the page storage code is split into layered modules without circular imports', () => {
-  const importsOf = (source: string) => [...source.matchAll(/from '\.\/([\w-]+)'/g)].map(match => match[1]);
+  const importsOf = (source: string) =>
+    [...source.matchAll(/from '\.\/([\w-]+)'/g)].map(match => defined(match[1], 'the module name'));
   assert.deepEqual(
     importsOf(session).filter(name => ['page', 'system-storage', 'evidence-storage'].includes(name)),
     [],

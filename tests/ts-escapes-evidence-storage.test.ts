@@ -5,6 +5,7 @@ import {decodeUnarchiveBatchResult, directoryEntries, evidenceBatchPath} from '.
 import {evidenceMoveOutcomes} from '../app/application/evidence-move-batch.ts';
 import {RuntimeDecodeError} from '../app/infrastructure/runtime-decoders.ts';
 import {parseDate} from '../app/filename-utils.ts';
+import {elementAt} from './support/defined.ts';
 
 const source = readSource(new URL('../app/evidence-storage.ts', import.meta.url), 'utf8');
 // Comments and import lines (where 'as' renames a binding) are not code that can hold an assertion.
@@ -92,7 +93,7 @@ test('the disabled SAAR pick keeps its pinned comparator; the filter guarantees 
     'Doe_John_ORG_UA_2026-01-01.pdf',
     'Doe_John_ORG_SAAR_2026-02-01.pdf'
   ];
-  const artifacts = filenames.map((filename, index) => ({kind: kinds[index], filename})),
+  const artifacts = filenames.map((filename, index) => ({kind: elementAt(kinds, index), filename})),
     // Stand-ins for canonicalArtifactKind/disabledSaarFilename; the selection logic is what is compared.
     isSaar = (kind: string) => kind === 'SAAR',
     disabled = (filename: string) => /DISABLED/.test(filename);

@@ -6,6 +6,7 @@ import {PDFDocument, PDFHexString, PDFString} from 'pdf-lib';
 import {addReturnedSaars, maxReturnedSaarBatch} from '../app/application/saar-batch-returns.ts';
 import {createSaarRequest, type SaarRequest} from '../app/domain/saar-requests.ts';
 import type {SaarFieldMap} from '../app/domain/saar-stages.ts';
+import {elementAt} from './support/defined.ts';
 
 const actor = 'Synthetic Operator',
   now = () => '2026-11-20T10:00:00.000Z';
@@ -124,30 +125,30 @@ test("a batch of returned SAARs goes to each person's open request by the email 
       ['okafor-again.pdf', false]
     ]
   );
-  assert.match(result.outcomes[0].message, /Okafor, Ana \(Example Org\): ready to close out/);
+  assert.match(elementAt(result.outcomes, 0).message, /Okafor, Ana \(Example Org\): ready to close out/);
   assert.match(
-    result.outcomes[1].message,
+    elementAt(result.outcomes, 1).message,
     /waiting on Account Created/,
     'a copy still missing Part IV stays at account creation'
   );
   assert.match(
-    result.outcomes[2].message,
+    elementAt(result.outcomes, 2).message,
     /ana\.shaw@example\.test, who has no open SAAR request/,
     'a closed request takes no more copies'
   );
-  assert.match(result.outcomes[3].message, /no official email/);
-  assert.match(result.outcomes[4].message, /not this system's DD 2875/);
-  assert.match(result.outcomes[5].message, /already a copy/, 'the same file twice is added once');
+  assert.match(elementAt(result.outcomes, 3).message, /no official email/);
+  assert.match(elementAt(result.outcomes, 4).message, /not this system's DD 2875/);
+  assert.match(elementAt(result.outcomes, 5).message, /already a copy/, 'the same file twice is added once');
   assert.deepEqual(stored, ['r-2', 'r-1'], 'only matched copies are stored, each under its own request');
   assert.equal(saves.length, 2, 'each added copy is saved before the next file is read');
   assert.match(
-    saves[0].audit,
+    elementAt(saves, 0).audit,
     /^SAAR COPY ADDED: Okafor, Ana \(Example Org\); okafor\.pdf stored as 01\.pdf; SHA-256 [0-9a-f]{64}; signed: .*Account Created.*; now ready to close out; added in a batch of 6$/
   );
   assert.equal(result.requests.find(item => item.id === 'r-2')?.stage, 'complete');
   assert.equal(result.requests.find(item => item.id === 'r-1')?.copies.length, 1);
   assert.deepEqual(
-    saves[1].requests.find(item => item.id === 'r-2'),
+    elementAt(saves, 1).requests.find(item => item.id === 'r-2'),
     result.requests.find(item => item.id === 'r-2'),
     "the second save keeps the first file's copy"
   );
@@ -178,7 +179,7 @@ test('a failed save stops nothing already saved and is reported for that file', 
     result.outcomes.map(item => item.added),
     [false, true]
   );
-  assert.match(result.outcomes[0].message, /could not be added: The share is offline\./);
+  assert.match(elementAt(result.outcomes, 0).message, /could not be added: The share is offline\./);
   assert.equal(result.requests.find(item => item.id === 'r-1')?.copies.length, 0, 'an unsaved copy is not counted');
 });
 

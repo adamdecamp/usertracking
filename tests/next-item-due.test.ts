@@ -3,6 +3,7 @@ import test from 'node:test';
 import type {UserRecord} from '../app/domain/tracker-models.ts';
 import {userNextSteps} from '../app/application/user-next-steps.ts';
 import {daysToDueFor, daysUntilDueFor, requiredKinds, statusFor} from '../app/user-status-utils.ts';
+import {elementAt} from './support/defined.ts';
 
 const asOf = new Date('2026-12-01T12:00:00Z');
 const base = {
@@ -46,10 +47,13 @@ test('days to due are counted at any distance', () => {
 
 test('User Next Steps names the next item due when everything is current', () => {
   const next = userNextSteps(user, asOf),
-    expiring = requiredKinds(user)
-      .map(kind => ({kind, days: daysToDueFor(user, kind, asOf)}))
-      .filter((item): item is {kind: string; days: number} => item.days !== undefined)
-      .sort((left, right) => left.days - right.days)[0];
+    expiring = elementAt(
+      requiredKinds(user)
+        .map(kind => ({kind, days: daysToDueFor(user, kind, asOf)}))
+        .filter((item): item is {kind: string; days: number} => item.days !== undefined)
+        .sort((left, right) => left.days - right.days),
+      0
+    );
   assert.equal(next.summary, 'Nothing is needed now. Every required item is current.');
   assert.ok(next.steps.includes(`Next item due: ${expiring.kind} in ${expiring.days} days.`), next.steps.join(' | '));
 });

@@ -270,7 +270,7 @@ test('keyboard focus follows inline forms in and out, and never escapes to the p
 });
 
 test('Enter saves in every inline form, through its last, main button', () => {
-  for (const [name, form] of [
+  const forms: [name: string, form: string][] = [
     ['SystemsModal.tsx', 'className="form-grid system-edit" ref={editRef} onSubmit='],
     ['SystemsModal.tsx', 'className="form-grid add-system" ref={addRef} onSubmit='],
     ['OrganizationsModal.tsx', 'className="form-grid add-system" ref={addRef} onSubmit='],
@@ -281,7 +281,8 @@ test('Enter saves in every inline form, through its last, main button', () => {
     ['OutlookSendFromSetting.tsx', 'ref={formRef} className="directory-actions" onSubmit='],
     ['TimeZonePrompt.tsx', ''],
     ['PassphrasePrompt.tsx', '']
-  ])
+  ];
+  for (const [name, form] of forms)
     // noValidate: the app's own checks and messages decide, not a browser bubble (an expiration date past its max).
     assert.ok(component(name).includes(`<form noValidate ${form}`), `${name}: ${form}`);
   assert.doesNotMatch(component('OrganizationsModal.tsx'), /event\.key==='Enter'/, 'one way to submit, not two');

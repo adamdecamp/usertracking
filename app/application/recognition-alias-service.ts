@@ -46,7 +46,7 @@ export function approvedAliasUserId(
     sameText(value.first, item.first) &&
     sameText(value.organization, item.organization);
   const inSystem = users.filter(user => user.systemId === systemId && named(user));
-  if (inSystem.length) return inSystem.length === 1 ? inSystem[0].id : undefined;
+  if (inSystem.length) return inSystem.length === 1 ? inSystem[0]?.id : undefined;
   return item.candidates?.find(named)?.userId;
 }
 

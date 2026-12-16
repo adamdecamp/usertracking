@@ -177,9 +177,9 @@ export async function flushPendingErrorReports(systemId: string) {
   void flushPendingAudits(systemId);
   if (!rootFor(systemId) || !pendingErrorReports.length) return;
   const pending = pendingErrorReports.splice(0);
-  for (let index = 0; index < pending.length; index++)
+  for (const [index, report] of pending.entries())
     try {
-      await writeErrorReport(`Deferred: ${pending[index].context}`, pending[index].detail, systemId);
+      await writeErrorReport(`Deferred: ${report.context}`, report.detail, systemId);
     } catch {
       pendingErrorReports.unshift(...pending.slice(index));
       break;
@@ -349,7 +349,7 @@ export async function readVerifiedBackup(root: FileSystemDirectoryHandle, filena
   if (!expected) throw new Error('The matching SHA-256 checksum file is missing or invalid.');
   const envelope = await verifyStoredBackupSnapshot(bytes, filename, expected),
     normalized = decodeTrackerManifest(envelope.database);
-  if (!normalized || normalized.systems.length !== 1 || normalized.systems[0].id !== systemId)
+  if (!normalized || normalized.systems.length !== 1 || normalized.systems[0]?.id !== systemId)
     throw new Error('The backup does not contain valid records for the selected information system.');
   return {created: envelope.created, contentHash: envelope.contentHash, data: stripDemoData(normalized)};
 }
@@ -361,6 +361,9 @@ export async function listRestoreCandidates(root: FileSystemDirectoryHandle, sys
     try {
       const backup = await readVerifiedBackup(root, filename, systemId),
         system = backup.data.systems[0];
+      // stripDemoData can remove the only system (a demo id or name). The old `system.name` then threw this
+      // TypeError, which the catch below lists as an invalid backup; that is kept as it was.
+      if (system === undefined) throw new TypeError("Cannot read properties of undefined (reading 'name')");
       items.push({
         filename,
         created: backup.created,
@@ -583,7 +586,7 @@ export async function verifyBrowserStorageHealth(
   const text = await manifestFile.text(),
     raw = (await hydrateBrowserManifest(operational, text)) as BackupDatabase,
     normalized = decodeTrackerManifest(raw);
-  if (!normalized || normalized.systems.length !== 1 || normalized.systems[0].id !== systemId)
+  if (!normalized || normalized.systems.length !== 1 || normalized.systems[0]?.id !== systemId)
     throw new Error('The current records file is invalid or belongs to another information system.');
   const backupDirectory = await browserSupportDirectory(root, 'backup'),
     names = await snapshotNames(backupDirectory),

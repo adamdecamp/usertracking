@@ -17,6 +17,7 @@ import {organizationStatusPayload} from '../app/application/organization-share-e
 import {createOrganizationStatusPackage, parseOrganizationStatusPackage} from '../app/organization-status-package.ts';
 import {offlineSnapshotRecords} from '../app/application/offline-snapshot.ts';
 import type {SystemRecord, UserRecord} from '../app/domain/tracker-models.ts';
+import {elementAt} from './support/defined.ts';
 
 const completion = (completedOn: string, id = completedOn): TrainingCompletion => ({
     id,
@@ -106,7 +107,7 @@ test('new completions are kept in date order, newest 100', () => {
     ),
     added = withTrainingCompletion(many, completion('2026-03-01', 'new'));
   assert.equal(added.length, 100);
-  assert.equal(added[added.length - 1].id, 'new');
+  assert.equal(elementAt(added, added.length - 1).id, 'new');
   assert.deepEqual(
     withTrainingCompletion([completion('2026-03-01', 'b')], completion('2025-03-01', 'a')).map(item => item.id),
     ['a', 'b']
@@ -178,13 +179,15 @@ test('the compliance spreadsheet shows the recorded completion date', () => {
 test('organization snapshots carry recorded dates so shared copies show the same status', async () => {
   const user = dtaUser({trainingCompletions: [completion('2026-03-01')]}),
     payload = organizationStatusPayload(system, [user], 'LM', asOf);
-  assert.deepEqual(payload.users[0].trainingCompletions, [{kind: 'DTA Training', completedOn: '2026-03-01'}]);
+  assert.deepEqual(elementAt(payload.users, 0).trainingCompletions, [
+    {kind: 'DTA Training', completedOn: '2026-03-01'}
+  ]);
   const parsed = await parseOrganizationStatusPackage(JSON.stringify(await createOrganizationStatusPackage(payload))),
-    offline = offlineSnapshotRecords(parsed.payload).users[0];
+    offline = elementAt(offlineSnapshotRecords(parsed.payload).users, 0);
   assert.equal(statusFor(offline, 'DTA Training', asOf), 'Current');
   assert.equal(
     statusFor(
-      offlineSnapshotRecords(organizationStatusPayload(system, [dtaUser()], 'LM', asOf)).users[0],
+      elementAt(offlineSnapshotRecords(organizationStatusPayload(system, [dtaUser()], 'LM', asOf)).users, 0),
       'DTA Training',
       asOf
     ),

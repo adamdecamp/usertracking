@@ -129,7 +129,9 @@ export async function runPendingEvidenceMoves(
           try {
             let destination: string;
             if (outcomes) {
+              // One outcome per file not yet archived, in the same order as this loop meets them.
               const outcome = outcomes[position++];
+              if (outcome === undefined) throw new Error('The archive batch result count does not match the request.');
               if (!outcome.ok) throw outcome.error;
               destination = outcome.value;
             } else destination = await ops.archive(user, artifact);

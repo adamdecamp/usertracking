@@ -30,6 +30,7 @@ import {
   type SyncProvenanceUser
 } from '../app/workflow-utils.ts';
 import {verifySyncProvenance} from '../app/provenance-utils.ts';
+import {elementAt} from './support/defined.ts';
 
 test('records stale provenance references per file while completing the rest of the batch', async () => {
   const targets = [
@@ -51,16 +52,16 @@ test('records stale provenance references per file while completing the rest of 
     {concurrency: 2}
   );
   assert.equal(result.failures.length, 1);
-  assert.match(result.failures[0].error, /no longer exists/i);
+  assert.match(elementAt(result.failures, 0).error, /no longer exists/i);
   assert.equal(result.verified.length, 1);
-  assert.equal(result.verified[0].evidence.path, 'current/1.zip');
+  assert.equal(elementAt(result.verified, 0).evidence.path, 'current/1.zip');
   const retry = await verifySyncProvenance(
     result.failures.map(item => item.target),
-    [{...evidence[0], path: 'refreshed/0.zip', stale: false}],
+    [{...elementAt(evidence, 0), path: 'refreshed/0.zip', stale: false}],
     async () => 'a'.repeat(64)
   );
   assert.equal(retry.failures.length, 0);
-  assert.equal(retry.verified[0].evidence.path, 'refreshed/0.zip');
+  assert.equal(elementAt(retry.verified, 0).evidence.path, 'refreshed/0.zip');
 });
 
 test('resolves a bulk loose-PDF to verified-ZIP transition and records the refreshed path', async () => {
@@ -71,10 +72,10 @@ test('resolves a bulk loose-PDF to verified-ZIP transition and records the refre
       organization: 'GDMS',
       artifacts: [{kind: 'DoD Cyber Cert', filename: `Last${index}_First${index}_(GDMS)_DoD_Cyber_Cert_26AUG2026.pdf`}]
     })),
-    targets = users.map(user => ({user, artifact: user.artifacts[0]})),
+    targets = users.map(user => ({user, artifact: elementAt(user.artifacts, 0)})),
     evidence = users.map(user => ({
-      filename: `${user.artifacts[0].filename}.zip`,
-      path: `GDMS/DoD Cyber Cert/${user.artifacts[0].filename}.zip`,
+      filename: `${elementAt(user.artifacts, 0).filename}.zip`,
+      path: `GDMS/DoD Cyber Cert/${elementAt(user.artifacts, 0).filename}.zip`,
       folderOrganization: 'GDMS',
       sha256: 'a'.repeat(64)
     }));
@@ -91,9 +92,9 @@ test('resolves a bulk loose-PDF to verified-ZIP transition and records the refre
   assert.ok(
     applied.every(
       (user, index) =>
-        user.artifacts[0].filename === evidence[index].filename &&
-        user.artifacts[0].path === evidence[index].path &&
-        user.artifacts[0].sha256 === 'a'.repeat(64)
+        elementAt(user.artifacts, 0).filename === elementAt(evidence, index).filename &&
+        elementAt(user.artifacts, 0).path === elementAt(evidence, index).path &&
+        elementAt(user.artifacts, 0).sha256 === 'a'.repeat(64)
     )
   );
 });
@@ -117,7 +118,7 @@ test('does not guess provenance when more than one current file matches the same
     ];
   const result = await verifySyncProvenance([target], evidence, async () => 'a'.repeat(64));
   assert.equal(result.verified.length, 0);
-  assert.match(result.failures[0].error, /Multiple current DoD Cyber Cert files/);
+  assert.match(elementAt(result.failures, 0).error, /Multiple current DoD Cyber Cert files/);
 });
 
 test('verifies the operator-selected collision winner by its refreshed exact path', async () => {
@@ -143,7 +144,7 @@ test('verifies the operator-selected collision winner by its refreshed exact pat
     ];
   const result = await verifySyncProvenance([target], evidence, async () => 'c'.repeat(64));
   assert.equal(result.failures.length, 0);
-  assert.equal(result.verified[0].evidence.path, 'LM/DoD Cyber Cert/selected.pdf.zip');
+  assert.equal(elementAt(result.verified, 0).evidence.path, 'LM/DoD Cyber Cert/selected.pdf.zip');
 });
 
 test('groups exact duplicate PDF content hashes without trusting filenames', () => {
@@ -239,11 +240,14 @@ test('removes preflight-archived evidence from the active record so the requirem
     'DOMAIN\\operator'
   );
   assert.deepEqual(
-    updated[0].artifacts.map(item => item.kind),
+    elementAt(updated, 0).artifacts.map(item => item.kind),
     ['SAAR']
   );
-  assert.equal(updated[0].changes.length, 1);
-  assert.match((updated[0].changes as {description: string}[])[0].description, /requirement is Missing/);
+  assert.equal(elementAt(updated, 0).changes.length, 1);
+  assert.match(
+    elementAt(elementAt(updated, 0).changes as {description: string}[], 0).description,
+    /requirement is Missing/
+  );
 });
 
 test('does not remove evidence for Rework extraction or unaccepted-file routing', () => {
@@ -266,7 +270,7 @@ test('does not remove evidence for Rework extraction or unaccepted-file routing'
     '2026-09-01T12:00:00.000Z',
     'DOMAIN\\operator'
   );
-  assert.equal(updated[0].artifacts.length, 1);
+  assert.equal(elementAt(updated, 0).artifacts.length, 1);
 });
 
 test('deduplicates and splits notification recipients by count and encoded length', () => {
@@ -298,9 +302,9 @@ test('automatically selects loose PDFs that are entering the database', () => {
       filename: 'Unknown_Person_(NGC)_User_Agreement_26AUG2026.pdf'
     }
   ];
-  const updates = [{id: 'update-1', path: candidates[0].path}],
+  const updates = [{id: 'update-1', path: elementAt(candidates, 0).path}],
     discovered = [
-      {last: 'Shaw', first: 'Vivian', organization: 'GOV', artifacts: [{filename: candidates[1].filename}]}
+      {last: 'Shaw', first: 'Vivian', organization: 'GOV', artifacts: [{filename: elementAt(candidates, 1).filename}]}
     ];
   assert.deepEqual(automaticDatabaseCompressionCandidateIds(candidates, updates, ['update-1'], discovered), [
     'existing',
@@ -325,10 +329,10 @@ test('records paperwork draft dates and clears them when the user record is upda
     1,
     2
   );
-  assert.equal(recorded[0].changes.at(-1)?.action, complianceNotificationAction);
-  assert.match(recorded[0].changes.at(-1)?.description ?? '', /Missing User Agreement.*batch 1 of 2/);
-  assert.equal(recorded[1].changes.length, 0);
-  assert.deepEqual(clearComplianceNotificationHistory(recorded[0]).changes, []);
+  assert.equal(elementAt(recorded, 0).changes.at(-1)?.action, complianceNotificationAction);
+  assert.match(elementAt(recorded, 0).changes.at(-1)?.description ?? '', /Missing User Agreement.*batch 1 of 2/);
+  assert.equal(elementAt(recorded, 1).changes.length, 0);
+  assert.deepEqual(clearComplianceNotificationHistory(elementAt(recorded, 0)).changes, []);
 });
 
 test('records one contact attempt for an individual multi-requirement draft', () => {
@@ -346,10 +350,13 @@ test('records one contact attempt for an individual multi-requirement draft', ()
     timestamp,
     'DOMAIN\\operator'
   );
-  assert.equal(recorded[0].changes.length, 1);
-  assert.equal(recorded[0].changes[0].action, complianceNotificationAction);
-  assert.match(recorded[0].changes[0].description, /Individual Outlook draft prepared/);
-  assert.match(recorded[0].changes[0].description, /User Agreement \(Missing\), DoD Cyber Cert \(Overdue\)/);
+  assert.equal(elementAt(recorded, 0).changes.length, 1);
+  assert.equal(elementAt(elementAt(recorded, 0).changes, 0).action, complianceNotificationAction);
+  assert.match(elementAt(elementAt(recorded, 0).changes, 0).description, /Individual Outlook draft prepared/);
+  assert.match(
+    elementAt(elementAt(recorded, 0).changes, 0).description,
+    /User Agreement \(Missing\), DoD Cyber Cert \(Overdue\)/
+  );
 });
 
 test('commits exception changes without leaking unrelated draft edits', () => {
@@ -417,7 +424,7 @@ test('protects evidence reassigned to an active duplicate record when the old re
   assert.equal(hasActiveDuplicateEvidenceScope(deleting, [deleting, active]), true);
   assert.equal(
     activeUserProtectsEvidenceFromDeletion(
-      {kind: 'DoD Cyber Cert', filename: active.artifacts[0].filename, path: sharedPath},
+      {kind: 'DoD Cyber Cert', filename: elementAt(active.artifacts, 0).filename, path: sharedPath},
       deleting,
       [deleting, active]
     ),
@@ -425,7 +432,7 @@ test('protects evidence reassigned to an active duplicate record when the old re
   );
   assert.equal(
     activeUserProtectsEvidenceFromDeletion(
-      {kind: 'SAAR', filename: deleting.artifacts[0].filename, path: oldPath},
+      {kind: 'SAAR', filename: elementAt(deleting.artifacts, 0).filename, path: oldPath},
       deleting,
       [deleting, active]
     ),
@@ -489,19 +496,25 @@ test('adds provenance only to Sync-touched artifacts', () => {
   const updated = applySyncArtifactProvenance(
     users,
     new Set(['u1:SAAR']),
-    [{filename: users[0].artifacts[0].filename, path: 'User Evidence/GOV/Brown_Jacob/saar.zip', sha256: hash}],
+    [
+      {
+        filename: elementAt(elementAt(users, 0).artifacts, 0).filename,
+        path: 'User Evidence/GOV/Brown_Jacob/saar.zip',
+        sha256: hash
+      }
+    ],
     storedAt,
     'operator'
   );
-  assert.deepEqual(updated[0].artifacts[0], {
-    ...users[0].artifacts[0],
+  assert.deepEqual(elementAt(updated, 0).artifacts[0], {
+    ...elementAt(users, 0).artifacts[0],
     sha256: hash,
     path: 'User Evidence/GOV/Brown_Jacob/saar.zip',
     storedAt,
     storedBy: 'operator',
     source: 'Sync'
   });
-  assert.deepEqual(updated[0].artifacts[1], users[0].artifacts[1]);
+  assert.deepEqual(elementAt(updated, 0).artifacts[1], elementAt(users, 0).artifacts[1]);
 });
 
 test('seeds a new user from the SAAR before matching supporting evidence', () => {
@@ -894,7 +907,7 @@ test('full-scan storage repair preserves disabled-user evidence history in local
     '2026-10-16T00:00:00.000Z',
     'operator'
   );
-  assert.equal(result[0].disabled, true);
-  assert.deepEqual(result[0].artifacts, [{kind: 'SAAR', filename, path: destination}]);
-  assert.deepEqual(result[0].changes, []);
+  assert.equal(elementAt(result, 0).disabled, true);
+  assert.deepEqual(elementAt(result, 0).artifacts, [{kind: 'SAAR', filename, path: destination}]);
+  assert.deepEqual(elementAt(result, 0).changes, []);
 });

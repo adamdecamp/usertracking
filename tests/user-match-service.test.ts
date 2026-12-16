@@ -7,6 +7,7 @@ import {
   userInformationEditConflicts
 } from '../app/application/user-match-service.ts';
 import type {UserRecord} from '../app/domain/tracker-models.ts';
+import {elementAt} from './support/defined.ts';
 
 const user = (id: string, last: string, first: string, organization = 'GOV', email = ''): UserRecord => ({
   id,
@@ -81,7 +82,7 @@ test('manual user corrections flag exact duplicate records without blocking the 
     user('duplicate', 'Meneses', 'Regina', 'GOV', 'regina@example.mil')
   ];
   const conflicts = userInformationEditConflicts(
-    existing[0],
+    elementAt(existing, 0),
     {last: 'Meneses', first: 'Regina', organization: 'GOV', email: 'regina@example.mil'},
     existing
   );

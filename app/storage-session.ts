@@ -124,7 +124,12 @@ const quickStepsWaiting = new Map<symbol, number>(),
 let pcCheckStarted: number | undefined;
 const keepRecent = (samples: SlowSample[], sample: SlowSample) => {
   samples.push(sample);
-  while (samples.length && (samples.length > 50 || sample.at - samples[0].at >= slowNoticeClearMs)) samples.shift();
+  for (
+    let oldest = samples[0];
+    oldest && (samples.length > 50 || sample.at - oldest.at >= slowNoticeClearMs);
+    oldest = samples[0]
+  )
+    samples.shift();
 };
 /**
  * Times one launcher check-in, which answers from memory without touching the network share. It runs only while a
@@ -172,7 +177,8 @@ function recordSlowLauncherRequest(
   void writeErrorReport('Slow launcher request (diagnostic).', note, systemId).catch(() => undefined);
 }
 export async function portableRequest(root: PortableRoot, action: string, init?: PortableRequestInit) {
-  const stage = action.split('?')[0],
+  // split always returns at least one element, so the default never applies.
+  const [stage = ''] = action.split('?'),
     started = Date.now(),
     alreadyRunning = Array.from(activePortableStorageRequests.values()),
     waiting = isQuickLauncherStep(stage) ? Symbol(stage) : undefined;

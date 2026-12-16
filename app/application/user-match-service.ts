@@ -177,8 +177,7 @@ export function possibleExistingUserMatches(
 export function possibleDuplicateUsers(users: UserRecord[]): PossibleDuplicateUser[] {
   const findings: PossibleDuplicateUser[] = [];
   const usersById = new Map(users.map(user => [user.id, user]));
-  for (let index = 0; index < users.length; index++) {
-    const left = users[index];
+  for (const [index, left] of users.entries()) {
     for (const match of possibleExistingUserMatches(left, users.slice(index + 1), users.length)) {
       // Exact email and exact name-and-organization pairs are their own Duplicate Email and Duplicate Identity issues.
       // The same name in another organization is in neither group, so it stays a possible duplicate.
@@ -202,15 +201,18 @@ export function possibleDuplicateUserIssues(users: UserRecord[]): Reconciliation
       emailGroups.set(`${user.systemId}\0${email}`, [...(emailGroups.get(`${user.systemId}\0${email}`) ?? []), user]);
   }
   const exactIdentity = Array.from(identityGroups.values())
-    .filter(group => group.length > 1)
-    .map((group): ReconciliationIssue => ({
+    .flatMap(group => {
+      const [sample] = group;
+      return group.length > 1 && sample !== undefined ? [{group, sample}] : [];
+    })
+    .map(({group, sample}): ReconciliationIssue => ({
       id: `duplicate-identity:${group
         .map(user => user.id)
         .sort()
         .join(':')}`,
       category: 'Duplicate Identity',
       severity: 'High',
-      summary: `${group[0].last}, ${group[0].first} has ${group.length} records in ${group[0].organization}`,
+      summary: `${sample.last}, ${sample.first} has ${group.length} records in ${sample.organization}`,
       detail: `Exact Last Name, First Name, and Organization match. Records: ${group.map(user => `${user.email || 'Official Email Missing'} · ${user.disabled ? 'Disabled' : 'Active'}`).join(' | ')}. Operator review is required; Reconciliation made no changes.`
     }));
   const exactEmail = Array.from(emailGroups.entries())

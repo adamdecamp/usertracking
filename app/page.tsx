@@ -480,6 +480,15 @@ const SyncReview = lazy(() => import('./components/SyncReview').then(module => (
   ComplianceReportModal = lazy(() =>
     import('./components/ComplianceReportModal').then(module => ({default: module.ComplianceReportModal}))
   );
+/**
+ * The item at an index the caller has already shown to be in range (a progress index from mapWithConcurrency, or the
+ * only item after a length check). It throws where an out-of-range read would have failed on its first property access.
+ */
+function itemAt<T>(items: readonly T[], index: number): T {
+  const item = items[index];
+  if (item === undefined) throw new Error(`Internal error: no item at index ${index} of ${items.length}.`);
+  return item;
+}
 /** Loads the pop-up windows in the background once the page is idle, so the first open is instant without slowing startup. */
 function preloadPopupWindows() {
   void import('./components/SyncReview');
@@ -946,7 +955,8 @@ export default function Home() {
           names: Record<string, string> = {};
         for (const mapping of cached.mappings ?? []) {
           const normalized = decodeTrackerManifest(mapping.manifest);
-          if (!normalized || normalized.systems.length !== 1 || normalized.systems[0].id !== mapping.systemId) continue;
+          if (!normalized || normalized.systems.length !== 1 || normalized.systems[0]?.id !== mapping.systemId)
+            continue;
           const clean = stripDemoData(normalized),
             stored = clean.systems[0];
           if (!stored) continue;
@@ -1607,13 +1617,20 @@ export default function Home() {
   }
   async function applyVerifiedSystemManifest(systemId: string, value: unknown) {
     const normalized = decodeTrackerManifest(value);
-    if (!normalized || normalized.systems.length !== 1 || normalized.systems[0].id !== systemId)
+    if (!normalized || normalized.systems.length !== 1 || normalized.systems[0]?.id !== systemId)
       throw new Error(
         'The records in the system folder failed their integrity check or belong to another information system.'
       );
     const clean = stripDemoData(normalized),
-      stored = clean.systems[0],
-      systemUsers = clean.users.filter(user => user.systemId === systemId),
+      stored = clean.systems[0];
+    // stripDemoData removes a system whose id or name matches a demo system (for example 'atlas' or
+    // 'Atlas Operations Network'). The old code then added undefined to the systems list and returned
+    // normally; it now stops here instead. This is a deliberate behaviour change awaiting the owner's decision.
+    if (stored === undefined)
+      throw new Error(
+        'This information system has the same id or name as one of the built-in demo systems, so it was removed as demo data and cannot be opened. Rename the information system or change its id, then try again.'
+      );
+    const systemUsers = clean.users.filter(user => user.systemId === systemId),
       systemAliases = clean.recognitionAliases.filter(alias => alias.systemId === systemId),
       stateHash = await sha256Hex(
         JSON.stringify({systems: [stored], users: systemUsers, recognitionAliases: systemAliases})
@@ -2493,11 +2510,11 @@ export default function Home() {
       let nextSystems = systems,
         nextUsers = users;
       if (existing) {
-        if (existing.systems.length !== 1)
+        const [stored] = existing.systems;
+        if (existing.systems.length !== 1 || stored === undefined)
           throw new Error(
             'This folder does not hold the records for exactly one information system. Choose the system folder for one information system.'
           );
-        const stored = existing.systems[0];
         if (current && stored.id !== current.id) {
           // Full Access keeps the current system's local workspace safe by changing systems only through the explicit action; Read-Only writes nothing, so it can switch here.
           if (!readOnly)
@@ -3573,7 +3590,7 @@ export default function Home() {
                   'Reading Nonstandard PDF Names and Dates',
                   completed,
                   total,
-                  syncRenamerCandidates[index].filename,
+                  itemAt(syncRenamerCandidates, index).filename,
                   'files'
                 )
             }
@@ -3698,7 +3715,7 @@ export default function Home() {
                 'Reading New-User SAAR Identity And Date Fields',
                 completed,
                 total,
-                `Completed ${completed} of ${total}: ${formSaarPreparations[index].item.filename}`,
+                `Completed ${completed} of ${total}: ${itemAt(formSaarPreparations, index).item.filename}`,
                 'SAARs'
               )
           }
@@ -4077,7 +4094,12 @@ export default function Home() {
                       user.organization.toUpperCase() === organization.toUpperCase()
                   )
                 : [];
-            return {...draft, existing, kind, userId: matchingUsers.length === 1 ? matchingUsers[0].id : undefined};
+            return {
+              ...draft,
+              existing,
+              kind,
+              userId: matchingUsers.length === 1 ? itemAt(matchingUsers, 0).id : undefined
+            };
           })
           .filter(
             (
@@ -4118,7 +4140,7 @@ export default function Home() {
                 'Comparing Files With the Same Name',
                 completed,
                 total,
-                collisionHashTargets[index].filename,
+                itemAt(collisionHashTargets, index).filename,
                 'files'
               )
           }
@@ -4347,7 +4369,7 @@ export default function Home() {
         identityConflicts: IdentityConflict[] = [
           ...saarAccountConflicts,
           ...duplicateIdentityGroups.map(([, group]) => ({
-            identity: `${group[0].last}, ${group[0].first} · ${group[0].organization}`,
+            identity: `${itemAt(group, 0).last}, ${itemAt(group, 0).first} · ${itemAt(group, 0).organization}`,
             detail: `${group.length} user records share this Last Name, First Name, and Organization. Sync will not match evidence to them until you correct the duplicates.`,
             files: group.map(
               user =>
@@ -4672,7 +4694,7 @@ export default function Home() {
               organizationFromFolderPath(item.path, h.name, identityFromFilename(item.filename)).toUpperCase() ===
                 record.organization.toUpperCase()
           );
-          return matches.length === 1 ? {...artifact, path: matches[0].path} : artifact;
+          return matches.length === 1 ? {...artifact, path: itemAt(matches, 0).path} : artifact;
         });
         newUsers.push({
           id: record.id,
@@ -4776,7 +4798,7 @@ export default function Home() {
           });
           continue;
         }
-        const group = groups[0],
+        const group = itemAt(groups, 0),
           kinds = artifactKinds.filter(
             kind => kind !== 'SAAR' && group.items.some(item => filenameMatchesKind(item.filename, kind))
           ),
@@ -4935,7 +4957,7 @@ export default function Home() {
                 'Checking Duplicate PDF Content',
                 completed,
                 total,
-                `Completed ${completed} of ${total}: ${duplicateHashTargets[index].filename}`,
+                `Completed ${completed} of ${total}: ${itemAt(duplicateHashTargets, index).filename}`,
                 'files'
               )
           }
@@ -5611,7 +5633,7 @@ export default function Home() {
         verifySyncProvenance(targets, currentEvidence, match => hashEvidenceContainer(match.ref, match.filename), {
           concurrency: 4,
           onCompleted: (completed, total, index) =>
-            updateProcessing(phase, completed, total, targets[index].artifact.filename, 'files')
+            updateProcessing(phase, completed, total, itemAt(targets, index).artifact.filename, 'files')
         });
       let provenanceResult = await verifyProvenance(provenanceTargets, 'Checking Updated Evidence Files');
       const provenanceVerified = [...provenanceResult.verified];
@@ -6598,7 +6620,13 @@ export default function Home() {
           },
           {
             onCompleted: (completed, total, index) =>
-              updateProcessing('Hashing Recorded Evidence', completed, total, hashTargets[index].filename, 'files')
+              updateProcessing(
+                'Hashing Recorded Evidence',
+                completed,
+                total,
+                itemAt(hashTargets, index).filename,
+                'files'
+              )
           }
         ),
         hashes = new Map(
@@ -7017,14 +7045,15 @@ export default function Home() {
         result = await decodeJsonResponse(response, 'Restore drill', decodeRestoreDrillResponse);
       } else {
         const verified = await readVerifiedBackup(root, filename, systemId),
-          roundTrip = decodeTrackerManifest(JSON.parse(JSON.stringify(verified.data)));
-        if (!roundTrip || roundTrip.systems.length !== 1 || roundTrip.systems[0].id !== systemId)
+          roundTrip = decodeTrackerManifest(JSON.parse(JSON.stringify(verified.data))),
+          roundTripSystem = roundTrip?.systems[0];
+        if (!roundTrip || roundTrip.systems.length !== 1 || roundTripSystem?.id !== systemId)
           throw new Error('The backup records could not be reconstructed in memory.');
         result = {
           healthy: true,
           filename,
           created: verified.created,
-          systemName: roundTrip.systems[0].name,
+          systemName: roundTripSystem.name,
           userCount: roundTrip.users.length,
           contentHash: verified.contentHash,
           testedAtUtc: new Date().toISOString(),
@@ -7074,7 +7103,7 @@ export default function Home() {
             {method: 'POST'}
           ),
           normalized = decodeTrackerManifest(await response.json());
-        if (!normalized || normalized.systems.length !== 1 || normalized.systems[0].id !== systemId)
+        if (!normalized || normalized.systems.length !== 1 || normalized.systems[0]?.id !== systemId)
           throw new Error('The restored records are invalid.');
         data = stripDemoData(normalized);
       } else {

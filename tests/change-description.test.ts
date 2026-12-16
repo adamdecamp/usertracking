@@ -6,6 +6,7 @@ import {newPendingEvidenceMove} from '../app/domain/pending-evidence-moves.ts';
 import type {SystemRecord, UserRecord} from '../app/domain/tracker-models.ts';
 import {readSource} from './support/read-source.ts';
 import {readPageSource} from './page-source.ts';
+import {elementAt} from './support/defined.ts';
 
 const read = (path: string) => readSource(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -100,7 +101,7 @@ test('Session Commit records a long SAAR restore error within the limit', async 
     now: () => '2026-11-25T12:00:00.000Z'
   };
   const result = await runPendingEvidenceMoves(system, [user], ops),
-    change = result.users[0].changes?.at(-1);
+    change = elementAt(result.users, 0).changes?.at(-1);
   assert.equal(change?.action, 'Restore Disabled SAAR Exception');
   assert.ok(change.description.length <= 500, `${change.description.length} characters`);
 });

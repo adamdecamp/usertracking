@@ -120,9 +120,11 @@ export function SaarBatchIntake({
         </thead>
         <tbody>
           {rows.map((row, index) => {
+            // The same row as prepared[index]: withTypes keeps the input exactly when the row has one.
             const input = row.input,
+              typedInput = withTypes(row, index).input,
               label = input ? `${input.person.last}, ${input.person.first}` : row.file,
-              problems = row.include && input ? newSaarRequestProblems(prepared[index].input!) : [];
+              problems = row.include && typedInput ? newSaarRequestProblems(typedInput) : [];
             return (
               <tr key={`${index}:${row.file}`}>
                 <td>

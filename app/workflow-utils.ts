@@ -115,9 +115,13 @@ export function duplicateContentGroups(items: HashedEvidence[]): DuplicateConten
     groups.set(hash, files);
   }
   return Array.from(groups.entries())
-    .filter(([, files]) => files.length > 1)
-    .map(([sha256, files]) => ({sha256, files: files.sort((left, right) => left.path.localeCompare(right.path))}))
-    .sort((left, right) => left.files[0].path.localeCompare(right.files[0].path));
+    .flatMap(([sha256, files]) => {
+      if (files.length < 2) return [];
+      const [first] = files.sort((left, right) => left.path.localeCompare(right.path));
+      return first ? [{sha256, files, firstPath: first.path}] : [];
+    })
+    .sort((left, right) => left.firstPath.localeCompare(right.firstPath))
+    .map(({sha256, files}) => ({sha256, files}));
 }
 
 export function newestSaarAccountState(filenames: string[]): SaarAccountState | undefined {
@@ -669,8 +673,9 @@ export function reconcileEvidence(
   };
   const identityGroups = groups(user => identityKey(user.last, user.first)),
     emailGroups = groups(user => user.email.trim().toUpperCase());
-  for (const group of identityGroups.values())
-    if (group.length > 1)
+  for (const group of identityGroups.values()) {
+    const [sample] = group;
+    if (group.length > 1 && sample !== undefined)
       issues.push({
         id: `identity:${group
           .map(user => user.id)
@@ -678,18 +683,21 @@ export function reconcileEvidence(
           .join(':')}`,
         category: 'Duplicate Identity',
         severity: 'High',
-        summary: `${group[0].last}, ${group[0].first} appears ${group.length} times`,
+        summary: `${sample.last}, ${sample.first} appears ${group.length} times`,
         detail: group.map(user => `${user.email || 'No Official Email'} · ${user.organization}`).join('; ')
       });
-  for (const [email, group] of emailGroups.entries())
-    if (group.length > 1)
+  }
+  for (const [email, group] of emailGroups.entries()) {
+    const [sample] = group;
+    if (group.length > 1 && sample !== undefined)
       issues.push({
         id: `email:${email}`,
         category: 'Duplicate Email',
         severity: 'High',
-        summary: `${group.length} users share ${group[0].email}`,
+        summary: `${group.length} users share ${sample.email}`,
         detail: group.map(user => `${user.last}, ${user.first}`).join('; ')
       });
+  }
   const stateGroups = new Map<string, ReconciliationUser[]>();
   for (const user of users) {
     const key = user.email.trim()
@@ -699,13 +707,14 @@ export function reconcileEvidence(
     group.push(user);
     stateGroups.set(key, group);
   }
-  for (const [key, group] of stateGroups)
-    if (group.length > 1 && new Set(group.map(user => !!user.disabled)).size > 1)
+  for (const [key, group] of stateGroups) {
+    const [sample] = group;
+    if (group.length > 1 && sample !== undefined && new Set(group.map(user => !!user.disabled)).size > 1)
       issues.push({
         id: `state:${key}`,
         category: 'Account State Conflict',
         severity: 'High',
-        summary: `${group[0].last}, ${group[0].first} has both Active and Disabled records`,
+        summary: `${sample.last}, ${sample.first} has both Active and Disabled records`,
         detail: group
           .map(
             user =>
@@ -713,6 +722,7 @@ export function reconcileEvidence(
           )
           .join('; ')
       });
+  }
   const filenameGroups = new Map<string, ReconciliationEvidence[]>();
   for (const item of recordedEvidence) {
     const key = item.filename.toUpperCase(),
@@ -726,24 +736,26 @@ export function reconcileEvidence(
       group.push(item);
     filenameGroups.set(key, group);
   }
-  for (const group of filenameGroups.values())
-    if (group.length > 1) {
+  for (const group of filenameGroups.values()) {
+    const [sample] = group;
+    if (group.length > 1 && sample !== undefined) {
       const hashes = new Set(group.map(item => item.sha256?.toLowerCase()).filter(Boolean)),
         exact = hashes.size === 1 && group.every(item => !!item.sha256);
       issues.push({
-        id: `collision:${group[0].filename.toUpperCase()}:${group
+        id: `collision:${sample.filename.toUpperCase()}:${group
           .map(item => item.path.toUpperCase())
           .sort()
           .join('|')}`,
         category: 'File Collision',
         severity: 'High',
-        summary: `${group[0].filename} appears in ${group.length} active locations`,
+        summary: `${sample.filename} appears in ${group.length} active locations`,
         detail: exact
           ? 'The active files have the same SHA-256 and are duplicate copies. Retain one authoritative file.'
           : 'Multiple active files use the same recorded filename. Review their contents and retain one authoritative file.',
         path: group.map(item => item.path).join(' | ')
       });
     }
+  }
   for (const user of users)
     for (const artifact of user.artifacts) {
       const matches = recordedEvidence.filter(item => reconciliationArtifactMatches(item, artifact));

@@ -12,6 +12,7 @@ import {
 } from '../app/application/organization-share-email.ts';
 import {registerSystemTimeZones} from '../app/compliance-time-zone.ts';
 import type {SystemRecord, UserRecord} from '../app/domain/tracker-models.ts';
+import {elementAt} from './support/defined.ts';
 
 // Synthetic records only; no operational data.
 const system: SystemRecord = {id: 's1', name: 'Test System', type: 'Test', organization: 'GOV', archived: false};
@@ -101,7 +102,9 @@ test('the spreadsheet starts with exactly the header the launcher requires befor
       /attachmentText\.StartsWith\("((?:[^"\\]|\\.)*)", StringComparison\.Ordinal\)\) throw new InvalidDataException\("The organization CSV attachment/
     );
   assert.ok(required, 'the launcher checks the CSV header');
-  const prefix = required[1].replace(/\\uFEFF/g, '﻿').replace(/\\"/g, '"');
+  const prefix = elementAt(required, 1)
+    .replace(/\\uFEFF/g, '﻿')
+    .replace(/\\"/g, '"');
   assert.ok(
     organizationCsv(system, users, ['GOV'], asOf).csv.startsWith(prefix),
     `the CSV starts with ${JSON.stringify(prefix)}`

@@ -10,6 +10,7 @@ import {
   unpackPortableScan,
   type SyncIndexEntry
 } from '../app/sync-utils.ts';
+import {elementAt} from './support/defined.ts';
 
 test('allows an active Sync and throws a recognizable cancellation after Stop Sync', () => {
   const controller = new AbortController();
@@ -80,6 +81,6 @@ test('a long rejection message does not make the saved Sync index unreadable', (
   const read = readSyncIndex(saved, 'rules-1');
   assert.ok(read, 'the index is still read, so unchanged files are not revalidated');
   assert.equal(read.files.length, 2);
-  assert.equal(read.files[0].error, reason.slice(0, 300));
-  assert.equal(files[0].error, reason, 'the entries Sync is still using keep the whole message');
+  assert.equal(elementAt(read.files, 0).error, reason.slice(0, 300));
+  assert.equal(elementAt(files, 0).error, reason, 'the entries Sync is still using keep the whole message');
 });

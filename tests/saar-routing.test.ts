@@ -17,6 +17,7 @@ import {
 } from '../app/application/saar-routing.ts';
 import {createSaarRequest, type SaarRequest} from '../app/domain/saar-requests.ts';
 import type {SaarFieldMap} from '../app/domain/saar-stages.ts';
+import {elementAt} from './support/defined.ts';
 
 const context = {id: 'req-1', now: '2026-12-01T15:00:00.000Z', actor: 'Synthetic Operator'};
 const request = createSaarRequest(
@@ -136,11 +137,14 @@ test('drafts attach the blank form first and the latest copy after, and never se
     await openSaarDraft(send, request, 'requester', ' Ana.Rivera@example.test ', 'Lab System', map.requester),
     {operationId: 'op-1'}
   );
-  assert.equal(sent[0].action, 'outlook-draft');
-  assert.deepEqual(sent[0].body.templateTypes, ['saar-form']);
-  assert.equal(sent[0].body.to, 'Ana.Rivera@example.test');
-  assert.equal('saarRequest' in sent[0].body, false);
-  assert.match(String(sent[0].body.body), /sign it digitally with your CAC in the "12 User Signature" field/);
+  assert.equal(elementAt(sent, 0).action, 'outlook-draft');
+  assert.deepEqual(elementAt(sent, 0).body.templateTypes, ['saar-form']);
+  assert.equal(elementAt(sent, 0).body.to, 'Ana.Rivera@example.test');
+  assert.equal('saarRequest' in elementAt(sent, 0).body, false);
+  assert.match(
+    String(elementAt(sent, 0).body.body),
+    /sign it digitally with your CAC in the "12 User Signature" field/
+  );
   const withCopy: SaarRequest = {
     ...request,
     copies: [
@@ -156,10 +160,10 @@ test('drafts attach the blank form first and the latest copy after, and never se
   await openSaarDraft(send, withCopy, 'securityManager', 'fso@example.test', 'Lab System');
   assert.deepEqual(
     {
-      saarRequest: sent[1].body.saarRequest,
-      saarFile: sent[1].body.saarFile,
-      saarAttachmentName: sent[1].body.saarAttachmentName,
-      templateTypes: sent[1].body.templateTypes
+      saarRequest: elementAt(sent, 1).body.saarRequest,
+      saarFile: elementAt(sent, 1).body.saarFile,
+      saarAttachmentName: elementAt(sent, 1).body.saarAttachmentName,
+      templateTypes: elementAt(sent, 1).body.templateTypes
     },
     {
       saarRequest: 'req-1',
@@ -196,7 +200,7 @@ test('the draft message names the stage, and a delegated Part IV asks for the co
 
 test('a returned copy is read against the form map and moves the request to the first unsigned stage in form order', async () => {
   const read = await readReturnedSaarCopy(
-    await makeCopy([signatureNames[0], signatureNames[2]], {email: 'ana.rivera@example.test'}),
+    await makeCopy([elementAt(signatureNames, 0), elementAt(signatureNames, 2)], {email: 'ana.rivera@example.test'}),
     map,
     request
   );
@@ -314,7 +318,7 @@ test('a stored copy is read back only when it still matches the recorded SHA-256
   assert.deepEqual(await readSaarCopy(send(bytes), withCopy, '01.pdf'), bytes);
   assert.equal(actions[0], 'saar-file?request=req-1&file=01.pdf');
   await assert.rejects(
-    readSaarCopy(send(await makeCopy([signatureNames[0]])), withCopy, '01.pdf'),
+    readSaarCopy(send(await makeCopy([elementAt(signatureNames, 0)])), withCopy, '01.pdf'),
     /no longer matches the SHA-256/
   );
   await assert.rejects(readSaarCopy(send(bytes), withCopy, '02.pdf'), /not recorded on this SAAR request/);

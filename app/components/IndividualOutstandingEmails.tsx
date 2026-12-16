@@ -30,7 +30,8 @@ export function IndividualOutstandingEmails({
     [prepared, setPrepared] = useState<string[]>([]),
     [status, setStatus] = useState(''),
     {ready, withoutEmail} = individualOutstandingDrafts(system, users, organization),
-    remaining = ready.filter(entry => !prepared.includes(entry.user.id));
+    remaining = ready.filter(entry => !prepared.includes(entry.user.id)),
+    [nextEntry] = remaining;
   async function prepare(entry: (typeof ready)[number]) {
     if (busy || disabled) return;
     setBusy(entry.user.id);
@@ -67,13 +68,15 @@ export function IndividualOutstandingEmails({
           <div className="message-actions batch-actions">
             <button
               className="primary"
-              disabled={!!busy || disabled || !remaining.length}
-              onClick={() => void prepare(remaining[0])}
+              disabled={!!busy || disabled || !nextEntry}
+              onClick={() => {
+                if (nextEntry) void prepare(nextEntry);
+              }}
             >
               {busy
                 ? 'Preparing…'
-                : remaining.length
-                  ? `Prepare Next Draft: ${remaining[0].user.last}, ${remaining[0].user.first} (${plural(remaining[0].issues.length, 'requirement')})`
+                : nextEntry
+                  ? `Prepare Next Draft: ${nextEntry.user.last}, ${nextEntry.user.first} (${plural(nextEntry.issues.length, 'requirement')})`
                   : 'All Drafts Prepared'}
             </button>
           </div>

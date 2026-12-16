@@ -12,6 +12,7 @@ import {
 } from '../app/domain/pending-evidence-moves.ts';
 import {runPendingEvidenceMoves, type PendingEvidenceOperations} from '../app/application/pending-evidence-commit.ts';
 import type {Artifact, SystemRecord, UserRecord} from '../app/domain/tracker-models.ts';
+import {elementAt} from './support/defined.ts';
 
 // Synthetic records only; no operational data.
 const user = (id: string, last: string, artifacts: Artifact[], extra: Partial<UserRecord> = {}): UserRecord => ({
@@ -146,9 +147,9 @@ test('the decoder accepts a well-formed queue and rejects anything that does not
   assert.deepEqual(decodePendingEvidenceMoves(JSON.parse(JSON.stringify(good))), good);
   for (const bad of [
     [{...good[0], work: 'shred'}],
-    [{...good[0], file: good[1].file}],
+    [{...good[0], file: elementAt(good, 1).file}],
     [{...good[1], file: undefined}],
-    [{...good[1], file: {...good[1].file, path: '../outside.pdf'}}],
+    [{...good[1], file: {...elementAt(good, 1).file, path: '../outside.pdf'}}],
     [good[0], good[0]],
     [{...good[0], requestedAt: 'not a date'}],
     [
@@ -181,13 +182,13 @@ test('Session Commit archives a disabled user’s active files, keeps archived o
     'a file already in an Archive folder is not moved again'
   );
   assert.equal(
-    result.users[0].artifacts[0].path,
+    elementAt(elementAt(result.users, 0).artifacts, 0).path,
     'Organizations/GOV/GOV Archive/2026-11-25/Doe_Test_(GOV)_DoD_Cyber_Cert_01OCT2026.pdf.zip'
   );
-  assert.equal(result.users[0].changes?.at(-1)?.action, 'Archive Disabled User Evidence');
+  assert.equal(elementAt(result.users, 0).changes?.at(-1)?.action, 'Archive Disabled User Evidence');
   assert.equal('pendingEvidenceMoves' in result.system, false, 'a finished queue is cleared');
   assert.equal(result.retained, 0);
-  assert.match(result.audit[0], /^SESSION COMMIT FILE MOVES: Doe, Test; archived 1 disabled-user file/);
+  assert.match(elementAt(result.audit, 0), /^SESSION COMMIT FILE MOVES: Doe, Test; archived 1 disabled-user file/);
 });
 
 test('a missing file is reported and dropped, a busy folder keeps the request, and a lost lease stops the commit', async () => {
@@ -211,7 +212,11 @@ test('a missing file is reported and dropped, a busy folder keeps the request, a
     ['u2'],
     'only the busy request waits for the next commit'
   );
-  assert.equal(result.users[1].artifacts[0].filename, 'BUSY.pdf.zip', 'a file that did not move keeps its reference');
+  assert.equal(
+    elementAt(elementAt(result.users, 1).artifacts, 0).filename,
+    'BUSY.pdf.zip',
+    'a file that did not move keeps its reference'
+  );
   assert.ok(result.warnings.some(item => item.includes('gone')) && result.warnings.some(item => item.includes('busy')));
   await assert.rejects(
     runPendingEvidenceMoves(
@@ -283,7 +288,7 @@ test('archiving a disabled user’s files together gives the same results as one
     );
   assert.equal(failed.retained, 2, 'a failed batch keeps every request for the next commit');
   assert.equal(
-    failed.users[0].artifacts[0].filename,
+    elementAt(elementAt(failed.users, 0).artifacts, 0).filename,
     'Doe_Test_(GOV)_DoD_Cyber_Cert_01OCT2026.pdf.zip',
     'files that did not move keep their references'
   );
@@ -327,7 +332,7 @@ test('requests follow the record as it stands at commit and run renames before a
     'renaming runs first; an archive for a re-enabled user and a restore for a disabled user are skipped'
   );
   assert.equal(
-    result.users[0].artifacts.find(item => item.kind === 'SAAR')?.path,
+    elementAt(result.users, 0).artifacts.find(item => item.kind === 'SAAR')?.path,
     'Organizations/GOV/GOV SAAR/restored.pdf.zip'
   );
   assert.equal(result.retained, 0);
@@ -347,12 +352,12 @@ test('a SAAR restore is skipped when the re-enabled user still has an active SAA
     ops
   );
   assert.deepEqual(calls, ['restore Archived'], 'only the user without an active SAAR is restored');
-  assert.equal(result.users[0].changes, undefined, 'no false Restore Disabled SAAR Exception is recorded');
+  assert.equal(elementAt(result.users, 0).changes, undefined, 'no false Restore Disabled SAAR Exception is recorded');
   assert.equal(
-    result.users[0].artifacts[0].path,
+    elementAt(elementAt(result.users, 0).artifacts, 0).path,
     'Organizations/GOV/GOV SAAR/Kept_Test_(GOV)_GEN_SAAR_01OCT2026.pdf.zip'
   );
-  assert.match(result.audit[0], /SAAR restore for Kept, Test skipped; the user already has an active SAAR/);
+  assert.match(elementAt(result.audit, 0), /SAAR restore for Kept, Test skipped; the user already has an active SAAR/);
   assert.deepEqual(result.warnings, []);
   assert.equal(result.retained, 0);
 });
@@ -389,7 +394,7 @@ test('released files and deleted users are archived at commit, and a blocked del
     }).ops
   );
   assert.equal(blocked.retained, 1);
-  assert.match(blocked.audit[0], /kept for the next commit: x\.pdf\.zip: access denied/);
+  assert.match(elementAt(blocked.audit, 0), /kept for the next commit: x\.pdf\.zip: access denied/);
 });
 
 test('record changes queue their file moves, and Session Commit and logoff run them before publishing', () => {

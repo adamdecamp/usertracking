@@ -10,6 +10,7 @@ import {
   sha256Hex,
   verifyStoredBackupSnapshot
 } from '../app/backup-utils.ts';
+import {elementAt} from './support/defined.ts';
 
 const database = {
   version: 4,
@@ -58,7 +59,7 @@ test('creates a full-fidelity, timestamped backup and checksum', async () => {
   const verified = await verifyBackupText(snapshot.text, snapshot.integrityHash);
   assert.deepEqual(verified.database.systems, database.systems);
   assert.deepEqual(verified.database.users, database.users);
-  assert.deepEqual(verified.database.users[0].changes, database.users[0].changes);
+  assert.deepEqual(elementAt(verified.database.users, 0).changes, elementAt(database.users, 0).changes);
 });
 
 test('rejects a backup whose JSON was changed', async () => {
@@ -114,7 +115,8 @@ test('retains restore compatibility with version 2 database backups', async () =
 test('rejects a changed compressed backup before decompression', async () => {
   const snapshot = await buildCompressedBackupSnapshot(database, '2026-08-26T17:18:26.123Z'),
     tampered = new Uint8Array(snapshot.bytes);
-  tampered[Math.floor(tampered.length / 2)] ^= 1;
+  const middle = Math.floor(tampered.length / 2);
+  tampered[middle] = elementAt(tampered, middle) ^ 1;
   await assert.rejects(
     () => verifyStoredBackupSnapshot(tampered, snapshot.filename, snapshot.integrityHash),
     /SHA-256 integrity check failed/

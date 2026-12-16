@@ -7,6 +7,7 @@ import {directOverdueOrMissing, overdueOrMissingIssues} from '../app/application
 import {groupOutstandingNotificationBody, individualNotificationBody} from '../app/notification-utils.ts';
 import {recordBatchIssueNotificationHistory} from '../app/workflow-utils.ts';
 import type {SystemRecord, UserRecord} from '../app/domain/tracker-models.ts';
+import {elementAt} from './support/defined.ts';
 
 // Synthetic data only.
 const asOf = new Date('2026-12-10T12:00:00Z'),
@@ -57,8 +58,8 @@ test('batches hold one organization each, sorted, case-insensitive, and split at
     ]
   );
   assert.equal(new Set(batches.map(batch => batch.key)).size, batches.length, 'keys are unique');
-  assert.equal(batches[0].items.length, 2, 'the invalid address is left out');
-  assert.equal(batchLabel(batches[1]), 'Open NGC Batch 1 of 2 (40)');
+  assert.equal(elementAt(batches, 0).items.length, 2, 'the invalid address is left out');
+  assert.equal(batchLabel(elementAt(batches, 1)), 'Open NGC Batch 1 of 2 (40)');
   assert.equal(batchLabel({number: 1, total: 3, emails: ['x@example.test']}), 'Open Batch 1 of 3 (1)');
 });
 
@@ -120,8 +121,11 @@ test('each user in an all-documents batch gets a history entry with only their o
       1,
       2
     );
-  assert.match(next[0].changes!.at(-1)!.description, /requirements: User Agreement \(Missing\); BCC batch 1 of 2/);
-  assert.match(next[1].changes!.at(-1)!.description, /requirements: DoD Cyber Cert \(Overdue\)/);
+  assert.match(
+    elementAt(next, 0).changes!.at(-1)!.description,
+    /requirements: User Agreement \(Missing\); BCC batch 1 of 2/
+  );
+  assert.match(elementAt(next, 1).changes!.at(-1)!.description, /requirements: DoD Cyber Cert \(Overdue\)/);
   assert.equal(next[2], users[2], 'a user not in the batch is unchanged');
 });
 

@@ -6,6 +6,7 @@ import {
   summarizeCompliance,
   type ComplianceReportInput
 } from '../app/compliance-report.ts';
+import {elementAt} from './support/defined.ts';
 
 const input: ComplianceReportInput = {
   reportId: 'RPT-TEST-001',
@@ -116,7 +117,7 @@ test('calculates counts, breakdowns, and aging', () => {
   assert.equal(summary.exceptions, 1);
   assert.equal(summary.aging['31-60 days'], 1);
   assert.equal(summary.aging['Over 90 days'], 1);
-  assert.equal(summary.byPrivilegedType[0].label, 'DTA');
+  assert.equal(elementAt(summary.byPrivilegedType, 0).label, 'DTA');
   assert.equal(summary.byAffiliatedOrganization.find(row => row.label === 'Subcontractor A')?.users, 1);
 });
 
@@ -125,13 +126,13 @@ test('combines privileged account type case variants into one report category', 
     ...input,
     users: [
       ...input.users,
-      {...input.users[1], id: 'u3', privilegedTypes: ['dev']},
-      {...input.users[1], id: 'u4', privilegedTypes: ['DEV']}
+      {...elementAt(input.users, 1), id: 'u3', privilegedTypes: ['dev']},
+      {...elementAt(input.users, 1), id: 'u4', privilegedTypes: ['DEV']}
     ],
     requirements: [
       ...input.requirements,
-      {...input.requirements[2], userId: 'u3', privilegedTypes: ['dev']},
-      {...input.requirements[2], userId: 'u4', privilegedTypes: ['DEV']}
+      {...elementAt(input.requirements, 2), userId: 'u3', privilegedTypes: ['dev']},
+      {...elementAt(input.requirements, 2), userId: 'u4', privilegedTypes: ['DEV']}
     ]
   };
   const summary = summarizeCompliance(variantInput);
@@ -148,7 +149,7 @@ test('generates a readable multi-section PDF', async () => {
   assert.ok(bytes.length > 3000);
   assert.ok(document.getPageCount() >= 2);
   assert.equal(document.getTitle(), 'Compliance Snapshot RPT-TEST-001');
-  assert.equal(progress[0].processed, 0);
+  assert.equal(elementAt(progress, 0).processed, 0);
   assert.equal(progress.at(-1)?.processed, 9);
   assert.equal(progress.at(-1)?.phase, 'PDF Ready');
 });

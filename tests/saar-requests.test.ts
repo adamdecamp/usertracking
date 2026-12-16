@@ -13,6 +13,7 @@ import {
   withinSaarRequestLimit,
   type NewSaarRequest
 } from '../app/domain/saar-requests.ts';
+import {elementAt} from './support/defined.ts';
 
 const input: NewSaarRequest = {
   person: {
@@ -271,7 +272,8 @@ test('a stored copy keeps its size, and an invalid size is refused', () => {
       }
     ]
   };
-  assert.equal(decodeSaarRequests([request])?.[0].copies[0].size, 1_234_567);
+  const decoded = decodeSaarRequests([request]);
+  assert.equal(decoded && elementAt(elementAt(decoded, 0).copies, 0).size, 1_234_567);
   const withoutSize = {
     filename: '01.pdf',
     sha256: 'a'.repeat(64),
@@ -279,8 +281,9 @@ test('a stored copy keeps its size, and an invalid size is refused', () => {
     receivedBy: context.actor,
     signedStages: []
   };
+  const decodedWithoutSize = decodeSaarRequests([{...request, copies: [withoutSize]}]);
   assert.equal(
-    decodeSaarRequests([{...request, copies: [withoutSize]}])?.[0].copies[0].size,
+    decodedWithoutSize && elementAt(elementAt(decodedWithoutSize, 0).copies, 0).size,
     undefined,
     'older copies without a size still load'
   );

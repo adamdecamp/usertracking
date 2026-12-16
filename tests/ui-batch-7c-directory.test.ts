@@ -8,6 +8,7 @@ import {
   nextDirectorySort,
   sortDirectoryUsers
 } from '../app/application/directory-sort.ts';
+import {elementAt} from './support/defined.ts';
 
 // UI batch 7c, the main screen: a sortable User Directory, figures that show their users, and plainer state.
 
@@ -185,8 +186,8 @@ test('both page bars sit outside the table scroll box', () => {
     wrapEnd = directory.indexOf('</table>', wrapStart);
   const pagers = [...directory.matchAll(/<DirectoryPagination\{/g)].map(match => match.index);
   assert.equal(pagers.length, 2);
-  assert.ok(pagers[0] < wrapStart, 'the top pager is above the scroll box');
-  assert.ok(pagers[1] > directory.indexOf('</div>', wrapEnd), 'the bottom pager is below the scroll box');
+  assert.ok(elementAt(pagers, 0) < wrapStart, 'the top pager is above the scroll box');
+  assert.ok(elementAt(pagers, 1) > directory.indexOf('</div>', wrapEnd), 'the bottom pager is below the scroll box');
   assert.match(directory, /<div ref=\{directoryTopPager\}><DirectoryPagination\{/);
 });
 

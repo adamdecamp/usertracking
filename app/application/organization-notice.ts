@@ -125,11 +125,10 @@ export async function createOrganizationNoticePdf(input: OrganizationNoticeInput
     light = rgb(0.94, 0.96, 0.97),
     margin = 42,
     [width, height] = PageSizes.Letter,
-    columns = [
-      {label: 'User', x: margin, width: 150},
-      {label: 'Official Email', x: margin + 156, width: 170},
-      {label: 'Requirement and Status', x: margin + 332, width: width - margin * 2 - 332}
-    ];
+    userColumn = {label: 'User', x: margin, width: 150},
+    emailColumn = {label: 'Official Email', x: margin + 156, width: 170},
+    requirementColumn = {label: 'Requirement and Status', x: margin + 332, width: width - margin * 2 - 332},
+    columns = [userColumn, emailColumn, requirementColumn];
   document.setTitle(`Organization Notice - ${ascii(input.organization)} - ${ascii(input.system.name)}`);
   document.setAuthor('R.A.P.T.O.R.');
   document.setCreator(`R.A.P.T.O.R. ${applicationVersion}`);
@@ -180,7 +179,7 @@ export async function createOrganizationNoticePdf(input: OrganizationNoticeInput
   text(`${input.organization} - ${input.system.name}`, margin, 12, bold, gray);
   y -= 24;
   const issueCount = entries.reduce((total, entry) => total + entry.issues.length, 0),
-    details = [
+    details: [string, string][] = [
       ['Organization', input.organization],
       ['Information system', input.system.name],
       ['As of', systemDate(input.system, input.generatedAt)],
@@ -212,15 +211,23 @@ export async function createOrganizationNoticePdf(input: OrganizationNoticeInput
   header();
   for (const entry of entries) {
     const cells = [
-        wrap(`${entry.user.last}, ${entry.user.first}`, regular, 9, columns[0].width),
-        wrap(entry.user.email || 'No Official Email', regular, 9, columns[1].width),
-        entry.issues.flatMap(issue => wrap(`${issue.requirement} - ${issue.state}`, regular, 9, columns[2].width))
+        {column: userColumn, lines: wrap(`${entry.user.last}, ${entry.user.first}`, regular, 9, userColumn.width)},
+        {column: emailColumn, lines: wrap(entry.user.email || 'No Official Email', regular, 9, emailColumn.width)},
+        {
+          column: requirementColumn,
+          lines: entry.issues.flatMap(issue =>
+            wrap(`${issue.requirement} - ${issue.state}`, regular, 9, requirementColumn.width)
+          )
+        }
       ],
-      rows = Math.max(...cells.map(cell => cell.length)),
+      rows = Math.max(...cells.map(cell => cell.lines.length)),
       needed = rows * 12 + 8;
     if (y - needed < 54) newPage(true);
     for (let row = 0; row < rows; row++) {
-      for (const [index, column] of columns.entries()) if (cells[index][row]) text(cells[index][row], column.x, 9);
+      for (const {column, lines} of cells) {
+        const line = lines[row];
+        if (line) text(line, column.x, 9);
+      }
       y -= 12;
     }
     page.drawLine({

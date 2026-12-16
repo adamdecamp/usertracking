@@ -113,7 +113,7 @@ test('Share with Organizations replaces the status-file button and opens each fo
   assert.match(share, /services\.audit\(`EXPORT ORGANIZATION COMPLIANCE CSV:/, 'the CSV export is audited');
   assert.match(
     share,
-    /disabled=\{busy\|\|chosen\.length!==1\} title=\{[^}]*\} onClick=\{\(\)=>onStatusFile\(chosen\[0\]\)\}/,
+    /disabled=\{busy\|\|chosen\.length!==1\} title=\{[^}]*\} onClick=\{\(\)=>\{[^}]*const\[organization\]=chosen;if\(organization!==undefined\)onStatusFile\(organization\)\}\}/,
     'a single status file is for exactly one organization'
   );
 });

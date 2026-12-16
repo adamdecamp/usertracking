@@ -184,9 +184,8 @@ export async function createComplianceSnapshotPdf(input: ComplianceReportInput, 
       rowCount = Math.ceil(items.length / 3);
     ensure(rowCount * (cardHeight + 8) + 4);
     for (let index = 0; index < items.length; index += 3) {
-      for (let column = 0; column < 3 && index + column < items.length; column++) {
-        const item = items[index + column],
-          x = margin + column * (cardWidth + 8);
+      for (const [column, item] of items.slice(index, index + 3).entries()) {
+        const x = margin + column * (cardWidth + 8);
         page.drawRectangle({
           x,
           y: y - cardHeight + 8,
@@ -215,21 +214,30 @@ export async function createComplianceSnapshotPdf(input: ComplianceReportInput, 
       text('No applicable records in this scope.', 9, {color: gray, gap: 4});
       return;
     }
-    const columns = [260, 48, 48, 48, 48],
-      headers = ['Category', 'Users', 'Current', 'Missing', 'Overdue'];
+    const labelWidth = 260,
+      countWidth = 48,
+      countHeaders = ['Users', 'Current', 'Missing', 'Overdue'];
     const header = () => {
       ensure(22);
       let x = margin;
-      page.drawRectangle({x: margin, y: y - 4, width: columns.reduce((a, b) => a + b, 0), height: 18, color: light});
-      headers.forEach((label, index) => {
-        page.drawText(label, {x: x + 4, y: y + 1, size: 7, font: bold, color: navy});
-        x += columns[index];
+      page.drawRectangle({
+        x: margin,
+        y: y - 4,
+        width: labelWidth + countWidth * countHeaders.length,
+        height: 18,
+        color: light
       });
+      page.drawText('Category', {x: x + 4, y: y + 1, size: 7, font: bold, color: navy});
+      x += labelWidth;
+      for (const label of countHeaders) {
+        page.drawText(label, {x: x + 4, y: y + 1, size: 7, font: bold, color: navy});
+        x += countWidth;
+      }
       y -= 20;
     };
     header();
     for (const row of rows) {
-      const labelLines = wrap(row.label, regular, 7.5, columns[0] - 8),
+      const labelLines = wrap(row.label, regular, 7.5, labelWidth - 8),
         rowHeight = Math.max(18, labelLines.length * 10 + 6);
       if (y - rowHeight < 54) {
         newPage();
@@ -240,7 +248,7 @@ export async function createComplianceSnapshotPdf(input: ComplianceReportInput, 
       labelLines.forEach((line, index) =>
         page.drawText(line, {x: x + 4, y: y - index * 10, size: 7.5, font: regular, color: navy})
       );
-      x += columns[0];
+      x += labelWidth;
       [row.users, row.current, row.missing, row.overdue].forEach((value, index) => {
         page.drawText(String(value), {
           x: x + 4,
@@ -249,7 +257,7 @@ export async function createComplianceSnapshotPdf(input: ComplianceReportInput, 
           font: regular,
           color: index === 2 ? red : index === 3 ? amber : navy
         });
-        x += columns[index + 1];
+        x += countWidth;
       });
       y -= rowHeight;
     }
@@ -319,15 +327,15 @@ export async function createComplianceSnapshotPdf(input: ComplianceReportInput, 
     9,
     {gap: 5}
   );
-  for (let index = 0; index < pages.length; index++) {
+  for (const [index, reportPage] of pages.entries()) {
     const footer = `Report ${input.reportId} | Page ${index + 1} of ${pages.length}`;
-    pages[index].drawLine({
+    reportPage.drawLine({
       start: {x: margin, y: 36},
       end: {x: width - margin, y: 36},
       thickness: 0.5,
       color: rgb(0.82, 0.85, 0.87)
     });
-    pages[index].drawText(ascii(footer), {x: margin, y: 23, size: 7, font: regular, color: gray});
+    reportPage.drawText(ascii(footer), {x: margin, y: 23, size: 7, font: regular, color: gray});
   }
   document.setTitle(`Compliance Snapshot ${input.reportId}`);
   document.setAuthor(ascii(input.operator));

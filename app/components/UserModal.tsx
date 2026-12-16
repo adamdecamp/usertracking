@@ -57,6 +57,7 @@ import {newPendingEvidenceMove, type PendingEvidenceMove} from '../domain/pendin
 import {appendAudit, currentActor, rootFor, trackerWindow} from '../storage-session';
 import {storeEvidenceArtifact, validateManualEvidenceSelection} from '../evidence-storage';
 import {baseKinds, showOperationalError, uid, validEmail} from '../page-helpers';
+import {baseRequirementKinds} from '../user-requirements';
 import {StatusLine} from './StatusLine';
 
 export function UserModal({
@@ -127,7 +128,7 @@ export function UserModal({
     [deleteRequested, setDeleteRequested] = useState(false),
     [deleteJustification, setDeleteJustification] = useState(''),
     [deleteStatus, setDeleteStatus] = useState(''),
-    [exceptionArtifact, setExceptionArtifact] = useState(baseKinds[0]),
+    [exceptionArtifact, setExceptionArtifact] = useState<string>(baseRequirementKinds[0]),
     [exceptionReason, setExceptionReason] = useState(''),
     [exceptionApprover, setExceptionApprover] = useState(''),
     [exceptionExpires, setExceptionExpires] = useState(defaultExpiry),
@@ -300,9 +301,10 @@ export function UserModal({
     const buttons = Array.from(
       requirementRows.current[target.kind]?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []
     );
-    if (!buttons.length) return;
+    const [firstButton] = buttons;
+    if (!firstButton) return;
     focusRow.current = null;
-    (buttons.find(button => button.getAttribute('aria-label') === target.action) ?? buttons[0]).focus();
+    (buttons.find(button => button.getAttribute('aria-label') === target.action) ?? firstButton).focus();
   });
   useEffect(() => {
     if (initialSaar && !usedInitialSaar.current) {

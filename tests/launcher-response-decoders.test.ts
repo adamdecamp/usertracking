@@ -24,6 +24,7 @@ import {
   decodeUnarchiveSelectionResponse,
   launcherSerializerByteLimit
 } from '../app/infrastructure/launcher-response-decoders.ts';
+import {elementAt} from './support/defined.ts';
 
 const hash = 'a'.repeat(64),
   root = new URL('../', import.meta.url),
@@ -174,8 +175,9 @@ test('evidence locations accept scanned, recorded and unreadable entries', () =>
   };
   const decoded = decodeEvidenceLocationsResponse(sample);
   assert.equal(decoded.items?.length, 4);
-  assert.equal(decoded.items?.[1].size, undefined);
-  assert.equal(decoded.items?.[2].error?.startsWith('File metadata'), true);
+  assert.ok(decoded.items);
+  assert.equal(elementAt(decoded.items, 1).size, undefined);
+  assert.equal(elementAt(decoded.items, 2).error?.startsWith('File metadata'), true);
   assert.equal(decoded.skippedArchives, 2);
   rejects(() => decodeEvidenceLocationsResponse({items: [{name: 'a.pdf'}]}));
 });

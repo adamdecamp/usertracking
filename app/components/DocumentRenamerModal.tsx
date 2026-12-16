@@ -249,7 +249,7 @@ export function DocumentRenamerModal({
                   total: candidates.length,
                   unit: 'files',
                   state: 'running',
-                  detail: `Batch ${Math.floor(offset / renamerBatchSize) + 1}: ${batch[index].filename}`
+                  detail: `Batch ${Math.floor(offset / renamerBatchSize) + 1}: ${batch[index]?.filename}`
                 })
             }
           );

@@ -8,8 +8,9 @@ export async function mapWithConcurrency<T, R>(
   } = {}
 ) {
   const results = new Array<R>(items.length);
-  let cursor = 0,
-    completed = 0;
+  // One shared iterator hands each index out once; like an index check, it reads the current length every time.
+  const pending = items.entries();
+  let completed = 0;
   const throwIfAborted = () => {
     if (!options.signal?.aborted) return;
     const error = new Error('Sync stopped by the operator.');
@@ -19,9 +20,10 @@ export async function mapWithConcurrency<T, R>(
   const run = async () => {
     for (;;) {
       throwIfAborted();
-      const index = cursor++;
-      if (index >= items.length) return;
-      results[index] = await worker(items[index], index);
+      const next = pending.next();
+      if (next.done) return;
+      const [index, item] = next.value;
+      results[index] = await worker(item, index);
       throwIfAborted();
       completed++;
       options.onCompleted?.(completed, items.length, index);

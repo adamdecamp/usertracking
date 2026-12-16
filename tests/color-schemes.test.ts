@@ -19,6 +19,7 @@ import {
   schemeVariables,
   storedColorSchemeChoice
 } from '../app/color-schemes.ts';
+import {defined, elementAt} from './support/defined.ts';
 
 const read = (path: string) => readSource(new URL(path, import.meta.url), 'utf8');
 const css = read('../app/globals.css');
@@ -27,7 +28,10 @@ const lightness = (hex: string) => {
   return (Math.max(...v) + Math.min(...v)) / 2;
 };
 const hue = (hex: string) => {
-  const [r, g, b] = [0, 2, 4].map(i => parseInt(hex.replace('#', '').slice(i, i + 2), 16) / 255),
+  const channel = (i: number) => parseInt(hex.replace('#', '').slice(i, i + 2), 16) / 255;
+  const r = channel(0),
+    g = channel(2),
+    b = channel(4),
     max = Math.max(r, g, b),
     min = Math.min(r, g, b),
     d = max - min;
@@ -46,9 +50,11 @@ test('every color in the stylesheet comes from a ramp, a purpose name, or a fixe
   assert.doesNotMatch(css, /--rc-/, 'the old per-color scheme variables are gone');
   // Outside the token block, a color is white, a black or white shade, or a named variable.
   const rules = css.slice(css.indexOf('.hero{--focus'));
-  const literals = [...rules.matchAll(/#([0-9a-fA-F]{3,8})\b/g)].map(m => m[1].toLowerCase());
+  const literals = [...rules.matchAll(/#([0-9a-fA-F]{3,8})\b/g)].map(m => elementAt(m, 1).toLowerCase());
   for (const hex of literals) assert.match(hex, /^(fff|ffffff[0-9a-f]{0,2}|000[0-9a-f]?)$/, `#${hex} is a named color`);
-  for (const used of new Set([...css.matchAll(/var\(--((?:brand|tone)-\d+)\)/g)].map(m => m[1])))
+  for (const used of new Set(
+    [...css.matchAll(/var\(--((?:brand|tone)-\d+)\)/g)].map(m => defined(m[1], 'the ramp name'))
+  ))
     assert.ok(used in ramps, `--${used} is defined`);
   for (const status of ['ok', 'due', 'bad', 'exc'])
     assert.match(css, new RegExp(`--${status}:#[0-9a-f]{6};`), `status color --${status} is fixed, not on a ramp`);

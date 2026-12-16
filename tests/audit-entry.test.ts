@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {auditContinuationPrefix, auditEntryLimit, auditEntryParts} from '../app/application/audit-entry.ts';
+import {elementAt} from './support/defined.ts';
 
 const rejoin = (parts: string[]) =>
   parts.map((part, index) => (index ? part.slice(auditContinuationPrefix.length) : part)).join(' ');
@@ -26,7 +27,7 @@ test('splits a long audit entry into continued entries without losing text', () 
   assert.ok(parts.length > 1);
   assert.ok(parts.every(part => part.length <= auditEntryLimit));
   assert.ok(parts.slice(1).every(part => part.startsWith(auditContinuationPrefix)));
-  assert.ok(!parts[0].startsWith(auditContinuationPrefix));
+  assert.ok(!elementAt(parts, 0).startsWith(auditContinuationPrefix));
   assert.deepEqual(words(rejoin(parts)), words(action));
   // Parts end after a "; " separator where one is near, so a single change is not split across entries.
   assert.ok(parts.slice(0, -1).every(part => part.endsWith(';')));
@@ -44,7 +45,7 @@ test('caps a runaway entry at twenty parts and marks it shortened', () => {
   const parts = auditEntryParts('word '.repeat(10_000));
   assert.equal(parts.length, 20);
   assert.ok(parts.every(part => part.length <= auditEntryLimit));
-  assert.ok(parts[19].endsWith('(entry shortened)'));
+  assert.ok(elementAt(parts, 19).endsWith('(entry shortened)'));
 });
 
 test('audit writes split long entries instead of cutting them off', () => {

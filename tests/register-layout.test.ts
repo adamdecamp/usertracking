@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readSource} from './support/read-source.ts';
+import {elementAt} from './support/defined.ts';
 
 // UI audit batch 4: the dashboard reads as one ruled page, with one corner size.
 
@@ -11,12 +12,13 @@ const read = (path: string) => readSource(new URL(path, import.meta.url), 'utf8'
 test('one corner size; only progress bars and round marks are round', () => {
   assert.match(css, /--radius:6px[;}]/);
   const radii = [...(css + guide).matchAll(/([^{}]+)\{[^{}]*border-radius:([^;}]+)/g)].map(m => ({
-    selector: m[1].trim(),
+    selector: elementAt(m, 1).trim(),
     value: m[2]
   }));
   for (const {selector, value} of radii)
     assert.ok(
-      ['var(--radius)', '0', '50%', 'inherit'].includes(value) || /processing-track/.test(selector),
+      (value !== undefined && ['var(--radius)', '0', '50%', 'inherit'].includes(value)) ||
+        /processing-track/.test(selector),
       `${selector}: border-radius ${value}`
     );
 });

@@ -2,6 +2,7 @@ import {readSource} from './support/read-source.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
+import {elementAt} from './support/defined.ts';
 
 const advancedCodeqlWorkflow = new URL('../.github/workflows/codeql.yml', import.meta.url);
 const workflow = readSource(new URL('../.github/workflows/security-build.yml', import.meta.url), 'utf8');
@@ -47,10 +48,11 @@ test('no workflow step runs more than one tool command, so every gate can stop t
       const body: string[] = [];
       for (
         let next = index + 1;
-        next < lines.length && (lines[next].trim() === '' || lines[next].startsWith(`${block[1]}  `));
+        next < lines.length &&
+        (elementAt(lines, next).trim() === '' || elementAt(lines, next).startsWith(`${block[1]}  `));
         next++
       )
-        body.push(lines[next].trim());
+        body.push(elementAt(lines, next).trim());
       const commands = body.filter(item => tool.test(item));
       assert.ok(
         commands.length <= 1,

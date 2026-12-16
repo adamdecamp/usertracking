@@ -113,7 +113,9 @@ test('a signature counts only when its ranges frame the hex /Contents string in 
     pad = (value: number) => String(value).padStart(10, '0');
   const ranges = /\/ByteRange\s*\[\s*0\s+(\d{10})\s+(\d{10})\s+(\d{10})\s*\]/.exec(text);
   assert.ok(ranges, 'the signed test PDF shows its ranges');
-  const [firstLength, second, secondLength] = ranges.slice(1, 4).map(Number),
+  const firstLength = Number(ranges[1]),
+    second = Number(ranges[2]),
+    secondLength = Number(ranges[3]),
     framed = `${ranges[1]} ${ranges[2]} ${ranges[3]}`;
   // Each change keeps the file's length, so every other offset stays where it was.
   const change = (from: string, to: string) => {

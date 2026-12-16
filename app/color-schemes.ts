@@ -39,8 +39,15 @@ const brandHue = 213,
 export type ColorScheme = {id: string; label: string; description: string; hue: number; saturation: number};
 export const defaultColorSchemeId = 'navy';
 /** Hues avoid red and amber, which mean "problem" and "warning" throughout the app. */
+const defaultColorScheme: ColorScheme = {
+  id: 'navy',
+  label: 'Official Navy',
+  description: 'The default colors.',
+  hue: brandHue,
+  saturation: 1
+};
 export const colorSchemes: readonly ColorScheme[] = [
-  {id: 'navy', label: 'Official Navy', description: 'The default colors.', hue: brandHue, saturation: 1},
+  defaultColorScheme,
   {id: 'green', label: 'R.A.P.T.O.R. Green', description: 'The earlier forest green.', hue: 157, saturation: 1.15},
   {id: 'teal', label: 'Teal', description: 'Blue-green.', hue: 186, saturation: 1},
   {id: 'slate', label: 'Slate Gray', description: 'Muted, nearly gray.', hue: 212, saturation: 0.25},
@@ -137,7 +144,7 @@ export function resolveColorScheme(choice: ColorSchemeChoice | null | undefined)
     const custom = customColorScheme(choice.custom);
     if (custom) return custom;
   }
-  return colorSchemes.find(scheme => scheme.id === choice?.id) ?? colorSchemes[0];
+  return colorSchemes.find(scheme => scheme.id === choice?.id) ?? defaultColorScheme;
 }
 
 /** Reads a saved choice; anything unexpected falls back to the default navy. */

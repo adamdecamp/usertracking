@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {relabelArtifactsForUserIdentity, runBestEffort} from '../app/application/user-information-edit.ts';
+import {elementAt} from './support/defined.ts';
 
 test('identity edits attempt every associated file and preserve an association when one move fails', async () => {
   const prior = {
@@ -47,7 +48,7 @@ test('identity edits attempt every associated file and preserve an association w
   );
   assert.equal(result.moves.length, 1);
   assert.equal(result.issues.length, 1);
-  assert.equal(result.issues[0].artifact, prior.artifacts[1]);
+  assert.equal(elementAt(result.issues, 0).artifact, prior.artifacts[1]);
 });
 
 test('best-effort evidence relabeling completes other files after an individual failure', async () => {

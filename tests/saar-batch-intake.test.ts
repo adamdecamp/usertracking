@@ -22,6 +22,7 @@ import {
 import {createSaarRequest, type SaarRequest} from '../app/domain/saar-requests.ts';
 import type {OrganizationContact} from '../app/domain/organization-contacts.ts';
 import type {SaarFieldMap} from '../app/domain/saar-stages.ts';
+import {elementAt} from './support/defined.ts';
 
 const actor = 'Synthetic Operator',
   at = '2026-12-02T10:00:00.000Z';
@@ -152,12 +153,16 @@ test('a batch of received SAARs is read for review; repeats, open requests and u
       ['notes.pdf', false]
     ]
   );
-  assert.equal(rows[0].input?.person.organization, 'Example Org');
-  assert.equal(rows[1].input?.person.organization, '', 'an organization RAPTOR does not know is left for the operator');
-  assert.equal(rows[1].received?.formOrganization, 'Partner Division');
-  assert.match(rows[2].problem!, /rivera\.pdf in this batch is already for ana\.rivera@example\.test/);
-  assert.match(rows[3].problem!, /already has an open SAAR request\. Use Add Returned SAARs/);
-  assert.ok(rows[4].problem, 'an unreadable file says why');
+  assert.equal(elementAt(rows, 0).input?.person.organization, 'Example Org');
+  assert.equal(
+    elementAt(rows, 1).input?.person.organization,
+    '',
+    'an organization RAPTOR does not know is left for the operator'
+  );
+  assert.equal(elementAt(rows, 1).received?.formOrganization, 'Partner Division');
+  assert.match(elementAt(rows, 2).problem!, /rivera\.pdf in this batch is already for ana\.rivera@example\.test/);
+  assert.match(elementAt(rows, 3).problem!, /already has an open SAAR request\. Use Add Returned SAARs/);
+  assert.ok(elementAt(rows, 4).problem, 'an unreadable file says why');
   await assert.rejects(
     readReceivedSaarBatch(
       Array.from({length: maxReceivedSaarBatch + 1}, () => ({name: 'x.pdf', bytes: rivera})),
@@ -187,9 +192,10 @@ test('starting a batch saves each request before the next and skips rows the ope
     map,
     {...context, requests: []}
   );
+  const third = elementAt(rows, 2);
   rows[2] = {
-    ...rows[2],
-    input: {...rows[2].input!, delegatedTo: {organization: 'Partner Org', email: 'admins@partner.example.test'}}
+    ...third,
+    input: {...third.input!, delegatedTo: {organization: 'Partner Org', email: 'admins@partner.example.test'}}
   };
   const {send} = launcher(),
     saves: string[] = [];
@@ -209,10 +215,14 @@ test('starting a batch saves each request before the next and skips rows the ope
       ['park.pdf', true]
     ]
   );
-  assert.match(result.outcomes[1].message, /organization/i, 'the row without an organization says what is missing');
+  assert.match(
+    elementAt(result.outcomes, 1).message,
+    /organization/i,
+    'the row without an organization says what is missing'
+  );
   assert.equal(saves.length, 2);
   assert.match(
-    saves[0],
+    elementAt(saves, 0),
     /^SAAR REQUEST STARTED FROM RECEIVED SAAR: Rivera, Ana \(Example Org\);.*now waiting on Account Created.*; started in a batch of 3$/
   );
   assert.equal(result.requests.length, 2);
@@ -294,7 +304,7 @@ test('requests ready for account creation are grouped into one draft per account
     [25, 3],
     'a group over 25 SAARs is split into more drafts'
   );
-  assert.equal(many[1].bytes, 900_000, 'each draft knows how large its attachments are');
+  assert.equal(elementAt(many, 1).bytes, 900_000, 'each draft knows how large its attachments are');
   assert.ok(many.every(batch => batch.sizeKnown));
   const large = accountCreationBatches(
     Array.from({length: 6}, (_, index) => sized(`m${index}`, 6 * 1024 * 1024)),
@@ -326,9 +336,9 @@ test('requests ready for account creation are grouped into one draft per account
     ],
     'a copy stored before sizes were kept counts as 2 MB, and the draft size is not shown as known'
   );
-  assert.notEqual(many[0].key, many[1].key);
+  assert.notEqual(elementAt(many, 0).key, elementAt(many, 1).key);
   assert.deepEqual(
-    [batches[0].delegated, batches[1].delegated],
+    [elementAt(batches, 0).delegated, elementAt(batches, 1).delegated],
     [false, true],
     "the system owner's group is told apart from a delegated organization"
   );
@@ -374,9 +384,9 @@ test('one draft attaches every SAAR in the batch under distinct names and is rec
     map.accountCreated
   );
   assert.equal(drafts.length, 1);
-  assert.deepEqual(drafts[0].saarCopies, attachments);
-  assert.equal(drafts[0].to, 'sysadmin@owner.example.test');
-  assert.equal(drafts[0].saarRequest, undefined, 'the list replaces the single-copy fields');
+  assert.deepEqual(elementAt(drafts, 0).saarCopies, attachments);
+  assert.equal(elementAt(drafts, 0).to, 'sysadmin@owner.example.test');
+  assert.equal(elementAt(drafts, 0).saarRequest, undefined, 'the list replaces the single-copy fields');
   await assert.rejects(openAccountCreationDraft(send, requests, 'not an email', 'Lab System'), /email address/);
   const result = withAccountCreationDraft(
     [...requests, ready('z', 'Other', 'Example Org')],
@@ -393,7 +403,7 @@ test('one draft attaches every SAAR in the batch under distinct names and is rec
           request.drafts.at(-1)?.stage === 'accountCreated'
       )
   );
-  assert.equal(result.requests[3].drafts.length, 0, 'requests not in the draft are unchanged');
+  assert.equal(elementAt(result.requests, 3).drafts.length, 0, 'requests not in the draft are unchanged');
   assert.match(
     result.audit,
     /^SAAR DRAFT PREPARED: Account Created; 3 SAARs for Owner Org; to sysadmin@owner\.example\.test; operation OP1; attached Rivera, Ana \(Example Org\) copy 01\.pdf/
@@ -454,21 +464,21 @@ test('requests sent for account creation with no reply are grouped into one foll
     ],
     'a recent draft and a request never sent are not followed up'
   );
-  const message = accountCreationDraftMessage(followUps[1].requests, 'Lab System', undefined, true);
+  const message = accountCreationDraftMessage(elementAt(followUps, 1).requests, 'Lab System', undefined, true);
   assert.equal(message.subject, 'Follow-up: SAARs for account creation on Lab System: 2 people');
   assert.match(message.body, /^This is a follow-up\. RAPTOR has no completed SAAR back yet for the requests below\./);
   assert.match(message.body, /- Okafor, Ana \(Partner Org\): okafor@example\.test, General; first sent 2026-11-22/);
   const {send, drafts} = launcher();
   const {receipt, attachments} = await openAccountCreationDraft(
     send,
-    followUps[1].requests,
-    followUps[1].to,
+    elementAt(followUps, 1).requests,
+    elementAt(followUps, 1).to,
     'Lab System',
     undefined,
     true
   );
-  assert.match(String(drafts[0].subject), /^Follow-up: /);
-  const result = withAccountCreationDraft(requests, followUps[1].requests, followUps[1].to, {
+  assert.match(String(elementAt(drafts, 0).subject), /^Follow-up: /);
+  const result = withAccountCreationDraft(requests, elementAt(followUps, 1).requests, elementAt(followUps, 1).to, {
     at: now.toISOString(),
     actor,
     organization: 'Partner Org',

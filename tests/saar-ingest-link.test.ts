@@ -14,6 +14,7 @@ import {
 import {createSaarRequest, decodeSaarRequests, type SaarRequest} from '../app/domain/saar-requests.ts';
 import type {SaarFieldMap} from '../app/domain/saar-stages.ts';
 import type {Artifact, UserRecord} from '../app/domain/tracker-models.ts';
+import {elementAt} from './support/defined.ts';
 
 const started = '2026-12-01T15:00:00.000Z',
   actor = 'Synthetic Operator';
@@ -220,7 +221,7 @@ test('linking reads the filed SAAR, keeps a copy, records where it came from, an
       read.push(path);
       return bytes;
     };
-  const [candidate] = ingestedSaarCandidates([newPerson], users, 'sys');
+  const candidate = elementAt(ingestedSaarCandidates([newPerson], users, 'sys'), 0);
   const result = await linkIngestedSaar(
     send,
     newPerson,
@@ -231,7 +232,7 @@ test('linking reads the filed SAAR, keeps a copy, records where it came from, an
     actor
   );
   assert.equal(read[0], 'Organizations/Example Org/SAAR/Rivera_Ana_(Example Org)_GEN_SAAR_02DEC2026.pdf');
-  assert.match(sent[0], /^saar-copy\?request=req-new&sha256=/);
+  assert.match(elementAt(sent, 0), /^saar-copy\?request=req-new&sha256=/);
   assert.equal(result.request.userId, 'u-1', "a new person's request now names the user the SAAR created");
   assert.equal(result.request.stage, 'complete');
   assert.deepEqual(result.request.copies.at(-1), {
@@ -264,7 +265,7 @@ test('linking reads the filed SAAR, keeps a copy, records where it came from, an
 });
 
 test('linking every candidate saves each request once and reports SAARs it could not use', async () => {
-  const good = await makeSaar([signatureNames[0]], 'li.chen@example.test'),
+  const good = await makeSaar([elementAt(signatureNames, 0)], 'li.chen@example.test'),
     other = await makeSaar([], 'someone@example.test'),
     goodHash = await sha256Bytes(good),
     otherHash = await sha256Bytes(other);
@@ -296,7 +297,7 @@ test('linking every candidate saves each request once and reports SAARs it could
     }
   });
   assert.equal(saves.length, 1);
-  assert.equal(result.requests[0].stage, 'securityManager');
+  assert.equal(elementAt(result.requests, 0).stage, 'securityManager');
   assert.equal(result.linked.length, 1);
   assert.match(
     result.skipped.join(' '),
@@ -317,7 +318,7 @@ test('Full Access links ingested SAARs when SAAR Requests opens and on request; 
 });
 
 test('a SAAR filed as a .pdf.zip is checked against the hash of the ZIP and linked from the PDF inside it', async () => {
-  const pdf = await makeSaar([signatureNames[0]], 'ana.rivera@example.test'),
+  const pdf = await makeSaar([elementAt(signatureNames, 0)], 'ana.rivera@example.test'),
     zip = zipSync({'Rivera_Ana_(Example Org)_GEN_SAAR_02DEC2026.pdf': pdf}),
     zipHash = await sha256Bytes(zip),
     pdfHash = await sha256Bytes(pdf);
@@ -333,7 +334,7 @@ test('a SAAR filed as a .pdf.zip is checked against the hash of the ZIP and link
       headers: {'Content-Type': 'application/json'}
     });
   };
-  const [candidate] = ingestedSaarCandidates([newPerson], users, 'sys');
+  const candidate = elementAt(ingestedSaarCandidates([newPerson], users, 'sys'), 0);
   const result = await linkIngestedSaar(
     send,
     newPerson,
@@ -344,7 +345,7 @@ test('a SAAR filed as a .pdf.zip is checked against the hash of the ZIP and link
     actor
   );
   assert.deepEqual(stored[0], pdf, 'the request keeps the SAAR PDF, not the ZIP');
-  assert.equal(result.request.copies[0].evidence, 'Rivera_Ana_(Example Org)_GEN_SAAR_02DEC2026.pdf.zip');
+  assert.equal(elementAt(result.request.copies, 0).evidence, 'Rivera_Ana_(Example Org)_GEN_SAAR_02DEC2026.pdf.zip');
   assert.equal(result.request.stage, 'securityManager');
   await assert.rejects(
     linkIngestedSaar(
