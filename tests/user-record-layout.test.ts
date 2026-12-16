@@ -103,7 +103,8 @@ test('the button counts what Submit stores, and a closed change form keeps no Up
   assert.match(modal, /dropUpdatedSaarUnless\(next\|\|statusChange\)/);
   assert.match(
     modal,
-    /function dropUpdatedSaarUnless\(stillOpen:boolean\)\{if\(stillOpen\)return;setSaar\(null\);setSaarSource\(null\)\}/
+    // An Updated SAAR still being read when the form closes is dropped too.
+    /function dropUpdatedSaarUnless\(stillOpen:boolean\)\{if\(stillOpen\)return;nextSelection\('Updated SAAR'\);setSaarReading\(current=>\(\{\.\.\.current,updated:false\}\)\);setSaar\(null\);setSaarSource\(null\)\}/
   );
 });
 

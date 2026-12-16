@@ -24,7 +24,8 @@ test('User Record shows a wrong file as a warning without an error report or aud
     assert.match(
       modal,
       new RegExp(
-        `\\}catch\\(error\\)\\{if\\(error instanceof InputError\\)\\{notify\\(error\\.message,'warning','Check the Selected File'\\);return\\}await showOperationalError\\(\`[^\`]*${handler}`
+        // A file replaced by a newer pick while it was checked is dropped without a message.
+        `\\}catch\\(error\\)\\{if\\(!current\\(\\)\\)return;if\\(error instanceof InputError\\)\\{notify\\(error\\.message,'warning','Check the Selected File'\\);return\\}await showOperationalError\\(\`[^\`]*${handler}`
       )
     );
 });
