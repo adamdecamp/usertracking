@@ -4310,6 +4310,12 @@ label.checkbox input {
   color: var(--ink);
   font-weight: 600;
 }
+/* "Official Email Missing" carries its own Add Official Email button, inline after the words. */
+.record-name .record-email-missing .link-button {
+  align-self: auto;
+  width: auto;
+  margin-left: 10px;
+}
 .link-button {
   border: 0;
   background: none;

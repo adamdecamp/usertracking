@@ -42,6 +42,7 @@ import {decodeSyncJobCheckpoint, type SyncJobCheckpoint} from './application/syn
 import {decodeJsonResponse} from './infrastructure/runtime-decoders';
 import {decodeSyncJobEnvelope} from './infrastructure/launcher-response-decoders';
 import {launcherPost} from './infrastructure/launcher-session-client';
+import {flushQueuedErrorReports} from './application/error-report-delivery';
 import {
   decodeLastLogonRecord,
   decodeStorageVerificationResponse,
@@ -176,14 +177,11 @@ export async function flushPendingAudits(systemId: string) {
 export async function flushPendingErrorReports(systemId: string) {
   void flushPendingAudits(systemId);
   if (!rootFor(systemId) || !pendingErrorReports.length) return;
-  const pending = pendingErrorReports.splice(0);
-  for (const [index, report] of pending.entries())
-    try {
-      await writeErrorReport(`Deferred: ${report.context}`, report.detail, systemId);
-    } catch {
-      pendingErrorReports.unshift(...pending.slice(index));
-      break;
-    }
+  // Each report keeps its Report ID; only a definite failure is queued again, so a write that may have landed is not.
+  const requeue = await flushQueuedErrorReports(pendingErrorReports.splice(0), report =>
+    writeErrorReport(`Deferred: ${report.context}`, report.detail, systemId, report.reportId)
+  );
+  pendingErrorReports.unshift(...requeue);
 }
 export async function writeTextFile(directory: FileSystemDirectoryHandle, name: string, text: string) {
   const file = await directory.getFileHandle(name, {create: true}),

@@ -1562,7 +1562,10 @@ internal sealed partial class TrackerContext : ApplicationContext
 
     internal static string StorageActionDisplayName(string action)
     {
-        string value = (action ?? "").Split('?')[0].Replace('-', ' ').Trim();
+        // Control characters are dropped: this name is echoed in /api/control and busy-storage text.
+        string value = new String(
+            (action ?? "").Split('?')[0].Replace('-', ' ').Where(character => !Char.IsControl(character)).ToArray()
+        ).Trim();
         if (value.Length > 80)
             value = value.Substring(0, 80);
         return String.IsNullOrWhiteSpace(value) ? "verified storage operation" : value;
@@ -2784,23 +2787,16 @@ internal sealed partial class TrackerContext : ApplicationContext
         string activeOperation = ActiveStorageOperationSummary();
         lock (lifecycleGate)
         {
-            return "{\"shutdownRequested\":"
-                + (shutdownRequestedUtc.HasValue ? "true" : "false")
-                + ",\"reason\":\""
-                + Json(shutdownReason ?? "")
-                + "\",\"backupClean\":"
-                + (backupClean ? "true" : "false")
-                + ",\"shutdownFinalizationActive\":"
-                + (shutdownFinalizationActive ? "true" : "false")
-                + ",\"shutdownFinalizationComplete\":"
-                + (shutdownFinalizationComplete ? "true" : "false")
-                + ",\"activeStorageRequests\":"
-                + activeStorageRequests.ToString()
-                + ",\"longOperationActive\":"
-                + (longOperationActive ? "true" : "false")
-                + ",\"activeOperation\":\""
-                + Json(activeOperation)
-                + "\"}";
+            return LauncherPolicy.ControlJson(
+                shutdownRequestedUtc.HasValue,
+                shutdownReason,
+                backupClean,
+                shutdownFinalizationActive,
+                shutdownFinalizationComplete,
+                activeStorageRequests,
+                longOperationActive,
+                activeOperation
+            );
         }
     }
 
@@ -2951,9 +2947,9 @@ internal sealed partial class TrackerContext : ApplicationContext
         return operatorProfile.Actor;
     }
 
-    private static string Json(string value)
+    internal static string Json(string value)
     {
-        return value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "").Replace("\n", "");
+        return LauncherPolicy.JsonStringContent(value);
     }
 
     private static byte[] LoadResource(string name)

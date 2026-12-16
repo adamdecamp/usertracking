@@ -1,5 +1,6 @@
 import {
   PortableRequestTimeoutError,
+  PortableRequestUnconfirmedError,
   PortableStorageBusyError,
   SessionLeaseLostError,
   portableErrorMessage,
@@ -179,6 +180,8 @@ export async function portableStorageRequest(options: StorageRequestOptions) {
         confirmationStarted = Date.now(),
         detectionDeadline = confirmationStarted + (timedOut && !durablePublication ? confirmationWaitMs : 10_000);
       let observedRunning = false,
+        // True once a status reply showed the launcher neither running, finishing nor failing this operation.
+        observedUnknown = false,
         recoveryDeadline = durablePublication ? Date.now() + timeoutMs : Date.now();
       do {
         let backgroundFailure: Error | undefined;
@@ -211,6 +214,7 @@ export async function portableStorageRequest(options: StorageRequestOptions) {
               backgroundFailure = new Error(
                 receipt.message || `The background ${stage.replaceAll('-', ' ')} operation failed.`
               );
+            if (!receipt.completed && !receipt.running && !receipt.failed) observedUnknown = true;
             if (receipt.running && receipt.action === stage) {
               observedRunning = true;
               onStart(operationId, `${stage.replaceAll('-', ' ')} · reconnecting`);
@@ -236,6 +240,10 @@ export async function portableStorageRequest(options: StorageRequestOptions) {
         await reconciliationDelay(reconciliationPollDelayMs, init?.signal);
       } while (true);
       if (timedOut && !durablePublication) throw unconfirmedChangeTimeout(error, Date.now() - confirmationStarted);
+      // Error reports only: the launcher took the entry and was still writing it, or its status could not be read, so
+      // it may yet be in the daily file. Every other request keeps its plain connection error.
+      if (stage === 'error-report' && (observedRunning || !observedUnknown))
+        throw new PortableRequestUnconfirmedError(error);
       throw error;
     }
     if (!response.ok) {
