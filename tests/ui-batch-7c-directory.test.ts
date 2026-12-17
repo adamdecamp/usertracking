@@ -127,7 +127,7 @@ test('the figures list their users in the directory and bring it into view', () 
     assert.match(page, new RegExp(`onClick=\\{\\(\\)=>showStatus\\('${state}'\\)\\}`));
   assert.match(
     page,
-    /function showStatus\(state:NotificationState\)\{resetFilters\(\);setStatusFilter\(state\);revealDirectory\(\)\}/
+    /function showStatus\(state:NotificationState\)\{resetFilters\(\);setAccountFilter\(activeOnlyAccountFilter\);setStatusFilter\(state\);revealDirectory\(\)\}/
   );
   assert.match(
     page,
@@ -148,7 +148,7 @@ test('Account Status is gone; a disabled user is marked in grey under the name, 
   assert.doesNotMatch(row, /'Active'/);
   assert.match(
     row,
-    /\{u\.disabled&&<span className="status not-applicable account-disabled">Disabled<\/span>\}<\/th><td><ComplianceBadge/
+    /\{u\.disabled&&<span className="status not-applicable account-disabled">Disabled<\/span>\}\{inProgress&&<span className="status in-progress account-in-progress" title=\{inProgressAccountTitle\}>In Progress<\/span>\}<\/th><td><ComplianceBadge/
   );
   assert.match(
     css,
@@ -198,7 +198,7 @@ test('an empty directory says whether the system has no users or the filters hid
     page,
     /directoryListedUsers=systemUsers\.filter\(u=>!systemsById\.get\(u\.systemId\)\?\.archived\),hasListableUsers=directoryListedUsers\.some\(u=>!u\.disabled\),onlyDisabledUsers=!hasListableUsers&&directoryListedUsers\.length>0/
   );
-  assert.match(page, /const directoryFiltersSet=accountFilter!=='Active users'\|\|/);
+  assert.match(page, /const directoryFiltersSet=accountFilter!==defaultAccountFilter\|\|/);
   assert.match(
     page,
     /hasListableUsers\|\|directoryFiltersSet\?'No users match these filters\.':onlyDisabledUsers\?'All users in this system are disabled\.':'No users yet\.'/

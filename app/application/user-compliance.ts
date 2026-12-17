@@ -1,7 +1,13 @@
 import type {UserRecord} from '../domain/tracker-models.ts';
+import {isInProgressUser} from '../domain/user-account-status.ts';
 import {gapExceptionFor, requiredKinds, statusFor} from '../user-status-utils.ts';
 
-export const complianceLabels = {compliant: 'Compliant', notCompliant: 'Not Compliant', disabled: 'Disabled'} as const;
+export const complianceLabels = {
+  compliant: 'Compliant',
+  notCompliant: 'Not Compliant',
+  inProgress: 'In Progress',
+  disabled: 'Disabled'
+} as const;
 export type ComplianceLabel = (typeof complianceLabels)[keyof typeof complianceLabels];
 export const complianceFilterAll = 'All compliance';
 /** The one phrase for a Not Compliant user whose every Missing or Overdue item is under an active exception. */
@@ -11,7 +17,8 @@ export const complianceFilterChoices = [
   complianceFilterAll,
   complianceLabels.compliant,
   complianceLabels.notCompliant,
-  complianceFilterOnlyUnderException
+  complianceFilterOnlyUnderException,
+  complianceLabels.inProgress
 ] as const;
 
 /**
@@ -31,22 +38,27 @@ export function userIsCompliant(user: UserRecord, asOf = new Date()) {
  * current (Missing or Overdue) is under an active exception. The user is still counted as Not Compliant.
  */
 export function userIsOnlyUnderException(user: UserRecord, asOf = new Date()) {
-  if (user.disabled || userIsCompliant(user, asOf)) return false;
+  if (user.disabled || isInProgressUser(user) || userIsCompliant(user, asOf)) return false;
   return requiredKinds(user).every(
     kind => statusFor(user, kind, asOf) === 'Current' || gapExceptionFor(user, kind, asOf) !== undefined
   );
 }
 
-/** Disabled users are labeled Disabled; they are not counted as compliant or not compliant. */
+/**
+ * Disabled users are labeled Disabled and In Progress users (an account still being created through an open SAAR
+ * request) In Progress; neither is counted as compliant or not compliant.
+ */
 export function userComplianceLabel(user: UserRecord, asOf = new Date()): ComplianceLabel {
   return user.disabled
     ? complianceLabels.disabled
-    : userIsCompliant(user, asOf)
-      ? complianceLabels.compliant
-      : complianceLabels.notCompliant;
+    : isInProgressUser(user)
+      ? complianceLabels.inProgress
+      : userIsCompliant(user, asOf)
+        ? complianceLabels.compliant
+        : complianceLabels.notCompliant;
 }
 
-/** The User Record's compliance label: Compliant, Not Compliant, Not Compliant — only under exception, or Disabled. */
+/** The User Record's compliance label: Compliant, Not Compliant, Not Compliant — only under exception, In Progress, or Disabled. */
 export function userComplianceDetail(user: UserRecord, asOf = new Date()): string {
   return userIsOnlyUnderException(user, asOf)
     ? `${complianceLabels.notCompliant} — ${onlyUnderExceptionText.toLowerCase()}`

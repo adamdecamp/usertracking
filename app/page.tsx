@@ -85,7 +85,13 @@ import {
 import {identityOrganizationKey} from './application/user-identity-duplicate';
 import {errorAuditAction, errorDetail, isMissingEvidenceError, oneLineText as oneLine} from './error-utils';
 import {changeDescription} from './domain/change-description';
-import {disableUserPatch} from './domain/user-account-status';
+import {
+  accountStateLabel,
+  accountStatesWithArticles,
+  disableUserPatch,
+  isInProgressUser,
+  mixesEnabledAndDisabled
+} from './domain/user-account-status';
 import {
   accountStateSaarPassesStorageGate,
   preflightArchivedDisabledSaars,
@@ -135,7 +141,7 @@ import {
   zipFilenameNeedsRework
 } from './filename-utils';
 
-import {directoryStatusFor, newestArtifactFor, newestMatch, requiredKinds, statusFor} from './user-status-utils';
+import {newestArtifactFor, newestMatch, requiredKinds, statusFor} from './user-status-utils';
 import {indexEvidenceByIdentity, matchingEvidenceForUser} from './evidence-match-utils';
 
 import {
@@ -237,6 +243,7 @@ import {OrganizationContactsModal} from './components/OrganizationsModal';
 import {OrganizationStatusModal} from './components/OrganizationStatusModal';
 import {describeSystemEdit, systemEditIsUnchanged} from './application/system-edit';
 import {dashboardStats, issueItemsLabel} from './application/dashboard-stats';
+import {inProgressSaarWaitingOn} from './application/in-progress-users';
 import {StorageHealthCard} from './components/StorageHealthCard';
 import {waitForIdle} from './idle-wait';
 import {DirectoryRow} from './components/DirectoryRow';
@@ -251,7 +258,12 @@ import {
 import {
   type AccountFilter,
   type ArtifactFilter,
+  activeOnlyAccountFilter,
+  defaultAccountFilter,
   type EmailFilter,
+  matchesAccountFilter,
+  matchesDocumentStatusFilter,
+  matchesSaarFilter,
   restoredFixedDirectoryFilters,
   type RoleFilter,
   type SaarFilter,
@@ -584,7 +596,7 @@ export default function Home() {
     [recognitionAliases, setRecognitionAliases] = useState<RecognitionAlias[]>([]),
     [selected, setSelected] = useState(''),
     [query, setQuery] = useState(''),
-    [accountFilter, setAccountFilter] = useState<AccountFilter>('Active users'),
+    [accountFilter, setAccountFilter] = useState<AccountFilter>(defaultAccountFilter),
     [roleFilter, setRoleFilter] = useState<RoleFilter>('All roles'),
     [privTypeFilterChoice, setPrivTypeFilter] = useState('All privileged user types'),
     [orgFilterChoice, setOrgFilter] = useState('All organizations'),
@@ -1889,7 +1901,7 @@ export default function Home() {
     return (
       users
         .filter(u => u.systemId === effectiveSelected && !systemsById.get(u.systemId)?.archived)
-        .filter(u => accountFilter === 'All users' || (accountFilter === 'Disabled users' ? u.disabled : !u.disabled))
+        .filter(u => matchesAccountFilter(u, accountFilter))
         .filter(
           u =>
             emailFilter === 'All email statuses' ||
@@ -1911,23 +1923,9 @@ export default function Home() {
         )
         // Cheap filters first; the status filters below read each remaining user's evidence.
         .filter(u => userMatchesDirectoryQuery(u, directoryQuery))
-        .filter(
-          u =>
-            saarFilter === 'All SAAR statuses' ||
-            (saarFilter === 'SAAR missing'
-              ? statusFor(u, 'SAAR', asOf) === 'Missing'
-              : statusFor(u, 'SAAR', asOf) !== 'Missing')
-        )
+        .filter(u => matchesSaarFilter(u, saarFilter, asOf))
         .filter(u => matchesComplianceFilter(u, complianceFilter, asOf))
-        .filter(u => {
-          const required = requiredKinds(u),
-            kinds =
-              artifactFilter === 'All artifacts' ? required : required.includes(artifactFilter) ? [artifactFilter] : [];
-          return (
-            kinds.length > 0 &&
-            (statusFilter === 'All statuses' || kinds.some(k => directoryStatusFor(u, k, asOf) === statusFilter))
-          );
-        })
+        .filter(u => matchesDocumentStatusFilter(u, statusFilter, artifactFilter, asOf))
     );
   }, [
     users,
@@ -1967,6 +1965,8 @@ export default function Home() {
     () => sortDirectoryUsers(visible, effectiveDirectorySort, new Date()),
     [visible, effectiveDirectorySort]
   );
+  // Who each In Progress user's open SAAR request waits on, for the SAAR cell.
+  const saarWaitingOnByUser = useMemo(() => inProgressSaarWaitingOn(system?.saarRequests ?? []), [system]);
   const directoryPage = useMemo(
     () => paginateItems(sortedVisible, directoryPageIndex, directoryPageSize(directoryRowsPerPage)),
     [sortedVisible, directoryPageIndex, directoryRowsPerPage]
@@ -1979,7 +1979,7 @@ export default function Home() {
   // users the default filters would list (active users outside archived systems), so a system whose users are
   // all disabled never blames filters that are already at their defaults.
   const directoryFiltersSet =
-      accountFilter !== 'Active users' ||
+      accountFilter !== defaultAccountFilter ||
       emailFilter !== 'All email statuses' ||
       saarFilter !== 'All SAAR statuses' ||
       orgFilter !== 'All organizations' ||
@@ -2001,12 +2001,13 @@ export default function Home() {
         ? 'All users in this system are disabled.'
         : 'No users yet.';
   // Tiles summarize the whole selected system so directory filters never change them.
+  // dashboardStats leaves In Progress users out of every compliance figure and counts them on their own tile.
   const stats = useMemo(
     () => dashboardStats(systemUsers.filter(u => !u.disabled && !systemsById.get(u.systemId)?.archived)),
     [systemUsers, systemsById]
   );
-  // The trend chart follows the User Directory filters; disabled users are never counted.
-  const trendUsers = useMemo(() => visible.filter(u => !u.disabled), [visible]);
+  // The trend chart follows the User Directory filters; disabled and In Progress users are never counted.
+  const trendUsers = useMemo(() => visible.filter(u => !u.disabled && !isInProgressUser(u)), [visible]);
   // Manifest v10: while this session may save automatically (Full Access, active, not mid-Sync), record each active
   // user's compliance changes in the selected system. Nothing is written when no state changed.
   useEffect(() => {
@@ -4549,19 +4550,15 @@ export default function Home() {
             identity: `${itemAt(group, 0).last}, ${itemAt(group, 0).first} · ${itemAt(group, 0).organization}`,
             detail: `${group.length} user records share this Last Name, First Name, and Organization. Sync will not match evidence to them until you correct the duplicates.`,
             files: group.map(
-              user =>
-                `${user.last}, ${user.first} · ${user.organization} · ${user.email} · ${user.disabled ? 'Disabled' : 'Active'}`
+              user => `${user.last}, ${user.first} · ${user.organization} · ${user.email} · ${accountStateLabel(user)}`
             )
           })),
           ...duplicateEmailGroups.map(([email, group]) => ({
             identity: email,
-            detail:
-              group.some(user => user.disabled) !== group.every(user => user.disabled)
-                ? 'The same Official Email is on both an Active and a Disabled user record. Sync will not change either record until you resolve this.'
-                : 'The same Official Email is on more than one user record. Sync will not match evidence to them until you resolve this.',
-            files: group.map(
-              user => `${user.last}, ${user.first} · ${user.organization} · ${user.disabled ? 'Disabled' : 'Active'}`
-            )
+            detail: mixesEnabledAndDisabled(group)
+              ? `The same Official Email is on ${accountStatesWithArticles(group)} user record. Sync will not change these records until you resolve this.`
+              : 'The same Official Email is on more than one user record. Sync will not match evidence to them until you resolve this.',
+            files: group.map(user => `${user.last}, ${user.first} · ${user.organization} · ${accountStateLabel(user)}`)
           }))
         ];
       const candidates: SyncCandidate[] = [];
@@ -4738,8 +4735,7 @@ export default function Home() {
                   files: [
                     filename,
                     ...otherOwners.map(
-                      user =>
-                        `${user.last}, ${user.first} · ${user.organization} · ${user.disabled ? 'Disabled' : 'Active'}`
+                      user => `${user.last}, ${user.first} · ${user.organization} · ${accountStateLabel(user)}`
                     )
                   ]
                 });
@@ -4859,7 +4855,7 @@ export default function Home() {
             files: [
               selected.filename,
               ...emailMatches.map(
-                user => `${user.last}, ${user.first} · ${user.organization} · ${user.disabled ? 'Disabled' : 'Active'}`
+                user => `${user.last}, ${user.first} · ${user.organization} · ${accountStateLabel(user)}`
               )
             ]
           });
@@ -6206,7 +6202,7 @@ export default function Home() {
     }
   }
   function resetFilters() {
-    setAccountFilter('Active users');
+    setAccountFilter(defaultAccountFilter);
     setEmailFilter('All email statuses');
     setSaarFilter('All SAAR statuses');
     setOrgFilter('All organizations');
@@ -6233,9 +6229,16 @@ export default function Home() {
     setComplianceFilter(value);
     revealDirectory();
   }
-  /** The Due, Overdue and Missing figures list those users in the directory, the same way in every access mode. */
+  /** The In Progress figure lists the users whose account is still being created through an open SAAR request. */
+  function showInProgressUsers() {
+    resetFilters();
+    setAccountFilter('In Progress users');
+    revealDirectory();
+  }
+  /** The Due, Overdue and Missing figures list the users they count (not In Progress users), in every access mode. */
   function showStatus(state: NotificationState) {
     resetFilters();
+    setAccountFilter(activeOnlyAccountFilter);
     setStatusFilter(state);
     revealDirectory();
   }
@@ -7704,8 +7707,16 @@ export default function Home() {
         <article>
           <span>Active Users</span>
           <strong>{stats.activeUsers}</strong>
-          <small>{system ? 'Disabled Users Not Counted' : 'No System Selected'}</small>
+          <small>{system ? 'Excludes Disabled and In Progress Users' : 'No System Selected'}</small>
         </article>
+        <button className="stat-card in-progress-card" onClick={showInProgressUsers}>
+          <span>In Progress Users</span>
+          <strong>{stats.inProgressUsers}</strong>
+          <small>Accounts Still Being Created</small>
+          <em className="stat-action">
+            Show in Directory <span aria-hidden="true">→</span>
+          </em>
+        </button>
         <button className="stat-card ok" onClick={() => showCompliance(complianceLabels.compliant)}>
           <span>Compliant Users</span>
           <strong>{stats.compliantUsers}</strong>
@@ -7857,6 +7868,7 @@ export default function Home() {
                   columns={shownColumns}
                   showPrivilegedTypes={roleFilter !== 'General'}
                   asOfMinute={directoryAsOfMinute}
+                  saarWaitingOn={saarWaitingOnByUser.get(u.id)}
                   onOpen={openDirectoryUser}
                 />
               ))}

@@ -133,7 +133,7 @@ test('encrypted evidence requires the complete filename gate in manual storage a
 test('User Directory can directly isolate records with a missing SAAR', () => {
   assert.match(directoryHeader, /aria-label="SAAR Status Filter"/);
   assert.match(directoryHeader, /<option value="SAAR missing">SAAR Missing<\/option>/);
-  assert.match(page, /saarFilter==='SAAR missing'\?statusFor\(u,'SAAR',asOf\)==='Missing'/);
+  assert.match(page, /\.filter\(u=>matchesSaarFilter\(u,saarFilter,asOf\)\)/);
   assert.match(page, /setSaarFilter\('All SAAR statuses'\)/);
   assert.match(page, /SAAR \$\{saarFilter\}/);
 });

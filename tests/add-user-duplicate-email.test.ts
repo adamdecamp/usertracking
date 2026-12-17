@@ -9,7 +9,7 @@ const addUser = readSource(new URL('../app/components/AddUser.tsx', import.meta.
 
 test('Add User refuses an Official Email another user in the system already has, before storing evidence', () => {
   const check = addUser.indexOf(
-    "if(existingUsers.some(item=>item.email.trim().toLowerCase()===u.email.trim().toLowerCase()))throw new InputError('That Official Email is already assigned to another user record."
+    'const duplicateEmail=addUserDuplicateEmailMessage(u.email,existingUsers);if(duplicateEmail)throw new InputError(duplicateEmail);'
   );
   assert.ok(check > 0, 'the duplicate check is present');
   assert.ok(check < addUser.indexOf('storeEvidenceArtifact(root,'), 'it runs before any evidence is stored');
