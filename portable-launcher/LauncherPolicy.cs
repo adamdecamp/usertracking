@@ -252,7 +252,7 @@ internal static class LauncherPolicy
             return 64L * KiB;
         if (action == "last-results")
             return 50L * MiB;
-        if (action == "manifest" || action == "csv" || action == "report")
+        if (action == "manifest" || action == "csv" || action == "report" || action == "report-direct")
             return 50L * MiB;
         if (action == "outlook-draft")
             return 40L * MiB;

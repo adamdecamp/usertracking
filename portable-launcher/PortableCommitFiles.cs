@@ -47,11 +47,28 @@ internal sealed partial class PortableStorage
         return Path.Combine(workspaceRoot, SystemDirectoryName, ErrorReportsDirectoryName);
     }
 
+    // Entries kept only because the system-folder write failed. Session Commit never copies this folder.
+    private static string LocalErrorFallbackDirectory(string workspaceRoot)
+    {
+        return Path.Combine(LocalErrorReportsDirectory(workspaceRoot), "Fallback");
+    }
+
     /// <summary>
     /// Keeps a report PDF and its SHA-256 file in the local copy until Session Commit copies both to System/Reports.
     /// Only Full Access can store a report (LauncherPolicy), and this touches nothing in the system folder.
     /// </summary>
     public string StoreReport(string systemId, string filename, byte[] bytes)
+    {
+        string safeName = ValidReportName(filename, bytes);
+        lock (RootLock(systemId))
+        {
+            string directory = LocalReportsDirectory(LocalWorkspaceRoot(systemId));
+            Directory.CreateDirectory(directory);
+            return WriteReportPair(directory, safeName, bytes, true);
+        }
+    }
+
+    private static string ValidReportName(string filename, byte[] bytes)
     {
         if (bytes == null || bytes.Length == 0 || bytes.Length > 25L * 1024 * 1024)
             throw new InvalidDataException("The compliance report is empty or exceeds the 25 MB limit.");
@@ -60,33 +77,44 @@ internal sealed partial class PortableStorage
             throw new InvalidDataException("Compliance reports must use the PDF format.");
         using (var memory = new MemoryStream(bytes, false))
             ValidatePdfStream(memory, safeName, bytes.Length);
-        lock (RootLock(systemId))
+        return safeName;
+    }
+
+    private string WriteReportPair(string directory, string safeName, byte[] bytes, bool publishAtCommit)
+    {
+        string path = Path.Combine(directory, safeName),
+            hash = Sha256Bytes(bytes),
+            saved = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+        AtomicWrite(path, bytes);
+        try
         {
-            string directory = LocalReportsDirectory(LocalWorkspaceRoot(systemId)),
-                path = Path.Combine(directory, safeName),
-                hash = Sha256Bytes(bytes),
-                saved = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
-            Directory.CreateDirectory(directory);
-            AtomicWrite(path, bytes);
-            try
-            {
-                AtomicWrite(path + ".sha256", Encoding.ASCII.GetBytes(hash + "  " + safeName + "\n"));
-            }
-            catch
-            {
-                TryDelete(path);
-                throw;
-            }
-            return json.Serialize(
-                new Dictionary<string, object>
-                {
-                    { "filename", safeName },
-                    { "saved", saved },
-                    { "sha256", hash },
-                    { "publishAtCommit", true },
-                }
-            );
+            AtomicWrite(path + ".sha256", Encoding.ASCII.GetBytes(hash + "  " + safeName + "\n"));
         }
+        catch
+        {
+            TryDelete(path);
+            throw;
+        }
+        return json.Serialize(
+            new Dictionary<string, object>
+            {
+                { "filename", safeName },
+                { "saved", saved },
+                { "sha256", hash },
+                { "publishAtCommit", publishAtCommit },
+            }
+        );
+    }
+
+    // The one exception to keeping reports local: a Compliance Snapshot of a system other than the session's own is
+    // stored while the app holds that system's Full Access only briefly. That system has no session or Commit on
+    // this computer, so its copy goes to its own System/Reports straight away, as before reports waited for Commit.
+    // The report-direct request reads the fence first (LauncherPolicy), like every other system-folder write.
+    public string StoreReportDirect(string systemId, string filename, byte[] bytes)
+    {
+        string safeName = ValidReportName(filename, bytes);
+        lock (RootLock(systemId))
+            return WriteReportPair(SupportDirectory(Root(systemId), ReportsDirectoryName), safeName, bytes, false);
     }
 
     // The local copy of a report that is still waiting for Commit, or null when there is none.
@@ -209,18 +237,52 @@ internal sealed partial class PortableStorage
         string hash = Sha256Bytes(bytes),
             recorded = File.Exists(sidecar) ? File.ReadAllText(sidecar, Encoding.ASCII).Trim() : "";
         if (!String.Equals(recorded, hash + "  " + name, StringComparison.OrdinalIgnoreCase))
+        {
+            // It can never be copied, so it is set aside where nothing counts or copies it, and is reported once.
+            string moved = RejectLocalReport(source, sidecar);
             throw new InvalidDataException(
-                "the local report no longer matches the SHA-256 recorded when it was generated, so it was not copied to System/Reports. It is kept in the local copy for review."
+                (
+                    recorded.Length == 0
+                        ? "the local report has no SHA-256 file (its save was interrupted)"
+                        : "the local report no longer matches the SHA-256 recorded when it was generated"
+                )
+                    + ", so it was not copied to System/Reports. It was moved to System/Reports/Rejected/"
+                    + moved
+                    + " in the local copy for review and is no longer waiting for Commit."
             );
-        // The same name and bytes are written again after an interruption, so a second copy cannot appear.
+        }
+        // The same name and bytes are written again after an interruption, so a second copy cannot appear. The
+        // SHA-256 file goes first: a hash file left without its PDF does no harm, while a PDF left without its hash
+        // could not be checked by anyone reading System/Reports.
         string destination = Path.Combine(SupportDirectory(sharedRoot, ReportsDirectoryName), name);
-        AtomicWrite(destination, bytes);
-        FailAfter("commit-report-copied");
         AtomicWrite(destination + ".sha256", Encoding.ASCII.GetBytes(hash + "  " + name + "\n"));
-        // The SHA-256 file goes only after the PDF, so a PDF is never left without the hash it is checked against.
+        FailAfter("commit-report-hash-copied");
+        AtomicWrite(destination, bytes);
         TryDelete(source);
         if (!File.Exists(source))
             TryDelete(sidecar);
+    }
+
+    // Moves a report that cannot be copied, with its SHA-256 file if any, to the local copy's System/Reports/Rejected.
+    // Returns the name it was given there; an earlier rejected file of the same name is never overwritten.
+    private static string RejectLocalReport(string source, string sidecar)
+    {
+        string directory = Path.Combine(Path.GetDirectoryName(source), "Rejected"),
+            name = Path.GetFileName(source),
+            stem = Path.GetFileNameWithoutExtension(name),
+            target = name;
+        Directory.CreateDirectory(directory);
+        for (int copy = 2; File.Exists(Path.Combine(directory, target)); copy++)
+            target = stem + " (" + copy.ToString(CultureInfo.InvariantCulture) + ").pdf";
+        File.Move(source, Path.Combine(directory, target));
+        if (File.Exists(sidecar))
+        {
+            string movedSidecar = Path.Combine(directory, target + ".sha256");
+            if (File.Exists(movedSidecar))
+                File.Delete(movedSidecar);
+            File.Move(sidecar, movedSidecar);
+        }
+        return target;
     }
 
     // Returns the number of local files appended. An interrupted file is finished first: when the shared daily file
@@ -231,7 +293,7 @@ internal sealed partial class PortableStorage
         int appended = 0;
         string queued = Path.Combine(directory, dailyName),
             publishing = queued + ErrorReportPublishingSuffix,
-            shared = null;
+            sharedDirectory = null;
         for (int pass = 0; pass < 2; pass++)
         {
             if (pass == 1)
@@ -246,10 +308,11 @@ internal sealed partial class PortableStorage
             byte[] bytes = File.ReadAllBytes(publishing);
             if (bytes.Length > 0)
             {
-                if (shared == null)
-                    shared = Path.Combine(SupportDirectory(sharedRoot, ErrorReportsDirectoryName), dailyName);
-                if (pass == 1 || !SharedErrorReportContains(shared, bytes))
+                if (sharedDirectory == null)
+                    sharedDirectory = SupportDirectory(sharedRoot, ErrorReportsDirectoryName);
+                if (pass == 1 || !SharedErrorReportContains(sharedDirectory, dailyName, bytes))
                 {
+                    string shared = SharedErrorReportTarget(sharedDirectory, dailyName, bytes.LongLength);
                     long writtenAt = -1;
                     byte[] payload = null;
                     try
@@ -270,13 +333,42 @@ internal sealed partial class PortableStorage
         return appended;
     }
 
-    // Read only when a Commit stopped while appending: true when the shared daily file already holds these bytes.
-    private static bool SharedErrorReportContains(string path, byte[] bytes)
+    // The shared daily file, then error-report-DATE-2.txt, -3 and so on: the first that exists without room for these
+    // bytes is skipped, so a full daily file never holds a queued entry back. A local queued file is itself kept under
+    // the size limit, so an empty overflow file always has room.
+    private static string SharedErrorReportTarget(string directory, string dailyName, long length)
     {
-        if (!File.Exists(path))
-            return false;
-        string text = Encoding.UTF8.GetString(ReadAllBytesWithRetry(path, ErrorReportFileLimit));
-        return text.IndexOf(Encoding.UTF8.GetString(bytes).TrimEnd('\r', '\n'), StringComparison.Ordinal) >= 0;
+        for (int part = 1; part <= 1000; part++)
+        {
+            string path = Path.Combine(directory, ErrorReportPartName(dailyName, part));
+            if (!File.Exists(path) || new FileInfo(path).Length + 2 + length <= ErrorReportFileLimit)
+                return path;
+        }
+        throw new InvalidDataException(dailyName + " and its overflow files exceed the daily error-report size limit.");
+    }
+
+    private static string ErrorReportPartName(string dailyName, int part)
+    {
+        return part == 1
+            ? dailyName
+            : Path.GetFileNameWithoutExtension(dailyName) + "-" + part.ToString(CultureInfo.InvariantCulture) + ".txt";
+    }
+
+    // Read only when a Commit stopped while appending: true when the shared daily file or one of its overflow files
+    // already holds these bytes.
+    private static bool SharedErrorReportContains(string directory, string dailyName, byte[] bytes)
+    {
+        string entry = Encoding.UTF8.GetString(bytes).TrimEnd('\r', '\n');
+        for (int part = 1; part <= 1000; part++)
+        {
+            string path = Path.Combine(directory, ErrorReportPartName(dailyName, part));
+            if (!File.Exists(path))
+                return false;
+            string text = Encoding.UTF8.GetString(ReadAllBytesWithRetry(path, ErrorReportFileLimit));
+            if (text.IndexOf(entry, StringComparison.Ordinal) >= 0)
+                return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -284,7 +376,8 @@ internal sealed partial class PortableStorage
     /// written without first reading the newest one back. When the records were already committed by an interrupted
     /// Commit, today's newest snapshot is checked and written only if it differs. A failure never fails the Commit:
     /// the backup is queued for the launcher's background retry and logoff, and the Commit shows a warning.
-    /// Returns when the snapshot was created, "" when none was needed, or null after a failure.
+    /// Returns when the snapshot was created, "" when none was needed, or null after a failure. csvSaved is when the
+    /// daily CSV was written: now, its last write time when it was already current, or "" after a failure.
     /// </summary>
     private string WriteCommitBackup(
         string systemId,
@@ -293,10 +386,12 @@ internal sealed partial class PortableStorage
         byte[] csvBytes,
         bool recordsChanged,
         List<string> warnings,
-        out bool csvWritten
+        out bool csvWritten,
+        out string csvSaved
     )
     {
         csvWritten = false;
+        csvSaved = "";
         try
         {
             string directory = SupportDirectory(sharedRoot, "backup"),
@@ -308,6 +403,10 @@ internal sealed partial class PortableStorage
                 AtomicWrite(csvPath, csvBytes);
                 csvWritten = true;
             }
+            csvSaved = (csvWritten ? DateTime.UtcNow : File.GetLastWriteTimeUtc(csvPath)).ToString(
+                "o",
+                CultureInfo.InvariantCulture
+            );
             if (recordsChanged)
                 lock (backupGate)
                     pendingBackups.Remove(systemId);

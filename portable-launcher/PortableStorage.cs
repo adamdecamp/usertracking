@@ -1619,20 +1619,21 @@ internal sealed partial class PortableStorage : IDisposable
         bool unchanged =
             result.ContainsKey("unchanged") && Convert.ToBoolean(result["unchanged"], CultureInfo.InvariantCulture);
         bool csvWritten;
-        string created = WriteCommitBackup(
+        string csvSaved,
+            created = WriteCommitBackup(
                 systemId,
                 Root(systemId),
                 savedDatabase,
                 csvBytes,
                 !unchanged,
                 warnings,
-                out csvWritten
-            ),
-            now = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+                out csvWritten,
+                out csvSaved
+            );
         if (!String.IsNullOrEmpty(created))
             result["backup"] = created;
         result["snapshotCreated"] = !String.IsNullOrEmpty(created);
-        result["csvSaved"] = now;
+        result["csvSaved"] = csvSaved;
         result["csvUnchanged"] = created != null && !csvWritten;
         result["backupPending"] = created == null;
         result["unchanged"] = unchanged && created != null && !csvWritten;
@@ -2071,6 +2072,7 @@ internal sealed partial class PortableStorage : IDisposable
             {
                 // An interrupted Commit already wrote these records; their backup may not have been written yet.
                 bool csvWritten;
+                string csvSaved;
                 WriteCommitBackup(
                     systemId,
                     sharedRoot,
@@ -2080,7 +2082,8 @@ internal sealed partial class PortableStorage : IDisposable
                     ),
                     false,
                     commitFileWarnings,
-                    out csvWritten
+                    out csvWritten,
+                    out csvSaved
                 );
             }
             string publishedHash = ReadManifestChecksumHash(sharedManifest, false),
@@ -6677,6 +6680,13 @@ internal sealed partial class PortableStorage : IDisposable
 
     public string StoreErrorReport(string systemId, string filename, string text)
     {
+        return StoreErrorReport(systemId, filename, text, false);
+    }
+
+    // direct: the app reports against a system that is not its session's own (one held only briefly, as for a
+    // Compliance Snapshot of another system). That system has no Commit here, so the entry is written as Read-Only does.
+    public string StoreErrorReport(string systemId, string filename, string text, bool direct)
+    {
         string safeName = SafePart(filename, 180);
         if (!safeName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Error reports must use the TXT format.");
@@ -6688,8 +6698,9 @@ internal sealed partial class PortableStorage : IDisposable
         {
             string dailyName =
                 "error-report-" + DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".txt";
-            // Full Access keeps the entry in the local copy until Session Commit; Read-Only writes the system folder.
-            if (HoldsFullAccess(systemId))
+            // Full Access keeps the entry in the local copy until Session Commit; Read-Only (and direct) write the system
+            // folder.
+            if (!direct && HoldsFullAccess(systemId))
                 return StoreLocalErrorReport(systemId, dailyName, bytes);
             string sharedRoot = null,
                 sharedPath = null;
@@ -6723,8 +6734,10 @@ internal sealed partial class PortableStorage : IDisposable
                     );
                 // Otherwise the entry is kept in the Protected Local Copy. When the shared write had started, part or
                 // all of it may still have reached the shared file, so the copy says so; both carry the same Report ID.
-                string workspace = LocalWorkspaceRoot(systemId),
-                    path = Path.Combine(SupportDirectory(workspace, ErrorReportsDirectoryName), dailyName),
+                // It goes to Error Reports/Fallback, which Session Commit never copies, so a possible duplicate is
+                // never published and a Read-Only fallback never shows as waiting for Commit.
+                string fallback = LocalErrorFallbackDirectory(LocalWorkspaceRoot(systemId)),
+                    path = Path.Combine(fallback, dailyName),
                     warning =
                         "Error-report system-folder fallback: "
                         + CleanLine(sharedError.Message, 500)
@@ -6738,6 +6751,7 @@ internal sealed partial class PortableStorage : IDisposable
                         );
                 long localWrittenAt = -1;
                 byte[] localPayload = null;
+                Directory.CreateDirectory(fallback);
                 AppendErrorReportBytes(
                     path,
                     Encoding.UTF8.GetBytes(warning + entry),
@@ -6747,7 +6761,10 @@ internal sealed partial class PortableStorage : IDisposable
                 return json.Serialize(
                     new Dictionary<string, object>
                     {
-                        { "saved", "Protected Local Copy/System/" + ErrorReportsDirectoryName + "/" + dailyName },
+                        {
+                            "saved",
+                            "Protected Local Copy/System/" + ErrorReportsDirectoryName + "/Fallback/" + dailyName
+                        },
                         { "localFallback", true },
                     }
                 );

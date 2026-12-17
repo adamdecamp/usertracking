@@ -635,21 +635,24 @@ internal static class PortableStorageTests
                     && waiting() == 0
                     && !Directory.EnumerateFileSystemEntries(localReports).Any()
                     && Directory.EnumerateFiles(backup, "user-tracker-*.json.gz").Count() == 1
+                    && Convert.ToString(second["csvSaved"], CultureInfo.InvariantCulture)
+                        == File.GetLastWriteTimeUtc(csvPath).ToString("o", CultureInfo.InvariantCulture)
                     && warnings(second) == "",
                 "Session Commit should copy waiting reports and error reports even when no record changed. Warnings: "
                     + warnings(second)
             );
 
-            // Interrupted after the report was copied but before its SHA-256 file: the next Commit writes both again.
+            // Interrupted after the SHA-256 file was copied but before the report: the next Commit writes both again, and
+            // System/Reports never holds a PDF without the hash it is checked against.
             string resumeMarker = newMarker();
             storage.StoreReport("commit-files", "Compliance-Snapshot_RESUME.pdf", PdfBytes());
             storage.StoreErrorReport("commit-files", "e.txt", "R.A.P.T.O.R. Error Entry\r\nReport ID: " + resumeMarker);
-            PortableStorage.FailAfterStageForTests = "commit-report-copied";
+            PortableStorage.FailAfterStageForTests = "commit-report-hash-copied";
             Dictionary<string, object> third = commit("first@example.mil", "csv,first");
             Assert(
                 PortableStorage.FailAfterStageForTests == null
-                    && File.Exists(Path.Combine(sharedReports, "Compliance-Snapshot_RESUME.pdf"))
-                    && !File.Exists(Path.Combine(sharedReports, "Compliance-Snapshot_RESUME.pdf.sha256"))
+                    && !File.Exists(Path.Combine(sharedReports, "Compliance-Snapshot_RESUME.pdf"))
+                    && File.Exists(Path.Combine(sharedReports, "Compliance-Snapshot_RESUME.pdf.sha256"))
                     && File.Exists(Path.Combine(localReports, "Compliance-Snapshot_RESUME.pdf"))
                     && warnings(third)
                         .Contains("Compliance-Snapshot_RESUME.pdf: the report was not copied to System/Reports")
@@ -673,6 +676,8 @@ internal static class PortableStorageTests
             Assert(
                 File.Exists(Path.Combine(localErrors, "error-report-" + today + ".txt.publishing"))
                     && sharedCopies(appendedMarker) == 1
+                    && File.ReadAllBytes(Path.Combine(sharedReports, "Compliance-Snapshot_RESUME.pdf"))
+                        .SequenceEqual(PdfBytes())
                     && File.Exists(Path.Combine(sharedReports, "Compliance-Snapshot_RESUME.pdf.sha256"))
                     && !File.Exists(Path.Combine(localReports, "Compliance-Snapshot_RESUME.pdf"))
                     && Convert.ToInt32(fourth["publishedReports"], CultureInfo.InvariantCulture) == 1
@@ -692,21 +697,136 @@ internal static class PortableStorageTests
                 "A resumed error-report append must not leave a second copy in the shared daily file."
             );
 
-            // A local report that no longer matches its recorded SHA-256 is never copied.
+            // A local report that no longer matches its recorded SHA-256, and one left without its SHA-256 file by an
+            // interrupted save, can never be copied: each is moved to System/Reports/Rejected in the local copy, warned
+            // about once, and no longer waits, so the next Commit has nothing to do. Nothing is deleted by hand.
             storage.StoreReport("commit-files", "Compliance-Snapshot_CHANGED.pdf", PdfBytes());
             File.WriteAllBytes(
                 Path.Combine(localReports, "Compliance-Snapshot_CHANGED.pdf"),
                 Encoding.ASCII.GetBytes("%PDF-1.4 changed")
             );
+            File.WriteAllBytes(Path.Combine(localReports, "Compliance-Snapshot_NOHASH.pdf"), PdfBytes());
+            string rejected = Path.Combine(localReports, "Rejected");
             Dictionary<string, object> sixth = commit("first@example.mil", "csv,first");
+            Func<string> cleanStatus = () =>
+                storage.WorkspaceStatus(
+                    "commit-files",
+                    Encoding.UTF8.GetBytes(
+                        "{\"stateHash\":\""
+                            + Convert.ToString(first["stateHash"], CultureInfo.InvariantCulture)
+                            + "\"}"
+                    )
+                );
+            string afterRejected = cleanStatus();
             Assert(
                 !File.Exists(Path.Combine(sharedReports, "Compliance-Snapshot_CHANGED.pdf"))
-                    && File.Exists(Path.Combine(localReports, "Compliance-Snapshot_CHANGED.pdf"))
-                    && warnings(sixth).Contains("no longer matches the SHA-256 recorded when it was generated"),
-                "A changed local report must stay local and be shown as a Commit warning. Warnings: " + warnings(sixth)
+                    && !File.Exists(Path.Combine(sharedReports, "Compliance-Snapshot_NOHASH.pdf"))
+                    && !File.Exists(Path.Combine(sharedReports, "Compliance-Snapshot_NOHASH.pdf.sha256"))
+                    && File.Exists(Path.Combine(rejected, "Compliance-Snapshot_CHANGED.pdf"))
+                    && File.Exists(Path.Combine(rejected, "Compliance-Snapshot_CHANGED.pdf.sha256"))
+                    && File.Exists(Path.Combine(rejected, "Compliance-Snapshot_NOHASH.pdf"))
+                    && warnings(sixth).Contains("no longer matches the SHA-256 recorded when it was generated")
+                    && warnings(sixth).Contains("has no SHA-256 file")
+                    && warnings(sixth).Contains("moved to System/Reports/Rejected/Compliance-Snapshot_CHANGED.pdf")
+                    && waiting() == 0
+                    && afterRejected.Contains("\"noChanges\":true"),
+                "A report that can never be copied must be set aside so it stops waiting. Warnings: "
+                    + warnings(sixth)
+                    + " Status: "
+                    + afterRejected
             );
-            File.Delete(Path.Combine(localReports, "Compliance-Snapshot_CHANGED.pdf"));
-            File.Delete(Path.Combine(localReports, "Compliance-Snapshot_CHANGED.pdf.sha256"));
+            Dictionary<string, object> seventh = commit("first@example.mil", "csv,first");
+            Assert(
+                Convert.ToBoolean(seventh["noChanges"], CultureInfo.InvariantCulture) && warnings(seventh) == "",
+                "After a rejected report the next Commit has nothing to do and warns no more. Warnings: "
+                    + warnings(seventh)
+            );
+
+            // A copy for a system held only briefly goes to its System/Reports straight away and never waits.
+            string direct = storage.StoreReportDirect("commit-files", "Compliance-Snapshot_DIRECT.pdf", PdfBytes());
+            Assert(
+                direct.Contains("\"publishAtCommit\":false")
+                    && File.ReadAllBytes(Path.Combine(sharedReports, "Compliance-Snapshot_DIRECT.pdf"))
+                        .SequenceEqual(PdfBytes())
+                    && File.ReadAllText(
+                        Path.Combine(sharedReports, "Compliance-Snapshot_DIRECT.pdf.sha256"),
+                        Encoding.ASCII
+                    )
+                        == reportHash + "  Compliance-Snapshot_DIRECT.pdf\n"
+                    && !File.Exists(Path.Combine(localReports, "Compliance-Snapshot_DIRECT.pdf"))
+                    && waiting() == 0,
+                "A direct report copy should be written to System/Reports at once. Result: " + direct
+            );
+
+            // An error about a system held only briefly is written straight away. When that write fails, the entry
+            // goes to Error Reports/Fallback, which Commit never copies and the status never counts.
+            string directMarker = newMarker(),
+                fallbackMarker = newMarker();
+            string directResult = storage.StoreErrorReport(
+                "commit-files",
+                "e.txt",
+                "R.A.P.T.O.R. Error Entry\r\nReport ID: " + directMarker,
+                true
+            );
+            PortableStorage.ErrorReportStreamForTests = (path, stream) =>
+                String.Equals(Path.GetFullPath(path), Path.GetFullPath(sharedDaily), StringComparison.OrdinalIgnoreCase)
+                    ? new FailingErrorReportStream(stream, false, null)
+                    : stream;
+            string fallbackResult;
+            try
+            {
+                fallbackResult = storage.StoreErrorReport(
+                    "commit-files",
+                    "e.txt",
+                    "R.A.P.T.O.R. Error Entry\r\nReport ID: " + fallbackMarker,
+                    true
+                );
+            }
+            finally
+            {
+                PortableStorage.ErrorReportStreamForTests = null;
+            }
+            string afterFallback = cleanStatus();
+            Assert(
+                sharedCopies(directMarker) == 1
+                    && directResult.Contains("\"localFallback\":false")
+                    && !directResult.Contains("publishAtCommit")
+                    && sharedCopies(fallbackMarker) == 0
+                    && fallbackResult.Contains("Protected Local Copy/System/Error Reports/Fallback/error-report-")
+                    && File.ReadAllText(
+                            Path.Combine(localErrors, "Fallback", "error-report-" + today + ".txt"),
+                            Encoding.UTF8
+                        )
+                        .Contains(fallbackMarker)
+                    && waiting() == 0
+                    && afterFallback.Contains("\"noChanges\":true"),
+                "A fallback entry must never wait for Commit. Result: " + fallbackResult + " Status: " + afterFallback
+            );
+            Dictionary<string, object> eighth = commit("first@example.mil", "csv,first");
+            Assert(
+                Convert.ToBoolean(eighth["noChanges"], CultureInfo.InvariantCulture) && sharedCopies(fallbackMarker) == 0,
+                "Commit must not publish a fallback entry, which may duplicate one in the shared daily file."
+            );
+
+            // A queued entry that would push the shared daily file past its size limit goes to a numbered overflow
+            // file, so it never stays waiting.
+            byte[] dailyBefore = File.ReadAllBytes(sharedDaily);
+            string overflow = Path.Combine(shared, "System", "Error Reports", "error-report-" + today + "-2.txt"),
+                overflowMarker = newMarker();
+            using (var full = new FileStream(sharedDaily, FileMode.Open, FileAccess.Write))
+                full.SetLength(100L * 1024 * 1024 - 16);
+            storage.StoreErrorReport("commit-files", "e.txt", "R.A.P.T.O.R. Error Entry\r\nReport ID: " + overflowMarker);
+            Dictionary<string, object> ninth = commit("first@example.mil", "csv,first");
+            bool overflowed =
+                File.Exists(overflow)
+                && ErrorReportCopies(File.ReadAllText(overflow, Encoding.UTF8), overflowMarker) == 1
+                && new FileInfo(sharedDaily).Length == 100L * 1024 * 1024 - 16
+                && Convert.ToInt32(ninth["publishedErrorReports"], CultureInfo.InvariantCulture) == 1
+                && waiting() == 0
+                && warnings(ninth) == "";
+            File.WriteAllBytes(sharedDaily, dailyBefore);
+            File.Delete(overflow);
+            Assert(overflowed, "A full shared daily file must not hold a queued entry back. Warnings: " + warnings(ninth));
 
             // A backup that cannot be written never fails the Commit: it is a warning and is retried at logoff.
             PortableStorage.FailAfterStageForTests = "commit-backup";
@@ -878,9 +998,16 @@ internal static class PortableStorageTests
                     "renamer-queue|DELETE",
                     "report|POST",
                 }.All(item => !LauncherPolicy.LeaseCheckReadsFence(item.Split('|')[0], item.Split('|')[1]))
-                    && new[] { "workspace-publish", "saar-copy", "restore", "saar-form", "archive", "evidence" }.All(
-                        action => LauncherPolicy.LeaseCheckReadsFence(action, "POST")
-                    )
+                    && new[]
+                    {
+                        "workspace-publish",
+                        "saar-copy",
+                        "restore",
+                        "saar-form",
+                        "archive",
+                        "evidence",
+                        "report-direct",
+                    }.All(action => LauncherPolicy.LeaseCheckReadsFence(action, "POST"))
                     && LauncherPolicy.LeaseCheckReadsFence("state-commit", "GET"),
                 "Only requests that write nothing but the local copy skip the fence read."
             );
@@ -10129,7 +10256,7 @@ internal static class PortableStorageTests
                 && LocalErrorReportCopies(mappingCache, root, dailyErrorName, lostMarker) == 1
                 && LocalErrorReportText(mappingCache, root, dailyErrorName)
                     .Contains("This entry may also be in the shared daily file in System/Error Reports")
-                && lostResult.Contains("Protected Local Copy/System/Error Reports/" + dailyErrorName)
+                && lostResult.Contains("Protected Local Copy/System/Error Reports/Fallback/" + dailyErrorName)
                 && lostResult.Contains("\"localFallback\":true"),
             "An error entry whose shared write never landed must be kept in the local fallback, marked as a possible duplicate."
         );
