@@ -8,7 +8,8 @@ using System.Text.RegularExpressions;
 internal sealed class OutlookSaarRequest
 {
     internal string Label,
-        Prefix;
+        Prefix,
+        Organization;
     internal readonly HashSet<string> Copies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 }
 
@@ -115,6 +116,7 @@ internal sealed partial class PortableStorage
                         + CleanLine(organization, 80)
                         + ")",
                     Prefix = SaarCopyNamePrefix(last, first, organization),
+                    Organization = organization.Trim(),
                 };
                 foreach (Dictionary<string, object> copy in NewSaarList(request, "copies"))
                 {
@@ -155,6 +157,67 @@ internal sealed partial class PortableStorage
         return index != null
             && index.SaarRequests != null
             && index.SaarRequests.Any(request => MatchesSaarCopyName(filename, request.Prefix));
+    }
+
+    /// <summary>
+    /// The organization folder of a copy name whose (ORG) part names no folder: the copy name keeps ( ), turns . + and '
+    /// into _ and cuts at 40 characters, so "St. Louis" is written St_Louis. It comes from the person.organization of
+    /// the open request(s) the name matches; null when none matches, they name different organizations, or one names
+    /// no organization folder, so the attachment is then held for an organization as before.
+    /// </summary>
+    internal static string OutlookSaarCopyOrganization(
+        OutlookRecordedIndex index,
+        string filename,
+        string[] organizations
+    )
+    {
+        if (index == null || index.SaarRequests == null || organizations == null)
+            return null;
+        string found = null;
+        foreach (OutlookSaarRequest request in index.SaarRequests)
+        {
+            if (!MatchesSaarCopyName(filename, request.Prefix))
+                continue;
+            string folder = OutlookSaarRequestFolder(request.Organization, organizations);
+            if (folder == null || (found != null && !String.Equals(found, folder, StringComparison.OrdinalIgnoreCase)))
+                return null;
+            found = folder;
+        }
+        return found;
+    }
+
+    // The organization folder named by a request's organization, as written or as its folder name.
+    private static string OutlookSaarRequestFolder(string organization, string[] organizations)
+    {
+        string name = (organization ?? "").Trim();
+        if (name.Length == 0)
+            return null;
+        string folder = SafePart(name, 80);
+        return organizations.FirstOrDefault(value =>
+            String.Equals(value, name, StringComparison.OrdinalIgnoreCase)
+            || String.Equals(value, folder, StringComparison.OrdinalIgnoreCase)
+        );
+    }
+
+    /// <summary>
+    /// True when a held attachment released with no typed filename keeps its own name: it is a plain file name and a
+    /// copy name of an open request for the chosen organization. Rewriting its (ORG) part with the organization token
+    /// would break the copy name (St_Louis becomes St._Louis), and it would then wait for Sync instead.
+    /// </summary>
+    internal static bool OutlookSaarKeepsHeldName(OutlookRecordedIndex index, string heldName, string chosen)
+    {
+        string value = heldName ?? "";
+        return index != null
+            && index.SaarRequests != null
+            && chosen != null
+            && value.Length > 0
+            && value.Length <= 180
+            && SafePart(value, 180) == value
+            && value.IndexOf("..", StringComparison.Ordinal) < 0
+            && index.SaarRequests.Any(request =>
+                MatchesSaarCopyName(value, request.Prefix)
+                && OutlookSaarRequestFolder(request.Organization, new[] { chosen }) != null
+            );
     }
 
     /// <summary>The skip for an attachment whose exact bytes are already a copy on an open SAAR request.</summary>

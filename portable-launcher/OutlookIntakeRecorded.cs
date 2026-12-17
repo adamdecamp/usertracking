@@ -86,8 +86,10 @@ internal sealed class OutlookHeldNameCheck
     internal OutlookRecordedNameMatch Match;
 
     // Who an open SAAR request already holding these bytes is for, and whether the corrected name is a copy name.
+    // KeptName: no filename was typed and the held name is a copy name for the chosen organization, so it is kept.
     internal string SaarCopyOf;
-    internal bool SaarNamed;
+    internal bool SaarNamed,
+        KeptName;
 
     // An unexpected error from the check, reported once the locked path has validated the request.
     internal Exception Failure;

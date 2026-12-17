@@ -62,22 +62,33 @@ internal sealed partial class PortableStorage
     {
         var index = new OutlookWaitingIndex();
         string organizationsRoot = Path.Combine(LocalEvidenceRoot(systemId), "Organizations");
-        int files = 0;
-        // Returned SAARs that Check Outlook routed to a local New SAARs folder wait there for SAAR Requests.
+        int files = 0,
+            newSaarsFiles = 0;
+        // Returned SAARs that Check Outlook routed to a local New SAARs folder wait there for SAAR Requests. One budget
+        // covers every New SAARs folder; a folder that cannot be listed is skipped, and the folders after it still count.
         try
         {
-            foreach (
-                KeyValuePair<string, string> file in OutlookNewSaarsFolders(organizationsRoot)
-                    .SelectMany(folder =>
-                        Directory
-                            .EnumerateFiles(folder.Value, "*.pdf")
-                            .Select(path => new KeyValuePair<string, string>(folder.Key, path))
-                    )
-                    .Take(OutlookWaitingNewSaarsFileLimit)
-            )
-                OutlookWaitingHash(index, file.Value, "already waiting in " + OutlookNewSaarsName(file.Key) + " as ");
+            foreach (KeyValuePair<string, string> folder in OutlookNewSaarsFolders(organizationsRoot))
+            {
+                if (newSaarsFiles >= OutlookWaitingNewSaarsFileLimit)
+                    break;
+                try
+                {
+                    foreach (string path in Directory.EnumerateFiles(folder.Value, "*.pdf"))
+                    {
+                        if (++newSaarsFiles > OutlookWaitingNewSaarsFileLimit)
+                            break;
+                        OutlookWaitingHash(
+                            index,
+                            path,
+                            "already waiting in " + OutlookNewSaarsName(folder.Key) + " as "
+                        );
+                    }
+                }
+                catch (Exception) { } // This folder cannot prove a duplicate; what was read from it counts.
+            }
         }
-        catch (Exception) { } // A New SAARs folder that cannot be listed cannot prove a duplicate; what was read counts.
+        catch (Exception) { } // The organization folders cannot be listed; the New SAARs folders read so far count.
         // New and REWORK-marked intake waits in the organization folder itself; a legacy Rework folder is still checked.
         foreach (
             string organizationRoot in Directory.Exists(organizationsRoot)

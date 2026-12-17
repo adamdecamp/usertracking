@@ -282,7 +282,9 @@ internal sealed partial class PortableStorage
     {
         var check = new OutlookHeldNameCheck();
         string metaPath = null,
-            pdfPath = null;
+            pdfPath = null,
+            chosen = null,
+            heldName = null;
         try
         {
             if (!OutlookHeldId.IsMatch(id))
@@ -297,20 +299,29 @@ internal sealed partial class PortableStorage
                 return null;
             if (OutlookHeldNameCheckForTests != null)
                 OutlookHeldNameCheckForTests(systemId);
-            string chosen = ((object[])json.DeserializeObject(ListOrganizations(systemId)))
+            chosen = ((object[])json.DeserializeObject(ListOrganizations(systemId)))
                 .Select(value => Convert.ToString(value))
                 .FirstOrDefault(value =>
                     String.Equals(value, (organization ?? "").Trim(), StringComparison.OrdinalIgnoreCase)
                 );
             if (chosen == null)
                 return null;
-            check.Corrected =
-                filename.Trim().Length > 0
-                    ? ValidOutlookIntakeFilename(filename, chosen)
-                    : ValidOutlookIntakeFilename(
-                        OutlookIntakeCorrectedFilename(Convert.ToString(held["filename"]), chosen),
+            heldName = Convert.ToString(held["filename"]);
+            if (filename.Trim().Length > 0)
+                check.Corrected = ValidOutlookIntakeFilename(filename, chosen);
+            else
+                try
+                {
+                    check.Corrected = ValidOutlookIntakeFilename(
+                        OutlookIntakeCorrectedFilename(heldName, chosen),
                         chosen
                     );
+                }
+                catch (InvalidDataException)
+                {
+                    // Not rejected yet: a copy name of an open request keeps its own name below.
+                    check.Corrected = null;
+                }
             check.Sha256 = Sha256Bytes(File.ReadAllBytes(pdfPath));
         }
         catch (InvalidDataException)
@@ -333,6 +344,17 @@ internal sealed partial class PortableStorage
         }
         // Unreadable records name no recorded document, as when Check Outlook copies a new attachment.
         OutlookRecordedIndex recordedIndex = OutlookRecordedEvidence(systemId, TimeSpan.Zero);
+        // A copy name of an open request for the chosen organization keeps its name when none was typed: its (ORG)
+        // part is the copy-name part, which the organization token rewrite would change (St_Louis to St._Louis).
+        check.KeptName = filename.Trim().Length == 0 && OutlookSaarKeepsHeldName(recordedIndex, heldName, chosen);
+        if (check.KeptName)
+            check.Corrected = heldName;
+        else if (check.Corrected == null)
+        {
+            // A filename the locked path also rejects, with its own message.
+            SaveOutlookRecordedCache(systemId, recordedIndex);
+            return null;
+        }
         check.Match = OutlookRecordedSameName(recordedIndex, check.Sha256, check.Corrected);
         // The same open SAAR request check as a new attachment, from the same read of the working database.
         check.SaarCopyOf = OutlookSaarCopyOwner(recordedIndex, check.Sha256);
@@ -450,10 +472,11 @@ internal sealed partial class PortableStorage
                 throw new InvalidOperationException(
                     "Copy for Review is only for an attachment held because a recorded document has the same name, and it keeps that name."
                 );
+            // A held copy name of an open request for this organization keeps its name (checked before RootLock).
             string corrected =
-                text("filename").Trim().Length > 0
-                    ? ValidOutlookIntakeFilename(text("filename"), chosen)
-                    : ValidOutlookIntakeFilename(OutlookIntakeCorrectedFilename(filename, chosen), chosen);
+                text("filename").Trim().Length > 0 ? ValidOutlookIntakeFilename(text("filename"), chosen)
+                : nameCheck != null && nameCheck.Failure == null && nameCheck.KeptName ? filename
+                : ValidOutlookIntakeFilename(OutlookIntakeCorrectedFilename(filename, chosen), chosen);
             // A corrected name gets the same recorded-name check as a new attachment; only Copy for Review passes it.
             // The request passed every check above, so an error from the earlier name check is reported as itself.
             if (nameCheck != null && nameCheck.Failure != null)

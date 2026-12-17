@@ -485,6 +485,10 @@ internal sealed partial class PortableStorage
                 );
                 return held;
             }
+            // A copy name whose (ORG) part names no folder (St_Louis for St. Louis, or cut at 40 characters) is for
+            // the organization of the open request it names.
+            if (organization == null)
+                organization = OutlookSaarCopyOrganization(recorded.Value, filename, organizations);
             // A PDF already recorded in this system's database is a re-sent copy, whoever sent it and however it is named.
             string pdfHash = Sha256Bytes(bytes),
                 recordedFor = OutlookRecordedMatch(recorded.Value, pdfHash, filename),
@@ -550,7 +554,7 @@ internal sealed partial class PortableStorage
                     OutlookWaitingAdd(waiting.Value, pdfHash, heldAs);
                 return held;
             }
-            if (code == null)
+            if (code == null && organization == null)
             {
                 skipped.Add(
                     OutlookHeldSkip(

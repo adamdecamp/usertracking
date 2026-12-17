@@ -7,7 +7,8 @@ using System.Text;
 
 // Outlook intake and open SAAR requests (O-1): the copy-name rebuild against the shared vectors, routing into the
 // local New SAARs folder, the stored-copy skip, the duplicate index, the sender-hold release path, an unreadable
-// working database, and no system-folder writes. All names, emails and files are synthetic.
+// working database, organizations whose copy-name part is not their (ORG) token, an unlistable New SAARs folder,
+// and no system-folder writes. All names, emails and files are synthetic.
 internal static partial class PortableStorageTests
 {
     internal static void RunOutlookSaarRequests(string parent)
@@ -15,6 +16,8 @@ internal static partial class PortableStorageTests
         RunSaarCopyNameVectors();
         RunOutlookSaarRouting(parent);
         RunOutlookSaarUnreadableDatabase(parent);
+        RunOutlookSaarUnusualOrganizations(parent);
+        RunOutlookSaarUnlistableFolder(parent);
     }
 
     // tests/fixtures/saar/copy-name-vectors.json, embedded by scripts/Test-PortableStorage.ps1 byte for byte, is the
@@ -371,6 +374,256 @@ internal static partial class PortableStorageTests
                     && !Directory.Exists(Path.Combine(root, "GOV New SAARs")),
                 "An unreadable working database means today's intake: " + Json.Serialize(result)
             );
+        }
+    }
+
+    private static Dictionary<string, object> OrganizationSaarRequest(string id, string organization)
+    {
+        Dictionary<string, object> request = RouteSaarRequest(id, "open");
+        ((Dictionary<string, object>)request["person"])["organization"] = organization;
+        return request;
+    }
+
+    private static Dictionary<string, object> ReleaseOutlookHold(
+        PortableStorage storage,
+        string systemId,
+        string id,
+        string organization
+    )
+    {
+        return (Dictionary<string, object>)
+            Json.DeserializeObject(
+                storage.OutlookIntakeHeld(
+                    systemId,
+                    "POST",
+                    Encoding.UTF8.GetBytes(
+                        Json.Serialize(
+                            new Dictionary<string, object> { { "id", id }, { "organization", organization } }
+                        )
+                    )
+                )
+            );
+    }
+
+    // An organization whose copy-name part differs from its (ORG) token: "St. Louis" is written St_Louis in a copy name
+    // but St._Louis in evidence names, and "ABC (East)" keeps its parentheses, which the (ORG) rewrite on release
+    // breaks. Copy names of open requests for them still reach New SAARs, directly, from a sender hold and from an
+    // organization hold.
+    private static void RunOutlookSaarUnusualOrganizations(string parent)
+    {
+        RunOutlookSaarLongOrganization();
+        string shared = Path.Combine(parent, "oso-share"),
+            cache = Path.Combine(parent, "oso", "m.json");
+        Directory.CreateDirectory(shared);
+        using (var storage = new PortableStorage("DOMAIN\\outlook-saar-orgs", cache))
+        {
+            Assert(
+                storage.MapForFullSession("oso", shared, "oso-session"),
+                "The organization test needs its own lease."
+            );
+            const string sender = "vivian.shaw@example.mil",
+                dotted = "St. Louis",
+                bracketed = "ABC (East)",
+                dottedCopy = "Hale_Robin_(St_Louis)_SAAR_copy_",
+                bracketedCopy = "Hale_Robin_(ABC_(East))_SAAR_copy_",
+                unknown = "unknown@example.test";
+            storage.CreateOrganization("oso", dotted);
+            storage.CreateOrganization("oso", bracketed);
+            Dictionary<string, object> requests = DatabaseWithRequests(
+                sender,
+                OrganizationSaarRequest("req-dotted", dotted),
+                OrganizationSaarRequest("req-bracketed", bracketed)
+            );
+            CommitDatabase(storage, "oso", requests);
+            string organizations = Path.Combine(
+                (string)InvokePrivate(storage, "LocalWorkspaceRoot", "oso"),
+                "Organizations"
+            );
+            Func<string, string, string> waiting = (organization, name) =>
+                Path.Combine(organizations, organization, organization + " New SAARs", name);
+            Func<string, string, bool> onlyInNewSaars = (organization, name) =>
+                File.Exists(waiting(organization, name))
+                && Directory.EnumerateFiles(organizations, name, SearchOption.AllDirectories).Count() == 1;
+            string auditLogs = Path.Combine(shared, "System", "Audit Logs");
+
+            ShareTouchProbe.Start();
+            Dictionary<string, object> first = OutlookSaarRun(
+                storage,
+                "oso",
+                sender,
+                FakeOutlookMessage("<dotted@example.test>", sender, dottedCopy + "02.pdf", TaggedPdf("dotted two")),
+                FakeOutlookMessage("<dotted3@example.test>", unknown, dottedCopy + "03.pdf", TaggedPdf("dotted three")),
+                FakeOutlookMessage("<east3@example.test>", unknown, bracketedCopy + "03.pdf", TaggedPdf("east three"))
+            );
+            Dictionary<string, object> dottedSaved = OutlookSaarEntry(first, "saved", dottedCopy + "02.pdf");
+            Assert(
+                dottedSaved != null
+                    && Equals(dottedSaved["newSaars"], true)
+                    && (string)dottedSaved["organization"] == dotted
+                    && onlyInNewSaars(dotted, dottedCopy + "02.pdf"),
+                "A copy name whose (ORG) part is not the organization token goes to that organization's New SAARs: "
+                    + Json.Serialize(first)
+            );
+            foreach (
+                var pair in new[]
+                {
+                    new KeyValuePair<string, string>(dotted, dottedCopy + "03.pdf"),
+                    new KeyValuePair<string, string>(bracketed, bracketedCopy + "03.pdf"),
+                }
+            )
+            {
+                Dictionary<string, object> heldEntry = OutlookSaarEntry(first, "skipped", pair.Value);
+                Assert(
+                    heldEntry != null && heldEntry.ContainsKey("held") && (string)heldEntry["organization"] == pair.Key,
+                    "A copy name from an unknown sender is held for its request's organization: "
+                        + Json.Serialize(heldEntry)
+                );
+                var assigned =
+                    (Dictionary<string, object>)
+                        ReleaseOutlookHold(storage, "oso", Convert.ToString(heldEntry["held"]), pair.Key)["assigned"];
+                Assert(
+                    (string)assigned["filename"] == pair.Value
+                        && Equals(assigned["newSaars"], true)
+                        && onlyInNewSaars(pair.Key, pair.Value),
+                    "A released sender hold keeps its copy name and goes to "
+                        + pair.Key
+                        + " New SAARs: "
+                        + Json.Serialize(assigned)
+                );
+            }
+            string[] touches = ShareTouchProbe.Stop(shared);
+            Assert(
+                touches.All(touch => touch.IndexOf(auditLogs, StringComparison.OrdinalIgnoreCase) >= 0),
+                "Intake and hold release for these organizations touch the system folder only for the audit log: "
+                    + String.Join("; ", touches)
+            );
+
+            // Checked before its request exists, the copy name names no organization folder and is held for one.
+            CommitDatabase(storage, "oso", DatabaseWithRequests(sender));
+            Dictionary<string, object> second = OutlookSaarRun(
+                storage,
+                "oso",
+                sender,
+                FakeOutlookMessage("<dotted4@example.test>", sender, dottedCopy + "04.pdf", TaggedPdf("dotted four"))
+            );
+            Dictionary<string, object> dottedHeld = OutlookSaarEntry(second, "skipped", dottedCopy + "04.pdf");
+            Assert(
+                dottedHeld != null
+                    && dottedHeld.ContainsKey("held")
+                    && Convert.ToString(dottedHeld["reason"])
+                        == "No organization folder named St_Louis exists in this information system. Choose the organization to use."
+                    && !File.Exists(waiting(dotted, dottedCopy + "04.pdf")),
+                "With no open request, a copy name naming no folder is held for an organization: "
+                    + Json.Serialize(second)
+            );
+            CommitDatabase(storage, "oso", requests);
+            ShareTouchProbe.Start();
+            var released =
+                (Dictionary<string, object>)
+                    ReleaseOutlookHold(storage, "oso", Convert.ToString(dottedHeld["held"]), dotted)["assigned"];
+            Assert(
+                (string)released["filename"] == dottedCopy + "04.pdf"
+                    && Equals(released["newSaars"], true)
+                    && onlyInNewSaars(dotted, dottedCopy + "04.pdf"),
+                "A released organization hold keeps its copy name and goes to St. Louis New SAARs: "
+                    + Json.Serialize(released)
+            );
+            touches = ShareTouchProbe.Stop(shared);
+            Assert(
+                touches.All(touch => touch.IndexOf(auditLogs, StringComparison.OrdinalIgnoreCase) >= 0),
+                "Releasing an organization hold touches the system folder only for the audit log: "
+                    + String.Join("; ", touches)
+            );
+        }
+    }
+
+    // An organization name over 40 characters is cut in a copy name. Checked on the routing decisions themselves: on
+    // the test machine's temporary folder, its New SAARs path would pass the 260-character Windows limit.
+    private static void RunOutlookSaarLongOrganization()
+    {
+        const string longName = "Synthetic Regional Operations Directorate",
+            copy = "Hale_Robin_(Synthetic_Regional_Operations_Directorat)_SAAR_copy_02.pdf";
+        Func<string, OutlookSaarRequest> request = organization => new OutlookSaarRequest
+        {
+            Label = "Robin Hale (" + organization + ")",
+            Prefix = PortableStorage.SaarCopyNamePrefix("Hale", "Robin", organization),
+            Organization = organization,
+        };
+        var index = new OutlookRecordedIndex { SaarRequests = new List<OutlookSaarRequest> { request(longName) } };
+        string[] organizations = { "GOV", longName };
+        Assert(
+            PortableStorage.OutlookSaarCopyNamed(index, copy)
+                && !PortableStorage.OutlookOrganizationMatches(
+                    PortableStorage.OutlookIntakeOrganizationCode(copy),
+                    longName
+                )
+                && PortableStorage.OutlookSaarCopyOrganization(index, copy, organizations) == longName
+                && PortableStorage.OutlookSaarCopyOrganization(index, copy, new[] { "GOV" }) == null,
+            "A copy name cut at 40 characters is for its request's organization, when that organization has a folder."
+        );
+        Assert(
+            PortableStorage.OutlookSaarKeepsHeldName(index, copy, longName)
+                && !PortableStorage.OutlookSaarKeepsHeldName(index, copy, "GOV")
+                && !PortableStorage.OutlookSaarKeepsHeldName(index, "..\\" + copy, longName)
+                && !PortableStorage.OutlookSaarCopyNamed(
+                    index,
+                    PortableStorage.OutlookIntakeCorrectedFilename(copy, longName)
+                ),
+            "A held copy name cut at 40 characters keeps its name on release; the (ORG) rewrite would break it."
+        );
+        index.SaarRequests.Add(request(longName.Substring(0, 40) + " East"));
+        Assert(
+            PortableStorage.OutlookSaarCopyOrganization(
+                index,
+                copy,
+                new[] { longName, longName.Substring(0, 40) + " East" }
+            ) == null,
+            "A copy name matching requests of two organizations names no organization; it is held as before."
+        );
+    }
+
+    // A New SAARs folder that cannot be listed does not drop the folders after it from the duplicate index.
+    private static void RunOutlookSaarUnlistableFolder(string parent)
+    {
+        string shared = Path.Combine(parent, "outlook-saar-unlistable-share"),
+            cache = Path.Combine(parent, "outlook-saar-unlistable", "mappings.json");
+        Directory.CreateDirectory(shared);
+        using (var storage = new PortableStorage("DOMAIN\\outlook-saar-unlistable", cache))
+        {
+            Assert(storage.MapForFullSession("osl", shared, "osl-session"), "The unlistable test needs its own lease.");
+            storage.CreateOrganization("osl", "AAA");
+            storage.CreateOrganization("osl", "ZZZ");
+            string organizations = Path.Combine(
+                    (string)InvokePrivate(storage, "LocalWorkspaceRoot", "osl"),
+                    "Organizations"
+                ),
+                broken = Path.Combine(organizations, "AAA", "AAA New SAARs"),
+                later = Path.Combine(organizations, "ZZZ", "ZZZ New SAARs");
+            Directory.CreateDirectory(later);
+            byte[] waitingCopy = TaggedPdf("waiting in a later folder");
+            File.WriteAllBytes(Path.Combine(later, "Hale_Robin_(ZZZ)_SAAR_copy_01.pdf"), waitingCopy);
+            Directory.CreateDirectory(broken);
+            var security = Directory.GetAccessControl(broken);
+            var deny = new System.Security.AccessControl.FileSystemAccessRule(
+                System.Security.Principal.WindowsIdentity.GetCurrent().User,
+                System.Security.AccessControl.FileSystemRights.ListDirectory,
+                System.Security.AccessControl.AccessControlType.Deny
+            );
+            security.AddAccessRule(deny);
+            Directory.SetAccessControl(broken, security);
+            try
+            {
+                OutlookWaitingIndex index = storage.OutlookWaitingEvidence("osl");
+                Assert(
+                    index.Hashes.ContainsKey(Sha256(waitingCopy)),
+                    "A later New SAARs folder still counts when an earlier one cannot be listed."
+                );
+            }
+            finally
+            {
+                security.RemoveAccessRule(deny);
+                Directory.SetAccessControl(broken, security);
+            }
         }
     }
 }
