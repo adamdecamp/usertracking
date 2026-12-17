@@ -288,11 +288,9 @@ test('a commit with an In Progress user requires a release that 1.9.7 is not', a
   assert.equal(cached.database.minimumApplicationVersion, minimum);
   // The launcher holds the same floor.
   const launcher = readFileSync(join(root, 'portable-launcher', 'PortableClientCompatibility.cs'), 'utf8');
-  assert.match(
-    launcher,
-    new RegExp(
-      `MinimumApplicationVersionForAccountStatus = "${minimumApplicationVersionForAccountStatus.replace(/\./g, '\\.')}"`
-    )
+  assert.ok(
+    launcher.includes(`MinimumApplicationVersionForAccountStatus = "${minimumApplicationVersionForAccountStatus}"`),
+    'the launcher holds the same minimum application version'
   );
 });
 
