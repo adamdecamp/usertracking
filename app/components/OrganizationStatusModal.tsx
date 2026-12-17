@@ -10,8 +10,10 @@ import {organizationRecipients} from '../application/organization-report-email';
 import {
   organizationStatusEmail,
   organizationStatusFilename,
-  organizationStatusPayload
+  organizationStatusPayload,
+  organizationStatusUsers
 } from '../application/organization-share-email';
+import {isInProgressUser} from '../domain/user-account-status';
 import type {OrganizationServices} from './organization-services';
 import {StatusLine} from './StatusLine';
 
@@ -35,7 +37,9 @@ export function OrganizationStatusModal({
   services: OrganizationServices;
   initialOrganization?: string;
 }) {
-  const organizations = Array.from(new Set(users.map(user => user.organization).filter(Boolean))).sort((left, right) =>
+  // In Progress users (accounts still being created through an open SAAR request) are never in a Status File.
+  const shared = users.filter(user => !isInProgressUser(user)),
+    organizations = Array.from(new Set(shared.map(user => user.organization).filter(Boolean))).sort((left, right) =>
       left.localeCompare(right)
     ),
     first = organizations.includes(initialOrganization) ? initialOrganization : (organizations[0] ?? ''),
@@ -46,9 +50,10 @@ export function OrganizationStatusModal({
     [confirmation, setConfirmation] = useState(''),
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState(''),
-    organizationUsers = users.filter(user => user.organization === organization),
+    organizationUsers = organizationStatusUsers(users, organization),
     activeCount = organizationUsers.filter(user => !user.disabled).length,
-    disabledCount = organizationUsers.length - activeCount;
+    disabledCount = organizationUsers.length - activeCount,
+    inProgressCount = users.filter(user => user.organization === organization && isInProgressUser(user)).length;
   async function packageText() {
     const payload = organizationStatusPayload(system, users, organization);
     if (protect && passphrase !== confirmation) throw new Error('The passphrases do not match.');
@@ -165,10 +170,10 @@ export function OrganizationStatusModal({
       <h2>Organization Status File</h2>
       <p className="hint">
         Makes a read-only file (.raptor-status.json) for one organization&apos;s ISSO, who opens it in R.A.P.T.O.R.
-        without access to the system folder. It includes active and disabled users and leaves out evidence files, file
-        paths, audit logs, and every other organization. A SHA-256 check catches file damage; encrypt the file so the
-        ISSO can also trust it was not edited. For a PDF report, use Compliance Snapshot (PDF) under Reports &amp;
-        Oversight.
+        without access to the system folder. It includes active and disabled users and leaves out In Progress users
+        (accounts still being created through an open SAAR request), evidence files, file paths, audit logs, and every
+        other organization. A SHA-256 check catches file damage; encrypt the file so the ISSO can also trust it was not
+        edited. For a PDF report, use Compliance Snapshot (PDF) under Reports &amp; Oversight.
       </p>
       <div className="form-grid">
         <label>
@@ -248,6 +253,12 @@ export function OrganizationStatusModal({
           <b>{disabledCount}</b>Disabled
         </span>
       </div>
+      {inProgressCount > 0 && (
+        <p className="hint">
+          {inProgressCount} In Progress user{inProgressCount === 1 ? ' is' : 's are'} left out of this file and these
+          counts.
+        </p>
+      )}
       <div className="message-actions">
         <button
           disabled={

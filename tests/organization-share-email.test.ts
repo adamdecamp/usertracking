@@ -62,7 +62,7 @@ test('each organization gets a spreadsheet of only its own active users', () => 
   const email = organizationCsvEmail(system, 'GOV', asOf, gov.rowCount, gov.notCompliant);
   assert.equal(email.subject, 'For Review — Test System — Compliance Spreadsheet — GOV');
   assert.match(email.body, /compliance spreadsheet for GOV on Test System as of 2026-11-26\. It lists 2 active users/);
-  assert.match(email.body, /Disabled users and other organizations are not included\./);
+  assert.match(email.body, /Disabled users, accounts still being created, and other organizations are not included\./);
 });
 
 test("shared file names and the email date use the information system's calendar day, not the UTC day", () => {

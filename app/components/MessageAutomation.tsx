@@ -42,6 +42,7 @@ import {outlookRequest, validEmail} from '../page-helpers';
 import {noticePolicyFor} from '../domain/organization-notice-policy';
 import type {OrganizationNoticeEntry} from '../application/organization-notice';
 import {directOverdueOrMissing, overdueOrMissingNotices} from '../application/outstanding-requirements';
+import {hasActiveAccount} from '../domain/user-account-status';
 import {batchByOrganization, batchLabel} from '../application/organization-batches';
 import {StatusLine} from './StatusLine';
 
@@ -168,15 +169,19 @@ export function MessageAutomation({
       organizations = Array.from(
         new Set(
           users
-            .filter(u => !u.disabled && !systemsById.get(u.systemId)?.archived && (sys === 'all' || u.systemId === sys))
+            .filter(
+              u =>
+                hasActiveAccount(u) && !systemsById.get(u.systemId)?.archived && (sys === 'all' || u.systemId === sys)
+            )
             .map(u => u.organization)
         )
       ).sort(),
       selectedOrg = org === 'all' || organizations.includes(org) ? org : 'all',
       asOf = new Date(minute * 60_000);
+    // Group and automated mail reach only users whose account exists, never an In Progress user.
     const matching = users.filter(
         u =>
-          !u.disabled &&
+          hasActiveAccount(u) &&
           !systemsById.get(u.systemId)?.archived &&
           (sys === 'all' || u.systemId === sys) &&
           (selectedOrg === 'all' || u.organization === selectedOrg) &&
@@ -498,8 +503,9 @@ export function MessageAutomation({
       </div>
       {view === 'all' && (
         <p className="hint">
-          The filters above do not apply here: this message goes to every active user, and to the group email of each
-          organization that asked that its users not be emailed directly.
+          The filters above do not apply here: this message goes to every active user (never a user whose account is
+          still In Progress), and to the group email of each organization that asked that its users not be emailed
+          directly.
         </p>
       )}
       {view === 'individual' && (

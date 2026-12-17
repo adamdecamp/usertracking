@@ -17,6 +17,7 @@ import {
 import {createOrganizationStatusPackage} from '../organization-status-package';
 import type {OrganizationServices} from './organization-services';
 import {DialogMessage, noDialogMessage, useDialogMessage} from './DialogMessage';
+import {hasActiveAccount, isInProgressUser} from '../domain/user-account-status';
 
 /**
  * Each organization's email goes to its Organization Contacts in these positions, as for the Compliance Snapshot,
@@ -44,7 +45,9 @@ export function ShareWithOrganizationsModal({
   onPdf: (organizations: string[], emailing: boolean) => void;
   onStatusFile: (organization: string) => void;
 }) {
-  const active = users.filter(user => !user.disabled),
+  // In Progress users (accounts still being created through an open SAAR request) are shared in no format.
+  const active = users.filter(hasActiveAccount),
+    inProgress = users.filter(isInProgressUser).length,
     organizations = Array.from(new Set(active.map(user => user.organization).filter(Boolean))).sort((left, right) =>
       left.localeCompare(right)
     );
@@ -195,6 +198,13 @@ export function ShareWithOrganizationsModal({
         Choose the organizations, then how to share their status. Nothing is sent automatically; emails open as Outlook
         drafts for you to review.
       </p>
+      {inProgress > 0 && (
+        <p className="hint">
+          {inProgress} In Progress user{inProgress === 1 ? ', whose account is' : 's, whose accounts are'} still being
+          created through an open SAAR request, {inProgress === 1 ? 'is' : 'are'} left out of the CSV and the Status
+          File and not counted below. The Compliance Snapshot shows them as one In Progress count.
+        </p>
+      )}
       <div className="directory-actions">
         <button type="button" onClick={() => setSelected(organizations)}>
           Select All

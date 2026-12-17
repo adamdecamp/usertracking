@@ -4,6 +4,7 @@ import {useState} from 'react';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
 import type {NotificationIssue} from '../notification-utils';
 import {individualOutstandingDrafts} from '../application/outstanding-requirements';
+import {isInProgressUser} from '../domain/user-account-status';
 import {StatusLine} from './StatusLine';
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -52,7 +53,9 @@ export function IndividualOutstandingEmails({
         Prepares one Outlook draft per user listing every requirement that is missing, overdue, or due within 30 days,
         with the needed forms attached. Drafts open one at a time for review; nothing is sent automatically. Each is
         audited and noted in the User Record. Missing or overdue items under an active exception are left out. Users in
-        an organization emailed as a group get its notice instead.
+        an organization emailed as a group get its notice instead. In Progress users, whose account is still being
+        created through an open SAAR request, are included without the SAAR; one in an organization emailed as a group
+        is not emailed, because organization notices leave In Progress users out.
       </p>
       {ready.length ? (
         <>
@@ -89,6 +92,7 @@ export function IndividualOutstandingEmails({
                   </strong>
                   <small>
                     {entry.user.email} · {entry.user.organization} ·{' '}
+                    {isInProgressUser(entry.user) ? 'In Progress · ' : ''}
                     {entry.issues.map(issue => `${issue.requirement} (${issue.state})`).join(', ')}
                   </small>
                 </div>

@@ -23,7 +23,13 @@ import {Status} from './TrackerViewParts';
 import {formatAffiliatedOrganizations, parseAffiliatedOrganizations} from '../affiliated-organization-utils';
 import {existingOrganizationName} from '../organization-name';
 import {noticePolicyFor} from '../domain/organization-notice-policy';
-import {disableUserPatch} from '../domain/user-account-status';
+import {
+  accountStateLabel,
+  disableUserPatch,
+  inProgressAccountTitle,
+  isInProgressUser
+} from '../domain/user-account-status';
+import {inProgressSaarWaitingOn} from '../application/in-progress-users';
 import {oneLineText as oneLine} from '../error-utils';
 import {changeActionText, privilegedTypeChangeText} from '../application/user-information-edit';
 import {
@@ -86,10 +92,13 @@ export function UserModal({
   onDelete,
   onPreview,
   onPrepareNotification,
+  onOpenSaarRequests,
   initialSaar,
   onInitialSaarUsed
 }: {
   user: UserRecord;
+  /** Opens the SAAR Requests window; offered in place of Disable User while the account is In Progress. */
+  onOpenSaarRequests?: (() => void) | undefined;
   /** A completed SAAR handed over from SAAR Requests > File Completed SAAR. */ initialSaar?: File | undefined;
   onInitialSaarUsed?: (() => void) | undefined;
   /** Called after Submit or Save User Information has stored the record, so the window closes on a finished update. */
@@ -237,9 +246,12 @@ export function UserModal({
   const [notificationBusy, setNotificationBusy] = useState(false),
     [notificationStatus, setNotificationStatus] = useState(''),
     [ccContactIds, setCcContactIds] = useState<string[]>([]),
+    // An In Progress user's SAAR comes through the open SAAR request, so it is never drafted (manifest v14).
+    inProgress = isInProgressUser(draft),
     notificationIssues: NotificationIssue[] = draft.disabled
       ? []
       : newRequired.flatMap((requirement): NotificationIssue[] => {
+          if (inProgress && requirement === 'SAAR') return [];
           if (gapExceptionFor(draft, requirement)) return [];
           const state = statusFor(draft, requirement);
           if (state === 'Missing' || state === 'Overdue') return [{state, requirement}];
@@ -638,7 +650,9 @@ export function UserModal({
     }
   }
   // An organization that asked for its users not to be emailed directly gets the notice at its group email.
-  const noticePolicy = noticePolicyFor(system.organizationNoticePolicies ?? [], draft.organization);
+  const noticePolicy = noticePolicyFor(system.organizationNoticePolicies ?? [], draft.organization),
+    // Organization notices leave out In Progress users, and their organization asked not to email users directly.
+    draftWithheld = inProgress && !!noticePolicy;
   async function prepareNotification() {
     if (notificationBusy || !notificationIssues.length) return;
     setNotificationBusy(true);
@@ -886,8 +900,11 @@ export function UserModal({
         <div>
           <strong>
             {draft.last}, {draft.first} {draft.middle}{' '}
-            <span className={`status ${draft.disabled ? 'missing' : 'current'}`}>
-              {draft.disabled ? 'Disabled' : 'Active'}
+            <span
+              className={`status ${draft.disabled ? 'missing' : inProgress ? 'in-progress' : 'current'}`}
+              title={inProgress ? inProgressAccountTitle : undefined}
+            >
+              {accountStateLabel(draft)}
             </span>
           </strong>
           {draft.email ? (
@@ -1299,12 +1316,22 @@ export function UserModal({
       </section>
       <section className="record-section follow-up" aria-labelledby="record-follow-up">
         <h3 id="record-follow-up">Follow-Up</h3>
-        <UserNextStepsPanel user={draft} organizationNotice={!!noticePolicy} />
+        <UserNextStepsPanel
+          user={draft}
+          organizationNotice={!!noticePolicy}
+          saarWaitingOn={inProgress ? inProgressSaarWaitingOn(system.saarRequests ?? []).get(draft.id) : undefined}
+        />
         <UserOrganizationContacts contacts={system.organizationContacts ?? []} organization={draft.organization} />
         <p className="hint">
           Previously Drafted Emails For Current Requirements: <b>{notificationHistory.length}</b>
         </p>
-        {!systemArchived && !draft.disabled && notificationIssues.length > 0 && noticePolicy && (
+        {!systemArchived && draftWithheld && notificationIssues.length > 0 && (
+          <p className="hint">
+            {draft.organization} users are not emailed directly, and organization notices leave out In Progress users,
+            so no draft is offered while this account is In Progress.
+          </p>
+        )}
+        {!systemArchived && !draft.disabled && !draftWithheld && notificationIssues.length > 0 && noticePolicy && (
           <p className="hint">
             {draft.organization} users are not emailed directly. The draft goes to {noticePolicy.groupEmails.join(', ')}{' '}
             with an Organization Notice for this user and a spreadsheet attached.
@@ -1320,7 +1347,7 @@ export function UserModal({
             onChange={setCcContactIds}
           />
         )}
-        {!systemArchived && !draft.disabled && (
+        {!systemArchived && !draft.disabled && !draftWithheld && (
           <button
             type="button"
             className="prepare-draft"
@@ -1341,13 +1368,15 @@ export function UserModal({
           <p className="hint">
             {userIsOnlyUnderException(draft)
               ? 'No follow-up draft is needed: every missing or overdue item is under an active exception. This user is still Not Compliant.'
-              : 'No follow-up draft is needed. Nothing is missing, overdue, or due within 30 days.'}
+              : inProgress
+                ? 'No follow-up draft is needed. Apart from the SAAR, which the open SAAR request covers, nothing is missing, overdue, or due within 30 days.'
+                : 'No follow-up draft is needed. Nothing is missing, overdue, or due within 30 days.'}
           </p>
         )}
         {!draft.disabled && notificationIssues.length > 0 && !noticePolicy && !validEmail(draft.email.trim()) && (
           <p className="hint">Add a valid Official Email before preparing a draft.</p>
         )}
-        {notificationTemplateCount > 0 && !systemArchived && (
+        {notificationTemplateCount > 0 && !systemArchived && !draftWithheld && (
           <p className="hint">
             {notificationTemplateCount} document{notificationTemplateCount === 1 ? '' : 's'} from the Template folder
             will be attached.
@@ -1359,9 +1388,17 @@ export function UserModal({
         <section className="record-section account-changes" aria-labelledby="record-account-changes">
           <h3 id="record-account-changes">Account Changes</h3>
           <div className="account-change-choices">
-            <button type="button" aria-pressed={statusChange} data-marks-unsaved onClick={toggleStatusChange}>
-              {user.disabled ? 'Re-enable User' : 'Disable User'}
-            </button>
+            {isInProgressUser(user) ? (
+              onOpenSaarRequests && (
+                <button type="button" onClick={onOpenSaarRequests}>
+                  Open SAAR Requests
+                </button>
+              )
+            ) : (
+              <button type="button" aria-pressed={statusChange} data-marks-unsaved onClick={toggleStatusChange}>
+                {user.disabled ? 'Re-enable User' : 'Disable User'}
+              </button>
+            )}
             <button type="button" aria-pressed={modify} data-marks-unsaved onClick={toggleModify}>
               Modify Privileges
             </button>
@@ -1376,6 +1413,12 @@ export function UserModal({
               Delete User
             </button>
           </div>
+          {isInProgressUser(user) && (
+            <p className="hint">
+              This account is In Progress: it is still being created through an open SAAR request, so Disable User is
+              not offered. Follow the request in SAAR Requests.
+            </p>
+          )}
           {(statusChange || modify) && (
             <div className="change-box">
               {!reactivating && (
