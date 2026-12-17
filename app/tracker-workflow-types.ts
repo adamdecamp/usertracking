@@ -5,6 +5,7 @@ import type {SyncIndexEntry} from './sync-utils.ts';
 import type {SyncMode} from './sync-mode-utils.ts';
 import type {SystemRecord, UserExtractionProvenance, UserRecord} from './domain/tracker-models.ts';
 import type {SyncJobCheckpoint} from './application/sync-job-state.ts';
+import type {SyncSaarReturn} from './application/sync-saar-returns.ts';
 import type {CachedMappingContract} from './infrastructure/portable-contracts.ts';
 
 export type DirectoryWithEntries = FileSystemDirectoryHandle & {
@@ -156,6 +157,8 @@ export type PendingSync = {
   archiveCandidates: ArchiveCandidate[];
   zipCandidates: ZipCandidate[];
   reworkCandidates: ReworkCandidate[];
+  /** Files that belong to an open SAAR request; listed unticked and left in place (absent in reviews saved before it). */
+  saarRequestReturns?: SyncSaarReturn[] | undefined;
   collisionCandidates: CollisionCandidate[];
   newUsers: SyncNewUser[];
   disabledStatusUpdates: DisabledStatusUpdate[];
