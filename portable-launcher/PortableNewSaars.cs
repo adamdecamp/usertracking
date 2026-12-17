@@ -1,6 +1,8 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 
 // The "<ORG> New SAARs" folder holds SAARs that came back but are not processed yet. It exists only in the local
@@ -141,5 +143,53 @@ internal sealed partial class PortableStorage
             NewSaarsHandledDirectoryName,
             SafePart(clean, 80)
         );
+    }
+
+    private const string NewSaarCommitMarkerName = ".last-commit";
+
+    // Called when a Session Commit has written the shared records (publication phase manifest-committed). Counts the
+    // Commit in the handled area's .last-commit marker for the clear purge rule, only once the handled area exists;
+    // never fails the Commit. A counter, not a clock, so a clock set back can never make a later clear look committed.
+    private static void MarkNewSaarsCommitted(string workspaceRoot)
+    {
+        try
+        {
+            string root = Path.Combine(workspaceRoot, SystemDirectoryName, NewSaarsHandledDirectoryName);
+            if (Directory.Exists(root))
+                AtomicWrite(
+                    Path.Combine(root, NewSaarCommitMarkerName),
+                    Encoding.ASCII.GetBytes(
+                        (NewSaarsCommitSequence(workspaceRoot) + 1).ToString(CultureInfo.InvariantCulture)
+                    )
+                );
+        }
+        catch (Exception) { }
+    }
+
+    // The number of Commits counted so far; 0 when there is no marker or it cannot be read (so nothing purges early).
+    private static long NewSaarsCommitSequence(string workspace)
+    {
+        try
+        {
+            string path = Path.Combine(
+                workspace,
+                SystemDirectoryName,
+                NewSaarsHandledDirectoryName,
+                NewSaarCommitMarkerName
+            );
+            long value;
+            if (
+                File.Exists(path)
+                && Int64.TryParse(
+                    File.ReadAllText(path, Encoding.ASCII).Trim(),
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out value
+                )
+            )
+                return value;
+        }
+        catch (Exception) { }
+        return 0;
     }
 }

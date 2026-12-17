@@ -236,3 +236,4 @@ tests/local-first-scratch-files.test.ts
 tests/local-first-commit-files.test.ts
 tests/full-access-watch.test.ts
 tests/new-saars-folder.test.ts
+tests/new-saars-routes.test.ts
