@@ -94,25 +94,35 @@ export function outlookFolderPrompt(missing?: string) {
 
 /** The sentence above the results table: what happened and what to do next, without the per-category counts the table shows. */
 export function outlookIntakeLead(result: OutlookIntakeResult, days: number = outlookIntakeLookbackDays) {
-  const copied = result.saved.length,
+  const copied = result.saved.filter(file => !file.newSaars).length,
+    returned = result.saved.length - copied,
     folder = result.folder || 'Outlook',
     plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
-  const lead = copied
-    ? `Copied ${plural(copied, 'PDF')} from ${folder}. Start Daily Sync to review ${copied === 1 ? 'it' : 'them'}; no user record changes until you approve.`
-    : `No new evidence was found in ${folder}.`;
+  const forSync = copied
+      ? `Copied ${plural(copied, 'PDF')} from ${folder}. Start Daily Sync to review ${copied === 1 ? 'it' : 'them'}; no user record changes until you approve.`
+      : '',
+    forRequests = returned
+      ? `${copied ? 'Also copied' : 'Copied'} ${plural(returned, 'returned SAAR')}${copied ? '' : ` from ${folder}`} to New SAARs folders. Open SAAR Requests to process ${returned === 1 ? 'it' : 'them'}.`
+      : '';
+  const lead =
+    copied || returned ? [forSync, forRequests].filter(Boolean).join(' ') : `No new evidence was found in ${folder}.`;
   return `${lead} Read ${plural(result.scanned, 'message')} from ${outlookIntakeWindow(days)}${result.previouslyProcessed ? `, ${result.previouslyProcessed} of them already checked` : ''}.`;
 }
 
 export type OutlookIntakeRow = {
-  key: 'copied' | 'recorded' | 'duplicate' | 'held' | 'skipped';
+  key: 'copied' | 'new-saars' | 'recorded' | 'duplicate' | 'held' | 'skipped';
   label: string;
   meaning: string;
   files: OutlookIntakeFile[];
 };
 
-/** One row per outcome, always in the same order, so the operator can see at a glance where every attachment went. */
+/**
+ * One row per outcome, always in the same order, so the operator can see at a glance where every attachment went. The
+ * New SAARs row shows only when Check Outlook routed a returned SAAR there.
+ */
 export function outlookIntakeRows(result: OutlookIntakeResult): OutlookIntakeRow[] {
-  const held = result.skipped.filter(file => file.held),
+  const returned = result.saved.filter(file => file.newSaars),
+    held = result.skipped.filter(file => file.held),
     recorded = result.skipped.filter(file => !file.held && file.recorded),
     duplicates = result.skipped.filter(file => !file.held && !file.recorded && file.duplicate),
     other = result.skipped.filter(file => !file.held && !file.recorded && !file.duplicate);
@@ -121,8 +131,19 @@ export function outlookIntakeRows(result: OutlookIntakeResult): OutlookIntakeRow
       key: 'copied',
       label: 'Copied to Organization Folder',
       meaning: 'Waiting for your review in Daily Sync.',
-      files: result.saved
+      files: result.saved.filter(file => !file.newSaars)
     },
+    ...(returned.length
+      ? [
+          {
+            key: 'new-saars' as const,
+            label: 'Copied to New SAARs Folder',
+            meaning:
+              "Returned SAARs that belong to an open SAAR request. Each waits in its organization's New SAARs folder for SAAR Requests; Sync does not pick them up.",
+            files: returned
+          }
+        ]
+      : []),
     {
       key: 'recorded',
       label: 'Already Recorded',
@@ -132,7 +153,8 @@ export function outlookIntakeRows(result: OutlookIntakeResult): OutlookIntakeRow
     {
       key: 'duplicate',
       label: 'Duplicates',
-      meaning: 'The same PDF is already waiting for Sync or in Needs Attention, or came in another email.',
+      meaning:
+        'The same PDF is already waiting for Sync, in a New SAARs folder or in Needs Attention, or came in another email.',
       files: duplicates
     },
     {
@@ -181,6 +203,8 @@ export function outlookHeldCopyForReview(item: OutlookHeldItem) {
  * name belongs to a recorded document, that the attachment is now a same-name hold under that name.
  */
 export function outlookHeldFixStatus(id: string, next: OutlookHeldList) {
+  if (next.assigned?.newSaars)
+    return `Copied ${next.assigned.filename} to ${next.assigned.organization} New SAARs. Open SAAR Requests to process it.`;
   if (next.assigned)
     return `Copied ${next.assigned.filename} to the ${next.assigned.organization} folder. Run Daily Sync to review it.`;
   const moved = next.held.find(item => item.id === id && item.reason === 'same-name');

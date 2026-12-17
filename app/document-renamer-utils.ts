@@ -80,6 +80,8 @@ const organizationStructuralFolders = new Set([
   '8140 CERTIFICATION MEMO',
   'PRIVILEGED USER TRAINING',
   'DTA TRAINING',
+  'INCOMING',
+  'NEW SAARS',
   'SYSTEM',
   'ERROR REPORTS',
   'AUDIT LOGS',
@@ -106,7 +108,11 @@ export function validOrganizationFolderName(value: string) {
     !organizationContainers.has(key) &&
     !organizationStructuralFolders.has(key) &&
     !key.endsWith(' REWORK') &&
-    !key.endsWith(' ARCHIVE')
+    !key.endsWith(' ARCHIVE') &&
+    !key.endsWith(' INCOMING') &&
+    !key.endsWith(' NEW SAARS') &&
+    // Mirrors ReservedNewSaarsOrganizationName in portable-launcher/PortableNewSaars.cs: "NewSAARs" is reserved too.
+    key.replace(/[^A-Z0-9]/g, '') !== 'NEWSAARS'
   );
 }
 

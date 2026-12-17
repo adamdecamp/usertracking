@@ -96,6 +96,48 @@ internal static class LauncherPolicy
         return !ReadOnlyStorageActionAllowed(action, method);
     }
 
+    // Owner decision: a request that writes only the local copy makes no Full Access check on the system folder;
+    // the lease held in memory is enough (HoldsLease). The launcher checks the fence in the background instead
+    // (PortableLeaseFencing.cs). Every other lease-gated request, including any that writes the system folder and
+    // Session Commit, reads the fence after queueing (OwnsLease).
+    internal static bool LeaseCheckReadsFence(string action, string method)
+    {
+        return !StorageActionWritesOnlyLocalCopy(action, method);
+    }
+
+    // Each of these handlers reads and writes only the per-user local copy (records, Commit preflight, Sync
+    // checkpoint, saved results, organization folders, the Document Renamer queue, reports waiting for Commit, the
+    // New SAARs folder and its handled area). Add an action here only after checking the same.
+    internal static bool StorageActionWritesOnlyLocalCopy(string action, string method)
+    {
+        action = action ?? "";
+        bool post = String.Equals(method, "POST", StringComparison.Ordinal),
+            delete = String.Equals(method, "DELETE", StringComparison.Ordinal);
+        if (post)
+            return String.Equals(action, "state-commit", StringComparison.Ordinal)
+                || String.Equals(action, "workspace-status", StringComparison.Ordinal)
+                || String.Equals(action, "sync-job", StringComparison.Ordinal)
+                || String.Equals(action, "last-results", StringComparison.Ordinal)
+                || String.Equals(action, "organizations", StringComparison.Ordinal)
+                || String.Equals(action, "renamer-queue", StringComparison.Ordinal)
+                || String.Equals(action, "report", StringComparison.Ordinal)
+                || String.Equals(action, "new-saar-open", StringComparison.Ordinal)
+                || String.Equals(action, "new-saar-handle", StringComparison.Ordinal)
+                || String.Equals(action, "new-saar-restore", StringComparison.Ordinal);
+        if (delete)
+            return String.Equals(action, "sync-job", StringComparison.Ordinal)
+                || String.Equals(action, "last-results", StringComparison.Ordinal)
+                || String.Equals(action, "renamer-queue", StringComparison.Ordinal);
+        // Reading the Document Renamer queue and the New SAARs reads still need Full Access (they show local,
+        // uncommitted files), but they read only the local copy.
+        return String.Equals(method, "GET", StringComparison.Ordinal)
+            && (
+                String.Equals(action, "renamer-queue", StringComparison.Ordinal)
+                || String.Equals(action, "new-saar-list", StringComparison.Ordinal)
+                || String.Equals(action, "new-saar-file", StringComparison.Ordinal)
+            );
+    }
+
     internal static bool StorageActionUsesOperationReceipt(string action)
     {
         action = action ?? "";
@@ -218,7 +260,7 @@ internal static class LauncherPolicy
             return 64L * KiB;
         if (action == "last-results")
             return 50L * MiB;
-        if (action == "manifest" || action == "csv" || action == "report")
+        if (action == "manifest" || action == "csv" || action == "report" || action == "report-direct")
             return 50L * MiB;
         if (action == "outlook-draft")
             return 40L * MiB;
@@ -230,6 +272,8 @@ internal static class LauncherPolicy
             return 40L * MiB;
         if (action == "saar-copy")
             return 26L * MiB;
+        if (action == "new-saar-open" || action == "new-saar-handle" || action == "new-saar-restore")
+            return 4L * KiB;
         if (action == "renamer-queue")
             return 20L * MiB;
         if (action == "restore-active")

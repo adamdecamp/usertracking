@@ -49,14 +49,19 @@ test('save and send confirmations are live lines that are always on the page', (
     ['IndividualOutstandingEmails.tsx', '<StatusLine message={status}/>'],
     ['MessageAutomation.tsx', "<StatusLine message={view!=='all'?draftStatus:''}/>"],
     ['EvidenceUnarchiveModal.tsx', '<StatusLine message={message}/>'],
-    ['OperationalPanels.tsx', '<StatusLine message={reportStatus}/>'],
-    ['SaarRequests.tsx', '<StatusLine className="hint" message={message}/>']
+    ['OperationalPanels.tsx', '<StatusLine message={reportStatus}/>']
   ];
   for (const [name, use] of statusLines) {
     const source = component(name);
     assert.ok(source.includes(use), name);
     assert.doesNotMatch(source, /&&<p className="renamer-message" aria-live="polite">/, name);
   }
+  // SAAR Requests uses the window result line, which is always on the page; a failure adds an alert beside it.
+  assert.ok(
+    component('SaarRequests.tsx').includes(
+      '<DialogMessage message={windowMessage}/>{error&&<DialogMessage message={windowError}/>}'
+    )
+  );
   // The window result line keeps its status element too; only a failure adds an alert.
   assert.match(
     component('DialogMessage.tsx'),
@@ -149,8 +154,9 @@ test('paging keeps focus, is announced once, and a dashboard tile moves to the l
 
 test('text for screen readers only uses visually-hidden, and SAAR subsections are h3 under the window title', () => {
   for (const name of ['SaarRequests.tsx', 'UserModal.tsx']) assert.doesNotMatch(component(name), /sr-only/, name);
-  assert.match(component('SaarBatchIntake.tsx'), /<h3>Start from Received SAARs<\/h3>/);
-  assert.match(component('SaarAccountCreationDrafts.tsx'), /<h3>Send for Account Creation<\/h3>/);
+  assert.match(component('SaarBatchIntake.tsx'), /<h3>Start from Signed SAARs<\/h3>/);
+  assert.match(component('SaarAccountCreationDrafts.tsx'), /<h3>Ready for Account Creation<\/h3>/);
+  assert.match(component('SaarAccountCreationDrafts.tsx'), /<h3>Account Creation Follow-ups<\/h3>/);
 });
 
 test('why a button is disabled is on screen, not only in a tooltip', () => {
@@ -164,9 +170,17 @@ test('why a button is disabled is on screen, not only in a tooltip', () => {
   assert.match(share, /aria-describedby=\{chosen\.length!==1\?'status-file-one-organization':undefined\}/);
   assert.match(share, /id="status-file-one-organization">Create Status File: Select exactly one organization\.<\/p>/);
   const saar = component('SaarRequests.tsx');
-  assert.match(saar, /<p className="hint" id="saar-form-problem">\{formProblem\}<\/p>/);
+  // The line is on screen while the form is read, when it is missing, and when it could not be read.
+  assert.match(saar, /\{canWrite&&send&&!templates&&<p className="hint" id="saar-form-problem">\{formNote\}<\/p>\}/);
+  assert.match(saar, /const formNote=formProblem\|\|'Reading the DD 2875 form…';/);
+  // Start from Signed SAARs, Add Signed Copies and Check Filed SAARs all wait for the form.
+  assert.equal((saar.match(/aria-describedby=\{templates\?undefined:'saar-form-problem'\}/g) ?? []).length, 3);
+  // Each request's draft and Add Signed Copy point to the same line.
   assert.equal(
-    (saar.match(/aria-describedby=\{!templates&&formProblem\?'saar-form-problem':undefined\}/g) ?? []).length,
+    (
+      component('SaarRequestActions.tsx').match(/aria-describedby=\{formMissing\?'saar-form-problem':undefined\}/g) ??
+      []
+    ).length,
     2
   );
 });

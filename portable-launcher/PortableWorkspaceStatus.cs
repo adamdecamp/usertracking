@@ -84,15 +84,21 @@ internal sealed partial class PortableStorage
                 || localFolderChange
                 || legacyRecovery
                 || ChangedRecordedEvidencePending(workspaceRoot);
+            // Reports and error reports that the next Session Commit copies to the system folder.
+            int pendingFileCount = PendingCommitFileCount(workspaceRoot);
             return json.Serialize(
                 new Dictionary<string, object>
                 {
-                    { "noChanges", metadataCurrent && !databaseChangePending && !evidenceWorkPending },
+                    {
+                        "noChanges",
+                        metadataCurrent && !databaseChangePending && !evidenceWorkPending && pendingFileCount == 0
+                    },
                     { "stateHash", requestedStateHash.ToLowerInvariant() },
                     { "databaseChangePending", databaseChangePending },
                     { "pendingEvidenceCount", pendingEvidenceCount },
                     { "interruptedRecovery", interruptedRecovery },
                     { "evidenceWorkPending", evidenceWorkPending },
+                    { "pendingFileCount", pendingFileCount },
                     { "saved", state == null ? "" : state.SavedAtUtc ?? "" },
                     { "backup", state == null ? "" : state.PulledAtUtc ?? "" },
                     { "initialized", initialized },
@@ -108,7 +114,7 @@ internal sealed partial class PortableStorage
         try
         {
             string root,
-                path = ResolveEvidencePath(systemId, relative, out root);
+                path = ResolveEvidenceReadPath(systemId, relative, out root);
             var file = new FileInfo(path);
             file.Refresh();
             if (!file.Exists)
@@ -218,6 +224,13 @@ internal sealed partial class PortableStorage
 
     private void ExposeLocalWorkspace(string systemId, string workspaceRoot)
     {
+        WatchLocalWorkspace(systemId, workspaceRoot, true);
+    }
+
+    // Attaches the workspace watcher. With expose, the local copy is also marked changed, because the operator can
+    // now edit it; without, an existing watcher is kept as it is (LocalNewSaarsDirectory).
+    private void WatchLocalWorkspace(string systemId, string workspaceRoot, bool expose)
+    {
         lock (workspaceStatusGate)
         {
             string watchedRoot;
@@ -228,8 +241,11 @@ internal sealed partial class PortableStorage
                 && workspaceStatusWatchers.ContainsKey(systemId)
             )
             {
-                exposedLocalWorkspaces.Add(systemId);
-                AdvanceWorkspaceStatusGeneration(systemId);
+                if (expose)
+                {
+                    exposedLocalWorkspaces.Add(systemId);
+                    AdvanceWorkspaceStatusGeneration(systemId);
+                }
                 return;
             }
             if (workspaceStatusWatchers.TryGetValue(systemId, out previous))
@@ -252,15 +268,25 @@ internal sealed partial class PortableStorage
             };
             workspaceStatusWatchers[systemId] = watcher;
             workspaceStatusWatcherRoots[systemId] = workspaceRoot;
-            exposedLocalWorkspaces.Add(systemId);
+            if (expose)
+                exposedLocalWorkspaces.Add(systemId);
             AdvanceWorkspaceStatusGeneration(systemId);
-            FileSystemEventHandler changed = delegate
+            FileSystemEventHandler changed = delegate(object sender, FileSystemEventArgs eventArgs)
             {
-                MarkLocalWorkspaceChanged(systemId, workspaceRoot);
+                if (!IgnoredLocalWorkspaceEvent(organizations, eventArgs.ChangeType, eventArgs.FullPath, null))
+                    MarkLocalWorkspaceChanged(systemId, workspaceRoot);
             };
-            RenamedEventHandler renamed = delegate
+            RenamedEventHandler renamed = delegate(object sender, RenamedEventArgs eventArgs)
             {
-                MarkLocalWorkspaceChanged(systemId, workspaceRoot);
+                if (
+                    !IgnoredLocalWorkspaceEvent(
+                        organizations,
+                        eventArgs.ChangeType,
+                        eventArgs.FullPath,
+                        eventArgs.OldFullPath
+                    )
+                )
+                    MarkLocalWorkspaceChanged(systemId, workspaceRoot);
             };
             ErrorEventHandler failed = delegate
             {

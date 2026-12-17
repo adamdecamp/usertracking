@@ -17,6 +17,8 @@ export type OutlookIntakeFile = {
   held?: string;
   recorded?: true;
   duplicate?: true;
+  /** A returned SAAR copied to its organization's local New SAARs folder for SAAR Requests, not for Sync. */
+  newSaars?: true;
 };
 export const outlookHeldReasons = ['sender', 'filename', 'organization', 'conflict', 'invalid', 'same-name'] as const;
 export type OutlookHeldReason = (typeof outlookHeldReasons)[number];
@@ -65,6 +67,8 @@ function decodeFile(value: unknown, path: string, skipped: boolean): OutlookInta
     throw new RuntimeDecodeError(context, `${path}.recorded`, 'an already-recorded flag on a skipped file');
   if (record.duplicate !== undefined && (record.duplicate !== true || !skipped))
     throw new RuntimeDecodeError(context, `${path}.duplicate`, 'a duplicate flag on a skipped file');
+  if (record.newSaars !== undefined && (record.newSaars !== true || skipped))
+    throw new RuntimeDecodeError(context, `${path}.newSaars`, 'a New SAARs flag on a copied file');
   return {
     filename: stringValue(record.filename, context, `${path}.filename`, 180),
     sender: stringValue(record.sender, context, `${path}.sender`, 254),
@@ -73,7 +77,8 @@ function decodeFile(value: unknown, path: string, skipped: boolean): OutlookInta
     ...(reason ? {reason} : {}),
     ...(held ? {held} : {}),
     ...(record.recorded === true ? {recorded: true as const} : {}),
-    ...(record.duplicate === true ? {duplicate: true as const} : {})
+    ...(record.duplicate === true ? {duplicate: true as const} : {}),
+    ...(record.newSaars === true ? {newSaars: true as const} : {})
   };
 }
 

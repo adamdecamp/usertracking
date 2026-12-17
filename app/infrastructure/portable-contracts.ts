@@ -34,11 +34,50 @@ export const decodeLeaseAcquireResponse: RuntimeDecoder<LeaseAcquireResponse> = 
   if (acquired && holder) throw new Error(`${context} returned a holder for an acquired lease.`);
   return {acquired, holder};
 };
-export type LeaseRenewResponse = {renewed: boolean};
+
+/**
+ * The launcher's latest Full Access check for this session's lease, sent with each lease renewal. Saves that change
+ * only the local copy make no Full Access check of their own; while it holds Full Access the launcher reads the
+ * system folder's Full Access record every two minutes in the background, and every request that writes the system
+ * folder, Commit Session included, reads it again first (PortableLeaseFencing.cs).
+ * - current: the record names this session.
+ * - lost: certain; another session took Full Access, or this computer's lock was closed.
+ * - unknown: the last read failed (for example, the share did not answer) or found no record (reason
+ *   fence-missing); it is not reported as a loss, and a shared write still refuses it through its own fresh check.
+ */
+export type FullAccessWatch = {
+  state: 'current' | 'lost' | 'unknown';
+  checkedAtUtc: string;
+  lostAtUtc: string | null;
+  reason: string | null;
+};
+export type LeaseRenewResponse = {renewed: boolean; fullAccess?: FullAccessWatch | undefined};
+const fullAccessStates = new Set(['current', 'lost', 'unknown']);
+const nullableTimestamp = (value: unknown, context: string, path: string) => {
+  if (value === null) return null;
+  const text = stringValue(value, context, path, 50);
+  if (Number.isNaN(Date.parse(text))) throw new RuntimeDecodeError(context, path, 'a timestamp');
+  return text;
+};
 export const decodeLeaseRenewResponse: RuntimeDecoder<LeaseRenewResponse> = value => {
   const context = 'Lease renewal',
-    record = objectValue(value, context);
-  return {renewed: booleanValue(record.renewed, context, '$.renewed')};
+    record = objectValue(value, context),
+    renewed = booleanValue(record.renewed, context, '$.renewed');
+  if (record.fullAccess === undefined || record.fullAccess === null) return {renewed};
+  const watch = objectValue(record.fullAccess, context, '$.fullAccess'),
+    state = stringValue(watch.state, context, '$.fullAccess.state', 20);
+  if (!fullAccessStates.has(state)) throw new RuntimeDecodeError(context, '$.fullAccess.state', 'a Full Access state');
+  const checkedAtUtc = nullableTimestamp(watch.checkedAtUtc, context, '$.fullAccess.checkedAtUtc');
+  if (checkedAtUtc === null) throw new RuntimeDecodeError(context, '$.fullAccess.checkedAtUtc', 'a timestamp');
+  return {
+    renewed,
+    fullAccess: {
+      state: state as FullAccessWatch['state'],
+      checkedAtUtc,
+      lostAtUtc: nullableTimestamp(watch.lostAtUtc, context, '$.fullAccess.lostAtUtc'),
+      reason: watch.reason === null ? null : stringValue(watch.reason, context, '$.fullAccess.reason', 50)
+    }
+  };
 };
 
 export type OperatorDirectoryEntry = {
@@ -90,6 +129,8 @@ export type WorkspaceStatusResponse = {
   pendingEvidenceCount: number;
   interruptedRecovery: boolean;
   evidenceWorkPending: boolean;
+  /** Reports and error reports in the local copy that the next Session Commit copies to the system folder. */
+  pendingFileCount?: number | undefined;
   saved: string;
   backup: string;
   dirty?: boolean | undefined;
@@ -103,13 +144,24 @@ export const decodeWorkspaceStatusResponse: RuntimeDecoder<WorkspaceStatusRespon
     databaseChangePending = booleanValue(record.databaseChangePending, context, '$.databaseChangePending'),
     pendingEvidenceCount = numberValue(record.pendingEvidenceCount, context, '$.pendingEvidenceCount', 0, 100000),
     interruptedRecovery = booleanValue(record.interruptedRecovery, context, '$.interruptedRecovery'),
-    evidenceWorkPending = booleanValue(record.evidenceWorkPending, context, '$.evidenceWorkPending');
+    evidenceWorkPending = booleanValue(record.evidenceWorkPending, context, '$.evidenceWorkPending'),
+    pendingFileCount =
+      record.pendingFileCount === undefined
+        ? 0
+        : numberValue(record.pendingFileCount, context, '$.pendingFileCount', 0, 100000);
   if (!sha256(stateHash)) throw new Error(`${context} returned an invalid state hash.`);
   if ((pendingEvidenceCount > 0 || interruptedRecovery) && !evidenceWorkPending)
     throw new Error(`${context} returned contradictory evidence work state.`);
-  if (noChanges && (databaseChangePending || evidenceWorkPending || pendingEvidenceCount > 0 || interruptedRecovery))
+  if (
+    noChanges &&
+    (databaseChangePending ||
+      evidenceWorkPending ||
+      pendingEvidenceCount > 0 ||
+      interruptedRecovery ||
+      pendingFileCount)
+  )
     throw new Error(`${context} returned a contradictory no changes result.`);
-  if (!noChanges && !databaseChangePending && !evidenceWorkPending)
+  if (!noChanges && !databaseChangePending && !evidenceWorkPending && !pendingFileCount)
     throw new Error(`${context} returned no reason for a pending change.`);
   return {
     noChanges,
@@ -118,6 +170,7 @@ export const decodeWorkspaceStatusResponse: RuntimeDecoder<WorkspaceStatusRespon
     pendingEvidenceCount,
     interruptedRecovery,
     evidenceWorkPending,
+    ...(record.pendingFileCount === undefined ? {} : {pendingFileCount}),
     saved: stringValue(record.saved, context, '$.saved', 50),
     backup: stringValue(record.backup, context, '$.backup', 50),
     ...(record.dirty === undefined ? {} : {dirty: booleanValue(record.dirty, context, '$.dirty')}),
@@ -516,6 +569,9 @@ export type PublishResponse = {
   stateHash?: string | undefined;
   publishedFiles?: number | undefined;
   completedFiles?: number | undefined;
+  /** Reports and error-report files the Commit copied from the local copy to the system folder. */
+  publishedReports?: number | undefined;
+  publishedErrorReports?: number | undefined;
   completionErrors?: string[] | undefined;
   manifestSha256?: string | undefined;
   manifest?: unknown;
@@ -542,6 +598,8 @@ export const decodePublishResponse: RuntimeDecoder<PublishResponse> = value => {
     stateHash,
     publishedFiles: optionalNumber(record, 'publishedFiles', context),
     completedFiles: optionalNumber(record, 'completedFiles', context),
+    publishedReports: optionalNumber(record, 'publishedReports', context),
+    publishedErrorReports: optionalNumber(record, 'publishedErrorReports', context),
     completionErrors,
     manifestSha256: optionalString(record, 'manifestSha256', context, 64),
     manifest: record.manifest,
@@ -549,5 +607,172 @@ export const decodePublishResponse: RuntimeDecoder<PublishResponse> = value => {
     deferredLocalPdfs: optionalNumber(record, 'deferredLocalPdfs', context),
     reusedFiles: optionalNumber(record, 'reusedFiles', context),
     archivedConflicts: optionalNumber(record, 'archivedConflicts', context)
+  };
+};
+
+/**
+ * The New SAARs routes (portable-launcher/PortableNewSaarFiles.cs and PortableNewSaarHandled.cs). Every one reads or
+ * writes only the local workspace and is refused in Read-Only.
+ */
+export const newSaarListLimit = 200;
+export const newSaarActions = [
+  'add-to-request',
+  'start-request',
+  'file-on-user',
+  'add-user',
+  'disable-user',
+  'clear'
+] as const;
+export type NewSaarAction = (typeof newSaarActions)[number];
+export const newSaarClearReasons = ['duplicate', 'older-copy', 'unreadable', 'operator'] as const;
+export type NewSaarClearReason = (typeof newSaarClearReasons)[number];
+const newSaarFileErrors = ['path-too-long', 'link', 'unreadable'] as const;
+
+/** A file waiting in a New SAARs folder: size, time and SHA-256, or an error and none of them. */
+export type NewSaarWaitingFile = {
+  organization: string;
+  name: string;
+  size?: number | undefined;
+  modifiedUtc?: string | undefined;
+  /** Missing for a file over 100 MB, which can only be removed by hand. */
+  sha256?: string | undefined;
+  /** Over the 25 MB SAAR limit: listed, never served by new-saar-file. */
+  tooLarge?: boolean | undefined;
+  error?: (typeof newSaarFileErrors)[number] | undefined;
+};
+/** A handled file that can still be put back: its action is not in the local record. */
+export type NewSaarHandledEntry = {
+  id: string;
+  organization: string;
+  name: string;
+  /** Empty only for a file over 100 MB with no readable note. */
+  sha256: string;
+  size: number;
+  /** 'unknown' when the file has no readable note. */
+  action: NewSaarAction | 'unknown';
+  requestId?: string | undefined;
+  userId?: string | undefined;
+  evidence?: string | undefined;
+  reason?: NewSaarClearReason | undefined;
+  /** Empty when the file has no readable note. */
+  handledUtc: string;
+};
+export type NewSaarListResponse = {
+  files: NewSaarWaitingFile[];
+  truncated: boolean;
+  handled: NewSaarHandledEntry[];
+  handledTruncated: boolean;
+  purged: number;
+};
+
+const oneOf = <T extends string>(values: readonly T[], value: string, context: string, path: string): T => {
+  if (!(values as readonly string[]).includes(value)) throw new RuntimeDecodeError(context, path, values.join(' | '));
+  return value as T;
+};
+const optionalSha256 = (record: Record<string, unknown>, key: string, context: string, path: string) => {
+  const value = optionalString(record, key, context, 64);
+  if (value !== undefined && !sha256(value)) throw new RuntimeDecodeError(context, `${path}.${key}`, 'a SHA-256');
+  return value;
+};
+const optionalOneOf = <T extends string>(
+  values: readonly T[],
+  record: Record<string, unknown>,
+  key: string,
+  context: string,
+  path: string
+) => {
+  const value = optionalString(record, key, context, 50);
+  return value === undefined ? undefined : oneOf(values, value, context, `${path}.${key}`);
+};
+const newSaarList = <T>(value: unknown, context: string, path: string, item: (value: unknown, path: string) => T) => {
+  if (!Array.isArray(value) || value.length > newSaarListLimit)
+    throw new RuntimeDecodeError(context, path, `an array with at most ${newSaarListLimit} items`);
+  return value.map((entry, index) => item(entry, `${path}[${index}]`));
+};
+
+export const decodeNewSaarListResponse: RuntimeDecoder<NewSaarListResponse> = value => {
+  const context = 'New SAARs listing',
+    record = objectValue(value, context);
+  return {
+    files: newSaarList(record.files, context, '$.files', (item, path) => {
+      const entry = objectValue(item, context, path),
+        modifiedUtc = optionalString(entry, 'modifiedUtc', context, 50);
+      if (modifiedUtc !== undefined && Number.isNaN(Date.parse(modifiedUtc)))
+        throw new RuntimeDecodeError(context, `${path}.modifiedUtc`, 'a timestamp');
+      return {
+        organization: stringValue(entry.organization, context, `${path}.organization`, 80),
+        name: stringValue(entry.name, context, `${path}.name`, 260),
+        size: optionalNumber(entry, 'size', context),
+        modifiedUtc,
+        sha256: optionalSha256(entry, 'sha256', context, path),
+        tooLarge: optionalBoolean(entry, 'tooLarge', context),
+        error: optionalOneOf(newSaarFileErrors, entry, 'error', context, path)
+      };
+    }),
+    truncated: booleanValue(record.truncated, context, '$.truncated'),
+    handled: newSaarList(record.handled, context, '$.handled', (item, path) => {
+      const entry = objectValue(item, context, path),
+        hash = stringValue(entry.sha256, context, `${path}.sha256`, 64);
+      if (hash !== '' && !sha256(hash)) throw new RuntimeDecodeError(context, `${path}.sha256`, 'a SHA-256');
+      return {
+        id: stringValue(entry.id, context, `${path}.id`, 270),
+        organization: stringValue(entry.organization, context, `${path}.organization`, 80),
+        name: stringValue(entry.name, context, `${path}.name`, 260),
+        sha256: hash,
+        size: numberValue(entry.size, context, `${path}.size`),
+        action: oneOf(
+          [...newSaarActions, 'unknown'] as const,
+          stringValue(entry.action, context, `${path}.action`, 50),
+          context,
+          `${path}.action`
+        ),
+        requestId: optionalString(entry, 'requestId', context, 100),
+        userId: optionalString(entry, 'userId', context, 100),
+        evidence: optionalString(entry, 'evidence', context, 260),
+        reason: optionalOneOf(newSaarClearReasons, entry, 'reason', context, path),
+        handledUtc: stringValue(entry.handledUtc, context, `${path}.handledUtc`, 50)
+      };
+    }),
+    handledTruncated: booleanValue(record.handledTruncated, context, '$.handledTruncated'),
+    purged: numberValue(record.purged, context, '$.purged')
+  };
+};
+
+/** new-saar-open sends {opened:true}. */
+export const decodeNewSaarOpenResponse: RuntimeDecoder<{opened: true}> = value => {
+  const context = 'Open New SAARs folder',
+    record = objectValue(value, context);
+  if (record.opened !== true) throw new RuntimeDecodeError(context, '$.opened', 'true');
+  return {opened: true};
+};
+
+export type NewSaarHandleResponse = {handled: true; id: string; organization: string; name: string; sha256: string};
+export const decodeNewSaarHandleResponse: RuntimeDecoder<NewSaarHandleResponse> = value => {
+  const context = 'New SAARs handled move',
+    record = objectValue(value, context),
+    hash = stringValue(record.sha256, context, '$.sha256', 64);
+  if (record.handled !== true) throw new RuntimeDecodeError(context, '$.handled', 'true');
+  if (!sha256(hash)) throw new RuntimeDecodeError(context, '$.sha256', 'a SHA-256');
+  return {
+    handled: true,
+    id: stringValue(record.id, context, '$.id', 270),
+    organization: stringValue(record.organization, context, '$.organization', 80),
+    name: stringValue(record.name, context, '$.name', 260),
+    sha256: hash
+  };
+};
+
+export type NewSaarRestoreResponse = {restored: true; organization: string; name: string; sha256: string};
+export const decodeNewSaarRestoreResponse: RuntimeDecoder<NewSaarRestoreResponse> = value => {
+  const context = 'New SAARs put back',
+    record = objectValue(value, context),
+    hash = stringValue(record.sha256, context, '$.sha256', 64);
+  if (record.restored !== true) throw new RuntimeDecodeError(context, '$.restored', 'true');
+  if (!sha256(hash)) throw new RuntimeDecodeError(context, '$.sha256', 'a SHA-256');
+  return {
+    restored: true,
+    organization: stringValue(record.organization, context, '$.organization', 80),
+    name: stringValue(record.name, context, '$.name', 260),
+    sha256: hash
   };
 };
