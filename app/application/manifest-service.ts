@@ -6,6 +6,7 @@ import {decodeSaarRequests} from '../domain/saar-requests';
 import {decodeOrganizationNoticePolicies} from '../domain/organization-notice-policy';
 import {decodeComplianceLog} from '../domain/compliance-log';
 import {decodeTrainingCompletions} from '../domain/training-completions';
+import {decodeAccountStatus} from '../domain/user-account-status';
 import {canonicalArtifactKind, isArtifactKind} from '../filename-utils';
 import {validManifestArtifactPath} from '../manifest-validation';
 import {normalizePrivilegedTypes} from '../privileged-type-utils';
@@ -256,6 +257,9 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
     const trainingCompletions =
       u.trainingCompletions === undefined ? undefined : decodeTrainingCompletions(u.trainingCompletions);
     if (u.trainingCompletions !== undefined && !trainingCompletions) return;
+    // An invalid account status (another value, or set on a disabled record) is dropped here, not refused. The launcher
+    // refuses such a records file when it opens or saves it, so this applies only to payloads that did not pass through it.
+    const accountStatus = decodeAccountStatus(u.accountStatus, u.disabled);
     users.push({
       id: u.id,
       systemId: u.systemId,
@@ -274,7 +278,8 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
       changes,
       exceptions,
       ...(complianceLog?.length ? {complianceLog} : {}),
-      ...(trainingCompletions?.length ? {trainingCompletions} : {})
+      ...(trainingCompletions?.length ? {trainingCompletions} : {}),
+      ...(accountStatus ? {accountStatus} : {})
     });
   }
   const recognitionAliases: RecognitionAlias[] = [];

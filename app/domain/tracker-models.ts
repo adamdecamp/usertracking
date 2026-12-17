@@ -10,6 +10,7 @@ import type {ComplianceLogEntry} from './compliance-log.ts';
 import type {SaarRequest} from './saar-requests.ts';
 import type {OrganizationNoticePolicy} from './organization-notice-policy.ts';
 import type {TrainingCompletion} from './training-completions.ts';
+import type {UserAccountStatus} from './user-account-status.ts';
 
 export type ComplianceException = {
   id: string;
@@ -117,6 +118,8 @@ export type UserRecord = {
   complianceLog?: ComplianceLogEntry[] | undefined;
   /** Manifest v13: training the operator recorded by completion date (DTA Training). */
   trainingCompletions?: TrainingCompletion[] | undefined;
+  /** Manifest v14: the account is being created through the open SAAR request for this user (never with `disabled`). */
+  accountStatus?: UserAccountStatus | undefined;
 };
 
 export type TrackerDatabase = {systems: SystemRecord[]; users: UserRecord[]; recognitionAliases: RecognitionAlias[]};
