@@ -102,6 +102,18 @@ test('a copy name shared by two open requests is ambiguous but still a match, an
   assert.equal(match?.addable, false);
 });
 
+test('a name-only match with a readable form needs that form to carry the request email', () => {
+  // The ambiguous case: the email belongs to one of the matched requests, so the file still matches both.
+  const both = [request('a'), request('b', {email: 'jane.doe2@example.test', middle: 'Q'})];
+  assert.deepEqual(
+    saarRequestReturnMatch('Doe_Jane_(ABC)_SAAR_copy_02.pdf', both, [], {
+      formRead: true,
+      email: 'jane.doe2@example.test'
+    })?.requestIds,
+    ['a', 'b']
+  );
+});
+
 test('a name-only match is addable only with a present, equal email whose open request is the matched one', () => {
   const doe = request('doe'),
     other = request('other', {last: 'Roe', first: 'Rick', email: 'rick.roe@example.test'}),
@@ -114,11 +126,15 @@ test('a name-only match is addable only with a present, equal email whose open r
     form: 'email-matches',
     addable: true
   });
-  assert.equal(matchWith({formRead: true})?.form, 'no-email');
-  assert.equal(matchWith({formRead: true})?.addable, false);
-  assert.equal(matchWith({formRead: true, email: 'rick.roe@example.test'})?.form, 'email-differs');
-  assert.equal(matchWith({formRead: true, email: 'someone@example.test'})?.addable, false);
+  // A form that was read with no email, or with someone else's, is not a match: the file stays REWORK.
+  assert.equal(matchWith({formRead: true}), undefined, 'no email');
+  assert.equal(matchWith({formRead: true, email: 'rick.roe@example.test'}), undefined, 'another request owns it');
+  assert.equal(matchWith({formRead: true, email: 'someone@example.test'}), undefined, 'no open request');
+  // A form that could not be read keeps the match, never addable.
+  assert.equal(matchWith({})?.form, 'not-read');
+  assert.equal(matchWith({})?.addable, false);
   assert.equal(matchWith({unreadable: true})?.form, 'unreadable');
+  assert.equal(matchWith({unreadable: true, formRead: true})?.form, 'unreadable');
   assert.deepEqual(
     matchWith({unreadable: true})?.requestIds,
     ['doe'],

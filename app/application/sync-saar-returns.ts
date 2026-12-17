@@ -36,9 +36,10 @@ const fileName = (path: string, fallback: string) => path.replaceAll('\\', '/').
 
 /**
  * The scanned files that belong to an open SAAR request, keyed by upper-case path. Only files Sync would otherwise offer
- * for REWORK are considered: a name that fails the filename rules, or a file the content check refused. Matching uses
- * the request records and what this Sync already learned about each file (its digest); it reads no file, the share or
- * the template list.
+ * for REWORK are considered: a name that fails the filename rules, a file the content check refused, and the correctly
+ * named SAARs in `hashOnly` (their form read or email admission failed), which match only when their bytes equal a copy
+ * already stored on an open request. Matching uses the request records and what this Sync already learned about each
+ * file (its digest); it reads no file, the share or the template list.
  */
 export function syncSaarReturns(input: {
   evidence: readonly ScannedFile[];
@@ -51,6 +52,8 @@ export function syncSaarReturns(input: {
   inSaarArchive: (path: string) => boolean;
   /** True when this Sync's content check reads each SAAR-named file's form (the launcher scan; the browser scan does not). */
   formsChecked: boolean;
+  /** Correctly named SAARs Sync would otherwise send to REWORK; they match by stored-copy hash only. */
+  hashOnly?: readonly ScannedFile[] | undefined;
 }): Map<string, SyncSaarReturn> {
   const found = new Map<string, SyncSaarReturn>();
   if (!input.requests.some(request => request.status === 'open')) return found;
@@ -80,12 +83,18 @@ export function syncSaarReturns(input: {
       encrypted = !!item.encryptedPdf || !!digest?.encryptedPdf;
     consider(item.path, item.filename, {
       pdfSha256: digest?.pdfSha256,
-      formRead: !!digest?.saarFields && !encrypted,
+      // A flattened (not fillable) form has no fields to read: it counts as not read, never as having no email.
+      formRead: !!digest?.saarFields?.fillable && !encrypted,
       email: digest?.saarFields?.email,
       // Where the content check reads every SAAR-named file's form, a SAAR digest without fields means the read failed.
       unreadable:
         encrypted || (input.formsChecked && !!digest && !digest.saarFields && filenameMatchesKind(name, 'SAAR'))
     });
+  }
+  for (const item of input.hashOnly ?? []) {
+    const sha = input.digest(item)?.pdfSha256;
+    // No file name and no form are passed: only identical bytes can match, never a copy name or a blank-form name.
+    if (sha && /\.pdf$/i.test(item.filename)) consider(item.path, '', {pdfSha256: sha});
   }
   for (const item of input.rejected)
     if (item.path && /\.pdf$/i.test(item.filename)) consider(item.path, item.filename, {unreadable: true});
@@ -104,13 +113,6 @@ export function syncSaarReturnDetail(item: Pick<SyncSaarReturn, 'requests' | 'ho
       : item.how === 'blank-form'
         ? ' Returned blank DD 2875; its Official Email belongs to the request.'
         : ' RAPTOR copy name.';
-  const form =
-    item.form === 'unreadable'
-      ? ' Could not read the form.'
-      : item.form === 'email-differs'
-        ? ' The Official Email on the form does not match the request.'
-        : item.form === 'no-email'
-          ? ' The form has no Official Email.'
-          : '';
+  const form = item.form === 'unreadable' ? ' Could not read the form.' : '';
   return `${who}${how}${form}`;
 }

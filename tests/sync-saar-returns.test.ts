@@ -108,7 +108,7 @@ test('a copy whose form could not be read stays with SAAR Requests, marked unrea
   assert.equal(read.get(file.path.toUpperCase())?.form, 'email-matches');
 });
 
-test('the same bytes as a stored copy match only files Sync would otherwise offer for REWORK', () => {
+test('without hashOnly, the same bytes as a stored copy match only misnamed or refused files', () => {
   const stored = request('r1', 'jane.doe@example.test', {
       copies: [
         {
@@ -150,7 +150,7 @@ test('matching reads nothing: no file, share, launcher or template request is ma
   // Sync passes only the in-memory digests and the template names SAAR Requests already read.
   assert.match(
     page,
-    /syncSaarReturns\(\{evidence:scanResult\.evidence,rejected:scanResult\.rejected,requests:sourceSystem\.saarRequests\?\?\[\],templateNames:heldSaarTemplateNames\(sourceSystem\.id\),rootName:h\.name,digest:item=>syncDigests\.current\.find\(item\),inSaarArchive:insidePermanentSaarArchive,formsChecked:isPortableRoot\(h\)\}\)/
+    /syncSaarReturns\(\{hashOnly,evidence:scanResult\.evidence,rejected:scanResult\.rejected,requests:sourceSystem\.saarRequests\?\?\[\],templateNames:heldSaarTemplateNames\(sourceSystem\.id\),rootName:h\.name,digest:item=>syncDigests\.current\.find\(item\),inSaarArchive:insidePermanentSaarArchive,formsChecked:isPortableRoot\(h\)\}\)/
   );
 });
 
@@ -171,8 +171,70 @@ test('Sync keeps matched files out of REWORK, ARCHIVE, the Document Renamer and 
     /entry\.target\.toUpperCase\(\)!==entry\.item\.filename\.toUpperCase\(\)&&!saarReturns\.has\(scanPathKey\(entry\.item\.path\)\)/
   );
   // Matches are worked out again after Sync's rescans, before the REWORK list is built.
-  assert.match(page, /saarReturns=saarReturnsNow\(\);const notSaarReturn=/);
+  // ...with correctly named SAARs headed for REWORK (failed form read or email admission) checked by hash.
+  assert.match(
+    page,
+    /saarReturns=saarReturnsNow\(newUserCorrections\.flatMap\(item=>\(insideOrganizationRework\(item\.evidence\.path\)\?\[\]:\[item\.evidence\]\)\)\);const notSaarReturn=/
+  );
   assert.match(page, /saarRequestReturns\.length\|\|/);
+});
+
+test('Sync never moves a matched file to the SAAR Archive as a flattened SAAR', () => {
+  assert.match(
+    page,
+    /activeSaarEvidence=scanResult\.evidence\.filter\(item=>!item\.encryptedPdf&&!insidePermanentSaarArchive\(item\.path\)&&!saarReturns\.has\(scanPathKey\(item\.path\)\)&&requiresSaarFormClassification\(item\.filename\)/
+  );
+  // The flattened-SAAR archive step runs only over activeSaarEvidence.
+  assert.match(page, /archiveFlattenedSaars\(h,activeSaarEvidence,/);
+  // A flattened (not fillable) copy under a copy name stays with SAAR Requests, as "not read", not REWORK.
+  const file = at('Doe_Jane_(ABC)_SAAR_copy_03.pdf'),
+    returns = run([file], [request('r1', 'jane.doe@example.test')], {
+      [file.path]: digest({saarFields: {fillable: false}})
+    }),
+    row = returns.get(file.path.toUpperCase());
+  assert.equal(row?.form, 'not-read');
+  assert.equal(row && syncSaarReturnDetail(row), 'SAAR request for Doe, Jane (ABC). RAPTOR copy name.');
+});
+
+test("a readable copy-named form with no email, or another person's email, stays REWORK", () => {
+  const file = at('Doe_Jane_(ABC)_SAAR_copy_03.pdf'),
+    requests = [request('r1', 'jane.doe@example.test')];
+  for (const email of [undefined, 'rick.roe@example.test'])
+    assert.equal(
+      run([file], requests, {[file.path]: digest({saarFields: {fillable: true, email}})}).size,
+      0,
+      String(email)
+    );
+});
+
+test('a correctly named SAAR headed for REWORK leaves it only when its bytes equal a stored copy', () => {
+  const stored = request('r1', 'jane.doe@example.test', {
+      copies: [
+        {
+          filename: '02.pdf',
+          sha256: sha('b'),
+          received: '2026-12-02',
+          receivedBy: 'Synthetic Operator',
+          signedStages: []
+        }
+      ]
+    }),
+    same = at('Doe_Jane_(ABC)_GEN_SAAR_01DEC2026.pdf'),
+    other = at('Doe_Jane_(ABC)_GEN_SAAR_02DEC2026.pdf'),
+    returns = syncSaarReturns({
+      evidence: [same, other],
+      rejected: [],
+      requests: [stored],
+      templateNames: [],
+      rootName: 'Root',
+      digest: file =>
+        file.path === same.path ? digest({pdfSha256: sha('b')}) : digest({saarFields: {fillable: true, email: ''}}),
+      inSaarArchive: () => false,
+      formsChecked: true,
+      hashOnly: [same, other]
+    });
+  assert.deepEqual([...returns.keys()], [same.path.toUpperCase()]);
+  assert.equal(returns.get(same.path.toUpperCase())?.how, 'hash');
 });
 
 test('the review lists them unticked under "Belongs to an open SAAR request"; REWORK preselection is unchanged', () => {

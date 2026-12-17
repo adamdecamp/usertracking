@@ -40,6 +40,16 @@
       "person": {"last": "Doe", "first": "!!!", "organization": "ABC"},
       "copy": "08.pdf",
       "name": "Doe_X_(ABC)_SAAR_copy_08.pdf"
+    },
+    {
+      "person": {"last": "Doe", "first": "José", "organization": "ABC"},
+      "copy": "09.pdf",
+      "name": "Doe_Jos_(ABC)_SAAR_copy_09.pdf"
+    },
+    {
+      "person": {"last": "Doe", "first": "Mary Ann", "organization": "ABC\tEast"},
+      "copy": "10.pdf",
+      "name": "Doe_Mary_Ann_(ABC_East)_SAAR_copy_10.pdf"
     }
   ],
   "matches": {
@@ -53,6 +63,7 @@
       "REWORK_Doe_Jane_(ABC)_SAAR_copy_02.pdf",
       "REWORK_Doe_Jane_(ABC)_SAAR_copy_02_3.pdf",
       "Doe_Jane_(ABC)_SAAR_copy_02_R1a2b3c4d.pdf",
+      "Doe_Jane_(ABC)_SAAR_copy_02_2_R1a2b3c4d.pdf",
       "Organizations/ABC/Doe_Jane_(ABC)_SAAR_copy_11.pdf"
     ],
     "notRecognized": [
@@ -63,7 +74,11 @@
       "Doe_Janet_(ABC)_SAAR_copy_02.pdf",
       "Doe_Jane_(ABCD)_SAAR_copy_02.pdf",
       "Roe_Doe_Jane_(ABC)_SAAR_copy_02.pdf",
-      "Doe_Jane_(ABC)_SAAR_copy_.pdf"
+      "Doe_Jane_(ABC)_SAAR_copy_.pdf",
+      "Doe_Jane_(ABC)_SAAR_copy_02_2_R1a2b3c4d_3.pdf",
+      "Doe_Jane_(ABC)_SAAR_copy_02_R1a2b3c4d (1).pdf",
+      "Doe_Jane_(ABC)_SAAR_copy_٠٢.pdf",
+      "Doe_Jane_(ABC)_SAAR_copy_02_٢.pdf"
     ]
   }
 }

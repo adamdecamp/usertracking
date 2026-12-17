@@ -139,6 +139,8 @@ function isSavedSyncReview(saved: unknown, systemId: string, storageId: string):
     return false;
   if (!reviewArrays.every(key => Array.isArray(review[key])) || !reviewNumbers.every(key => count(review[key])))
     return false;
+  // Optional: reviews saved before files could be left for SAAR Requests do not have it.
+  if (review.saarRequestReturns !== undefined && !Array.isArray(review.saarRequestReturns)) return false;
   if (!items(review.syncRunIds).every(id => text(id, 100))) return false;
   if (
     items(review.systems).some(item => record(item)?.id !== systemId) ||

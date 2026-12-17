@@ -3438,8 +3438,9 @@ export default function Home() {
           reason: `Archive check failed: ${error.message}`
         });
       // Files that belong to an open SAAR request: never renamed, archived or offered for REWORK (no file is read for this).
-      const saarReturnsNow = () =>
+      const saarReturnsNow = (hashOnly: readonly ScannedEvidence[] = []) =>
         syncSaarReturns({
+          hashOnly,
           evidence: scanResult.evidence,
           rejected: scanResult.rejected,
           requests: sourceSystem.saarRequests ?? [],
@@ -3941,6 +3942,7 @@ export default function Home() {
           item =>
             !item.encryptedPdf &&
             !insidePermanentSaarArchive(item.path) &&
+            !saarReturns.has(scanPathKey(item.path)) &&
             requiresSaarFormClassification(item.filename) &&
             (legacyImport || !item.unchanged || insideOrganizationRework(item.path)) &&
             (!insideOrganizationRework(item.path) ||
@@ -4981,7 +4983,10 @@ export default function Home() {
         if (possibleMatches.length) item.possibleMatches = possibleMatches;
       }
       // Worked out again after Sync's rescans, so matched files stay out of ARCHIVE and every REWORK source.
-      saarReturns = saarReturnsNow();
+      // Correctly named SAARs headed for REWORK leave it only when their bytes equal a copy stored on an open request.
+      saarReturns = saarReturnsNow(
+        newUserCorrections.flatMap(item => (insideOrganizationRework(item.evidence.path) ? [] : [item.evidence]))
+      );
       const notSaarReturn = (candidate: {path: string}) => !saarReturns.has(scanPathKey(candidate.path));
       const correctionFilenames = new Set(newUserCorrections.map(item => item.evidence.filename)),
         evidenceFiles = files.filter(looksLikeEvidenceFilename),

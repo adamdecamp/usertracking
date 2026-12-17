@@ -27,10 +27,12 @@ export function saarCopyNamePrefix(person: Pick<SaarRequestPerson, 'last' | 'fir
 /**
  * What follows the prefix: the two-digit copy number, then optionally a second-copy suffix ("_2" from a batch draft, or
  * "(1)" / " (1)" when Outlook or Windows saves the file twice), then optionally a request token "_R…", then .pdf.
+ * Nothing may follow the request token. Digits are ASCII only ([0-9], not \d), so the launcher's .NET rebuild, where \d
+ * also matches other scripts' digits, follows the same rule.
  */
-const copySuffix = /^\d{2}(?:_\d{1,3}| ?\(\d{1,3}\))?(?:_R[A-Za-z0-9]{1,16})?(?:_\d{1,3}| ?\(\d{1,3}\))?\.pdf$/i;
+const copySuffix = /^[0-9]{2}(?:_[0-9]{1,3}| ?\([0-9]{1,3}\))?(?:_R[A-Za-z0-9]{1,16})?\.pdf$/i;
 /** A second-copy suffix on any other name, such as a blank form saved twice. */
-const savedTwice = /(?:_\d{1,3}| ?\(\d{1,3}\))(\.pdf)$/i;
+const savedTwice = /(?:_[0-9]{1,3}| ?\([0-9]{1,3}\))(\.pdf)$/i;
 const reworkPrefix = /^(?:REWORK[_ -])+/i;
 
 const basename = (value: string) => value.replaceAll('\\', '/').split('/').pop() ?? '';
@@ -66,7 +68,7 @@ export function matchesSaarTemplateName(filename: string, templateNames: readonl
 export type SaarReturnEvidence = {
   /** SHA-256 of the PDF, when this Sync's content check hashed it. */
   pdfSha256?: string | undefined;
-  /** True when the form fields were read; `email` is then the form's Official Email, if it has one. */
+  /** True when the fillable form's fields were read, and `email` is then the form's Official Email, if it has one. */
   formRead?: boolean | undefined;
   email?: string | undefined;
   /** True when the file could not be read: encrypted, damaged, or refused by the content check. */
@@ -80,8 +82,11 @@ export type SaarReturnEvidence = {
  *   that belongs to the request.
  */
 export type SaarReturnHow = 'hash' | 'copy-name' | 'blank-form';
-/** How the form's email compares with the request; `stored-copy` when the bytes are already on the request. */
-export type SaarReturnForm = 'stored-copy' | 'email-matches' | 'email-differs' | 'no-email' | 'not-read' | 'unreadable';
+/**
+ * How the form's email compares with the request; `stored-copy` when the bytes are already on the request. A form that
+ * was read but has no Official Email, or another person's, is not a match, so it never appears here.
+ */
+export type SaarReturnForm = 'stored-copy' | 'email-matches' | 'not-read' | 'unreadable';
 export type SaarReturnMatch = {
   /** More than one id means the file matches several requests; it still belongs to SAAR Requests, not REWORK. */
   requestIds: string[];
@@ -94,13 +99,18 @@ export type SaarReturnMatch = {
   addable: boolean;
 };
 
-function formCheck(requests: readonly SaarRequest[], ids: readonly string[], evidence: SaarReturnEvidence) {
+/** The form result for a copy-name match, or undefined when a read form's email is missing or belongs elsewhere. */
+function formCheck(
+  requests: readonly SaarRequest[],
+  ids: readonly string[],
+  evidence: SaarReturnEvidence
+): SaarReturnForm | undefined {
   if (evidence.unreadable) return 'unreadable';
   if (!evidence.formRead) return 'not-read';
   const email = lower(evidence.email ?? '');
-  if (!email) return 'no-email';
+  if (!email) return;
   const owner = openSaarRequestFor(requests, email);
-  return owner && ids.includes(owner.id) ? 'email-matches' : 'email-differs';
+  return owner && ids.includes(owner.id) ? 'email-matches' : undefined;
 }
 
 /**
@@ -123,7 +133,9 @@ export function saarRequestReturnMatch(
   }
   const named = open.filter(request => matchesSaarCopyName(filename, request)).map(request => request.id);
   if (named.length) {
+    // A readable form with no email, or another person's, is a mis-filled SAAR under a copy name: it stays REWORK.
     const form = formCheck(open, named, evidence);
+    if (!form) return;
     return {requestIds: named, how: 'copy-name', form, addable: named.length === 1 && form === 'email-matches'};
   }
   if (!matchesSaarTemplateName(filename, templateNames)) return;
