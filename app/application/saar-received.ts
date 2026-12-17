@@ -11,6 +11,7 @@ import type {SaarTemplateSet} from '../domain/saar-templates.ts';
 import type {UserRecord} from '../domain/tracker-models.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
 import {
+  assertNotOlderCopy,
   readSaarCopyForm,
   saarTemplateAudit,
   saarTemplateMessage,
@@ -42,7 +43,14 @@ export async function readReceivedSaar(
   templates: SaarTemplateSet,
   context: {users: readonly UserRecord[]; systemId: string; organizations: readonly string[]}
 ): Promise<ReceivedSaar> {
-  const {copy, form, map} = await readSaarCopyForm(bytes, templates);
+  return receivedSaarFromForm(await readSaarCopyForm(bytes, templates), context);
+}
+
+/** The received SAAR from a form already read, so a caller that has read it does not read the PDF again. */
+export function receivedSaarFromForm(
+  {copy, form, map}: Pick<Awaited<ReturnType<typeof readSaarCopyForm>>, 'copy' | 'form' | 'map'>,
+  context: {users: readonly UserRecord[]; systemId: string; organizations: readonly string[]}
+): ReceivedSaar {
   if (!copy.email)
     throw new Error(
       'RAPTOR could not read the official email address on this SAAR. Check that it is the filled-in form, not a scan or a flattened copy.'
@@ -103,6 +111,7 @@ export async function startFromReceivedSaar(
     throw new Error(
       `This SAAR is for ${received.copy.email}, not ${request.person.email}. Keep the official email the form shows.`
     );
+  assertNotOlderCopy(request, received.copy);
   const stored = await storeSaarCopy(send, request, received.copy.bytes),
     next = withReturnedSaarCopy(request, stored, received.copy, context.now, context.actor);
   const signed =
