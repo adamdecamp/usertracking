@@ -1356,6 +1356,12 @@ internal sealed partial class TrackerContext : ApplicationContext
                         );
                     else if (action == "saar-copy-cleanup" && parts[0] == "POST")
                         response = storage.RemoveEndedSaarCopies(systemId);
+                    else if (action.StartsWith("new-saar-", StringComparison.Ordinal))
+                    {
+                        response = await NewSaarRoute(stream, systemId, action, parts[0], target, requestBody);
+                        if (response == null)
+                            return;
+                    }
                     else if (action == "report" && parts[0] == "POST")
                         response = storage.StoreReport(systemId, QueryValue(target, "filename"), requestBody);
                     else if (action == "error-report" && parts[0] == "POST")

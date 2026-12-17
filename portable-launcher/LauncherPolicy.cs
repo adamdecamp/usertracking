@@ -106,7 +106,8 @@ internal static class LauncherPolicy
     }
 
     // Each of these handlers reads and writes only the per-user local copy (records, Commit preflight, Sync
-    // checkpoint, saved results, organization folders). Add an action here only after checking the same.
+    // checkpoint, saved results, organization folders, the New SAARs folder and its handled area). Add an action
+    // here only after checking the same.
     internal static bool StorageActionWritesOnlyLocalCopy(string action, string method)
     {
         action = action ?? "";
@@ -117,7 +118,14 @@ internal static class LauncherPolicy
                 || String.Equals(action, "workspace-status", StringComparison.Ordinal)
                 || String.Equals(action, "sync-job", StringComparison.Ordinal)
                 || String.Equals(action, "last-results", StringComparison.Ordinal)
-                || String.Equals(action, "organizations", StringComparison.Ordinal);
+                || String.Equals(action, "organizations", StringComparison.Ordinal)
+                || String.Equals(action, "new-saar-open", StringComparison.Ordinal)
+                || String.Equals(action, "new-saar-handle", StringComparison.Ordinal)
+                || String.Equals(action, "new-saar-restore", StringComparison.Ordinal);
+        // The New SAARs reads need the lease (they show local, uncommitted files) but read nothing shared.
+        if (String.Equals(method, "GET", StringComparison.Ordinal))
+            return String.Equals(action, "new-saar-list", StringComparison.Ordinal)
+                || String.Equals(action, "new-saar-file", StringComparison.Ordinal);
         return delete
             && (
                 String.Equals(action, "sync-job", StringComparison.Ordinal)
@@ -259,6 +267,8 @@ internal static class LauncherPolicy
             return 40L * MiB;
         if (action == "saar-copy")
             return 26L * MiB;
+        if (action == "new-saar-open" || action == "new-saar-handle" || action == "new-saar-restore")
+            return 4L * KiB;
         if (action == "renamer-queue")
             return 20L * MiB;
         if (action == "restore-active")
