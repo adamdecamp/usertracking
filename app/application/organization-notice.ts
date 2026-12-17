@@ -11,6 +11,7 @@ import {
 } from '../notification-utils.ts';
 import {organizationCsv, systemDate} from './organization-share-email.ts';
 import {applicationVersion} from '../version.ts';
+import {isInProgressUser} from '../domain/user-account-status.ts';
 
 /** One user in an Organization Notice and the requirements the notice is about. */
 export type OrganizationNoticeEntry = {user: UserRecord; issues: NotificationIssue[]};
@@ -47,9 +48,13 @@ export function organizationNoticeFilename(
   return `Organization-Notice_${filePart(input.organization, 60)}_${day}_${filePart(input.noticeId, 16)}.pdf`;
 }
 
-/** Entries sorted by name, each with its requirements de-duplicated; users with none are left out. */
+/**
+ * Entries sorted by name, each with its requirements de-duplicated; users with none are left out. In Progress users
+ * (accounts still being created through an open SAAR request) are always left out: a notice is group mail.
+ */
 export function organizationNoticeEntries(entries: readonly OrganizationNoticeEntry[]) {
   return entries
+    .filter(entry => !isInProgressUser(entry.user))
     .map(entry => ({user: entry.user, issues: unique(entry.issues)}))
     .filter(entry => entry.issues.length)
     .sort(

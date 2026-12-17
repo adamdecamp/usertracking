@@ -23,7 +23,7 @@ import {StatusLine} from './StatusLine';
 
 type DraftRequest = (action: 'outlook-draft', init?: RequestInit) => Promise<Response>;
 
-/** One BCC-only Outlook draft per safe-size batch of every enabled user in one information system. */
+/** One BCC-only Outlook draft per safe-size batch of every active user (not In Progress) in one information system. */
 export function AllUsersEmail({
   systems,
   users,
@@ -108,9 +108,9 @@ export function AllUsersEmail({
     <section className="outlook-intake" aria-label="Email All Active Users">
       <h3>Email All Active Users</h3>
       <p className="hint">
-        Prepares Outlook drafts to every enabled user of {system.name}. Every address goes in BCC, so recipients never
-        see each other, and large lists are split into batches of up to 40. Each batch is audited, and you review and
-        send every draft yourself.
+        Prepares Outlook drafts to every active user of {system.name}; users whose account is still In Progress are left
+        out. Every address goes in BCC, so recipients never see each other, and large lists are split into batches of up
+        to 40. Each batch is audited, and you review and send every draft yourself.
         {grouped.length
           ? ` ${grouped.join(', ')} asked that ${grouped.length === 1 ? 'its' : 'their'} users not be emailed directly, so ${grouped.length === 1 ? 'its group email gets' : 'their group emails get'} the message once instead.`
           : ''}

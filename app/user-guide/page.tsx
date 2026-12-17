@@ -274,6 +274,13 @@ export default function Guide() {
             open item is under an active exception.
           </li>
           <li>
+            For an <b>In Progress</b> user (an account still being created through an open SAAR request), the record
+            shows an <b>In Progress</b> pill. <b>What to Do Next</b> starts with who the request waits on and leaves the
+            SAAR out of the items and the draft, so you can collect the other documents meanwhile. If the user&apos;s
+            organization is emailed as a group, no draft is offered, because organization notices leave In Progress
+            users out. <b>Account Changes</b> shows <b>Open SAAR Requests</b> in place of <b>Disable User</b>.
+          </li>
+          <li>
             A User Record shows the contacts for that user&apos;s Organization, so you can email or call them while
             working the record.
           </li>
@@ -1092,7 +1099,8 @@ export default function Guide() {
             those organizations already chosen.
           </li>
           <li>
-            <b>Download CSV</b> saves one row per active user in those organizations, with Compliance first.
+            <b>Download CSV</b> saves one row per active user in those organizations, with Compliance first. In Progress
+            users are left out of the CSV and the Status File, and the window says how many.
           </li>
           <li>
             <b>Create Status File</b> opens the Organization Status File for the one selected organization.
@@ -1117,7 +1125,10 @@ export default function Guide() {
             Select the organizations and the reporting date. <b>Select All</b> and <b>Clear</b> check or uncheck every
             organization.
           </li>
-          <li>Disabled users are excluded.</li>
+          <li>
+            Disabled users are excluded. In Progress users are not in any figure; when the selected organizations have
+            any, the summary shows one line, <i>In Progress (account pending): N</i>.
+          </li>
           <li>
             The PDF includes report identity, UTC time, operator, versions, scope, totals, aging, exceptions, and
             required breakdowns. Its summary counts <b>Not Compliant Users</b> and, among them,{' '}
@@ -1204,7 +1215,10 @@ export default function Guide() {
             Select one organization. Its ISSO email is filled in from Organization Contacts when one is recorded; you
             can change it.
           </li>
-          <li>Include disabled users in the status file.</li>
+          <li>
+            Include disabled users in the status file. In Progress users are never included, and the window says how
+            many were left out.
+          </li>
           <li>Use passphrase encryption for transport outside the protected system folder.</li>
           <li>
             An unencrypted status file is checked for file damage only; anyone could edit it and recompute its checksum.
@@ -1285,8 +1299,10 @@ export default function Guide() {
         <p>
           In <b>Contact Individual Users</b>, below the batches, <b>Email Each User All Outstanding Requirements</b>{' '}
           lists every enabled user, in the selected organization, who has a requirement that is missing, overdue, or due
-          within 30 days. Each user gets one Outlook draft covering all of those requirements, the same draft{' '}
-          <b>Prepare Outlook Draft</b> makes in their User Record, with any forms they need attached.
+          within 30 days. In Progress users are listed too, marked In Progress, for their other requirements; the SAAR
+          is left out because their open SAAR request covers it. Each user gets one Outlook draft covering all of those
+          requirements, the same draft <b>Prepare Outlook Draft</b> makes in their User Record, with any forms they need
+          attached.
         </p>
         <ul>
           <li>
@@ -1296,14 +1312,16 @@ export default function Guide() {
           <li>Each draft is audited and recorded in the User Record as a contact attempt.</li>
           <li>
             Missing or overdue requirements under an active exception are left out. Users whose organization is emailed
-            as a group are left out because its Organization Notice covers them, and users without a valid Official
-            Email are counted but not emailed.
+            as a group are left out because its Organization Notice covers them (organization notices leave In Progress
+            users out, so an In Progress user there is not emailed), and users without a valid Official Email are
+            counted but not emailed.
           </li>
         </ul>
         <h3>Email All Active Users</h3>
         <p>
           In <b>Contact Users</b>, <b>Contact All Users</b> shows <b>Email All Active Users</b>, which prepares a
-          general message to every enabled user of the selected information system, such as a maintenance notice.
+          general message to every active user of the selected information system, such as a maintenance notice. In
+          Progress users are left out, as they are from document notifications, BCC batches, and organization notices.
         </p>
         <ol>
           <li>

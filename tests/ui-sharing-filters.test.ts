@@ -101,13 +101,13 @@ test('Share with Organizations replaces the status-file button and opens each fo
   );
   assert.match(
     share,
-    /const active=users\.filter\(user=>!user\.disabled\)/,
-    'the shared CSV covers active users, like the dashboard'
+    /const active=users\.filter\(hasActiveAccount\)/,
+    'the shared CSV covers active users (not In Progress), like the dashboard'
   );
   assert.match(share, /organizationCsv\(system,active,chosen,asOf\)/);
   assert.match(
     readSource(new URL('../app/application/organization-share-email.ts', import.meta.url), 'utf8'),
-    /filteredDirectoryCsvRows\(activeUsers\.filter\(user=>!user\.disabled&&organizations\.includes\(user\.organization\)\),system,asOf\)/,
+    /filteredDirectoryCsvRows\(activeUsers\.filter\(user=>hasActiveAccount\(user\)&&organizations\.includes\(user\.organization\)\),system,asOf\)/,
     'the CSV holds the chosen organizations’ active users'
   );
   assert.match(share, /services\.audit\(`EXPORT ORGANIZATION COMPLIANCE CSV:/, 'the CSV export is audited');
