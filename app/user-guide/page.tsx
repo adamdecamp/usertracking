@@ -407,6 +407,12 @@ export default function Guide() {
           completed SAAR.
         </p>
         <p>
+          With Full Access, choose a person&apos;s name to open that request beside the list: who it is for, what it
+          waits on, one button for the next step, and every copy and email in time order. <b>Back to Overview</b>{' '}
+          returns to the overview, which shows how many requests wait on each signature, the account creation drafts and{' '}
+          <b>Check Filed SAARs</b>.
+        </p>
+        <p>
           Beside each SAAR <b>To</b> or <b>Account Creator Email</b> field, <b>Organization contacts</b> lists that
           organization&apos;s group emails, distribution lists and other contacts with an email address; choosing one
           fills in the field, which you can still edit. The list is not shown for an organization with no contact email
@@ -437,17 +443,20 @@ export default function Guide() {
             are left out with the reason.
           </li>
           <li>
-            <b>Email each signer.</b> Each open request has a <b>Draft Email</b> button named for the signature it asks
-            for, such as <b>Draft Email for Supervisor / Sponsor signature</b>. It queues an Outlook draft with the form
-            attached; review and send it from Outlook. A second email for the same signature is a <b>Draft Follow-up</b>
-            .
+            <b>Email each signer.</b> A request that needs an email shows a <b>Draft Email</b> button named for the
+            signature it asks for, such as <b>Draft Email for Supervisor / Sponsor signature</b>. It queues an Outlook
+            draft with the form attached; review and send it from Outlook. Once an email has gone out, the next step is{' '}
+            <b>Add Signed Copy</b>, and after three days without a reply it is <b>Draft Follow-up</b>. To email another
+            signature than the one the request waits on, use <b>Email a different signature</b>.
           </li>
           <li>
             <b>Send for account creation.</b> Once every approval is signed, <b>Ready for Account Creation</b> groups
             the requests by who creates the account: your System Administrator contact, or the delegated
             organization&apos;s <b>Account Creator Email</b>. Each group is one Outlook draft with its SAARs attached,
             up to 25 SAARs or about 20 MB per draft so the message stays sendable; a larger group gets more than one
-            draft. Choose <b>Draft Email</b> beside the group, then review and send it from Outlook.
+            draft. Choose <b>Draft Email</b> beside the group in the overview, or the same draft from any of its
+            requests, then review and send it from Outlook. Changing its <b>To</b> changes it for every SAAR in that
+            draft.
           </li>
           <li>
             <b>Follow up.</b> When no completed SAAR has come back for three days since the last email,{' '}
@@ -467,8 +476,8 @@ export default function Guide() {
             chosen; saving returns to SAAR Requests and closes the request. <b>Close Out</b> closes a request whose SAAR
             was filed another way. Once a request is closed or cancelled, the copies RAPTOR kept while it was in
             progress are removed from <code>System\SAAR In Progress</code> by the next Commit after it ends (copies
-            added in the last hour wait for a later Commit); the filed SAAR is the record. A cancelled request cannot be
-            reopened.
+            added in the last hour wait for a later Commit); the filed SAAR is the record. <b>Cancel Request</b>, at the
+            bottom of a request, asks for a reason first; a cancelled request cannot be reopened.
           </li>
           <li>
             <b>Where copies wait.</b> Each copy you add or start a request from is kept in your local copy, so adding

@@ -750,7 +750,7 @@ test('every read path uses the matched template; Read-Only Access sees the templ
   const read = (path: string) => readSource(new URL(path, import.meta.url), 'utf8');
   const setup = read('../app/components/SaarFormSetup.tsx'),
     list = read('../app/components/SaarRequests.tsx'),
-    actions = read('../app/components/SaarRequestActions.tsx'),
+    actions = read('../app/components/SaarRequestPanel.tsx'),
     routing = read('../app/application/saar-routing.ts');
   assert.match(setup, /\{canWrite&&request&&<>/, 'Add Blank DD 2875 is for Full Access only');
   assert.match(

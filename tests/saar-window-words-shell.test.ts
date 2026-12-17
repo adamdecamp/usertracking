@@ -7,7 +7,7 @@ import {readSource} from './support/read-source.ts';
 const read = (path: string) => readSource(new URL(path, import.meta.url), 'utf8'),
   component = (name: string) => read(`../app/components/${name}`),
   list = component('SaarRequests.tsx'),
-  actions = component('SaarRequestActions.tsx'),
+  actions = component('SaarRequestPanel.tsx'),
   drafts = component('SaarAccountCreationDrafts.tsx'),
   intake = component('SaarBatchIntake.tsx'),
   css = read('../app/globals.css').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -16,7 +16,7 @@ test('the SAAR buttons say what they do with one signed PDF, and the old names a
   assert.match(list, />Start from Signed SAARs…<\/button>/);
   assert.match(list, />Add Signed Copies…<\/button>/);
   assert.match(actions, /\{busy==='copy'\?'Adding…':'Add Signed Copy…'\}/);
-  assert.match(list, /\?'File on User Record…':'Add User and File SAAR…'/);
+  assert.match(actions, /\?'File on User Record…':'Add User and File SAAR…'/);
   for (const source of [list, actions, drafts, intake])
     assert.doesNotMatch(
       source,
@@ -27,9 +27,9 @@ test('the SAAR buttons say what they do with one signed PDF, and the old names a
     actions,
     /:`\$\{followUp\?'Draft Follow-up':'Draft Email'\} for \$\{saarStageLabels\[stage\]\} signature`/
   );
-  assert.match(actions, /\{busy==='draft'\?'Preparing…':draftLabel\}/);
+  assert.match(actions, /\{busy==='draft'\?'Preparing…':draftLabel\(stage,followUp\)\}/);
   assert.match(drafts, /`\$\{followUp\?'Draft Follow-up':'Draft Email'\} \(\$\{batch\.requests\.length\} SAAR/);
-  assert.match(actions, /Open copy \{copy\.filename\}/);
+  assert.match(actions, /aria-label=\{`Open copy \$\{item\.copy\}`\}/);
   // The last email line names its stage, because the Stage select can point at another one.
   assert.match(
     actions,
@@ -59,10 +59,10 @@ test('the messages say what happened and what comes next, without promising more
   assert.doesNotMatch(list, /;setMessage\(`(?:Added|Started) \$\{(?:added|started)\}/);
   // Copies are removed by a best-effort cleanup after the request ends, so the warning says "later".
   assert.match(
-    list,
+    actions,
     /it cannot be reopened\. Its in-progress copies are removed later from <code>System\\SAAR In Progress<\/code>/
   );
-  assert.match(list, /aria-describedby="saar-cancel-effect"/);
+  assert.match(actions, /aria-describedby="saar-cancel-effect"/);
   assert.match(list, /<span id="saar-still-needed">Still needed:<\/span><ul aria-labelledby="saar-still-needed">/);
   // A signed SAAR with every mapped signature, or none mapped, still reads correctly.
   assert.match(list, /\|\|'nothing mapped'\}/);
@@ -97,7 +97,7 @@ test('a missing form and a form that could not be read are told apart, and loadi
   );
   assert.match(list, /'Reading the DD 2875 form…'/);
   assert.match(list, /DD 2875 form problems \(fix in System Tools &gt; DD 2875 Form\):/);
-  assert.match(actions, /disabled=\{!!busy\|\|formMissing\|\|!to\.trim\(\)\}/);
+  assert.match(actions, /disabled=\{off\|\|formMissing\|\|!to\.trim\(\)\}/);
 });
 
 test('Follow Up shows only once an email has gone out, in the list and in the summary', () => {
@@ -141,7 +141,7 @@ test('the window shell: wider, no eyebrow or intro, one result line per region w
   for (const early of [
     /if\(!evidence\)\{clearResult\(\);setError\('File the completed SAAR on the user record first\.'\);return\}/,
     /catch\(caught\)\{clearResult\(\);setError\(failure\(caught,'The SAAR request could not be closed\.'\)\);return\}/,
-    /catch\(caught\)\{clearResult\(\);setError\(failure\(caught,'The SAAR request could not be cancelled\.'\)\);return\}/
+    /catch\(caught\)\{clearResult\(\);setError\(failure\(caught,'The SAAR request could not be cancelled\.'\)\);return false\}/
   ])
     assert.match(list, early);
   assert.match(
@@ -154,8 +154,9 @@ test('the SAAR classes have rules, drawn with the colour tokens so dark mode fol
   for (const rule of [
     /\.saar-request-start,\.saar-batch-intake,\.saar-account-creation,\.saar-queue\{margin-top:16px;padding-top:12px;border-top:1px solid var\(--rule\)\}/,
     /\.saar-follow-up\{color:var\(--due\);font-weight:700\}/,
-    /\.saar-request-route>td\{padding-top:0;border-bottom:1px solid var\(--rule\)\}/,
-    /\.saar-request-actions \.directory-actions\{/,
+    /\.saar-panel\{position:sticky;top:0;max-height:calc\(90vh-56px\);overflow-y:auto;padding:2px 4px 2px 20px;border-left:1px solid var\(--rule\)\}/,
+    /\.saar-panel-section\{margin-top:12px;padding-top:12px;border-top:1px solid var\(--rule\)\}/,
+    /\.saar-request-table tr\.selected>th\{box-shadow:inset 3px 0 0 var\(--action\)\}/,
     /\.saar-batch-outcomes\{/
   ])
     assert.match(css, rule);
