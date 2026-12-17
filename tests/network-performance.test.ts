@@ -452,3 +452,14 @@ test('publication receipts are sharded per organization and file hashes stream w
   assert.match(storage, /FileHashWithRetry[\s\S]*?Sha256Stream/);
   assert.match(storage, /hashCache\.Container/);
 });
+
+test('a committed-Document read parses the local evidence map once', () => {
+  const reads = readSource(new URL('../portable-launcher/PortableCommittedEvidenceReads.cs', import.meta.url), 'utf8');
+  const start = reads.indexOf('private string ResolveEvidenceReadPath(');
+  const readPath = reads.slice(start, reads.indexOf('return local; }', start));
+  assert.equal(readPath.match(/ReadLocalEvidenceMap\(/g)?.length, 1);
+  assert.match(readPath, /ResolveEvidencePathFromMap\(systemId, relative, records, out evidenceRoot\)/);
+  assert.match(readPath, /CommittedLocalEvidenceCopy\(systemId, relative, records\)/);
+  assert.equal(reads.match(/ReadLocalEvidenceMap\(/g)?.length, 1);
+  assert.match(storage, /private string ResolveEvidencePathFromMap\([\s\S]*?records,\s*out string evidenceRoot/);
+});
