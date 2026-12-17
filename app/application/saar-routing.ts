@@ -23,7 +23,7 @@ import {
 } from '../domain/saar-templates.ts';
 import {decodeOperationReceipt} from '../infrastructure/portable-contracts.ts';
 import {decodeJsonResponse} from '../infrastructure/runtime-decoders.ts';
-import {readSaarFormFields, readSaarSignatureFields, type SaarFormFields} from '../saar-form-utils.ts';
+import {readSaarSignatureFields, type SaarFormFields} from '../saar-form-utils.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
 
 const lower = (value: string) => value.trim().toLowerCase();
@@ -169,8 +169,8 @@ export type ReturnedSaarCopy = {
   email?: string;
   /** The signature map of the template this copy matched; its stages are read with it. */
   map: SaarFieldMap;
-  /** The matched template. */
-  template: {id: string; label: string; filename: string};
+  /** The matched template, with the SHA-256 of its blank PDF. */
+  template: {id: string; label: string; filename: string; sha256: string};
   /** True when the system keeps more than one template, so confirmations name the one used. */
   severalTemplates: boolean;
 };
@@ -217,7 +217,9 @@ export async function readSaarCopyForm(
   if (!bytes.length || bytes.length > 25 * 1024 * 1024) throw new Error('Choose a signed SAAR PDF of up to 25 MB.');
   if (!templates.templates.length)
     throw new Error("Set up this system's DD 2875 form in System Tools > DD 2875 Form first.");
-  const fields = await readSaarSignatureFields(bytes),
+  // Both reads run in the background PDF reader, so a batch of copies does not freeze the window.
+  const read = await (await import('../pdf-check-client.ts')).readSaarCopyFieldsOffThread(bytes),
+    fields = read.signatures,
     names = fields.map(field => field.name),
     match = matchSaarTemplate(names, templates.templates, templates.defaultId);
   if ('problem' in match) {
@@ -232,8 +234,7 @@ export async function readSaarCopyForm(
     );
   }
   const {template} = match,
-    // Only the person and email are needed here, so the printed Part IV labels are not read.
-    form = await readSaarFormFields(bytes, {partIvLabels: false}).catch(() => undefined),
+    {form} = read,
     email = form?.email?.trim().toLowerCase();
   return {
     copy: {
@@ -242,7 +243,12 @@ export async function readSaarCopyForm(
       formFieldOrder: names,
       ...(email ? {email} : {}),
       map: template.map,
-      template: {id: template.id, label: saarTemplateLabel(template), filename: template.filename},
+      template: {
+        id: template.id,
+        label: saarTemplateLabel(template),
+        filename: template.filename,
+        sha256: template.sha256
+      },
       severalTemplates: templates.templates.length > 1
     },
     ...(form ? {form} : {}),
@@ -275,7 +281,9 @@ export function withReturnedSaarCopy(
         receivedBy: by,
         signedStages,
         ...(ingested ? {evidence: ingested.evidence} : {}),
-        ...(copy.size !== undefined ? {size: copy.size} : {})
+        ...(copy.size !== undefined ? {size: copy.size} : {}),
+        matchedTemplateId: read.template.id,
+        matchedTemplateSha256: read.template.sha256
       }
     ],
     stage,
@@ -327,8 +335,10 @@ let copyReads: Promise<void> = Promise.resolve();
 
 /**
  * The template a request is on: the one its latest stored copy matches, or the default when no copy has come back.
- * With only one template stored that template is the answer, and no copy is read. Undefined when the copy cannot be
- * read or matches no single template.
+ * With only one template stored that template is the answer, and no copy is read. A copy that recorded the template it
+ * matched, with that template's SHA-256, is not read either while the template still has that SHA-256; after a Replace
+ * (or on a copy that recorded no SHA-256) the copy is read again. Undefined when the copy cannot be read or matches no
+ * single template.
  */
 export async function requestSaarTemplate(
   send: SaarFormRequest,
@@ -338,6 +348,10 @@ export async function requestSaarTemplate(
   const latest = request.copies.at(-1);
   if (templates.templates.length === 1) return templates.templates[0];
   if (!latest) return defaultSaarTemplate(templates);
+  const recorded = templates.templates.find(
+    template => template.id === latest.matchedTemplateId && template.sha256 === latest.matchedTemplateSha256
+  );
+  if (recorded) return recorded;
   const key = `${latest.sha256}|${templates.templates.map(item => `${item.id}:${item.sha256}`).join(',')}`;
   if (!requestTemplates.has(key)) {
     let pending = pendingRequestTemplates.get(key);

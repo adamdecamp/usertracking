@@ -1,5 +1,5 @@
 import {inspectEvidenceBytes, validateReadableOrStrictEncryptedEvidence} from './evidence-validation.ts';
-import type {SaarFormFields} from './saar-form-utils.ts';
+import type {SaarFormFields, SaarSignatureField} from './saar-form-utils.ts';
 
 /** CPU-heavy PDF work that runs in a background worker so Sync does not freeze the page. */
 export type PdfCheckRequest =
@@ -14,7 +14,10 @@ export type PdfCheckRequest =
       requireSignature?: boolean;
       readSaarFields?: boolean;
     }
-  | {id: number; op: 'saar-fields'; bytes: Uint8Array};
+  | {id: number; op: 'saar-fields'; bytes: Uint8Array}
+  | {id: number; op: 'saar-copy-fields'; bytes: Uint8Array};
+/** A returned SAAR copy's signature fields and, when they can be read, its person fields. */
+export type SaarCopyFields = {signatures: SaarSignatureField[]; form?: SaarFormFields};
 export type PdfCheckResponse =
   {id: number; ok: true; value: unknown} | {id: number; ok: false; name: string; message: string};
 export type PdfCheckWork = PdfCheckRequest extends infer R ? (R extends {id: number} ? Omit<R, 'id'> : never) : never;
@@ -46,7 +49,7 @@ export async function sha256Digest(value: Uint8Array) {
 }
 
 /** Runs one request in the current thread. The worker uses it, and so does the page when no worker can start. */
-export async function runPdfCheck(request: PdfCheckWork): Promise<EvidenceCheck | SaarFormFields> {
+export async function runPdfCheck(request: PdfCheckWork): Promise<EvidenceCheck | SaarFormFields | SaarCopyFields> {
   if (request.op === 'check-evidence') {
     const inspected = inspectEvidenceBytes(request.filename, request.bytes);
     const encryptedPdf = await validateReadableOrStrictEncryptedEvidence(
@@ -71,6 +74,15 @@ export async function runPdfCheck(request: PdfCheckWork): Promise<EvidenceCheck 
     return {encryptedPdf, containerSha256, pdfSha256, pdfName: inspected.pdfName, ...(saarFields ? {saarFields} : {})};
   }
   if (request.op === 'saar-fields') return (await import('./saar-form-utils.ts')).readSaarFormFields(request.bytes);
+  if (request.op === 'saar-copy-fields') {
+    const {readSaarSignatureFields, readSaarFormFields} = await import('./saar-form-utils.ts');
+    const signatures = await readSaarSignatureFields(request.bytes),
+      // Only the person and email are needed, so the printed Part IV labels are not read; a form whose person fields
+      // cannot be read still has its signatures read.
+      form = await readSaarFormFields(request.bytes, {partIvLabels: false}).catch(() => undefined);
+    const copy: SaarCopyFields = {signatures, ...(form ? {form} : {})};
+    return copy;
+  }
   throw new Error('Unknown PDF check request.');
 }
 
