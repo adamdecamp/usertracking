@@ -13,6 +13,7 @@ import {
 import {saarDisplayStatus} from './user-requirements.ts';
 import {accountStateLabel, isInProgressUser} from './domain/user-account-status.ts';
 import {complianceLabels, userComplianceLabel, userIsOnlyUnderException} from './application/user-compliance.ts';
+import {saarInProgressFor} from './application/in-progress-users.ts';
 
 function safeCsv(value: string) {
   // One line per cell, like oneLineText, but whole: that helper caps text at 500 characters for messages, and an
@@ -107,6 +108,12 @@ export {complianceLabels as csvCompliance} from './application/user-compliance.t
 
 /** One requirement's plain-language status for the directory export, and whether it counts as met. */
 function requirementCell(user: UserRecord, kind: string, asOf: Date) {
+  // An In Progress user's SAAR reads as in the directory row: In Progress (still needed) until a Current SAAR is
+  // filed, then Present (awaiting Close Out), whether or not that SAAR is due soon.
+  if (kind === 'SAAR' && isInProgressUser(user)) {
+    const inProgress = saarInProgressFor(user, asOf);
+    return {met: !inProgress, text: saarDisplayStatus(user, kind, inProgress ? 'Missing' : 'Current')};
+  }
   const status = directoryStatusFor(user, kind, asOf),
     exception = user.disabled ? undefined : gapExceptionFor(user, kind, asOf);
   const overdueDays = status === 'Overdue' ? daysOverdueFor(user, kind, asOf) : 0,

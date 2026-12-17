@@ -127,7 +127,7 @@ test('the figures list their users in the directory and bring it into view', () 
     assert.match(page, new RegExp(`onClick=\\{\\(\\)=>showStatus\\('${state}'\\)\\}`));
   assert.match(
     page,
-    /function showStatus\(state:NotificationState\)\{resetFilters\(\);setStatusFilter\(state\);revealDirectory\(\)\}/
+    /function showStatus\(state:NotificationState\)\{resetFilters\(\);setAccountFilter\(activeOnlyAccountFilter\);setStatusFilter\(state\);revealDirectory\(\)\}/
   );
   assert.match(
     page,

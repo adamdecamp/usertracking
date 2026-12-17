@@ -11,7 +11,12 @@ import {
 import {resolveSyncProvenanceEvidence} from './provenance-utils.ts';
 import {normalizePrivilegedTypes} from './privileged-type-utils.ts';
 import type {ComplianceException} from './domain/tracker-models.ts';
-import {accountStateLabel, type UserAccountStatus} from './domain/user-account-status.ts';
+import {
+  accountStateLabel,
+  accountStatesText,
+  mixesEnabledAndDisabled,
+  type UserAccountStatus
+} from './domain/user-account-status.ts';
 import {calendarDateIn, dayNumberOfCalendarDate, fallbackTimeZone, localDayNumber} from './compliance-time-zone.ts';
 
 export type {ComplianceException} from './domain/tracker-models.ts';
@@ -736,17 +741,13 @@ export function reconcileEvidence(
   }
   for (const [key, group] of stateGroups) {
     const [sample] = group;
-    if (group.length > 1 && sample !== undefined && new Set(group.map(user => !!user.disabled)).size > 1)
+    if (group.length > 1 && sample !== undefined && mixesEnabledAndDisabled(group))
       issues.push({
         id: `state:${key}`,
         category: 'Account State Conflict',
         severity: 'High',
-        // An In Progress record is enabled too; the summary names the enabled states actually present.
-        summary: `${sample.last}, ${sample.first} has both ${[
-          ...new Set(group.filter(user => !user.disabled).map(accountStateLabel))
-        ]
-          .sort()
-          .join(' and ')} and Disabled records`,
+        // An In Progress record is enabled too; the summary names the states actually present.
+        summary: `${sample.last}, ${sample.first} has ${accountStatesText(group)} records`,
         detail: group
           .map(user => `${user.email || 'No Official Email'} · ${accountStateLabel(user)} · ${user.organization}`)
           .join('; ')

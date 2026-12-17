@@ -84,7 +84,13 @@ import {
 import {identityOrganizationKey} from './application/user-identity-duplicate';
 import {errorAuditAction, errorDetail, isMissingEvidenceError, oneLineText as oneLine} from './error-utils';
 import {changeDescription} from './domain/change-description';
-import {accountStateLabel, disableUserPatch, isInProgressUser} from './domain/user-account-status';
+import {
+  accountStateLabel,
+  accountStatesWithArticles,
+  disableUserPatch,
+  isInProgressUser,
+  mixesEnabledAndDisabled
+} from './domain/user-account-status';
 import {
   accountStateSaarPassesStorageGate,
   preflightArchivedDisabledSaars,
@@ -247,6 +253,7 @@ import {
 import {
   type AccountFilter,
   type ArtifactFilter,
+  activeOnlyAccountFilter,
   defaultAccountFilter,
   type EmailFilter,
   matchesAccountFilter,
@@ -4463,10 +4470,9 @@ export default function Home() {
           })),
           ...duplicateEmailGroups.map(([email, group]) => ({
             identity: email,
-            detail:
-              group.some(user => user.disabled) !== group.every(user => user.disabled)
-                ? 'The same Official Email is on both an Active and a Disabled user record. Sync will not change either record until you resolve this.'
-                : 'The same Official Email is on more than one user record. Sync will not match evidence to them until you resolve this.',
+            detail: mixesEnabledAndDisabled(group)
+              ? `The same Official Email is on ${accountStatesWithArticles(group)} user record. Sync will not change these records until you resolve this.`
+              : 'The same Official Email is on more than one user record. Sync will not match evidence to them until you resolve this.',
             files: group.map(user => `${user.last}, ${user.first} · ${user.organization} · ${accountStateLabel(user)}`)
           }))
         ];
@@ -6135,9 +6141,10 @@ export default function Home() {
     setAccountFilter('In Progress users');
     revealDirectory();
   }
-  /** The Due, Overdue and Missing figures list those users in the directory, the same way in every access mode. */
+  /** The Due, Overdue and Missing figures list the users they count (not In Progress users), in every access mode. */
   function showStatus(state: NotificationState) {
     resetFilters();
+    setAccountFilter(activeOnlyAccountFilter);
     setStatusFilter(state);
     revealDirectory();
   }

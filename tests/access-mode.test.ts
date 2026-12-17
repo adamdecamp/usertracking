@@ -99,7 +99,10 @@ test('Read-Only controls expose lookup without mutation workflows', () => {
   );
   assert.match(page, /system\.archived\|\|trackerWindow\(\)\.__trackerAccessMode==='read-only'/);
   // The Due, Overdue and Missing figures filter the directory in every access mode; only Full Access can contact.
-  assert.match(page, /function showStatus\(state:NotificationState\)\{resetFilters\(\);setStatusFilter\(state\);/);
+  assert.match(
+    page,
+    /function showStatus\(state:NotificationState\)\{resetFilters\(\);setAccountFilter\(activeOnlyAccountFilter\);setStatusFilter\(state\);/
+  );
 });
 
 test('portable requests carry an authenticated launcher session and the launcher rejects Read-Only mutations', () => {

@@ -12,7 +12,17 @@ import {saarInProgressFor} from './in-progress-users.ts';
 // open SAAR request). A preference saved as the old "Active users" is no longer a choice, so it restores to this
 // default, which lists the same people plus any In Progress user.
 export const defaultAccountFilter = 'Active and In Progress';
-export const accountFilters = [defaultAccountFilter, 'In Progress users', 'Disabled users', 'All users'] as const;
+// Active users without In Progress users: the people the dashboard's Due, Overdue and Missing figures count, so a
+// figure's click lists exactly the users it counted. Named apart from the old "Active users" so that saved
+// preference still restores to the default.
+export const activeOnlyAccountFilter = 'Active users only';
+export const accountFilters = [
+  defaultAccountFilter,
+  activeOnlyAccountFilter,
+  'In Progress users',
+  'Disabled users',
+  'All users'
+] as const;
 export type AccountFilter = (typeof accountFilters)[number];
 
 export const statusFilters = ['All statuses', 'Missing', 'Due Within 30 Days', 'Overdue', 'Current'] as const;
@@ -71,11 +81,15 @@ export function restoredFixedDirectoryFilters(saved: Readonly<Record<string, unk
   };
 }
 
-/** The User Status filter: the default lists every user who is not disabled, In Progress users included. */
+/**
+ * The User Status filter: the default lists every user who is not disabled, In Progress users included; Active users
+ * only leaves In Progress users out.
+ */
 export function matchesAccountFilter(user: UserRecord, filter: AccountFilter): boolean {
   if (filter === 'All users') return true;
   if (filter === 'Disabled users') return user.disabled;
   if (filter === 'In Progress users') return isInProgressUser(user);
+  if (filter === activeOnlyAccountFilter) return !user.disabled && !isInProgressUser(user);
   return !user.disabled;
 }
 

@@ -4,7 +4,13 @@ import {readSource} from './support/read-source.ts';
 import {readPageSource} from './page-source.ts';
 import type {Artifact, SystemRecord, UserRecord} from '../app/domain/tracker-models.ts';
 import type {SaarRequest} from '../app/domain/saar-requests.ts';
-import {accountStateLabel, inProgressAccountStatus} from '../app/domain/user-account-status.ts';
+import {
+  accountStateLabel,
+  accountStatesText,
+  accountStatesWithArticles,
+  inProgressAccountStatus,
+  mixesEnabledAndDisabled
+} from '../app/domain/user-account-status.ts';
 import {
   complianceFilterChoices,
   complianceLabels,
@@ -16,6 +22,7 @@ import {
 import {dashboardStats} from '../app/application/dashboard-stats.ts';
 import {
   accountFilters,
+  activeOnlyAccountFilter,
   defaultAccountFilter,
   defaultFixedDirectoryFilters,
   matchesAccountFilter,
@@ -28,6 +35,7 @@ import {inProgressSaarText, inProgressSaarWaitingOn, saarInProgressFor} from '..
 import {complianceTrend, recordComplianceHistory} from '../app/application/compliance-trend.ts';
 import {csvRows, filteredDirectoryCsvRows} from '../app/csv-utils.ts';
 import {possibleDuplicateUserIssues} from '../app/application/user-match-service.ts';
+import {reconcileEvidence} from '../app/workflow-utils.ts';
 import {
   addUserDuplicateEmailMessage,
   addUserDuplicatePersonMessage
@@ -110,7 +118,10 @@ test('an In Progress user adds 0 to Active, Compliant, Not Compliant and Missing
 
 test('the User Status filter: the default lists Active and In Progress users, and In Progress users has its own choice', () => {
   assert.equal(defaultAccountFilter, 'Active and In Progress');
-  assert.deepEqual([...accountFilters], ['Active and In Progress', 'In Progress users', 'Disabled users', 'All users']);
+  assert.deepEqual(
+    [...accountFilters],
+    ['Active and In Progress', 'Active users only', 'In Progress users', 'Disabled users', 'All users']
+  );
   assert.equal(defaultFixedDirectoryFilters.accountFilter, defaultAccountFilter);
   const [active, , disabled] = baseline;
   assert.ok(active && disabled);
@@ -121,8 +132,52 @@ test('the User Status filter: the default lists Active and In Progress users, an
   assert.equal(matchesAccountFilter(active, 'In Progress users'), false);
   assert.equal(matchesAccountFilter(newPerson, 'Disabled users'), false);
   assert.equal(matchesAccountFilter(newPerson, 'All users'), true);
+  assert.equal(matchesAccountFilter(newPerson, activeOnlyAccountFilter), false);
+  assert.equal(matchesAccountFilter(active, activeOnlyAccountFilter), true);
+  assert.equal(matchesAccountFilter(disabled, activeOnlyAccountFilter), false);
   // A preference saved under the old name restores to the renamed default, which lists the same people and more.
   assert.equal(restoredFixedDirectoryFilters({accountFilter: 'Active users'}).accountFilter, defaultAccountFilter);
+});
+
+test('a Due, Overdue or Missing tile click lists exactly the users the tile counts, In Progress users included in the data', () => {
+  // In Progress users with a missing, an overdue and a due-soon document: none is counted, so none may be listed.
+  const users = [
+    ...baseline,
+    user('d', 'Late', complete('Late', '01NOV2025')),
+    user('e', 'Soon', complete('Soon', '10DEC2025')),
+    newPerson,
+    inProgress('q', 'Roe', complete('Roe', '01NOV2025')),
+    inProgress('r', 'Poe', complete('Poe', '10DEC2025'))
+  ];
+  const stats = dashboardStats(enabled(users), asOf);
+  const listed = (state: 'Missing' | 'Overdue' | 'Due Within 30 Days') =>
+    users.filter(
+      item =>
+        matchesAccountFilter(item, activeOnlyAccountFilter) &&
+        matchesDocumentStatusFilter(item, state, 'All artifacts', asOf)
+    ).length;
+  assert.equal(listed('Missing'), stats.missing.users);
+  assert.equal(listed('Overdue'), stats.overdue.users);
+  assert.equal(listed('Due Within 30 Days'), stats.due.users);
+  assert.deepEqual([stats.missing.users, stats.overdue.users, stats.due.users], [1, 1, 1]);
+  // Under the default filter the In Progress users would be listed too, which is why the tile sets Active users only.
+  assert.ok(
+    users.filter(item => matchesDocumentStatusFilter(item, 'Overdue', 'All artifacts', asOf) && !item.disabled).length >
+      stats.overdue.users
+  );
+  // The tiles and the Overdue, Due Within 30 Days and Missing Items quick views set that filter.
+  const page = readPageSource(),
+    header = readSource(new URL('../app/components/DirectoryHeader.tsx', import.meta.url), 'utf8');
+  assert.match(
+    page,
+    /function showStatus\(state:NotificationState\)\{resetFilters\(\);setAccountFilter\(activeOnlyAccountFilter\);setStatusFilter\(state\);/
+  );
+  for (const state of ['Overdue', 'Due Within 30 Days', 'Missing'])
+    assert.ok(
+      header.includes(`props.setAccountFilter(activeOnlyAccountFilter);props.setStatusFilter('${state}')}`),
+      state
+    );
+  assert.match(header, /<option value="Active users only">Active Users Only<\/option>/);
 });
 
 test('an In Progress user adds 0 to SAAR missing and lists under SAAR in progress until a Current SAAR is filed', () => {
@@ -259,6 +314,14 @@ test('CSV exports say In Progress for the user status, SAAR and compliance', () 
   assert.match(personLine, /"Synthetic System","In Progress","General"/);
   assert.match(personLine, /SAAR: In Progress/);
   assert.match(personLine, /,""$/, 'Only under exception is blank');
+  // Once a Current SAAR is filed the export reads as the row does, and the SAAR is no longer an action needed.
+  const filedLine = filteredDirectoryCsvRows(
+    [inProgress('q', 'Roe', [file('Roe', 'SAAR', 'GEN_SAAR', '01OCT2026')])],
+    system,
+    asOf
+  ).csv.split('\n')[1];
+  assert.match(filedLine ?? '', /"Present \(awaiting Close Out\)"/);
+  assert.doesNotMatch(filedLine ?? '', /SAAR: /);
   assert.equal(
     directory.notCompliant,
     filteredDirectoryCsvRows(baseline, system, asOf).notCompliant,
@@ -277,6 +340,26 @@ test('Sync and Reconciliation labels print In Progress', () => {
   const page = readPageSource();
   // Sync's identity, email and SAAR conflict lines all print the account state through the one helper.
   assert.equal(page.match(/ · \$\{accountStateLabel\(user\)\}`/g)?.length, 4);
+  // The same Official Email on enabled and Disabled records names the states actually present.
+  const gone = user('g', 'Doe', [], {email: 'p@example.test', disabled: true});
+  assert.equal(mixesEnabledAndDisabled([newPerson, twin]), false);
+  assert.equal(mixesEnabledAndDisabled([newPerson, gone]), true);
+  assert.equal(accountStatesWithArticles([twin, gone]), 'both an Active and a Disabled');
+  assert.equal(accountStatesWithArticles([newPerson, gone]), 'both an In Progress and a Disabled');
+  assert.equal(accountStatesWithArticles([gone, newPerson, twin]), 'an Active, an In Progress and a Disabled');
+  assert.match(
+    page,
+    /mixesEnabledAndDisabled\(group\)\?`The same Official Email is on \$\{accountStatesWithArticles\(group\)\} user record\./
+  );
+  assert.doesNotMatch(page, /on both an Active and a Disabled user record/);
+  // Reconciliation's Account State Conflict reads as a natural list.
+  assert.equal(accountStatesText([twin, gone]), 'both Active and Disabled');
+  assert.equal(accountStatesText([gone, newPerson, twin]), 'Active, In Progress and Disabled');
+  const conflict = (records: UserRecord[]) =>
+    reconcileEvidence(records, [], []).find(issue => issue.category === 'Account State Conflict')?.summary;
+  assert.equal(conflict([newPerson, gone]), 'Doe, Test has both In Progress and Disabled records');
+  assert.equal(conflict([newPerson, twin, gone]), 'Doe, Test has Active, In Progress and Disabled records');
+  assert.equal(conflict([newPerson, twin]), undefined);
   const identity = readSource(new URL('../app/components/SyncIdentityReview.tsx', import.meta.url), 'utf8');
   assert.match(identity, /\{accountStateLabel\(matchedUser\)\}/);
 });
