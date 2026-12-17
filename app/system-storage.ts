@@ -15,6 +15,7 @@ import {
 import {oneLineText as oneLine} from './error-utils';
 import {lastLogonFromAudit} from './last-logon-utils';
 import {artifactKinds, artifactStorageFolder} from './filename-utils';
+import {newSaarsDirectory} from './domain/new-saars-folder.ts';
 import {withOperationTimeout} from './operation-timeout';
 import {PortableStorageBusyError} from './portable-request-utils';
 import {
@@ -399,6 +400,8 @@ export function organizationIncomingDirectory(name: string) {
 }
 export function organizationArtifactDirectory(name: string) {
   const value = name.trim().toLowerCase();
+  // "<ORG> New SAARs" holds unprocessed SAARs, never filed SAAR evidence.
+  if (newSaarsDirectory(value)) return false;
   return artifactKinds.some(kind => {
     const folder = artifactStorageFolder(kind)?.trim().toLowerCase();
     return !!folder && (value === folder || value.endsWith(` ${folder}`));

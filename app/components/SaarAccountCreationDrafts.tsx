@@ -15,6 +15,7 @@ import type {OrganizationContact} from '../domain/organization-contacts';
 import type {OrganizationNoticePolicy} from '../domain/organization-notice-policy';
 import {saarFollowUpDays, saarRequestLabel, type SaarRequest} from '../domain/saar-requests';
 import type {SaarTemplateSet} from '../domain/saar-templates';
+import {DialogMessage, useDialogMessage} from './DialogMessage';
 import {OrganizationRecipientPicker} from './OrganizationRecipientPicker';
 
 export type SaarAccountCreationDraftsProps = {
@@ -33,9 +34,9 @@ export type SaarAccountCreationDraftsProps = {
 };
 
 /**
- * Send for Account Creation: every request with its approvals that has not been sent yet, grouped by who creates the
- * account, and every request sent with no reply for the follow-up period, grouped by where it went. Each group is one
- * Outlook draft with all of its SAARs attached; the operator reviews and sends it from Outlook.
+ * Ready for Account Creation: every request with its approvals that has not been sent yet, grouped by who creates the
+ * account. Account Creation Follow-ups: every request sent with no reply for the follow-up period, grouped by where it
+ * went. Each group is one Outlook draft with all of its SAARs attached; the operator reviews and sends it from Outlook.
  */
 export function SaarAccountCreationDrafts({
   requests,
@@ -53,20 +54,14 @@ export function SaarAccountCreationDrafts({
     followUps = accountCreationFollowUps(requests, now(), systemOrganization);
   const [to, setTo] = useState<Record<string, string>>({}),
     [busy, setBusy] = useState(''),
-    [error, setError] = useState(''),
-    [message, setMessage] = useState('');
-  if (!batches.length && !followUps.length)
-    return message ? (
-      <p className="hint" role="status">
-        {message}
-      </p>
-    ) : null;
+    [message, showMessage] = useDialogMessage();
+  // The last draft empties the lists; its result stays on screen.
+  if (!batches.length && !followUps.length) return message.text ? <DialogMessage message={message} /> : null;
   const prepare = async (batch: AccountCreationBatch, followUp: boolean) => {
     const id = `${followUp ? 'f' : 's'}:${batch.key}`,
       address = (to[id] ?? batch.to).trim();
     setBusy(id);
-    setError('');
-    setMessage('');
+    showMessage('');
     try {
       // The draft names the Part IV field only when every SAAR in it is on a form that names it the same way.
       // Copies are read one at a time (and only once per session), so a large batch never holds them all at once.
@@ -90,11 +85,11 @@ export function SaarAccountCreationDrafts({
         attachments
       });
       await onSave(result.requests, result.audit);
-      setMessage(
+      showMessage(
         `${followUp ? 'Follow-up draft' : 'Outlook draft'} queued to ${address} with ${batch.requests.length} SAAR${batch.requests.length === 1 ? '' : 's'} attached. Review and send it from Outlook.`
       );
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'The Outlook draft could not be prepared.');
+      showMessage(caught instanceof Error ? caught.message : 'The Outlook draft could not be prepared.', 'error');
     } finally {
       setBusy('');
     }
@@ -113,8 +108,14 @@ export function SaarAccountCreationDrafts({
           target = `${batch.organization}${part}`;
         return (
           <li key={id}>
-            <b>{batch.delegated ? batch.organization : `${batch.organization || 'System owner'} (system owner)`}</b>:{' '}
-            {batch.requests.map(saarRequestLabel).join('; ')}
+            <b>
+              {batch.delegated
+                ? batch.organization
+                : batch.organization
+                  ? `${batch.organization} (system owner)`
+                  : 'System owner'}
+            </b>
+            : {batch.requests.map(saarRequestLabel).join('; ')}
             {batch.sizeKnown && (
               <span className="hint"> (about {Math.max(0.1, batch.bytes / 1048576).toFixed(1)} MB)</span>
             )}
@@ -150,7 +151,7 @@ export function SaarAccountCreationDrafts({
               >
                 {busy === id
                   ? 'Preparing…'
-                  : `${followUp ? 'Prepare Follow-up' : 'Prepare Draft'} (${batch.requests.length} SAAR${batch.requests.length === 1 ? '' : 's'})`}
+                  : `${followUp ? 'Draft Follow-up' : 'Draft Email'} (${batch.requests.length} SAAR${batch.requests.length === 1 ? '' : 's'})`}
               </button>
             </span>
           </li>
@@ -159,32 +160,23 @@ export function SaarAccountCreationDrafts({
     </ul>
   );
   return (
-    <section className="saar-account-creation" aria-label="Send for Account Creation">
-      <h3>Send for Account Creation</h3>
-      {message && (
-        <p className="hint" role="status">
-          {message}
-        </p>
-      )}
-      {error && (
-        <p className="restore-warning" role="alert">
-          {error}
-        </p>
-      )}
+    <section className="saar-account-creation" aria-label="Account Creation">
+      <DialogMessage message={message} />
       {batches.length > 0 && (
         <>
+          <h3>Ready for Account Creation</h3>
           <p className="hint">
-            These SAARs have every approval and have not been sent yet. Each organization gets one draft with its SAARs
-            attached, split at 25 SAARs or about 20 MB so the message stays sendable.
+            These requests have every approval and no account creation email yet. Each account creator gets one draft,
+            or more than one past 25 SAARs or about 20 MB.
           </p>
           {list(batches, false)}
         </>
       )}
       {followUps.length > 0 && (
         <>
+          <h3>Account Creation Follow-ups</h3>
           <p className="hint">
-            No completed SAAR has come back for these in {saarFollowUpDays} days or more. Each account creator gets one
-            follow-up with every SAAR still outstanding there.
+            No completed SAAR has come back for {saarFollowUpDays} days or more since the last email.
           </p>
           {list(followUps, true)}
         </>

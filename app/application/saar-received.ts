@@ -96,7 +96,7 @@ export async function startFromReceivedSaar(
   const open = openSaarRequestFor(existing, input.person.email);
   if (open)
     throw new Error(
-      `${saarRequestLabel(open)} already has an open SAAR request. Add this PDF to that request with Add Returned Copy instead.`
+      `${saarRequestLabel(open)} already has an open SAAR request. Add this PDF to that request with Add Signed Copy instead.`
     );
   const request = createSaarRequest(input, context);
   if (received.copy.email !== request.person.email)

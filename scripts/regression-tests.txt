@@ -87,6 +87,7 @@ tests/saar-quick-wins.test.ts
 tests/saar-templates.test.ts
 tests/saar-signature-labels.test.ts
 tests/guide-saar-requests.test.ts
+tests/saar-window-words-shell.test.ts
 tests/operation-timeout.test.ts
 tests/portable-request-utils.test.ts
 tests/snapshot-date-zone.test.ts
@@ -233,3 +234,4 @@ tests/sync-committed-namesake.test.ts
 tests/local-first-share-touch.test.ts
 tests/local-first-scratch-files.test.ts
 tests/full-access-watch.test.ts
+tests/new-saars-folder.test.ts

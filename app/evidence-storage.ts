@@ -58,6 +58,7 @@ import {
   type DeletionEvidenceUser
 } from './workflow-utils';
 import type {Artifact, UserRecord} from './domain/tracker-models';
+import {newSaarsDirectory} from './domain/new-saars-folder.ts';
 import type {
   ActiveEvidenceRecovery,
   ArchiveCandidate,
@@ -591,7 +592,8 @@ export function managedEvidenceDirectory(name: string) {
       'storage transactions'
     ].includes(value) ||
     value.endsWith(' rework') ||
-    value.endsWith(' archive')
+    value.endsWith(' archive') ||
+    newSaarsDirectory(value)
   );
 }
 export function insideOrganizationRework(path: string) {

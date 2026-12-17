@@ -1773,6 +1773,51 @@ td small,
 .saar-account-creation-list .directory-actions {
   margin-top: 4px;
 }
+/* SAAR Requests is wider than a standard window, so a request's routing fits beside its status. */
+.saar-modal {
+  width: min(1080px, 100%);
+}
+.saar-requests > .directory-actions {
+  margin: 12px 0;
+}
+/* Sections of the window are divided by a rule, not boxed in cards. */
+.saar-request-start,
+.saar-batch-intake,
+.saar-account-creation,
+.saar-queue {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+}
+.saar-queue {
+  list-style: none;
+  padding-left: 0;
+}
+.saar-follow-up {
+  color: var(--due);
+  font-weight: 700;
+}
+.saar-batch-outcomes {
+  margin: 8px 0;
+  font-size: var(--text-xs);
+}
+.saar-batch-outcomes ul,
+.saar-still-needed ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+/* A request's routing row reads as part of its request: one rule under both rows, none between them. */
+.saar-request-table tr:has(+ .saar-request-route) > :is(th, td) {
+  border-bottom: 0;
+  padding-bottom: 6px;
+}
+.saar-request-route > td {
+  padding-top: 0;
+  border-bottom: 1px solid var(--rule);
+}
+.saar-request-actions .directory-actions {
+  margin-top: 6px;
+}
 .artifact-card {
   border: 1px solid var(--tone-150);
   border-radius: var(--radius);
