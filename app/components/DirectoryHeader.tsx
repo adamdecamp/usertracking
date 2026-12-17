@@ -9,7 +9,9 @@ import {
   type AccountFilter,
   type ArtifactFilter,
   accountFilters,
+  activeOnlyAccountFilter,
   artifactFilters,
+  defaultAccountFilter,
   type EmailFilter,
   emailFilters,
   isOneOf,
@@ -68,11 +70,17 @@ type DirectoryHeaderProps = {
 
 type QuickView = {
   label: string;
+  /** The view also sets User Status to Active users only, the users the matching dashboard figure counts. */
+  activeOnly?: true;
   matches: (props: DirectoryHeaderProps) => boolean;
   apply: (props: DirectoryHeaderProps) => void;
 };
 
-/** One-click views for the questions operators ask most. Each starts from the default filters, so a view never combines with a forgotten filter. */
+/**
+ * One-click views for the questions operators ask most. Each starts from the default filters, so a view never
+ * combines with a forgotten filter. Overdue, Due Within 30 Days and Missing Items also choose Active users only, so
+ * they list the users the dashboard figures of the same name count (In Progress users are counted on their own).
+ */
 const quickViews: QuickView[] = [
   {
     label: 'Not Compliant',
@@ -86,18 +94,30 @@ const quickViews: QuickView[] = [
   },
   {
     label: 'Overdue',
-    matches: props => props.statusFilter === 'Overdue',
-    apply: props => props.setStatusFilter('Overdue')
+    activeOnly: true,
+    matches: props => props.statusFilter === 'Overdue' && props.accountFilter === activeOnlyAccountFilter,
+    apply: props => {
+      props.setAccountFilter(activeOnlyAccountFilter);
+      props.setStatusFilter('Overdue');
+    }
   },
   {
     label: 'Due Within 30 Days',
-    matches: props => props.statusFilter === 'Due Within 30 Days',
-    apply: props => props.setStatusFilter('Due Within 30 Days')
+    activeOnly: true,
+    matches: props => props.statusFilter === 'Due Within 30 Days' && props.accountFilter === activeOnlyAccountFilter,
+    apply: props => {
+      props.setAccountFilter(activeOnlyAccountFilter);
+      props.setStatusFilter('Due Within 30 Days');
+    }
   },
   {
     label: 'Missing Items',
-    matches: props => props.statusFilter === 'Missing',
-    apply: props => props.setStatusFilter('Missing')
+    activeOnly: true,
+    matches: props => props.statusFilter === 'Missing' && props.accountFilter === activeOnlyAccountFilter,
+    apply: props => {
+      props.setAccountFilter(activeOnlyAccountFilter);
+      props.setStatusFilter('Missing');
+    }
   },
   {
     label: 'SAAR Missing',
@@ -134,7 +154,7 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
     props.organizationFilter !== 'All organizations'
   ];
   const moreActive = [
-    props.accountFilter !== 'Active users',
+    props.accountFilter !== defaultAccountFilter,
     props.artifactFilter !== 'All artifacts',
     props.roleFilter !== 'All roles',
     props.privilegedTypeFilter !== 'All privileged user types',
@@ -187,7 +207,7 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             key={view.label}
             type="button"
             disabled={!props.hasSystem}
-            aria-pressed={activeCount === 1 && view.matches(props)}
+            aria-pressed={activeCount === (view.activeOnly ? 2 : 1) && view.matches(props)}
             onClick={() => {
               props.onReset();
               view.apply(props);
@@ -261,11 +281,13 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
         <div className="filters more-filters" id="more-directory-filters">
           <select
             aria-label="User Status Filter"
-            className={on(props.accountFilter !== 'Active users')}
+            className={on(props.accountFilter !== defaultAccountFilter)}
             value={props.accountFilter}
             onChange={choose(accountFilters, props.setAccountFilter)}
           >
-            <option value="Active users">Active Users</option>
+            <option value="Active and In Progress">Active and In Progress</option>
+            <option value="Active users only">Active Users Only</option>
+            <option value="In Progress users">In Progress Users</option>
             <option value="Disabled users">Disabled Users</option>
             <option value="All users">All Users</option>
           </select>
@@ -317,6 +339,7 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             <option value="All SAAR statuses">All SAAR Statuses</option>
             <option value="SAAR missing">SAAR Missing</option>
             <option value="SAAR present">SAAR Present</option>
+            <option value="SAAR in progress">SAAR In Progress</option>
           </select>
           <select
             aria-label="Official Email Filter"

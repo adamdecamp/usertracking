@@ -97,7 +97,7 @@ test('Sync reuses what its content check learned and the directory filters cheap
   assert.match(handler, /pdfSha256=inspected\.pdfBytes===request\.bytes\?containerSha256:/);
   assert.match(page, /const directoryQuery=useDeferredValue\(query\)/);
   assert.ok(
-    page.indexOf('userMatchesDirectoryQuery(u,directoryQuery)') < page.indexOf("saarFilter==='All SAAR statuses'"),
+    page.indexOf('userMatchesDirectoryQuery(u,directoryQuery)') < page.indexOf('matchesSaarFilter(u,saarFilter,asOf)'),
     'the search filter runs before the status filters'
   );
 });

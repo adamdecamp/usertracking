@@ -150,7 +150,7 @@ export default function Guide() {
           </li>
           <li>
             Choose <b>3</b>, <b>6</b>, <b>9</b>, or <b>12 Months</b>. The chart covers exactly the users the User
-            Directory filters show; disabled users are never counted.
+            Directory filters show; disabled and In Progress users are never counted.
           </li>
           <li>
             Point at the chart, or select it and press the left and right arrow keys, to read any week.{' '}
@@ -163,6 +163,10 @@ export default function Guide() {
           <li>
             The history is recorded, not estimated. Recording happens during Full Access sessions, starting with the
             first one on this version. Dates before that have no line.
+          </li>
+          <li>
+            No history is recorded for an In Progress user (an account still being created through an open SAAR
+            request).
           </li>
           <li>An Organization Status File carries today&apos;s status only, so its chart has no history.</li>
         </ul>
@@ -580,17 +584,37 @@ export default function Guide() {
           <li>
             Choose a <b>Quick View</b> for common questions: <b>Not Compliant</b>, <b>Only Under Exception</b>,{' '}
             <b>Overdue</b>, <b>Due Within 30 Days</b>, <b>Missing Items</b>, <b>SAAR Missing</b>, or{' '}
-            <b>Official Email Missing</b>. A quick view clears the other filters first.
+            <b>Official Email Missing</b>. A quick view clears the other filters first. <b>Overdue</b>,{' '}
+            <b>Due Within 30 Days</b>, and <b>Missing Items</b> also set User Status to <b>Active Users Only</b>, so
+            they list the same users as the dashboard tiles of the same name. Choosing one of those tiles does the same.
           </li>
           <li>
-            Select <b>SAAR Missing</b> to isolate records without a SAAR.
+            Select <b>SAAR Missing</b> to isolate records without a SAAR. An In Progress user is never SAAR Missing;
+            choose <b>SAAR In Progress</b> to list In Progress users who have no current SAAR yet.
+          </li>
+          <li>
+            An <b>In Progress</b> user is a person whose account is still being created through an open SAAR request.
+            The row shows an <b>In Progress</b> tag, and the SAAR cell reads <i>In Progress – waiting on</i> the next
+            stage (for example <i>In Progress – waiting on Supervisor / Sponsor</i>) or{' '}
+            <i>In Progress – ready to close out</i>, and <i>Present (awaiting Close Out)</i> once a current SAAR is
+            filed. Their other documents show as for any user.
+          </li>
+          <li>
+            The User Status filter (under More Filters) starts at <b>Active and In Progress</b>. Choose{' '}
+            <b>Active Users Only</b> to leave In Progress users out, <b>In Progress Users</b> to list only them,{' '}
+            <b>Disabled Users</b>, or <b>All Users</b>.
+          </li>
+          <li>
+            The <b>Active Users</b> tile excludes Disabled and In Progress users. The <b>In Progress Users</b> tile
+            beside it counts accounts still being created through an open SAAR request and lists them in the directory.
+            The Compliant, Not Compliant, Due, Overdue, and Missing tiles do not count In Progress users.
           </li>
           <li>The Privileged User Type filter and column hide when General is selected.</li>
           <li>
-            The <b>Compliance</b> column shows <b>Compliant</b>, <b>Not Compliant</b>, or <b>Disabled</b> for each user.
-            Use the compliance filter to show only one, or choose the <b>Compliant Users</b> or{' '}
-            <b>Not Compliant Users</b> tile on the dashboard. The column, filter, tiles, and CSV export all use the same
-            rule.
+            The <b>Compliance</b> column shows <b>Compliant</b>, <b>Not Compliant</b>, <b>In Progress</b>, or{' '}
+            <b>Disabled</b> for each user. In Progress is neither Compliant nor Not Compliant. Use the compliance filter
+            to show only one, or choose the <b>Compliant Users</b> or <b>Not Compliant Users</b> tile on the dashboard.
+            The column, filter, tiles, and CSV export all use the same rule.
           </li>
           <li>
             A Not Compliant user whose every missing or overdue item is under an active exception shows{' '}
@@ -1147,8 +1171,10 @@ export default function Guide() {
             system, organization, and date.
           </li>
           <li>
-            Each user is one row. The first column, <b>Compliance</b>, says <b>Compliant</b>, <b>Not Compliant</b>, or{' '}
-            <b>Disabled</b>. In Excel, choose <b>Data &gt; Filter</b> and filter that column.
+            Each user is one row. The first column, <b>Compliance</b>, says <b>Compliant</b>, <b>Not Compliant</b>,{' '}
+            <b>In Progress</b>, or <b>Disabled</b>. In Excel, choose <b>Data &gt; Filter</b> and filter that column. An
+            In Progress user&apos;s SAAR column says <b>In Progress</b>, or <b>Present (awaiting Close Out)</b> once a
+            current SAAR is filed, as in the directory.
           </li>
           <li>
             <b>Requirements not met</b> and <b>Action needed</b> list what each user still needs, such as{' '}

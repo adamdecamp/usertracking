@@ -2,6 +2,7 @@ import type {UserRecord} from '../domain/tracker-models.ts';
 import {daysOverdueFor, daysUntilDueFor, statusFor} from '../user-status-utils.ts';
 import {requirementAppliesToUser} from '../user-requirements.ts';
 import {complianceLabels, userComplianceLabel} from './user-compliance.ts';
+import {saarInProgressFor} from './in-progress-users.ts';
 
 /** The User Directory column a sort uses: User, Compliance, Organization, or a document kind such as 'SAAR'. */
 export type DirectorySort = {column: string; direction: 'ascending' | 'descending'};
@@ -15,18 +16,26 @@ export function compareUsersByName(a: UserRecord, b: UserRecord) {
   return text(a.last, b.last) || text(a.first, b.first) || text(a.middle, b.middle);
 }
 
-/** Problems first, the same way the document columns read: Not Compliant, then Compliant, then Disabled. */
-const complianceRank = (user: UserRecord, asOf: Date) => {
-  const label = userComplianceLabel(user, asOf);
-  return label === complianceLabels.notCompliant ? 0 : label === complianceLabels.compliant ? 1 : 2;
+/**
+ * Problems first, the same way the document columns read: Not Compliant, then In Progress (an account still being
+ * created), then Compliant, then Disabled.
+ */
+const complianceRanks: Readonly<Record<string, number>> = {
+  [complianceLabels.notCompliant]: 0,
+  [complianceLabels.inProgress]: 1,
+  [complianceLabels.compliant]: 2,
+  [complianceLabels.disabled]: 3
 };
+const complianceRank = (user: UserRecord, asOf: Date) => complianceRanks[userComplianceLabel(user, asOf)] ?? 3;
 
 /**
- * A document column's order: Overdue (most days first), then Missing, then Due, then Current. Anything else, such
- * as a document the user does not need, comes last whichever way the column is sorted.
+ * A document column's order: Overdue (most days first), then Missing, then an In Progress SAAR (the open request of
+ * an In Progress user), then Due, then Current. Anything else, such as a document the user does not need, comes last
+ * whichever way the column is sorted.
  */
 export function documentSortRank(user: UserRecord, kind: string, asOf: Date): readonly [group: number, within: number] {
   if (!requirementAppliesToUser(user, kind)) return [4, 0];
+  if (kind === 'SAAR' && saarInProgressFor(user, asOf)) return [1, 1];
   const status = statusFor(user, kind, asOf);
   if (status === 'Overdue') return [0, -daysOverdueFor(user, kind, asOf)];
   if (status === 'Missing') return [1, 0];

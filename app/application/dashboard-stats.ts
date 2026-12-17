@@ -1,4 +1,5 @@
 import type {UserRecord} from '../domain/tracker-models.ts';
+import {isInProgressUser} from '../domain/user-account-status.ts';
 import {isDueWithin30Days, requiredKinds, statusFor} from '../user-status-utils.ts';
 import {userIsCompliant, userIsOnlyUnderException} from './user-compliance.ts';
 
@@ -6,7 +7,10 @@ import {userIsCompliant, userIsOnlyUnderException} from './user-compliance.ts';
 export type IssueCount = {users: number; items: number};
 
 export type DashboardStats = {
+  /** Enabled users whose account exists: In Progress users are not counted here or in any figure below. */
   activeUsers: number;
+  /** Users whose account is still being created through an open SAAR request (manifest v14). */
+  inProgressUsers: number;
   compliantUsers: number;
   nonCompliantUsers: number;
   /** Not Compliant users whose every Missing or Overdue item is under an active exception; part of nonCompliantUsers. */
@@ -17,11 +21,14 @@ export type DashboardStats = {
 };
 
 /**
- * Dashboard totals for the selected system's active users. Every tile counts
+ * Dashboard totals for the selected system's enabled users. Every tile counts
  * users, the same unit a tile click filters the directory to; `items` gives
- * the number of affected requirements for the tile's second line.
+ * the number of affected requirements for the tile's second line. In Progress
+ * users have no account yet, so they are counted only in `inProgressUsers` and
+ * never lower the Active, Compliant, Not Compliant, Due, Overdue or Missing figures.
  */
-export function dashboardStats(activeUsers: readonly UserRecord[], asOf = new Date()): DashboardStats {
+export function dashboardStats(enabledUsers: readonly UserRecord[], asOf = new Date()): DashboardStats {
+  const activeUsers = enabledUsers.filter(user => !user.disabled && !isInProgressUser(user));
   let compliantUsers = 0,
     onlyUnderException = 0;
   const due = {users: 0, items: 0},
@@ -55,6 +62,7 @@ export function dashboardStats(activeUsers: readonly UserRecord[], asOf = new Da
   }
   return {
     activeUsers: activeUsers.length,
+    inProgressUsers: enabledUsers.filter(isInProgressUser).length,
     compliantUsers,
     nonCompliantUsers: activeUsers.length - compliantUsers,
     onlyUnderException,

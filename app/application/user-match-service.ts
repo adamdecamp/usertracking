@@ -1,5 +1,6 @@
 import type {UserRecord} from '../domain/tracker-models';
 import type {ReconciliationIssue} from '../workflow-utils';
+import {accountStateLabel} from '../domain/user-account-status.ts';
 
 export type PossibleUserMatch = {
   userId: string;
@@ -8,7 +9,10 @@ export type PossibleUserMatch = {
   score: number;
 };
 
-export type MatchableUser = Pick<UserRecord, 'id' | 'last' | 'first' | 'organization' | 'email' | 'disabled'>;
+export type MatchableUser = Pick<
+  UserRecord,
+  'id' | 'last' | 'first' | 'organization' | 'email' | 'disabled' | 'accountStatus'
+>;
 
 export type PossibleDuplicateUser = {left: UserRecord; right: UserRecord; reason: string; score: number};
 
@@ -164,7 +168,7 @@ export function possibleExistingUserMatches(
     if (score < 76) continue;
     matches.push({
       userId: user.id,
-      label: `${user.last}, ${user.first} · ${user.organization} · ${user.disabled ? 'Disabled' : 'Active'}${user.email ? ` · ${user.email}` : ''}`,
+      label: `${user.last}, ${user.first} · ${user.organization} · ${accountStateLabel(user)}${user.email ? ` · ${user.email}` : ''}`,
       reason,
       score
     });
@@ -213,7 +217,7 @@ export function possibleDuplicateUserIssues(users: UserRecord[]): Reconciliation
       category: 'Duplicate Identity',
       severity: 'High',
       summary: `${sample.last}, ${sample.first} has ${group.length} records in ${sample.organization}`,
-      detail: `Exact Last Name, First Name, and Organization match. Records: ${group.map(user => `${user.email || 'Official Email Missing'} · ${user.disabled ? 'Disabled' : 'Active'}`).join(' | ')}. Operator review is required; Reconciliation made no changes.`
+      detail: `Exact Last Name, First Name, and Organization match. Records: ${group.map(user => `${user.email || 'Official Email Missing'} · ${accountStateLabel(user)}`).join(' | ')}. Operator review is required; Reconciliation made no changes.`
     }));
   const exactEmail = Array.from(emailGroups.entries())
     .filter(([, group]) => group.length > 1)
@@ -225,14 +229,14 @@ export function possibleDuplicateUserIssues(users: UserRecord[]): Reconciliation
       category: 'Duplicate Email',
       severity: 'High',
       summary: `${key.slice(key.indexOf('\0') + 1)} is assigned to ${group.length} records`,
-      detail: `Records: ${group.map(user => `${user.last}, ${user.first} · ${user.organization} · ${user.disabled ? 'Disabled' : 'Active'}`).join(' | ')}. Operator review is required; Reconciliation made no changes.`
+      detail: `Records: ${group.map(user => `${user.last}, ${user.first} · ${user.organization} · ${accountStateLabel(user)}`).join(' | ')}. Operator review is required; Reconciliation made no changes.`
     }));
   const possible = possibleDuplicateUsers(users).map((finding): ReconciliationIssue => ({
     id: `possible-user:${[finding.left.id, finding.right.id].sort().join(':')}`,
     category: 'Possible Duplicate User',
     severity: 'Medium',
     summary: `${finding.left.last}, ${finding.left.first} may be the same person as ${finding.right.last}, ${finding.right.first}`,
-    detail: `${finding.reason}. User record 1: ${finding.left.organization} · ${finding.left.email || 'Official Email Missing'} · ${finding.left.disabled ? 'Disabled' : 'Active'}. User record 2: ${finding.right.organization} · ${finding.right.email || 'Official Email Missing'} · ${finding.right.disabled ? 'Disabled' : 'Active'}. Operator confirmation is required; Reconciliation made no changes.`
+    detail: `${finding.reason}. User record 1: ${finding.left.organization} · ${finding.left.email || 'Official Email Missing'} · ${accountStateLabel(finding.left)}. User record 2: ${finding.right.organization} · ${finding.right.email || 'Official Email Missing'} · ${accountStateLabel(finding.right)}. Operator confirmation is required; Reconciliation made no changes.`
   }));
   return [...exactIdentity, ...exactEmail, ...possible];
 }

@@ -28,6 +28,7 @@ import {SaarStatusTable} from './SaarStatusTable';
 import {useSaarAccountCreation} from './useSaarAccountCreation';
 import {saarNextStep} from '../application/saar-next-step';
 import {OrganizationRecipientPicker} from './OrganizationRecipientPicker';
+import {isInProgressUser} from '../domain/user-account-status';
 import {
   cancelSaarRequest,
   createSaarRequest,
@@ -201,10 +202,11 @@ export function SaarRequests({
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [message, setMessage] = useState('');
+  // The User Record picker: In Progress users are left out, because they already have the open request.
   const active = useMemo(
     () =>
       users
-        .filter(user => user.systemId === system.id && !user.disabled)
+        .filter(user => user.systemId === system.id && !user.disabled && !isInProgressUser(user))
         .sort((left, right) => `${left.last}, ${left.first}`.localeCompare(`${right.last}, ${right.first}`)),
     [users, system.id]
   );
