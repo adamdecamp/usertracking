@@ -3,6 +3,7 @@
 import {useState, type Ref} from 'react';
 import type {ReceivedSaarRow} from '../application/saar-batch-intake';
 import type {OrganizationContact} from '../domain/organization-contacts';
+import type {OrganizationNoticePolicy} from '../domain/organization-notice-policy';
 import {
   delegationEmailFor,
   newSaarRequestProblems,
@@ -10,6 +11,7 @@ import {
   type SaarDesignationCode
 } from '../domain/saar-requests';
 import {saarStageLabels} from '../domain/saar-stages';
+import {OrganizationRecipientPicker} from './OrganizationRecipientPicker';
 
 const designations: SaarDesignationCode[] = ['MIL', 'CIV', 'CTR'];
 
@@ -17,6 +19,8 @@ export type SaarBatchIntakeProps = {
   rows: readonly ReceivedSaarRow[];
   organizations: readonly string[];
   contacts: readonly OrganizationContact[];
+  /** Group emails from Direct User Email, offered with a delegated organization's contacts. */
+  noticePolicies?: readonly OrganizationNoticePolicy[] | undefined;
   busy: boolean;
   onStart: (rows: ReceivedSaarRow[]) => void;
   onCancel: () => void;
@@ -32,6 +36,7 @@ export function SaarBatchIntake({
   rows: initial,
   organizations,
   contacts,
+  noticePolicies = [],
   busy,
   onStart,
   onCancel,
@@ -274,6 +279,22 @@ export function SaarBatchIntake({
                               delegatedTo: {organization: value.delegatedTo?.organization ?? '', email}
                             }));
                           }}
+                        />
+                      )}
+                      {input.delegatedTo && (
+                        <OrganizationRecipientPicker
+                          contacts={contacts}
+                          noticePolicies={noticePolicies}
+                          organization={input.delegatedTo.organization}
+                          purpose={`the Return Email for ${label}`}
+                          disabled={busy}
+                          compact
+                          onPick={email =>
+                            update(index, value => ({
+                              ...value,
+                              delegatedTo: {organization: value.delegatedTo?.organization ?? '', email}
+                            }))
+                          }
                         />
                       )}
                     </>

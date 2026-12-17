@@ -96,6 +96,17 @@ export default function Guide() {
           </li>
           <li>Multiple Read-Only operators may connect; only one Full Access operator may edit at a time.</li>
           <li>
+            Saves go to the local copy on your computer without checking the system folder. Every two minutes,
+            R.A.P.T.O.R. checks in the background that you still hold Full Access. If it was lost (for example, another
+            session took Full Access), a red <b>Full Access Lost</b> notice shows when and why, usually within about
+            three minutes; while Sync or Commit Session runs, it shows after they finish. Your saves keep going to the
+            local copy, but <b>Commit Session</b> and other changes to the system folder are refused. Choose{' '}
+            <b>Log Off</b>; your changes stay in the local copy. When Full Access is free, open the information system
+            with Full Access again on the same computer: R.A.P.T.O.R. brings your saved changes forward before editing
+            opens and stops for review if the same record was changed in both places. A network hiccup during the check
+            does not count as a loss.
+          </li>
+          <li>
             If Full Access is in use by another operator, R.A.P.T.O.R. identifies the current editor by full name,
             Windows ID, workstation, and session start time.
           </li>
@@ -238,9 +249,15 @@ export default function Guide() {
             bottom of <b>Manage Organizations</b>.
           </li>
           <li>
-            Choose a position: <b>Program Manager</b>, <b>CPSO/FSO/GSSO</b>, <b>ISSM</b>, <b>ISSO</b>, or{' '}
-            <b>System Administrator</b>. Choose <b>Other</b> to enter a position of your own; it is then offered for
-            every organization in this system.
+            Choose a position: <b>Program Manager</b>, <b>CPSO/FSO/GSSO</b>, <b>ISSM</b>, <b>ISSO</b>,{' '}
+            <b>System Administrator</b>, <b>Distro List</b>, or <b>GRP Email</b>. Choose <b>Other</b> to enter a
+            position of your own; it is then offered for every organization in this system.
+          </li>
+          <li>
+            Record an organization&apos;s distribution list or group mailbox as a contact with the position{' '}
+            <b>Distro List</b> or <b>GRP Email</b>, so SAAR drafts can be addressed to it. These contacts, and those
+            with a custom position that names a shared mailbox (such as Distribution List or Group Mailbox), are not
+            offered for <b>CC</b> on an email about one user.
           </li>
           <li>
             Enter the contact&apos;s name, then choose <b>Email</b> or <b>Phone</b> and enter the address or number. Use{' '}
@@ -385,6 +402,12 @@ export default function Guide() {
           Full Access starts, sends and closes requests; Read-Only Access sees the list. Signers sign in their own PDF
           reader with their CAC; R.A.P.T.O.R. never signs.
         </p>
+        <p>
+          Beside each SAAR <b>To</b> or <b>Return Email</b> field, <b>Organization contacts</b> lists that
+          organization&apos;s group emails, distribution lists and other contacts with an email address; choosing one
+          fills in the field, which you can still edit. The list is not shown for an organization with no contact email
+          addresses or group emails.
+        </p>
         <ol>
           <li>
             <b>Set up the form once per system.</b> In System Tools &gt; <b>DD 2875 Form</b>, choose{' '}
@@ -423,7 +446,8 @@ export default function Guide() {
             opens the user (or Add User for a new person) with the SAAR already chosen; saving returns to SAAR Requests
             and closes the request. <b>Close Out</b> closes a request whose SAAR was filed another way. Once a request
             is closed or cancelled, the copies RAPTOR kept while it was in progress are removed from{' '}
-            <code>System\SAAR In Progress</code>; the filed SAAR is the record.
+            <code>System\SAAR In Progress</code> by the next Commit after it ends (copies added in the last hour wait
+            for a later Commit); the filed SAAR is the record.
           </li>
         </ol>
         <h3>Privileged Accounts</h3>

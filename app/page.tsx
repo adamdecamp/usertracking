@@ -31,6 +31,7 @@ import {
   leaseRenewGraceRemainingMs,
   leaseRenewalFailureBlocks
 } from './application/lease-renewal';
+import {fullAccessLostWarning} from './application/full-access-watch';
 import {useRecoveryCenter} from './components/useRecoveryCenter';
 import {AccessModeGate, OperatorIdentityGate, SessionLock} from './components/SessionPanels';
 import {LastLogonNotice} from './components/LastLogonNotice';
@@ -404,6 +405,7 @@ import {
   browserSupportDirectory,
   currentActor,
   isPortableRoot,
+  lastFullAccessWatch,
   leaseConfirmedAtMs,
   leaseHolderMessage,
   leaseRenewMs,
@@ -680,6 +682,8 @@ export default function Home() {
   const [leaseRenewFailure, setLeaseRenewFailure] = useState<{error: unknown; confirmedAt: number | undefined} | null>(
     null
   );
+  // The warning from the launcher's background Full Access check, reported with each lease renewal; null while held.
+  const [fullAccessLost, setFullAccessLost] = useState<string | null>(null);
   const [reconciliationReportGenerating, setReconciliationReportGenerating] = useState(false),
     [reconciliationReportStatus, setReconciliationReportStatus] = useState(''),
     [reconciliationSavedAt, setReconciliationSavedAt] = useState(''),
@@ -960,7 +964,10 @@ export default function Home() {
                 audit: false
               }
             );
-          } else setLeaseRenewFailure(null);
+          } else {
+            setLeaseRenewFailure(null);
+            setFullAccessLost(fullAccessLostWarning(lastFullAccessWatch(root, sessionId)));
+          }
         })
         .catch(async error => {
           if (protectedOperationActive(systemId)) return;
@@ -990,6 +997,14 @@ export default function Home() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- disconnectForInactivity is redefined every render; as a dependency it would restart the idle and lease timers on every render
   }, [accessMode, sessionId, sessionState, systems, users]);
+  // A Full Access loss warning belongs to the session that had it: leaving Full Access or the active session clears it,
+  // so a later Full Access session starts without it (adjusting state during render, as React recommends).
+  const fullAccessActive = accessMode === 'full' && sessionState === 'active',
+    [fullAccessWasActive, setFullAccessWasActive] = useState(fullAccessActive);
+  if (fullAccessWasActive !== fullAccessActive) {
+    setFullAccessWasActive(fullAccessActive);
+    if (!fullAccessActive) setFullAccessLost(null);
+  }
   // Processing time never counts as idle time: the idle clock restarts when a long process finishes.
   useEffect(() => {
     const running = processing?.state === 'running';
@@ -2307,7 +2322,8 @@ export default function Home() {
     await writeSystemManifest(root, systemId, nextSystems, result.users);
     setSystems(nextSystems);
     setUsers(result.users);
-    for (const line of result.audit) warnAuditFailure(await appendAudit(line, systemId));
+    // One audit batch for every queued move, not one shared audit append per line.
+    if (result.audit.length) warnAuditFailure(await appendAudits(result.audit, systemId));
     return {systems: nextSystems, users: result.users, warnings: result.warnings};
   }
   async function publishForShutdown(root: StorageRoot, systemId: string) {
@@ -6173,8 +6189,11 @@ export default function Home() {
       system.id
     ).then(warnAuditFailure);
   }
-  /** Saves a system's SAAR requests (manifest v11) and audits the change. */
-  async function saveSaarRequests(systemId: string, requests: SaarRequest[], audit: string) {
+  /**
+   * Saves a system's SAAR requests (manifest v11) locally and audits the change. A batch passes deferred: the audit
+   * line then goes there, and the batch writes all of its lines with auditSaarBatch.
+   */
+  async function saveSaarRequests(systemId: string, requests: SaarRequest[], audit: string, deferred?: string[]) {
     const root = rootFor(systemId),
       previous = systems.find(item => item.id === systemId);
     if (!root || !previous) throw new Error('The system folder is not mapped.');
@@ -6189,7 +6208,11 @@ export default function Home() {
     const nextSystems = systems.map(item => (item.id === systemId ? updated : item));
     await writeSystemManifest(root, systemId, nextSystems, users);
     setSystems(nextSystems);
-    warnAuditFailure(await appendAudit(audit, systemId));
+    if (deferred) deferred.push(audit);
+    else warnAuditFailure(await appendAudit(audit, systemId));
+  }
+  async function auditSaarBatch(systemId: string, lines: string[]) {
+    if (lines.length) warnAuditFailure(await appendAudits(lines, systemId));
   }
   /** Saves an edited information system; false when nothing changed, so the caller can say there was nothing to save. */
   async function updateInformationSystem(next: SystemRecord): Promise<boolean> {
@@ -7570,6 +7593,7 @@ export default function Home() {
         }}
         onSwitchAccess={() => void switchAccessMode()}
         switchAccessDisabled={syncRunning || sessionState !== 'active' || !rootFor(effectiveSelected)}
+        fullAccessWarning={fullAccessActive ? fullAccessLost : null}
       />
       <StorageHealthCard
         health={health}
@@ -8108,7 +8132,8 @@ export default function Home() {
                     await (await portableFile({kind: 'portable', systemId: system.id, path, name})).arrayBuffer()
                   )
                 }
-                onSave={(requests, audit) => saveSaarRequests(system.id, requests, audit)}
+                onSave={(requests, audit, deferred) => saveSaarRequests(system.id, requests, audit, deferred)}
+                onAuditBatch={lines => auditSaarBatch(system.id, lines)}
                 closeAfterFiling={closeAfterFiling}
                 onCloseAfterFilingUsed={() => setCloseAfterFiling(undefined)}
                 onFileCompletedSaar={(requestId, userId, file) => {

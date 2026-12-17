@@ -34,11 +34,50 @@ export const decodeLeaseAcquireResponse: RuntimeDecoder<LeaseAcquireResponse> = 
   if (acquired && holder) throw new Error(`${context} returned a holder for an acquired lease.`);
   return {acquired, holder};
 };
-export type LeaseRenewResponse = {renewed: boolean};
+
+/**
+ * The launcher's latest Full Access check for this session's lease, sent with each lease renewal. Saves that change
+ * only the local copy make no Full Access check of their own; while it holds Full Access the launcher reads the
+ * system folder's Full Access record every two minutes in the background, and every request that writes the system
+ * folder, Commit Session included, reads it again first (PortableLeaseFencing.cs).
+ * - current: the record names this session.
+ * - lost: certain; another session took Full Access, or this computer's lock was closed.
+ * - unknown: the last read failed (for example, the share did not answer) or found no record (reason
+ *   fence-missing); it is not reported as a loss, and a shared write still refuses it through its own fresh check.
+ */
+export type FullAccessWatch = {
+  state: 'current' | 'lost' | 'unknown';
+  checkedAtUtc: string;
+  lostAtUtc: string | null;
+  reason: string | null;
+};
+export type LeaseRenewResponse = {renewed: boolean; fullAccess?: FullAccessWatch | undefined};
+const fullAccessStates = new Set(['current', 'lost', 'unknown']);
+const nullableTimestamp = (value: unknown, context: string, path: string) => {
+  if (value === null) return null;
+  const text = stringValue(value, context, path, 50);
+  if (Number.isNaN(Date.parse(text))) throw new RuntimeDecodeError(context, path, 'a timestamp');
+  return text;
+};
 export const decodeLeaseRenewResponse: RuntimeDecoder<LeaseRenewResponse> = value => {
   const context = 'Lease renewal',
-    record = objectValue(value, context);
-  return {renewed: booleanValue(record.renewed, context, '$.renewed')};
+    record = objectValue(value, context),
+    renewed = booleanValue(record.renewed, context, '$.renewed');
+  if (record.fullAccess === undefined || record.fullAccess === null) return {renewed};
+  const watch = objectValue(record.fullAccess, context, '$.fullAccess'),
+    state = stringValue(watch.state, context, '$.fullAccess.state', 20);
+  if (!fullAccessStates.has(state)) throw new RuntimeDecodeError(context, '$.fullAccess.state', 'a Full Access state');
+  const checkedAtUtc = nullableTimestamp(watch.checkedAtUtc, context, '$.fullAccess.checkedAtUtc');
+  if (checkedAtUtc === null) throw new RuntimeDecodeError(context, '$.fullAccess.checkedAtUtc', 'a timestamp');
+  return {
+    renewed,
+    fullAccess: {
+      state: state as FullAccessWatch['state'],
+      checkedAtUtc,
+      lostAtUtc: nullableTimestamp(watch.lostAtUtc, context, '$.fullAccess.lostAtUtc'),
+      reason: watch.reason === null ? null : stringValue(watch.reason, context, '$.fullAccess.reason', 50)
+    }
+  };
 };
 
 export type OperatorDirectoryEntry = {

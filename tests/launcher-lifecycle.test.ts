@@ -228,7 +228,7 @@ test('Session Commit cannot be disconnected by its independent lease heartbeat',
   );
   assert.doesNotMatch(
     renew,
-    /RefreshLease|WriteLeaseMetadata|LeaseFenceMatches/,
+    /RefreshLease|WriteLeaseMetadata|LeaseFenceCurrent|ReadLeaseFence/,
     'Periodic lease heartbeat renewal must not perform a blocking shared-drive write.'
   );
   assert.match(
