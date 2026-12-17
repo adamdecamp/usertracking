@@ -3186,7 +3186,7 @@ summary:focus-visible,
 }
 @media (min-width: 1000px) {
   .stats {
-    grid-template-columns: repeat(6, 1fr);
+    grid-template-columns: repeat(7, 1fr);
     gap: 10px;
   }
   .stats article,
@@ -4234,12 +4234,6 @@ label.checkbox input {
 .stats .stat-group .stat-card,
 .stats .stat-group article {
   flex: 1;
-}
-/* The Active Users figure leads the row, so neither it nor its In Progress line has a hairline before it. */
-.stats > .stat-group:first-child > article,
-.stats > .stat-group:first-child > .stat-sub {
-  border-left: 0;
-  padding-left: 0;
 }
 .stats .stat-sub {
   align-self: stretch;

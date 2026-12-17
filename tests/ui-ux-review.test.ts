@@ -46,9 +46,9 @@ test('the directory says when columns are past its right edge and can scroll to 
   );
 });
 
-test('a short laptop window gets a slimmer header, and six summary cards fit on one row from 1000 pixels', () => {
+test('a short laptop window gets a slimmer header, and seven summary cards fit on one row from 1000 pixels', () => {
   assert.match(css, /@media \(min-width:901px\) and \(max-height:700px\)\{\.hero\{padding:12px 24px;gap:18px\}/);
-  assert.match(css, /@media \(min-width:1000px\)\{\.stats\{grid-template-columns:repeat\(6,1fr\)/);
+  assert.match(css, /@media \(min-width:1000px\)\{\.stats\{grid-template-columns:repeat\(7,1fr\)/);
   assert.match(css, /grid-template-columns:minmax\(0,auto\) auto;justify-content:start;align-items:baseline\}/);
 });
 

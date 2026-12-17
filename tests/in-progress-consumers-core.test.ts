@@ -277,7 +277,13 @@ test('the directory row gets the waiting text as a string prop, so the row memo 
     /const saarWaitingOnByUser=useMemo\(\(\)=>inProgressSaarWaitingOn\(system\?\.saarRequests\?\?\[\]\),\[system\]\);/
   );
   // The dashboard In Progress figure and the Active tile wording.
-  assert.match(page, /In Progress: \{stats\.inProgressUsers\}/);
+  assert.ok(
+    page.includes(
+      '<button className="stat-card in-progress-card" onClick={showInProgressUsers}><span>In Progress Users</span><strong>{stats.inProgressUsers}</strong>'
+    ),
+    'the dashboard has an In Progress Users tile, shown even at zero so the figures do not move'
+  );
+  assert.ok(!page.includes('In Progress: {stats.inProgressUsers}'), 'the old link under Active Users is gone');
   assert.match(page, /'Excludes Disabled and In Progress Users'/);
   assert.match(page, /setAccountFilter\('In Progress users'\);/);
   // The trend follows the directory but never counts In Progress users.

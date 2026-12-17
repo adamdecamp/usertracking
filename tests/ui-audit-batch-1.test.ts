@@ -68,7 +68,7 @@ test('each clickable card says what clicking does', () => {
   assert.equal(
     (page.match(/<em className="stat-action">Show in Directory <span aria-hidden="true">→<\/span><\/em>/g) ?? [])
       .length,
-    5
+    6
   );
   assert.doesNotMatch(page, /Contact These Users/);
   assert.match(page, /Every Required Item Current/);
