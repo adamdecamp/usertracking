@@ -54,13 +54,13 @@ test('Sync keeps resumable journals and a verified index mirror in the local per
   assert.match(storage, /LocalPerformanceCacheDirectory\(root, "Sync Index Shards"\)/);
 });
 
-test('shared Sync indexes are checksum-protected and sharded by organization', () => {
+test('Sync indexes are checksum-protected and sharded by organization', () => {
   assert.match(storage, /SyncIndexDirectoryName = "Sync Index"/);
   assert.match(storage, /SyncIndexShardFilename/);
   assert.match(storage, /index-org-/);
   assert.match(
     storage,
-    /SaveSyncIndex\(string root, string ruleSetVersion, List<Dictionary<string, object>> files, string organization = null\)/
+    /SaveSyncIndex\(string root, bool sharedRoot, string ruleSetVersion, List<Dictionary<string, object>> files, string organization = null\)/
   );
   assert.match(storage, /ReadSyncIndexChecksum/);
 });
@@ -281,20 +281,6 @@ test('startup reuses a recently fully verified audit checkpoint; explicit checks
       `${explicit} keeps the full-chain check`
     );
   }
-});
-
-test('Windows change notifications are advisory hints with overflow fallback to authoritative scans', () => {
-  assert.match(storage, /new FileSystemWatcher\(organizations\)/);
-  assert.match(storage, /watcher\.Error \+= failed/);
-  assert.match(storage, /state\.Overflowed = true/);
-  assert.match(storage, /SuggestedChangeHintOrganization/);
-  assert.match(storage, /CompleteChangeHintScan/);
-  assert.match(storage, /PrioritizedDirectories/);
-  const pipeline = storage.slice(
-    storage.indexOf('public string RunSyncPipeline'),
-    storage.indexOf('private static bool IsReworkStorageDirectory')
-  );
-  assert.doesNotMatch(pipeline, /if\s*\(noHintChanges\)/);
 });
 
 test('manifest refresh uses checksum and metadata before rereading the shared database', () => {

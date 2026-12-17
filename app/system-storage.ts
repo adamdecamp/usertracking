@@ -235,7 +235,8 @@ export async function saveRenamerQueue(root: StorageRoot, systemId: string, item
   const text = JSON.stringify(payload);
   if (new TextEncoder().encode(text).byteLength > 20 * 1024 * 1024)
     throw new Error('The resumable Document Renamer queue exceeds the 20 MB safety limit.');
-  await requireActiveLease(root);
+  // The launcher keeps the queue in the protected local copy and checks the Full Access lease it holds in memory,
+  // so saving it renews nothing and touches nothing in the system folder.
   if (isPortableRoot(root)) {
     await portableRequest(root, 'renamer-queue', {
       method: 'POST',
@@ -244,14 +245,15 @@ export async function saveRenamerQueue(root: StorageRoot, systemId: string, item
     });
     return;
   }
+  await requireActiveLease(root);
   await writeTextFile(await browserOperationalDirectory(root), renamerQueueFilename, text);
 }
 export async function clearRenamerQueue(root: StorageRoot) {
-  await requireActiveLease(root);
   if (isPortableRoot(root)) {
     await portableRequest(root, 'renamer-queue', {method: 'DELETE'});
     return;
   }
+  await requireActiveLease(root);
   const directory = await browserOperationalDirectory(root);
   await directory.removeEntry(renamerQueueFilename).catch(error => {
     if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error;
