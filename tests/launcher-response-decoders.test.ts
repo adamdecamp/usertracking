@@ -16,7 +16,6 @@ import {
   decodeRestoreCandidates,
   decodeRestoreDrillResponse,
   decodeReworkRetentionResponse,
-  decodeSaarCopyCleanupResponse,
   decodeSessionUserResponse,
   decodeStateCommitResponse,
   decodeSyncJobEnvelope,
@@ -46,12 +45,6 @@ test('the leftover-cast check matches the compacted form of the casts this batch
 
 // Real-shaped samples taken from the C# routes. Extra fields the launcher sends are kept so the decoders are shown to
 // ignore them.
-
-test('SAAR copy cleanup reads the removed count from either branch', () => {
-  assert.deepEqual(decodeSaarCopyCleanupResponse({removed: 0}), {removed: 0});
-  assert.deepEqual(decodeSaarCopyCleanupResponse({removed: 3}), {removed: 3});
-  rejects(() => decodeSaarCopyCleanupResponse({removed: '3'}));
-});
 
 test('unarchive selection accepts a cancel and a candidate list', () => {
   assert.deepEqual(decodeUnarchiveSelectionResponse({cancelled: true, items: []}), {cancelled: true, items: []});
@@ -354,17 +347,13 @@ test('decodeJsonResponse applies the larger cap for serializer-sized replies', a
   assert.equal(decoded.retention.scanned, 4);
   assert.equal(launcherSerializerByteLimit > 100 * 1024 * 1024, true);
   await assert.rejects(
-    decodeJsonResponse(new Response('{"removed":"x"}'), 'SAAR copy cleanup', decodeSaarCopyCleanupResponse),
+    decodeJsonResponse(new Response('{"retention":"x"}'), 'Sync pipeline', decodeSyncPipelineResponse),
     RuntimeDecodeError
   );
 });
 
 test('each launcher reply site decodes at the boundary', () => {
   const sites: [string, string[]][] = [
-    [
-      'app/application/saar-closeout.ts',
-      ["decodeJsonResponse(response,'SAAR copy cleanup',decodeSaarCopyCleanupResponse)"]
-    ],
     [
       'app/components/EvidenceUnarchiveModal.tsx',
       ["decodeJsonResponse(response,'Unarchive selection',decodeUnarchiveSelectionResponse)"]

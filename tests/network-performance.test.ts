@@ -87,9 +87,14 @@ test('launcher discovery reuses one directory enumeration with file metadata', (
 });
 
 test('compression stays in the protected local workspace and deletes its source only after ZIP verification', () => {
+  // The refusal comes before any transaction recovery, so refusing system-folder evidence touches nothing there.
   assert.match(
     storage,
-    /if \(!IsLocalWorkspaceRoot\(systemId, root\)\) throw new InvalidOperationException\("Loose PDFs are compressed only in the protected local copy/
+    /if \(!IsLocalWorkspaceRoot\(systemId, root\)\) throw new InvalidOperationException\(CompressSharedRefusal\);RecoverTransactions\(root\);/
+  );
+  assert.match(
+    readSource(new URL('../portable-launcher/PortableCompressionSource.cs', import.meta.url), 'utf8'),
+    /CompressSharedRefusal = "Loose PDFs are compressed only in the protected local copy/
   );
   const compression = storage.slice(
     storage.indexOf(
@@ -234,17 +239,24 @@ test('database snapshots and CSV backups are coalesced but force-flushed before 
 });
 
 test('audit appends reuse a protected verified checkpoint while explicit verification stays full-chain', () => {
+  const checkpoint = readSource(new URL('../portable-launcher/PortableAuditCheckpoint.cs', import.meta.url), 'utf8');
   assert.match(storage, /LocalAuditCheckpointFilename = "verified-audit-head\.cache"/);
   assert.match(storage, /AppendAuditBatch[\s\S]*?VerifyAuditChainIncrementalWithRetry/);
-  assert.match(storage, /ProtectedData\.Protect[\s\S]*?AuditCheckpointEntropy/);
+  assert.match(checkpoint, /ProtectedData\.Protect\(clear, AuditCheckpointEntropy\(\)/);
   assert.match(storage, /public string VerifyAuditLogs[\s\S]*?VerifyAuditChainWithRetry/);
+  assert.match(
+    checkpoint,
+    /ReadAuditCheckpoint\(directory, false\);\s*if \(cached != null && AuditFullVerificationRecent\(cached, DateTimeOffset\.UtcNow\)\)/,
+    'an append reuses the checkpoint only while the last complete verification is under 7 days old'
+  );
 });
 
 test('startup reuses a recently fully verified audit checkpoint; explicit checks stay full-chain', () => {
   const lastLogon = readSource(new URL('../portable-launcher/PortableLastLogon.cs', import.meta.url), 'utf8');
+  const checkpoint = readSource(new URL('../portable-launcher/PortableAuditCheckpoint.cs', import.meta.url), 'utf8');
   assert.match(storage, /AuditState audit = startup \? VerifyAuditChainForStartup\([^;]*\) : VerifyAuditChain\(/);
   assert.match(
-    storage,
+    checkpoint,
     /"fullVerifiedAtUtc", state\.Incremental \? state\.FullVerifiedAtUtc \?\? "" : DateTime\.UtcNow/,
     'only a complete chain verification refreshes the full-verification time'
   );
@@ -444,4 +456,15 @@ test('publication receipts are sharded per organization and file hashes stream w
   assert.match(storage, /class PublicationHashCache/);
   assert.match(storage, /FileHashWithRetry[\s\S]*?Sha256Stream/);
   assert.match(storage, /hashCache\.Container/);
+});
+
+test('a committed-Document read parses the local evidence map once', () => {
+  const reads = readSource(new URL('../portable-launcher/PortableCommittedEvidenceReads.cs', import.meta.url), 'utf8');
+  const start = reads.indexOf('private string ResolveEvidenceReadPath(');
+  const readPath = reads.slice(start, reads.indexOf('return local; }', start));
+  assert.equal(readPath.match(/ReadLocalEvidenceMap\(/g)?.length, 1);
+  assert.match(readPath, /ResolveEvidencePathFromMap\(systemId, relative, records, out evidenceRoot\)/);
+  assert.match(readPath, /CommittedLocalEvidenceCopy\(systemId, relative, records\)/);
+  assert.equal(reads.match(/ReadLocalEvidenceMap\(/g)?.length, 1);
+  assert.match(storage, /private string ResolveEvidencePathFromMap\([\s\S]*?records,\s*out string evidenceRoot/);
 });

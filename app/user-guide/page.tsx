@@ -96,6 +96,17 @@ export default function Guide() {
           </li>
           <li>Multiple Read-Only operators may connect; only one Full Access operator may edit at a time.</li>
           <li>
+            Saves go to the local copy on your computer without checking the system folder. Every two minutes,
+            R.A.P.T.O.R. checks in the background that you still hold Full Access. If it was lost (for example, another
+            session took Full Access), a red <b>Full Access Lost</b> notice shows when and why, usually within about
+            three minutes; while Sync or Commit Session runs, it shows after they finish. Your saves keep going to the
+            local copy, but <b>Commit Session</b> and other changes to the system folder are refused. Choose{' '}
+            <b>Log Off</b>; your changes stay in the local copy. When Full Access is free, open the information system
+            with Full Access again on the same computer: R.A.P.T.O.R. brings your saved changes forward before editing
+            opens and stops for review if the same record was changed in both places. A network hiccup during the check
+            does not count as a loss.
+          </li>
+          <li>
             If Full Access is in use by another operator, R.A.P.T.O.R. identifies the current editor by full name,
             Windows ID, workstation, and session start time.
           </li>
@@ -463,9 +474,9 @@ export default function Guide() {
             <b>Add User and File SAAR</b> for a new person. It opens the user (or Add User) with the SAAR already
             chosen; saving returns to SAAR Requests and closes the request. <b>Close Out</b> closes a request whose SAAR
             was filed another way. Once a request is closed or cancelled, the copies RAPTOR kept while it was in
-            progress are removed later from <code>System\SAAR In Progress</code>; the filed SAAR is the record.{' '}
-            <b>Cancel Request</b>, at the bottom of a request, asks for a reason first; a cancelled request cannot be
-            reopened.
+            progress are removed from <code>System\SAAR In Progress</code> by the next Commit after it ends (copies
+            added in the last hour wait for a later Commit); the filed SAAR is the record. <b>Cancel Request</b>, at the
+            bottom of a request, asks for a reason first; a cancelled request cannot be reopened.
           </li>
         </ol>
         <h3>Privileged Accounts</h3>

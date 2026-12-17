@@ -200,15 +200,27 @@ test('starting a batch saves each request before the next and skips rows the ope
     input: {...third.input!, delegatedTo: {organization: 'Partner Org', email: 'admins@partner.example.test'}}
   };
   const {send} = launcher(),
-    saves: string[] = [];
+    saves: string[] = [],
+    batches: string[][] = [];
   const result = await startReceivedSaarBatch(send, rows, [], {
     newId,
     now: () => at,
     actor,
-    onApplied: async (_next, audit) => {
-      saves.push(audit);
+    saves: {
+      save: async (_next, audit, deferred) => {
+        saves.push(audit);
+        deferred.push(audit);
+      },
+      auditBatch: async lines => {
+        batches.push(lines);
+      }
     }
   });
+  assert.deepEqual(
+    batches,
+    [saves],
+    'each start is saved locally on its own; the audit lines go in one batch at the end'
+  );
   assert.deepEqual(
     result.outcomes.map(item => [item.file, item.started]),
     [
