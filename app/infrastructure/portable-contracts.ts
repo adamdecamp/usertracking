@@ -14,11 +14,63 @@ import {
 const sha256 = (value: string) => /^[a-f0-9]{64}$/i.test(value);
 
 export type LeaseHolder = {actor: string; computer: string; startedAtUtc: string};
-export type LeaseAcquireResponse = {acquired: boolean; holder?: LeaseHolder | undefined};
+/**
+ * The shared "Commit pending" marker of a background Commit that has not finished (PortableCommitJobMarker.cs).
+ * readable is false when the marker exists but could not be read; the other text fields are then empty.
+ */
+export type PendingPublication = {
+  readable: boolean;
+  actor: string;
+  computer: string;
+  jobId: string;
+  startedUtc: string;
+  heartbeatUtc: string;
+  phase: string;
+  heartbeatAgeSeconds: number;
+  stale: boolean;
+};
+export function decodePendingPublication(value: unknown, context: string, path: string): PendingPublication {
+  const record = objectValue(value, context, path);
+  return {
+    readable: booleanValue(record.readable, context, `${path}.readable`),
+    actor: stringValue(record.actor, context, `${path}.actor`, 500),
+    computer: stringValue(record.computer, context, `${path}.computer`, 255),
+    jobId: stringValue(record.jobId, context, `${path}.jobId`, 64),
+    startedUtc: stringValue(record.startedUtc, context, `${path}.startedUtc`, 64),
+    heartbeatUtc: stringValue(record.heartbeatUtc, context, `${path}.heartbeatUtc`, 64),
+    phase: stringValue(record.phase, context, `${path}.phase`, 40),
+    heartbeatAgeSeconds: numberValue(record.heartbeatAgeSeconds, context, `${path}.heartbeatAgeSeconds`, 0, 1e10),
+    stale: booleanValue(record.stale, context, `${path}.stale`)
+  };
+}
+/** GET pending-publication: none, present (with the marker), or unknown (could not be read; ask again later). */
+export type PendingPublicationStatus =
+  {state: 'none'} | {state: 'unknown'} | {state: 'present'; pendingPublication: PendingPublication};
+export const decodePendingPublicationStatus: RuntimeDecoder<PendingPublicationStatus> = value => {
+  const context = 'Commit pending status',
+    record = objectValue(value, context),
+    state = stringValue(record.state, context, '$.state', 20);
+  if (state === 'none' || state === 'unknown') return {state};
+  if (state !== 'present') throw new Error(`${context} returned an unknown state.`);
+  return {
+    state,
+    pendingPublication: decodePendingPublication(record.pendingPublication, context, '$.pendingPublication')
+  };
+};
+export type LeaseAcquireResponse = {
+  acquired: boolean;
+  holder?: LeaseHolder | undefined;
+  /** Set when a background Commit's marker refused the lease. */
+  pendingPublication?: PendingPublication | undefined;
+};
 export const decodeLeaseAcquireResponse: RuntimeDecoder<LeaseAcquireResponse> = value => {
   const context = 'Lease acquisition',
     record = objectValue(value, context),
-    acquired = booleanValue(record.acquired, context, '$.acquired');
+    acquired = booleanValue(record.acquired, context, '$.acquired'),
+    pendingPublication =
+      record.pendingPublication === undefined || record.pendingPublication === null
+        ? undefined
+        : decodePendingPublication(record.pendingPublication, context, '$.pendingPublication');
   let holder: LeaseHolder | undefined;
   if (record.holder !== undefined && record.holder !== null) {
     const value = objectValue(record.holder, context, '$.holder'),
@@ -31,8 +83,9 @@ export const decodeLeaseAcquireResponse: RuntimeDecoder<LeaseAcquireResponse> = 
       startedAtUtc
     };
   }
-  if (acquired && holder) throw new Error(`${context} returned a holder for an acquired lease.`);
-  return {acquired, holder};
+  if (acquired && (holder || pendingPublication))
+    throw new Error(`${context} returned a holder for an acquired lease.`);
+  return pendingPublication ? {acquired, holder, pendingPublication} : {acquired, holder};
 };
 
 /**

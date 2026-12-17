@@ -21,7 +21,8 @@ if ($pageSource -match 'localStorage\.setItem\([^\r\n]*(systems|users|isut-data)
 $runtimeFileNames = @(
     "information-system-user-tracker.json",
     "tracker-active-session.json",
-    "tracker-exclusive-session.lock"
+    "tracker-exclusive-session.lock",
+    "tracker-pending-publication.json"
 )
 $runtimeDirectoryNames = @("Organizations", "Template", "User Evidence", "System", "Error Reports", "Audit Logs", "backup", "Reports", "Archive Review")
 $testPackageDirectoryNames = @("test-data", "test-evidence-package")

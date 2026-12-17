@@ -1,0 +1,600 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+// Background Commit, BG-5: the shared "Commit pending" marker (PortableCommitJobMarker.cs) and the lease check that
+// reads it (PortableCommitJobMarkerLease.cs). The lease check runs with the background Commit switch off, as it does in
+// this release; the worker steps run without the tray. All names and addresses are synthetic.
+internal static partial class PortableStorageTests
+{
+    private static string PendingPublicationFile(CommitJobFixture fixture)
+    {
+        return Path.Combine(fixture.Shared, "System", PortableStorage.PendingPublicationFilename);
+    }
+
+    private static Dictionary<string, object> PendingPublicationOnShare(CommitJobFixture fixture)
+    {
+        return (Dictionary<string, object>)Json.DeserializeObject(File.ReadAllText(PendingPublicationFile(fixture)));
+    }
+
+    private static string[] AuditActions(PortableStorage storage, string systemId, string prefix)
+    {
+        var log = (Dictionary<string, object>)Json.DeserializeObject(storage.ReadAuditLogs(systemId));
+        return ((object[])log["recent"])
+            .Select(entry => (string)((Dictionary<string, object>)entry)["action"])
+            .Where(action => action.StartsWith(prefix, StringComparison.Ordinal))
+            .ToArray();
+    }
+
+    // Operator A's job ran S1, which wrote its marker, then R.A.P.T.O.R. closed at the first safe point (tray Exit,
+    // D7): the job is paused, its lease released and its marker left in the system folder.
+    private static PortableStorage.CommitJob PausedCommitJobWithMarker(
+        PortableStorage storage,
+        CommitJobFixture fixture
+    )
+    {
+        PortableStorage.CommitJob job = StartCommitJob(storage, fixture);
+        var cancel = new CancellationTokenSource();
+        PortableStorage.BeforeCommitJobPublishForTests = system => cancel.Cancel();
+        try
+        {
+            PortableStorage.CommitJobWorkerOptions options = CommitJobOptions(CommitJobClock);
+            options.Cancellation = cancel.Token;
+            PortableStorage.CommitJobRunResult run = storage.RunCommitJobOnce(fixture.SystemId, options);
+            Assert(run.Outcome == PortableStorage.CommitJobRunOutcome.Paused, "The job pauses at the safe point.");
+        }
+        finally
+        {
+            PortableStorage.BeforeCommitJobPublishForTests = null;
+        }
+        storage.ReleaseLease(fixture.SystemId, job.JobId);
+        Dictionary<string, object> marker = PendingPublicationOnShare(fixture);
+        Assert(
+            Convert.ToString(marker["jobId"]) == job.JobId
+                && Convert.ToString(marker["actor"]) == job.Actor
+                && Convert.ToString(marker["computer"]) == Environment.MachineName
+                && Convert.ToInt64(marker["fenceGeneration"]) == job.FenceGeneration
+                && Convert.ToString(marker["startedUtc"]) == job.StartedUtc
+                && !String.IsNullOrEmpty(Convert.ToString(marker["heartbeatUtc"]))
+                && Convert.ToString(marker["phase"]) == "publishing",
+            "S1 writes the marker with the job's actor, computer, id, fence generation, start and heartbeat. "
+                + Json.Serialize(marker)
+        );
+        return job;
+    }
+
+    private static PortableStorage OtherOperator(string parent, CommitJobFixture fixture, string name)
+    {
+        var other = new PortableStorage(
+            "DOMAIN\\" + name,
+            Path.Combine(parent, fixture.SystemId + "-" + name, "m.json")
+        );
+        other.MapReadOnly(fixture.SystemId, fixture.Shared);
+        return other;
+    }
+
+    // B is refused while A's marker is fresh, with A's name, computer and heartbeat age, and never marks the lock file
+    // released. The marker is read only after the lock file is open: a marker that appears between B's open and B's
+    // read still refuses B. All with the background Commit switch off.
+    private static void RunPendingPublicationRefusal(string parent)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-marker-refusal", out storage);
+        using (storage)
+        {
+            PortableStorage.CommitJob job = PausedCommitJobWithMarker(storage, fixture);
+            Assert(!PortableStorage.BackgroundCommitEnabled, "The lease check runs with the switch off.");
+            string lockPath = Path.Combine(fixture.Shared, "tracker-exclusive-session.lock");
+            byte[] lockBefore = File.ReadAllBytes(lockPath);
+            long generation = Convert.ToInt64(CommitJobFence(fixture)["generation"]);
+            using (var mapping = new PortableStorage("DOMAIN\\mapper", Path.Combine(parent, "marker-mapper", "m.json")))
+            {
+                Assert(
+                    !mapping.MapForFullSession(fixture.SystemId, fixture.Shared, "mapper-session")
+                        && mapping.FullAccessRefusalText(fixture.SystemId).Contains(job.Actor + " on ")
+                        && mapping.FullAccessRefusalText(fixture.SystemId).Contains("has a Commit in progress"),
+                    "Choosing the folder for Full Access is refused with the pending Commit named."
+                );
+            }
+            using (PortableStorage other = OtherOperator(parent, fixture, "operator-b"))
+            {
+                PortableStorage.PendingPublicationMarker marker;
+                Assert(
+                    other.TryAcquireLease(fixture.SystemId, "operator-b-session", null, out marker)
+                        == PortableStorage.LeaseAcquireOutcome.RefusedPendingPublication
+                        && marker.Readable
+                        && marker.JobId == job.JobId
+                        && marker.Actor == job.Actor,
+                    "B is refused while A's marker is fresh."
+                );
+                var answer =
+                    (Dictionary<string, object>)
+                        Json.DeserializeObject(
+                            other.LeaseAcquireJson(fixture.SystemId, "operator-b-session", null, null)
+                        );
+                var pending = (Dictionary<string, object>)answer["pendingPublication"];
+                Assert(
+                    Equals(answer["acquired"], false)
+                        && Convert.ToString(pending["actor"]) == job.Actor
+                        && Convert.ToString(pending["computer"]) == Environment.MachineName
+                        && Convert.ToInt64(pending["heartbeatAgeSeconds"]) >= 0
+                        && Equals(pending["stale"], false),
+                    "lease-acquire tells the page who is publishing, from where and how long ago. "
+                        + Json.Serialize(answer)
+                );
+                Assert(
+                    File.ReadAllBytes(lockPath).SequenceEqual(lockBefore)
+                        && Convert.ToInt64(CommitJobFence(fixture)["generation"]) == generation
+                        && !other.HoldsLease(fixture.SystemId, "operator-b-session"),
+                    "A refused acquire writes neither the lock file nor the fence."
+                );
+                var status =
+                    (Dictionary<string, object>)Json.DeserializeObject(other.PendingPublicationJson(fixture.SystemId));
+                Assert(
+                    Convert.ToString(status["state"]) == "present"
+                        && Convert.ToString(((Dictionary<string, object>)status["pendingPublication"])["jobId"])
+                            == job.JobId,
+                    "The Read-Only banner reads the marker."
+                );
+
+                // The race the ordering closes: no marker when B starts, one written before B's read.
+                File.Delete(PendingPublicationFile(fixture));
+                byte[] foreign = File.ReadAllBytes(lockPath);
+                PortableStorage.AfterLeaseLockOpenedForTests = system =>
+                    File.WriteAllText(
+                        PendingPublicationFile(fixture),
+                        Json.Serialize(
+                            new Dictionary<string, object>
+                            {
+                                { "version", 1 },
+                                { "actor", "DOMAIN\\operator-c" },
+                                { "computer", "WORKSTATION-03" },
+                                { "jobId", "cccccccccccccccccccccccccccccccc" },
+                                { "fenceGeneration", 99 },
+                                { "startedUtc", DateTime.UtcNow.ToString("o") },
+                                { "heartbeatUtc", DateTime.UtcNow.ToString("o") },
+                                { "phase", "publishing" },
+                            }
+                        )
+                    );
+                try
+                {
+                    Assert(
+                        other.TryAcquireLease(fixture.SystemId, "operator-b-session", null, out marker)
+                            == PortableStorage.LeaseAcquireOutcome.RefusedPendingPublication
+                            && marker.Actor == "DOMAIN\\operator-c"
+                            && File.ReadAllBytes(lockPath).SequenceEqual(foreign),
+                        "A marker written after B opened the lock file, before B read it, refuses B."
+                    );
+                }
+                finally
+                {
+                    PortableStorage.AfterLeaseLockOpenedForTests = null;
+                }
+                File.Delete(PendingPublicationFile(fixture));
+                Assert(
+                    other.AcquireLease(fixture.SystemId, "operator-b-session")
+                        && Convert.ToInt64(CommitJobFence(fixture)["generation"]) == generation + 1,
+                    "With no marker the acquire is the usual one."
+                );
+                other.ReleaseLease(fixture.SystemId, "operator-b-session");
+            }
+        }
+    }
+
+    // B overrides A's fresh marker with a reason: audited, A gets a notice, and A's later resume stops on the moved
+    // fence and adds a Recovery Center entry. A stale marker (no heartbeat for 7 days) does not block: it is cleared,
+    // audited and noticed, and A's resume stops the same way.
+    private static void RunPendingPublicationOverrideAndStale(string parent)
+    {
+        foreach (bool stale in new[] { false, true })
+        {
+            PortableStorage storage;
+            CommitJobFixture fixture = NewCommitJobFixture(
+                parent,
+                stale ? "commit-job-marker-stale" : "commit-job-marker-override",
+                out storage
+            );
+            using (storage)
+            {
+                PortableStorage.CommitJob job = PausedCommitJobWithMarker(storage, fixture);
+                using (PortableStorage other = OtherOperator(parent, fixture, "operator-b"))
+                {
+                    PortableStorage.PendingPublicationMarker marker;
+                    if (stale)
+                    {
+                        Dictionary<string, object> old = PendingPublicationOnShare(fixture);
+                        old["heartbeatUtc"] = DateTime.UtcNow.AddDays(-8).ToString("o");
+                        File.WriteAllText(PendingPublicationFile(fixture), Json.Serialize(old));
+                        Assert(
+                            other.AcquireLease(fixture.SystemId, "operator-b-session"),
+                            "A stale marker does not block."
+                        );
+                        string[] lines = AuditActions(
+                            other,
+                            fixture.SystemId,
+                            "PENDING PUBLICATION STALE MARKER CLEARED: "
+                        );
+                        Assert(
+                            lines.Length == 1
+                                && lines[0].Contains(job.Actor + "/" + Environment.MachineName + ", job " + job.JobId)
+                                && lines[0].Contains("no activity for 8 days"),
+                            "Clearing a stale marker is audited. " + String.Join(" / ", lines)
+                        );
+                    }
+                    else
+                    {
+                        bool shortReason = false;
+                        try
+                        {
+                            other.LeaseAcquireJson(
+                                fixture.SystemId,
+                                "operator-b-session",
+                                job.JobId,
+                                Encoding.UTF8.GetBytes("{\"reason\":\"no\"}")
+                            );
+                        }
+                        catch (InvalidDataException)
+                        {
+                            shortReason = true;
+                        }
+                        Assert(shortReason, "A take-over needs a typed reason.");
+                        var wrongJob = new PortableStorage.PendingPublicationTakeover
+                        {
+                            JobId = "dddddddddddddddddddddddddddddddd",
+                            Reason = "Synthetic reason for a different job",
+                        };
+                        Assert(
+                            other.TryAcquireLease(fixture.SystemId, "operator-b-session", wrongJob, out marker)
+                                == PortableStorage.LeaseAcquireOutcome.RefusedPendingPublication,
+                            "A take-over confirmed for another job is refused."
+                        );
+                        var answer =
+                            (Dictionary<string, object>)
+                                Json.DeserializeObject(
+                                    other.LeaseAcquireJson(
+                                        fixture.SystemId,
+                                        "operator-b-session",
+                                        job.JobId,
+                                        Encoding.UTF8.GetBytes("{\"reason\":\"Workstation-01 was reimaged\"}")
+                                    )
+                                );
+                        string[] lines = AuditActions(other, fixture.SystemId, "PENDING PUBLICATION OVERRIDDEN: ");
+                        Assert(
+                            Equals(answer["acquired"], true)
+                                && lines.Length == 1
+                                && lines[0]
+                                    .StartsWith(
+                                        "PENDING PUBLICATION OVERRIDDEN: "
+                                            + job.Actor
+                                            + "/"
+                                            + Environment.MachineName
+                                            + ", job "
+                                            + job.JobId,
+                                        StringComparison.Ordinal
+                                    )
+                                && lines[0].EndsWith("reason: Workstation-01 was reimaged", StringComparison.Ordinal),
+                            "The take-over is audited with A, A's computer, the job and the reason. "
+                                + String.Join(" / ", lines)
+                        );
+                    }
+                    string notice = Path.Combine(
+                        fixture.Shared,
+                        "System",
+                        "tracker-pending-publication-notice-" + job.JobId + ".json"
+                    );
+                    Assert(
+                        !File.Exists(PendingPublicationFile(fixture))
+                            && File.Exists(notice)
+                            && Convert.ToString(CommitJobFence(fixture)["sessionId"]) == "operator-b-session",
+                        "The marker is gone, a notice is left for A, and the fence names B."
+                    );
+                    other.ReleaseLease(fixture.SystemId, "operator-b-session");
+                    PortableStorage.CommitJobRunResult resumed = storage.RunCommitJobOnce(
+                        fixture.SystemId,
+                        CommitJobOptions(CommitJobClock.AddHours(1))
+                    );
+                    string recovery = storage.ReadRecoveryCenter(fixture.SystemId);
+                    Assert(
+                        resumed.Outcome == PortableStorage.CommitJobRunOutcome.Stopped
+                            && resumed.Message.Contains("DOMAIN\\operator-b on " + Environment.MachineName)
+                            && resumed.Message.Contains(
+                                stale ? "no activity for 7 days" : "Workstation-01 was reimaged"
+                            )
+                            && recovery.Contains("background-commit-stopped")
+                            && !File.Exists(notice)
+                            && !ReadOnlySeesCommit(fixture),
+                        "A's resume stops on the moved fence, says who took over, and adds a Recovery Center entry. "
+                            + resumed.Message
+                    );
+                }
+            }
+        }
+    }
+
+    // The same operator on the same computer clears its own orphaned marker when no unfinished local job names it,
+    // and the clear is audited. While the job is still pending here, its own marker refuses a page session.
+    private static void RunPendingPublicationSelfClear(string parent)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-marker-self", out storage);
+        using (storage)
+        {
+            PausedCommitJobWithMarker(storage, fixture);
+            PortableStorage.PendingPublicationMarker marker;
+            Assert(
+                storage.TryAcquireLease(fixture.SystemId, "page-session-2", null, out marker)
+                    == PortableStorage.LeaseAcquireOutcome.RefusedPendingPublication,
+                "While this computer's job is pending, its marker refuses a page session."
+            );
+            storage.DeleteCommitJob(fixture.SystemId);
+            Assert(
+                storage.AcquireLease(fixture.SystemId, "page-session-2")
+                    && !File.Exists(PendingPublicationFile(fixture)),
+                "With no local job left, the operator's own orphaned marker is cleared."
+            );
+            string[] lines = AuditActions(storage, fixture.SystemId, "PENDING PUBLICATION CLEARED BY ITS OPERATOR: ");
+            Assert(
+                lines.Length == 1 && lines[0].Contains("DOMAIN\\" + fixture.SystemId + "/" + Environment.MachineName),
+                "The self-clear is audited. " + String.Join(" / ", lines)
+            );
+            storage.ReleaseLease(fixture.SystemId, "page-session-2");
+        }
+    }
+
+    // The heartbeat rewrites the marker while another thread holds RootLock (as a publish does for hours), and stops
+    // once the job's lease is released.
+    private static void RunPendingPublicationHeartbeat(string parent)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-marker-heartbeat", out storage);
+        using (storage)
+        {
+            PortableStorage.CommitJob job = StartCommitJob(storage, fixture);
+            PortableStorage.BeforeCommitJobPublishForTests = system =>
+            {
+                throw new IOException("Synthetic share drop.");
+            };
+            PortableStorage.CommitJobRunResult paused;
+            try
+            {
+                paused = storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock));
+            }
+            finally
+            {
+                PortableStorage.BeforeCommitJobPublishForTests = null;
+            }
+            Assert(
+                paused.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                    && storage.HoldsLease(fixture.SystemId, job.JobId),
+                "A network error pauses the job and keeps its lease."
+            );
+            string before = Convert.ToString(PendingPublicationOnShare(fixture)["heartbeatUtc"]);
+            object rootGate = typeof(PortableStorage)
+                .GetMethod("RootLock", BindingFlags.NonPublic | BindingFlags.Instance)
+                .Invoke(storage, new object[] { fixture.SystemId });
+            var held = new ManualResetEvent(false);
+            var release = new ManualResetEvent(false);
+            var holder = new Thread(() =>
+            {
+                lock (rootGate)
+                {
+                    held.Set();
+                    release.WaitOne(30000);
+                }
+            });
+            holder.Start();
+            held.WaitOne(10000);
+            Thread.Sleep(20);
+            bool finished;
+            try
+            {
+                finished = Task.Run(() => storage.HeartbeatPendingPublications()).Wait(10000);
+            }
+            finally
+            {
+                release.Set();
+                holder.Join(10000);
+            }
+            Dictionary<string, object> after = PendingPublicationOnShare(fixture);
+            Assert(
+                finished
+                    && DateTime.Parse(Convert.ToString(after["heartbeatUtc"])) > DateTime.Parse(before)
+                    && Convert.ToString(after["phase"]) == "paused",
+                "The heartbeat writes the marker while RootLock is held elsewhere. " + Json.Serialize(after)
+            );
+            storage.ReleaseLease(fixture.SystemId, job.JobId);
+            byte[] released = File.ReadAllBytes(PendingPublicationFile(fixture));
+            storage.HeartbeatPendingPublications();
+            Assert(
+                File.ReadAllBytes(PendingPublicationFile(fixture)).SequenceEqual(released),
+                "After the lease is released the heartbeat no longer writes the marker; it stays (D7)."
+            );
+        }
+    }
+
+    // The share drops while S5 clears the marker: the job pauses in marker-clear-pending, and the retry clears it,
+    // so no orphaned marker is left and the COMMIT line is written once.
+    private static void RunPendingPublicationClearRetry(string parent)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-marker-clear", out storage);
+        using (storage)
+        {
+            PortableStorage.CommitJob job = StartCommitJob(storage, fixture);
+            FileStream blocked = null;
+            PortableStorage.BeforeCommitJobFinishForTests = system =>
+            {
+                if (blocked == null)
+                    blocked = new FileStream(
+                        PendingPublicationFile(fixture),
+                        FileMode.Open,
+                        FileAccess.Read,
+                        FileShare.None
+                    );
+            };
+            PortableStorage.CommitJobRunResult first;
+            try
+            {
+                first = storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock));
+            }
+            finally
+            {
+                PortableStorage.BeforeCommitJobFinishForTests = null;
+            }
+            Assert(
+                first.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                    && first.Job.ManifestCommitted
+                    && File.Exists(PendingPublicationFile(fixture))
+                    && storage.LoadCommitJob(fixture.SystemId).Status == PortableStorage.CommitJobLoadStatus.Loaded,
+                "A marker that cannot be cleared pauses the finished job; the job file stays. " + first.Message
+            );
+            blocked.Dispose();
+            PortableStorage.CommitJobRunResult second = storage.RunCommitJobOnce(
+                fixture.SystemId,
+                CommitJobOptions(CommitJobClock.AddHours(1))
+            );
+            Assert(
+                second.Outcome == PortableStorage.CommitJobRunOutcome.Completed
+                    && !File.Exists(PendingPublicationFile(fixture))
+                    && storage.LoadCommitJob(fixture.SystemId).Status == PortableStorage.CommitJobLoadStatus.None
+                    && CommitJobAuditLines(storage, fixture.SystemId, job.JobId).Length == 1,
+                "The retry clears the marker and completes, leaving no orphan. " + second.Message
+            );
+        }
+    }
+
+    // A marker that cannot be read refuses as "try again" and the banner reads it as unknown; a missing one is none.
+    // A take-over of the unreadable marker is audited, and one 7 days old by its file time is stale.
+    private static void RunPendingPublicationUnreadable(string parent)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-marker-partial", out storage);
+        using (storage)
+        using (PortableStorage other = OtherOperator(parent, fixture, "operator-b"))
+        {
+            storage.ReleaseLease(fixture.SystemId, CommitJobPageSession);
+            Assert(
+                Convert.ToString(
+                    (
+                        (Dictionary<string, object>)
+                            Json.DeserializeObject(other.PendingPublicationJson(fixture.SystemId))
+                    )["state"]
+                ) == "none",
+                "No marker reads as none."
+            );
+            File.WriteAllText(PendingPublicationFile(fixture), "{\"version\":1,\"actor\":\"DOMAIN\\\\op");
+            PortableStorage.PendingPublicationMarker marker;
+            Assert(
+                other.TryAcquireLease(fixture.SystemId, "operator-b-session", null, out marker)
+                    == PortableStorage.LeaseAcquireOutcome.RefusedPendingPublication
+                    && !marker.Readable
+                    && other
+                        .LeaseAcquireJson(fixture.SystemId, "operator-b-session", null, null)
+                        .Contains("\"readable\":false")
+                    && other.PendingPublicationJson(fixture.SystemId) == "{\"state\":\"unknown\"}",
+                "A partial marker refuses as unknown and the banner reads it as unknown."
+            );
+            var takeover = new PortableStorage.PendingPublicationTakeover
+            {
+                JobId = PortableStorage.UnreadablePendingPublicationJob,
+                Reason = "The record is damaged",
+            };
+            Assert(
+                other.TryAcquireLease(fixture.SystemId, "operator-b-session", takeover, out marker)
+                    == PortableStorage.LeaseAcquireOutcome.Acquired
+                    && !File.Exists(PendingPublicationFile(fixture))
+                    && AuditActions(
+                        other,
+                        fixture.SystemId,
+                        "PENDING PUBLICATION OVERRIDDEN: unknown operator/unknown computer"
+                    ).Length == 1,
+                "Taking over an unreadable marker clears it and is audited."
+            );
+            other.ReleaseLease(fixture.SystemId, "operator-b-session");
+            File.WriteAllText(PendingPublicationFile(fixture), "not json");
+            File.SetLastWriteTimeUtc(PendingPublicationFile(fixture), DateTime.UtcNow.AddDays(-8));
+            Assert(
+                other.AcquireLease(fixture.SystemId, "operator-b-session")
+                    && AuditActions(
+                        other,
+                        fixture.SystemId,
+                        "PENDING PUBLICATION STALE MARKER CLEARED: unknown operator"
+                    ).Length == 1,
+                "An unreadable marker last written 8 days ago is stale."
+            );
+            other.ReleaseLease(fixture.SystemId, "operator-b-session");
+        }
+    }
+
+    // D9: background Commit is offered only when the records file requires the marker-aware release or newer.
+    private static void RunBackgroundCommitVersionGate(string parent)
+    {
+        Assert(
+            !PortableStorage.MinimumVersionAllowsBackgroundCommit("1.9.7")
+                && PortableStorage.MinimumVersionAllowsBackgroundCommit(PortableStorage.MarkerAwareApplicationVersion)
+                && PortableStorage.MinimumVersionAllowsBackgroundCommit("2.0.0")
+                && !PortableStorage.MinimumVersionAllowsBackgroundCommit("not a version")
+                && PortableStorage.MarkerAwareApplicationVersion == PortableStorage.CurrentApplicationVersion,
+            "The gate compares the records file's minimum version with the marker-aware release (this release)."
+        );
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-marker-gate", out storage);
+        byte[] statusRequest = Encoding.UTF8.GetBytes("{\"stateHash\":\"" + new string('a', 64) + "\"}");
+        using (storage)
+        {
+            PortableStorage.BackgroundCommitEnabledForTests = true;
+            try
+            {
+                Assert(
+                    storage.BackgroundCommitOffered(fixture.SystemId)
+                        && storage
+                            .WorkspaceStatus(fixture.SystemId, statusRequest)
+                            .Contains("\"backgroundCommit\":true"),
+                    "Records that require this release offer background Commit."
+                );
+                // A new system whose first records file allows 1.9.7.
+                var database =
+                    (Dictionary<string, object>)Json.DeserializeObject(storage.ReadManifest(fixture.SystemId));
+                database["minimumApplicationVersion"] = "1.9.7";
+                string olderShare = Path.Combine(parent, "commit-job-marker-gate-older-share");
+                Directory.CreateDirectory(olderShare);
+                using (
+                    var older = new PortableStorage(
+                        "DOMAIN\\gate-operator",
+                        Path.Combine(parent, "commit-job-marker-gate-older", "m.json")
+                    )
+                )
+                {
+                    Assert(older.MapForFullSession("gate-older", olderShare, "gate-session"), "The older system maps.");
+                    older.PublishWorkspace(
+                        "gate-older",
+                        Encoding.UTF8.GetBytes(
+                            Json.Serialize(
+                                new Dictionary<string, object> { { "database", database }, { "csv", "older" } }
+                            )
+                        )
+                    );
+                    Assert(
+                        older.ReadManifest("gate-older").Contains("\"minimumApplicationVersion\":\"1.9.7\"")
+                            && !older.BackgroundCommitOffered("gate-older")
+                            && older
+                                .WorkspaceStatus("gate-older", statusRequest)
+                                .Contains("\"backgroundCommit\":false"),
+                        "Records an older release may still open do not offer background Commit; Commit runs in the foreground."
+                    );
+                }
+            }
+            finally
+            {
+                PortableStorage.BackgroundCommitEnabledForTests = false;
+            }
+            Assert(!storage.BackgroundCommitOffered(fixture.SystemId), "With the switch off nothing is offered.");
+        }
+    }
+}

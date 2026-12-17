@@ -66,6 +66,8 @@ internal static class LauncherPolicy
             && !String.Equals(action, "operation-status", StringComparison.Ordinal)
             && !String.Equals(action, "recovery", StringComparison.Ordinal)
             && !String.Equals(action, "catalog-recovery", StringComparison.Ordinal)
+            // Reads one small file; the Read-Only banner asks for it while a background Commit holds the queue.
+            && !String.Equals(action, "pending-publication", StringComparison.Ordinal)
             // The background Commit's status answers from memory while the job holds this queue for hours.
             && !String.Equals(action, "commit-status", StringComparison.Ordinal)
             // Acquisition and renewal must remain available while a long operation
@@ -236,7 +238,8 @@ internal static class LauncherPolicy
             || String.Equals(action, "evidence-exists", StringComparison.Ordinal)
             || String.Equals(action, "saar-form", StringComparison.Ordinal)
             || String.Equals(action, "saar-file", StringComparison.Ordinal)
-            || String.Equals(action, "backups", StringComparison.Ordinal);
+            || String.Equals(action, "backups", StringComparison.Ordinal)
+            || String.Equals(action, "pending-publication", StringComparison.Ordinal);
     }
 
     internal static long RequestBodyLimit(string path, string method)
@@ -299,7 +302,7 @@ internal static class LauncherPolicy
             return 5L * MiB;
         if (action == "error-report")
             return 1L * MiB;
-        if (action == "audit")
+        if (action == "audit" || action == "lease-acquire")
             return 8L * KiB;
         return 0;
     }
@@ -308,6 +311,8 @@ internal static class LauncherPolicy
         "Commit in progress: R.A.P.T.O.R. is publishing this system's changes in the background. The system is view-only on this computer until the Commit finishes.";
     internal const string BackgroundCommitOffMessage =
         "Background Commit is not turned on in this version of R.A.P.T.O.R. Use Commit Session.";
+    internal const string BackgroundCommitNotOfferedMessage =
+        "Background Commit is not offered for this system yet: its records file still allows R.A.P.T.O.R. versions that do not recognize a pending background Commit. Commit Session again; it runs in the foreground.";
 
     // The request gate in front of the per-system queue (background Commit, BG-3). activeSystemId is the system with
     // a pending background Commit, or null. Returns the 409 answer, or null to let the request through:

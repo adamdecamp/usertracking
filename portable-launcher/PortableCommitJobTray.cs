@@ -93,6 +93,9 @@ internal sealed partial class TrackerContext
     {
         if (!PortableStorage.BackgroundCommitEnabled)
             throw new InvalidOperationException(LauncherPolicy.BackgroundCommitOffMessage);
+        // The version gate (D9): workspace-status did not offer it, so the page commits in the foreground.
+        if (!storage.BackgroundCommitOffered(systemId))
+            throw new InvalidOperationException(LauncherPolicy.BackgroundCommitNotOfferedMessage);
         PortableStorage.CommitJobLoadResult existing = storage.LoadCommitJob(systemId);
         if (existing.Status == PortableStorage.CommitJobLoadStatus.Unreadable)
             throw new InvalidDataException(

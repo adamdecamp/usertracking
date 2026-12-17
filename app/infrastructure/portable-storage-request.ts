@@ -43,7 +43,9 @@ export const quickStepTimeouts: Readonly<Record<string, {method: 'GET' | 'POST';
   operators: {method: 'GET', timeoutMs: 20_000},
   'workspace-progress': {method: 'GET', timeoutMs: 20_000},
   // Polled while a background Commit runs; a launcher that stopped answering is noticed within a few reads.
-  'commit-status': {method: 'GET', timeoutMs: 20_000}
+  'commit-status': {method: 'GET', timeoutMs: 20_000},
+  // The Read-Only banner's read of the Commit pending marker in the system folder.
+  'pending-publication': {method: 'GET', timeoutMs: 60_000}
 };
 
 /**

@@ -7,9 +7,10 @@ using System.Threading;
 using System.Threading.Tasks;
 
 // Background Commit, BG-2: the worker that runs a saved Commit job (PortableCommitJob.cs) through S1 (the lease,
-// PortableCommitJobLease.cs), S3 (publish), S4 (the COMMIT audit line, BG-4, PortableCommitJobAudit.cs) and S5
-// (finish). There is no S2 yet: the page still runs the queued moves. The launcher drives RunCommitJobOnce through
-// CommitJobRunner (PortableCommitJobRunner.cs), and only while BackgroundCommitEnabled is on.
+// PortableCommitJobLease.cs, then the shared marker, BG-5, PortableCommitJobMarker.cs), S3 (publish), S4 (the COMMIT
+// audit line, BG-4, PortableCommitJobAudit.cs) and S5 (finish, which clears the marker). There is no S2 yet: the page still runs the queued
+// moves. The launcher drives RunCommitJobOnce through CommitJobRunner (PortableCommitJobRunner.cs), and only while
+// BackgroundCommitEnabled is on.
 //
 // One run loads the job, does what is due and saves the job after every step, so a run stopped at any point resumes
 // from the job file and the publication journal. PublishWorkspace is reused as it is: a re-run after the records file
@@ -30,10 +31,10 @@ internal sealed partial class PortableStorage
     };
     private readonly object commitJobRunGate = new object();
 
-    // The switch for background Commit (BG-3). It stays off in this release: there is no shared "Commit pending"
-    // marker yet, so other computers would not see a paused job. BG-5 adds the marker and turns this on behind the
-    // records file's minimum version (D9). While it is off, workspace-status reports backgroundCommit false, the page
-    // commits in the foreground as before, and commit-start and commit-status are refused. Only tests turn it on.
+    // The switch for background Commit (BG-3). It stays off in this release: the shared "Commit pending" marker and
+    // its version gate (BG-5, PortableCommitJobMarker.cs) are in, but signing out of Windows mid-Commit is not handled
+    // yet (BG-6). While it is off, workspace-status reports backgroundCommit false, the page commits in the foreground
+    // as before, and commit-start and commit-status are refused. Only tests turn it on.
     private const bool BackgroundCommitReleased = false;
     internal static bool BackgroundCommitEnabledForTests { get; set; }
 
@@ -162,6 +163,7 @@ internal sealed partial class PortableStorage
                         return EndCommitJob(job, "stopped", CommitJobRunOutcome.Stopped, reason);
                     if (lease == CommitJobLeaseState.Unknown)
                         return PauseCommitJob(job, options, reason, false);
+                    WritePendingPublicationMarker(job);
                     PublishCommitJob(job, options);
                 }
                 if (!job.AuditRecorded)
@@ -266,8 +268,9 @@ internal sealed partial class PortableStorage
             : 0;
     }
 
-    // S5. Each part can run again: releasing a lease the job no longer holds and flushing no backups do nothing. The
-    // job file is deleted last, so a stop before that repeats only this step.
+    // S5. Each part can run again: clearing a marker already gone, releasing a lease the job no longer holds and
+    // flushing no backups do nothing. A marker clear that fails (share unavailable) throws, so the job pauses in
+    // marker-clear-pending and the next run clears it. The job file is deleted last.
     private void FinishCommitJob(CommitJob job, CommitJobWorkerOptions options)
     {
         if (job.Phase != "marker-clear-pending")
@@ -278,6 +281,7 @@ internal sealed partial class PortableStorage
         }
         if (BeforeCommitJobFinishForTests != null)
             BeforeCommitJobFinishForTests(job.SystemId);
+        ClearPendingPublicationMarker(job.SystemId, job.JobId);
         if (!options.KeepLease)
             ReleaseLease(job.SystemId, job.JobId);
         FinalizePendingBackups();
@@ -389,13 +393,15 @@ internal sealed partial class PortableStorage
         job.NextRetryUtc = options.UtcNow().Add(delay).ToString("o", CultureInfo.InvariantCulture);
         job.Phase = "paused";
         job.LastError = (diskFull ? "Not enough disk space. " : "") + message;
+        SetPendingPublicationPhase(job.SystemId, "paused");
         return SaveCommitJobOutcome(job, CommitJobRunOutcome.Paused);
     }
 
-    // A terminal phase for automation. The job is kept for the operator, and its lease is released so the next
-    // interactive Full Access can reconcile.
+    // A terminal phase for automation. The job is kept for the operator; its own marker is cleared (best effort) and
+    // its lease released so the next interactive Full Access can reconcile; a stopped job gets a Recovery Center entry.
     private CommitJobRunResult EndCommitJob(CommitJob job, string phase, CommitJobRunOutcome outcome, string message)
     {
+        message = EndCommitJobMarker(job, phase, message);
         job.Phase = phase;
         job.NextRetryUtc = "";
         job.LastError = message;

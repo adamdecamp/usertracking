@@ -7524,61 +7524,7 @@ internal sealed partial class PortableStorage : IDisposable
         return true;
     }
 
-    public bool AcquireLease(string systemId, string sessionId)
-    {
-        ValidateSessionId(sessionId);
-        lock (LeaseLock(systemId))
-        {
-            HeldLease held;
-            lock (mapGate)
-                heldLeases.TryGetValue(systemId, out held);
-            if (held != null)
-            {
-                if (!String.Equals(held.SessionId, sessionId, StringComparison.Ordinal))
-                    return false;
-                bool refreshed = RefreshLease(systemId, held, false);
-                if (refreshed)
-                    RememberLastSystem(systemId);
-                return refreshed;
-            }
-            string path = Path.Combine(Root(systemId), "tracker-exclusive-session.lock");
-            FileStream stream;
-            try
-            {
-                stream = OpenCompatibleFileStream(
-                    path,
-                    FileMode.OpenOrCreate,
-                    FileAccess.ReadWrite,
-                    FileShare.None,
-                    4096
-                );
-            }
-            catch (IOException)
-            {
-                return false;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return false;
-            }
-            held = new HeldLease { SessionId = sessionId, Stream = stream };
-            try
-            {
-                InitializeLeaseFence(systemId, held);
-                WriteLeaseMetadata(held, false);
-                lock (mapGate)
-                    heldLeases[systemId] = held;
-                StartFullAccessWatch();
-                RememberLastSystem(systemId);
-                return true;
-            }
-            catch
-            {
-                DisposeLease(held, false);
-                return false;
-            }
-        }
-    }
+    // AcquireLease is in the background Commit marker partial: it also checks the "Commit pending" marker.
 
     public bool RenewLease(string systemId, string sessionId)
     {

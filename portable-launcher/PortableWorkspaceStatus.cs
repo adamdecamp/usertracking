@@ -102,8 +102,9 @@ internal sealed partial class PortableStorage
                     { "pendingSaarCopyCount", PendingSaarCopyCount(workspaceRoot) },
                     { "saved", state == null ? "" : state.SavedAtUtc ?? "" },
                     { "backup", state == null ? "" : state.PulledAtUtc ?? "" },
-                    // Whether this launcher offers background Commit (commit-start); false unless the switch is on.
-                    { "backgroundCommit", BackgroundCommitEnabled },
+                    // Whether this launcher offers background Commit (commit-start): the switch and the version gate
+                    // (D9, PortableCommitJobMarker.cs), read from the local copy only.
+                    { "backgroundCommit", BackgroundCommitOffered(systemId) },
                     { "initialized", initialized },
                     { "metadataCurrent", metadataCurrent },
                     { "dirty", state != null && state.Dirty },

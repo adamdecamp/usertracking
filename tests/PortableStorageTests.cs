@@ -8677,6 +8677,13 @@ internal static partial class PortableStorageTests
         RunCommitJobAuditCrashPoints(Path.GetDirectoryName(root));
         RunCommitJobAuditNoChanges(Path.GetDirectoryName(root));
         RunCommitJobAuditDays(Path.GetDirectoryName(root));
+        RunPendingPublicationRefusal(Path.GetDirectoryName(root));
+        RunPendingPublicationOverrideAndStale(Path.GetDirectoryName(root));
+        RunPendingPublicationSelfClear(Path.GetDirectoryName(root));
+        RunPendingPublicationHeartbeat(Path.GetDirectoryName(root));
+        RunPendingPublicationClearRetry(Path.GetDirectoryName(root));
+        RunPendingPublicationUnreadable(Path.GetDirectoryName(root));
+        RunBackgroundCommitVersionGate(Path.GetDirectoryName(root));
         RunAuditNewestFileCheckpoint(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
         RunNewSaarsFolder(Path.GetDirectoryName(root));
@@ -14698,10 +14705,11 @@ internal static partial class PortableStorageTests
         // Restarted: the lock was closed, and another session took Full Access and let it go while the job was paused.
         fixture = NewCommitJobFixture(parent, "commit-job-fence-released", out storage);
         string released;
+        PortableStorage.CommitJob releasedJob;
         using (storage)
         {
             released = CommitJobManifestHash(fixture);
-            StartCommitJob(storage, fixture);
+            releasedJob = StartCommitJob(storage, fixture);
             PortableStorage.BeforeCommitJobPublishForTests = systemId =>
             {
                 throw new IOException("The network path was not found.");
@@ -14719,8 +14727,20 @@ internal static partial class PortableStorageTests
             var other = new PortableStorage("DOMAIN\\other", Path.Combine(parent, "commit-job-fence-other", "m.json"))
         )
         {
+            // The job's marker (BG-5) refuses a plain acquire, so the other session uses the audited take-over.
+            other.MapReadOnly(fixture.SystemId, fixture.Shared);
+            PortableStorage.PendingPublicationMarker marker;
             Assert(
-                other.MapForFullSession(fixture.SystemId, fixture.Shared, "other-workstation-session"),
+                other.TryAcquireLease(
+                    fixture.SystemId,
+                    "other-workstation-session",
+                    new PortableStorage.PendingPublicationTakeover
+                    {
+                        JobId = releasedJob.JobId,
+                        Reason = "Synthetic take-over while the job's launcher is closed",
+                    },
+                    out marker
+                ) == PortableStorage.LeaseAcquireOutcome.Acquired,
                 "Another session can take Full Access while the job's launcher is closed."
             );
             other.ReleaseLease(fixture.SystemId, "other-workstation-session");

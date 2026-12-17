@@ -1068,9 +1068,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                                 stream,
                                 409,
                                 "text/plain; charset=utf-8",
-                                Encoding.UTF8.GetBytes(
-                                    "Another operator has this system open in Full Access. To view it now, log off and sign in again with Read-Only Access; to make changes, wait until they log off."
-                                ),
+                                Encoding.UTF8.GetBytes(storage.FullAccessRefusalText(systemId)),
                                 false,
                                 "no-store"
                             );
@@ -1386,15 +1384,14 @@ internal sealed partial class TrackerContext : ApplicationContext
                     else if (action == "last-logon" && parts[0] == "GET")
                         response = storage.ReadLastLogon(systemId);
                     else if (action == "lease-acquire" && parts[0] == "POST")
-                    {
-                        bool acquired = storage.AcquireLease(systemId, QueryValue(target, "session"));
-                        response =
-                            "{\"acquired\":"
-                            + (acquired ? "true" : "false")
-                            + ",\"holder\":"
-                            + (acquired ? "null" : storage.LeaseHolder(systemId))
-                            + "}";
-                    }
+                        response = storage.LeaseAcquireJson(
+                            systemId,
+                            QueryValue(target, "session"),
+                            OptionalQueryValue(target, "override"),
+                            requestBody
+                        );
+                    else if (action == "pending-publication" && parts[0] == "GET")
+                        response = storage.PendingPublicationJson(systemId);
                     else if (action == "lease-renew" && parts[0] == "POST")
                         response = storage.RenewLeaseJson(systemId, QueryValue(target, "session"));
                     else if (action == "lease-release" && parts[0] == "POST")

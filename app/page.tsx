@@ -43,6 +43,7 @@ import {DirectoryHeader} from './components/DirectoryHeader';
 import {AccessibleModal} from './components/AccessibleModal';
 import {PassphrasePrompt} from './components/PassphrasePrompt';
 import {ConfirmationCenter, requestConfirmation} from './components/ConfirmationCenter';
+import {PendingPublicationLayer, acquireLeaseOrTakeOver} from './components/PendingPublicationLayer';
 import {NotificationCenter, notify} from './components/NotificationCenter';
 import type {SessionChangeSummary} from './components/SessionChangeIndicator';
 import {OperatorDashboardHeader, type SyncButtonLabel} from './components/OperatorDashboardHeader';
@@ -1247,7 +1248,7 @@ export default function Home() {
           }
           return;
         }
-        const startupLease = await acquireLease(root, sessionId);
+        const startupLease = await acquireLeaseOrTakeOver(root, sessionId);
         if (!startupLease.acquired) {
           const holder = leaseHolderMessage(startupLease),
             error = new SessionLeaseLostError(holder);
@@ -1574,7 +1575,7 @@ export default function Home() {
     try {
       await upgradeLauncherSession();
       trackerWindow().__trackerAccessMode = 'full';
-      const lease = await acquireLease(root, sessionId);
+      const lease = await acquireLeaseOrTakeOver(root, sessionId);
       if (!lease.acquired) throw new SessionLeaseLostError(leaseHolderMessage(lease));
       try {
         const verification = await verifyMappedStorageHealth(root, systemId, true, true);
@@ -7874,6 +7875,9 @@ export default function Home() {
         onSwitchAccess={() => void switchAccessMode()}
         switchAccessDisabled={syncRunning || sessionState !== 'active' || !rootFor(effectiveSelected)}
         fullAccessWarning={fullAccessActive ? fullAccessLost : null}
+      />
+      <PendingPublicationLayer
+        root={accessMode === 'read-only' && sessionState === 'active' ? rootFor(effectiveSelected) : undefined}
       />
       <StorageHealthCard
         health={health}

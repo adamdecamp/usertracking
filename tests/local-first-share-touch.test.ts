@@ -10,6 +10,10 @@ const policy = readSource(new URL('../portable-launcher/LauncherPolicy.cs', impo
 const storage = readSource(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8');
 const shareTouch = readSource(new URL('../portable-launcher/PortableShareTouch.cs', import.meta.url), 'utf8');
 const fencing = readSource(new URL('../portable-launcher/PortableLeaseFencing.cs', import.meta.url), 'utf8');
+const markerLease = readSource(
+  new URL('../portable-launcher/PortableCommitJobMarkerLease.cs', import.meta.url),
+  'utf8'
+);
 const request = readSource(new URL('../app/infrastructure/portable-storage-request.ts', import.meta.url), 'utf8');
 const saarForm = readSource(new URL('../portable-launcher/PortableSaarForm.cs', import.meta.url), 'utf8');
 
@@ -112,7 +116,8 @@ test('the background Full Access check runs every two minutes off the request pa
     storage.indexOf('private void WriteLeaseMetadata(')
   );
   assert.match(refresh, /if \(!LeaseFenceCurrent\(systemId, held\)\)/, 'a refresh records its fence read');
-  assert.match(storage, /heldLeases\[systemId\] = held;StartFullAccessWatch\(\);/);
+  // AcquireLease registers the lease in PortableCommitJobMarkerLease.cs (BG-5).
+  assert.match(markerLease, /heldLeases\[systemId\] = held;StartFullAccessWatch\(\);/);
   assert.match(launcher, /response = storage\.RenewLeaseJson\(systemId, QueryValue\(target, "session"\)\);/);
 });
 
