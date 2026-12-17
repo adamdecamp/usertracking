@@ -202,7 +202,8 @@ export function ShareWithOrganizationsModal({
         <p className="hint">
           {inProgress} In Progress user{inProgress === 1 ? ', whose account is' : 's, whose accounts are'} still being
           created through an open SAAR request, {inProgress === 1 ? 'is' : 'are'} left out of the CSV and the Status
-          File and not counted below. The Compliance Snapshot shows them as one In Progress count.
+          File and not counted below. The Compliance Snapshot shows the In Progress users of the organizations it covers
+          as one count.
         </p>
       )}
       <div className="directory-actions">

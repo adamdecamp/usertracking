@@ -261,7 +261,17 @@ test('UserModal: In Progress pill, no SAAR draft, and Open SAAR Requests in plac
   );
   assert.match(
     modal,
-    /isInProgressUser\(user\)\?\(onOpenSaarRequests&&<button type="button" onClick=\{onOpenSaarRequests\}>Open SAAR Requests<\/button>\)/
+    /isInProgressUser\(user\)\?\(onOpenSaarRequests&&<button type="button" onClick=\{\(\)=>void leaveWindow\(onOpenSaarRequests,'Discard and Open',!!saar\|\|Object\.keys\(uploads\)\.length>0\|\|modify\|\|statusChange\|\|deleteRequested\)\}>Open SAAR Requests<\/button>\)/
+  );
+  // Swapping to SAAR Requests asks first, like ×, when entries or choices are unsaved.
+  const accessible = readSource(new URL('../app/components/AccessibleModal.tsx', import.meta.url), 'utf8');
+  assert.match(
+    accessible,
+    /if\(pending\|\|changed\.current\.size>0\)\{asking\.current=true;const discard=await requestConfirmation\(\{title:unsavedChangesTitle,summary:unsavedChangesSummary,confirmLabel,cancelLabel:'Keep Editing'\}\);asking\.current=false;if\(!discard\)return\}changed\.current\.clear\(\);leave\(\)/
+  );
+  assert.match(
+    accessible,
+    /<LeaveWindowContext\.Provider value=\{leaveWindow\}>\{children\}<\/LeaveWindowContext\.Provider>/
   );
   assert.match(modal, /so Disable User is not offered\./);
   const page = readPageSource();
@@ -274,10 +284,18 @@ test('UserModal: In Progress pill, no SAAR draft, and Open SAAR Requests in plac
 test('group, automated and share windows count and list only active accounts', () => {
   const automation = readSource(new URL('../app/components/MessageAutomation.tsx', import.meta.url), 'utf8');
   assert.match(automation, /const matching=users\.filter\(u=>hasActiveAccount\(u\)&&/);
-  assert.match(automation, /\.filter\(u=>hasActiveAccount\(u\)&&!systemsById\.get\(u\.systemId\)\?\.archived/);
+  // The organization picker still lists an organization whose only enabled users are In Progress (Email Each User).
+  assert.match(
+    automation,
+    /organizations=Array\.from\(new Set\(users[^;]*?\.filter\(u=>!u\.disabled&&!systemsById\.get\(u\.systemId\)\?\.archived/
+  );
   const share = readSource(new URL('../app/components/ShareWithOrganizationsModal.tsx', import.meta.url), 'utf8');
   assert.match(share, /const active=users\.filter\(hasActiveAccount\)/);
   assert.match(share, /inProgress=users\.filter\(isInProgressUser\)\.length/);
+  assert.match(
+    share,
+    /The Compliance Snapshot shows the In Progress users of the organizations it covers as one count\./
+  );
   const status = readSource(new URL('../app/components/OrganizationStatusModal.tsx', import.meta.url), 'utf8');
   assert.match(status, /organizationUsers=organizationStatusUsers\(users,organization\)/);
   assert.match(status, /const shared=users\.filter\(user=>!isInProgressUser\(user\)\)/);

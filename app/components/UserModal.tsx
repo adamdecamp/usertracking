@@ -9,7 +9,7 @@ import {
   submitLabel
 } from '../application/user-record-actions';
 import {userComplianceDetail, userIsOnlyUnderException} from '../application/user-compliance';
-import {useMarkSaved} from './AccessibleModal';
+import {useLeaveWindow, useMarkSaved} from './AccessibleModal';
 import {ExtractionProvenancePanel} from './ExtractionProvenancePanel';
 import {EvidenceFilePicker, EvidenceSelectionNotes, selectEvidenceFile} from './EvidenceFilePicker';
 import {TrainingCompletionEntry} from './TrainingCompletionEntry';
@@ -170,6 +170,7 @@ export function UserModal({
     requirementRows = useRef<Record<string, HTMLTableRowElement | null>>({}),
     [dragKind, setDragKind] = useState<string | null>(null),
     markSaved = useMarkSaved(),
+    leaveWindow = useLeaveWindow(),
     identityRef = useRef<HTMLFormElement>(null),
     emailInput = useRef<HTMLInputElement>(null),
     // Set by Add Official Email; the email field is focused once the Edit User Information form is on screen.
@@ -1390,7 +1391,16 @@ export function UserModal({
           <div className="account-change-choices">
             {isInProgressUser(user) ? (
               onOpenSaarRequests && (
-                <button type="button" onClick={onOpenSaarRequests}>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void leaveWindow(
+                      onOpenSaarRequests,
+                      'Discard and Open',
+                      !!saar || Object.keys(uploads).length > 0 || modify || statusChange || deleteRequested
+                    )
+                  }
+                >
                   Open SAAR Requests
                 </button>
               )

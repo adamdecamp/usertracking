@@ -169,10 +169,8 @@ export function MessageAutomation({
       organizations = Array.from(
         new Set(
           users
-            .filter(
-              u =>
-                hasActiveAccount(u) && !systemsById.get(u.systemId)?.archived && (sys === 'all' || u.systemId === sys)
-            )
+            // An organization whose only enabled users are In Progress stays listed: Email Each User includes them.
+            .filter(u => !u.disabled && !systemsById.get(u.systemId)?.archived && (sys === 'all' || u.systemId === sys))
             .map(u => u.organization)
         )
       ).sort(),
