@@ -239,17 +239,24 @@ test('database snapshots and CSV backups are coalesced but force-flushed before 
 });
 
 test('audit appends reuse a protected verified checkpoint while explicit verification stays full-chain', () => {
+  const checkpoint = readSource(new URL('../portable-launcher/PortableAuditCheckpoint.cs', import.meta.url), 'utf8');
   assert.match(storage, /LocalAuditCheckpointFilename = "verified-audit-head\.cache"/);
   assert.match(storage, /AppendAuditBatch[\s\S]*?VerifyAuditChainIncrementalWithRetry/);
-  assert.match(storage, /ProtectedData\.Protect[\s\S]*?AuditCheckpointEntropy/);
+  assert.match(checkpoint, /ProtectedData\.Protect\(clear, AuditCheckpointEntropy\(\)/);
   assert.match(storage, /public string VerifyAuditLogs[\s\S]*?VerifyAuditChainWithRetry/);
+  assert.match(
+    checkpoint,
+    /ReadAuditCheckpoint\(directory, false\);\s*if \(cached != null && AuditFullVerificationRecent\(cached, DateTimeOffset\.UtcNow\)\)/,
+    'an append reuses the checkpoint only while the last complete verification is under 7 days old'
+  );
 });
 
 test('startup reuses a recently fully verified audit checkpoint; explicit checks stay full-chain', () => {
   const lastLogon = readSource(new URL('../portable-launcher/PortableLastLogon.cs', import.meta.url), 'utf8');
+  const checkpoint = readSource(new URL('../portable-launcher/PortableAuditCheckpoint.cs', import.meta.url), 'utf8');
   assert.match(storage, /AuditState audit = startup \? VerifyAuditChainForStartup\([^;]*\) : VerifyAuditChain\(/);
   assert.match(
-    storage,
+    checkpoint,
     /"fullVerifiedAtUtc", state\.Incremental \? state\.FullVerifiedAtUtc \?\? "" : DateTime\.UtcNow/,
     'only a complete chain verification refreshes the full-verification time'
   );

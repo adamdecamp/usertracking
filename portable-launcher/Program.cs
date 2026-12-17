@@ -1354,8 +1354,6 @@ internal sealed partial class TrackerContext : ApplicationContext
                             QueryValue(target, "sha256"),
                             requestBody
                         );
-                    else if (action == "saar-copy-cleanup" && parts[0] == "POST")
-                        response = storage.RemoveEndedSaarCopies(systemId);
                     else if (action == "report" && parts[0] == "POST")
                         response = storage.StoreReport(systemId, QueryValue(target, "filename"), requestBody);
                     else if (action == "error-report" && parts[0] == "POST")
