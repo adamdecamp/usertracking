@@ -6,7 +6,9 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -8650,6 +8652,8 @@ internal static partial class PortableStorageTests
         RunPublicationRecovery(Path.GetDirectoryName(root));
         RunSingleSystemMappingCache(Path.GetDirectoryName(root));
         RunCommitJobRecord(Path.GetDirectoryName(root));
+        RunCommitJobBounds(Path.GetDirectoryName(root));
+        RunCommitJobDeniedAndHeld(Path.GetDirectoryName(root));
         RunAuditNewestFileCheckpoint(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
         RunNewSaarsFolder(Path.GetDirectoryName(root));
@@ -13883,7 +13887,7 @@ internal static partial class PortableStorageTests
             storage.Map(systemId, shared);
             Assert(
                 storage.LoadCommitJob(systemId).Status == PortableStorage.CommitJobLoadStatus.None
-                    && storage.CommitJobWorkspaceRoots().Length == 0,
+                    && storage.ScanCommitJobWorkspaces().Roots.Length == 0,
                 "A local copy without a job file reports no job."
             );
             storage.SaveCommitJob(job);
@@ -13916,7 +13920,7 @@ internal static partial class PortableStorageTests
         using (var restarted = new PortableStorage("DOMAIN\\" + systemId, cache))
         {
             // The startup scan runs before any folder is mapped again.
-            string[] roots = restarted.CommitJobWorkspaceRoots();
+            string[] roots = restarted.ScanCommitJobWorkspaces().Roots;
             Assert(
                 roots.Length == 1
                     && roots[0] == workspace
@@ -14004,7 +14008,7 @@ internal static partial class PortableStorageTests
             Assert(
                 File.ReadAllBytes(jobPath).SequenceEqual(corrupt)
                     && File.GetLastWriteTimeUtc(jobPath) == written
-                    && restarted.CommitJobWorkspaceRoots().Length == 1,
+                    && restarted.ScanCommitJobWorkspaces().Roots.Length == 1,
                 "An unreadable job file is left byte for byte as it was."
             );
 
@@ -14028,9 +14032,191 @@ internal static partial class PortableStorageTests
             Assert(
                 !File.Exists(jobPath)
                     && restarted.LoadCommitJob(systemId).Status == PortableStorage.CommitJobLoadStatus.None
-                    && restarted.CommitJobWorkspaceRoots().Length == 0,
+                    && restarted.ScanCommitJobWorkspaces().Roots.Length == 0,
                 "Deleting the job removes it, and deleting it again is harmless."
             );
+        }
+    }
+
+    private static PortableStorage.CommitJob SampleCommitJob(string systemId)
+    {
+        return new PortableStorage.CommitJob
+        {
+            JobId = Guid.NewGuid().ToString("N"),
+            SystemId = systemId,
+            MappedPath = "Z:\\Systems\\Example",
+            Actor = "DOMAIN\\" + systemId,
+            Computer = "WORKSTATION-01",
+            CreatedUtc = "2026-12-17T14:00:00.0000000Z",
+            RequestedStateHash = new string('a', 64),
+            Envelope = Encoding.UTF8.GetBytes(
+                "{\"database\":" + Database(systemId + "@example.test") + ",\"csv\":\"Last,First\\r\\nTest,User\\r\\n\"}"
+            ),
+            Phase = "accepted",
+        };
+    }
+
+    // BG-1: the record's own limits agree, so the checkpoint after the manifest commit never fails on size.
+    private static void RunCommitJobBounds(string parent)
+    {
+        const string systemId = "commit-job-bounds";
+        string shared = Path.Combine(parent, systemId + "-share"),
+            cache = Path.Combine(parent, systemId, "mappings.json");
+        Directory.CreateDirectory(shared);
+        // Every field at its limit, made of characters the serializer escapes to six bytes or that are not ASCII.
+        string escaped = new string('<', 1024);
+        string pattern = String.Concat(Enumerable.Repeat("<\u00e9&\u00fc'>", 80));
+        string[] warnings = Enumerable
+            .Range(0, 260)
+            .Select(index => index.ToString(CultureInfo.InvariantCulture) + pattern)
+            .ToArray();
+        warnings[1] = "First line\r\nsecond line";
+        PortableStorage.CommitJob job = SampleCommitJob(systemId);
+        job.MappedPath = escaped;
+        job.ResolvedUncPath = escaped;
+        job.Actor = escaped;
+        job.Computer = escaped;
+        job.Phase = "audit";
+        job.LastError = new string('<', 5000);
+        job.ManifestCommitted = true;
+        job.S3Result = new PortableStorage.CommitJobS3Result
+        {
+            PublishedFiles = 260,
+            CompletedFiles = 1,
+            Warnings = warnings,
+            FinalManifestSha256 = new string('c', 64),
+        };
+        using (var storage = new PortableStorage("DOMAIN\\" + systemId, cache))
+        {
+            storage.Map(systemId, shared);
+            storage.SaveCommitJob(job);
+            PortableStorage.CommitJobLoadResult loaded = storage.LoadCommitJob(systemId);
+            Assert(
+                loaded.Status == PortableStorage.CommitJobLoadStatus.Loaded,
+                "A job with the most and longest escaped warnings saves and loads."
+            );
+            string[] stored = loaded.Job.S3Result.Warnings;
+            Assert(
+                stored.Length == 200
+                    && stored[0] == warnings[0].Substring(0, 300)
+                    && stored[1] == "First line  second line"
+                    && stored[198] == warnings[198].Substring(0, 300)
+                    && stored[199] == "61 more warnings were not stored."
+                    && stored.SequenceEqual(job.S3Result.Warnings)
+                    && PortableStorage.BoundCommitJobWarnings(stored).SequenceEqual(stored),
+                "Warnings keep the first entries on one line each, then count the rest, and bounding twice changes nothing."
+            );
+            Assert(
+                loaded.Job.LastError == new string('<', 4000)
+                    && loaded.Job.Actor == escaped
+                    && loaded.Job.ManifestCommitted
+                    && loaded.Job.S3Result.PublishedFiles == 260,
+                "The last error is shortened to its limit and the other fields are kept."
+            );
+        }
+    }
+
+    // BG-1: a job file or folder this user cannot read is never reported as no job, and a held job file is never
+    // half replaced.
+    private static void RunCommitJobDeniedAndHeld(string parent)
+    {
+        const string systemId = "commit-job-denied";
+        string shared = Path.Combine(parent, systemId + "-share"),
+            cache = Path.Combine(parent, systemId, "mappings.json");
+        Directory.CreateDirectory(shared);
+        PortableStorage.CommitJob job = SampleCommitJob(systemId);
+        job.Attempt = 1;
+        SecurityIdentifier user = WindowsIdentity.GetCurrent().User;
+        using (var storage = new PortableStorage("DOMAIN\\" + systemId, cache))
+        {
+            storage.Map(systemId, shared);
+            storage.SaveCommitJob(job);
+            string jobPath = storage.CommitJobPath(systemId),
+                workspace = Path.GetDirectoryName(jobPath);
+            byte[] saved = File.ReadAllBytes(jobPath);
+
+            FileSecurity fileSecurity = File.GetAccessControl(jobPath);
+            var denyFile = new FileSystemAccessRule(user, FileSystemRights.Read, AccessControlType.Deny);
+            fileSecurity.AddAccessRule(denyFile);
+            File.SetAccessControl(jobPath, fileSecurity);
+            try
+            {
+                PortableStorage.CommitJobLoadResult denied = storage.LoadCommitJob(systemId);
+                Assert(
+                    denied.Status == PortableStorage.CommitJobLoadStatus.Unreadable && denied.Reason.Length > 0,
+                    "A job file this user is denied is reported unreadable, never as no job."
+                );
+                Assert(
+                    storage.ScanCommitJobWorkspaces().Roots.Contains(workspace),
+                    "The startup scan still lists a job file it cannot read."
+                );
+            }
+            finally
+            {
+                fileSecurity.RemoveAccessRule(denyFile);
+                File.SetAccessControl(jobPath, fileSecurity);
+            }
+            Assert(File.ReadAllBytes(jobPath).SequenceEqual(saved), "A denied job file is left as it was.");
+
+            DirectorySecurity folderSecurity = Directory.GetAccessControl(workspace);
+            var denyFolder = new FileSystemAccessRule(user, FileSystemRights.ListDirectory, AccessControlType.Deny);
+            folderSecurity.AddAccessRule(denyFolder);
+            Directory.SetAccessControl(workspace, folderSecurity);
+            try
+            {
+                PortableStorage.CommitJobScanResult scan = storage.ScanCommitJobWorkspaces();
+                Assert(
+                    scan.UnreadableRoots.Contains(workspace) && !scan.Roots.Contains(workspace),
+                    "A local copy the scan cannot list is reported, not skipped."
+                );
+                Assert(
+                    storage.LoadCommitJob(systemId).Status != PortableStorage.CommitJobLoadStatus.None,
+                    "A folder that cannot be listed is not proof that there is no job."
+                );
+            }
+            finally
+            {
+                folderSecurity.RemoveAccessRule(denyFolder);
+                Directory.SetAccessControl(workspace, folderSecurity);
+            }
+
+            // Another process holds the job file without allowing delete: the save fails and keeps the old job.
+            job.Attempt = 2;
+            bool failed = false;
+            using (new FileStream(jobPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                try
+                {
+                    storage.SaveCommitJob(job);
+                }
+                catch (IOException)
+                {
+                    failed = true;
+                }
+            }
+            Assert(
+                failed
+                    && File.ReadAllBytes(jobPath).SequenceEqual(saved)
+                    && storage.LoadCommitJob(systemId).Job.Attempt == 1
+                    && !Directory.EnumerateFiles(workspace, ".isut-*").Any(),
+                "A save against a held job file fails whole and leaves the complete old job and no temporary file."
+            );
+
+            // Released while the save is retrying: the new job goes in whole.
+            var held = new FileStream(jobPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var release = new Thread(() =>
+            {
+                Thread.Sleep(250);
+                held.Dispose();
+            });
+            release.Start();
+            storage.SaveCommitJob(job);
+            release.Join();
+            Assert(
+                storage.LoadCommitJob(systemId).Job.Attempt == 2 && !Directory.EnumerateFiles(workspace, ".isut-*").Any(),
+                "A job file released during the retries is replaced whole."
+            );
+            storage.DeleteCommitJob(systemId);
         }
     }
 

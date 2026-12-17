@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text;
 
 // The record of a Commit that runs in the background (BG-1 of the background Commit plan). It lives in the local copy,
@@ -14,16 +13,19 @@ using System.Text;
 // exactly as the page sends it to workspace-publish. The request can be 100 MB, so it is kept as raw bytes rather than
 // as a string inside the JSON, which would escape it and outgrow the serializer's limit.
 //
-// Reading a job never deletes or rewrites the file. A file that cannot be unprotected (a temporary profile, a reset
-// password) or that fails any check is reported as unreadable, never as "no job", and stays as it is.
+// This file holds the record and its checks; PortableCommitJobFile.cs reads and writes the protected file.
 internal sealed partial class PortableStorage
 {
     internal const string CommitJobFilename = "commit-job.json";
     private const int CommitJobVersion = 1;
-    private const int CommitJobHeaderLimit = 256 * 1024;
+
+    // The limits agree with each other: a JSON escape is at most 6 bytes a character, so the worst case header is
+    // 6 x (4 x 1024 text + 4000 last error + 200 x 300 warnings) plus a few hundred bytes of names, about 410 KB.
+    private const int CommitJobHeaderLimit = 512 * 1024;
     private const int CommitJobTextLimit = 1024;
     private const int CommitJobErrorLimit = 4000;
-    private const int CommitJobWarningLimit = 500;
+    private const int CommitJobWarningLimit = 200;
+    private const int CommitJobWarningLength = 300;
     private const long CommitJobFileLimit = ManifestLimit * 2 + 1024L * 1024;
     private static readonly string[] CommitJobPhases =
     {
@@ -37,7 +39,6 @@ internal sealed partial class PortableStorage
         "needs-reconciliation",
         "failed",
     };
-    private readonly object commitJobGate = new object();
 
     internal sealed class CommitJobS3Result
     {
@@ -87,22 +88,35 @@ internal sealed partial class PortableStorage
         public string Reason = "";
     }
 
-    private static byte[] CommitJobEntropy()
+    // Brings the fields a Commit fills in as it runs (the last error and the publication warnings) inside the limits,
+    // so the checkpoint written right after the shared manifest is committed never fails on size. SaveCommitJob calls
+    // it, and calling it again changes nothing.
+    internal static void BoundCommitJob(CommitJob job)
     {
-        return Encoding.UTF8.GetBytes("RAPTOR background commit job v1");
+        if (job.LastError != null && job.LastError.Length > CommitJobErrorLimit)
+            job.LastError = job.LastError.Substring(0, CommitJobErrorLimit);
+        if (job.S3Result != null)
+            job.S3Result.Warnings = BoundCommitJobWarnings(job.S3Result.Warnings);
     }
 
-    internal string CommitJobPath(string systemId)
+    // Keeps the first warnings, each as one line of at most CommitJobWarningLength characters, and replaces the rest
+    // with a count, so any list PublishWorkspace returns fits the record.
+    internal static string[] BoundCommitJobWarnings(IEnumerable<string> warnings)
     {
-        ValidateSystemId(systemId);
-        return Path.Combine(LocalWorkspaceRoot(systemId), CommitJobFilename);
+        string[] clean = (warnings ?? new string[0])
+            .Select(warning => CleanLine(warning, CommitJobWarningLength))
+            .ToArray();
+        if (clean.Length <= CommitJobWarningLimit)
+            return clean;
+        int omitted = clean.Length - (CommitJobWarningLimit - 1);
+        return clean
+            .Take(CommitJobWarningLimit - 1)
+            .Concat(new[] { omitted.ToString(CultureInfo.InvariantCulture) + " more warnings were not stored." })
+            .ToArray();
     }
 
-    internal void SaveCommitJob(CommitJob job)
+    private byte[] CommitJobHeaderBytes(CommitJob job)
     {
-        if (job == null)
-            throw new InvalidDataException("The background Commit job is missing.");
-        ValidateCommitJob(job, job.SystemId);
         var header = new Dictionary<string, object>
         {
             { "version", CommitJobVersion },
@@ -131,99 +145,17 @@ internal sealed partial class PortableStorage
                     {
                         { "publishedFiles", job.S3Result.PublishedFiles },
                         { "completedFiles", job.S3Result.CompletedFiles },
-                        { "warnings", job.S3Result.Warnings ?? new string[0] },
+                        { "warnings", job.S3Result.Warnings },
                         { "finalManifestSha256", (job.S3Result.FinalManifestSha256 ?? "").ToLowerInvariant() },
                     }
             },
             { "manifestCommitted", job.ManifestCommitted },
         };
         byte[] headerBytes = Encoding.UTF8.GetBytes(json.Serialize(header));
+        // Does not trip for a validated job: the field limits are sized so that even fully escaped they fit.
         if (headerBytes.Length > CommitJobHeaderLimit)
             throw new InvalidDataException("The background Commit job record is too large.");
-        var clear = new byte[headerBytes.LongLength + 1 + job.Envelope.LongLength];
-        Buffer.BlockCopy(headerBytes, 0, clear, 0, headerBytes.Length);
-        clear[headerBytes.Length] = (byte)'\n';
-        Buffer.BlockCopy(job.Envelope, 0, clear, headerBytes.Length + 1, job.Envelope.Length);
-        byte[] encrypted = ProtectedData.Protect(clear, CommitJobEntropy(), DataProtectionScope.CurrentUser);
-        string path = CommitJobPath(job.SystemId);
-        lock (commitJobGate)
-            AtomicWrite(path, encrypted);
-    }
-
-    internal CommitJobLoadResult LoadCommitJob(string systemId)
-    {
-        return LoadCommitJobAt(Path.GetDirectoryName(CommitJobPath(systemId)), systemId);
-    }
-
-    // For the startup scan, expectedSystemId may be null: the job then names its own system.
-    internal CommitJobLoadResult LoadCommitJobAt(string workspaceRoot, string expectedSystemId)
-    {
-        string path = Path.Combine(workspaceRoot, CommitJobFilename);
-        byte[] protectedBytes;
-        lock (commitJobGate)
-        {
-            if (!File.Exists(path))
-                return new CommitJobLoadResult { Status = CommitJobLoadStatus.None };
-            try
-            {
-                protectedBytes = ReadAllBytesWithRetry(path, CommitJobFileLimit);
-            }
-            catch (Exception error)
-            {
-                return UnreadableCommitJob("The job file could not be read. " + CleanLine(error.Message, 300));
-            }
-        }
-        byte[] clear;
-        try
-        {
-            clear = ProtectedData.Unprotect(protectedBytes, CommitJobEntropy(), DataProtectionScope.CurrentUser);
-        }
-        catch (CryptographicException)
-        {
-            return UnreadableCommitJob(
-                "The job file could not be unprotected for this Windows user. Sign in with the profile that started the Commit."
-            );
-        }
-        try
-        {
-            CommitJob job = ParseCommitJob(clear);
-            ValidateCommitJob(job, expectedSystemId);
-            return new CommitJobLoadResult { Status = CommitJobLoadStatus.Loaded, Job = job };
-        }
-        catch (Exception error)
-        {
-            return UnreadableCommitJob("The job file is malformed. " + CleanLine(error.Message, 300));
-        }
-    }
-
-    private static CommitJobLoadResult UnreadableCommitJob(string reason)
-    {
-        return new CommitJobLoadResult { Status = CommitJobLoadStatus.Unreadable, Reason = reason };
-    }
-
-    internal void DeleteCommitJob(string systemId)
-    {
-        string path = CommitJobPath(systemId);
-        lock (commitJobGate)
-            if (File.Exists(path))
-                File.Delete(path);
-    }
-
-    // The local copies that hold a job file, for the startup scan. Lists only this user's local folders.
-    internal string[] CommitJobWorkspaceRoots()
-    {
-        string parent = LocalWorkspaceParentDirectory();
-        var roots = new List<string>();
-        foreach (string folder in new[] { "Local Workspaces", "W" })
-        {
-            string directory = Path.Combine(parent, folder);
-            if (!Directory.Exists(directory))
-                continue;
-            foreach (string workspace in Directory.EnumerateDirectories(directory))
-                if (File.Exists(Path.Combine(workspace, CommitJobFilename)))
-                    roots.Add(workspace);
-        }
-        return roots.OrderBy(root => root, StringComparer.OrdinalIgnoreCase).ToArray();
+        return headerBytes;
     }
 
     private CommitJob ParseCommitJob(byte[] clear)
@@ -358,7 +290,7 @@ internal sealed partial class PortableStorage
             if (
                 s3.Warnings == null
                 || s3.Warnings.Length > CommitJobWarningLimit
-                || s3.Warnings.Any(warning => warning == null || warning.Length > CommitJobErrorLimit)
+                || s3.Warnings.Any(warning => warning == null || warning.Length > CommitJobWarningLength)
             )
                 throw new InvalidDataException("The stored publication warnings are missing or too long.");
             if (!String.IsNullOrEmpty(s3.FinalManifestSha256) && !IsSha256(s3.FinalManifestSha256))
