@@ -162,6 +162,7 @@ internal sealed partial class PortableStorage : IDisposable
     internal static bool ForceNativeEnumerationForTests { get; set; }
     internal static bool ForceShellEnumerationForTests { get; set; }
     internal static string FailAfterStageForTests { get; set; }
+    internal static Action<string> AfterPublicationEvidenceCopyForTests { get; set; }
     internal static Func<string, uint?> ReparseTagOverrideForTests { get; set; }
     internal static byte[] AuditSigningKeyOverrideForTests { get; set; }
     internal static Action<string> DirectoryEnumerationForTests { get; set; }
@@ -1678,6 +1679,20 @@ internal sealed partial class PortableStorage : IDisposable
 
     public string PublishWorkspace(string systemId, byte[] bytes)
     {
+        return PublishWorkspace(systemId, bytes, null);
+    }
+
+    // leaseHeld, when given, is asked before each evidence file is copied to the system folder, before the evidence
+    // receipts, before the SAAR copies and before the records file is written. A false answer throws
+    // PublicationLeaseLostException, so nothing more is written to the system folder and the records file is not
+    // written. The HTTP route passes null: it checked the lease once after queueing.
+    internal string PublishWorkspace(string systemId, byte[] bytes, Func<bool> leaseHeld)
+    {
+        Action requireLease = () =>
+        {
+            if (leaseHeld != null && !leaseHeld())
+                throw new PublicationLeaseLostException();
+        };
         if (bytes == null || bytes.LongLength <= 0 || bytes.LongLength > ManifestLimit * 2)
             throw new InvalidDataException("The Commit request is empty or exceeds the 100 MB safety limit.");
         Dictionary<string, object> requestEnvelope;
@@ -2003,7 +2018,7 @@ internal sealed partial class PortableStorage : IDisposable
                         StringComparison.OrdinalIgnoreCase
                     );
                 if (!manifestAlreadyCommitted)
-                    throw new InvalidDataException(
+                    throw PublicationBaseMoved(
                         "The records file in the system folder changed during this session. No local records were committed. Reopen the system and reconcile the newer records in the system folder before retrying."
                     );
             }
@@ -2019,12 +2034,14 @@ internal sealed partial class PortableStorage : IDisposable
                 0,
                 saarJournal
             );
+            FailAfter("publication-prepared");
             int copied = 0;
             var successfulPublications = new List<PublicationEvidence>();
             var publicationFailures = new List<string>();
             // Transfer and verify evidence first. The shared JSON remains the commit record.
             foreach (PublicationEvidence item in staged)
             {
+                requireLease();
                 try
                 {
                     TransferPublicationEvidence(item, hashCache);
@@ -2052,8 +2069,11 @@ internal sealed partial class PortableStorage : IDisposable
                     publicationFailures.Add(detail);
                     QueueRecoveryFileFailure(systemId, item.OperationKey, organization, detail);
                 }
+                if (AfterPublicationEvidenceCopyForTests != null)
+                    AfterPublicationEvidenceCopyForTests(item.Relative);
             }
 
+            requireLease();
             preparationWarnings.AddRange(
                 RecordPublishedEvidence(sharedRoot, successfulPublications, requestedDatabase)
             );
@@ -2063,6 +2083,7 @@ internal sealed partial class PortableStorage : IDisposable
                         + " organization-scoped evidence Commit action(s) failed while independent files continued: "
                         + String.Join("; ", publicationFailures.Take(20))
                 );
+            requireLease();
             int publishedSaarCopies = PublishSaarCopiesAtCommit(
                 systemId,
                 sharedRoot,
@@ -2078,6 +2099,9 @@ internal sealed partial class PortableStorage : IDisposable
                 staged,
                 copied
             );
+            FailAfter("publication-evidence-verified");
+            // The last lease check before the records file; the write itself follows without another fence read.
+            requireLease();
             var commitFileWarnings = new List<string>();
             string resultText = manifestAlreadyCommitted
                 ? json.Serialize(
@@ -2139,6 +2163,7 @@ internal sealed partial class PortableStorage : IDisposable
                 ObjectDictionary(json.DeserializeObject(json.Serialize(requestedDatabase))),
                 publishedHash
             );
+            FailAfter("publication-local-finalize");
             // Changed-file warnings come first so they are never cut from a shortened list.
             var completionErrors = new List<string>(skips.Warnings);
             completionErrors.AddRange(preparationWarnings);

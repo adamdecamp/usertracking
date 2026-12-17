@@ -96,13 +96,6 @@ internal sealed partial class TrackerContext : ApplicationContext
 
     private readonly CancellationTokenSource stop = new CancellationTokenSource();
     private readonly SemaphoreSlim connections = new SemaphoreSlim(16, 16);
-    private readonly Dictionary<string, SemaphoreSlim> storageOperations = new Dictionary<string, SemaphoreSlim>(
-        StringComparer.Ordinal
-    );
-    private readonly Dictionary<string, string> activeStorageOperationNames = new Dictionary<string, string>(
-        StringComparer.Ordinal
-    );
-    private readonly object storageOperationsGate = new object();
     private readonly NotifyIcon tray;
     private readonly Control dispatcher;
     private readonly PortableStorage storage;
@@ -1551,18 +1544,10 @@ internal sealed partial class TrackerContext : ApplicationContext
         return LauncherPolicy.StorageActionRequiresLease(action, method);
     }
 
+    // The per-system queue lives in PortableStorageQueue.cs, so the background Commit worker takes this same slot.
     private SemaphoreSlim StorageQueue(string systemId)
     {
-        lock (storageOperationsGate)
-        {
-            SemaphoreSlim queue;
-            if (!storageOperations.TryGetValue(systemId, out queue))
-            {
-                queue = new SemaphoreSlim(1, 1);
-                storageOperations[systemId] = queue;
-            }
-            return queue;
-        }
+        return storage.StorageQueue(systemId);
     }
 
     internal static string StorageActionDisplayName(string action)
@@ -1578,29 +1563,22 @@ internal sealed partial class TrackerContext : ApplicationContext
 
     private void SetActiveStorageOperation(string systemId, string operation)
     {
-        lock (storageOperationsGate)
-            activeStorageOperationNames[systemId] = operation;
+        storage.SetActiveStorageOperation(systemId, operation);
     }
 
     private void ClearActiveStorageOperation(string systemId)
     {
-        lock (storageOperationsGate)
-            activeStorageOperationNames.Remove(systemId);
+        storage.ClearActiveStorageOperation(systemId);
     }
 
     private string ActiveStorageOperation(string systemId)
     {
-        lock (storageOperationsGate)
-        {
-            string value;
-            return activeStorageOperationNames.TryGetValue(systemId, out value) ? value : "";
-        }
+        return storage.ActiveStorageOperation(systemId);
     }
 
     private string ActiveStorageOperationSummary()
     {
-        lock (storageOperationsGate)
-            return activeStorageOperationNames.Values.FirstOrDefault() ?? "";
+        return storage.ActiveStorageOperationSummary();
     }
 
     internal static int StorageQueueWaitMilliseconds(string action, string method)
@@ -1672,9 +1650,7 @@ internal sealed partial class TrackerContext : ApplicationContext
         // and the pre-dispatch mode check above rejects requests that passed their
         // first authorization check just before this transition.
         DowngradeSession();
-        KeyValuePair<string, SemaphoreSlim>[] queues;
-        lock (storageOperationsGate)
-            queues = storageOperations.OrderBy(item => item.Key, StringComparer.Ordinal).ToArray();
+        KeyValuePair<string, SemaphoreSlim>[] queues = storage.StorageQueues();
         var acquired = new List<SemaphoreSlim>();
         try
         {
