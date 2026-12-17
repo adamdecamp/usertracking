@@ -100,23 +100,23 @@ internal static partial class PortableStorageTests
         PortableStorage storage;
         CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-audit-if-absent", out storage);
         string systemId = fixture.SystemId,
-            started = DateTime.UtcNow.ToString("o"),
             job = "11112222333344445555666677778888",
             other = "1111222233334444555566667777888";
+        string[] from = { DateTime.UtcNow.ToString("o") };
         using (storage)
         using (var reader = new PortableStorage("DOMAIN\\reader", Path.Combine(parent, systemId + "-r", "m.json")))
         {
             reader.MapReadOnly(systemId, fixture.Shared);
             string line = "COMMIT LOCAL WORKSPACE: y; job " + job + "; a warning";
-            Assert(storage.AppendAuditBatchIfAbsent(job, systemId, started, line), "The job's line is appended.");
+            Assert(storage.AppendAuditBatchIfAbsent(job, systemId, from, line), "The job's line is appended.");
             Assert(
-                storage.AppendAuditBatchIfAbsent(other, systemId, started, "COMMIT LOCAL WORKSPACE: x; job " + other),
+                storage.AppendAuditBatchIfAbsent(other, systemId, from, "COMMIT LOCAL WORKSPACE: x; job " + other),
                 "A job whose id begins another job's id does not take that job's line for its own."
             );
             reader.AppendAudit(systemId, "READ-ONLY SESSION END: operator logoff");
             Assert(
-                !storage.AppendAuditBatchIfAbsent(job, systemId, started, line)
-                    && !reader.AppendAuditBatchIfAbsent(job, systemId, started, line),
+                !storage.AppendAuditBatchIfAbsent(job, systemId, from, line)
+                    && !reader.AppendAuditBatchIfAbsent(job, systemId, from, line),
                 "The job's line is found under the audit lock after another session appended, from either session."
             );
             Assert(CommitJobAuditLines(storage, systemId, job).Length == 1, "The job has one line.");
@@ -124,7 +124,7 @@ internal static partial class PortableStorageTests
             bool refused = false;
             try
             {
-                storage.AppendAuditBatchIfAbsent(job, systemId, started, "COMMIT LOCAL WORKSPACE: no id");
+                storage.AppendAuditBatchIfAbsent(job, systemId, from, "COMMIT LOCAL WORKSPACE: no id");
             }
             catch (InvalidDataException)
             {
@@ -311,6 +311,83 @@ internal static partial class PortableStorageTests
                         + String.Join(" / ", lines)
                 );
                 AssertCommitAuditChain(storage, fixture.SystemId, "after the noChanges job");
+            }
+        }
+    }
+
+    // Which daily audit files the check reads, across UTC day boundaries: from the day before the earliest of the
+    // job's start, its earliest S4 run and now, so a job started on an earlier day finds its line in a later day's file,
+    // and a start time ahead of the clock (a clock set back since) does not skip the file the append named.
+    private static void RunCommitJobAuditDays(string parent)
+    {
+        var now = new DateTime(2026, 3, 5, 10, 0, 0, DateTimeKind.Utc);
+        Func<string[], string> first = from => PortableStorage.CommitJobAuditFirstFile(now, from);
+        Assert(
+            first(new[] { "2026-03-02T00:00:01.0000000Z" }) == "audit-2026-03-01.jsonl"
+                && first(new[] { "2026-03-01T23:59:59.9999999Z" }) == "audit-2026-02-28.jsonl"
+                && first(new[] { "2026-03-02T01:00:00+02:00" }) == "audit-2026-02-28.jsonl"
+                && first(new[] { "2026-03-09T00:00:00Z" }) == "audit-2026-03-04.jsonl"
+                && first(new[] { "2026-03-09T00:00:00Z", "2026-03-03T23:59:59Z" }) == "audit-2026-03-02.jsonl"
+                && first(new[] { "2026-03-04T00:00:00Z", "", null }) == "audit-2026-03-03.jsonl",
+            "The first file read is the UTC day before the earliest of the times given and now."
+        );
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-audit-days", out storage);
+        using (storage)
+        {
+            int index = 0;
+            foreach (int days in new[] { -1, -2, 3 })
+            {
+                string job = "2222333344445555666677778888999" + (index++).ToString(),
+                    line = "COMMIT LOCAL WORKSPACE: z; job " + job;
+                string[] from = { DateTime.UtcNow.AddDays(days).ToString("o") };
+                Assert(
+                    storage.AppendAuditBatchIfAbsent(job, fixture.SystemId, from, line)
+                        && !storage.AppendAuditBatchIfAbsent(job, fixture.SystemId, from, line)
+                        && CommitJobAuditLines(storage, fixture.SystemId, job).Length == 1,
+                    "A job started " + days + " days from today finds its line in today's audit file."
+                );
+            }
+            AssertCommitAuditChain(storage, fixture.SystemId, "after the appends across days");
+
+            // A job whose start is ahead of the clock: a stop after the append, then two resumes, one line.
+            PortableStorage.CommitJob started = StartCommitJob(storage, fixture);
+            PortableStorage.CommitJob ahead = storage.LoadCommitJob(fixture.SystemId).Job;
+            ahead.StartedUtc = DateTime.UtcNow.AddDays(3).ToString("o");
+            storage.SaveCommitJob(ahead);
+            int afterFails = 2;
+            PortableStorage.AfterCommitJobAuditForTests = id =>
+            {
+                if (afterFails-- > 0)
+                    throw new IOException("Injected stop after the audit append.");
+            };
+            try
+            {
+                RunCommitJobWith(storage, fixture.SystemId, 0);
+                string recordedFrom = storage.LoadCommitJob(fixture.SystemId).Job.AuditFromUtc;
+                Assert(
+                    !String.IsNullOrEmpty(recordedFrom)
+                        && DateTime.Parse(recordedFrom).ToUniversalTime() <= DateTime.UtcNow
+                        && CommitJobAuditLines(storage, fixture.SystemId, started.JobId).Length == 1,
+                    "The first S4 run saves its time before the append, and the append writes one line."
+                );
+                RunCommitJobWith(storage, fixture.SystemId, 1);
+                Assert(
+                    storage.LoadCommitJob(fixture.SystemId).Job.AuditFromUtc == recordedFrom
+                        && CommitJobAuditLines(storage, fixture.SystemId, started.JobId).Length == 1,
+                    "A later S4 run keeps the earliest time and finds the line written before."
+                );
+                PortableStorage.CommitJobRunResult done = RunCommitJobWith(storage, fixture.SystemId, 2);
+                Assert(
+                    done.Outcome == PortableStorage.CommitJobRunOutcome.Completed
+                        && CommitJobAuditLines(storage, fixture.SystemId, started.JobId).Length == 1,
+                    "The job completes with one COMMIT line. " + done.Message
+                );
+                AssertCommitAuditChain(storage, fixture.SystemId, "after the job whose start is ahead of the clock");
+            }
+            finally
+            {
+                PortableStorage.AfterCommitJobAuditForTests = null;
             }
         }
     }

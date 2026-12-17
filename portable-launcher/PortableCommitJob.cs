@@ -91,6 +91,10 @@ internal sealed partial class PortableStorage
         // S4 is done: the job's COMMIT audit line is in the audit log, or it needed none (PortableCommitJobAudit.cs).
         public bool AuditRecorded;
 
+        // The earliest time a run reached S4, saved before its append, so a later run still reads the daily audit file
+        // that append named after the clock moved (PortableCommitJobAudit.cs).
+        public string AuditFromUtc = "";
+
         // Not stored: PublishWorkspace's answer from this launcher's run, for the page's Commit summary.
         public string PublishResponse = "";
     }
@@ -183,6 +187,7 @@ internal sealed partial class PortableStorage
             { "manifestCommitted", job.ManifestCommitted },
             { "publishStarted", job.PublishStarted },
             { "auditRecorded", job.AuditRecorded },
+            { "auditFromUtc", job.AuditFromUtc ?? "" },
         };
         byte[] headerBytes = Encoding.UTF8.GetBytes(json.Serialize(header));
         // Does not trip for a validated job: the field limits are sized so that even fully escaped they fit.
@@ -233,6 +238,7 @@ internal sealed partial class PortableStorage
             ManifestCommitted = CommitJobBool(header, "manifestCommitted"),
             PublishStarted = CommitJobBool(header, "publishStarted"),
             AuditRecorded = CommitJobBool(header, "auditRecorded"),
+            AuditFromUtc = CommitJobText(header, "auditFromUtc"),
         };
         if (!header.ContainsKey("s3Result"))
             throw new InvalidDataException("The job record is missing s3Result.");
@@ -313,6 +319,7 @@ internal sealed partial class PortableStorage
         RequireCommitJobTime(job.CreatedUtc, "created time", true);
         RequireCommitJobTime(job.StartedUtc, "start time", false);
         RequireCommitJobTime(job.NextRetryUtc, "next retry time", false);
+        RequireCommitJobTime(job.AuditFromUtc, "audit start time", false);
         if (!IsSha256(job.RequestedStateHash))
             throw new InvalidDataException("The requested state hash is invalid.");
         if (!String.IsNullOrEmpty(job.BaseSharedSha256) && !IsSha256(job.BaseSharedSha256))

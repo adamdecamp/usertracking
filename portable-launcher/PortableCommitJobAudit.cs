@@ -29,9 +29,14 @@ internal sealed partial class PortableStorage
     // stop anywhere in it repeats only this step, and AppendAuditBatchIfAbsent keeps it to one line.
     private void AuditCommitJob(CommitJob job)
     {
-        if (job.Phase != "audit")
+        string now = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+        bool earlier =
+            String.IsNullOrEmpty(job.AuditFromUtc) || CommitJobAuditTime(now) < CommitJobAuditTime(job.AuditFromUtc);
+        if (job.Phase != "audit" || earlier)
         {
             job.Phase = "audit";
+            if (earlier)
+                job.AuditFromUtc = now;
             SaveCommitJob(job);
         }
         if (BeforeCommitJobAuditForTests != null)
@@ -41,7 +46,7 @@ internal sealed partial class PortableStorage
             AppendAuditBatchIfAbsent(
                 job.JobId,
                 job.SystemId,
-                String.IsNullOrEmpty(job.StartedUtc) ? job.CreatedUtc : job.StartedUtc,
+                new[] { String.IsNullOrEmpty(job.StartedUtc) ? job.CreatedUtc : job.StartedUtc, job.AuditFromUtc },
                 line
             );
         if (AfterCommitJobAuditForTests != null)
@@ -97,35 +102,50 @@ internal sealed partial class PortableStorage
     }
 
     // Appends action unless the audit log already has this job's COMMIT line. Inside the same locks AppendAuditBatch
-    // takes (RootLock, then the audit file lock) and after the chain is verified, it reads the daily audit files from
-    // the day before startedUtc on, as they are on disk, so a line another session appended meanwhile (a Read-Only
-    // operator on another computer, say) is read too and cannot hide the job's line. The day before allows for a
-    // clock set back since the job started. True when it appended.
-    internal bool AppendAuditBatchIfAbsent(string jobId, string systemId, string startedUtc, string action)
+    // takes (RootLock, then the audit file lock) and after the chain is verified, it reads the daily audit files on
+    // disk from CommitJobAuditFirstFile on, so a line another session appended meanwhile (a Read-Only operator on
+    // another computer, say) is read too and cannot hide the job's line. fromUtc holds the job's start and the earliest
+    // time a run reached S4 (empty ones are skipped). True when it appended.
+    internal bool AppendAuditBatchIfAbsent(string jobId, string systemId, string[] fromUtc, string action)
     {
         if (String.IsNullOrEmpty(jobId) || !jobId.All(IsCommitJobIdCharacter))
             throw new InvalidDataException("The job identifier is invalid.");
         if (!IsCommitJobAuditLineFor(CleanLine(action, 500), jobId))
             throw new InvalidDataException("The audit line does not name the job.");
-        DateTime since = DateTime
-            .Parse(
-                startedUtc,
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal
-            )
-            .Date.AddDays(-1);
+        string first = CommitJobAuditFirstFile(DateTime.UtcNow, fromUtc);
         return AppendAuditBatch(
             systemId,
             new[] { action },
-            directory => CommitJobAuditLinePresent(directory, jobId, since)
+            directory => CommitJobAuditLinePresent(directory, jobId, first)
         );
     }
 
-    private bool CommitJobAuditLinePresent(string directory, string jobId, DateTime since)
+    // The first daily audit file that can hold the job's line. AppendAuditBatch names a file from the clock at the
+    // append (or later, after the last entry's time), so the line is in a file dated no earlier than the earliest of
+    // the job's start, the earliest S4 run (saved before its append) and now; the day before that allows for a clock
+    // set back by up to a day between saving that time and appending.
+    internal static string CommitJobAuditFirstFile(DateTime utcNow, string[] fromUtc)
+    {
+        DateTime earliest = utcNow.ToUniversalTime();
+        foreach (string value in fromUtc ?? new string[0])
+            if (!String.IsNullOrEmpty(value) && CommitJobAuditTime(value) < earliest)
+                earliest = CommitJobAuditTime(value);
+        return "audit-" + earliest.Date.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".jsonl";
+    }
+
+    private static DateTime CommitJobAuditTime(string value)
+    {
+        return DateTime.Parse(
+            value,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal
+        );
+    }
+
+    private bool CommitJobAuditLinePresent(string directory, string jobId, string first)
     {
         if (!Directory.Exists(directory))
             return false;
-        string first = "audit-" + since.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".jsonl";
         foreach (string path in ListAuditFiles(directory))
         {
             if (String.CompareOrdinal(Path.GetFileName(path), first) < 0)

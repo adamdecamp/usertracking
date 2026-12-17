@@ -199,13 +199,15 @@ test('BG-4: the job writes its COMMIT line once, inside the audit locks, from th
     audit.indexOf('internal static string CommitJobAuditLine')
   );
   assert.match(step, /CommitJobAuditLine\(job\)/);
+  // The earliest S4 time is saved before the append, so a later run reads the daily file that append named.
+  assert.match(step, /job\.AuditFromUtc = now;\s*SaveCommitJob\(job\);[^]*?AppendAuditBatchIfAbsent\(/);
   assert.doesNotMatch(step, /PublishWorkspace|PublishResponse/);
   assert.match(step, /AppendAuditBatchIfAbsent\([^]*?job\.AuditRecorded = true;[^]*?SaveCommitJob\(job\);/);
   assert.match(audit, /CommitJobS3Result s3 = job\.S3Result;/);
   // The check runs inside AppendAuditBatch's RootLock and audit file lock, after the chain is verified.
   assert.match(
     audit,
-    /return AppendAuditBatch\(\s*systemId,\s*new\[\] \{ action \},\s*directory => CommitJobAuditLinePresent\(directory, jobId, since\)\s*\);/
+    /return AppendAuditBatch\(\s*systemId,\s*new\[\] \{ action \},\s*directory => CommitJobAuditLinePresent\(directory, jobId, first\)\s*\);/
   );
   assert.match(
     storage,
@@ -227,7 +229,8 @@ test('BG-4: the job writes its COMMIT line once, inside the audit locks, from th
     'RunCommitJobAuditIfAbsent(Path.GetDirectoryName(root))',
     'RunCommitJobAuditAfterManifestCrash(Path.GetDirectoryName(root))',
     'RunCommitJobAuditCrashPoints(Path.GetDirectoryName(root))',
-    'RunCommitJobAuditNoChanges(Path.GetDirectoryName(root))'
+    'RunCommitJobAuditNoChanges(Path.GetDirectoryName(root))',
+    'RunCommitJobAuditDays(Path.GetDirectoryName(root))'
   ]) {
     assert.ok(launcherTests.includes(name + ';'), name);
     assert.ok(auditTests.includes('private static void ' + name.slice(0, name.indexOf('(')) + '('), name);
