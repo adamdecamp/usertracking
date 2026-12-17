@@ -207,7 +207,7 @@ export async function pollCommitJob(
   }
 }
 
-/** The PublishResponse the Commit summary and the COMMIT audit line read, from a completed job's status. */
+/** The PublishResponse the Commit summary reads, from a completed job's status (the job audits what it published). */
 export function completedCommitResponse(status: CommitJobStatus): PublishResponse {
   if (status.outcome !== 'completed') throw new BackgroundCommitFailedError(status);
   return {

@@ -7143,6 +7143,8 @@ export default function Home() {
       const queued = await runQueuedEvidenceMoves(root, systemId, (done, total, label) =>
         updateProcessing('Applying Queued File Moves', done, total, label, 'requests')
       );
+      // Set once the launcher's background job took the Commit; that job writes the COMMIT audit line itself.
+      const handOff = {started: false};
       const result = await publishSystemWorkspace(
           root,
           systemId,
@@ -7157,14 +7159,20 @@ export default function Home() {
               detail,
               unit ?? (phase === 'Checking Local Changes' ? 'checks' : 'files')
             ),
-          {keepSession: true}
+          {
+            keepSession: true,
+            onHandedOff: () => {
+              handOff.started = true;
+            }
+          }
         ),
         details = [...queued.warnings, ...(result.completionErrors ?? [])].slice(0, 3).join(' | '),
         reportFiles = (result.publishedReports ?? 0) + (result.publishedErrorReports ?? 0),
         reportNote = reportFiles
           ? ` ${reportFiles} waiting report file${reportFiles === 1 ? ' was' : 's were'} copied to the system folder.`
           : '';
-      if (!result.noChanges)
+      // Foreground only: the background job wrote its own COMMIT line, with the same counts and "job <id>".
+      if (!result.noChanges && !handOff.started)
         warnAuditFailure(
           await appendAudit(
             `COMMIT LOCAL WORKSPACE: ${result.evidenceFastPath ? 'database-only change; no evidence processing required' : `published ${result.publishedFiles ?? 0} verified evidence files; moved ${result.completedFiles ?? 0} local copies to the organization Complete folder`}; published ${result.publishedReports ?? 0} reports and ${result.publishedErrorReports ?? 0} error-report files; ${result.completionErrors?.length ?? 0} publication warnings${details ? `; ${details}` : ''}`,
@@ -7261,9 +7269,8 @@ export default function Home() {
       logOffWarnings = 0;
     // Background Commit: attempted once the LOG OFF line for it was written, started once the launcher accepted
     // commit-start, failed when the job then ended without completing, unreachable when the launcher stopped answering
-    // after it took the Commit. warningsRecorded is false when the closing line with the warnings was not written.
+    // after it took the Commit.
     const handOff = {attempted: false, started: false, failed: false, unreachable: false};
-    let warningsRecorded = true;
     try {
       if (root && systemId) {
         if (accessMode === 'read-only')
@@ -7289,14 +7296,19 @@ export default function Home() {
             }
           });
           logOffWarnings = publication.warningCount;
-          if (handOff.started) {
-            // The job completed and released the lock; the launcher takes audit writes again, so its warnings go here.
-            warningsRecorded = await appendAudit(
-              `FULL ACCESS OPERATOR LOG OFF: background Commit completed and shared-folder lock released${publication.auditSuffix}`,
-              systemId
+          // Background: the LOG OFF line went in before commit-start. When the job published something it wrote the
+          // COMMIT line (with the publication warnings, "job <id>") before it released the lock, so this window writes
+          // no closing line; the queued moves' warnings are in their SESSION COMMIT FILE MOVES lines. When its publish
+          // answered noChanges the job wrote no COMMIT line (or, after an interrupted earlier attempt, only one with
+          // unknown counts), so this window writes the line that says the Commit finished and the lock was released.
+          if (handOff.started && publication.result.noChanges === true)
+            warnAuditFailure(
+              await appendAudit(
+                `FULL ACCESS OPERATOR LOG OFF: background Commit found no changes to publish; shared-folder lock released${publication.auditSuffix}`,
+                systemId
+              )
             );
-            warnAuditFailure(warningsRecorded);
-          } else {
+          if (!handOff.started) {
             warnAuditFailure(
               await appendAudit(
                 publication.performed
@@ -7333,7 +7345,7 @@ export default function Home() {
       setSessionMessage(
         trackerWindow().__portableHost
           ? finalPublicationComplete
-            ? `Log Off is complete.${logOffWarnings && warningsRecorded ? ` ${logOffWarnings} Commit warning${logOffWarnings === 1 ? ' was' : 's were'} written to the audit log for review.` : ''} R.A.P.T.O.R. is closing.`
+            ? `Log Off is complete.${logOffWarnings ? ` ${logOffWarnings} Commit warning${logOffWarnings === 1 ? ' was' : 's were'} written to the audit log for review.` : ''} R.A.P.T.O.R. is closing.`
             : handOff.unreachable
               ? 'Log Off is complete in this window. R.A.P.T.O.R. stopped answering after it took the Commit, so open R.A.P.T.O.R. again to check whether it finished. Your changes are kept in the local copy until it does.'
               : handOff.started && !handOff.failed

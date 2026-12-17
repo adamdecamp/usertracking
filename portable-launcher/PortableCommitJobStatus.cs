@@ -111,7 +111,7 @@ internal sealed partial class CommitJobRunner
         }
     }
 
-    // The counts the page's Commit summary and audit line use, from PublishWorkspace's answer. Null when there is none.
+    // The counts the page's Commit summary uses, from PublishWorkspace's answer. Null when there is none.
     private static Dictionary<string, object> PublishSummary(string response)
     {
         if (String.IsNullOrEmpty(response))

@@ -49,6 +49,15 @@ internal sealed partial class PortableStorage
         public int CompletedFiles;
         public string[] Warnings = new string[0];
         public string FinalManifestSha256 = "";
+
+        // For the job's COMMIT audit line (BG-4), worded as the page's foreground line. WarningCount is the full count,
+        // which Warnings may cut short. Resumed: an earlier run of this job had already started the publish.
+        public bool NoChanges;
+        public bool EvidenceFastPath;
+        public int PublishedReports;
+        public int PublishedErrorReports;
+        public int WarningCount;
+        public bool Resumed;
     }
 
     internal sealed class CommitJob
@@ -76,6 +85,16 @@ internal sealed partial class PortableStorage
         public CommitJobS3Result S3Result;
         public bool ManifestCommitted;
 
+        // Set when a run first calls PublishWorkspace, and never cleared.
+        public bool PublishStarted;
+
+        // S4 is done: the job's COMMIT audit line is in the audit log, or it needed none (PortableCommitJobAudit.cs).
+        public bool AuditRecorded;
+
+        // The earliest time a run reached S4, saved before its append, so a later run still reads the daily audit file
+        // that append named after the clock moved (PortableCommitJobAudit.cs).
+        public string AuditFromUtc = "";
+
         // Not stored: PublishWorkspace's answer from this launcher's run, for the page's Commit summary.
         public string PublishResponse = "";
     }
@@ -95,14 +114,18 @@ internal sealed partial class PortableStorage
     }
 
     // Brings the fields a Commit fills in as it runs (the last error and the publication warnings) inside the limits,
-    // so the checkpoint written right after the shared manifest is committed never fails on size. SaveCommitJob calls
-    // it, and calling it again changes nothing.
+    // so the checkpoint written right after the shared manifest is committed never fails on size. The warning count
+    // keeps the full number before the list is cut short. SaveCommitJob calls it, and calling it again changes nothing.
     internal static void BoundCommitJob(CommitJob job)
     {
         if (job.LastError != null && job.LastError.Length > CommitJobErrorLimit)
             job.LastError = job.LastError.Substring(0, CommitJobErrorLimit);
         if (job.S3Result != null)
+        {
+            int count = job.S3Result.Warnings == null ? 0 : job.S3Result.Warnings.Length;
+            job.S3Result.WarningCount = Math.Max(job.S3Result.WarningCount, count);
             job.S3Result.Warnings = BoundCommitJobWarnings(job.S3Result.Warnings);
+        }
     }
 
     // Keeps the first warnings, each as one line of at most CommitJobWarningLength characters, and replaces the rest
@@ -153,9 +176,18 @@ internal sealed partial class PortableStorage
                         { "completedFiles", job.S3Result.CompletedFiles },
                         { "warnings", job.S3Result.Warnings },
                         { "finalManifestSha256", (job.S3Result.FinalManifestSha256 ?? "").ToLowerInvariant() },
+                        { "noChanges", job.S3Result.NoChanges },
+                        { "evidenceFastPath", job.S3Result.EvidenceFastPath },
+                        { "publishedReports", job.S3Result.PublishedReports },
+                        { "publishedErrorReports", job.S3Result.PublishedErrorReports },
+                        { "warningCount", job.S3Result.WarningCount },
+                        { "resumed", job.S3Result.Resumed },
                     }
             },
             { "manifestCommitted", job.ManifestCommitted },
+            { "publishStarted", job.PublishStarted },
+            { "auditRecorded", job.AuditRecorded },
+            { "auditFromUtc", job.AuditFromUtc ?? "" },
         };
         byte[] headerBytes = Encoding.UTF8.GetBytes(json.Serialize(header));
         // Does not trip for a validated job: the field limits are sized so that even fully escaped they fit.
@@ -204,6 +236,9 @@ internal sealed partial class PortableStorage
             LastError = CommitJobText(header, "lastError"),
             FenceGeneration = CommitJobLong(header, "fenceGeneration"),
             ManifestCommitted = CommitJobBool(header, "manifestCommitted"),
+            PublishStarted = CommitJobBool(header, "publishStarted"),
+            AuditRecorded = CommitJobBool(header, "auditRecorded"),
+            AuditFromUtc = CommitJobText(header, "auditFromUtc"),
         };
         if (!header.ContainsKey("s3Result"))
             throw new InvalidDataException("The job record is missing s3Result.");
@@ -224,6 +259,12 @@ internal sealed partial class PortableStorage
                     })
                     .ToArray(),
                 FinalManifestSha256 = CommitJobText(s3, "finalManifestSha256"),
+                NoChanges = CommitJobBool(s3, "noChanges"),
+                EvidenceFastPath = CommitJobBool(s3, "evidenceFastPath"),
+                PublishedReports = checked((int)CommitJobLong(s3, "publishedReports")),
+                PublishedErrorReports = checked((int)CommitJobLong(s3, "publishedErrorReports")),
+                WarningCount = checked((int)CommitJobLong(s3, "warningCount")),
+                Resumed = CommitJobBool(s3, "resumed"),
             };
         }
         return job;
@@ -278,6 +319,7 @@ internal sealed partial class PortableStorage
         RequireCommitJobTime(job.CreatedUtc, "created time", true);
         RequireCommitJobTime(job.StartedUtc, "start time", false);
         RequireCommitJobTime(job.NextRetryUtc, "next retry time", false);
+        RequireCommitJobTime(job.AuditFromUtc, "audit start time", false);
         if (!IsSha256(job.RequestedStateHash))
             throw new InvalidDataException("The requested state hash is invalid.");
         if (!String.IsNullOrEmpty(job.BaseSharedSha256) && !IsSha256(job.BaseSharedSha256))
@@ -291,8 +333,14 @@ internal sealed partial class PortableStorage
         if (job.S3Result != null)
         {
             CommitJobS3Result s3 = job.S3Result;
-            if (s3.PublishedFiles < 0 || s3.CompletedFiles < 0)
-                throw new InvalidDataException("The stored publication counts are negative.");
+            if (
+                s3.PublishedFiles < 0
+                || s3.CompletedFiles < 0
+                || s3.PublishedReports < 0
+                || s3.PublishedErrorReports < 0
+                || s3.Warnings != null && s3.WarningCount < s3.Warnings.Length
+            )
+                throw new InvalidDataException("The stored publication counts are negative or short.");
             if (
                 s3.Warnings == null
                 || s3.Warnings.Length > CommitJobWarningLimit
@@ -304,6 +352,8 @@ internal sealed partial class PortableStorage
         }
         if (job.ManifestCommitted && (job.S3Result == null || !IsSha256(job.S3Result.FinalManifestSha256)))
             throw new InvalidDataException("A committed manifest needs its stored publication result.");
+        if (job.AuditRecorded && !job.ManifestCommitted)
+            throw new InvalidDataException("The job's audit step is recorded before its records were committed.");
         ValidateCommitJobEnvelope(job.Envelope);
     }
 

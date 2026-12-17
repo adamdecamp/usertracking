@@ -7015,6 +7015,13 @@ internal sealed partial class PortableStorage : IDisposable
 
     public void AppendAuditBatch(string systemId, string[] actions)
     {
+        AppendAuditBatch(systemId, actions, null);
+    }
+
+    // present, when given, is asked under RootLock and the audit file lock, once the chain is verified; when it answers
+    // true nothing is appended and the result is false. The background Commit's AppendAuditBatchIfAbsent uses it.
+    private bool AppendAuditBatch(string systemId, string[] actions, Func<string, bool> present)
+    {
         if (actions == null || actions.Length == 0 || actions.Length > 10000)
             throw new InvalidDataException("The audit batch must contain between 1 and 10,000 actions.");
         lock (RootLock(systemId))
@@ -7024,6 +7031,8 @@ internal sealed partial class PortableStorage : IDisposable
             {
                 AuditState state = VerifyAuditChainIncrementalWithRetry(directory);
                 EnsureAuditAnchor(directory, state, true);
+                if (present != null && present(directory))
+                    return false;
                 DateTimeOffset now = DateTimeOffset.UtcNow;
                 if (state.LastInstant.HasValue && now < state.LastInstant.Value.Subtract(TimeSpan.FromSeconds(1)))
                     throw new InvalidDataException("The system clock is earlier than the most recent audit entry.");
@@ -7080,6 +7089,7 @@ internal sealed partial class PortableStorage : IDisposable
                     AppendAuditEntries(state, currentPath, Encoding.UTF8.GetBytes(buffer.ToString()));
                 AppendAuditAnchor(directory, state);
                 SaveAuditCheckpoint(directory, state);
+                return true;
             }
         }
     }
