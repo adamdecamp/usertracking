@@ -147,7 +147,7 @@ test("a batch of returned SAARs goes to each person's open request by the email 
   );
   assert.match(
     elementAt(result.outcomes, 2).message,
-    /ana\.shaw@example\.test, who has no open SAAR request/,
+    /ana\.shaw@example\.test, who has no open SAAR request\. Use Start from Signed SAARs for it\./,
     'a closed request takes no more copies'
   );
   assert.match(elementAt(result.outcomes, 3).message, /no official email/);
@@ -228,11 +228,16 @@ test('Full Access adds returned SAARs from the SAAR Requests toolbar', () => {
   const list = readSource(new URL('../app/components/SaarRequests.tsx', import.meta.url), 'utf8');
   assert.match(
     list,
-    /\{canWrite&&send&&!draft&&<><input ref=\{returnedInput\} type="file" accept="application\/pdf,\.pdf" multiple aria-label="Add Returned SAARs" disabled=\{busy\|\|!templates\} hidden onChange=\{event=>pickReturned\(event\.target\.files\)\}\/><button type="button"[^>]*onClick=\{\(\)=>returnedInput\.current\?\.click\(\)\}>Add Returned SAARs…<\/button><\/>\}/
+    /\{canWrite&&send&&!draft&&<><input ref=\{returnedInput\} type="file" accept="application\/pdf,\.pdf" multiple aria-label="Add Signed Copies" disabled=\{busy\|\|!templates\} hidden onChange=\{event=>pickReturned\(event\.target\.files\)\}\/><button type="button"[^>]*onClick=\{\(\)=>returnedInput\.current\?\.click\(\)\}>Add Signed Copies…<\/button><\/>\}/
   );
   assert.match(
     list,
     /addReturnedSaars\(send,read,requests,templates,\{now:\(\)=>now\(\)\.toISOString\(\),actor,saves:batchSaves\}\)/
   );
-  assert.match(list, /aria-label="Returned SAARs">\{returnedOutcomes\.map/, "each file's result is listed");
+  assert.match(
+    list,
+    /\.\.\.\(returnedOutcomes\?\?\[\]\)\.map\(item=>\(\{file:item\.file,result:item\.added\?'Added':'Not added',message:item\.message\}\)\)/,
+    "each file's result is listed"
+  );
+  assert.match(list, /<summary>Each file \(\{eachFile\.length\}\)<\/summary>/, 'folded under the result line');
 });

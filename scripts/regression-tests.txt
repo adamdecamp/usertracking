@@ -87,6 +87,7 @@ tests/saar-quick-wins.test.ts
 tests/saar-templates.test.ts
 tests/saar-signature-labels.test.ts
 tests/guide-saar-requests.test.ts
+tests/saar-window-words-shell.test.ts
 tests/operation-timeout.test.ts
 tests/portable-request-utils.test.ts
 tests/snapshot-date-zone.test.ts

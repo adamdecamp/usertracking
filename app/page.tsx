@@ -650,7 +650,7 @@ export default function Home() {
     [folderNames, setFolderNames] = useState<Record<string, string>>({}),
     [syncText, setSyncText] = useState<SyncButtonLabel>('Sync'),
     [hydrated, setHydrated] = useState(false);
-  // Only the Add User or user window opened by File Completed SAAR returns to SAAR Requests; closing it any other way forgets that.
+  // Only the Add User or user window opened by File on User Record / Add User and File SAAR returns to SAAR Requests; closing it any other way forgets that.
   const [saarReturnModal, setSaarReturnModal] = useState(modal);
   if (saarReturnModal !== modal) {
     setSaarReturnModal(modal);
@@ -7868,7 +7868,13 @@ export default function Home() {
           closeDisabled={restoreSaving}
           backdropClassName={modal === 'evidence' ? 'evidence-backdrop' : ''}
           contentClassName={
-            modal === 'evidence' ? 'evidence-modal' : modal === 'renamer' ? 'evidence-modal renamer-modal' : ''
+            modal === 'evidence'
+              ? 'evidence-modal'
+              : modal === 'renamer'
+                ? 'evidence-modal renamer-modal'
+                : modal === 'saar-requests'
+                  ? 'saar-modal'
+                  : ''
           }
         >
           {system && (
