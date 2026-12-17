@@ -6,11 +6,14 @@ using System.Text;
 
 /// <summary>
 /// Scratch state that only this Windows user needs stays on this computer and is never published:
-/// the Document Renamer's resumable queue lives in the protected local workspace (DPAPI), and a
-/// Full Rescan keeps its Sync Index and retention-sweep marker in the local performance cache keyed
-/// by the system folder. A Full Rescan still reads the system folder; it no longer writes these
-/// files there. Daily, targeted and Legacy Sync already run on the local copy and keep theirs in
-/// the local copy's System folder.
+/// the Document Renamer's resumable queue lives in the protected local workspace (DPAPI). A Full
+/// Rescan still reads the system folder but keeps no Sync Index and no retention-sweep marker at
+/// all: it always revalidates and sweeps in full, so nothing would read them. Daily, targeted and
+/// Legacy Sync run on the local copy and keep theirs in the local copy's System folder.
+/// Files that older versions wrote to the system folder (tracker-document-renamer-queue.json,
+/// tracker-sync-index.json, System\Sync Index, retention-preflight-date.txt, .retention-sweep-*.txt)
+/// are intentionally left in place and never read; the reserved-name filters that keep them out of
+/// evidence scans must stay.
 /// </summary>
 internal sealed partial class PortableStorage
 {
@@ -74,20 +77,9 @@ internal sealed partial class PortableStorage
         return "{\"cleared\":true}";
     }
 
-    // Where a Sync run keeps its index shards. A Full Rescan (sharedRoot) uses the local performance cache, so
-    // it writes and deletes nothing in the system folder's System\Sync Index.
-    private string SyncIndexDirectory(string root, bool sharedRoot)
+    // Where a local-copy Sync run keeps its index shards. A Full Rescan of the system folder keeps no index.
+    private static string SyncIndexDirectory(string root)
     {
-        return sharedRoot
-            ? LocalPerformanceCacheDirectory(root, "Full Rescan Sync Index")
-            : Path.Combine(root, SystemDirectoryName, SyncIndexDirectoryName);
-    }
-
-    // Where the once-a-day retention sweep marker lives. A Full Rescan (sharedRoot) keeps it local as well.
-    private string RetentionMarkerDirectory(string root, bool sharedRoot)
-    {
-        return sharedRoot
-            ? LocalPerformanceCacheDirectory(root, "Full Rescan Markers")
-            : Path.Combine(root, SystemDirectoryName);
+        return Path.Combine(root, SystemDirectoryName, SyncIndexDirectoryName);
     }
 }

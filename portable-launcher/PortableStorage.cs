@@ -2924,12 +2924,11 @@ internal sealed partial class PortableStorage : IDisposable
             using (var journalWriter = new SyncJournalWriter(this, journal.Path))
             {
                 FailAfter("scan-start");
-                Dictionary<string, Dictionary<string, object>> allPrevious = LoadSyncIndex(
-                        root,
-                        scanningSharedRoot,
-                        cleanRuleSet,
-                        cleanOrganization
-                    ),
+                // A Full Rescan of the system folder neither reads nor keeps a Sync Index: it revalidates everything,
+                // and no other run would read an index it left behind.
+                Dictionary<string, Dictionary<string, object>> allPrevious = scanningSharedRoot
+                        ? new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase)
+                        : LoadSyncIndex(root, cleanRuleSet, cleanOrganization),
                     previous = fullRescan
                         ? new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase)
                         : allPrevious;
@@ -3239,7 +3238,8 @@ internal sealed partial class PortableStorage : IDisposable
                 }
                 validationTimer.Stop();
                 journalWriter.Flush();
-                SaveSyncIndex(root, scanningSharedRoot, cleanRuleSet, next, cleanOrganization);
+                if (!scanningSharedRoot)
+                    SaveSyncIndex(root, cleanRuleSet, next, cleanOrganization);
                 journalWriter.Append(
                     new Dictionary<string, object>
                     {
@@ -3979,7 +3979,6 @@ internal sealed partial class PortableStorage : IDisposable
 
     private Dictionary<string, Dictionary<string, object>> LoadSyncIndex(
         string root,
-        bool sharedRoot,
         string ruleSetVersion,
         string organization = null
     )
@@ -3987,7 +3986,7 @@ internal sealed partial class PortableStorage : IDisposable
         var result = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            string directory = SyncIndexDirectory(root, sharedRoot);
+            string directory = SyncIndexDirectory(root);
             string[] paths = Directory.Exists(directory)
                 ? (
                     String.IsNullOrWhiteSpace(organization)
@@ -3999,9 +3998,8 @@ internal sealed partial class PortableStorage : IDisposable
                 : new string[0];
             foreach (string indexPath in paths)
                 LoadSyncIndexFile(root, indexPath, ruleSetVersion, SyncIndexVersion, result);
-            // The single-file index of older versions lived only in a Sync root's System folder; a Full Rescan
-            // never reads one from the system folder.
-            if (result.Count > 0 || paths.Length > 0 || sharedRoot)
+            // The single-file index of older versions lived in the Sync root's System folder.
+            if (result.Count > 0 || paths.Length > 0)
                 return result;
             string legacyPath = SystemFile(root, SyncIndexFilename);
             if (File.Exists(legacyPath))
@@ -4151,13 +4149,12 @@ internal sealed partial class PortableStorage : IDisposable
 
     private void SaveSyncIndex(
         string root,
-        bool sharedRoot,
         string ruleSetVersion,
         List<Dictionary<string, object>> files,
         string organization = null
     )
     {
-        string directory = SyncIndexDirectory(root, sharedRoot);
+        string directory = SyncIndexDirectory(root);
         Directory.CreateDirectory(directory);
         try
         {
@@ -4227,11 +4224,8 @@ internal sealed partial class PortableStorage : IDisposable
                     TryDelete(stale);
                     TryDelete(stale + ".sha256");
                 }
-                if (!sharedRoot)
-                {
-                    TryDelete(SystemFile(root, SyncIndexFilename));
-                    TryDelete(SystemFile(root, SyncIndexChecksumFilename));
-                }
+                TryDelete(SystemFile(root, SyncIndexFilename));
+                TryDelete(SystemFile(root, SyncIndexChecksumFilename));
             }
         }
         catch { }
@@ -4814,13 +4808,14 @@ internal sealed partial class PortableStorage : IDisposable
             if (String.IsNullOrWhiteSpace(cleanRuleSet))
                 cleanRuleSet = "legacy";
             string today = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                markerDirectory = RetentionMarkerDirectory(root, !localWorkspace),
+                markerDirectory = Path.Combine(root, SystemDirectoryName),
                 markerName = cleanOrganization == null
                     ? RetentionMarkerFilename
                     : ".retention-sweep-" + SafePart(cleanOrganization, 60) + ".txt",
                 markerPath = Path.Combine(markerDirectory, markerName);
+            // A Full Rescan on the system folder always sweeps in full, so it reads and writes no once-a-day marker.
             bool fastDaily = !forceFull && !legacyImport,
-                dailyFullSweep = forceFull;
+                dailyFullSweep = forceFull || !localWorkspace;
             try
             {
                 dailyFullSweep =
@@ -4837,7 +4832,7 @@ internal sealed partial class PortableStorage : IDisposable
             }
             Dictionary<string, Dictionary<string, object>> previous = dailyFullSweep
                 ? new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase)
-                : LoadSyncIndex(root, !localWorkspace, cleanRuleSet, cleanOrganization);
+                : LoadSyncIndex(root, cleanRuleSet, cleanOrganization);
             var errors = new List<Dictionary<string, object>>();
             var moved = new List<Dictionary<string, object>>();
             var compressed = new List<Dictionary<string, object>>();
@@ -5206,7 +5201,7 @@ internal sealed partial class PortableStorage : IDisposable
                 }
             }
             AppendPreservedIncompleteAudits(systemId, root, preservedAudits, errors);
-            if (!fastDaily)
+            if (!fastDaily && localWorkspace)
             {
                 Directory.CreateDirectory(markerDirectory);
                 AtomicWrite(markerPath, Encoding.ASCII.GetBytes(today + Environment.NewLine));

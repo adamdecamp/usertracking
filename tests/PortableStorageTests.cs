@@ -450,14 +450,21 @@ internal static class PortableStorageTests
         Assert(storage.OwnsLease("e2e-system", "e2e-session"), "The fence is restored after the background check test.");
     }
 
-    // Local first: a Full Rescan reads the system folder but keeps its Sync Index and retention marker in the local
-    // performance cache. A Full Rescan that finds nothing changed leaves the system folder's System files unwritten.
+    // Local first: a Full Rescan reads the system folder but keeps no Sync Index and no retention marker, on the share
+    // or locally. Three Full Rescans under a new rule set, snapshotted before the first, leave every System file byte for byte
+    // as it was. Only the Sync journal and Storage Transactions folders are excluded; they belong to a later PR.
     private static void RunFullRescanScratchLocal(PortableStorage storage, string root, string performanceCacheRoot)
     {
         string system = Path.Combine(root, "System");
+        string[] outOfScope =
+        {
+            Path.Combine(system, "Sync Journals") + Path.DirectorySeparatorChar,
+            Path.Combine(system, "Storage Transactions") + Path.DirectorySeparatorChar,
+        };
         Func<Dictionary<string, string>> systemState = () =>
             Directory
                 .EnumerateFiles(system, "*", SearchOption.AllDirectories)
+                .Where(path => !outOfScope.Any(prefix => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
                 .ToDictionary(
                     path => path,
                     path =>
@@ -466,8 +473,18 @@ internal static class PortableStorageTests
                         + Sha256(File.ReadAllBytes(path)),
                     StringComparer.OrdinalIgnoreCase
                 );
-        storage.RunSyncPipeline("mapping-key", "full-rescan-local", true, null, false);
+        Func<string[]> localScratch = () =>
+            !Directory.Exists(performanceCacheRoot)
+                ? new string[0]
+                : Directory
+                    .EnumerateDirectories(performanceCacheRoot, "*", SearchOption.AllDirectories)
+                    .Where(directory =>
+                        Path.GetFileName(directory).StartsWith("Full Rescan", StringComparison.OrdinalIgnoreCase)
+                    )
+                    .ToArray();
         Dictionary<string, string> before = systemState();
+        string[] scratchBefore = localScratch();
+        storage.RunSyncPipeline("mapping-key", "full-rescan-local", true, null, false);
         storage.RunSyncPipeline("mapping-key", "full-rescan-local", true, null, false);
         storage.RunSyncPipeline("mapping-key", "full-rescan-local", true, "GOV", false);
         Dictionary<string, string> after = systemState();
@@ -487,14 +504,11 @@ internal static class PortableStorageTests
                 && !Directory.EnumerateFiles(system, ".retention-sweep-*", SearchOption.TopDirectoryOnly).Any(),
             "A Full Rescan keeps no Sync Index or retention marker in the system folder."
         );
+        string[] scratchAfter = localScratch();
         Assert(
-            Directory
-                .EnumerateDirectories(performanceCacheRoot, "Full Rescan Sync Index", SearchOption.AllDirectories)
-                .Any(directory => Directory.EnumerateFiles(directory, "index-*.json.sha256").Any())
-                && Directory
-                    .EnumerateDirectories(performanceCacheRoot, "Full Rescan Markers", SearchOption.AllDirectories)
-                    .Any(directory => File.Exists(Path.Combine(directory, "retention-preflight-date.txt"))),
-            "A Full Rescan keeps its checksum-protected Sync Index and retention marker in the local performance cache."
+            scratchBefore.Length == 0 && scratchAfter.Length == 0,
+            "A Full Rescan keeps no Sync Index or retention marker in the local performance cache either: "
+                + String.Join("; ", scratchAfter)
         );
     }
 

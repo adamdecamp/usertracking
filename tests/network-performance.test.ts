@@ -60,7 +60,7 @@ test('Sync indexes are checksum-protected and sharded by organization', () => {
   assert.match(storage, /index-org-/);
   assert.match(
     storage,
-    /SaveSyncIndex\(string root, bool sharedRoot, string ruleSetVersion, List<Dictionary<string, object>> files, string organization = null\)/
+    /SaveSyncIndex\(string root, string ruleSetVersion, List<Dictionary<string, object>> files, string organization = null\)/
   );
   assert.match(storage, /ReadSyncIndexChecksum/);
 });
@@ -181,7 +181,7 @@ test('routine Archive Preflight stays within Incoming and Rework', () => {
   assert.match(preflight, /fastDaily = !forceFull && !legacyImport/);
   assert.match(preflight, /fastDaily && !current\.Item5 && !current\.Item6/);
   assert.match(preflight, /IsIncomingStorageDirectory/);
-  assert.match(preflight, /if \(!fastDaily\)[\s\S]*markerPath/);
+  assert.match(preflight, /if \(!fastDaily && localWorkspace\)[\s\S]*markerPath/);
 });
 
 test('portable Sync combines preflight and discovery while reusing directory metadata', () => {

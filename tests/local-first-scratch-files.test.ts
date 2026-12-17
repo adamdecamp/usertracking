@@ -48,21 +48,21 @@ test('the queue requests check only the in-memory Full Access lease, and Read-On
   assert.equal(save.split('await requireActiveLease(root);').length - 1, 2, 'the browser-folder path still renews');
 });
 
-test('a Full Rescan keeps its Sync Index and retention marker in the local performance cache', () => {
+test('a Full Rescan of the system folder keeps no Sync Index and no retention marker anywhere', () => {
   assert.match(
     scratch,
-    /return sharedRoot \? LocalPerformanceCacheDirectory\(root, "Full Rescan Sync Index"\) : Path\.Combine\(root, SystemDirectoryName, SyncIndexDirectoryName\);/
+    /private static string SyncIndexDirectory\(string root\) \{ return Path\.Combine\(root, SystemDirectoryName, SyncIndexDirectoryName\); \}/
   );
-  assert.match(
-    scratch,
-    /return sharedRoot \? LocalPerformanceCacheDirectory\(root, "Full Rescan Markers"\) : Path\.Combine\(root, SystemDirectoryName\);/
-  );
+  assert.doesNotMatch(scratch + storage, /Full Rescan Sync Index|Full Rescan Markers|RetentionMarkerDirectory/);
   assert.doesNotMatch(storage, /Path\.Combine\(root, SystemDirectoryName, SyncIndexDirectoryName\)/);
-  assert.match(storage, /SaveSyncIndex\(root, scanningSharedRoot, cleanRuleSet, next, cleanOrganization\);/);
-  assert.match(storage, /LoadSyncIndex\(\s*root,\s*scanningSharedRoot,\s*cleanRuleSet,/);
-  assert.match(storage, /LoadSyncIndex\(root, !localWorkspace, cleanRuleSet, cleanOrganization\);/);
-  assert.match(storage, /markerDirectory = RetentionMarkerDirectory\(root, !localWorkspace\),/);
-  assert.match(storage, /if \(!sharedRoot\) \{ TryDelete\(SystemFile\(root, SyncIndexFilename\)\);/);
+  assert.match(storage, /if \(!scanningSharedRoot\) SaveSyncIndex\(root, cleanRuleSet, next, cleanOrganization\);/);
+  assert.match(
+    storage,
+    /allPrevious = scanningSharedRoot \? new Dictionary<string, Dictionary<string, object>>\(StringComparer\.OrdinalIgnoreCase\) : LoadSyncIndex\(root, cleanRuleSet, cleanOrganization\),/
+  );
+  // Retention on the system folder only happens in a Full Rescan, which always sweeps in full.
+  assert.match(storage, /dailyFullSweep = forceFull \|\| !localWorkspace;/);
+  assert.match(storage, /if \(!fastDaily && localWorkspace\) \{ Directory\.CreateDirectory\(markerDirectory\);/);
 });
 
 test('no change watcher runs on the shared Organizations tree', () => {
