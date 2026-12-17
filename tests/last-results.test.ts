@@ -89,6 +89,18 @@ test('saved Sync reviews are rejected for another system, another storage root, 
   );
   assert.equal(decodeSavedSyncReview({...wire, baseStateHash: 'nope'}, 'sys-1', 'storage-1'), null);
   assert.equal(decodeSavedSyncReview({...wire, review: {...wire.review, candidates: 'x'}}, 'sys-1', 'storage-1'), null);
+  for (const bad of ['x', {}, 3])
+    assert.equal(
+      decodeSavedSyncReview({...wire, review: {...wire.review, saarRequestReturns: bad}}, 'sys-1', 'storage-1'),
+      null,
+      'files left for SAAR Requests must be a list when present'
+    );
+  assert.ok(
+    decodeSavedSyncReview({...wire, review: {...wire.review, saarRequestReturns: []}}, 'sys-1', 'storage-1'),
+    'a list of files left for SAAR Requests is accepted'
+  );
+  assert.equal('saarRequestReturns' in wire.review, false);
+  assert.ok(decodeSavedSyncReview(wire, 'sys-1', 'storage-1'), 'older reviews without the field still decode');
   assert.equal(
     decodeSavedSyncReview(
       {...wire, review: {...wire.review, users: [{...wire.review.users[0], systemId: 'sys-2'}]}},

@@ -327,7 +327,7 @@ test('Sync applies the rule to every file it checks except evidence already reco
   assert.match(page, /const recordedEvidence=useMemo\(\(\)=>recordedEvidenceKeys\(users\),\[users\]\);/);
   assert.match(
     page,
-    /recheck\(operationSignal=>portableFile\(ref,operationSignal\),cleanName,cleanPath,!isRecordedEvidence\(recordedEvidence,dir\.systemId,cleanName,cleanPath\),filenameMatchesKind\(withoutReworkMarker\(cleanName\),'SAAR'\)\)/
+    /recheck\(operationSignal=>portableFile\(ref,operationSignal\),cleanName,cleanPath,!isRecordedEvidence\(recordedEvidence,dir\.systemId,cleanName,cleanPath\),filenameMatchesKind\(withoutReworkMarker\(cleanName\),'SAAR'\)\|\|isHeldSaarTemplateName\(dir\.systemId,cleanName\)\)/
   );
   assert.match(
     page,
