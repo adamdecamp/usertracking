@@ -184,7 +184,9 @@ internal sealed partial class PortableStorage
                 throw new InvalidDataException(
                     "The file changed after Sync listed it, so it was not moved. Run Sync again."
                 );
-            string target = FreeNewSaarTarget(LocalNewSaarsDirectory(systemId, clean), name, sha256);
+            string folder = LocalNewSaarsDirectory(systemId, clean);
+            RefuseNewSaarAlreadyWaiting(folder, sha256);
+            string target = FreeNewSaarTarget(folder, name, sha256);
             MoveNewSaarChecked(source, target, sha256, null);
             return json.Serialize(
                 new Dictionary<string, object>
@@ -199,6 +201,39 @@ internal sealed partial class PortableStorage
     }
 
     private const StringComparison Ignore = StringComparison.OrdinalIgnoreCase;
+
+    // The same bytes already waiting in the New SAARs folder under any name leave the file where it is, as Check
+    // Outlook's duplicate check does. Reads the folder's first OutlookWaitingNewSaarsFileLimit PDFs through the listing
+    // hash cache and re-reads a match; a file that cannot be read cannot prove a duplicate.
+    private void RefuseNewSaarAlreadyWaiting(string directory, string sha256)
+    {
+        if (!Directory.Exists(directory))
+            return;
+        foreach (string path in Directory.EnumerateFiles(directory, "*.pdf").Take(OutlookWaitingNewSaarsFileLimit))
+        {
+            bool same = false;
+            try
+            {
+                var info = new FileInfo(path);
+                same =
+                    path.Length < NewSaarPathLimit
+                    && !info.Name.StartsWith(".isut-", StringComparison.Ordinal)
+                    && info.Length <= NewSaarHashLimit
+                    && String.Equals(CachedNewSaarSha256(path, info), sha256, Ignore)
+                    && String.Equals(StreamedFileSha256(path), sha256, Ignore);
+            }
+            catch (Exception error)
+            {
+                if (!(error is IOException) && !(error is UnauthorizedAccessException))
+                    throw;
+            }
+            if (same)
+                throw new InvalidDataException(
+                    "The same file is already waiting in the New SAARs folder as " + Path.GetFileName(path)
+                        + ", so this copy was left where it is."
+                );
+        }
+    }
 
     // The file's name in the New SAARs folder: without its REWORK markers, and with " (2)" to " (20)" before ".pdf"
     // when a different file already has that name.

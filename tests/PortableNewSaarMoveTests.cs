@@ -94,6 +94,24 @@ internal static partial class PortableStorageTests
                     && Directory.GetFiles(folder).Length == 3,
                 "The same bytes already waiting leave the file in the organization folder; nothing is deleted."
             );
+            string renamed = "REWORK_Hale_Robin_(GOV)_SAAR_copy_07_1.pdf";
+            File.WriteAllBytes(Path.Combine(root, renamed), three);
+            string renamedRefusal = "";
+            try
+            {
+                SyncMove(storage, "Organizations/GOV/" + renamed, Sha256(three));
+            }
+            catch (InvalidDataException error)
+            {
+                renamedRefusal = error.Message;
+            }
+            Assert(
+                renamedRefusal.Contains("already waiting in the New SAARs folder as Hale_Robin_(GOV)_SAAR_copy_03.pdf")
+                    && File.ReadAllBytes(Path.Combine(root, renamed)).SequenceEqual(three)
+                    && Directory.GetFiles(folder).Length == 3,
+                "The same bytes waiting under another name also leave the file in place: " + renamedRefusal
+            );
+            File.Delete(Path.Combine(root, renamed));
 
             // Only a PDF directly in a local organization folder, never one recorded for the next Session Commit.
             Directory.CreateDirectory(Path.Combine(root, "GOV SAAR"));

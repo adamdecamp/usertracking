@@ -706,7 +706,7 @@ export function SyncReview({
             are: it does not rename, archive or mark them REWORK. To add one to its request, open SAAR Requests and
             choose Add Returned SAARs.
             {moveToNewSaars &&
-              " Move to New SAARs Folder moves a file on this computer into its organization's New SAARs folder, where it waits for SAAR Requests and Sync no longer lists it. Nothing is deleted, and the New SAARs folder is never published."}
+              " Move to New SAARs Folder moves a file on this computer into its organization's New SAARs folder in the local copy, where Sync no longer lists it; Add Returned SAARs can still pick it from there. The message after the move names each file as it is now called. Nothing is deleted, and the New SAARs folder is never published."}
           </p>
           {moveToNewSaars && reworkMarkedReturns.length > 0 && (
             <p className="hint">

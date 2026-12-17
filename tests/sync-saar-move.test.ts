@@ -174,7 +174,8 @@ test('moving several rows reports each refusal, keeps going, and stops only when
   assert.deepEqual(result.movedIds, ['saar-return:Organizations/ABC/REWORK_Doe_Jane_(ABC)_SAAR_copy_02.pdf']);
   assert.equal(
     syncSaarMoveMessage(result),
-    'Moved 1 file to New SAARs folders on this computer. Open SAAR Requests to process it.\n\nLeft in place:\n' +
+    'Moved 1 file on this computer to:\nABC New SAARs/Doe_Jane_(ABC)_SAAR_copy_02.pdf\n\n' +
+      'To add it to its request, open SAAR Requests, choose Add Returned SAARs and pick it from that New SAARs folder in the local copy.\n\nLeft in place:\n' +
       'Doe_Jane_(ABC)_SAAR_copy_03.pdf: The same file is already waiting in the New SAARs folder, so this copy was left where it is.\n' +
       'Doe_Jane_(ABC)_SAAR_copy_04.pdf: only a PDF directly in an organization folder can be moved.'
   );
@@ -182,9 +183,87 @@ test('moving several rows reports each refusal, keeps going, and stops only when
   const lost: NewSaarsRequest = async () => {
     throw new SessionLeaseLostError('Full Access was lost.');
   };
-  await assert.rejects(
-    moveSyncSaarReturns(lost, [row('Doe_Jane_(ABC)_SAAR_copy_02.pdf'), row('Doe_Jane_(ABC)_SAAR_copy_03.pdf')]),
-    SessionLeaseLostError
+  const stopped = await moveSyncSaarReturns(lost, [
+    row('Doe_Jane_(ABC)_SAAR_copy_02.pdf'),
+    row('Doe_Jane_(ABC)_SAAR_copy_03.pdf')
+  ]);
+  assert.ok(stopped.leaseLost?.error instanceof SessionLeaseLostError);
+  assert.deepEqual([stopped.movedIds, stopped.leaseLost?.notTried], [[], 2]);
+});
+
+test('a lost Full Access lease partway keeps the files already moved and says how many were not moved', async () => {
+  const sent: string[] = [];
+  const send: NewSaarsRequest = async (_action, init) => {
+    const body = JSON.parse(String(init?.body)) as {path: string};
+    sent.push(body.path);
+    if (sent.length === 2) throw new SessionLeaseLostError('Full Access was lost.');
+    return moveReply(
+      body.path
+        .split('/')
+        .pop()!
+        .replace(/^REWORK_/, ''),
+      sha('a')
+    );
+  };
+  const result = await moveSyncSaarReturns(send, [
+    row('REWORK_Doe_Jane_(ABC)_SAAR_copy_02.pdf'),
+    row('REWORK_Doe_Jane_(ABC)_SAAR_copy_03.pdf'),
+    row('REWORK_Doe_Jane_(ABC)_SAAR_copy_04.pdf')
+  ]);
+  assert.equal(sent.length, 2, 'the third file is not tried once the lease is lost');
+  assert.deepEqual(result.movedIds, ['saar-return:Organizations/ABC/REWORK_Doe_Jane_(ABC)_SAAR_copy_02.pdf']);
+  assert.equal(result.leaseLost?.notTried, 2);
+  assert.equal(
+    syncSaarMoveMessage(result),
+    'Moved 1 file on this computer to:\nABC New SAARs/Doe_Jane_(ABC)_SAAR_copy_02.pdf\n\n' +
+      'To add it to its request, open SAAR Requests, choose Add Returned SAARs and pick it from that New SAARs folder in the local copy.\n\n' +
+      'Full Access ended, so the move stopped. 2 chosen files were not moved and stay in the Sync review.'
+  );
+  assert.equal(
+    syncSaarMoveMessage({
+      movedIds: ['a', 'b'],
+      moved: ['ABC New SAARs/a.pdf', 'GOV New SAARs/b (2).pdf'],
+      failures: []
+    }),
+    'Moved 2 files on this computer to:\nABC New SAARs/a.pdf\nGOV New SAARs/b (2).pdf\n\n' +
+      'To add them to their requests, open SAAR Requests, choose Add Returned SAARs and pick them from those New SAARs folders in the local copy.'
+  );
+  // The page removes the moved rows and saves the review before it reports the lost lease.
+  const handler = page.slice(
+    page.indexOf('async function moveSaarReturnsToNewSaars'),
+    page.indexOf('async function discardLastResult')
+  );
+  assert.ok(handler.length > 0);
+  assert.match(
+    handler,
+    /if\(result\.leaseLost&&!moved\.size&&!result\.failures\.length\)throw result\.leaseLost\.error;/
+  );
+  assert.ok(handler.indexOf('rememberSyncReview(') < handler.indexOf('notify('));
+  assert.ok(handler.indexOf('notify(') < handler.indexOf('reportOperationalError('));
+});
+
+test('saving the review after a move keeps the records fingerprint it was first saved with', () => {
+  const handler = page.slice(
+    page.indexOf('async function moveSaarReturnsToNewSaars'),
+    page.indexOf('async function discardLastResult')
+  );
+  assert.match(handler, /rememberSyncReview\(review\.systemId,next,review\.systems,review\.users,true\)/);
+  assert.doesNotMatch(handler, /rememberSyncReview\([^)]*,systems,users/);
+  const remember = page.slice(
+    page.indexOf('const rememberSyncReview='),
+    page.indexOf('async function moveSaarReturnsToNewSaars')
+  );
+  assert.ok(remember.length > 0);
+  assert.match(
+    remember,
+    /\(keepBase&&syncReviewBases\.get\(systemId\)\)\|\|recordsFingerprint\(baseSystems,baseUsers,/
+  );
+  assert.match(remember, /if\(base\)syncReviewBases\.set\(systemId,base\);else syncReviewBases\.delete\(systemId\);/);
+  assert.match(remember, /savedSyncReview\(review,await base,currentActor\(\)\)/);
+  // A review restored from its saved copy carries that copy's fingerprint forward.
+  assert.match(
+    page,
+    /restoredSyncReview\(saved\.sync,root,saveGenerations\.current\(systemId\)\);syncReviewBases\.set\(systemId,Promise\.resolve\(saved\.sync\.baseStateHash\)\);/
   );
 });
 
