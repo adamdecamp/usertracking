@@ -1910,6 +1910,7 @@ internal sealed partial class PortableStorage : IDisposable
                         segments.Any(segment =>
                             IsIncomingStorageDirectory(segment)
                             || IsReworkStorageDirectory(segment)
+                            || IsNewSaarsDirectory(segment)
                             || segment.EndsWith(" Complete", StringComparison.OrdinalIgnoreCase)
                             || String.Equals(segment, "Complete", StringComparison.OrdinalIgnoreCase)
                         )
@@ -3884,7 +3885,7 @@ internal sealed partial class PortableStorage : IDisposable
                 new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
                 StringSplitOptions.RemoveEmptyEntries
             );
-            if (parts.Length == 0 || ReservedOrganizationName(parts[0]))
+            if (parts.Length == 0 || ReservedOrganizationName(parts[0]) || HasNewSaarsSegment(parts))
                 return;
             lock (changeHintGate)
             {
@@ -9268,6 +9269,7 @@ internal sealed partial class PortableStorage : IDisposable
                         || IsOrganizationIncomingEvidencePath(canonical)
                         || IsOrganizationReworkEvidencePath(canonical)
                         || canonical.Split('/').Any(IsCompleteStorageDirectory)
+                        || canonical.Split('/').Any(IsNewSaarsDirectory)
                         || !canonical.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase)
                     )
                         canonical = Path.Combine(
@@ -9291,7 +9293,12 @@ internal sealed partial class PortableStorage : IDisposable
                     // receipt. This lets an idempotent Session Commit verify and drain a
                     // duplicate that was added after the original evidence was published.
                     string source = found.Path ?? MappedPublicationSource(records, root, zipCanonical, lookup);
-                    if (String.IsNullOrWhiteSpace(source) || !File.Exists(source))
+                    // A record that names a New SAARs file never makes it a Commit source.
+                    if (
+                        String.IsNullOrWhiteSpace(source)
+                        || !File.Exists(source)
+                        || HasNewSaarsSegment(PathSegments(root, source))
+                    )
                     {
                         if (found.SameNamedFilesDiffer)
                             SkipChangedRecordedEvidence(organization, filename, found, null, skips);
@@ -10695,16 +10702,18 @@ internal sealed partial class PortableStorage : IDisposable
             || String.Equals(value, "Sync Journals", StringComparison.OrdinalIgnoreCase)
             || String.Equals(value, "Storage Transactions", StringComparison.OrdinalIgnoreCase)
             || value.EndsWith(" Rework", StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith(" Archive", StringComparison.OrdinalIgnoreCase);
+            || value.EndsWith(" Archive", StringComparison.OrdinalIgnoreCase)
+            || IsNewSaarsDirectory(value);
     }
 
     private static bool IsArtifactStorageDirectory(string name)
     {
         string value = (name ?? "").Trim();
-        return ArtifactDirectoryNames.Any(item =>
-            String.Equals(value, item, StringComparison.OrdinalIgnoreCase)
-            || value.EndsWith(" " + item, StringComparison.OrdinalIgnoreCase)
-        );
+        return !IsNewSaarsDirectory(value)
+            && ArtifactDirectoryNames.Any(item =>
+                String.Equals(value, item, StringComparison.OrdinalIgnoreCase)
+                || value.EndsWith(" " + item, StringComparison.OrdinalIgnoreCase)
+            );
     }
 
     private static bool IsIncomingStorageDirectory(string name)
@@ -10818,6 +10827,7 @@ internal sealed partial class PortableStorage : IDisposable
             "REPORTS",
             "SYNCJOURNALS",
             "STORAGETRANSACTIONS",
+            "NEWSAARS",
         };
         return reserved.Contains(comparable, StringComparer.OrdinalIgnoreCase)
             || Regex.IsMatch(
@@ -10827,7 +10837,8 @@ internal sealed partial class PortableStorage : IDisposable
             )
             || upper.EndsWith(" REWORK", StringComparison.OrdinalIgnoreCase)
             || upper.EndsWith(" ARCHIVE", StringComparison.OrdinalIgnoreCase)
-            || upper.EndsWith(" INCOMING", StringComparison.OrdinalIgnoreCase);
+            || upper.EndsWith(" INCOMING", StringComparison.OrdinalIgnoreCase)
+            || ReservedNewSaarsOrganizationName(comparable, upper);
     }
 
     private static string ValidOrganizationName(string value)
@@ -10840,7 +10851,7 @@ internal sealed partial class PortableStorage : IDisposable
             || !String.Equals(raw, safe, StringComparison.Ordinal)
             || ReservedOrganizationName(raw)
         )
-            throw new InvalidDataException("The organization name is invalid or reserved for application storage.");
+            throw OrganizationNameError(raw);
         return raw;
     }
 
