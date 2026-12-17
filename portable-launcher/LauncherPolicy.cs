@@ -106,8 +106,8 @@ internal static class LauncherPolicy
     }
 
     // Each of these handlers reads and writes only the per-user local copy (records, Commit preflight, Sync
-    // checkpoint, saved results, organization folders, the Document Renamer queue). Add an action here only after
-    // checking the same.
+    // checkpoint, saved results, organization folders, the Document Renamer queue, the New SAARs folder and its
+    // handled area). Add an action here only after checking the same.
     internal static bool StorageActionWritesOnlyLocalCopy(string action, string method)
     {
         action = action ?? "";
@@ -119,14 +119,22 @@ internal static class LauncherPolicy
                 || String.Equals(action, "sync-job", StringComparison.Ordinal)
                 || String.Equals(action, "last-results", StringComparison.Ordinal)
                 || String.Equals(action, "organizations", StringComparison.Ordinal)
-                || String.Equals(action, "renamer-queue", StringComparison.Ordinal);
+                || String.Equals(action, "renamer-queue", StringComparison.Ordinal)
+                || String.Equals(action, "new-saar-open", StringComparison.Ordinal)
+                || String.Equals(action, "new-saar-handle", StringComparison.Ordinal)
+                || String.Equals(action, "new-saar-restore", StringComparison.Ordinal);
         if (delete)
             return String.Equals(action, "sync-job", StringComparison.Ordinal)
                 || String.Equals(action, "last-results", StringComparison.Ordinal)
                 || String.Equals(action, "renamer-queue", StringComparison.Ordinal);
-        // Reading the Document Renamer queue still needs Full Access, but it reads only the local copy.
+        // Reading the Document Renamer queue and the New SAARs reads still need Full Access (they show local,
+        // uncommitted files), but they read only the local copy.
         return String.Equals(method, "GET", StringComparison.Ordinal)
-            && String.Equals(action, "renamer-queue", StringComparison.Ordinal);
+            && (
+                String.Equals(action, "renamer-queue", StringComparison.Ordinal)
+                || String.Equals(action, "new-saar-list", StringComparison.Ordinal)
+                || String.Equals(action, "new-saar-file", StringComparison.Ordinal)
+            );
     }
 
     internal static bool StorageActionUsesOperationReceipt(string action)
@@ -263,6 +271,8 @@ internal static class LauncherPolicy
             return 40L * MiB;
         if (action == "saar-copy")
             return 26L * MiB;
+        if (action == "new-saar-open" || action == "new-saar-handle" || action == "new-saar-restore")
+            return 4L * KiB;
         if (action == "renamer-queue")
             return 20L * MiB;
         if (action == "restore-active")

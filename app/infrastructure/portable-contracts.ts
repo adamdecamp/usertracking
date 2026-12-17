@@ -590,3 +590,170 @@ export const decodePublishResponse: RuntimeDecoder<PublishResponse> = value => {
     archivedConflicts: optionalNumber(record, 'archivedConflicts', context)
   };
 };
+
+/**
+ * The New SAARs routes (portable-launcher/PortableNewSaarFiles.cs and PortableNewSaarHandled.cs). Every one reads or
+ * writes only the local workspace and is refused in Read-Only.
+ */
+export const newSaarListLimit = 200;
+export const newSaarActions = [
+  'add-to-request',
+  'start-request',
+  'file-on-user',
+  'add-user',
+  'disable-user',
+  'clear'
+] as const;
+export type NewSaarAction = (typeof newSaarActions)[number];
+export const newSaarClearReasons = ['duplicate', 'older-copy', 'unreadable', 'operator'] as const;
+export type NewSaarClearReason = (typeof newSaarClearReasons)[number];
+const newSaarFileErrors = ['path-too-long', 'link', 'unreadable'] as const;
+
+/** A file waiting in a New SAARs folder: size, time and SHA-256, or an error and none of them. */
+export type NewSaarWaitingFile = {
+  organization: string;
+  name: string;
+  size?: number | undefined;
+  modifiedUtc?: string | undefined;
+  /** Missing for a file over 100 MB, which can only be removed by hand. */
+  sha256?: string | undefined;
+  /** Over the 25 MB SAAR limit: listed, never served by new-saar-file. */
+  tooLarge?: boolean | undefined;
+  error?: (typeof newSaarFileErrors)[number] | undefined;
+};
+/** A handled file that can still be put back: its action is not in the local record. */
+export type NewSaarHandledEntry = {
+  id: string;
+  organization: string;
+  name: string;
+  /** Empty only for a file over 100 MB with no readable note. */
+  sha256: string;
+  size: number;
+  /** 'unknown' when the file has no readable note. */
+  action: NewSaarAction | 'unknown';
+  requestId?: string | undefined;
+  userId?: string | undefined;
+  evidence?: string | undefined;
+  reason?: NewSaarClearReason | undefined;
+  /** Empty when the file has no readable note. */
+  handledUtc: string;
+};
+export type NewSaarListResponse = {
+  files: NewSaarWaitingFile[];
+  truncated: boolean;
+  handled: NewSaarHandledEntry[];
+  handledTruncated: boolean;
+  purged: number;
+};
+
+const oneOf = <T extends string>(values: readonly T[], value: string, context: string, path: string): T => {
+  if (!(values as readonly string[]).includes(value)) throw new RuntimeDecodeError(context, path, values.join(' | '));
+  return value as T;
+};
+const optionalSha256 = (record: Record<string, unknown>, key: string, context: string, path: string) => {
+  const value = optionalString(record, key, context, 64);
+  if (value !== undefined && !sha256(value)) throw new RuntimeDecodeError(context, `${path}.${key}`, 'a SHA-256');
+  return value;
+};
+const optionalOneOf = <T extends string>(
+  values: readonly T[],
+  record: Record<string, unknown>,
+  key: string,
+  context: string,
+  path: string
+) => {
+  const value = optionalString(record, key, context, 50);
+  return value === undefined ? undefined : oneOf(values, value, context, `${path}.${key}`);
+};
+const newSaarList = <T>(value: unknown, context: string, path: string, item: (value: unknown, path: string) => T) => {
+  if (!Array.isArray(value) || value.length > newSaarListLimit)
+    throw new RuntimeDecodeError(context, path, `an array with at most ${newSaarListLimit} items`);
+  return value.map((entry, index) => item(entry, `${path}[${index}]`));
+};
+
+export const decodeNewSaarListResponse: RuntimeDecoder<NewSaarListResponse> = value => {
+  const context = 'New SAARs listing',
+    record = objectValue(value, context);
+  return {
+    files: newSaarList(record.files, context, '$.files', (item, path) => {
+      const entry = objectValue(item, context, path),
+        modifiedUtc = optionalString(entry, 'modifiedUtc', context, 50);
+      if (modifiedUtc !== undefined && Number.isNaN(Date.parse(modifiedUtc)))
+        throw new RuntimeDecodeError(context, `${path}.modifiedUtc`, 'a timestamp');
+      return {
+        organization: stringValue(entry.organization, context, `${path}.organization`, 80),
+        name: stringValue(entry.name, context, `${path}.name`, 260),
+        size: optionalNumber(entry, 'size', context),
+        modifiedUtc,
+        sha256: optionalSha256(entry, 'sha256', context, path),
+        tooLarge: optionalBoolean(entry, 'tooLarge', context),
+        error: optionalOneOf(newSaarFileErrors, entry, 'error', context, path)
+      };
+    }),
+    truncated: booleanValue(record.truncated, context, '$.truncated'),
+    handled: newSaarList(record.handled, context, '$.handled', (item, path) => {
+      const entry = objectValue(item, context, path),
+        hash = stringValue(entry.sha256, context, `${path}.sha256`, 64);
+      if (hash !== '' && !sha256(hash)) throw new RuntimeDecodeError(context, `${path}.sha256`, 'a SHA-256');
+      return {
+        id: stringValue(entry.id, context, `${path}.id`, 270),
+        organization: stringValue(entry.organization, context, `${path}.organization`, 80),
+        name: stringValue(entry.name, context, `${path}.name`, 260),
+        sha256: hash,
+        size: numberValue(entry.size, context, `${path}.size`),
+        action: oneOf(
+          [...newSaarActions, 'unknown'] as const,
+          stringValue(entry.action, context, `${path}.action`, 50),
+          context,
+          `${path}.action`
+        ),
+        requestId: optionalString(entry, 'requestId', context, 100),
+        userId: optionalString(entry, 'userId', context, 100),
+        evidence: optionalString(entry, 'evidence', context, 260),
+        reason: optionalOneOf(newSaarClearReasons, entry, 'reason', context, path),
+        handledUtc: stringValue(entry.handledUtc, context, `${path}.handledUtc`, 50)
+      };
+    }),
+    handledTruncated: booleanValue(record.handledTruncated, context, '$.handledTruncated'),
+    purged: numberValue(record.purged, context, '$.purged')
+  };
+};
+
+/** new-saar-open sends {opened:true}. */
+export const decodeNewSaarOpenResponse: RuntimeDecoder<{opened: true}> = value => {
+  const context = 'Open New SAARs folder',
+    record = objectValue(value, context);
+  if (record.opened !== true) throw new RuntimeDecodeError(context, '$.opened', 'true');
+  return {opened: true};
+};
+
+export type NewSaarHandleResponse = {handled: true; id: string; organization: string; name: string; sha256: string};
+export const decodeNewSaarHandleResponse: RuntimeDecoder<NewSaarHandleResponse> = value => {
+  const context = 'New SAARs handled move',
+    record = objectValue(value, context),
+    hash = stringValue(record.sha256, context, '$.sha256', 64);
+  if (record.handled !== true) throw new RuntimeDecodeError(context, '$.handled', 'true');
+  if (!sha256(hash)) throw new RuntimeDecodeError(context, '$.sha256', 'a SHA-256');
+  return {
+    handled: true,
+    id: stringValue(record.id, context, '$.id', 270),
+    organization: stringValue(record.organization, context, '$.organization', 80),
+    name: stringValue(record.name, context, '$.name', 260),
+    sha256: hash
+  };
+};
+
+export type NewSaarRestoreResponse = {restored: true; organization: string; name: string; sha256: string};
+export const decodeNewSaarRestoreResponse: RuntimeDecoder<NewSaarRestoreResponse> = value => {
+  const context = 'New SAARs put back',
+    record = objectValue(value, context),
+    hash = stringValue(record.sha256, context, '$.sha256', 64);
+  if (record.restored !== true) throw new RuntimeDecodeError(context, '$.restored', 'true');
+  if (!sha256(hash)) throw new RuntimeDecodeError(context, '$.sha256', 'a SHA-256');
+  return {
+    restored: true,
+    organization: stringValue(record.organization, context, '$.organization', 80),
+    name: stringValue(record.name, context, '$.name', 260),
+    sha256: hash
+  };
+};

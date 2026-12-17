@@ -7716,6 +7716,7 @@ internal static partial class PortableStorageTests
         RunAuditNewestFileCheckpoint(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
         RunNewSaarsFolder(Path.GetDirectoryName(root));
+        RunNewSaarRoutes(Path.GetDirectoryName(root));
         string compatibilityRoot = Path.Combine(root, "write-compatibility"),
             compatibilityCache = Path.Combine(root, "write-compatibility-mappings.json");
         Directory.CreateDirectory(compatibilityRoot);
