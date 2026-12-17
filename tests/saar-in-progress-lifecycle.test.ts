@@ -7,8 +7,10 @@ import {saarRequestUser} from '../app/application/saar-ingest-link.ts';
 import {
   applySaarUserPatch,
   cancelSaarRequestUser,
+  endInProgress,
   inProgressDeleteRefusal,
   inProgressIdentityLocked,
+  isAdoptedInProgressUser,
   linkStartedSaarRequest,
   saarCancelUser,
   saarRequestAdoption,
@@ -135,8 +137,8 @@ test('every Start path saves the record with the request, and the page applies i
   );
   assert.match(
     page,
-    /const patched=withSaarUserPatch\(updated,latestUsers\.current,patch\)[\s\S]*?await writeSystemManifest\(root,systemId,nextSystems,patched\.users\);setSystems\(nextSystems\);if\(patch\)setUsers\(current=>applySaarUserPatch\(current,patch\)\)/,
-    'one local write, then the change is applied to the records as they stand'
+    /const patched=withSaarUserPatch\(updated,latestUsers\.current,patch\)[\s\S]*?await writeSystemManifest\(root,systemId,nextSystems,patched\.users\);(?:\/\/[^\n]*\n)?latestUsers\.current=patched\.users;setSystems\(nextSystems\);if\(patch\)setUsers\(current=>applySaarUserPatch\(current,patch\)\)/,
+    'one local write; the next save in a batch builds on it before React renders; state follows'
   );
   assert.match(page, /useLayoutEffect\(\(\)=>\{latestUsers\.current=users\},\[users\]\)/);
 });
@@ -176,6 +178,12 @@ test('the identity check at Start uses an Active user, offers a blank-email reco
     /already has an Active user record with the Official Email ana\.r@example\.test\. Choose that user under Existing User/
   );
   assert.deepEqual(saarStartIdentity(input(), [{...active, systemId: 'other'}], 'sys'), {kind: 'new'});
+  // The request and the record spell privileged types the same way.
+  assert.deepEqual(createSaarRequest(input(), {id: 'req-n', now: started, actor}).privilegedTypes, ['S-DTA', 'ADMIN']);
+  assert.throws(
+    () => createSaarRequest(input({privilegedTypes: ['_']}), {id: 'req-n', now: started, actor}),
+    /Choose at least one privileged account type/
+  );
   // "Use this record" gives the record the request's email and makes it In Progress.
   const request = createSaarRequest(input(), {id: 'req-2', now: started, actor}),
     linked = linkStartedSaarRequest(request, {kind: 'adopt', user: blank}, [blank], 'sys', {
@@ -276,7 +284,7 @@ test('cancel removes an empty record, or keeps it as Disabled, deletes it, or st
     [kept] = applySaarUserPatch(withFiles, disabled.patch!);
   assert.equal(kept?.disabled, true);
   assert.equal(kept?.accountStatus, undefined, 'the disable path clears In Progress');
-  assert.match(kept?.changes?.at(-1)?.action ?? '', /\bDisabled\b/);
+  assert.equal(kept?.changes?.at(-1)?.action, 'Disable User', 'the action the normal disable path records');
   assert.deepEqual(
     disabled.patch?.moves?.map(move => [move.work, move.userId]),
     [['archive-user', 'u-new']]
@@ -309,6 +317,142 @@ test('cancel removes an empty record, or keeps it as Disabled, deletes it, or st
   );
   assert.deepEqual(decodeSaarRequests(restarted.requests), restarted.requests);
   assert.equal(saarCancelUser({...request, userId: 'missing'}, users, 'sys'), undefined);
+});
+
+test('cancelling the request of an adopted record returns it to Active and never removes, disables or deletes it', () => {
+  const blank = user('u-b', {last: 'Rivera', first: 'Ana', email: '', roles: ['General']}),
+    request = createSaarRequest(input(), {id: 'req-2', now: started, actor}),
+    linked = linkStartedSaarRequest(request, {kind: 'adopt', user: blank}, [blank], 'sys', {
+      userId: 'unused',
+      now: started,
+      actor
+    }),
+    users = applySaarUserPatch([blank], linked.patch!),
+    cancelled = cancelSaarRequest(linked.request, {now: closedAt, actor, reason: 'Wrong person'}),
+    context = {now: closedAt, actor, newRequestId: 'req-new'};
+  assert.ok(isAdoptedInProgressUser(users[0]!));
+  for (const documents of [0, 2]) {
+    const withDocs = users.map(item => ({
+        ...item,
+        artifacts: Array.from({length: documents}, (_, index) =>
+          saar(`Rivera_Ana_(Example Org)_Doc${index}.pdf`, started)
+        )
+      })),
+      target = saarCancelUser(linked.request, withDocs, 'sys')!;
+    assert.equal(target.adopted, true);
+    assert.equal(target.documents, documents);
+    for (const choice of ['disable', 'delete', 'restart'] as const) {
+      const result = cancelSaarRequestUser([linked.request], cancelled, target, choice, context);
+      assert.equal(result.patch?.remove, undefined, `${documents} documents, ${choice}: not removed`);
+      assert.equal(result.patch?.moves, undefined, 'nothing is queued for Archive');
+      assert.equal(result.patch?.auditBefore, undefined, 'no deletion');
+      assert.deepEqual(
+        result.requests.map(item => item.id),
+        ['req-2'],
+        'no new request'
+      );
+      const [back] = applySaarUserPatch(withDocs, result.patch!);
+      assert.equal(back?.disabled, false);
+      assert.equal(back?.accountStatus, undefined, 'Active again');
+      assert.equal(back?.email, '', 'the blank Official Email it had before the link');
+      assert.equal(back?.artifacts.length, documents, 'its documents stay');
+      assert.deepEqual(back?.roles, ['General']);
+      assert.equal(back?.changes?.at(-1)?.action, 'Returned to Active');
+      assert.equal(
+        back?.changes?.at(-1)?.description,
+        'SAAR request cancelled: Wrong person; the record existed before the request, so it is Active again and its Official Email is blank again, as before the request.'
+      );
+      assert.equal(result.audit, '; the user record existed before the request and is Active again');
+      assert.equal(result.message, " Ana Rivera's user record existed before the request and is Active again.");
+    }
+  }
+  // Close Out does not say an adopted record was created.
+  const closed = endInProgress(users[0]!, {now: closedAt, actor, filename: 'Rivera_Ana_SAAR.pdf'});
+  assert.equal(closed.changes?.at(-1)?.action, 'SAAR request closed');
+  assert.match(
+    closed.changes?.at(-1)?.description ?? '',
+    /The record, which existed before the request, is Active again\.$/
+  );
+  // A record the request created is not adopted.
+  assert.equal(isAdoptedInProgressUser(applySaarUserPatch([], startNew([]).patch!)[0]!), false);
+  const list = read('../app/components/SaarRequests.tsx'),
+    modal = read('../app/components/UserModal.tsx');
+  assert.match(
+    list,
+    /target\.adopted\?<small>The user record existed before this request and returns to Active\.<\/small>:target\.documents\?/
+  );
+  assert.match(
+    modal,
+    /isAdoptedInProgressUser\(user\)\?'This record existed before the request, so cancelling the request returns it to Active\.'/
+  );
+});
+
+test('Keep as Disabled drops a waiting restore and a notification entry, as the normal disable path does', () => {
+  const {request, patch} = startNew([]),
+    withFiles = applySaarUserPatch([], patch!).map(item => ({
+      ...item,
+      artifacts: [saar('Rivera_Ana_(Example Org)_Cyber.pdf', started)],
+      changes: [
+        ...(item.changes ?? []),
+        {
+          timestamp: started,
+          actor,
+          action: 'Paperwork Notification Draft Prepared',
+          description: 'Prepared.',
+          rolesBefore: [],
+          rolesAfter: [],
+          files: []
+        }
+      ]
+    })),
+    cancelled = cancelSaarRequest(request, {now: closedAt, actor, reason: 'Left the program'}),
+    result = cancelSaarRequestUser([request], cancelled, saarCancelUser(request, withFiles, 'sys')!, 'disable', {
+      now: closedAt,
+      actor,
+      newRequestId: 'req-new'
+    }),
+    waiting: SystemRecord = {
+      ...system,
+      pendingEvidenceMoves: [
+        {
+          id: 'm-1',
+          work: 'restore-saar',
+          userId: 'u-new',
+          userLabel: 'Rivera, Ana',
+          requestedAt: started,
+          requestedBy: actor
+        }
+      ]
+    },
+    saved = withSaarUserPatch(waiting, withFiles, result.patch);
+  assert.deepEqual(
+    saved.system.pendingEvidenceMoves?.map(move => move.work),
+    ['archive-user']
+  );
+  const kept = saved.users[0];
+  assert.equal(kept?.changes?.at(-1)?.action, 'Disable User');
+  assert.equal(
+    kept?.changes?.some(item => item.action === 'Paperwork Notification Draft Prepared'),
+    false
+  );
+});
+
+test('cancelling with Delete the user record asks the Delete User confirmation first', () => {
+  const list = read('../app/components/SaarRequests.tsx');
+  assert.match(
+    list,
+    /if\(target&&!target\.adopted&&target\.documents&&cancelling\.choice==='delete'&&!\(await requestConfirmation\(\{title:`Delete \$\{target\.user\.last\}, \$\{target\.user\.first\}\?`,[\s\S]*?Reversal requires restoration from a verified backup\.[\s\S]*?confirmLabel:'Delete User',danger:true\}\)\)\)return;const withUser=/
+  );
+});
+
+test('Use This Record and Start shows only while the draft still names the offered record', () => {
+  const list = read('../app/components/SaarRequests.tsx');
+  assert.match(
+    list,
+    /const offerStands=\(\(\)=>\{if\(!adoptOffer\|\|!candidate\)return false;try\{const identity=saarStartIdentity\(candidate,users,system\.id\);return identity\.kind==='adopt'&&identity\.user\.id===adoptOffer\}/
+  );
+  assert.match(list, /offerStands\?'Use This Record and Start':'Start Request'/);
+  assert.doesNotMatch(list, /adoptOffer\?'Use This Record and Start'/);
 });
 
 test('every disable path clears In Progress, and a DISABLED SAAR never disables an In Progress user', () => {

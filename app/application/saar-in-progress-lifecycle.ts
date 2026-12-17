@@ -2,13 +2,15 @@ import {
   newPendingEvidenceMove,
   updatePendingEvidenceQueue,
   withPendingMoves,
-  type PendingEvidenceMove
+  type PendingEvidenceMove,
+  type PendingEvidenceMoveWork
 } from '../domain/pending-evidence-moves.ts';
 import {createSaarRequest, saarRequestLabel, type NewSaarRequest, type SaarRequest} from '../domain/saar-requests.ts';
 import type {ChangeRecord, SystemRecord, UserRecord} from '../domain/tracker-models.ts';
 import {disableUserPatch, inProgressAccountStatus, isInProgressUser} from '../domain/user-account-status.ts';
 import {existingOrganizationName} from '../organization-name.ts';
 import {normalizePrivilegedTypes} from '../privileged-type-utils.ts';
+import {clearComplianceNotificationHistory} from '../workflow-utils.ts';
 import {recordComplianceHistory} from './compliance-trend.ts';
 import {identityOrganizationKey} from './user-identity-duplicate.ts';
 import {formatDeleteUserCompletionAudit} from './user-deletion-service.ts';
@@ -16,8 +18,9 @@ import {formatDeleteUserCompletionAudit} from './user-deletion-service.ts';
 /**
  * Manifest v14 lifecycle of an In Progress user: the record is created (or an existing record with no Official Email
  * is linked) in the same save that starts its SAAR request, Close Out makes it Active, and cancelling the request
- * removes it, keeps it as Disabled, deletes it, or starts a new request for it. Every change is a local save; file
- * moves wait for Session Commit like any other user change.
+ * removes it, keeps it as Disabled, deletes it, or starts a new request for it. A record that existed before the request
+ * ("Use This Record") is never removed, disabled or deleted by a cancel: it returns to Active. Every change is a local
+ * save; file moves wait for Session Commit like any other user change.
  */
 
 /** A change to the user records saved together with a SAAR request change, applied to the latest records. */
@@ -30,6 +33,8 @@ export type SaarUserPatch = {
   remove?: string | undefined;
   /** File moves queued for Session Commit with the change. */
   moves?: PendingEvidenceMove[] | undefined;
+  /** Waiting moves of the opposite kind dropped with the change, as a status change drops them. */
+  cancel?: {userId: string; work: PendingEvidenceMoveWork}[] | undefined;
   /** An audit line that must be recorded before anything is saved (a user deletion). */
   auditBefore?: string | undefined;
   /** An audit line recorded after the request's own line. */
@@ -159,11 +164,28 @@ export function inProgressUserFor(
       change(
         user,
         context,
-        'In Progress user created',
+        createdAction,
         'Created when the SAAR request started; the account is being created through that request.'
       )
     ]
   };
+}
+
+const createdAction = 'In Progress user created',
+  linkedAction = 'In Progress user linked';
+
+/**
+ * True when the record was an existing one linked through "Use This Record" rather than created by the request: its
+ * latest In Progress entry is the link, not the creation.
+ */
+export function isAdoptedInProgressUser(user: Pick<UserRecord, 'changes'>): boolean {
+  const changes = user.changes ?? [];
+  for (let index = changes.length - 1; index >= 0; index--) {
+    const action = changes[index]?.action;
+    if (action === linkedAction) return true;
+    if (action === createdAction) return false;
+  }
+  return false;
 }
 
 /** The request linked to its user, the user change saved with it, and the words the audit line and message add. */
@@ -198,7 +220,7 @@ export function linkStartedSaarRequest(
               change(
                 user,
                 context,
-                'In Progress user linked',
+                linkedAction,
                 `Linked to the SAAR request for ${saarRequestLabel(request)}; Official Email set to ${request.person.email}. The account is being created through that request.`
               )
             ]
@@ -242,39 +264,50 @@ export function saarRequestAdoption(
   }
 }
 
+/** The record Active again, with its compliance history continued (or started) from today. */
+function activeAgain(user: UserRecord, entry: ChangeRecord, now: string): UserRecord {
+  const next: UserRecord = {...user, changes: [...(user.changes ?? []), entry]};
+  delete next.accountStatus;
+  return recordComplianceHistory([next], new Set([next.systemId]), new Date(now))[0] ?? next;
+}
+
 /**
  * Close Out's user change: an In Progress record becomes Active, with a change entry, and its compliance history
- * starts now. Any other record is returned unchanged.
+ * starts now (or, for a record that existed before the request, continues). Any other record is returned unchanged.
  */
 export function endInProgress(user: UserRecord, context: {now: string; actor: string; filename: string}): UserRecord {
   if (!isInProgressUser(user)) return user;
-  const next: UserRecord = {
-    ...user,
-    changes: [
-      ...(user.changes ?? []),
-      change(
-        user,
-        context,
-        'Account created (SAAR request closed)',
-        `SAAR request closed; the completed SAAR is filed as ${context.filename}. The account is Active.`,
-        [context.filename]
-      )
-    ]
-  };
-  delete next.accountStatus;
-  return recordComplianceHistory([next], new Set([next.systemId]), new Date(context.now))[0] ?? next;
+  const adopted = isAdoptedInProgressUser(user);
+  return activeAgain(
+    user,
+    change(
+      user,
+      context,
+      adopted ? 'SAAR request closed' : 'Account created (SAAR request closed)',
+      adopted
+        ? `SAAR request closed; the completed SAAR is filed as ${context.filename}. The record, which existed before the request, is Active again.`
+        : `SAAR request closed; the completed SAAR is filed as ${context.filename}. The account is Active.`,
+      [context.filename]
+    ),
+    context.now
+  );
 }
+
+/** The In Progress user a request's cancel acts on, how many documents it holds, and whether it existed before. */
+export type SaarCancelTarget = {user: UserRecord; documents: number; adopted: boolean};
 
 /** The In Progress user a request's cancel has to decide about, and how many documents the record holds. */
 export function saarCancelUser(
   request: SaarRequest,
   users: readonly UserRecord[],
   systemId: string
-): {user: UserRecord; documents: number} | undefined {
+): SaarCancelTarget | undefined {
   const user = request.userId
     ? users.find(item => item.id === request.userId && item.systemId === systemId)
     : undefined;
-  return user && isInProgressUser(user) ? {user, documents: user.artifacts.length} : undefined;
+  return user && isInProgressUser(user)
+    ? {user, documents: user.artifacts.length, adopted: isAdoptedInProgressUser(user)}
+    : undefined;
 }
 
 /** What happens to an In Progress record that holds documents when its request is cancelled. */
@@ -291,15 +324,16 @@ export type SaarCancelUserResult = {
 const documents = (count: number) => `${count} document${count === 1 ? '' : 's'}`;
 
 /**
- * The user side of a cancel. A record with no documents is removed. Otherwise the operator's choice: Keep as Disabled
- * goes through the disable path (Disabled, dated change entry, files queued for the organization Archive at the next
- * Commit); Delete removes the record the way Delete User does; Keep and start a new request leaves the record In
- * Progress for a new request with the same person and access.
+ * The user side of a cancel. A record that existed before the request returns to Active, with the blank Official Email
+ * it had before the link. A record the request created is removed when it holds no documents. Otherwise the operator's
+ * choice: Keep as Disabled goes through the disable path (Disabled, dated change entry, files queued for the
+ * organization Archive at the next Commit); Delete removes the record the way Delete User does; Keep and start a new
+ * request leaves the record In Progress for a new request with the same person and access.
  */
 export function cancelSaarRequestUser(
   requests: readonly SaarRequest[],
   cancelled: SaarRequest,
-  target: {user: UserRecord; documents: number},
+  target: SaarCancelTarget,
   choice: SaarCancelChoice,
   context: {now: string; actor: string; newRequestId: string}
 ): SaarCancelUserResult {
@@ -307,6 +341,32 @@ export function cancelSaarRequestUser(
     user = target.user,
     name = firstLast(user),
     reason = `SAAR request cancelled: ${cancelled.endReason ?? ''}`.trim();
+  if (target.adopted) {
+    const linkedEmail = lower(cancelled.person.email);
+    return {
+      requests: list,
+      patch: {
+        update: {
+          userId: user.id,
+          apply: current => {
+            const cleared = !!linkedEmail && lower(current.email) === linkedEmail;
+            return activeAgain(
+              {...current, email: cleared ? '' : current.email},
+              change(
+                current,
+                context,
+                'Returned to Active',
+                `${reason}; the record existed before the request, so it is Active again${cleared ? ' and its Official Email is blank again, as before the request' : ''}.`
+              ),
+              context.now
+            );
+          }
+        }
+      },
+      audit: '; the user record existed before the request and is Active again',
+      message: ` ${name}'s user record existed before the request and is Active again.`
+    };
+  }
   if (!target.documents)
     return {
       requests: list,
@@ -338,12 +398,14 @@ export function cancelSaarRequestUser(
       patch: {
         update: {
           userId: user.id,
-          apply: current => ({
-            ...disableUserPatch(current),
-            changes: [...(current.changes ?? []), change(current, context, 'Disabled user', reason)]
-          })
+          apply: current =>
+            clearComplianceNotificationHistory({
+              ...disableUserPatch(current),
+              changes: [...(current.changes ?? []), change(current, context, 'Disable User', reason)]
+            })
         },
-        moves: [newPendingEvidenceMove('archive-user', user, context.actor, {}, context.now)]
+        moves: [newPendingEvidenceMove('archive-user', user, context.actor, {}, context.now)],
+        cancel: [{userId: user.id, work: 'restore-saar'}]
       },
       audit: `; In Progress user kept as Disabled; ${documents(target.documents)} queued for the organization Archive at the next Commit`,
       message: ` ${name}'s user record is kept as Disabled. Its ${documents(target.documents)} move to the organization Archive at the next Commit.`
@@ -413,9 +475,13 @@ export function withSaarUserPatch(
   const problem = saarUserPatchProblem(users, patch);
   if (problem) throw new Error(problem);
   return {
-    system: patch.moves?.length
-      ? withPendingMoves(system, updatePendingEvidenceQueue(system.pendingEvidenceMoves, patch.moves))
-      : system,
+    system:
+      patch.moves?.length || patch.cancel?.length
+        ? withPendingMoves(
+            system,
+            updatePendingEvidenceQueue(system.pendingEvidenceMoves, patch.moves ?? [], patch.cancel)
+          )
+        : system,
     users: applySaarUserPatch(users, patch)
   };
 }

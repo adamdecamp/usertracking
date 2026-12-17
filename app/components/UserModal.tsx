@@ -30,7 +30,7 @@ import {
   isInProgressUser
 } from '../domain/user-account-status';
 import {inProgressSaarWaitingOn} from '../application/in-progress-users';
-import {inProgressIdentityLocked} from '../application/saar-in-progress-lifecycle';
+import {inProgressIdentityLocked, isAdoptedInProgressUser} from '../application/saar-in-progress-lifecycle';
 import {oneLineText as oneLine} from '../error-utils';
 import {changeActionText, privilegedTypeChangeText} from '../application/user-information-edit';
 import {
@@ -1430,9 +1430,10 @@ export function UserModal({
           {isInProgressUser(user) && (
             <p className="hint">
               This account is In Progress: it is still being created through an open SAAR request, so Disable User is
-              not offered and Delete User is not available. Follow the request in SAAR Requests. Cancelling it there
-              keeps the record as Disabled, deletes it, or starts a new request for it; a record with no documents is
-              removed.
+              not offered and Delete User is not available. Follow the request in SAAR Requests.{' '}
+              {isAdoptedInProgressUser(user)
+                ? 'This record existed before the request, so cancelling the request returns it to Active.'
+                : 'Cancelling it there keeps the record as Disabled, deletes it, or starts a new request for it; a record with no documents is removed.'}
             </p>
           )}
           {(statusChange || modify) && (

@@ -6246,6 +6246,8 @@ export default function Home() {
     if (patch?.auditBefore && !(await appendAudit(patch.auditBefore, systemId)))
       throw new Error('The tamper-evident audit log could not record the deletion request. Nothing was changed.');
     await writeSystemManifest(root, systemId, nextSystems, patched.users);
+    // The next save in the same batch builds on what was just written, before React renders it.
+    latestUsers.current = patched.users;
     setSystems(nextSystems);
     if (patch) setUsers(current => applySaarUserPatch(current, patch));
     if (patch?.remove) {
