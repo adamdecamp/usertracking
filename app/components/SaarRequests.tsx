@@ -201,7 +201,7 @@ export function SaarRequests({
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [message, setMessage] = useState('');
-  // The Existing User picker: In Progress users are left out, because they already have the open request.
+  // The User Record picker: In Progress users are left out, because they already have the open request.
   const active = useMemo(
     () =>
       users
