@@ -17,7 +17,7 @@ test('privilege modification accepts an operator-entered Privileged User Type', 
 });
 
 test('the User Record window closes once an update is stored, and stays open when it fails', () => {
-  // It closes to the dashboard, or back to SAAR Requests when File Completed SAAR opened it.
+  // It closes to the dashboard, or back to SAAR Requests when File on User Record / Add User and File SAAR opened it.
   assert.match(
     page,
     /onSave=\{saveUser\} onSaved=\{\(\)=>\{setCloseAfterFiling\(saarReturn\);setModal\(saarReturn\?'saar-requests':null\)\}\}/

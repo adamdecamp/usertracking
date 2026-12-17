@@ -108,7 +108,7 @@ internal sealed partial class PortableStorage
         try
         {
             string root,
-                path = ResolveEvidencePath(systemId, relative, out root);
+                path = ResolveEvidenceReadPath(systemId, relative, out root);
             var file = new FileInfo(path);
             file.Refresh();
             if (!file.Exists)

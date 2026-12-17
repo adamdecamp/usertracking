@@ -307,6 +307,17 @@ internal sealed partial class PortableStorage
                     { "publicationSourceDestination", pair.Key },
                     { "pending", false },
                 };
+                // Sizes and times for local reads only when the Complete copy holds the published bytes; the local
+                // copy is hashed again before its size and time are recorded.
+                if (
+                    !String.IsNullOrWhiteSpace(recoveredComplete)
+                    && String.Equals(
+                        Convert.ToString(receipt["sha256"], CultureInfo.InvariantCulture),
+                        sharedHash,
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
+                    RecordCommittedCopyReceipt(receipt, recoveredComplete, recoveredShared, sharedHash);
                 var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 if (item.ContainsKey("aliases"))
                     foreach (object value in ObjectArray(item["aliases"]))
