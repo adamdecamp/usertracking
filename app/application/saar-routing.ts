@@ -245,6 +245,37 @@ export async function readSaarCopyForm(
   };
 }
 
+/**
+ * The request's latest copy when the copy just read lacks a stage that copy already has signed, with the stages it
+ * misses; undefined when the read copy is at least as far along. Stages are compared by key, so copies read with
+ * different templates still compare.
+ */
+export function newerSaarCopy(
+  request: SaarRequest,
+  read: Pick<ReturnedSaarCopy, 'map' | 'signedFieldNames' | 'formFieldOrder'>
+): {copy: SaarRequestCopy; missing: SaarStageKey[]} | undefined {
+  const latest = request.copies.at(-1);
+  if (!latest) return;
+  const signed = new Set(signedSaarStages(read.map, read.signedFieldNames, read.formFieldOrder)),
+    missing = latest.signedStages.filter(stage => !signed.has(stage));
+  return missing.length ? {copy: latest, missing} : undefined;
+}
+
+/**
+ * Refuses a copy older than the request's latest one, so a stage never moves backwards. Every path that adds a copy
+ * calls this before storeSaarCopy, so a refused copy is never stored; withReturnedSaarCopy itself never throws for it.
+ */
+export function assertNotOlderCopy(
+  request: SaarRequest,
+  read: Pick<ReturnedSaarCopy, 'map' | 'signedFieldNames' | 'formFieldOrder'>
+): void {
+  const newer = newerSaarCopy(request, read);
+  if (newer)
+    throw new Error(
+      `This SAAR is older than copy ${newer.copy.filename.replace(/\.pdf$/i, '')} on the request for ${saarRequestLabel(request)} (missing ${newer.missing.map(stage => saarStageLabels[stage]).join(', ')}). It was not added.`
+    );
+}
+
 /** Applies a stored copy to the request: records it and moves the request to the first unsigned stage. */
 export function withReturnedSaarCopy(
   request: SaarRequest,

@@ -4,6 +4,7 @@ import {saarStageLabels} from '../domain/saar-stages.ts';
 import type {SaarTemplateSet} from '../domain/saar-templates.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
 import {
+  assertNotOlderCopy,
   readSaarCopyForm,
   saarTemplateAudit,
   saarTemplateMessage,
@@ -60,6 +61,7 @@ export async function addReturnedSaars(
         });
         continue;
       }
+      assertNotOlderCopy(request, copy);
       const stored = await storeSaarCopy(send, request, copy.bytes),
         next = withReturnedSaarCopy(request, stored, copy, context.now(), context.actor);
       const signed =

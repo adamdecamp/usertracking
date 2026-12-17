@@ -230,3 +230,4 @@ tests/sync-saar-account.test.ts
 tests/sync-committed-namesake.test.ts
 tests/saar-request-returns.test.ts
 tests/sync-saar-returns.test.ts
+tests/new-saar-folder.test.ts

@@ -3,6 +3,7 @@
 import {useEffect, useRef, useState} from 'react';
 import type {SaarFormRequest} from '../application/saar-form-setup';
 import {
+  assertNotOlderCopy,
   openSaarDraft,
   readReturnedSaarCopy,
   readSaarCopy,
@@ -161,8 +162,9 @@ export function SaarRequestActions({
     if (!file) return;
     void run(async () => {
       if (!templates) throw new Error("Set up this system's DD 2875 form in System Tools > DD 2875 Form first.");
-      const read = await readReturnedSaarCopy(new Uint8Array(await file.arrayBuffer()), templates, request),
-        stored = await storeSaarCopy(send, request, read.bytes),
+      const read = await readReturnedSaarCopy(new Uint8Array(await file.arrayBuffer()), templates, request);
+      assertNotOlderCopy(request, read);
+      const stored = await storeSaarCopy(send, request, read.bytes),
         at = now().toISOString(),
         next = withReturnedSaarCopy(request, stored, read, at, actor);
       const signed =

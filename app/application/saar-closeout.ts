@@ -3,7 +3,7 @@ import type {Artifact, UserRecord} from '../domain/tracker-models.ts';
 import {canonicalArtifactKind, canonicalManualEvidenceFilename} from '../filename-utils.ts';
 import {normalizePrivilegedType} from '../privileged-type-utils.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
-import {saarRequestUser} from './saar-ingest-link.ts';
+import {saarRequestUser, withCopyEvidence} from './saar-ingest-link.ts';
 import {decodeSaarCopyCleanupResponse} from '../infrastructure/launcher-response-decoders.ts';
 import {decodeJsonResponse} from '../infrastructure/runtime-decoders.ts';
 
@@ -52,8 +52,11 @@ export function closeSaarRequest(
   if (request.status !== 'open' || request.stage !== 'complete')
     throw new Error('Only an open SAAR request with Part IV signed can be closed out.');
   const filename = evidence.artifact.filename.slice(0, 260),
+    copy = completedSaarCopy(request),
+    // The completed copy names the SAAR it was filed as, so the record links the two by name and not only by time.
+    filedCopy = copy ? withCopyEvidence(request, copy.filename, filename) : request,
     next: SaarRequest = {
-      ...request,
+      ...filedCopy,
       userId: evidence.user.id,
       status: 'closed',
       ended: context.now,
