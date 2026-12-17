@@ -124,7 +124,7 @@ test('a Changed since recorded row starts unchecked; normal rows are still prese
   );
   assert.ok(
     syncReview.includes(
-      'useState<string[]>(()=>initiallyApprovedCandidateIds(pending.candidates,reactivationCandidateIdSet))'
+      'useState<string[]>(()=>initiallyApprovedCandidateIds(pending.candidates,reactivationCandidateIdSet,inProgressUserIds))'
     ),
     'the review starts from the helper'
   );

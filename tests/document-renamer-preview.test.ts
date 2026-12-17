@@ -121,10 +121,13 @@ test('disabled users retain supporting-artifact status for reactivation review',
   assert.match(page, /Re-enable Approval Required/);
   assert.match(page, /Approve Re-enable/);
   // Re-enable rows start unchecked: the review starts from a helper that leaves them out of the preselected list.
-  assert.match(page, /initiallyApprovedCandidateIds\(pending\.candidates,reactivationCandidateIdSet\)/);
+  assert.match(
+    page,
+    /initiallyApprovedCandidateIds\(pending\.candidates,reactivationCandidateIdSet,inProgressUserIds\)/
+  );
   assert.match(
     readSource(new URL('../app/application/sync-changed-evidence.ts', import.meta.url), 'utf8'),
-    /\.filter\(candidate=>!reactivationCandidateIds\.has\(candidate\.id\)&&!candidate\.contentChanged&&!candidate\.committedNamesake\)/
+    /\.filter\(candidate=>!reactivationCandidateIds\.has\(candidate\.id\)&&!candidate\.contentChanged&&!candidate\.committedNamesake&&!inProgressSaarCandidate\(candidate,inProgressUserIds\)\)/
   );
   assert.match(page, /successfulReactivationIds/);
 });

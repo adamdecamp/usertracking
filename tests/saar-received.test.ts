@@ -201,7 +201,10 @@ test('starting from a received SAAR keeps it as the first copy and waits on the 
     id: 'req-r',
     now: started,
     actor,
-    filename: 'Rivera SAAR.pdf'
+    filename: 'Rivera SAAR.pdf',
+    users: [],
+    systemId: 'sys',
+    userId: 'user-r'
   });
   assert.match(elementAt(sent, 0), /^saar-copy\?request=req-r&sha256=/);
   assert.equal(result.request.stage, 'informationOwner');
@@ -219,15 +222,22 @@ test('starting from a received SAAR keeps it as the first copy and waits on the 
   assert.ok((elementAt(result.request.copies, 0).size ?? 0) > 0, 'the copy records how large it is');
   assert.match(
     result.audit,
-    /^SAAR REQUEST STARTED FROM RECEIVED SAAR: Rivera, Ana \(Example Org\); CIV; General; account created by the system owner; new person; Rivera SAAR\.pdf stored as 01\.pdf; SHA-256 [0-9a-f]{64}; signed: Requester, Security Manager, Supervisor \/ Sponsor; now waiting on Information Owner \/ PM$/
+    /^SAAR REQUEST STARTED FROM RECEIVED SAAR: Rivera, Ana \(Example Org\); CIV; General; account created by the system owner; new person; In Progress user created; Rivera SAAR\.pdf stored as 01\.pdf; SHA-256 [0-9a-f]{64}; signed: Requester, Security Manager, Supervisor \/ Sponsor; now waiting on Information Owner \/ PM$/
   );
   assert.deepEqual(decodeSaarRequests([result.request]), [result.request]);
+  assert.equal(result.request.userId, 'user-r', 'the request names the In Progress user created with it');
+  assert.equal(result.patch?.create?.id, 'user-r');
+  assert.equal(result.patch?.create?.accountStatus, 'inProgress');
+  assert.match(result.message, / Ana Rivera was added as an In Progress user\./);
   await assert.rejects(
     startFromReceivedSaar(send, input, read, [result.request], {
       id: 'req-2',
       now: started,
       actor,
-      filename: 'again.pdf'
+      filename: 'again.pdf',
+      users: [],
+      systemId: 'sys',
+      userId: 'user-2'
     }),
     /already has an open SAAR request\. Add this PDF to that request with Add Returned Copy/
   );
@@ -236,7 +246,10 @@ test('starting from a received SAAR keeps it as the first copy and waits on the 
       id: 'req-3',
       now: started,
       actor,
-      filename: 'x.pdf'
+      filename: 'x.pdf',
+      users: [],
+      systemId: 'sys',
+      userId: 'user-3'
     }),
     /This SAAR is for ana\.rivera@example\.test, not other@example\.test/
   );

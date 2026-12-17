@@ -301,7 +301,7 @@ test('buttons say what they do', () => {
   const saar = component('SaarRequests.tsx');
   assert.match(
     saar,
-    />Keep Request<\/button><button type="button" disabled=\{busy\|\|!cancelling\.reason\.trim\(\)\} onClick=\{\(\)=>void cancel\(\)\}>Cancel Request<\/button>/
+    />Keep Request<\/button><button type="button" disabled=\{busy\|\|!cancelling\.reason\.trim\(\)\} onClick=\{\(\)=>void cancel\(\)\}>\{cancelling\.choice==='delete'&&saarCancelUser\(request,users,system\.id\)\?\.documents\?'Cancel Request and Delete User':'Cancel Request'\}<\/button>/
   );
   assert.match(saar, />Cancel Request…<\/button>/);
   // Turning direct email back on still asks with the danger style.
@@ -334,5 +334,8 @@ test('batch 7b review: cancelling an inline form clears its unsaved entries', ()
   const saar = src('../app/components/SaarRequests.tsx');
   assert.match(saar, /onCancel=\{\(\) => \{ markSaved\(batchForm\.current\); setReceivedBatch\(undefined\); \}\}/);
   assert.match(saar, /markSaved\(cancelRow\.current\); setCancelling\(undefined\);/);
-  assert.match(saar, /markSaved\(cancelRow\.current\); setCancelling\(\{id: request\.id, reason: ''\}\);/);
+  assert.match(
+    saar,
+    /markSaved\(cancelRow\.current\); setCancelling\(\{id: request\.id, reason: '', choice: 'disable'\}\);/
+  );
 });

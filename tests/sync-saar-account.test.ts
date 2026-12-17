@@ -190,7 +190,7 @@ test('a DISABLED SAAR the Archive preflight moved from the organization folder s
   );
   assert.equal(validateNewUserSaarFilename(entry.filename, {organization, allowDisabled: true}).valid, true);
   const state = newestSaarAccountState(['Doe_Jane_(EXAMPLE)_GEN_SAAR_01JAN2026.pdf.zip', entry.filename]);
-  assert.equal(shouldDisableUserFromSaarState(false, state), true);
+  assert.equal(shouldDisableUserFromSaarState({disabled: false}, state), true);
   // Both the launcher and browser-folder Sync feed the preflight's moved list into the account-state grouping.
   assert.match(page, /preflightDisabledSaars=preflightArchivedDisabledSaars\(retention\.moved,skipAccountStatePath\);/);
   assert.match(page, /\.\.\.scanResult\.evidence\.map\([^;]*\),\.\.\.preflightDisabledSaars\]\)\{/);
