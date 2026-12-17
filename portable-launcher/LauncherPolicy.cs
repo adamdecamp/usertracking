@@ -96,6 +96,35 @@ internal static class LauncherPolicy
         return !ReadOnlyStorageActionAllowed(action, method);
     }
 
+    // Owner decision: a request that writes only the local copy makes no Full Access check on the system folder;
+    // the lease held in memory is enough (HoldsLease). The launcher checks the fence in the background instead
+    // (PortableLeaseFencing.cs). Every other lease-gated request, including any that writes the system folder and
+    // Session Commit, reads the fence after queueing (OwnsLease).
+    internal static bool LeaseCheckReadsFence(string action, string method)
+    {
+        return !StorageActionWritesOnlyLocalCopy(action, method);
+    }
+
+    // Each of these handlers reads and writes only the per-user local copy (records, Commit preflight, Sync
+    // checkpoint, saved results, organization folders). Add an action here only after checking the same.
+    internal static bool StorageActionWritesOnlyLocalCopy(string action, string method)
+    {
+        action = action ?? "";
+        bool post = String.Equals(method, "POST", StringComparison.Ordinal),
+            delete = String.Equals(method, "DELETE", StringComparison.Ordinal);
+        if (post)
+            return String.Equals(action, "state-commit", StringComparison.Ordinal)
+                || String.Equals(action, "workspace-status", StringComparison.Ordinal)
+                || String.Equals(action, "sync-job", StringComparison.Ordinal)
+                || String.Equals(action, "last-results", StringComparison.Ordinal)
+                || String.Equals(action, "organizations", StringComparison.Ordinal);
+        return delete
+            && (
+                String.Equals(action, "sync-job", StringComparison.Ordinal)
+                || String.Equals(action, "last-results", StringComparison.Ordinal)
+            );
+    }
+
     internal static bool StorageActionUsesOperationReceipt(string action)
     {
         action = action ?? "";

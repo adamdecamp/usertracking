@@ -823,10 +823,8 @@ internal sealed partial class TrackerContext : ApplicationContext
                     );
                     return;
                 }
-                if (
-                    StorageActionRequiresLease(action, parts[0])
-                    && (String.IsNullOrWhiteSpace(leaseSession) || !storage.OwnsLease(systemId, leaseSession))
-                )
+                // Before queueing, the lease held in memory is enough; the fenced check runs once, after queueing.
+                if (StorageActionRequiresLease(action, parts[0]) && !storage.HoldsLease(systemId, leaseSession))
                 {
                     await Respond(
                         stream,
@@ -932,7 +930,14 @@ internal sealed partial class TrackerContext : ApplicationContext
                     }
                     if (
                         StorageActionRequiresLease(action, parts[0])
-                        && (String.IsNullOrWhiteSpace(leaseSession) || !storage.OwnsLease(systemId, leaseSession))
+                        && (
+                            String.IsNullOrWhiteSpace(leaseSession)
+                            || !(
+                                LauncherPolicy.LeaseCheckReadsFence(action, parts[0])
+                                    ? storage.OwnsLease(systemId, leaseSession)
+                                    : storage.HoldsLease(systemId, leaseSession)
+                            )
+                        )
                     )
                     {
                         await Respond(
@@ -940,7 +945,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                             403,
                             "text/plain; charset=utf-8",
                             Encoding.UTF8.GetBytes(
-                                "The exclusive Full Access lease was released while this operation was waiting to begin."
+                                "The exclusive Full Access lease is missing or is owned by another session."
                             ),
                             false,
                             "no-store"
@@ -1349,8 +1354,6 @@ internal sealed partial class TrackerContext : ApplicationContext
                             QueryValue(target, "sha256"),
                             requestBody
                         );
-                    else if (action == "saar-copy-cleanup" && parts[0] == "POST")
-                        response = storage.RemoveEndedSaarCopies(systemId);
                     else if (action == "report" && parts[0] == "POST")
                         response = storage.StoreReport(systemId, QueryValue(target, "filename"), requestBody);
                     else if (action == "error-report" && parts[0] == "POST")
@@ -1386,10 +1389,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                             + "}";
                     }
                     else if (action == "lease-renew" && parts[0] == "POST")
-                        response =
-                            "{\"renewed\":"
-                            + (storage.RenewLease(systemId, QueryValue(target, "session")) ? "true" : "false")
-                            + "}";
+                        response = storage.RenewLeaseJson(systemId, QueryValue(target, "session"));
                     else if (action == "lease-release" && parts[0] == "POST")
                     {
                         storage.ReleaseLease(systemId, QueryValue(target, "session"));

@@ -52,6 +52,8 @@ type Props = {
   onContactUsers: () => void;
   onSwitchAccess?: (() => void) | undefined;
   switchAccessDisabled?: boolean | undefined;
+  /** The warning shown while the launcher's background check reports Full Access lost (fullAccessLostWarning). */
+  fullAccessWarning?: string | null | undefined;
 };
 
 /** Focuses the button of the toolbar menu that holds focus, so hiding the menu does not drop focus to the page. */
@@ -206,6 +208,14 @@ export function OperatorDashboardHeader(props: Props) {
           </div>
         </div>
       </header>
+      {props.fullAccessWarning && (
+        <section className="read-only-banner full-access-lost-banner" role="alert">
+          <div>
+            <strong>Full Access Lost</strong>
+            <span>{props.fullAccessWarning}</span>
+          </div>
+        </section>
+      )}
       {!snapshot && <SlowLauncherNotice />}
       {props.accessMode === 'read-only' && !snapshot && (
         <section className="read-only-banner" role="status">
