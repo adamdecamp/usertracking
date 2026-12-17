@@ -106,8 +106,8 @@ internal static class LauncherPolicy
     }
 
     // Each of these handlers reads and writes only the per-user local copy (records, Commit preflight, Sync
-    // checkpoint, saved results, organization folders, the Document Renamer queue, reports waiting for Commit, the
-    // New SAARs folder and its handled area). Add an action here only after checking the same.
+    // checkpoint, saved results, organization folders, the Document Renamer queue, reports and SAAR copies waiting for
+    // Commit, the New SAARs folder and its handled area). Add an action here only after checking the same.
     internal static bool StorageActionWritesOnlyLocalCopy(string action, string method)
     {
         action = action ?? "";
@@ -121,6 +121,7 @@ internal static class LauncherPolicy
                 || String.Equals(action, "organizations", StringComparison.Ordinal)
                 || String.Equals(action, "renamer-queue", StringComparison.Ordinal)
                 || String.Equals(action, "report", StringComparison.Ordinal)
+                || String.Equals(action, "saar-copy", StringComparison.Ordinal)
                 || String.Equals(action, "new-saar-open", StringComparison.Ordinal)
                 || String.Equals(action, "new-saar-handle", StringComparison.Ordinal)
                 || String.Equals(action, "new-saar-restore", StringComparison.Ordinal);

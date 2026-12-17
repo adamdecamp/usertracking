@@ -1342,18 +1342,14 @@ internal sealed partial class TrackerContext : ApplicationContext
                         byte[] saarBytes = storage.ReadSaarFile(
                             systemId,
                             OptionalQueryValue(target, "request"),
-                            OptionalQueryValue(target, "file")
+                            OptionalQueryValue(target, "file"),
+                            OptionalQueryValue(target, "sha256")
                         );
                         await Respond(stream, 200, "application/pdf", saarBytes, false, "no-store");
                         return;
                     }
                     else if (action == "saar-copy" && parts[0] == "POST")
-                        response = storage.StoreSaarCopy(
-                            systemId,
-                            QueryValue(target, "request"),
-                            QueryValue(target, "sha256"),
-                            requestBody
-                        );
+                        response = SaarCopyRoute(systemId, target, requestBody);
                     else if (action.StartsWith("new-saar-", StringComparison.Ordinal))
                     {
                         response = await NewSaarRoute(stream, systemId, action, parts[0], target, requestBody);
