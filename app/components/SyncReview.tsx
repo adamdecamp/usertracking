@@ -31,6 +31,7 @@ import {
   initiallyApprovedCandidateIds
 } from '../application/sync-changed-evidence';
 import {preflightArchivedProposalFilenames} from '../application/sync-saar-account';
+import {syncSaarReturnDetail} from '../application/sync-saar-returns';
 import {withReworkMarker} from '../rework-marker';
 import {reportOperationalError} from '../storage-session';
 import {readEvidencePayload} from '../evidence-storage';
@@ -38,7 +39,7 @@ import {syncRejectionTimedOut, validEmail} from '../page-helpers';
 import {CleanupPagination} from './CleanupPagination';
 import {useFocusTrap} from './useFocusTrap';
 
-export type CleanupView = 'menu' | 'collision' | 'rework' | 'archive' | 'zip';
+export type CleanupView = 'menu' | 'collision' | 'rework' | 'saar' | 'archive' | 'zip';
 export type SyncIssueView = 'menu' | 'identity' | 'content' | 'saar' | 'unmatched' | 'bypassed' | 'rejected';
 export function SyncReview({
   pending,
@@ -150,6 +151,8 @@ export function SyncReview({
     rejectedFiles = pending.rejected.filter(item => !syncRejectionTimedOut(item)),
     collisionPage = paginateItems(pending.collisionCandidates, cleanupPage),
     reworkPage = paginateItems(pending.reworkCandidates, cleanupPage),
+    saarReturns = pending.saarRequestReturns ?? [],
+    saarReturnPage = paginateItems(saarReturns, cleanupPage),
     archivePage = paginateItems(pending.archiveCandidates, cleanupPage),
     zipPage = paginateItems(pending.zipCandidates, cleanupPage),
     externalIssuePage = paginateItems(pending.externalSharedAdditions, issuePage),
@@ -297,6 +300,7 @@ export function SyncReview({
       pending.archiveCandidates.length > 0 ||
       pending.zipCandidates.length > 0 ||
       pending.reworkCandidates.length > 0 ||
+      saarReturns.length > 0 ||
       pending.collisionCandidates.length > 0,
     hasIssues =
       pending.identityConflicts.length > 0 ||
@@ -438,6 +442,19 @@ export function SyncReview({
               <strong>Rework Corrections</strong>
               <span>
                 {pending.reworkCandidates.length} File{pending.reworkCandidates.length === 1 ? '' : 's'}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={cleanupView === 'saar'}
+              className={cleanupView === 'saar' ? 'active' : ''}
+              disabled={!saarReturns.length}
+              onClick={() => selectCleanupView('saar')}
+            >
+              <strong>Belongs to an open SAAR request</strong>
+              <span>
+                {saarReturns.length} File{saarReturns.length === 1 ? '' : 's'} to Leave
               </span>
             </button>
             <button
@@ -662,6 +679,32 @@ export function SyncReview({
             })}
           </div>
           <CleanupPagination {...reworkPage} onPage={setCleanupPage} />
+        </>
+      )}
+      {cleanupView === 'saar' && saarReturns.length > 0 && (
+        <>
+          <h3>Belongs to an open SAAR request</h3>
+          <p className="hint">
+            These files match an open SAAR request, so Sync does not offer them for REWORK. Sync leaves them where they
+            are: it does not rename, archive or mark them REWORK. To add one to its request, open SAAR Requests and
+            choose Add Returned SAARs.
+          </p>
+          <div className="sync-review-list">
+            {saarReturnPage.items.map(item => (
+              <label key={item.id}>
+                <input type="checkbox" checked={false} disabled readOnly aria-label="Leave for SAAR Requests" />
+                <span>
+                  <strong>{item.filename}</strong>
+                  <small>
+                    {syncSaarReturnDetail(item)}
+                    <br />
+                    Leave for SAAR Requests · {item.path}
+                  </small>
+                </span>
+              </label>
+            ))}
+          </div>
+          <CleanupPagination {...saarReturnPage} onPage={setCleanupPage} />
         </>
       )}
       {cleanupView === 'archive' && pending.archiveCandidates.length > 0 && (
