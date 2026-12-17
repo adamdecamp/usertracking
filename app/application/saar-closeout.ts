@@ -3,6 +3,8 @@ import type {Artifact, UserRecord} from '../domain/tracker-models.ts';
 import {canonicalArtifactKind, canonicalManualEvidenceFilename} from '../filename-utils.ts';
 import {normalizePrivilegedType} from '../privileged-type-utils.ts';
 import {saarRequestUser, withCopyEvidence} from './saar-ingest-link.ts';
+import {endInProgress, type SaarUserPatch} from './saar-in-progress-lifecycle.ts';
+import {isInProgressUser} from '../domain/user-account-status.ts';
 
 /** The copy with Part IV "Created By" signed: the newest one, since a request is complete only once that stage is signed. */
 export function completedSaarCopy(request: SaarRequest): SaarRequestCopy | undefined {
@@ -38,9 +40,18 @@ export function saarCloseOutEvidence(
   return filed[0] && {user, artifact: filed[0]};
 }
 
-export type SaarCloseOut = {request: SaarRequest; audit: string; message: string};
+export type SaarCloseOut = {
+  request: SaarRequest;
+  /** For an In Progress user: the change that makes the record Active, saved with the closed request. */
+  patch?: SaarUserPatch | undefined;
+  audit: string;
+  message: string;
+};
 
-/** Closes a complete request against the SAAR filed on the user, recording which file and which user. */
+/**
+ * Closes a complete request against the SAAR filed on the user, recording which file and which user. Close Out is
+ * the only thing that ends In Progress: an In Progress user becomes Active in the same save.
+ */
 export function closeSaarRequest(
   request: SaarRequest,
   evidence: SaarCloseOutEvidence,
@@ -60,10 +71,15 @@ export function closeSaarRequest(
       endedBy: context.actor,
       closedArtifact: filename
     };
+  const user = evidence.user,
+    activated = isInProgressUser(user);
   return {
     request: next,
-    audit: `SAAR REQUEST CLOSED: ${saarRequestLabel(next)}; filed as ${filename}${evidence.artifact.sha256 ? `; SHA-256 ${evidence.artifact.sha256}` : ''}; user ${evidence.user.last}, ${evidence.user.first}; ${request.copies.length} cop${request.copies.length === 1 ? 'y' : 'ies'} in System\\SAAR In Progress\\${request.id} to be removed`,
-    message: `The SAAR request for ${saarRequestLabel(next)} is closed. The completed SAAR is filed as ${filename}.`
+    ...(activated
+      ? {patch: {update: {userId: user.id, apply: current => endInProgress(current, {...context, filename})}}}
+      : {}),
+    audit: `SAAR REQUEST CLOSED: ${saarRequestLabel(next)}; filed as ${filename}${evidence.artifact.sha256 ? `; SHA-256 ${evidence.artifact.sha256}` : ''}; user ${user.last}, ${user.first}${activated ? '; In Progress user now Active' : ''}; ${request.copies.length} cop${request.copies.length === 1 ? 'y' : 'ies'} in System\\SAAR In Progress\\${request.id} to be removed`,
+    message: `The SAAR request for ${saarRequestLabel(next)} is closed. The completed SAAR is filed as ${filename}.${activated ? ` ${user.first} ${user.last} is now Active.` : ''}`
   };
 }
 

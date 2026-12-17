@@ -14,6 +14,7 @@ import type {ComplianceException} from './domain/tracker-models.ts';
 import {
   accountStateLabel,
   accountStatesText,
+  isInProgressUser,
   mixesEnabledAndDisabled,
   type UserAccountStatus
 } from './domain/user-account-status.ts';
@@ -146,8 +147,15 @@ export function newestSaarAccountState(filenames: string[]): SaarAccountState | 
       left.filename.localeCompare(right.filename)
   )[0];
 }
-export function shouldDisableUserFromSaarState(currentlyDisabled: boolean, state: SaarAccountState | undefined) {
-  return !currentlyDisabled && state?.disabled === true;
+/**
+ * Sync disables an Active user whose newest dated SAAR is marked DISABLED. An In Progress user is never disabled this
+ * way: a DISABLED SAAR from an earlier account does not end the open request (only Close Out or a cancel does).
+ */
+export function shouldDisableUserFromSaarState(
+  user: {disabled: boolean; accountStatus?: UserAccountStatus | undefined},
+  state: SaarAccountState | undefined
+) {
+  return !user.disabled && !isInProgressUser(user) && state?.disabled === true;
 }
 
 export function saarAccountMetadata(role: 'General' | 'Privileged', privilegedTypes: Iterable<string>) {

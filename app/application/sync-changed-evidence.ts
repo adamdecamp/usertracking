@@ -2,6 +2,7 @@ import {withoutReworkMarker} from '../rework-marker.ts';
 import type {UserRecord} from '../domain/tracker-models.ts';
 import type {SyncCandidate} from '../tracker-workflow-types.ts';
 import {newestMatch} from '../user-status-utils.ts';
+import {canonicalArtifactKind} from '../filename-utils.ts';
 
 /**
  * "Changed since recorded": a file Sync found under the exact filename already recorded for a user, whose bytes differ
@@ -134,19 +135,37 @@ export function addSaarCandidate(candidates: SyncCandidate[], row: SyncCandidate
 /**
  * The matched updates a Sync review starts with checked. A "Changed since recorded" row starts unchecked, so keeping
  * the recorded version is the default, and so do a row whose PDF shares its name with a recorded ZIP and a row that
- * needs a separate Re-enable approval. An unchecked row also leaves its ZIP optional.
+ * needs a separate Re-enable approval. A SAAR for an In Progress user also starts unchecked: its SAAR belongs to the
+ * open SAAR request, and a partly signed copy with a canonical name must not be filed silently. An unchecked row also
+ * leaves its ZIP optional.
  */
 export function initiallyApprovedCandidateIds(
-  candidates: readonly Pick<SyncCandidate, 'id' | 'contentChanged' | 'committedNamesake'>[],
-  reactivationCandidateIds: ReadonlySet<string>
+  candidates: readonly Pick<SyncCandidate, 'id' | 'userId' | 'kind' | 'contentChanged' | 'committedNamesake'>[],
+  reactivationCandidateIds: ReadonlySet<string>,
+  inProgressUserIds: ReadonlySet<string> = new Set()
 ) {
   return candidates
     .filter(
       candidate =>
-        !reactivationCandidateIds.has(candidate.id) && !candidate.contentChanged && !candidate.committedNamesake
+        !reactivationCandidateIds.has(candidate.id) &&
+        !candidate.contentChanged &&
+        !candidate.committedNamesake &&
+        !inProgressSaarCandidate(candidate, inProgressUserIds)
     )
     .map(candidate => candidate.id);
 }
+
+/** A SAAR row for an In Progress user (manifest v14). */
+export function inProgressSaarCandidate(
+  candidate: Pick<SyncCandidate, 'userId' | 'kind'>,
+  inProgressUserIds: ReadonlySet<string>
+) {
+  return inProgressUserIds.has(candidate.userId) && canonicalArtifactKind(candidate.kind) === 'SAAR';
+}
+
+/** Shown on a SAAR row for an In Progress user, which starts unchecked. */
+export const inProgressSaarLabel =
+  'For the open SAAR request: starts unchecked. Check it only for the completed SAAR, then choose Close Out in SAAR Requests.';
 
 type RecordedUser = {
   id: string;

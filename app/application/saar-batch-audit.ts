@@ -1,4 +1,5 @@
 import type {SaarRequest} from '../domain/saar-requests.ts';
+import type {SaarUserPatch} from './saar-in-progress-lifecycle.ts';
 
 /**
  * How a SAAR batch saves. Each row is still saved locally on its own, so a later failure never loses an earlier row,
@@ -6,8 +7,11 @@ import type {SaarRequest} from '../domain/saar-requests.ts';
  * made a batch of 50 files wait on 50 network writes.
  */
 export type SaarBatchSaves = {
-  /** Saves the whole request list locally and puts the row's audit line (as it will be written) into `deferred`. */
-  save: (requests: SaarRequest[], audit: string, deferred: string[]) => Promise<void>;
+  /**
+   * Saves the whole request list locally, with the row's user change (a new person's In Progress record) when it has
+   * one, and puts the row's audit line (as it will be written) into `deferred`.
+   */
+  save: (requests: SaarRequest[], audit: string, deferred: string[], patch?: SaarUserPatch) => Promise<void>;
   /** Writes the gathered audit lines to the audit log in one batch. */
   auditBatch: (lines: string[]) => Promise<void>;
 };
@@ -26,7 +30,7 @@ export const saarAuditChunk = 10;
  */
 export async function withSaarAuditBatch<T>(
   saves: SaarBatchSaves,
-  run: (apply: (requests: SaarRequest[], audit: string) => Promise<void>) => Promise<T>
+  run: (apply: (requests: SaarRequest[], audit: string, patch?: SaarUserPatch) => Promise<void>) => Promise<T>
 ): Promise<T> {
   const lines: string[] = [];
   // splice takes the lines out before the write starts, so a line is never written twice.
@@ -34,8 +38,8 @@ export async function withSaarAuditBatch<T>(
     if (lines.length) await saves.auditBatch(lines.splice(0));
   };
   try {
-    return await run(async (requests, audit) => {
-      await saves.save(requests, audit, lines);
+    return await run(async (requests, audit, patch) => {
+      await saves.save(requests, audit, lines, patch);
       if (lines.length >= saarAuditChunk) await flush();
     });
   } finally {

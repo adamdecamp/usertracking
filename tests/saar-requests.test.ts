@@ -234,7 +234,7 @@ test('User Administration lists SAAR Requests for everyone; only Full Access see
   );
   assert.match(
     page,
-    /async function saveSaarRequests\(systemId:string,requests:SaarRequest\[\],audit:string,deferred\?:string\[\]\)\{[\s\S]*?await writeSystemManifest\(root,systemId,nextSystems,users\);setSystems\(nextSystems\);if\(deferred\)deferred\.push\(audit\);else warnAuditFailure\(await appendAudit\(audit,systemId\)\)/
+    /async function saveSaarRequests\(systemId:string,requests:SaarRequest\[\],audit:string,deferred\?:string\[\],patch\?:SaarUserPatch\)\{[\s\S]*?await writeSystemManifest\(root,systemId,nextSystems,patched\.users\);setSystems\(nextSystems\);[\s\S]*?const lines=\[audit,\.\.\.\(patch\?\.auditAfter\?\[patch\.auditAfter\]:\[\]\)\];if\(deferred\)deferred\.push\(\.\.\.lines\);else for\(const line of lines\)warnAuditFailure\(await appendAudit\(line,systemId\)\)/
   );
 });
 

@@ -23,7 +23,7 @@ test('closing with unsaved entries asks in the app’s own window, once, and nev
   const panel = component('SaarRequestPanel.tsx');
   assert.match(
     panel,
-    /if\(await onCancel\(cancelling\)\)\{markSaved\(cancelRow\.current\);setCancelling\(undefined\)\}/
+    /if\(await onCancel\(cancelling,cancelChoice\)\)\{markSaved\(cancelRow\.current\);setCancelling\(undefined\)\}/
   );
   assert.match(
     panel,
@@ -313,7 +313,7 @@ test('buttons say what they do', () => {
   const saar = component('SaarRequestPanel.tsx');
   assert.match(
     saar,
-    />Keep Request<\/button><button type="button" className="danger-button" disabled=\{off\|\|!cancelling\.trim\(\)\} onClick=\{\(\)=>void confirmCancel\(\)\}>Cancel Request<\/button>/
+    />Keep Request<\/button><button type="button" className="danger-button" disabled=\{off\|\|!cancelling\.trim\(\)\} onClick=\{\(\)=>void confirmCancel\(\)\}>\{cancelChoice==='delete'&&cancelUser\?\.documents\?'Cancel Request and Delete User':'Cancel Request'\}<\/button>/
   );
   assert.match(saar, />Cancel Request…<\/button>/);
   // Turning direct email back on still asks with the danger style.
@@ -347,5 +347,5 @@ test('batch 7b review: cancelling an inline form clears its unsaved entries', ()
     panel = src('../app/components/SaarRequestPanel.tsx');
   assert.match(saar, /onCancel=\{\(\) => \{ markSaved\(batchForm\.current\); setReceivedBatch\(undefined\); \}\}/);
   assert.match(panel, /markSaved\(cancelRow\.current\); setCancelling\(undefined\);/);
-  assert.match(panel, /markSaved\(cancelRow\.current\); setCancelling\(''\);/);
+  assert.match(panel, /markSaved\(cancelRow\.current\); setCancelling\(''\); setCancelChoice\('disable'\);/);
 });

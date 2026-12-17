@@ -30,6 +30,7 @@ import {
   isInProgressUser
 } from '../domain/user-account-status';
 import {inProgressSaarWaitingOn} from '../application/in-progress-users';
+import {inProgressIdentityLocked} from '../application/saar-in-progress-lifecycle';
 import {oneLineText as oneLine} from '../error-utils';
 import {changeActionText, privilegedTypeChangeText} from '../application/user-information-edit';
 import {
@@ -974,7 +975,7 @@ export function UserModal({
               required
               aria-required="true"
               maxLength={100}
-              disabled={draft.disabled}
+              disabled={draft.disabled || inProgress}
               value={identityDraft.last}
               onChange={e => setIdentityDraft({...identityDraft, last: e.target.value})}
             />
@@ -987,7 +988,7 @@ export function UserModal({
               required
               aria-required="true"
               maxLength={100}
-              disabled={draft.disabled}
+              disabled={draft.disabled || inProgress}
               value={identityDraft.first}
               onChange={e => setIdentityDraft({...identityDraft, first: e.target.value})}
             />
@@ -996,6 +997,7 @@ export function UserModal({
             Middle Initial
             <input
               maxLength={1}
+              disabled={inProgress}
               value={identityDraft.middle}
               onChange={e => setIdentityDraft({...identityDraft, middle: e.target.value})}
             />
@@ -1006,6 +1008,7 @@ export function UserModal({
               type="email"
               ref={emailInput}
               maxLength={254}
+              disabled={inProgress}
               value={identityDraft.email}
               onChange={e => setIdentityDraft({...identityDraft, email: e.target.value})}
               placeholder="user@example.mil"
@@ -1020,7 +1023,7 @@ export function UserModal({
               aria-required="true"
               maxLength={200}
               list={`organization-options-${user.id}`}
-              disabled={draft.disabled}
+              disabled={draft.disabled || inProgress}
               value={identityDraft.organization}
               onChange={e => setIdentityDraft({...identityDraft, organization: e.target.value})}
             />
@@ -1044,6 +1047,7 @@ export function UserModal({
               documents.
             </small>
           </label>
+          {inProgress && <p className="hint span2">{inProgressIdentityLocked}</p>}
           {draft.disabled && (
             <p className="hint span2">
               Last Name, First Name, and Organization are locked while the user is disabled. Re-enable the user to
@@ -1418,7 +1422,7 @@ export function UserModal({
               className="delete-choice"
               aria-pressed={deleteRequested}
               data-marks-unsaved
-              disabled={saving}
+              disabled={saving || isInProgressUser(user)}
               onClick={toggleDelete}
             >
               Delete User
@@ -1427,7 +1431,9 @@ export function UserModal({
           {isInProgressUser(user) && (
             <p className="hint">
               This account is In Progress: it is still being created through an open SAAR request, so Disable User is
-              not offered. Follow the request in SAAR Requests.
+              not offered and Delete User is not available. Follow the request in SAAR Requests. Cancelling it there
+              keeps the record as Disabled, deletes it, or starts a new request for it; a record with no documents is
+              removed.
             </p>
           )}
           {(statusChange || modify) && (

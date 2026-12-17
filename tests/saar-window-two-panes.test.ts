@@ -181,7 +181,7 @@ test('selecting a request moves the keyboard to its panel; Back to Overview retu
     /if\(showEnded\)showRequest\(id,\(\)=>panelHeading\.current\);else showRequest\(undefined,\(\)=>overviewHeading\.current\)/
   );
   assert.match(list, /if\(saved\)leaveRequest\(request\.id\);return saved/);
-  assert.match(list, /result\.message\)\)leaveRequest\(request\.id\)\}/);
+  assert.match(list, /result\.message,result\.patch\)\)leaveRequest\(request\.id\)\}/);
   // Escape still closes the window, as everywhere else: there is no second meaning for it here.
   for (const source of [list, panel]) assert.doesNotMatch(source, /Escape/);
 });
@@ -256,7 +256,7 @@ test('Cancel Request asks inline with the effect, takes the keyboard to the reas
     panel,
     /useEffect\(\(\)=>\{if\(confirming\)cancelReason\.current\?\.focus\(\);else if\(wasConfirming\.current\)cancelOpener\.current\?\.focus\(\);/
   );
-  assert.match(list, /const cancel=async\(request:SaarRequest,reason:string\)=>\{/);
+  assert.match(list, /const cancel=async\(request:SaarRequest,reason:string,choice:SaarCancelChoice\)=>\{/);
 });
 
 test('the start form and the batch review take the window’s place, and the keyboard follows them in and out', () => {

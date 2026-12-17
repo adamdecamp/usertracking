@@ -202,20 +202,25 @@ test('starting a batch saves each request before the next and skips rows the ope
   const {send} = launcher(),
     saves: string[] = [],
     batches: string[][] = [];
+  const created: string[] = [];
   const result = await startReceivedSaarBatch(send, rows, [], {
     newId,
     now: () => at,
     actor,
+    users: [],
+    systemId: context.systemId,
     saves: {
-      save: async (_next, audit, deferred) => {
+      save: async (_next, audit, deferred, patch) => {
         saves.push(audit);
         deferred.push(audit);
+        if (patch?.create) created.push(`${patch.create.last}:${patch.create.accountStatus}`);
       },
       auditBatch: async lines => {
         batches.push(lines);
       }
     }
   });
+  assert.deepEqual(created, ['Rivera:inProgress', 'Park:inProgress'], 'each start saves its In Progress user with it');
   assert.deepEqual(
     batches,
     [saves],

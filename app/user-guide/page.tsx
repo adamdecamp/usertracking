@@ -278,7 +278,10 @@ export default function Guide() {
             shows an <b>In Progress</b> pill. <b>What to Do Next</b> starts with who the request waits on and leaves the
             SAAR out of the items and the draft, so you can collect the other documents meanwhile. If the user&apos;s
             organization is emailed as a group, no draft is offered, because organization notices leave In Progress
-            users out. <b>Account Changes</b> shows <b>Open SAAR Requests</b> in place of <b>Disable User</b>.
+            users out. <b>Account Changes</b> shows <b>Open SAAR Requests</b> in place of <b>Disable User</b>, and{' '}
+            <b>Delete User</b> is not available while the request is open. In <b>Edit User Information</b>, the name,
+            Middle Initial, Official Email, and Organization are locked because the open request uses them; Affiliated
+            Organization(s) can still be edited.
           </li>
           <li>
             A User Record shows the contacts for that user&apos;s Organization, so you can email or call them while
@@ -449,14 +452,23 @@ export default function Guide() {
             <b>Start a request.</b> Choose <b>Start SAAR Request</b>, pick the person&apos;s <b>User Record</b> (or{' '}
             <b>New person (no user record)</b>), and say who creates the account. For a delegated organization, the{' '}
             <b>Account Creator Email</b> is where its Part IV email goes. A new request waits on the requester&apos;s
-            signature.
+            signature. For a new person, R.A.P.T.O.R. adds an <b>In Progress</b> user record in the same save, so
+            documents the person sends meanwhile (for example the DoD Cyber Cert and User Agreement) are filed on that
+            record. If the Official Email belongs to an Active user, the request is for that user. If an Active record
+            with the same name and organization has no Official Email, <b>Start Request</b> says so and becomes{' '}
+            <b>Use This Record and Start</b>, which gives that record the email and makes it In Progress. A Disabled or
+            In Progress record for the person, or an Active record with the same name and organization and another
+            email, stops the start with the reason. An open request for a new person started before In Progress records
+            existed shows <b>Create In Progress User</b> or <b>Use This Record</b> when you open it, to link it once.
           </li>
           <li>
             <b>Start requests from signed SAARs.</b> For SAARs that reached you signed with no request in R.A.P.T.O.R.,
             choose <b>Start from Signed SAARs</b> and pick one or more PDFs. With several, a review table shows one row
             per SAAR: check the organization, MIL/CIV/CTR, access, and who creates the account (set it for every row at
-            once if they match), then start them. Repeats, people who already have an open request, and unreadable files
-            are left out with the reason.
+            once if they match), then start them. Each start adds the person&apos;s In Progress user record as above.
+            Repeats, people who already have an open request, files the start check refuses (including an Active record
+            with no Official Email, which only a single start can use), and unreadable files are left out with the
+            reason.
           </li>
           <li>
             <b>Email each signer.</b> A request that needs an email shows a <b>Draft Email</b> button named for the
@@ -488,12 +500,21 @@ export default function Guide() {
           </li>
           <li>
             <b>File and close.</b> When a request shows <b>Ready to close out</b>, choose <b>File on User Record</b>, or{' '}
-            <b>Add User and File SAAR</b> for a new person. It opens the user (or Add User) with the SAAR already
-            chosen; saving returns to SAAR Requests and closes the request. <b>Close Out</b> closes a request whose SAAR
-            was filed another way. Once a request is closed or cancelled, the copies RAPTOR kept while it was in
-            progress are removed from <code>System\SAAR In Progress</code> by the next Commit after it ends (copies
-            added in the last hour wait for a later Commit); the filed SAAR is the record. <b>Cancel Request</b>, at the
-            bottom of a request, asks for a reason first; a cancelled request cannot be reopened.
+            <b>Add User and File SAAR</b> for a request with no user record. It opens the user record, including an In
+            Progress one (or Add User), with the SAAR already chosen; saving returns to SAAR Requests and closes the
+            request. <b>Close Out</b> closes a request whose SAAR was filed another way. Closing makes an In Progress
+            user Active: compliance and compliance history start then. Once a request is closed or cancelled, the copies
+            RAPTOR kept while it was in progress are removed from <code>System\SAAR In Progress</code> by the next
+            Commit after it ends (copies added in the last hour wait for a later Commit); the filed SAAR is the record.{' '}
+            <b>Cancel Request</b>, at the bottom of a request, asks for a reason first; a cancelled request cannot be
+            reopened.
+          </li>
+          <li>
+            <b>Cancel with an In Progress user record.</b> An In Progress user record with no documents is removed with
+            the request. One that holds documents offers <b>Keep as Disabled</b> (the default: the record is disabled
+            and its documents move to the organization Archive at the next Commit), <b>Delete the user record</b> (as
+            Delete User does), or <b>Keep it and start a new request</b> (a new request for the same person waits on the
+            requester&apos;s signature).
           </li>
           <li>
             <b>Where copies wait.</b> Each copy you add or start a request from is kept in your local copy, so adding
@@ -570,6 +591,10 @@ export default function Guide() {
           <li>
             Deleting a user requires a written justification and confirmation. The record is removed right away; its
             evidence is found and archived at the next Commit.
+          </li>
+          <li>
+            Sync never disables an In Progress user because of a DISABLED SAAR; only Close Out or cancelling the SAAR
+            request ends In Progress.
           </li>
           <li>
             At commit, a file that is already missing is logged and skipped. A file that cannot be moved for another
@@ -950,6 +975,11 @@ export default function Guide() {
             never merges a possible match automatically.
           </li>
           <li>Each confirmed evidence match displays the destination user record before changes are applied.</li>
+          <li>
+            A SAAR matched to an In Progress user starts unchecked, because the user&apos;s SAAR belongs to the open
+            SAAR request. Check it only for the completed SAAR, then choose <b>Close Out</b> in SAAR Requests. The
+            user&apos;s other documents are checked as usual.
+          </li>
           <li>The newest valid file date controls each user requirement.</li>
           <li>Duplicates, collisions, and conflicts are review items and do not stop unrelated work.</li>
           <li>
