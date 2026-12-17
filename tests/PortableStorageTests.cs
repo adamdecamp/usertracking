@@ -13531,6 +13531,9 @@ internal static partial class PortableStorageTests
                 "A local copy whose bytes changed must not be served; the system-folder file must be read."
             );
             File.WriteAllBytes(completeZip, committed);
+            // The two writes can land in the same clock tick, and the hash cache is keyed by size and time, so give the
+            // restored copy a time of its own.
+            File.SetLastWriteTimeUtc(completeZip, DateTime.UtcNow.AddHours(2));
 
             byte[] changedShared = (byte[])committed.Clone();
             changedShared[changedShared.Length / 3] ^= 0x33;
