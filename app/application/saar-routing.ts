@@ -256,6 +256,48 @@ export async function readSaarCopyForm(
   };
 }
 
+/**
+ * The copy on the request with the most signed stages that the copy just read lacks, with those stages; undefined when
+ * the read copy has every stage any copy on the request has. Every copy counts, not only the last, so a legacy request
+ * whose last copy is not its most advanced still refuses a copy older than an earlier one. Ties name the later copy.
+ * Stages are compared by key, so copies read with different templates still compare.
+ */
+export function newerSaarCopy(
+  request: SaarRequest,
+  read: Pick<ReturnedSaarCopy, 'map' | 'signedFieldNames' | 'formFieldOrder'>
+): {copy: SaarRequestCopy; missing: SaarStageKey[]} | undefined {
+  const signed = new Set(signedSaarStages(read.map, read.signedFieldNames, read.formFieldOrder));
+  let newest: {copy: SaarRequestCopy; missing: SaarStageKey[]} | undefined;
+  for (const copy of request.copies) {
+    const missing = copy.signedStages.filter(stage => !signed.has(stage));
+    if (missing.length && missing.length >= (newest?.missing.length ?? 0)) newest = {copy, missing};
+  }
+  return newest;
+}
+
+/** A copy older than one already on the request, refused before it is stored. */
+export class SaarOlderCopyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SaarOlderCopyError';
+  }
+}
+
+/**
+ * Refuses a copy older than one already on the request, so a stage never moves backwards. Every path that adds a copy
+ * calls this before storeSaarCopy, so a refused copy is never stored; withReturnedSaarCopy itself never throws for it.
+ */
+export function assertNotOlderCopy(
+  request: SaarRequest,
+  read: Pick<ReturnedSaarCopy, 'map' | 'signedFieldNames' | 'formFieldOrder'>
+): void {
+  const newer = newerSaarCopy(request, read);
+  if (newer)
+    throw new SaarOlderCopyError(
+      `This SAAR is older than copy ${newer.copy.filename.replace(/\.pdf$/i, '')} on the request for ${saarRequestLabel(request)} (missing ${newer.missing.map(stage => saarStageLabels[stage]).join(', ')}). It was not added.`
+    );
+}
+
 /** Applies a stored copy to the request: records it and moves the request to the first unsigned stage. */
 export function withReturnedSaarCopy(
   request: SaarRequest,
