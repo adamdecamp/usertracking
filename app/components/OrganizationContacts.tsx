@@ -26,7 +26,7 @@ type Draft = {
 
 const placeholder = (type: ContactMethodType) => (type === 'Email' ? 'name@example.mil' : '(555) 555-0100 x123');
 
-/** Program Manager, CPSO/FSO/GSSO, ISSM, ISSO, System Administrator, and custom positions for each organization. */
+/** The standard positions (see standardContactPositions) and custom positions for each organization. */
 export function OrganizationContacts({
   organizations,
   contacts,

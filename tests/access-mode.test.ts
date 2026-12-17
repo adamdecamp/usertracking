@@ -137,7 +137,15 @@ test('portable requests carry an authenticated launcher session and the launcher
 
 test('every protected mutation is authorized by the backend lease owner', () => {
   assert.match(launcher, /StorageActionRequiresLease\(action, parts\[0\]\)/);
-  assert.match(launcher, /storage\.OwnsLease\(systemId, leaseSession\)/);
+  // The fenced check runs once per request, after queueing; before it, the lease held in memory must match.
+  assert.match(
+    launcher,
+    /StorageActionRequiresLease\(action, parts\[0\]\) && !storage\.HoldsLease\(systemId, leaseSession\)/
+  );
+  assert.match(
+    launcher,
+    /!\(LauncherPolicy\.LeaseCheckReadsFence\(action, parts\[0\]\) \? storage\.OwnsLease\(systemId, leaseSession\) : storage\.HoldsLease\(systemId, leaseSession\)\)/
+  );
   assert.match(launcher, /storage\.MapForFullSession\(systemId, pending\.Path, leaseSession\)/);
   assert.match(launcher, /The exclusive Full Access lease is missing or is owned by another session/);
   assert.match(storage, /public bool OwnsLease\(string systemId, string sessionId\)/);

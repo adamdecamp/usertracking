@@ -5,6 +5,7 @@ import type {SaarTemplateSet} from '../domain/saar-templates.ts';
 import type {Artifact, UserRecord} from '../domain/tracker-models.ts';
 import {inspectEvidenceBytes} from '../evidence-validation.ts';
 import {canonicalArtifactKind} from '../filename-utils.ts';
+import {withSaarAuditBatch, type SaarBatchSaves} from './saar-batch-audit.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
 import {
   assertNotOlderCopy,
@@ -179,18 +180,22 @@ export async function linkIngestedSaar(
   };
 }
 
-/** How a skip message that repeats each time SAAR Requests opens stops; nothing for a one-off failure. */
+/** How a skip message for a copy older than one on the request, or already filed, stops; nothing for a one-off failure. */
 function repeatHint(caught: unknown): string {
-  const again = ' RAPTOR checks it again each time SAAR Requests opens;';
-  if (caught instanceof SaarFormMismatchError)
-    return `${again} this message stops once its blank form is added and it is linked.`;
   if (caught instanceof SaarOlderCopyError || caught instanceof SaarCopyAlreadyFiledError)
-    return `${again} this message stops once the request is complete or closed.`;
+    return ' RAPTOR checks it again each time SAAR Requests opens; this message stops once the request is complete or closed.';
   return '';
 }
 
-/** Links every candidate in order, one request at a time, and reports the ones that could not be linked. */
-export async function linkIngestedSaars(input: {
+/**
+ * Filed SAARs on a form none of the system's templates matched, by the file's SHA-256 and the template set, with the
+ * reason. Such a file is not downloaded and read again until a template is added or replaced, or RAPTOR restarts.
+ */
+const unmatchedCandidates = new Map<string, string>();
+const unmatchedNote =
+  ' RAPTOR reads it again once a DD 2875 form is added or replaced, or after RAPTOR restarts; this message stops once its blank form is added and it is linked.';
+
+type IngestLinkInput = {
   send: SaarFormRequest;
   requests: readonly SaarRequest[];
   users: readonly UserRecord[];
@@ -199,16 +204,35 @@ export async function linkIngestedSaars(input: {
   readEvidence: (path: string, name: string) => Promise<Uint8Array>;
   now: () => Date;
   actor: string;
-  save: (requests: SaarRequest[], audit: string) => Promise<void>;
   /** The hash of the PDF inside a filed SAAR, when this computer's receipt records it. */
   filedPdfSha256?: (artifact: Artifact) => string | undefined;
-}) {
+};
+
+/**
+ * Links every candidate in order, one request at a time, and reports the ones that could not be linked. Each link is
+ * saved locally before the next; the audit lines are written in chunks of ten and when the run ends (see saar-batch-audit.ts).
+ */
+export async function linkIngestedSaars(input: IngestLinkInput & {saves: SaarBatchSaves}) {
+  return withSaarAuditBatch(input.saves, apply => linkCandidates(input, apply));
+}
+
+async function linkCandidates(
+  input: IngestLinkInput,
+  apply: (requests: SaarRequest[], audit: string) => Promise<void>
+) {
   let requests = [...input.requests];
   const linked: string[] = [],
-    skipped: string[] = [];
+    skipped: string[] = [],
+    templateSet = input.templates.templates.map(item => `${item.id}:${item.sha256}`).join(',');
   for (const candidate of ingestedSaarCandidates(requests, input.users, input.systemId, input.filedPdfSha256)) {
     const request = requests.find(item => item.id === candidate.requestId);
     if (!request || request.status !== 'open') continue;
+    const unmatchedKey = `${candidate.artifact.sha256.toLowerCase()}|${templateSet}`,
+      unmatched = unmatchedCandidates.get(unmatchedKey);
+    if (unmatched !== undefined) {
+      skipped.push(`${candidate.artifact.filename}: ${unmatched}${unmatchedNote}`);
+      continue;
+    }
     try {
       const result = await linkIngestedSaar(
         input.send,
@@ -220,15 +244,16 @@ export async function linkIngestedSaars(input: {
         input.actor
       );
       const next = requests.map(item => (item.id === result.request.id ? result.request : item));
-      await input.save(next, result.audit);
+      await apply(next, result.audit);
       requests = next;
       linked.push(result.message);
     } catch (caught) {
-      // A refused filed SAAR stays a candidate, because the request records nothing about it, and is checked again each
-      // time: a form no template matches, a copy older than one on the request, or a copy already filed under another
-      // name. Say how the message stops. Candidates end when the request is complete or closed.
+      // A refused filed SAAR stays a candidate, because the request records nothing about it. A form no template
+      // matches is remembered so it is not read again each time SAAR Requests opens; a copy older than one on the
+      // request, or one already filed under another name, is checked again each time. The message says how it stops.
+      if (caught instanceof SaarFormMismatchError) unmatchedCandidates.set(unmatchedKey, caught.message);
       skipped.push(
-        `${candidate.artifact.filename}: ${caught instanceof Error ? caught.message : 'it could not be read.'}${repeatHint(caught)}`
+        `${candidate.artifact.filename}: ${caught instanceof Error ? caught.message : 'it could not be read.'}${caught instanceof SaarFormMismatchError ? unmatchedNote : repeatHint(caught)}`
       );
     }
   }

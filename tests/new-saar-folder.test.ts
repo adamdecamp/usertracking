@@ -208,7 +208,7 @@ test('class 2a: an older copy is offered for clearing and is never stored on any
     [{name: 'old.pdf', bytes: older}],
     [open],
     templates,
-    {now: () => started, actor, onApplied: async () => undefined}
+    {now: () => started, actor, saves: {save: async () => undefined, auditBatch: async () => undefined}}
   );
   assert.deepEqual(sent, [], 'the batch path never stores the older copy');
   assert.match(elementAt(batch.outcomes, 0).message, /older than copy 02/);
@@ -238,7 +238,7 @@ test('class 2a: an older copy is offered for clearing and is never stored on any
     readEvidence: async () => zip,
     now: () => new Date(started),
     actor,
-    save: async () => undefined
+    saves: {save: async () => undefined, auditBatch: async () => undefined}
   });
   assert.deepEqual(ingestSent, [], 'the ingest path never stores the older copy either');
   assert.match(linked.skipped.join(' '), /older than copy 02/);
@@ -453,8 +453,11 @@ test('no double link: a copy added from New SAARs and then filed on the user rec
     readEvidence: async () => zip,
     now: () => new Date(started),
     actor,
-    save: async (_requests, audit) => {
-      audits.push(audit);
+    saves: {
+      save: async (_requests, audit) => {
+        audits.push(audit);
+      },
+      auditBatch: async () => undefined
     }
   });
   assert.deepEqual(sent, [], 'no second copy is stored');
@@ -652,7 +655,7 @@ test('a refused filed SAAR is reported again each time with how the message stop
         readEvidence: async () => zip,
         now: () => new Date(started),
         actor,
-        save: async () => undefined
+        saves: {save: async () => undefined, auditBatch: async () => undefined}
       });
       assert.deepEqual(sent, [], `run ${run}: nothing is stored`);
       assert.deepEqual(result.linked, []);
