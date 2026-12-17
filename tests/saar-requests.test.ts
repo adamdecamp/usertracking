@@ -221,11 +221,20 @@ test('User Administration lists SAAR Requests for everyone; only Full Access see
     header,
     /\{props\.portableHost&&<button disabled=\{props\.syncRunning\|\|!mapped\} onClick=\{\(\)=>runMenuAction\(props\.onSaarRequests\)\}>SAAR Requests<\/button>\}/
   );
-  assert.match(component, /\{canWrite&&!draft&&<button[\s\S]*?>Start SAAR Request…<\/button>\}/);
-  assert.match(component, /\{canWrite&&<td>\{request\.status==='open'&&/);
+  assert.match(component, /\{canWrite&&<button ref=\{startButton\}[\s\S]*?>Start SAAR Request…<\/button>\}/);
+  // Cancel Request is in the request panel, which only Full Access (with the launcher) gets.
+  assert.match(
+    component,
+    /const panes=canWrite&&!!send,selected=panes\?requests\.find\(item=>item\.id===selectedId\):undefined;/
+  );
+  assert.match(component, /\{panes&&send&&<div className="saar-panel" ref=\{panelArea\}>/);
+  assert.match(
+    readSource(new URL('../app/components/SaarRequestPanel.tsx', import.meta.url), 'utf8'),
+    /\{open&&<div className="saar-panel-section">\{cancelling===undefined\?<button ref=\{cancelOpener\}/
+  );
   assert.match(
     page,
-    /async function saveSaarRequests\(systemId:string,requests:SaarRequest\[\],audit:string\)\{[\s\S]*?await writeSystemManifest\(root,systemId,nextSystems,users\);setSystems\(nextSystems\);warnAuditFailure\(await appendAudit\(audit,systemId\)\)/
+    /async function saveSaarRequests\(systemId:string,requests:SaarRequest\[\],audit:string,deferred\?:string\[\]\)\{[\s\S]*?await writeSystemManifest\(root,systemId,nextSystems,users\);setSystems\(nextSystems\);if\(deferred\)deferred\.push\(audit\);else warnAuditFailure\(await appendAudit\(audit,systemId\)\)/
   );
 });
 

@@ -7,6 +7,7 @@ import {
 } from '../domain/saar-requests.ts';
 import type {SaarTemplateSet} from '../domain/saar-templates.ts';
 import type {UserRecord} from '../domain/tracker-models.ts';
+import {withSaarAuditBatch, type SaarBatchSaves} from './saar-batch-audit.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
 import {readReceivedSaar, startFromReceivedSaar, type ReceivedSaar} from './saar-received.ts';
 
@@ -54,7 +55,7 @@ export async function readReceivedSaarBatch(
           file: name,
           received,
           include: false,
-          problem: `${saarRequestLabel(open)} already has an open SAAR request. Use Add Returned SAARs for this file.`
+          problem: `${saarRequestLabel(open)} already has an open SAAR request. Use Add Signed Copies for this file.`
         });
         continue;
       }
@@ -90,7 +91,8 @@ export type ReceivedSaarOutcome = {file: string; started: boolean; message: stri
 
 /**
  * Starts a request for each included row, one after another. Each start stores the PDF as the request's first copy and
- * is saved with its own audit line before the next, so a later failure never loses an earlier request.
+ * is saved locally before the next, so a later failure never loses an earlier request. The audit lines of the batch are
+ * written in chunks of ten and when the run finishes or stops on an error (see saar-batch-audit.ts).
  */
 export async function startReceivedSaarBatch(
   send: SaarFormRequest,
@@ -100,8 +102,18 @@ export async function startReceivedSaarBatch(
     newId: () => string;
     now: () => string;
     actor: string;
-    onApplied: (requests: SaarRequest[], audit: string) => Promise<void>;
+    saves: SaarBatchSaves;
   }
+): Promise<{requests: SaarRequest[]; outcomes: ReceivedSaarOutcome[]}> {
+  return withSaarAuditBatch(context.saves, apply => startRows(send, rows, requests, context, apply));
+}
+
+async function startRows(
+  send: SaarFormRequest,
+  rows: readonly ReceivedSaarRow[],
+  requests: readonly SaarRequest[],
+  context: {newId: () => string; now: () => string; actor: string},
+  apply: (requests: SaarRequest[], audit: string) => Promise<void>
 ): Promise<{requests: SaarRequest[]; outcomes: ReceivedSaarOutcome[]}> {
   const chosen = rows.filter(row => row.include && row.received && row.input);
   let current = [...requests];
@@ -120,7 +132,7 @@ export async function startReceivedSaarBatch(
           filename: row.file
         }),
         updated = [...current, result.request];
-      await context.onApplied(updated, `${result.audit}; started in a batch of ${chosen.length}`);
+      await apply(updated, `${result.audit}; started in a batch of ${chosen.length}`);
       current = updated;
       outcomes.push({file: row.file, started: true, message: result.message});
     } catch (caught) {

@@ -31,6 +31,13 @@ import {
   initiallyApprovedCandidateIds
 } from '../application/sync-changed-evidence';
 import {preflightArchivedProposalFilenames} from '../application/sync-saar-account';
+import {
+  reworkMarkedSaarReturns,
+  syncSaarReturnDetail,
+  syncSaarReturnMovable,
+  syncSaarReworkHint,
+  type SyncSaarReturn
+} from '../application/sync-saar-returns';
 import {withReworkMarker} from '../rework-marker';
 import {reportOperationalError} from '../storage-session';
 import {readEvidencePayload} from '../evidence-storage';
@@ -38,15 +45,18 @@ import {syncRejectionTimedOut, validEmail} from '../page-helpers';
 import {CleanupPagination} from './CleanupPagination';
 import {useFocusTrap} from './useFocusTrap';
 
-export type CleanupView = 'menu' | 'collision' | 'rework' | 'archive' | 'zip';
+export type CleanupView = 'menu' | 'collision' | 'rework' | 'saar' | 'archive' | 'zip';
 export type SyncIssueView = 'menu' | 'identity' | 'content' | 'saar' | 'unmatched' | 'bypassed' | 'rejected';
 export function SyncReview({
   pending,
   busy,
-  onApply
+  onApply,
+  onMoveToNewSaars
 }: {
   pending: PendingSync;
   busy: boolean;
+  /** Full Access in the Windows application only: moves files that belong to an open SAAR request to New SAARs. */
+  onMoveToNewSaars?: ((items: SyncSaarReturn[]) => Promise<void>) | undefined;
   onApply: (
     candidateIds: string[],
     reactivationUserIds: string[],
@@ -103,7 +113,8 @@ export function SyncReview({
     [cleanupPage, setCleanupPage] = useState(0),
     [issueView, setIssueView] = useState<SyncIssueView>('menu'),
     [issuePage, setIssuePage] = useState(0),
-    [matchedListPage, setMatchedListPage] = useState(0);
+    [matchedListPage, setMatchedListPage] = useState(0),
+    [movingToNewSaars, setMovingToNewSaars] = useState(false);
   // Lookups built once per change instead of a search of every user and selection for each row.
   const userById = useMemo(() => new Map(pending.users.map(user => [user.id, user])), [pending.users]),
     approvedSet = useMemo(() => new Set(approved), [approved]),
@@ -114,6 +125,12 @@ export function SyncReview({
     }, [pending.candidates, pending.reactivationCandidates]),
     matchedPage = paginateItems(matchedCandidates, matchedListPage, matchedListPageSize);
   const collisionPreviewSequence = useRef(0);
+  const moveToNewSaars = onMoveToNewSaars
+    ? (items: SyncSaarReturn[]) => {
+        setMovingToNewSaars(true);
+        void onMoveToNewSaars(items).finally(() => setMovingToNewSaars(false));
+      }
+    : undefined;
   const system = pending.systems.find(s => s.id === pending.systemId),
     legacyMode = isLegacyImport(pending.mode),
     reviewState = useMemo(
@@ -150,6 +167,9 @@ export function SyncReview({
     rejectedFiles = pending.rejected.filter(item => !syncRejectionTimedOut(item)),
     collisionPage = paginateItems(pending.collisionCandidates, cleanupPage),
     reworkPage = paginateItems(pending.reworkCandidates, cleanupPage),
+    saarReturns = pending.saarRequestReturns ?? [],
+    saarReturnPage = paginateItems(saarReturns, cleanupPage),
+    reworkMarkedReturns = reworkMarkedSaarReturns(saarReturns),
     archivePage = paginateItems(pending.archiveCandidates, cleanupPage),
     zipPage = paginateItems(pending.zipCandidates, cleanupPage),
     externalIssuePage = paginateItems(pending.externalSharedAdditions, issuePage),
@@ -297,6 +317,7 @@ export function SyncReview({
       pending.archiveCandidates.length > 0 ||
       pending.zipCandidates.length > 0 ||
       pending.reworkCandidates.length > 0 ||
+      saarReturns.length > 0 ||
       pending.collisionCandidates.length > 0,
     hasIssues =
       pending.identityConflicts.length > 0 ||
@@ -438,6 +459,19 @@ export function SyncReview({
               <strong>Rework Corrections</strong>
               <span>
                 {pending.reworkCandidates.length} File{pending.reworkCandidates.length === 1 ? '' : 's'}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={cleanupView === 'saar'}
+              className={cleanupView === 'saar' ? 'active' : ''}
+              disabled={!saarReturns.length}
+              onClick={() => selectCleanupView('saar')}
+            >
+              <strong>Belongs to an open SAAR request</strong>
+              <span>
+                {saarReturns.length} File{saarReturns.length === 1 ? '' : 's'} to Leave
               </span>
             </button>
             <button
@@ -662,6 +696,58 @@ export function SyncReview({
             })}
           </div>
           <CleanupPagination {...reworkPage} onPage={setCleanupPage} />
+        </>
+      )}
+      {cleanupView === 'saar' && saarReturns.length > 0 && (
+        <>
+          <h3>Belongs to an open SAAR request</h3>
+          <p className="hint">
+            These files match an open SAAR request, so Sync does not offer them for REWORK. Sync leaves them where they
+            are: it does not rename, archive or mark them REWORK. To add one to its request, open SAAR Requests and
+            choose Add Returned SAARs.
+            {moveToNewSaars &&
+              " Move to New SAARs Folder moves a file on this computer into its organization's New SAARs folder in the local copy, where Sync no longer lists it; Add Returned SAARs can still pick it from there. The message after the move names each file as it is now called. Nothing is deleted, and the New SAARs folder is never published."}
+          </p>
+          {moveToNewSaars && reworkMarkedReturns.length > 0 && (
+            <p className="hint">
+              {syncSaarReworkHint(reworkMarkedReturns.length)}{' '}
+              <button
+                type="button"
+                disabled={busy || movingToNewSaars}
+                onClick={() => moveToNewSaars(reworkMarkedReturns)}
+              >
+                Move {reworkMarkedReturns.length === 1 ? 'It' : `All ${reworkMarkedReturns.length}`} to New SAARs Folder
+              </button>
+            </p>
+          )}
+          <div className="sync-review-list">
+            {saarReturnPage.items.map(item => (
+              <label key={item.id}>
+                <input type="checkbox" checked={false} disabled readOnly aria-label="Leave for SAAR Requests" />
+                <span>
+                  <strong>{item.filename}</strong>
+                  <small>
+                    {syncSaarReturnDetail(item)}
+                    <br />
+                    Leave for SAAR Requests · {item.path}
+                  </small>
+                  {moveToNewSaars && syncSaarReturnMovable(item) && (
+                    <button
+                      type="button"
+                      disabled={busy || movingToNewSaars}
+                      onClick={event => {
+                        event.preventDefault();
+                        moveToNewSaars([item]);
+                      }}
+                    >
+                      Move to New SAARs Folder
+                    </button>
+                  )}
+                </span>
+              </label>
+            ))}
+          </div>
+          <CleanupPagination {...saarReturnPage} onPage={setCleanupPage} />
         </>
       )}
       {cleanupView === 'archive' && pending.archiveCandidates.length > 0 && (

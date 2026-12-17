@@ -40,7 +40,7 @@ export const newOrganizationNoticeId = () =>
     .join('')
     .toUpperCase();
 
-/** Stored in the system's Reports folder; the launcher attaches only names that match this pattern. */
+/** Kept in the local copy, then copied to the system's Reports folder at Session Commit; the launcher attaches only names that match this pattern. */
 export function organizationNoticeFilename(
   input: Pick<OrganizationNoticeInput, 'system' | 'organization' | 'generatedAt' | 'noticeId'>
 ) {

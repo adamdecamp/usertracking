@@ -163,7 +163,7 @@ test('a batch of received SAARs is read for review; repeats, open requests and u
   );
   assert.equal(elementAt(rows, 1).received?.formOrganization, 'Partner Division');
   assert.match(elementAt(rows, 2).problem!, /rivera\.pdf in this batch is already for ana\.rivera@example\.test/);
-  assert.match(elementAt(rows, 3).problem!, /already has an open SAAR request\. Use Add Returned SAARs/);
+  assert.match(elementAt(rows, 3).problem!, /already has an open SAAR request\. Use Add Signed Copies for this file\./);
   assert.ok(elementAt(rows, 4).problem, 'an unreadable file says why');
   await assert.rejects(
     readReceivedSaarBatch(
@@ -200,15 +200,27 @@ test('starting a batch saves each request before the next and skips rows the ope
     input: {...third.input!, delegatedTo: {organization: 'Partner Org', email: 'admins@partner.example.test'}}
   };
   const {send} = launcher(),
-    saves: string[] = [];
+    saves: string[] = [],
+    batches: string[][] = [];
   const result = await startReceivedSaarBatch(send, rows, [], {
     newId,
     now: () => at,
     actor,
-    onApplied: async (_next, audit) => {
-      saves.push(audit);
+    saves: {
+      save: async (_next, audit, deferred) => {
+        saves.push(audit);
+        deferred.push(audit);
+      },
+      auditBatch: async lines => {
+        batches.push(lines);
+      }
     }
   });
+  assert.deepEqual(
+    batches,
+    [saves],
+    'each start is saved locally on its own; the audit lines go in one batch at the end'
+  );
   assert.deepEqual(
     result.outcomes.map(item => [item.file, item.started]),
     [
@@ -421,7 +433,7 @@ test('SAAR Requests takes several received SAARs at once and offers one account-
   const list = readSource(new URL('../app/components/SaarRequests.tsx', import.meta.url), 'utf8');
   assert.match(
     list,
-    /aria-label="Start from Received SAAR" disabled=\{busy\|\|!templates\} multiple hidden onChange=\{event=>pickReceivedFiles\(event\.target\.files\)\}/
+    /aria-label="Start from Signed SAARs" disabled=\{busy\|\|!templates\} multiple hidden onChange=\{event=>pickReceivedFiles\(event\.target\.files\)\}/
   );
   assert.match(
     list,
@@ -429,8 +441,10 @@ test('SAAR Requests takes several received SAARs at once and offers one account-
     'one file still opens the single form'
   );
   assert.match(list, /\{canWrite&&receivedBatch&&<SaarBatchIntake /);
-  assert.match(list, /\{canWrite&&send&&templates&&!receivedBatch&&<SaarAccountCreationDrafts /);
-  const drafts = readSource(new URL('../app/components/SaarAccountCreationDrafts.tsx', import.meta.url), 'utf8');
+  // The account creation drafts are in the overview, which the batch review replaces while it is open.
+  assert.match(list, /\{!formOpen&&<div className=\{panes\?'saar-panes':undefined\}>/);
+  assert.match(list, /\{templates&&<SaarAccountCreationDrafts accountCreation=\{accountCreation\} /);
+  const drafts = readSource(new URL('../app/components/useSaarAccountCreation.ts', import.meta.url), 'utf8');
   assert.match(
     drafts,
     /maps\.push\(\(await requestSaarTemplate\(send,request,templates\)\)\?\.map\);const fieldName=sharedAccountCreatedField\(maps\);const\{receipt,attachments\}=await openAccountCreationDraft\(send,batch\.requests,address,systemName,fieldName,followUp\)/

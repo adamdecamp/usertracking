@@ -205,7 +205,8 @@ export function ComplianceReportModal({
               await persistSystem(systemId);
               persisted.add(systemId);
             }
-            const stored = await storeComplianceReport(root, filename, bytes);
+            // A system other than this session's own has no Commit here, so its copy goes to its Reports folder now.
+            const stored = await storeComplianceReport(root, filename, bytes, temporaryLease);
             reportHash = stored.sha256;
             if (
               !(await appendAudit(
@@ -331,7 +332,9 @@ export function ComplianceReportModal({
       <h2>Compliance Snapshot</h2>
       <p className="hint">
         Choose the reporting date and organizations. Disabled users are left out. Each PDF is stored with its SHA-256
-        checksum in the system&apos;s Reports folder and, unless you email each organization, also downloaded.
+        checksum in the local copy, copied to the system&apos;s Reports folder at the next Commit, and, unless you email
+        each organization, also downloaded. A report for a system other than the one you are working in is written to
+        its Reports folder straight away, while R.A.P.T.O.R. holds its Full Access for a moment.
       </p>
       {/* The date and organizations choose what the report covers; they are not entries that closing would lose. */}
       <div className="form-grid" data-ignore-unsaved>
@@ -401,7 +404,8 @@ export function ComplianceReportModal({
             <b>
               {result.drafts} Outlook draft{result.drafts === 1 ? '' : 's'} opened.
             </b>{' '}
-            Review each draft before sending. Every organization&apos;s report is stored in the Reports folder.
+            Review each draft before sending. Every organization&apos;s report is copied to the Reports folder at the
+            next Commit.
           </p>
         ))}
       <div className="dialog-actions">

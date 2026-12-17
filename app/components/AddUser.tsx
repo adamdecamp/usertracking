@@ -58,7 +58,8 @@ export function AddUser({
   existingUsers?:
     readonly Pick<UserRecord, 'email' | 'last' | 'first' | 'organization' | 'disabled' | 'accountStatus'>[] | undefined;
   onAdd: (u: UserRecord) => void;
-  /** A completed SAAR handed over from SAAR Requests > File Completed SAAR. */ initialSaar?: File | undefined;
+  /** A completed SAAR handed over from SAAR Requests > File on User Record / Add User and File SAAR. */ initialSaar?:
+    File | undefined;
   onInitialSaarUsed?: (() => void) | undefined;
 }) {
   const [u, setU] = useState<UserRecord>({

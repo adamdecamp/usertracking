@@ -99,7 +99,8 @@ export function UserModal({
   user: UserRecord;
   /** Opens the SAAR Requests window; offered in place of Disable User while the account is In Progress. */
   onOpenSaarRequests?: (() => void) | undefined;
-  /** A completed SAAR handed over from SAAR Requests > File Completed SAAR. */ initialSaar?: File | undefined;
+  /** A completed SAAR handed over from SAAR Requests > File on User Record / Add User and File SAAR. */ initialSaar?:
+    File | undefined;
   onInitialSaarUsed?: (() => void) | undefined;
   /** Called after Submit or Save User Information has stored the record, so the window closes on a finished update. */
   onSaved: () => void;
