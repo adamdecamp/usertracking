@@ -20,13 +20,14 @@ import {newerSaarCopy, readSaarCopyForm, SaarFormMismatchError, type ReturnedSaa
  * it reads only the bytes it is given and the records passed in, never the launcher or the share. The first class
  * that matches wins:
  *  1. already stored (the PDF's hash is a copy on any request, or the PDF inside a SAAR filed on a user);
- *  2. a returned copy for one open request (2a older than its latest copy; 2b several requests, or the email differs);
+ *  2. a returned copy for one open request (2a older than a copy on it; 2b several requests, or the email differs);
  *  3. a fully signed SAAR with no open request;
  *  4. a disable SAAR;
  *  5. a new request;
  *  6. a file RAPTOR cannot read, with the reason.
- * A disable SAAR is usually signed in every request stage too, so it is checked before the fully signed class;
- * otherwise class 4 could never be reached.
+ * A disable SAAR is usually signed in every request stage too, so it is detected before classes 2 and 3. One that
+ * matches an open request is class 4 and offers no add: stored as the request's copy, it would complete the request and
+ * set the person up instead of disabling them.
  */
 
 export type NewSaarButtonId =
@@ -61,16 +62,21 @@ export type NewSaarClassification = {
   secondary: NewSaarButton[];
   /** SHA-256 of the file's bytes. */
   sha256: string;
-  /** The form's organization when RAPTOR knows it, else the folder's. Empty only for a file that cannot be read. */
+  /**
+   * The form's organization when RAPTOR knows it, else the folder's: the organization RAPTOR knows that matches the
+   * folder's name, else that name trimmed. A file that cannot be read always has the folder's.
+   */
   organization: string;
   /** The organization the form names when RAPTOR does not know it. */
   formOrganization?: string;
   /** The request this file belongs to (classes 1, 2 and 2a). */
   requestId?: string;
-  /** Every open request a class 2b file could belong to. */
+  /** Every open request a class 2b file could belong to, or that a class 4 disable SAAR matches. */
   requestIds?: string[];
-  /** The active user this file is for (classes 1, 3, 4 and 5), or the user it is filed on. */
+  /** The one active user with the form's email (classes 3, 4 and 5), or the user a class 1 file is filed on. */
   userId?: string;
+  /** Every active user with the form's email when there is more than one (classes 3, 4 and 5); RAPTOR never picks. */
+  userIds?: string[];
   /** What the form says about the person, for Start Request and Add User. */
   person?: SaarRequestPerson;
   signedStages: SaarStageKey[];
@@ -132,6 +138,7 @@ const unreadableText: Record<NewSaarUnreadableReason, string> = {
 function unreadable(
   reason: NewSaarUnreadableReason,
   sha256: string,
+  organization: string,
   extra: Partial<NewSaarClassification> = {}
 ): NewSaarClassification {
   return {
@@ -140,7 +147,7 @@ function unreadable(
     primary: openPdf,
     secondary: [clear, moveToOrganization],
     sha256,
-    organization: '',
+    organization,
     signedStages: [],
     reason,
     ...extra
@@ -159,16 +166,40 @@ async function readFailure(caught: unknown, bytes: Uint8Array, encryptedMarker: 
   return 'damaged' as const;
 }
 
-/** The active users in this system with the official email; one only, never a guess between two. */
-function activeUserFor(users: readonly UserRecord[], systemId: string, email: string) {
-  const matches = users.filter(user => user.systemId === systemId && !user.disabled && lower(user.email) === email);
-  return matches.length === 1 ? matches[0] : undefined;
+/**
+ * Who the official email belongs to in this system: the one active user, several active users (never a guess between
+ * them), only disabled records, or no one. IP-2/IP-3: an In Progress user is not an account holder; switch the active
+ * test to isInProgressUser (app/domain/user-account-status.ts) when it exists.
+ */
+type UserMatch = {user: UserRecord} | {several: UserRecord[]} | {disabled: UserRecord[]} | undefined;
+function userMatchFor(users: readonly UserRecord[], systemId: string, email: string): UserMatch {
+  const same = users.filter(user => user.systemId === systemId && lower(user.email) === email),
+    active = same.filter(user => !user.disabled),
+    [only] = active;
+  if (only && active.length === 1) return {user: only};
+  if (active.length > 1) return {several: active};
+  return same.length ? {disabled: same} : undefined;
 }
+
+/** "the user record for Doe, Jane is disabled", or for several disabled records "every user record … is disabled". */
+const disabledRecordText = (records: readonly UserRecord[]) => {
+  const [only] = records;
+  return only && records.length === 1
+    ? `the user record for ${listName(only)} is disabled`
+    : 'every user record with this email is disabled';
+};
+const severalActiveText = 'more than one active user has this email';
+const fileOnUser: NewSaarButton = {id: 'file-on-user-record', label: 'File on User Record…'};
 
 /** Classifies one file in a New SAARs folder. */
 export async function classifyNewSaar(file: NewSaarFile, context: NewSaarContext): Promise<NewSaarClassification> {
   const {bytes} = file,
-    sha256 = await sha256Bytes(bytes);
+    sha256 = await sha256Bytes(bytes),
+    folderOrganization =
+      context.organizations.find(item => lower(item) === lower(file.folderOrganization)) ??
+      file.folderOrganization.trim(),
+    cannotRead = (reason: NewSaarUnreadableReason, extra: Partial<NewSaarClassification> = {}) =>
+      unreadable(reason, sha256, folderOrganization, extra);
 
   // 1. Already stored: the same PDF is a copy on a request, open or not, or the PDF inside a SAAR filed on a user.
   for (const request of context.requests) {
@@ -200,41 +231,58 @@ export async function classifyNewSaar(file: NewSaarFile, context: NewSaarContext
     };
 
   // 6. Pre-checks, before the form is read.
-  if (!/\.pdf$/i.test(file.filename) || !bytes.length) return unreadable('not-pdf', sha256);
-  if (bytes.length > saarCopyByteLimit) return unreadable('too-large', sha256);
+  if (!/\.pdf$/i.test(file.filename) || !bytes.length) return cannotRead('not-pdf');
+  if (bytes.length > saarCopyByteLimit) return cannotRead('too-large');
   let encryptedMarker: boolean;
   try {
     encryptedMarker = inspectEvidenceBytes(file.filename, bytes).encryptedPdf;
   } catch {
-    return unreadable('not-pdf', sha256);
+    return cannotRead('not-pdf');
   }
-  if (!context.templates.templates.length) return unreadable('no-templates', sha256);
+  if (!context.templates.templates.length) return cannotRead('no-templates');
   let formRead: Awaited<ReturnType<typeof readSaarCopyForm>>;
   try {
     formRead = await readSaarCopyForm(bytes, context.templates);
   } catch (caught) {
-    return unreadable(await readFailure(caught, bytes, encryptedMarker), sha256);
+    return cannotRead(await readFailure(caught, bytes, encryptedMarker));
   }
   const {copy, form} = formRead,
     open = context.requests.filter(request => request.status === 'open'),
-    folderOrganization =
-      context.organizations.find(item => lower(item) === lower(file.folderOrganization)) ??
-      file.folderOrganization.trim(),
     stages = {
       signedStages: signedSaarStages(copy.map, copy.signedFieldNames, copy.formFieldOrder),
       next: nextSaarStage(copy.map, copy.signedFieldNames, copy.formFieldOrder)
     },
-    choose = (text: '2b-several' | '2b-email', requestIds: string[]): NewSaarClassification => ({
-      class: '2b',
-      text: text === '2b-several' ? 'Matches more than one request' : 'Email differs from the request',
-      primary: {id: 'choose-request', label: 'Choose Request…'},
-      secondary: [openPdf, clear],
+    // 4. A disable SAAR: the Part IV Disabled By signature (its printed label read only here), or the DISABLED name.
+    // Worked out before class 2, so a disable SAAR is never offered as an open request's copy.
+    disabled =
+      !!form?.disabledBySigned ||
+      disabledSaarFilename(file.filename) ||
+      !!(await readSaarFormFields(bytes, {partIvLabels: true}).catch(() => undefined))?.disabledBySigned,
+    disableWithRequest = (requestIds: string[]): NewSaarClassification => ({
+      class: '4',
+      text: 'Disable SAAR; it matches an open SAAR request',
+      primary: openPdf,
+      secondary: [clear],
       sha256,
       organization: folderOrganization,
       requestIds,
       ...stages,
       read: copy
-    });
+    }),
+    choose = (text: '2b-several' | '2b-email', requestIds: string[]): NewSaarClassification =>
+      disabled
+        ? disableWithRequest(requestIds)
+        : {
+            class: '2b',
+            text: text === '2b-several' ? 'Matches more than one request' : 'Email differs from the request',
+            primary: {id: 'choose-request', label: 'Choose Request…'},
+            secondary: [openPdf, clear],
+            sha256,
+            organization: folderOrganization,
+            requestIds,
+            ...stages,
+            read: copy
+          };
 
   // 2. A returned copy for one open request: the REWORK matcher first (hash, copy name, blank-form name), then email.
   const match = saarRequestReturnMatch(file.filename, open, context.templateNames ?? [], {
@@ -251,7 +299,7 @@ export async function classifyNewSaar(file: NewSaarFile, context: NewSaarContext
     if (named.length === 1 && copy.email) return choose('2b-email', named);
     if (copy.email) request = openSaarRequestFor(open, copy.email);
   }
-  if (!copy.email) return unreadable('no-email', sha256, {...stages, organization: folderOrganization, read: copy});
+  if (!copy.email) return cannotRead('no-email', {...stages, read: copy});
   const received = receivedSaarFromForm(formRead, context),
     organization = received.person.organization || folderOrganization,
     person: SaarRequestPerson = {...received.person, organization},
@@ -265,6 +313,7 @@ export async function classifyNewSaar(file: NewSaarFile, context: NewSaarContext
       read: copy
     };
   if (request) {
+    if (disabled) return {...disableWithRequest([request.id]), ...known};
     const newer = newerSaarCopy(request, copy);
     if (newer)
       return {
@@ -301,13 +350,12 @@ export async function classifyNewSaar(file: NewSaarFile, context: NewSaarContext
       ...known
     };
 
-  const user = activeUserFor(context.users, context.systemId, copy.email),
-    userFields = user ? {userId: user.id} : {};
-  // 4. A disable SAAR: the Part IV Disabled By signature (its printed label read only here), or the DISABLED name.
-  const disabled =
-    !!form?.disabledBySigned ||
-    disabledSaarFilename(file.filename) ||
-    !!(await readSaarFormFields(bytes, {partIvLabels: true}).catch(() => undefined))?.disabledBySigned;
+  const users = userMatchFor(context.users, context.systemId, copy.email),
+    user = users && 'user' in users ? users.user : undefined,
+    several = users && 'several' in users ? {userIds: users.several.map(item => item.id)} : undefined,
+    disabledRecords = users && 'disabled' in users ? users.disabled : undefined,
+    userFields = user ? {userId: user.id} : (several ?? {});
+  // 4. A disable SAAR.
   if (disabled)
     return user
       ? {
@@ -320,37 +368,68 @@ export async function classifyNewSaar(file: NewSaarFile, context: NewSaarContext
         }
       : {
           ...known,
+          ...userFields,
           class: '4',
-          text: 'Disable SAAR; no active user matches this email',
+          text: several
+            ? `Disable SAAR; ${severalActiveText}`
+            : disabledRecords
+              ? `Disable SAAR; ${disabledRecordText(disabledRecords)}`
+              : 'Disable SAAR; no active user matches this email',
           primary: openPdf,
           secondary: [clear]
         };
   // 3. Fully signed, Part IV Created By included, with no open request.
-  if (received.next === 'complete')
-    return user
-      ? {
-          ...known,
-          ...userFields,
-          class: '3',
-          text: `Completed SAAR for ${listName(user)}`,
-          primary: {id: 'file-on-user-record', label: 'File on User Record…'},
-          secondary: [openPdf, clear]
-        }
-      : {
-          ...known,
-          class: '3',
-          text: 'Completed SAAR, no user record yet',
-          primary: {id: 'add-user-with-saar', label: 'Add User with this SAAR'},
-          secondary: [openPdf, clear]
-        };
+  if (received.next === 'complete') {
+    if (user)
+      return {
+        ...known,
+        ...userFields,
+        class: '3',
+        text: `Completed SAAR for ${listName(user)}`,
+        primary: fileOnUser,
+        secondary: [openPdf, clear]
+      };
+    // Add User is offered only when no record has this email, so it never makes a second record for the person.
+    if (several)
+      return {
+        ...known,
+        ...userFields,
+        class: '3',
+        text: `Completed SAAR; ${severalActiveText}`,
+        primary: openPdf,
+        secondary: [fileOnUser, clear]
+      };
+    if (disabledRecords)
+      return {
+        ...known,
+        class: '3',
+        text: `Completed SAAR; ${disabledRecordText(disabledRecords)}`,
+        primary: openPdf,
+        secondary: [clear]
+      };
+    return {
+      ...known,
+      class: '3',
+      text: 'Completed SAAR, no user record yet',
+      primary: {id: 'add-user-with-saar', label: 'Add User with this SAAR'},
+      secondary: [openPdf, clear]
+    };
+  }
   // 5. A new request. The account type is always asked when it starts; it cannot be read from the form.
+  const note = user
+    ? ' This person already has an account; if this is a modification, file it on the user record.'
+    : several
+      ? ' More than one active user has this email; if this is a modification, file it on the right user record.'
+      : disabledRecords
+        ? ` ${disabledRecordText(disabledRecords).replace(/^./, letter => letter.toUpperCase())}.`
+        : '';
   return {
     ...known,
     ...userFields,
     class: '5',
-    text: `New request. ${signedText(received.signedStages, received.next)}${user ? ' This person already has an account; if this is a modification, file it on the user record.' : ''}`,
+    text: `New request. ${signedText(received.signedStages, received.next)}${note}`,
     primary: {id: 'start-request', label: 'Start Request'},
-    secondary: user ? [{id: 'file-on-user-record', label: 'File on User Record…'}, openPdf, clear] : [openPdf, clear]
+    secondary: user || several ? [fileOnUser, openPdf, clear] : [openPdf, clear]
   };
 }
 

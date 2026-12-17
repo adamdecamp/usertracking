@@ -10,6 +10,7 @@ import {
   assertNotOlderCopy,
   readReturnedSaarCopy,
   SaarFormMismatchError,
+  SaarOlderCopyError,
   saarTemplateAudit,
   saarTemplateMessage,
   storeSaarCopy,
@@ -106,6 +107,14 @@ export function withCopyEvidence(request: SaarRequest, copyFilename: string, evi
 
 export type IngestLinkResult = {request: SaarRequest; audit: string; message: string};
 
+/** A filed SAAR whose PDF is already a copy on the request that names other filed evidence. */
+export class SaarCopyAlreadyFiledError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SaarCopyAlreadyFiledError';
+  }
+}
+
 /**
  * Links one ingested SAAR to its request: reads the filed evidence, checks it is the hash Sync recorded, that it is one
  * of this system's DD 2875 templates and this person's SAAR, keeps a copy with the request, and moves the request to the first unsigned stage.
@@ -138,8 +147,12 @@ export async function linkIngestedSaar(
     same = request.copies.find(copy => copy.sha256 === pdfSha256);
   if (same) {
     if (same.evidence)
-      throw new Error(`It is already copy ${same.filename} of the request, filed as ${same.evidence}.`);
-    const next = withCopyEvidence(request, same.filename, artifact.filename);
+      throw new SaarCopyAlreadyFiledError(
+        `It is already copy ${same.filename} of the request, filed as ${same.evidence}.`
+      );
+    // Tie the request to its user as the normal link does, so it no longer depends on the email lookup alone.
+    const linked = withCopyEvidence(request, same.filename, artifact.filename),
+      next = linked.userId ? linked : {...linked, userId: candidate.userId};
     return {
       request: next,
       audit: `SAAR INGESTED ALREADY STORED: ${saarRequestLabel(next)}; ${artifact.filename.slice(0, 180)} is copy ${same.filename}; SHA-256 ${pdfSha256}; no new copy stored`,
@@ -164,6 +177,16 @@ export async function linkIngestedSaar(
     audit: `SAAR INGESTED LINKED: ${saarRequestLabel(next)}; ${artifact.filename.slice(0, 180)} stored as ${stored.filename}; SHA-256 ${stored.sha256}; signed: ${signed}; now ${now}${saarTemplateAudit(read)}`,
     message: `${artifact.filename} was linked to ${saarRequestLabel(next)}. Signed: ${signed}. The request is ${now}.${saarTemplateMessage(read)}`
   };
+}
+
+/** How a skip message that repeats each time SAAR Requests opens stops; nothing for a one-off failure. */
+function repeatHint(caught: unknown): string {
+  const again = ' RAPTOR checks it again each time SAAR Requests opens;';
+  if (caught instanceof SaarFormMismatchError)
+    return `${again} this message stops once its blank form is added and it is linked.`;
+  if (caught instanceof SaarOlderCopyError || caught instanceof SaarCopyAlreadyFiledError)
+    return `${again} this message stops once the request is complete or closed.`;
+  return '';
 }
 
 /** Links every candidate in order, one request at a time, and reports the ones that could not be linked. */
@@ -201,9 +224,11 @@ export async function linkIngestedSaars(input: {
       requests = next;
       linked.push(result.message);
     } catch (caught) {
-      // A filed SAAR on a form no template matches stays a candidate and is checked again each time; say how it stops.
+      // A refused filed SAAR stays a candidate, because the request records nothing about it, and is checked again each
+      // time: a form no template matches, a copy older than one on the request, or a copy already filed under another
+      // name. Say how the message stops. Candidates end when the request is complete or closed.
       skipped.push(
-        `${candidate.artifact.filename}: ${caught instanceof Error ? caught.message : 'it could not be read.'}${caught instanceof SaarFormMismatchError ? ' RAPTOR checks it again each time SAAR Requests opens; this message stops once its blank form is added and it is linked.' : ''}`
+        `${candidate.artifact.filename}: ${caught instanceof Error ? caught.message : 'it could not be read.'}${repeatHint(caught)}`
       );
     }
   }

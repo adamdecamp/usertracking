@@ -9,7 +9,7 @@ import {classifyNewSaar, startNewSaarRequestsLabel, type NewSaarContext} from '.
 import {addReturnedSaars} from '../app/application/saar-batch-returns.ts';
 import {closeSaarRequest, saarCloseOutEvidence} from '../app/application/saar-closeout.ts';
 import {ingestedSaarCandidates, linkIngestedSaars, withCopyEvidence} from '../app/application/saar-ingest-link.ts';
-import {assertNotOlderCopy, readSaarCopyForm} from '../app/application/saar-routing.ts';
+import {assertNotOlderCopy, newerSaarCopy, readSaarCopyForm} from '../app/application/saar-routing.ts';
 import {
   createSaarRequest,
   decodeSaarRequests,
@@ -245,6 +245,9 @@ test('class 2a: an older copy is offered for clearing and is never stored on any
 });
 
 test('every add path checks for an older copy before it stores one, and withReturnedSaarCopy never throws for it', () => {
+  // saar-received.ts checks a request it has just created, which has no copies yet, so it is covered by construction
+  // and kept for symmetry. A received SAAR for a person with an open request is refused there and goes through Add
+  // Returned Copy (SaarRequestActions.tsx), which is checked here too.
   const read = (path: string) => readSource(new URL(path, import.meta.url), 'utf8');
   for (const path of [
     '../app/application/saar-batch-returns.ts',
@@ -348,6 +351,7 @@ test('class 6: a file RAPTOR cannot read says why, and offers Open PDF', async (
   const reason = async (bytes: Uint8Array, filename = 'x.pdf', change: Partial<NewSaarContext> = {}) => {
     const result = await classifyNewSaar(file(bytes, filename), context(change));
     assert.equal(result.class, '6');
+    assert.equal(result.organization, 'Example Org', "the folder's organization, for Move to organization folder");
     assert.deepEqual(result.primary, {id: 'open-pdf', label: 'Open PDF'});
     assert.deepEqual(
       result.secondary.map(item => item.id),
@@ -397,6 +401,10 @@ test('class 6: a file RAPTOR cannot read says why, and offers Open PDF', async (
     'damaged',
     'The PDF could not be opened'
   ]);
+  const caseless = await classifyNewSaar(file(plain, 'x.txt', ' example org '), context());
+  assert.equal(caseless.organization, 'Example Org', 'the folder matches a known organization regardless of case');
+  const unknownFolder = await classifyNewSaar(file(plain, 'x.txt', ' Partner Division '), context());
+  assert.equal(unknownFolder.organization, 'Partner Division', 'else the folder name, trimmed');
 });
 
 test('no double link: a copy added from New SAARs and then filed on the user record is not stored again', async () => {
@@ -453,6 +461,7 @@ test('no double link: a copy added from New SAARs and then filed on the user rec
   const linked = elementAt(result.requests, 0);
   assert.equal(linked.copies.length, 1);
   assert.equal(elementAt(linked.copies, 0).evidence, filedName, 'the copy now names the filed SAAR');
+  assert.equal(linked.userId, 'u-1', 'and the request is tied to its user, not only by the email lookup');
   assert.match(
     elementAt(audits, 0),
     /^SAAR INGESTED ALREADY STORED: Rivera, Ana \(Example Org\); .* is copy 01\.pdf; .*no new copy stored$/
@@ -490,4 +499,169 @@ test('filing records the evidence name on the completed copy when the request cl
   const named = withCopyEvidence(complete, '02.pdf', 'First.pdf');
   assert.equal(withCopyEvidence(named, '02.pdf', 'Second.pdf'), named, 'a copy keeps the evidence it already names');
   assert.equal(withCopyEvidence(complete, '09.pdf', 'X.pdf'), complete);
+});
+
+test('a disable SAAR that matches an open request is class 4 and never offered as the request copy', async () => {
+  const open = request('req-1', 'Rivera', 'Ana', ana.email, [copy('01.pdf', '1'.repeat(64), ['requester'])]),
+    users = [user('u-1', 'Rivera', 'Ana', ana.email)],
+    bytes = await makeSaar([...names, disabledField], ana, [...names, disabledField]);
+  for (const filename of ['returned.pdf', 'Rivera_Ana_(Example_Org)_SAAR_copy_02.pdf']) {
+    const result = await classifyNewSaar(file(bytes, filename), context({requests: [open], users}));
+    assert.equal(result.class, '4', filename);
+    assert.equal(result.text, 'Disable SAAR; it matches an open SAAR request');
+    assert.deepEqual(result.primary, {id: 'open-pdf', label: 'Open PDF'});
+    assert.deepEqual(
+      result.secondary.map(item => item.id),
+      ['clear-from-folder']
+    );
+    assert.deepEqual(result.requestIds, ['req-1']);
+    assert.equal(result.requestId, undefined);
+  }
+  const byName = await classifyNewSaar(
+    file(await makeSaar(names, ana), 'Rivera_Ana_(Example Org)_GEN_SAAR_DISABLED_01DEC2026.pdf'),
+    context({requests: [open], users})
+  );
+  assert.equal(byName.class, '4', 'the DISABLED name marker counts before class 2 too');
+  const otherEmail = await classifyNewSaar(
+    file(
+      await makeSaar([...names, disabledField], {...ana, email: 'ana.other@example.test'}, [...names, disabledField])
+    ),
+    context({requests: [open], users})
+  );
+  assert.equal(otherEmail.class, '4', 'the same person under another email is not a Choose Request either');
+  assert.deepEqual(otherEmail.requestIds, ['req-1']);
+});
+
+test('two active users with the email: RAPTOR never picks one, and never offers Add User', async () => {
+  const users = [user('u-1', 'Rivera', 'Ana', ana.email), user('u-2', 'Rivera', 'Ana', ana.email.toUpperCase())];
+  const completed = await classifyNewSaar(file(await makeSaar(names, ana)), context({users}));
+  assert.equal(completed.class, '3');
+  assert.equal(completed.text, 'Completed SAAR; more than one active user has this email');
+  assert.deepEqual(completed.primary, {id: 'open-pdf', label: 'Open PDF'});
+  assert.deepEqual(
+    completed.secondary.map(item => item.id),
+    ['file-on-user-record', 'clear-from-folder']
+  );
+  assert.deepEqual(completed.userIds, ['u-1', 'u-2']);
+  assert.equal(completed.userId, undefined);
+  const disable = await classifyNewSaar(
+    file(await makeSaar([...names, disabledField], ana, [...names, disabledField])),
+    context({users})
+  );
+  assert.equal(disable.class, '4');
+  assert.equal(disable.text, 'Disable SAAR; more than one active user has this email');
+  assert.equal(disable.primary.id, 'open-pdf');
+  assert.deepEqual(disable.userIds, ['u-1', 'u-2']);
+  const fresh = await classifyNewSaar(file(await makeSaar([requesterField], ana)), context({users}));
+  assert.equal(fresh.class, '5');
+  assert.equal(
+    fresh.text,
+    'New request. Signed by: Requester. Next: Security Manager. More than one active user has this email; if this is a modification, file it on the right user record.'
+  );
+  assert.equal(elementAt(fresh.secondary, 0).id, 'file-on-user-record');
+  assert.deepEqual(fresh.userIds, ['u-1', 'u-2']);
+});
+
+test('a disabled user record with the email: no Add User, and no claim that no record exists', async () => {
+  const users = [{...user('u-1', 'Rivera', 'Ana', ana.email), disabled: true}];
+  const completed = await classifyNewSaar(file(await makeSaar(names, ana)), context({users}));
+  assert.equal(completed.class, '3');
+  assert.equal(completed.text, 'Completed SAAR; the user record for Rivera, Ana is disabled');
+  assert.deepEqual(completed.primary, {id: 'open-pdf', label: 'Open PDF'});
+  assert.ok(!completed.secondary.some(item => item.id === 'add-user-with-saar'));
+  assert.equal(completed.userId, undefined);
+  const disable = await classifyNewSaar(
+    file(await makeSaar([...names, disabledField], ana, [...names, disabledField])),
+    context({users})
+  );
+  assert.equal(disable.class, '4');
+  assert.equal(disable.text, 'Disable SAAR; the user record for Rivera, Ana is disabled');
+  assert.equal(disable.primary.id, 'open-pdf');
+  const fresh = await classifyNewSaar(file(await makeSaar([requesterField], ana)), context({users}));
+  assert.equal(fresh.class, '5');
+  assert.equal(
+    fresh.text,
+    'New request. Signed by: Requester. Next: Security Manager. The user record for Rivera, Ana is disabled.'
+  );
+  const twoDisabled = await classifyNewSaar(
+    file(await makeSaar(names, ana)),
+    context({users: [...users, {...user('u-2', 'Rivera', 'Ana', ana.email), disabled: true}]})
+  );
+  assert.equal(twoDisabled.text, 'Completed SAAR; every user record with this email is disabled');
+});
+
+test('an older copy is refused against every copy on the request, not only the last one', async () => {
+  const legacy = request('req-1', 'Rivera', 'Ana', ana.email, [
+      copy('01.pdf', '1'.repeat(64), ['requester', 'securityManager', 'supervisor']),
+      copy('02.pdf', '2'.repeat(64), ['requester'])
+    ]),
+    {copy: read} = await readSaarCopyForm(await makeSaar([requesterField, securityField], ana), templates);
+  assert.deepEqual(newerSaarCopy(legacy, read), {copy: elementAt(legacy.copies, 0), missing: ['supervisor']});
+  assert.throws(() => assertNotOlderCopy(legacy, read), /older than copy 01 .*missing Supervisor \/ Sponsor/);
+  const {copy: full} = await readSaarCopyForm(await makeSaar(names, ana), templates);
+  assert.equal(newerSaarCopy(legacy, full), undefined);
+});
+
+test('a refused filed SAAR is reported again each time with how the message stops', async () => {
+  const pdf = await makeSaar([requesterField], ana),
+    pdfSha = await sha256Bytes(pdf),
+    zip = zipSync({'Rivera_Ana_SAAR.pdf': pdf}),
+    artifact = (filename: string): Artifact => ({
+      kind: 'SAAR',
+      filename,
+      sha256: '',
+      path: `x/${filename}`,
+      storedAt: '2026-12-02T00:00:00.000Z'
+    });
+  const zipSha = await sha256Bytes(zip);
+  const older: SaarRequest = {
+      ...request('req-1', 'Rivera', 'Ana', ana.email, [
+        copy('01.pdf', '1'.repeat(64), ['requester', 'securityManager', 'supervisor'])
+      ]),
+      stage: 'isso'
+    },
+    alreadyFiled: SaarRequest = {
+      ...request('req-2', 'Rivera', 'Ana', ana.email, [
+        {...copy('01.pdf', pdfSha, ['requester']), evidence: 'First.pdf.zip'}
+      ]),
+      stage: 'securityManager'
+    };
+  for (const [open, hint] of [
+    [
+      older,
+      /older than copy 01 .*It was not added\. RAPTOR checks it again each time SAAR Requests opens; this message stops once the request is complete or closed\.$/
+    ],
+    [
+      alreadyFiled,
+      /already copy 01\.pdf of the request, filed as First\.pdf\.zip\. RAPTOR checks it again each time SAAR Requests opens; this message stops once the request is complete or closed\.$/
+    ]
+  ] as const) {
+    const users = [user('u-1', 'Rivera', 'Ana', ana.email, [{...artifact('Rivera_Ana_SAAR.pdf.zip'), sha256: zipSha}])];
+    let requests: readonly SaarRequest[] = [open];
+    for (const run of [1, 2]) {
+      const sent: string[] = [];
+      const result = await linkIngestedSaars({
+        send: async action => {
+          sent.push(action);
+          return new Response('{}');
+        },
+        requests,
+        users,
+        systemId: 'sys',
+        templates,
+        readEvidence: async () => zip,
+        now: () => new Date(started),
+        actor,
+        save: async () => undefined
+      });
+      assert.deepEqual(sent, [], `run ${run}: nothing is stored`);
+      assert.deepEqual(result.linked, []);
+      assert.equal(result.skipped.length, 1, `run ${run}`);
+      assert.match(elementAt(result.skipped, 0), hint);
+      assert.deepEqual(result.requests, [open], 'the request is unchanged');
+      requests = result.requests;
+    }
+    const complete = {...open, stage: 'complete' as const};
+    assert.deepEqual(ingestedSaarCandidates([complete], users, 'sys'), [], 'and it stops once the request is complete');
+  }
 });
