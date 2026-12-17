@@ -163,7 +163,7 @@ test('a batch of received SAARs is read for review; repeats, open requests and u
   );
   assert.equal(elementAt(rows, 1).received?.formOrganization, 'Partner Division');
   assert.match(elementAt(rows, 2).problem!, /rivera\.pdf in this batch is already for ana\.rivera@example\.test/);
-  assert.match(elementAt(rows, 3).problem!, /already has an open SAAR request\. Use Add Returned SAARs/);
+  assert.match(elementAt(rows, 3).problem!, /already has an open SAAR request\. Use Add Signed Copies for this file\./);
   assert.ok(elementAt(rows, 4).problem, 'an unreadable file says why');
   await assert.rejects(
     readReceivedSaarBatch(
@@ -433,7 +433,7 @@ test('SAAR Requests takes several received SAARs at once and offers one account-
   const list = readSource(new URL('../app/components/SaarRequests.tsx', import.meta.url), 'utf8');
   assert.match(
     list,
-    /aria-label="Start from Received SAAR" disabled=\{busy\|\|!templates\} multiple hidden onChange=\{event=>pickReceivedFiles\(event\.target\.files\)\}/
+    /aria-label="Start from Signed SAARs" disabled=\{busy\|\|!templates\} multiple hidden onChange=\{event=>pickReceivedFiles\(event\.target\.files\)\}/
   );
   assert.match(
     list,

@@ -651,7 +651,7 @@ export default function Home() {
     [folderNames, setFolderNames] = useState<Record<string, string>>({}),
     [syncText, setSyncText] = useState<SyncButtonLabel>('Sync'),
     [hydrated, setHydrated] = useState(false);
-  // Only the Add User or user window opened by File Completed SAAR returns to SAAR Requests; closing it any other way forgets that.
+  // Only the Add User or user window opened by File on User Record / Add User and File SAAR returns to SAAR Requests; closing it any other way forgets that.
   const [saarReturnModal, setSaarReturnModal] = useState(modal);
   if (saarReturnModal !== modal) {
     setSaarReturnModal(modal);
@@ -7043,7 +7043,7 @@ export default function Home() {
       }
       setSessionMessage(
         accessMode === 'full' && root
-          ? 'Log Off started. You may close this window; R.A.P.T.O.R. will finish the Commit in the system tray.'
+          ? 'Log Off started. Keep this window open until it says Log Off is complete. If you close it sooner, anything not yet published stays in the local copy on this computer for the next Full Access session.'
           : 'Log Off started. You may close this window; R.A.P.T.O.R. will finish closing in the system tray.'
       );
       setSessionState('logged-off');
@@ -7880,7 +7880,13 @@ export default function Home() {
           closeDisabled={restoreSaving}
           backdropClassName={modal === 'evidence' ? 'evidence-backdrop' : ''}
           contentClassName={
-            modal === 'evidence' ? 'evidence-modal' : modal === 'renamer' ? 'evidence-modal renamer-modal' : ''
+            modal === 'evidence'
+              ? 'evidence-modal'
+              : modal === 'renamer'
+                ? 'evidence-modal renamer-modal'
+                : modal === 'saar-requests'
+                  ? 'saar-modal'
+                  : ''
           }
         >
           {system && (

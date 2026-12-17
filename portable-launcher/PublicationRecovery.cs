@@ -243,6 +243,7 @@ internal sealed partial class PortableStorage
                 if (
                     IsReworkStorageDirectory(name)
                     || IsCompleteStorageDirectory(name)
+                    || IsNewSaarsDirectory(name)
                     || String.Equals(folder.Path, incoming, StringComparison.OrdinalIgnoreCase)
                 )
                     continue;
@@ -306,6 +307,17 @@ internal sealed partial class PortableStorage
                     { "publicationSourceDestination", pair.Key },
                     { "pending", false },
                 };
+                // Sizes and times for local reads only when the Complete copy holds the published bytes; the local
+                // copy is hashed again before its size and time are recorded.
+                if (
+                    !String.IsNullOrWhiteSpace(recoveredComplete)
+                    && String.Equals(
+                        Convert.ToString(receipt["sha256"], CultureInfo.InvariantCulture),
+                        sharedHash,
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
+                    RecordCommittedCopyReceipt(receipt, recoveredComplete, recoveredShared, sharedHash);
                 var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 if (item.ContainsKey("aliases"))
                     foreach (object value in ObjectArray(item["aliases"]))
@@ -440,7 +452,7 @@ internal sealed partial class PortableStorage
                     break;
                 if (entry.IsDirectory)
                 {
-                    if (!entry.IsReparsePoint)
+                    if (!entry.IsReparsePoint && !IsNewSaarsDirectory(Path.GetFileName(entry.Path)))
                         queue.Enqueue(entry.Path);
                     continue;
                 }
@@ -770,7 +782,8 @@ internal sealed partial class PortableStorage
             )
             {
                 string name = Path.GetFileName(directory);
-                if (IsReworkStorageDirectory(name) || IsCompleteStorageDirectory(name))
+                // A SAAR waiting in New SAARs is never published as evidence.
+                if (IsReworkStorageDirectory(name) || IsCompleteStorageDirectory(name) || IsNewSaarsDirectory(name))
                     continue;
                 string candidate = Path.Combine(directory, filename);
                 if (File.Exists(candidate) && !candidates.Contains(candidate, StringComparer.OrdinalIgnoreCase))
@@ -847,13 +860,14 @@ internal sealed partial class PortableStorage
     )
     {
         Dictionary<string, object> mapped;
+        // The recorded path or the map entry may name a New SAARs file; that is never a Commit source.
         if (!records.TryGetValue(zipCanonical, out mapped) && !records.TryGetValue(lookup, out mapped))
-            return SafeRelativePath(root, lookup);
+            return OutsideNewSaars(root, SafeRelativePath(root, lookup));
         string candidate = SafeRelativePath(root, Convert.ToString(mapped["localPath"], CultureInfo.InvariantCulture));
         return
             Convert.ToBoolean(mapped["pending"], CultureInfo.InvariantCulture)
             || !IsFinalCompleteLocalEvidencePath(root, candidate)
-            ? candidate
+            ? OutsideNewSaars(root, candidate)
             : null;
     }
 

@@ -11,7 +11,7 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 
-internal static class PortableStorageTests
+internal static partial class PortableStorageTests
 {
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 100 * 1024 * 1024 };
 
@@ -4719,6 +4719,320 @@ internal static class PortableStorageTests
     }
 
     // R.A.P.T.O.R. keeps one information system. A workstation from before that may list several mapped folders.
+    // Writes one valid audit entry after previous, the way the launcher would, straight into its daily file.
+    private static Dictionary<string, object> WriteSyntheticAuditEntry(
+        string auditDirectory,
+        Dictionary<string, object> previous,
+        DateTime instantUtc,
+        string action
+    )
+    {
+        MethodInfo entryHash = typeof(PortableStorage).GetMethod(
+            "AuditEntryHash",
+            BindingFlags.NonPublic | BindingFlags.Static
+        );
+        long sequence = previous == null ? 1 : Convert.ToInt64(previous["sequence"]) + 1;
+        string previousHash = previous == null ? new string('0', 64) : Convert.ToString(previous["entryHash"]),
+            timestamp = instantUtc.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
+        var entry = new Dictionary<string, object>
+        {
+            { "version", 1 },
+            { "sequence", sequence },
+            { "timestampUtc", timestamp },
+            { "actor", "DOMAIN\\audit-tester" },
+            { "action", action },
+            { "previousHash", previousHash },
+            {
+                "entryHash",
+                (string)
+                    entryHash.Invoke(
+                        null,
+                        new object[] { 1, sequence, timestamp, "DOMAIN\\audit-tester", action, previousHash }
+                    )
+            },
+        };
+        File.AppendAllText(
+            Path.Combine(
+                auditDirectory,
+                "audit-" + instantUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".jsonl"
+            ),
+            Json.Serialize(entry) + "\n",
+            new UTF8Encoding(false)
+        );
+        return entry;
+    }
+
+    private static Dictionary<string, object> LastAuditEntry(string auditDirectory)
+    {
+        string newest = Directory
+            .EnumerateFiles(auditDirectory, "audit-*.jsonl")
+            .OrderBy(Path.GetFileName, StringComparer.Ordinal)
+            .Last();
+        return (Dictionary<string, object>)Json.DeserializeObject(File.ReadAllLines(newest, Encoding.UTF8).Last());
+    }
+
+    // An append lists the audit folder once and reads only the newest daily file; older days' files are remembered in
+    // the local checkpoint. A change to an older file is still caught by complete verification (Verify, the viewer, and
+    // automatically once the last complete check is 7 days old). Reads never write the shared anchor log.
+    private static void RunAuditNewestFileCheckpoint(string parent)
+    {
+        string folder = Path.Combine(parent, "audit-newest-file"),
+            cache = Path.Combine(parent, "audit-newest-file-cache", "mappings.json"),
+            auditDirectory = Path.Combine(folder, "System", "Audit Logs"),
+            anchorPath = Path.Combine(auditDirectory, "head-anchors.jsonl");
+        Directory.CreateDirectory(auditDirectory);
+        Directory.CreateDirectory(Path.GetDirectoryName(cache));
+        Dictionary<string, object> previous = null;
+        for (int day = 1; day <= 3; day++)
+        {
+            for (int index = 1; index <= 2; index++)
+            {
+                string action = String.Format(CultureInfo.InvariantCulture, "OLD ACTION {0}{1}", day, index);
+                previous = WriteSyntheticAuditEntry(
+                    auditDirectory,
+                    previous,
+                    new DateTime(2020, 1, day, 9, index, 0, DateTimeKind.Utc),
+                    action
+                );
+            }
+        }
+        string olderFile = Path.Combine(auditDirectory, "audit-2020-01-02.jsonl");
+        using (var storage = new PortableStorage("DOMAIN\\audit-tester", cache))
+        {
+            storage.Map("audit-newest", folder);
+            Assert(
+                storage.ReadAuditLogs("audit-newest").Contains("\"entries\":6") && !File.Exists(anchorPath),
+                "Viewing the audit log verifies the chain but never creates the shared anchor log."
+            );
+            storage.AppendAudit("audit-newest", "FIRST TODAY");
+            Assert(File.Exists(anchorPath), "The first append writes the shared anchor log.");
+            string todayName = Path.GetFileName(
+                Directory
+                    .EnumerateFiles(auditDirectory, "audit-*.jsonl")
+                    .OrderBy(Path.GetFileName, StringComparer.Ordinal)
+                    .Last()
+            );
+            var probes = new List<string>();
+            PortableStorage.AuditShareProbeForTests = delegate(string probe)
+            {
+                lock (probes)
+                    probes.Add(probe);
+            };
+            try
+            {
+                storage.AppendAudit("audit-newest", "SECOND TODAY");
+            }
+            finally
+            {
+                PortableStorage.AuditShareProbeForTests = null;
+            }
+            string[] listings = probes.Where(probe => probe.StartsWith("list:", StringComparison.Ordinal)).ToArray(),
+                statted = probes
+                    .Where(probe => probe.StartsWith("stat:", StringComparison.Ordinal))
+                    .Select(probe => probe.Substring(5))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+            Assert(
+                listings.Length == 1 && statted.Length == 1 && statted[0] == todayName,
+                "An append lists the audit folder once and reads only today's file from the share. Share reads: "
+                    + String.Join(", ", probes.ToArray())
+            );
+
+            // Entries written without an anchor (a session that stopped before its anchor) leave the anchor log behind.
+            // Every read path still verifies, but only the next append writes the catching-up anchor.
+            WriteSyntheticAuditEntry(
+                auditDirectory,
+                LastAuditEntry(auditDirectory),
+                DateTimeOffset
+                    .Parse(
+                        Convert.ToString(LastAuditEntry(auditDirectory)["timestampUtc"]),
+                        CultureInfo.InvariantCulture
+                    )
+                    .UtcDateTime.AddTicks(1),
+                "WRITTEN WITHOUT ANCHOR"
+            );
+            byte[] anchorsBefore = File.ReadAllBytes(anchorPath);
+            Assert(
+                storage.ReadAuditLogs("audit-newest").Contains("\"healthy\":true")
+                    && storage.ReadOperators("audit-newest").Contains("\"auditEntries\":9")
+                    && storage.VerifyAuditLogs("audit-newest").Contains("\"entries\":9")
+                    && storage.ReadLastLogon("audit-newest").Length > 0
+                    && File.ReadAllBytes(anchorPath).SequenceEqual(anchorsBefore),
+                "Verify, the audit viewer, the operator list, and last logon must not write the shared anchor log."
+            );
+            // The anchored head is among the newest entries the complete verification just read, so confirming it needs
+            // no second listing and scan of the whole history.
+            probes.Clear();
+            PortableStorage.AuditShareProbeForTests = delegate(string probe)
+            {
+                lock (probes)
+                    probes.Add(probe);
+            };
+            try
+            {
+                storage.VerifyAuditLogs("audit-newest");
+            }
+            finally
+            {
+                PortableStorage.AuditShareProbeForTests = null;
+            }
+            Assert(
+                probes.Count(probe => probe.StartsWith("list:", StringComparison.Ordinal)) == 1,
+                "Verify with a lagging anchor log lists the audit folder once. Share reads: "
+                    + String.Join(", ", probes.ToArray())
+            );
+            storage.AppendAudit("audit-newest", "THIRD TODAY");
+            Assert(
+                File.ReadAllBytes(anchorPath).Length > anchorsBefore.Length
+                    && storage.VerifyAuditLogs("audit-newest").Contains("\"anchoredEntries\":10"),
+                "The next append brings the anchor log up to date."
+            );
+
+            // An older day's file changed without changing its length or time is never re-read by an append, but every
+            // complete verification refuses it.
+            byte[] intactOlder = File.ReadAllBytes(olderFile);
+            DateTime olderTime = File.GetLastWriteTimeUtc(olderFile);
+            File.WriteAllText(
+                olderFile,
+                Encoding.UTF8.GetString(intactOlder).Replace("OLD ACTION 21", "OLD ACTION 29"),
+                new UTF8Encoding(false)
+            );
+            File.SetLastWriteTimeUtc(olderFile, olderTime);
+            Assert(
+                File.ReadAllBytes(olderFile).Length == intactOlder.Length
+                    && !File.ReadAllBytes(olderFile).SequenceEqual(intactOlder),
+                "The tampered older file keeps its length."
+            );
+            foreach (string check in new[] { "verify", "view" })
+            {
+                bool refused = false;
+                try
+                {
+                    if (check == "verify")
+                        storage.VerifyAuditLogs("audit-newest");
+                    else
+                        storage.ReadAuditLogs("audit-newest");
+                }
+                catch (InvalidDataException)
+                {
+                    refused = true;
+                }
+                Assert(refused, "A complete verification (" + check + ") must refuse a changed older audit file.");
+            }
+
+            // Positive control for the 7-day gate: while the last complete verification is recent, an append with the
+            // tampered older file in place still reuses the checkpoint and reads only today's file.
+            probes.Clear();
+            PortableStorage.AuditShareProbeForTests = delegate(string probe)
+            {
+                lock (probes)
+                    probes.Add(probe);
+            };
+            try
+            {
+                storage.AppendAudit("audit-newest", "WITHIN THE WEEK");
+            }
+            finally
+            {
+                PortableStorage.AuditShareProbeForTests = null;
+            }
+            string[] recentStats = probes
+                .Where(probe => probe.StartsWith("stat:", StringComparison.Ordinal))
+                .Select(probe => probe.Substring(5))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            Assert(
+                probes.Count(probe => probe.StartsWith("list:", StringComparison.Ordinal)) == 1
+                    && recentStats.Length == 1
+                    && recentStats[0] == todayName,
+                "Within 7 days of a complete verification an append reuses the checkpoint. Share reads: "
+                    + String.Join(", ", probes.ToArray())
+            );
+
+            // Once the last complete verification is 7 days old, the next append verifies the whole chain first.
+            string checkpointPath = Directory
+                .EnumerateFiles(Path.GetDirectoryName(cache), "verified-audit-head.cache", SearchOption.AllDirectories)
+                .Single();
+            byte[] entropy = (byte[])
+                typeof(PortableStorage)
+                    .GetMethod("AuditCheckpointEntropy", BindingFlags.NonPublic | BindingFlags.Static)
+                    .Invoke(null, null);
+            var envelope =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        Encoding.UTF8.GetString(
+                            ProtectedData.Unprotect(
+                                File.ReadAllBytes(checkpointPath),
+                                entropy,
+                                DataProtectionScope.CurrentUser
+                            )
+                        )
+                    );
+            envelope["fullVerifiedAtUtc"] = DateTime.UtcNow.AddDays(-8).ToString("o", CultureInfo.InvariantCulture);
+            File.WriteAllBytes(
+                checkpointPath,
+                ProtectedData.Protect(
+                    Encoding.UTF8.GetBytes(Json.Serialize(envelope)),
+                    entropy,
+                    DataProtectionScope.CurrentUser
+                )
+            );
+            bool weeklyRefused = false;
+            try
+            {
+                storage.AppendAudit("audit-newest", "AFTER A WEEK");
+            }
+            catch (InvalidDataException)
+            {
+                weeklyRefused = true;
+            }
+            Assert(
+                weeklyRefused,
+                "When the last complete verification is 7 days old, an append verifies the whole chain and refuses a changed older file."
+            );
+            File.WriteAllBytes(olderFile, intactOlder);
+            File.SetLastWriteTimeUtc(olderFile, olderTime);
+            storage.AppendAudit("audit-newest", "AFTER RESTORE");
+            Assert(
+                storage.VerifyAuditLogs("audit-newest").Contains("\"entries\":12"),
+                "With the older file restored, appends continue and a complete verification passes."
+            );
+
+            // Reading today's file length and time after the entries are written can fail on a flaky share. The entries
+            // are already on disk, so the append still succeeds and writes its anchor; failing it would invite a retry
+            // that writes the same action twice.
+            int todayStats = 0;
+            PortableStorage.AuditShareProbeForTests = delegate(string probe)
+            {
+                if (probe == "stat:" + todayName && ++todayStats == 2)
+                    throw new IOException("Simulated share error reading the audit file after the append.");
+            };
+            try
+            {
+                storage.AppendAudit("audit-newest", "STAT FAILS AFTER WRITE");
+            }
+            finally
+            {
+                PortableStorage.AuditShareProbeForTests = null;
+            }
+            string verifiedAfterStatFailure = storage.VerifyAuditLogs("audit-newest");
+            Assert(
+                todayStats == 2
+                    && File.ReadAllLines(Path.Combine(auditDirectory, todayName), Encoding.UTF8)
+                        .Count(line => line.Contains("STAT FAILS AFTER WRITE")) == 1
+                    && verifiedAfterStatFailure.Contains("\"entries\":13")
+                    && verifiedAfterStatFailure.Contains("\"anchoredEntries\":13"),
+                "A failed read of the audit file after a successful append must not fail the append. Result: "
+                    + verifiedAfterStatFailure
+            );
+            storage.AppendAudit("audit-newest", "AFTER STAT FAILURE");
+            Assert(
+                storage.VerifyAuditLogs("audit-newest").Contains("\"entries\":14"),
+                "Appends continue after a failed read of the audit file."
+            );
+        }
+    }
+
     private static void RunSingleSystemMappingCache(string parent)
     {
         string first = Path.Combine(parent, "single-system-first"),
@@ -8267,12 +8581,17 @@ internal static class PortableStorageTests
         RunSaarCleanupAfterCommit(Path.GetDirectoryName(root));
         RunSaarCopiesLocal(Path.GetDirectoryName(root));
         RunCommitCompletionReceiptTwoItems(Path.GetDirectoryName(root));
+        RunCommittedEvidenceLocalRead(Path.GetDirectoryName(root));
+        RunCommittedEvidenceReceiptChecksLocalBytes(Path.GetDirectoryName(root));
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));
         RunOutlookIntakeSameName(Path.GetDirectoryName(root));
         RunPublicationRecovery(Path.GetDirectoryName(root));
         RunSingleSystemMappingCache(Path.GetDirectoryName(root));
+        RunAuditNewestFileCheckpoint(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
+        RunNewSaarsFolder(Path.GetDirectoryName(root));
+        RunNewSaarRoutes(Path.GetDirectoryName(root));
         string compatibilityRoot = Path.Combine(root, "write-compatibility"),
             compatibilityCache = Path.Combine(root, "write-compatibility-mappings.json");
         Directory.CreateDirectory(compatibilityRoot);
@@ -12952,6 +13271,13 @@ internal static class PortableStorageTests
                         "A recovered receipt must name the Complete copy it found; got: "
                             + (recovered == null ? "no record" : Convert.ToString(recovered["localPath"]))
                     );
+                    Assert(
+                        recovered.ContainsKey("localLength")
+                            && recovered.ContainsKey("localLastWriteUtcTicks")
+                            && recovered.ContainsKey("sharedLength")
+                            && recovered.ContainsKey("sharedLastWriteUtcTicks"),
+                        "A receipt rebuilt by recovery from a verified Complete copy must record both copies' sizes and times."
+                    );
                     string compressed = storage.CompressEvidence(systemId, canonical);
                     Assert(
                         compressed.Contains("\"alreadyCompleted\":true") && File.Exists(completeZip),
@@ -13093,6 +13419,258 @@ internal static class PortableStorageTests
                         + (localPath ?? "no record")
                 );
             }
+        }
+    }
+
+    // A committed Document is read from the verified '<Org> Complete' copy Commit left, with no read of the system
+    // folder file's contents. Any doubt about that copy (changed bytes, receipt hash mismatch, missing copy, a changed
+    // system-folder file, a receipt without sizes and times, or a Read-Only session) reads the system folder as before.
+    private static void RunCommittedEvidenceLocalRead(string parent)
+    {
+        const string name = "Doe_Jane_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf";
+        byte[] pdf = Encoding.ASCII.GetBytes(
+            "%PDF-1.4\n% committed local read\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+        );
+        string canonical = "Organizations/GOV/GOV DoD Cyber Cert/" + name,
+            relative = canonical + ".zip",
+            systemId = "committed-local-read",
+            shared;
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, systemId, out shared))
+        {
+            string organizationRoot = Path.Combine(storage.LocalWorkspacePath(systemId), "Organizations", "GOV"),
+                completeZip = Path.Combine(organizationRoot, "GOV Complete", name + ".zip"),
+                sharedZip = Path.Combine(shared, relative.Replace('/', Path.DirectorySeparatorChar));
+            File.WriteAllBytes(Path.Combine(organizationRoot, name), pdf);
+            storage.OrganizeEvidence(systemId, "Organizations/GOV/" + name, "DoD Cyber Cert");
+            storage.CompressEvidence(systemId, canonical);
+            string zipSha256 = Sha256(File.ReadAllBytes(LocalEvidenceFile(storage, systemId, relative)));
+            storage.PublishWorkspace(
+                systemId,
+                ChangedEvidenceRequest(
+                    new Dictionary<string, object>
+                    {
+                        { "kind", "DoD Cyber Cert" },
+                        { "filename", name + ".zip" },
+                        { "path", relative },
+                        { "sha256", zipSha256 },
+                    }
+                )
+            );
+            byte[] committed = File.ReadAllBytes(sharedZip);
+            DateTime sharedTime = File.GetLastWriteTimeUtc(sharedZip);
+            Assert(
+                File.Exists(completeZip) && File.ReadAllBytes(completeZip).SequenceEqual(committed),
+                "The committed-read fixture needs the same bytes in Complete and in the system folder."
+            );
+            Func<string> lockedRead = () =>
+            {
+                // No other handle may read the system-folder file while it is open this way.
+                using (new FileStream(sharedZip, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    try
+                    {
+                        byte[] read = storage.ReadRelativeFile(systemId, relative);
+                        string exists = storage.EvidenceExists(systemId, relative),
+                            status = storage.VerifyStoredEvidence(
+                                systemId,
+                                "GOV",
+                                "DoD Cyber Cert",
+                                name + ".zip",
+                                zipSha256
+                            ),
+                            pdfStatus = storage.VerifyStoredEvidencePdf(
+                                systemId,
+                                "GOV",
+                                "DoD Cyber Cert",
+                                name + ".zip",
+                                Sha256(pdf)
+                            );
+                        if (!read.SequenceEqual(committed))
+                            return "the bytes read differ from the committed bytes";
+                        if (!exists.Contains("\"exists\":true"))
+                            return "evidence-exists said " + exists;
+                        if (!status.Contains("\"stored\":true"))
+                            return "evidence-status said " + status;
+                        if (!pdfStatus.Contains("\"stored\":true"))
+                            return "evidence-pdf-status said " + pdfStatus;
+                        return null;
+                    }
+                    catch (Exception error)
+                    {
+                        return error.GetType().Name + ": " + error.Message;
+                    }
+                }
+            };
+            string failure = lockedRead();
+            Assert(
+                failure == null,
+                "A committed Document must be read from its verified local copy with no read of the system folder; got "
+                    + failure
+            );
+            Assert(
+                String.Equals(
+                    storage.EvidenceLocation(systemId, relative),
+                    Path.GetFullPath(sharedZip),
+                    StringComparison.OrdinalIgnoreCase
+                ),
+                "Open file location must keep showing the system-folder file."
+            );
+            File.SetLastWriteTimeUtc(completeZip, DateTime.UtcNow.AddHours(1));
+            failure = lockedRead();
+            Assert(
+                failure == null,
+                "A local copy whose time changed but whose bytes still match must be hashed again and used; got " + failure
+            );
+
+            byte[] tampered = (byte[])committed.Clone();
+            tampered[tampered.Length / 2] ^= 0x5A;
+            File.WriteAllBytes(completeZip, tampered);
+            Assert(
+                storage.ReadRelativeFile(systemId, relative).SequenceEqual(committed),
+                "A local copy whose bytes changed must not be served; the system-folder file must be read."
+            );
+            File.WriteAllBytes(completeZip, committed);
+
+            byte[] changedShared = (byte[])committed.Clone();
+            changedShared[changedShared.Length / 3] ^= 0x33;
+            File.WriteAllBytes(sharedZip, changedShared);
+            Assert(
+                storage.ReadRelativeFile(systemId, relative).SequenceEqual(changedShared),
+                "A later change to the system-folder file must be read from there, never hidden by the local copy."
+            );
+            // From here the system-folder file holds other bytes under the size and time Commit recorded, so each
+            // read shows which copy was used.
+            File.SetLastWriteTimeUtc(sharedZip, sharedTime);
+            Assert(
+                storage.ReadRelativeFile(systemId, relative).SequenceEqual(committed),
+                "Control: with a matching receipt the committed local copy must be used."
+            );
+
+            MethodInfo readMap = typeof(PortableStorage).GetMethod(
+                    "ReadLocalEvidenceMap",
+                    BindingFlags.Instance | BindingFlags.NonPublic
+                ),
+                writeMap = typeof(PortableStorage).GetMethod(
+                    "WriteLocalEvidenceMap",
+                    BindingFlags.Instance | BindingFlags.NonPublic
+                );
+            Func<Action<Dictionary<string, object>>, byte[]> readWithEntry = change =>
+            {
+                var records =
+                    (Dictionary<string, Dictionary<string, object>>)readMap.Invoke(storage, new object[] { systemId });
+                var saved = new Dictionary<string, object>(records[relative]);
+                change(records[relative]);
+                writeMap.Invoke(storage, new object[] { systemId, records });
+                try
+                {
+                    return storage.ReadRelativeFile(systemId, relative);
+                }
+                finally
+                {
+                    records[relative] = saved;
+                    writeMap.Invoke(storage, new object[] { systemId, records });
+                }
+            };
+            Assert(
+                readWithEntry(entry => entry["publishedSha256"] = new string('a', 64)).SequenceEqual(changedShared),
+                "A receipt whose local hash differs from the published hash must read the system folder."
+            );
+            Assert(
+                readWithEntry(entry => entry.Remove("sharedLastWriteUtcTicks")).SequenceEqual(changedShared),
+                "A receipt without the system-folder size and time must read the system folder."
+            );
+            string aside = completeZip + ".aside";
+            File.Move(completeZip, aside);
+            Assert(
+                storage.ReadRelativeFile(systemId, relative).SequenceEqual(changedShared),
+                "A missing local copy must read the system folder."
+            );
+            File.Move(aside, completeZip);
+
+            using (
+                var readOnly = new PortableStorage(
+                    "DOMAIN\\" + systemId,
+                    Path.Combine(parent, systemId, "mappings.json")
+                )
+            )
+            {
+                readOnly.MapReadOnly(systemId, shared);
+                Assert(
+                    readOnly.ReadRelativeFile(systemId, relative).SequenceEqual(changedShared),
+                    "A Read-Only session must keep reading committed Documents from the system folder."
+                );
+            }
+        }
+    }
+
+    // A Complete copy changed between the shared copy and Commit completion (same size, other bytes) must not be
+    // pinned by the receipt: its size and time are left out, so reads hash it again and use the system folder.
+    private static void RunCommittedEvidenceReceiptChecksLocalBytes(string parent)
+    {
+        const string name = "Doe_Jane_(GOV)_DoD_Cyber_Cert_03JAN2026.pdf";
+        byte[] pdf = Encoding.ASCII.GetBytes(
+            "%PDF-1.4\n% committed receipt local bytes\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+        );
+        string canonical = "Organizations/GOV/GOV DoD Cyber Cert/" + name,
+            relative = canonical + ".zip",
+            systemId = "committed-receipt-local-bytes",
+            shared;
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, systemId, out shared))
+        {
+            string organizationRoot = Path.Combine(storage.LocalWorkspacePath(systemId), "Organizations", "GOV"),
+                sharedZip = Path.Combine(shared, relative.Replace('/', Path.DirectorySeparatorChar));
+            File.WriteAllBytes(Path.Combine(organizationRoot, name), pdf);
+            storage.OrganizeEvidence(systemId, "Organizations/GOV/" + name, "DoD Cyber Cert");
+            storage.CompressEvidence(systemId, canonical);
+            string zipSha256 = Sha256(File.ReadAllBytes(LocalEvidenceFile(storage, systemId, relative)));
+            PortableStorage.BeforeCommittedCopyReceiptForTests = path =>
+            {
+                byte[] bytes = File.ReadAllBytes(path);
+                bytes[bytes.Length / 2] ^= 0x5A;
+                File.WriteAllBytes(path, bytes);
+            };
+            try
+            {
+                storage.PublishWorkspace(
+                    systemId,
+                    ChangedEvidenceRequest(
+                        new Dictionary<string, object>
+                        {
+                            { "kind", "DoD Cyber Cert" },
+                            { "filename", name + ".zip" },
+                            { "path", relative },
+                            { "sha256", zipSha256 },
+                        }
+                    )
+                );
+            }
+            finally
+            {
+                PortableStorage.BeforeCommittedCopyReceiptForTests = null;
+            }
+            byte[] committed = File.ReadAllBytes(sharedZip);
+            string completeZip = Path.Combine(organizationRoot, "GOV Complete", name + ".zip");
+            Assert(
+                File.Exists(completeZip)
+                    && File.ReadAllBytes(completeZip).Length == committed.Length
+                    && !File.ReadAllBytes(completeZip).SequenceEqual(committed),
+                "The fixture needs a same-size Complete copy whose bytes differ from the published bytes."
+            );
+            Dictionary<string, object> receipt = LocalEvidenceRecord(storage, systemId, relative);
+            Assert(
+                receipt != null
+                    && !Convert.ToBoolean(receipt["pending"])
+                    && !receipt.ContainsKey("localLength")
+                    && !receipt.ContainsKey("localLastWriteUtcTicks"),
+                "A receipt must not record the size and time of a Complete copy that no longer holds the published bytes."
+            );
+            Assert(
+                storage.ReadRelativeFile(systemId, relative).SequenceEqual(committed)
+                    && storage
+                        .VerifyStoredEvidence(systemId, "GOV", "DoD Cyber Cert", name + ".zip", zipSha256)
+                        .Contains("\"stored\":true"),
+                "A Complete copy changed before Commit completion must not be served; the system folder must be read."
+            );
         }
     }
 

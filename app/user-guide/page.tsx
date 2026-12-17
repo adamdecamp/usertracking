@@ -249,9 +249,15 @@ export default function Guide() {
             bottom of <b>Manage Organizations</b>.
           </li>
           <li>
-            Choose a position: <b>Program Manager</b>, <b>CPSO/FSO/GSSO</b>, <b>ISSM</b>, <b>ISSO</b>, or{' '}
-            <b>System Administrator</b>. Choose <b>Other</b> to enter a position of your own; it is then offered for
-            every organization in this system.
+            Choose a position: <b>Program Manager</b>, <b>CPSO/FSO/GSSO</b>, <b>ISSM</b>, <b>ISSO</b>,{' '}
+            <b>System Administrator</b>, <b>Distro List</b>, or <b>GRP Email</b>. Choose <b>Other</b> to enter a
+            position of your own; it is then offered for every organization in this system.
+          </li>
+          <li>
+            Record an organization&apos;s distribution list or group mailbox as a contact with the position{' '}
+            <b>Distro List</b> or <b>GRP Email</b>, so SAAR drafts can be addressed to it. These contacts, and those
+            with a custom position that names a shared mailbox (such as Distribution List or Group Mailbox), are not
+            offered for <b>CC</b> on an email about one user.
           </li>
           <li>
             Enter the contact&apos;s name, then choose <b>Email</b> or <b>Phone</b> and enter the address or number. Use{' '}
@@ -395,7 +401,16 @@ export default function Guide() {
         <p>
           User Administration &gt; <b>SAAR Requests</b> tracks each DD 2875 from the first signature until it is filed.
           Full Access starts, sends and closes requests; Read-Only Access sees the list. Signers sign in their own PDF
-          reader with their CAC; R.A.P.T.O.R. never signs.
+          reader with their CAC; R.A.P.T.O.R. never signs. Each request shows the signature it waits on and its{' '}
+          <b>Days at Stage</b>. <b>Follow Up</b> appears once an email for that signature has had no reply for three
+          days. When another organization creates the account, the request waits for that organization to return the
+          completed SAAR.
+        </p>
+        <p>
+          Beside each SAAR <b>To</b> or <b>Account Creator Email</b> field, <b>Organization contacts</b> lists that
+          organization&apos;s group emails, distribution lists and other contacts with an email address; choosing one
+          fills in the field, which you can still edit. The list is not shown for an organization with no contact email
+          addresses or group emails.
         </p>
         <ol>
           <li>
@@ -405,38 +420,55 @@ export default function Guide() {
             add each blank, give it a label, and use <b>Make Default</b> on the one new requests should attach.
             Returned, received and filed SAARs on any stored form are recognized and read with that form&apos;s fields,
             so keep the old form stored while old-format requests are still coming in. <b>Replace</b> on a form fixes
-            its file or fields; copies already added keep the stages recorded for them.
+            its file or fields; copies already added keep the stages recorded for them. Until a form is set up, SAAR
+            Requests can start requests but cannot read signed SAARs or draft any SAAR email.
           </li>
           <li>
-            <b>Start requests from received SAARs.</b> Choose <b>Start from Received SAAR</b> and pick one or more
-            signed PDFs. With several, a review table shows one row per SAAR: check the organization, MIL/CIV/CTR,
-            access, and who creates the account (set it for every row at once if they match), then start them. Repeats,
-            people who already have an open request, and unreadable files are left out with the reason.
+            <b>Start a request.</b> Choose <b>Start SAAR Request</b>, pick the person&apos;s <b>User Record</b> (or{' '}
+            <b>New person (no user record)</b>), and say who creates the account. For a delegated organization, the{' '}
+            <b>Account Creator Email</b> is where its Part IV email goes. A new request waits on the requester&apos;s
+            signature.
           </li>
           <li>
-            <b>Send for account creation.</b> Once every approval is signed, <b>Send for Account Creation</b> groups the
-            requests by who creates the account: your System Administrator contact, or the delegated organization&apos;s
-            return address. Each group is one Outlook draft with its SAARs attached, up to 25 SAARs or about 20 MB per
-            draft so the message stays sendable; a larger group gets more than one draft. Review and send it from
-            Outlook.
+            <b>Start requests from signed SAARs.</b> For SAARs that reached you signed with no request in R.A.P.T.O.R.,
+            choose <b>Start from Signed SAARs</b> and pick one or more PDFs. With several, a review table shows one row
+            per SAAR: check the organization, MIL/CIV/CTR, access, and who creates the account (set it for every row at
+            once if they match), then start them. Repeats, people who already have an open request, and unreadable files
+            are left out with the reason.
           </li>
           <li>
-            <b>Follow up.</b> When no completed SAAR has come back for three days, the same panel offers one follow-up
-            draft per address, listing when each SAAR was first sent.
+            <b>Email each signer.</b> Each open request has a <b>Draft Email</b> button named for the signature it asks
+            for, such as <b>Draft Email for Supervisor / Sponsor signature</b>. It queues an Outlook draft with the form
+            attached; review and send it from Outlook. A second email for the same signature is a <b>Draft Follow-up</b>
+            .
           </li>
           <li>
-            <b>Add the returned SAARs.</b> Choose <b>Add Returned SAARs</b> and pick every completed PDF that came back,
-            up to 50 at a time. Each goes to the open request with the same official email on the form; any that cannot
-            be matched are listed. SAARs that Sync files for the person, including copies from Outlook, are linked
-            automatically, or with <b>Check Filed SAARs</b>.
+            <b>Send for account creation.</b> Once every approval is signed, <b>Ready for Account Creation</b> groups
+            the requests by who creates the account: your System Administrator contact, or the delegated
+            organization&apos;s <b>Account Creator Email</b>. Each group is one Outlook draft with its SAARs attached,
+            up to 25 SAARs or about 20 MB per draft so the message stays sendable; a larger group gets more than one
+            draft. Choose <b>Draft Email</b> beside the group, then review and send it from Outlook.
           </li>
           <li>
-            <b>File and close.</b> When a request shows <b>Ready to close out</b>, choose <b>File Completed SAAR</b>. It
-            opens the user (or Add User for a new person) with the SAAR already chosen; saving returns to SAAR Requests
-            and closes the request. <b>Close Out</b> closes a request whose SAAR was filed another way. Once a request
-            is closed or cancelled, the copies RAPTOR kept while it was in progress are removed from{' '}
-            <code>System\SAAR In Progress</code> by the next Commit after it ends (copies added in the last hour wait
-            for a later Commit); the filed SAAR is the record.
+            <b>Follow up.</b> When no completed SAAR has come back for three days since the last email,{' '}
+            <b>Account Creation Follow-ups</b> offers one follow-up draft per address, listing when each SAAR was first
+            sent.
+          </li>
+          <li>
+            <b>Add the signed copies.</b> Choose <b>Add Signed Copies</b> and pick every signed PDF that came back for
+            an open request, up to 50 at a time. Each goes to the open request with the same official email on the form;
+            the result lists each file under <b>Each file</b>, with the reason for any that could not be matched. To add
+            one copy to a particular request, use <b>Add Signed Copy</b> on that request. SAARs that Sync files for the
+            person, including copies from Outlook, are linked automatically, or with <b>Check Filed SAARs</b>.
+          </li>
+          <li>
+            <b>File and close.</b> When a request shows <b>Ready to close out</b>, choose <b>File on User Record</b>, or{' '}
+            <b>Add User and File SAAR</b> for a new person. It opens the user (or Add User) with the SAAR already
+            chosen; saving returns to SAAR Requests and closes the request. <b>Close Out</b> closes a request whose SAAR
+            was filed another way. Once a request is closed or cancelled, the copies RAPTOR kept while it was in
+            progress are removed from <code>System\SAAR In Progress</code> by the next Commit after it ends (copies
+            added in the last hour wait for a later Commit); the filed SAAR is the record. A cancelled request cannot be
+            reopened.
           </li>
           <li>
             <b>Where copies wait.</b> Each copy you add or start a request from is kept in your local copy, so adding

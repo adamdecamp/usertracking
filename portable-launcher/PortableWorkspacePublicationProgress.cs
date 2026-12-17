@@ -84,6 +84,9 @@ internal sealed partial class PortableStorage
             || String.Equals(phase, "manifest-committed", StringComparison.Ordinal)
         )
             TryDelete(LocalWorkspacePublicationProgressPath(workspaceRoot));
+        // The New SAARs clear and absent-request purge rules need to know a Commit completed (PortableNewSaarHandled.cs).
+        if (String.Equals(phase, "manifest-committed", StringComparison.Ordinal))
+            MarkNewSaarsCommitted(workspaceRoot);
     }
 
     private void AppendPublicationProgress(
