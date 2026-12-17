@@ -2,17 +2,17 @@
 
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {readSaarTemplates, type SaarFormRequest} from '../application/saar-form-setup';
+import {rememberSaarTemplateNames} from '../application/saar-template-names';
 import {ingestedSaarCandidates, linkIngestedSaars, saarRequestUser} from '../application/saar-ingest-link';
 import {readReceivedSaar, startFromReceivedSaar, type ReceivedSaar} from '../application/saar-received';
 import {
   closeSaarRequest,
   completedSaarCopy,
   completedSaarHandoffName,
-  endedSaarRequestIds,
-  removeEndedSaarCopies,
   saarCloseOutEvidence
 } from '../application/saar-closeout';
 import {readSaarCopy} from '../application/saar-routing';
+import type {SaarBatchSaves} from '../application/saar-batch-audit';
 import {addReturnedSaars, maxReturnedSaarBatch, type ReturnedSaarOutcome} from '../application/saar-batch-returns';
 import {
   maxReceivedSaarBatch,
@@ -68,8 +68,13 @@ export type SaarRequestsProps = {
   users: readonly UserRecord[];
   canWrite: boolean;
   actor: string;
-  /** Saves the system's whole request list and records the audit line. */
-  onSave: (requests: SaarRequest[], audit: string) => Promise<void>;
+  /**
+   * Saves the system's whole request list and records the audit line. With deferred, the save stays local and the
+   * audit line goes into deferred, for onAuditBatch to write with the rest of a batch.
+   */
+  onSave: (requests: SaarRequest[], audit: string, deferred?: string[]) => Promise<void>;
+  /** Writes the audit lines a batch gathered, in one write. */
+  onAuditBatch: (lines: string[]) => Promise<void>;
   now?: (() => Date) | undefined;
   newId?: (() => string) | undefined;
   /** Launcher access for routing and returned copies; absent outside the portable launcher. */
@@ -96,6 +101,7 @@ export function SaarRequests({
   canWrite,
   actor,
   onSave,
+  onAuditBatch,
   now = () => new Date(),
   newId = () => crypto.randomUUID(),
   send,
@@ -121,6 +127,11 @@ export function SaarRequests({
       read => {
         if (!active) return;
         const problems = read.problems.map(saarTemplateProblemText);
+        // Sync recognizes a returned blank form by these names without reading the template list itself.
+        rememberSaarTemplateNames(
+          system.id,
+          read.templates.map(template => template.filename)
+        );
         if (read.templates.length) {
           setTemplates({templates: read.templates, defaultId: read.defaultId});
           setTemplateProblems(problems);
@@ -145,16 +156,9 @@ export function SaarRequests({
     };
   }, [system.id, canWrite]);
   const requests = useMemo(() => system.saarRequests ?? [], [system.saarRequests]);
-  // Copies of requests that are no longer open are removed when the list opens and whenever a request ends.
-  const lastRequests = useRef<{system: string; requests: readonly SaarRequest[]}>(undefined);
-  useEffect(() => {
-    const send = latestSend.current,
-      previous = lastRequests.current;
-    lastRequests.current = {system: system.id, requests};
-    if (!send || !canWrite) return;
-    if (previous?.system === system.id && !endedSaarRequestIds(previous.requests, requests).length) return;
-    void removeEndedSaarCopies(send);
-  }, [system.id, canWrite, requests]);
+  // Batches save each row locally and write their audit lines in chunks of ten. The copies of ended requests are
+  // removed by the launcher after a Session Commit publishes the record, never from here.
+  const batchSaves: SaarBatchSaves = {save: onSave, auditBatch: onAuditBatch};
   const [received, setReceived] = useState<ReceivedSaar & {filename: string}>(),
     receivedInput = useRef<HTMLInputElement>(null);
   const returnedInput = useRef<HTMLInputElement>(null),
@@ -176,7 +180,7 @@ export function SaarRequests({
         const result = await addReturnedSaars(send, read, requests, templates, {
           now: () => now().toISOString(),
           actor,
-          onApplied: (next, audit) => onSave(next, audit)
+          saves: batchSaves
         });
         const added = result.outcomes.filter(item => item.added).length;
         setReturnedOutcomes(result.outcomes);
@@ -365,7 +369,7 @@ export function SaarRequests({
         readEvidence,
         now,
         actor,
-        save: onSave
+        saves: batchSaves
       });
       setMessage(result.linked.join(' ') || (announceNothing ? 'No new filed SAARs match an open request.' : ''));
       if (result.skipped.length) setError(`Some filed SAARs were not linked: ${result.skipped.join(' ')}`);
@@ -464,7 +468,7 @@ export function SaarRequests({
           newId,
           now: () => now().toISOString(),
           actor,
-          onApplied: (next, audit) => onSave(next, audit)
+          saves: batchSaves
         });
         const started = result.outcomes.filter(item => item.started).length;
         setReceivedOutcomes(result.outcomes);

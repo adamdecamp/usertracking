@@ -2,6 +2,7 @@ import {
   errorFromPdfCheck,
   runPdfCheck,
   type EvidenceCheck,
+  type SaarCopyFields,
   type PdfCheckResponse,
   type PdfCheckWork
 } from './pdf-check-handler.ts';
@@ -194,6 +195,11 @@ export async function checkEvidenceOffThread(
 /** Reads the SAAR form fields that Sync and Add User need. */
 export async function readSaarFieldsOffThread(bytes: Uint8Array, signal?: AbortSignal) {
   return (await run({op: 'saar-fields', bytes}, signal)) as SaarFormFields;
+}
+
+/** Reads a returned SAAR copy's signature fields and person fields, for matching it to a template and a request. */
+export async function readSaarCopyFieldsOffThread(bytes: Uint8Array, signal?: AbortSignal) {
+  return (await run({op: 'saar-copy-fields', bytes}, signal)) as SaarCopyFields;
 }
 
 export function disposePdfCheckWorkers() {

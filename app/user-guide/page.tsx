@@ -96,6 +96,17 @@ export default function Guide() {
           </li>
           <li>Multiple Read-Only operators may connect; only one Full Access operator may edit at a time.</li>
           <li>
+            Saves go to the local copy on your computer without checking the system folder. Every two minutes,
+            R.A.P.T.O.R. checks in the background that you still hold Full Access. If it was lost (for example, another
+            session took Full Access), a red <b>Full Access Lost</b> notice shows when and why, usually within about
+            three minutes; while Sync or Commit Session runs, it shows after they finish. Your saves keep going to the
+            local copy, but <b>Commit Session</b> and other changes to the system folder are refused. Choose{' '}
+            <b>Log Off</b>; your changes stay in the local copy. When Full Access is free, open the information system
+            with Full Access again on the same computer: R.A.P.T.O.R. brings your saved changes forward before editing
+            opens and stops for review if the same record was changed in both places. A network hiccup during the check
+            does not count as a loss.
+          </li>
+          <li>
             If Full Access is in use by another operator, R.A.P.T.O.R. identifies the current editor by full name,
             Windows ID, workstation, and session start time.
           </li>
@@ -302,10 +313,11 @@ export default function Guide() {
             are left out, and the notice says so.
           </li>
           <li>
-            Either one stores an <b>Organization Notice</b> PDF in the system&apos;s Reports folder, records its SHA-256
-            in the audit log, and opens one Outlook draft to the group email with the PDF, a compliance spreadsheet of
-            the same users, and any applicable templates attached. Each listed user&apos;s history records the notice as
-            sent through the organization&apos;s group email. Nothing is sent until you send the draft.
+            Either one stores an <b>Organization Notice</b> PDF, copied to the system&apos;s Reports folder at the next
+            Commit, records its SHA-256 in the audit log, and opens one Outlook draft to the group email with the PDF, a
+            compliance spreadsheet of the same users, and any applicable templates attached. Each listed user&apos;s
+            history records the notice as sent through the organization&apos;s group email. Nothing is sent until you
+            send the draft.
           </li>
           <li>
             <b>Share with Organizations</b> emails the organization&apos;s Compliance Snapshot, spreadsheet, and status
@@ -468,9 +480,23 @@ export default function Guide() {
             <b>Add User and File SAAR</b> for a new person. It opens the user (or Add User) with the SAAR already
             chosen; saving returns to SAAR Requests and closes the request. <b>Close Out</b> closes a request whose SAAR
             was filed another way. Once a request is closed or cancelled, the copies RAPTOR kept while it was in
-            progress are removed later from <code>System\SAAR In Progress</code>; the filed SAAR is the record.{' '}
-            <b>Cancel Request</b>, at the bottom of a request, asks for a reason first; a cancelled request cannot be
-            reopened.
+            progress are removed from <code>System\SAAR In Progress</code> by the next Commit after it ends (copies
+            added in the last hour wait for a later Commit); the filed SAAR is the record. <b>Cancel Request</b>, at the
+            bottom of a request, asks for a reason first; a cancelled request cannot be reopened.
+          </li>
+          <li>
+            <b>Where copies wait.</b> Each copy you add or start a request from is kept in your local copy, so adding
+            it, reading it and attaching it to a draft do not use the system folder. The next Commit copies the copies
+            of open requests to <code>System\SAAR In Progress</code>; until then Read-Only users and other computers see
+            the copies from the last Commit. Copies of a request that starts and ends before you commit are never copied
+            there. If the system folder already holds a different copy under the same name that the committed records
+            name, the Commit stops before saving the records and the copy is listed in the Recovery Center; cancelling
+            the request and starting it again lets the other changes commit. A copy the records name that is in neither
+            your local copy nor the system folder, such as one set aside because it changed after it was added, stops
+            the Commit the same way until the original file is put back or the request is cancelled. After you reopen
+            the system, a local copy that differs from the copy another computer committed under the same name is set
+            aside in the local copy&apos;s <code>System\SAAR In Progress Quarantine</code>, listed in the Recovery
+            Center and never used.
           </li>
         </ol>
         <h3>Privileged Accounts</h3>
@@ -895,6 +921,19 @@ export default function Guide() {
           <li>Each confirmed evidence match displays the destination user record before changes are applied.</li>
           <li>The newest valid file date controls each user requirement.</li>
           <li>Duplicates, collisions, and conflicts are review items and do not stop unrelated work.</li>
+          <li>
+            A file that matches an open SAAR request is never offered for REWORK. The Sync review lists it, unticked,
+            under <b>Belongs to an open SAAR request</b>, and Sync leaves it where it is. In Full Access in the Windows
+            application, <b>Move to New SAARs Folder</b> moves a PDF that sits directly in the organization folder into
+            that organization&apos;s New SAARs folder in the local copy on this computer, where Sync no longer lists it.
+            The move drops a <code>REWORK_</code> prefix and adds <code> (2)</code> to <code> (20)</code> when a
+            different file already has the name; the message after the move names each file as it is now called. To add
+            it to its request, choose <b>Add Returned SAARs</b> in SAAR Requests and pick it from that folder. The move
+            never replaces or deletes a file, and leaves the file in place if the same file is already waiting in that
+            folder or if it changed after Sync read it. If Full Access ends partway, the files already moved leave the
+            review and the message says how many were not moved. Files an earlier Sync marked REWORK get a hint with one
+            button to move them all.
+          </li>
           <li>Stop Sync discards uncommitted scan results while retaining safe recovery checkpoints.</li>
           <li>Failed individual files are logged while the remaining files continue.</li>
           <li>
@@ -936,7 +975,11 @@ export default function Guide() {
           </li>
           <li>Viewing, searching, filtering, and theme changes are not audited.</li>
           <li>
-            Operational failures append to one daily text report under <code>System/Error Reports</code>.
+            Operational failures append to one daily text report under <code>System/Error Reports</code>. In Full Access
+            the entry is kept in the local copy first and copied there at the next Commit (to a numbered overflow file
+            if the daily file is full); Read-Only writes it straight away. If Read-Only cannot reach the system folder,
+            the entry is kept in the local copy&apos;s <code>System/Error Reports/Fallback</code>, which Commit never
+            copies.
           </li>
           <li>
             Use <b>View Audit Log</b> to verify the chain and review entries.
@@ -981,7 +1024,8 @@ export default function Guide() {
           <li>Missing requirements remain in normal reporting and are not Reconciliation issues.</li>
           <li>Reconciliation is read-only and never moves files or changes records.</li>
           <li>
-            Choose <b>Generate PDF Report</b> for a correction reference stored under <code>System/Reports</code>.
+            Choose <b>Generate PDF Report</b> for a correction reference copied to <code>System/Reports</code> at the
+            next Commit.
           </li>
         </ul>
         <h3>Temporary Exceptions</h3>
@@ -1056,7 +1100,15 @@ export default function Guide() {
             <b>Not Compliant Only Under Exception</b>.
           </li>
           <li>
-            A copy is stored under <code>System/Reports</code>.
+            A copy is kept in the local copy and copied to <code>System/Reports</code> at the next Commit. Until then
+            Read-Only users and other computers do not see it; an Outlook draft attaches the local copy. A report whose
+            local copy no longer matches its SHA-256, or lost its SHA-256 file in an interrupted save, is moved to the
+            local copy&apos;s <code>System/Reports/Rejected</code> for review and shown once as a Commit warning.
+          </li>
+          <li>
+            A report for a system other than the one you are working in is written to that system&apos;s{' '}
+            <code>System/Reports</code> straight away, while R.A.P.T.O.R. holds its Full Access for a moment, because
+            that system has no Commit on this computer.
           </li>
         </ul>
         <h3>Email Each Organization Its Compliance Snapshot</h3>
@@ -1066,8 +1118,8 @@ export default function Guide() {
             the contact positions to address, such as <b>ISSM</b> and <b>ISSO</b>.
           </li>
           <li>
-            Each selected organization gets its own PDF covering only its active users. Every PDF is stored and audited
-            under <code>System/Reports</code> like any other Compliance Snapshot.
+            Each selected organization gets its own PDF covering only its active users. Every PDF is audited and copied
+            to <code>System/Reports</code> at the next Commit like any other Compliance Snapshot.
           </li>
           <li>
             Each organization&apos;s PDF is attached to its own Outlook draft, addressed to its{' '}

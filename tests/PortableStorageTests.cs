@@ -11,7 +11,7 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 
-internal static class PortableStorageTests
+internal static partial class PortableStorageTests
 {
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 100 * 1024 * 1024 };
 
@@ -361,6 +361,832 @@ internal static class PortableStorageTests
                 .Contains("\"acquired\":true"),
             "The E2E session should reacquire its lease after the root-lock lease test."
         );
+    }
+
+    // The background Full Access check finds a synthetic takeover within one short interval, reports a failed read or a
+    // missing fence as unknown rather than lost, and never turns an earlier loss back into unknown.
+    private static void RunFullAccessWatch(
+        PortableStorage storage,
+        string fencePath,
+        string goodFence,
+        string staleFence,
+        Func<string> renew
+    )
+    {
+        Func<string, string, bool> waitFor = (expected, reason) =>
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 5000)
+            {
+                string answer = renew();
+                if (answer.Contains("\"state\":\"" + expected + "\"") && answer.Contains("\"reason\":" + reason))
+                    return true;
+                Thread.Sleep(10);
+            }
+            return false;
+        };
+        File.WriteAllText(fencePath, goodFence);
+        Assert(storage.OwnsLease("e2e-system", "e2e-session"), "Restoring the fence should pass a fresh check.");
+        Assert(renew().Contains("\"state\":\"current\""), "A good fresh check clears the reported loss.");
+        storage.FullAccessWatchInterval = TimeSpan.FromMilliseconds(50);
+        try
+        {
+            File.WriteAllText(fencePath, staleFence);
+            var detection = System.Diagnostics.Stopwatch.StartNew();
+            Assert(waitFor("lost", "\"taken-over\""), "The background check must report a takeover as lost.");
+            // One 50 ms interval plus scheduling slack on a busy test machine.
+            Assert(
+                detection.ElapsedMilliseconds < 2000,
+                "The background check should report a takeover within about one interval, took "
+                    + detection.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture)
+                    + " ms."
+            );
+
+            File.WriteAllText(fencePath, goodFence);
+            Assert(waitFor("current", "null"), "The background check reports current once the fence names the lease.");
+            File.Move(fencePath, fencePath + ".away");
+            try
+            {
+                Assert(
+                    waitFor("unknown", "\"fence-missing\""),
+                    "A missing fence is unknown, not lost: File.Exists is also false after a transient share error."
+                );
+                Assert(
+                    !storage.OwnsLease("e2e-system", "e2e-session"),
+                    "A missing fence still fails the fresh check before a shared write."
+                );
+                Assert(
+                    renew().Contains("\"state\":\"unknown\""),
+                    "The refused fresh check does not report a missing fence as lost."
+                );
+            }
+            finally
+            {
+                File.Move(fencePath + ".away", fencePath);
+            }
+            using (new FileStream(fencePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                Assert(
+                    waitFor("unknown", "\"unreadable\""),
+                    "A fence that cannot be read (here, locked by another process) is unknown, not lost."
+                );
+
+            File.WriteAllText(fencePath, staleFence);
+            Assert(waitFor("lost", "\"taken-over\""), "The background check reports the second takeover.");
+            using (new FileStream(fencePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Thread.Sleep(300);
+                string answer = renew();
+                Assert(
+                    answer.Contains("\"state\":\"lost\"") && answer.Contains("\"lostAtUtc\":\"2"),
+                    "A failed read after a loss keeps the loss reported. Response: " + answer
+                );
+            }
+        }
+        finally
+        {
+            storage.FullAccessWatchInterval = PortableStorage.DefaultFullAccessWatchInterval;
+            File.WriteAllText(fencePath, goodFence);
+        }
+        Assert(storage.OwnsLease("e2e-system", "e2e-session"), "The fence is restored after the background check test.");
+    }
+
+    // Local first: a Full Rescan reads the system folder but keeps no Sync Index and no retention marker, on the share
+    // or locally. Three Full Rescans under a new rule set, snapshotted before the first, leave every System file byte for byte
+    // as it was. Only the Sync journal and Storage Transactions folders are excluded; they belong to a later PR.
+    private static void RunFullRescanScratchLocal(PortableStorage storage, string root, string performanceCacheRoot)
+    {
+        string system = Path.Combine(root, "System");
+        string[] outOfScope =
+        {
+            Path.Combine(system, "Sync Journals") + Path.DirectorySeparatorChar,
+            Path.Combine(system, "Storage Transactions") + Path.DirectorySeparatorChar,
+        };
+        Func<Dictionary<string, string>> systemState = () =>
+            Directory
+                .EnumerateFiles(system, "*", SearchOption.AllDirectories)
+                .Where(path => !outOfScope.Any(prefix => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+                .ToDictionary(
+                    path => path,
+                    path =>
+                        File.GetLastWriteTimeUtc(path).Ticks.ToString(CultureInfo.InvariantCulture)
+                        + ":"
+                        + Sha256(File.ReadAllBytes(path)),
+                    StringComparer.OrdinalIgnoreCase
+                );
+        Func<string[]> localScratch = () =>
+            !Directory.Exists(performanceCacheRoot)
+                ? new string[0]
+                : Directory
+                    .EnumerateDirectories(performanceCacheRoot, "*", SearchOption.AllDirectories)
+                    .Where(directory =>
+                        Path.GetFileName(directory).StartsWith("Full Rescan", StringComparison.OrdinalIgnoreCase)
+                    )
+                    .ToArray();
+        Dictionary<string, string> before = systemState();
+        string[] scratchBefore = localScratch();
+        storage.RunSyncPipeline("mapping-key", "full-rescan-local", true, null, false);
+        storage.RunSyncPipeline("mapping-key", "full-rescan-local", true, null, false);
+        storage.RunSyncPipeline("mapping-key", "full-rescan-local", true, "GOV", false);
+        Dictionary<string, string> after = systemState();
+        string[] changed = after
+            .Where(pair => !before.ContainsKey(pair.Key) || before[pair.Key] != pair.Value)
+            .Select(pair => pair.Key)
+            .Concat(before.Keys.Where(key => !after.ContainsKey(key)))
+            .ToArray();
+        Assert(
+            changed.Length == 0,
+            "A Full Rescan that finds nothing changed must write nothing in the system folder's System folder: "
+                + String.Join("; ", changed)
+        );
+        Assert(
+            !Directory.Exists(Path.Combine(system, "Sync Index"))
+                && !File.Exists(Path.Combine(system, "retention-preflight-date.txt"))
+                && !Directory.EnumerateFiles(system, ".retention-sweep-*", SearchOption.TopDirectoryOnly).Any(),
+            "A Full Rescan keeps no Sync Index or retention marker in the system folder."
+        );
+        string[] scratchAfter = localScratch();
+        Assert(
+            scratchBefore.Length == 0 && scratchAfter.Length == 0,
+            "A Full Rescan keeps no Sync Index or retention marker in the local performance cache either: "
+                + String.Join("; ", scratchAfter)
+        );
+    }
+
+    // Local first, PR 6: in Full Access, reports and error reports wait in the local copy and Session Commit copies
+    // them to the system folder; every step runs again after an interruption without a second copy. The backup
+    // snapshot and CSV are written by the Commit itself, so nothing is left for the 30-second timer. Read-Only error
+    // reports still go straight to the system folder.
+    private static void RunCommitQueueFiles(string parent)
+    {
+        string shared = Path.Combine(parent, "commit-files-share"),
+            cache = Path.Combine(parent, "commit-files", "mappings.json"),
+            today = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            backup = Path.Combine(shared, "System", "backup"),
+            sharedReports = Path.Combine(shared, "System", "Reports"),
+            sharedDaily = Path.Combine(shared, "System", "Error Reports", "error-report-" + today + ".txt"),
+            reportHash = Sha256(PdfBytes());
+        Directory.CreateDirectory(shared);
+        Func<string, string, byte[]> envelope = (email, csv) =>
+            Encoding.UTF8.GetBytes(
+                Json.Serialize(
+                    new Dictionary<string, object>
+                    {
+                        { "database", Json.DeserializeObject(Database(email)) },
+                        { "csv", csv },
+                    }
+                )
+            );
+        Func<string, int> sharedCopies = marker =>
+            File.Exists(sharedDaily) ? ErrorReportCopies(File.ReadAllText(sharedDaily, Encoding.UTF8), marker) : 0;
+        Func<string> newMarker = () => "ERR-COMMIT-" + Guid.NewGuid().ToString("N");
+        using (var storage = new PortableStorage("DOMAIN\\commit-files", cache))
+        {
+            Assert(
+                storage.MapForFullSession("commit-files", shared, "commit-files-session"),
+                "The Commit queue tests require an isolated editor lease."
+            );
+            FieldInfo pendingField = typeof(PortableStorage).GetField(
+                "pendingBackups",
+                BindingFlags.NonPublic | BindingFlags.Instance
+            );
+            MethodInfo pendingFiles = typeof(PortableStorage).GetMethod(
+                "PendingCommitFileCount",
+                BindingFlags.NonPublic | BindingFlags.Static
+            );
+            Func<int> queuedBackups = () => ((System.Collections.ICollection)pendingField.GetValue(storage)).Count;
+            Func<string, string, Dictionary<string, object>> commit = (email, csv) =>
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.PublishWorkspace("commit-files", envelope(email, csv)));
+            Func<Dictionary<string, object>, string> warnings = result =>
+                String.Join(" | ", ((object[])result["completionErrors"]).Select(item => Convert.ToString(item)));
+            string workspace = storage.LocalWorkspacePath("commit-files"),
+                localReports = Path.Combine(workspace, "System", "Reports"),
+                localErrors = Path.Combine(workspace, "System", "Error Reports"),
+                csvPath = Path.Combine(backup, "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv");
+            Func<int> waiting = () => (int)pendingFiles.Invoke(null, new object[] { workspace });
+
+            // A records change: the Commit writes its own snapshot and CSV and queues nothing for the timer.
+            Dictionary<string, object> first = commit("first@example.mil", "csv,first");
+            Assert(
+                Directory.EnumerateFiles(backup, "user-tracker-*.json.gz").Count() == 1
+                    && File.ReadAllText(csvPath, Encoding.UTF8) == "csv,first"
+                    && queuedBackups() == 0
+                    && Convert.ToBoolean(first["snapshotCreated"], CultureInfo.InvariantCulture)
+                    && !Convert.ToBoolean(first["backupPending"], CultureInfo.InvariantCulture)
+                    && warnings(first) == "",
+                "Session Commit should write the backup snapshot and CSV itself, leaving nothing for the 30-second timer. Warnings: "
+                    + warnings(first)
+            );
+
+            // Storing a report, attaching it to a draft and writing an error report touch nothing in the system folder.
+            string marker = newMarker();
+            ShareTouchProbe.Start();
+            string stored = storage.StoreReport("commit-files", "Compliance-Snapshot_COMMIT.pdf", PdfBytes()),
+                staged = storage.StageOutlookReportAttachment(
+                    "commit-files",
+                    "Compliance-Snapshot_COMMIT.pdf",
+                    reportHash
+                ),
+                errorResult = storage.StoreErrorReport(
+                    "commit-files",
+                    "error-report-" + today + ".txt",
+                    "R.A.P.T.O.R. Error Entry\r\nReport ID: " + marker + "\r\nDetails: synthetic commit-queue failure"
+                ),
+                status = storage.WorkspaceStatus(
+                    "commit-files",
+                    Encoding.UTF8.GetBytes("{\"stateHash\":\"" + new string('a', 64) + "\"}")
+                );
+            string[] touches = ShareTouchProbe.Stop(shared);
+            Assert(
+                touches.Length == 0,
+                "Reports, report attachments and Full Access error reports must make no system-folder operation: "
+                    + String.Join("; ", touches)
+            );
+            Assert(
+                stored.Contains("\"publishAtCommit\":true")
+                    && File.ReadAllBytes(staged).SequenceEqual(PdfBytes())
+                    && !File.Exists(Path.Combine(sharedReports, "Compliance-Snapshot_COMMIT.pdf"))
+                    && sharedCopies(marker) == 0
+                    && errorResult.Contains("Protected Local Copy/System/Error Reports/error-report-" + today + ".txt")
+                    && errorResult.Contains("\"publishAtCommit\":true")
+                    && status.Contains("\"pendingFileCount\":2")
+                    && status.Contains("\"noChanges\":false")
+                    && waiting() == 2,
+                "The report and error report wait in the local copy; the draft attaches the local copy. Status: "
+                    + status
+            );
+            File.Delete(staged);
+            Directory.Delete(Path.GetDirectoryName(staged));
+
+            // A Commit with no record change still copies them, writes no new snapshot and leaves nothing waiting.
+            Dictionary<string, object> second = commit("first@example.mil", "csv,first");
+            Assert(
+                !Convert.ToBoolean(second["noChanges"], CultureInfo.InvariantCulture)
+                    && Convert.ToInt32(second["publishedReports"], CultureInfo.InvariantCulture) == 1
+                    && Convert.ToInt32(second["publishedErrorReports"], CultureInfo.InvariantCulture) == 1
+                    && File.ReadAllBytes(Path.Combine(sharedReports, "Compliance-Snapshot_COMMIT.pdf"))
+                        .SequenceEqual(PdfBytes())
+                    && File.ReadAllText(
+                        Path.Combine(sharedReports, "Compliance-Snapshot_COMMIT.pdf.sha256"),
+                        Encoding.ASCII
+                    )
+                        == reportHash + "  Compliance-Snapshot_COMMIT.pdf\n"
+                    && sharedCopies(marker) == 1
+                    && waiting() == 0
+                    && !Directory.EnumerateFileSystemEntries(localReports).Any()
+                    && Directory.EnumerateFiles(backup, "user-tracker-*.json.gz").Count() == 1
+                    && Convert.ToString(second["csvSaved"], CultureInfo.InvariantCulture)
+                        == File.GetLastWriteTimeUtc(csvPath).ToString("o", CultureInfo.InvariantCulture)
+                    && warnings(second) == "",
+                "Session Commit should copy waiting reports and error reports even when no record changed. Warnings: "
+                    + warnings(second)
+            );
+
+            // Interrupted after the SHA-256 file was copied but before the report: the next Commit writes both again, and
+            // System/Reports never holds a PDF without the hash it is checked against.
+            string resumeMarker = newMarker();
+            storage.StoreReport("commit-files", "Compliance-Snapshot_RESUME.pdf", PdfBytes());
+            storage.StoreErrorReport("commit-files", "e.txt", "R.A.P.T.O.R. Error Entry\r\nReport ID: " + resumeMarker);
+            PortableStorage.FailAfterStageForTests = "commit-report-hash-copied";
+            Dictionary<string, object> third = commit("first@example.mil", "csv,first");
+            Assert(
+                PortableStorage.FailAfterStageForTests == null
+                    && !File.Exists(Path.Combine(sharedReports, "Compliance-Snapshot_RESUME.pdf"))
+                    && File.Exists(Path.Combine(sharedReports, "Compliance-Snapshot_RESUME.pdf.sha256"))
+                    && File.Exists(Path.Combine(localReports, "Compliance-Snapshot_RESUME.pdf"))
+                    && warnings(third)
+                        .Contains("Compliance-Snapshot_RESUME.pdf: the report was not copied to System/Reports")
+                    && sharedCopies(resumeMarker) == 1
+                    && waiting() == 1,
+                "An interrupted report copy stays in the local copy and is shown as a Commit warning. Warnings: "
+                    + warnings(third)
+            );
+
+            // Interrupted after an error-report file was appended: the next Commit sees it there and does not add it
+            // again, and an entry written meanwhile is appended once.
+            string appendedMarker = newMarker(),
+                laterMarker = newMarker();
+            storage.StoreErrorReport(
+                "commit-files",
+                "e.txt",
+                "R.A.P.T.O.R. Error Entry\r\nReport ID: " + appendedMarker
+            );
+            PortableStorage.FailAfterStageForTests = "commit-error-report-appended";
+            Dictionary<string, object> fourth = commit("first@example.mil", "csv,first");
+            Assert(
+                File.Exists(Path.Combine(localErrors, "error-report-" + today + ".txt.publishing"))
+                    && sharedCopies(appendedMarker) == 1
+                    && File.ReadAllBytes(Path.Combine(sharedReports, "Compliance-Snapshot_RESUME.pdf"))
+                        .SequenceEqual(PdfBytes())
+                    && File.Exists(Path.Combine(sharedReports, "Compliance-Snapshot_RESUME.pdf.sha256"))
+                    && !File.Exists(Path.Combine(localReports, "Compliance-Snapshot_RESUME.pdf"))
+                    && Convert.ToInt32(fourth["publishedReports"], CultureInfo.InvariantCulture) == 1
+                    && warnings(fourth).Contains("stays in the local copy for the next Commit"),
+                "An interrupted error-report append is kept for the next Commit. Warnings: " + warnings(fourth)
+            );
+            storage.StoreErrorReport("commit-files", "e.txt", "R.A.P.T.O.R. Error Entry\r\nReport ID: " + laterMarker);
+            Dictionary<string, object> fifth = commit("first@example.mil", "csv,first");
+            Assert(
+                sharedCopies(appendedMarker) == 1
+                    && sharedCopies(laterMarker) == 1
+                    && sharedCopies(resumeMarker) == 1
+                    && sharedCopies(marker) == 1
+                    && Convert.ToInt32(fifth["publishedErrorReports"], CultureInfo.InvariantCulture) == 1
+                    && waiting() == 0
+                    && !Directory.EnumerateFileSystemEntries(localErrors).Any(),
+                "A resumed error-report append must not leave a second copy in the shared daily file."
+            );
+
+            // A local report that no longer matches its recorded SHA-256, and one left without its SHA-256 file by an
+            // interrupted save, can never be copied: each is moved to System/Reports/Rejected in the local copy, warned
+            // about once, and no longer waits, so the next Commit has nothing to do. Nothing is deleted by hand.
+            storage.StoreReport("commit-files", "Compliance-Snapshot_CHANGED.pdf", PdfBytes());
+            File.WriteAllBytes(
+                Path.Combine(localReports, "Compliance-Snapshot_CHANGED.pdf"),
+                Encoding.ASCII.GetBytes("%PDF-1.4 changed")
+            );
+            File.WriteAllBytes(Path.Combine(localReports, "Compliance-Snapshot_NOHASH.pdf"), PdfBytes());
+            string rejected = Path.Combine(localReports, "Rejected");
+            Dictionary<string, object> sixth = commit("first@example.mil", "csv,first");
+            Func<string> cleanStatus = () =>
+                storage.WorkspaceStatus(
+                    "commit-files",
+                    Encoding.UTF8.GetBytes(
+                        "{\"stateHash\":\""
+                            + Convert.ToString(first["stateHash"], CultureInfo.InvariantCulture)
+                            + "\"}"
+                    )
+                );
+            string afterRejected = cleanStatus();
+            Assert(
+                !File.Exists(Path.Combine(sharedReports, "Compliance-Snapshot_CHANGED.pdf"))
+                    && !File.Exists(Path.Combine(sharedReports, "Compliance-Snapshot_NOHASH.pdf"))
+                    && !File.Exists(Path.Combine(sharedReports, "Compliance-Snapshot_NOHASH.pdf.sha256"))
+                    && File.Exists(Path.Combine(rejected, "Compliance-Snapshot_CHANGED.pdf"))
+                    && File.Exists(Path.Combine(rejected, "Compliance-Snapshot_CHANGED.pdf.sha256"))
+                    && File.Exists(Path.Combine(rejected, "Compliance-Snapshot_NOHASH.pdf"))
+                    && warnings(sixth).Contains("no longer matches the SHA-256 recorded when it was generated")
+                    && warnings(sixth).Contains("has no SHA-256 file")
+                    && warnings(sixth).Contains("moved to System/Reports/Rejected/Compliance-Snapshot_CHANGED.pdf")
+                    && waiting() == 0
+                    && afterRejected.Contains("\"noChanges\":true"),
+                "A report that can never be copied must be set aside so it stops waiting. Warnings: "
+                    + warnings(sixth)
+                    + " Status: "
+                    + afterRejected
+            );
+            Dictionary<string, object> seventh = commit("first@example.mil", "csv,first");
+            Assert(
+                Convert.ToBoolean(seventh["noChanges"], CultureInfo.InvariantCulture) && warnings(seventh) == "",
+                "After a rejected report the next Commit has nothing to do and warns no more. Warnings: "
+                    + warnings(seventh)
+            );
+
+            // A copy for a system held only briefly goes to its System/Reports straight away and never waits.
+            string direct = storage.StoreReportDirect("commit-files", "Compliance-Snapshot_DIRECT.pdf", PdfBytes());
+            Assert(
+                direct.Contains("\"publishAtCommit\":false")
+                    && File.ReadAllBytes(Path.Combine(sharedReports, "Compliance-Snapshot_DIRECT.pdf"))
+                        .SequenceEqual(PdfBytes())
+                    && File.ReadAllText(
+                        Path.Combine(sharedReports, "Compliance-Snapshot_DIRECT.pdf.sha256"),
+                        Encoding.ASCII
+                    )
+                        == reportHash + "  Compliance-Snapshot_DIRECT.pdf\n"
+                    && !File.Exists(Path.Combine(localReports, "Compliance-Snapshot_DIRECT.pdf"))
+                    && waiting() == 0,
+                "A direct report copy should be written to System/Reports at once. Result: " + direct
+            );
+
+            // An error about a system held only briefly is written straight away. When that write fails, the entry
+            // goes to Error Reports/Fallback, which Commit never copies and the status never counts.
+            string directMarker = newMarker(),
+                fallbackMarker = newMarker();
+            string directResult = storage.StoreErrorReport(
+                "commit-files",
+                "e.txt",
+                "R.A.P.T.O.R. Error Entry\r\nReport ID: " + directMarker,
+                true
+            );
+            PortableStorage.ErrorReportStreamForTests = (path, stream) =>
+                String.Equals(Path.GetFullPath(path), Path.GetFullPath(sharedDaily), StringComparison.OrdinalIgnoreCase)
+                    ? new FailingErrorReportStream(stream, false, null)
+                    : stream;
+            string fallbackResult;
+            try
+            {
+                fallbackResult = storage.StoreErrorReport(
+                    "commit-files",
+                    "e.txt",
+                    "R.A.P.T.O.R. Error Entry\r\nReport ID: " + fallbackMarker,
+                    true
+                );
+            }
+            finally
+            {
+                PortableStorage.ErrorReportStreamForTests = null;
+            }
+            string afterFallback = cleanStatus();
+            Assert(
+                sharedCopies(directMarker) == 1
+                    && directResult.Contains("\"localFallback\":false")
+                    && !directResult.Contains("publishAtCommit")
+                    && sharedCopies(fallbackMarker) == 0
+                    && fallbackResult.Contains("Protected Local Copy/System/Error Reports/Fallback/error-report-")
+                    && File.ReadAllText(
+                            Path.Combine(localErrors, "Fallback", "error-report-" + today + ".txt"),
+                            Encoding.UTF8
+                        )
+                        .Contains(fallbackMarker)
+                    && waiting() == 0
+                    && afterFallback.Contains("\"noChanges\":true"),
+                "A fallback entry must never wait for Commit. Result: " + fallbackResult + " Status: " + afterFallback
+            );
+            Dictionary<string, object> eighth = commit("first@example.mil", "csv,first");
+            Assert(
+                Convert.ToBoolean(eighth["noChanges"], CultureInfo.InvariantCulture) && sharedCopies(fallbackMarker) == 0,
+                "Commit must not publish a fallback entry, which may duplicate one in the shared daily file."
+            );
+
+            // A queued entry that would push the shared daily file past its size limit goes to a numbered overflow
+            // file, so it never stays waiting.
+            byte[] dailyBefore = File.ReadAllBytes(sharedDaily);
+            string overflow = Path.Combine(shared, "System", "Error Reports", "error-report-" + today + "-2.txt"),
+                overflowMarker = newMarker();
+            using (var full = new FileStream(sharedDaily, FileMode.Open, FileAccess.Write))
+                full.SetLength(100L * 1024 * 1024 - 16);
+            storage.StoreErrorReport("commit-files", "e.txt", "R.A.P.T.O.R. Error Entry\r\nReport ID: " + overflowMarker);
+            Dictionary<string, object> ninth = commit("first@example.mil", "csv,first");
+            bool overflowed =
+                File.Exists(overflow)
+                && ErrorReportCopies(File.ReadAllText(overflow, Encoding.UTF8), overflowMarker) == 1
+                && new FileInfo(sharedDaily).Length == 100L * 1024 * 1024 - 16
+                && Convert.ToInt32(ninth["publishedErrorReports"], CultureInfo.InvariantCulture) == 1
+                && waiting() == 0
+                && warnings(ninth) == "";
+            File.WriteAllBytes(sharedDaily, dailyBefore);
+            File.Delete(overflow);
+            Assert(overflowed, "A full shared daily file must not hold a queued entry back. Warnings: " + warnings(ninth));
+
+            // A backup that cannot be written never fails the Commit: it is a warning and is retried at logoff.
+            PortableStorage.FailAfterStageForTests = "commit-backup";
+            Dictionary<string, object> failed = commit("second@example.mil", "csv,second");
+            Assert(
+                PortableStorage.FailAfterStageForTests == null
+                    && storage.ReadManifest("commit-files").Contains("second@example.mil")
+                    && Convert.ToBoolean(failed["backupPending"], CultureInfo.InvariantCulture)
+                    && warnings(failed).Contains("backup snapshot or daily CSV could not be written")
+                    && queuedBackups() == 1
+                    && File.ReadAllText(csvPath, Encoding.UTF8) == "csv,first",
+                "A failed Commit backup is a warning and is queued for the retry. Warnings: " + warnings(failed)
+            );
+            storage.FinalizePendingBackups();
+            Assert(
+                queuedBackups() == 0 && File.ReadAllText(csvPath, Encoding.UTF8) == "csv,second",
+                "The queued backup is written at logoff."
+            );
+        }
+
+        // Read-Only holds no lease: its error report goes straight to the system folder, as before.
+        string readOnlyMarker = newMarker();
+        using (
+            var readOnly = new PortableStorage(
+                "DOMAIN\\commit-files-ro",
+                Path.Combine(parent, "commit-files-ro", "mappings.json")
+            )
+        )
+        {
+            readOnly.Map("commit-files-ro", shared);
+            string result = readOnly.StoreErrorReport(
+                "commit-files-ro",
+                "e.txt",
+                "R.A.P.T.O.R. Error Entry\r\nReport ID: " + readOnlyMarker
+            );
+            Assert(
+                sharedCopies(readOnlyMarker) == 1
+                    && result.Contains("\"localFallback\":false")
+                    && !result.Contains("publishAtCommit"),
+                "A Read-Only error report should still be written to the system folder straight away. Result: " + result
+            );
+        }
+    }
+
+    // Local first: the Document Renamer queue is saved, read and cleared in the protected local copy only. The system
+    // folder's copy left by an older version is never read, rewritten or deleted.
+    private static void RunRenamerQueueLocal(PortableStorage storage, string root)
+    {
+        string sharedQueue = Path.Combine(root, "System", "tracker-document-renamer-queue.json"),
+            sharedBefore = File.Exists(sharedQueue) ? File.ReadAllText(sharedQueue) : null,
+            localQueue = Path.Combine(
+                storage.LocalWorkspacePath("mapping-key"),
+                "System",
+                "document-renamer-queue.json.dpapi"
+            ),
+            queueText = "{\"version\":1,\"items\":[],\"marker\":\"synthetic-local-queue\"}";
+        ShareTouchProbe.Start();
+        storage.SaveRenamerQueue("mapping-key", Encoding.UTF8.GetBytes(queueText));
+        string read = storage.ReadRenamerQueue("mapping-key");
+        string[] touches = ShareTouchProbe.Stop(root);
+        Assert(
+            read.Contains("synthetic-local-queue")
+                && File.Exists(localQueue)
+                && !File.ReadAllText(localQueue).Contains("synthetic-local-queue")
+                && (sharedBefore == null ? !File.Exists(sharedQueue) : File.ReadAllText(sharedQueue) == sharedBefore)
+                && !storage.Scan("mapping-key", "legacy", true).Contains("renamer-queue"),
+            "The renamer queue should round-trip in the protected local copy, leave the system folder alone and stay out of evidence scans."
+        );
+        Assert(
+            touches.Length == 0,
+            "Saving and reading the renamer queue must make no system-folder operation: " + String.Join("; ", touches)
+        );
+        ShareTouchProbe.Start();
+        storage.ClearRenamerQueue("mapping-key");
+        storage.ClearRenamerQueue("mapping-key");
+        touches = ShareTouchProbe.Stop(root);
+        Assert(
+            storage.ReadRenamerQueue("mapping-key") == "null"
+                && !File.Exists(localQueue)
+                && touches.Length == 0
+                && (sharedBefore == null ? !File.Exists(sharedQueue) : File.ReadAllText(sharedQueue) == sharedBefore),
+            "Clearing the renamer queue is idempotent and local only. Touches: " + String.Join("; ", touches)
+        );
+    }
+
+    // Local-first: a request that writes only the local copy makes no system-folder operation at any time, even after
+    // a takeover; a changed fence still stops every request that writes the system folder, Session Commit included;
+    // and compressing a file that is only in the system folder is refused without touching the share.
+    private static void RunLocalFirstShareTouches(string parent)
+    {
+        string root = Path.Combine(parent, "share-touch-e2e"),
+            mapped = Path.Combine(root, "mapped");
+        Directory.CreateDirectory(root);
+        var context = new TrackerContext(root);
+        try
+        {
+            var storage = (PortableStorage)
+                typeof(TrackerContext)
+                    .GetField("storage", BindingFlags.NonPublic | BindingFlags.Instance)
+                    .GetValue(context);
+            Func<string, byte[]> recordsSave = email =>
+                Encoding.UTF8.GetBytes("{\"database\":" + Database(email) + ",\"csv\":\"share touch\"}");
+            Func<string, byte[], string> post = (action, body) =>
+                RawLauncherRequest(context, "POST", "/api/storage/e2e-system/" + action, body, true, true);
+            string first = post("state-commit", recordsSave("first@example.mil"));
+            Assert(
+                first.StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
+                "The first local records save should succeed. Response: " + first
+            );
+            // Every request that writes only the local copy, with no time limit since any fence check.
+            Func<string[]> localOnlyRequests = () =>
+            {
+                string syncJob =
+                    "{\"version\":1,\"systemId\":\"e2e-system\",\"runId\":\"11111111-1111-4111-8111-111111111111\",\"mode\":\"Daily Sync\",\"scope\":\"Entire System\",\"stage\":\"Discovery\",\"startedAtUtc\":\"2026-12-16T12:00:00.000Z\",\"updatedAtUtc\":\"2026-12-16T12:01:00.000Z\",\"processed\":1,\"total\":2,\"message\":\"Synthetic.\",\"recoverable\":true}";
+                return new[]
+                {
+                    post("state-commit", recordsSave("local-" + Guid.NewGuid().ToString("N") + "@example.mil")),
+                    post(
+                        "workspace-status",
+                        Encoding.UTF8.GetBytes("{\"stateHash\":\"" + new string('a', 64) + "\"}")
+                    ),
+                    post("sync-job", Encoding.UTF8.GetBytes(syncJob)),
+                    RawLauncherRequest(context, "DELETE", "/api/storage/e2e-system/sync-job", null, true, true),
+                    post(
+                        "last-results",
+                        Encoding.UTF8.GetBytes(
+                            "{\"version\":1,\"kind\":\"reconciliation\",\"systemId\":\"logical-id\",\"savedAtUtc\":\"2026-12-16T12:00:00.000Z\",\"savedBy\":\"E2E\",\"scanned\":1,\"issues\":[]}"
+                        )
+                    ),
+                    RawLauncherRequest(
+                        context,
+                        "DELETE",
+                        "/api/storage/e2e-system/last-results?kind=reconciliation",
+                        null,
+                        true,
+                        true
+                    ),
+                    post("organizations?name=GOV", null),
+                    post("renamer-queue", Encoding.UTF8.GetBytes("{\"version\":1,\"items\":[]}")),
+                    RawLauncherRequest(context, "GET", "/api/storage/e2e-system/renamer-queue", null, true, true),
+                    RawLauncherRequest(context, "DELETE", "/api/storage/e2e-system/renamer-queue", null, true, true),
+                    post("report?filename=Compliance-Snapshot_E2E.pdf", PdfBytes()),
+                };
+            };
+            ShareTouchProbe.Start();
+            string[] localAnswers = localOnlyRequests();
+            string[] touches = ShareTouchProbe.Stop(mapped);
+            Assert(
+                localAnswers.All(answer => answer.StartsWith("HTTP/1.1 200", StringComparison.Ordinal)),
+                "Every local-only request should succeed. Responses: " + String.Join(" / ", localAnswers)
+            );
+            Assert(
+                touches.Length == 0,
+                "A request that writes only the local copy must make no system-folder operation, not even a fence read: "
+                    + String.Join("; ", touches)
+            );
+            Assert(
+                new[]
+                {
+                    "state-commit|POST",
+                    "workspace-status|POST",
+                    "sync-job|POST",
+                    "sync-job|DELETE",
+                    "last-results|POST",
+                    "last-results|DELETE",
+                    "organizations|POST",
+                    "renamer-queue|POST",
+                    "renamer-queue|GET",
+                    "renamer-queue|DELETE",
+                    "report|POST",
+                    "saar-copy|POST",
+                }.All(item => !LauncherPolicy.LeaseCheckReadsFence(item.Split('|')[0], item.Split('|')[1]))
+                    && new[]
+                    {
+                        "workspace-publish",
+                        "restore",
+                        "saar-form",
+                        "archive",
+                        "evidence",
+                        "report-direct",
+                    }.All(action => LauncherPolicy.LeaseCheckReadsFence(action, "POST"))
+                    && LauncherPolicy.LeaseCheckReadsFence("state-commit", "GET"),
+                "Only requests that write nothing but the local copy skip the fence read."
+            );
+            Assert(
+                new[] { "GET", "POST", "DELETE" }.All(method =>
+                    LauncherPolicy.StorageActionRequiresLease("renamer-queue", method)
+                    && !LauncherPolicy.ReadOnlyStorageActionAllowed("renamer-queue", method)
+                ),
+                "The Document Renamer queue stays a Full Access action; Read-Only gains nothing."
+            );
+
+            // Another session takes the fence (a synthetic newer generation) while this one still holds its lock.
+            string fencePath = Path.Combine(mapped, "System", "exclusive-editor-fence.json"),
+                goodFence = File.ReadAllText(fencePath),
+                staleFence =
+                    "{\"version\":1,\"generation\":999,\"sessionId\":\"other-session\",\"actor\":\"RAPTOR\\\\Other\",\"computer\":\"SYNTHETIC\",\"createdAtUtc\":\"2026-12-16T00:00:00.0000000Z\"}";
+            Action takeOverAfterGoodCheck = () =>
+            {
+                File.WriteAllText(fencePath, goodFence);
+                Assert(storage.OwnsLease("e2e-system", "e2e-session"), "Restoring the fence should pass a fresh check.");
+                File.WriteAllText(fencePath, staleFence);
+            };
+            // Each request that writes the system folder reads the fence again, end to end, even right after a good check.
+            foreach (string action in new[] { "archive", "report-direct", "restore", "saar-form" })
+            {
+                takeOverAfterGoodCheck();
+                ShareTouchProbe.Start();
+                // Archive and restore take their arguments in the query and accept no body.
+                bool takesBody = LauncherPolicy.RequestBodyLimit("/api/storage/e2e-system/" + action, "POST") > 0;
+                string refused = post(action, takesBody ? Encoding.UTF8.GetBytes("{}") : null);
+                touches = ShareTouchProbe.Stop(mapped);
+                Assert(
+                    refused.StartsWith("HTTP/1.1 403", StringComparison.Ordinal)
+                        && refused.Contains("Full Access lease")
+                        && touches.Any(item => item.StartsWith("fence-read ", StringComparison.Ordinal)),
+                    action + " must read the fence again and refuse a stale one. Response: " + refused
+                );
+            }
+            takeOverAfterGoodCheck();
+            ShareTouchProbe.Start();
+            localAnswers = localOnlyRequests();
+            touches = ShareTouchProbe.Stop(mapped);
+            Assert(
+                localAnswers.All(answer => answer.StartsWith("HTTP/1.1 200", StringComparison.Ordinal))
+                    && touches.Length == 0,
+                "After a takeover, local-only requests still go to the local copy without a fence read. Responses: "
+                    + String.Join(" / ", localAnswers)
+                    + " Touches: "
+                    + String.Join("; ", touches)
+            );
+            ShareTouchProbe.Start();
+            string publish = post("workspace-publish", Encoding.UTF8.GetBytes("{}"));
+            touches = ShareTouchProbe.Stop(mapped);
+            Assert(
+                publish.StartsWith("HTTP/1.1 403", StringComparison.Ordinal)
+                    && publish.Contains("Full Access lease")
+                    && touches.Any(item => item.StartsWith("fence-read ", StringComparison.Ordinal)),
+                "Session Commit must read the fence again and refuse a stale one. Response: "
+                    + publish
+                    + " Touches: "
+                    + String.Join("; ", touches)
+            );
+            Assert(
+                post("state-commit", recordsSave("fourth@example.mil")).StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
+                "A refused Commit does not stop local saves; they only touch the local copy."
+            );
+            Func<string> renew = () =>
+                RawLauncherRequest(
+                    context,
+                    "POST",
+                    "/api/storage/e2e-system/lease-renew?session=e2e-session",
+                    null,
+                    true,
+                    true
+                );
+            string lostAnswer = renew();
+            Assert(
+                lostAnswer.Contains("\"renewed\":true")
+                    && lostAnswer.Contains("\"state\":\"lost\"")
+                    && lostAnswer.Contains("\"reason\":\"taken-over\""),
+                "The refused Commit's fresh check reports the loss on the lease heartbeat. Response: " + lostAnswer
+            );
+
+            RunFullAccessWatch(storage, fencePath, goodFence, staleFence, renew);
+        }
+        finally
+        {
+            context.StopE2E();
+        }
+
+        string shared = Path.Combine(parent, "share-touch-compress"),
+            cache = Path.Combine(parent, "share-touch-compress-cache", "mappings.json");
+        Directory.CreateDirectory(Path.Combine(shared, "Organizations", "GOV"));
+        File.WriteAllText(Path.Combine(shared, "Organizations", "GOV", "Shared_Only_SAAR.pdf"), "%PDF-1.4 synthetic");
+        using (var storage = new PortableStorage("DOMAIN\\share-touch", cache))
+        {
+            storage.Map("share-touch", shared);
+            storage.LocalWorkspacePath("share-touch");
+            bool refused = false;
+            ShareTouchProbe.Start();
+            try
+            {
+                storage.CompressEvidence("share-touch", "Organizations/GOV/Shared_Only_SAAR.pdf");
+            }
+            catch (InvalidOperationException error)
+            {
+                refused = error.Message.Contains("compressed only in the protected local copy");
+            }
+            string[] touches = ShareTouchProbe.Stop(shared);
+            Assert(refused, "Compression must refuse a PDF that exists only in the system folder.");
+            Assert(
+                touches.Length == 0,
+                "Refusing to compress a system-folder PDF must not touch the share: " + String.Join("; ", touches)
+            );
+        }
+
+        // A records save into a local copy that was never initialized only checks whether the system folder has
+        // records; it creates no folder there.
+        string fresh = Path.Combine(parent, "share-touch-uninitialized");
+        Directory.CreateDirectory(fresh);
+        using (
+            var storage = new PortableStorage(
+                "DOMAIN\\share-touch",
+                Path.Combine(parent, "share-touch-uninitialized-cache", "mappings.json")
+            )
+        )
+        {
+            storage.Map("share-fresh", fresh);
+            ShareTouchProbe.Start();
+            storage.SaveSystemState(
+                "share-fresh",
+                Encoding.UTF8.GetBytes("{\"database\":" + Database("fresh@example.mil") + ",\"csv\":\"fresh\"}")
+            );
+            string[] created = ShareTouchProbe
+                .Stop(fresh)
+                .Where(item => item.StartsWith("create-directory ", StringComparison.Ordinal))
+                .ToArray();
+            Assert(
+                created.Length == 0,
+                "A first local records save must not create folders in the system folder: " + String.Join("; ", created)
+            );
+
+            // A remembered support folder that disappears inside the 60-second window is created again.
+            MethodInfo recover = typeof(PortableStorage).GetMethod(
+                "RecoverTransactions",
+                BindingFlags.NonPublic | BindingFlags.Instance
+            );
+            string transactions = Path.Combine(fresh, "System", "Storage Transactions");
+            recover.Invoke(storage, new object[] { fresh });
+            Directory.Delete(transactions, true);
+            try
+            {
+                recover.Invoke(storage, new object[] { fresh });
+            }
+            catch (TargetInvocationException error)
+            {
+                throw new InvalidOperationException(
+                    "Transaction recovery must recreate a support folder deleted inside the 60-second window: "
+                        + error.InnerException.Message
+                );
+            }
+            Assert(Directory.Exists(transactions), "Transaction recovery should recreate its folder.");
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            bool missingReported = false;
+            try
+            {
+                typeof(PortableStorage)
+                    .GetMethod("AcquireAuditFileLock", BindingFlags.NonPublic | BindingFlags.Static)
+                    .Invoke(null, new object[] { Path.Combine(fresh, "System", "Missing Audit Logs") });
+            }
+            catch (TargetInvocationException error)
+            {
+                missingReported = error.InnerException is DirectoryNotFoundException;
+            }
+            Assert(
+                missingReported && stopwatch.Elapsed < TimeSpan.FromSeconds(5),
+                "A missing audit folder must be reported at once, so it can be recreated, not as a busy audit chain."
+            );
+        }
     }
 
     private static void RunLauncherE2E(string parent)
@@ -1561,6 +2387,17 @@ internal static class PortableStorageTests
                 ),
             "A copy needs a SHA-256 and unrepeated known stages."
         );
+        var matched = with(with(copy, "matchedTemplateId", "rev2"), "matchedTemplateSha256", new string('c', 64));
+        var acceptsMatched = open();
+        acceptsMatched["copies"] = new object[] { matched };
+        PortableStorage.ValidateSystemSaarRequests(system(new object[] { acceptsMatched }));
+        Assert(
+            refuses(request => request["copies"] = new object[] { with(matched, "matchedTemplateSha256", "x") })
+                && refuses(request =>
+                    request["copies"] = new object[] { with(copy, "matchedTemplateSha256", new string('c', 64)) }
+                ),
+            "A copy's template SHA-256 must be a SHA-256 and is only kept with the template it names."
+        );
         Assert(
             refuses(request => request["drafts"] = new object[] { with(draft, "to", "nobody") })
                 && refuses(request => request["drafts"] = new object[] { with(draft, "stage", "complete") }),
@@ -1691,12 +2528,12 @@ internal static class PortableStorageTests
                 "%PDF-1.4\n% sponsor signed\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
             );
         Assert(
-            rejected(() => storage.StoreSaarCopy("mapping-key", "req-1", new string('0', 64), first)),
+            rejected(() => storage.StoreSaarCopy("mapping-key", "req-1", new string('0', 64), first, "0")),
             "A copy whose hash does not match is refused."
         );
         Assert(
-            rejected(() => storage.StoreSaarCopy("mapping-key", "../req-1", sha(first), first))
-                && rejected(() => storage.StoreSaarCopy("mapping-key", "req 1", sha(first), first)),
+            rejected(() => storage.StoreSaarCopy("mapping-key", "../req-1", sha(first), first, "0"))
+                && rejected(() => storage.StoreSaarCopy("mapping-key", "req 1", sha(first), first, "0")),
             "A request ID that is not a plain ID is refused."
         );
         Assert(
@@ -1705,33 +2542,64 @@ internal static class PortableStorageTests
                     "mapping-key",
                     "req-1",
                     sha(Encoding.ASCII.GetBytes("not a pdf")),
-                    Encoding.ASCII.GetBytes("not a pdf")
+                    Encoding.ASCII.GetBytes("not a pdf"),
+                    "0"
                 )
             ),
             "A copy that is not a PDF is refused."
         );
+        Assert(
+            rejected(() => storage.StoreSaarCopy("mapping-key", "req-1", sha(first), first, null))
+                && rejected(() => storage.StoreSaarCopy("mapping-key", "req-1", sha(first), first, "51"))
+                && rejected(() => storage.StoreSaarCopy("mapping-key", "req-1", sha(first), first, "x")),
+            "A store must say how many copies the request already records."
+        );
         var stored =
             (Dictionary<string, object>)
-                Json.DeserializeObject(storage.StoreSaarCopy("mapping-key", "req-1", sha(first), first));
+                Json.DeserializeObject(storage.StoreSaarCopy("mapping-key", "req-1", sha(first), first, "0"));
         var storedSecond =
             (Dictionary<string, object>)
-                Json.DeserializeObject(storage.StoreSaarCopy("mapping-key", "req-1", sha(second), second));
-        string directory = Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName, "req-1");
+                Json.DeserializeObject(storage.StoreSaarCopy("mapping-key", "req-1", sha(second), second, "1"));
+        string directory = Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName, "req-1"),
+            localDirectory = Path.Combine(
+                storage.LocalWorkspacePath("mapping-key"),
+                "System",
+                PortableStorage.SaarInProgressDirectoryName,
+                "req-1"
+            );
         Assert(
             Convert.ToString(stored["filename"]) == "01.pdf"
                 && Convert.ToString(storedSecond["filename"]) == "02.pdf"
                 && Convert.ToString(stored["sha256"]) == sha(first)
-                && File.ReadAllBytes(Path.Combine(directory, "02.pdf")).SequenceEqual(second)
-                && File.Exists(Path.Combine(directory, "01.pdf.sha256")),
-            "Copies are numbered in order with SHA-256 sidecars under System\\SAAR In Progress."
+                && File.ReadAllBytes(Path.Combine(localDirectory, "02.pdf")).SequenceEqual(second)
+                && File.Exists(Path.Combine(localDirectory, "01.pdf.sha256"))
+                && !Directory.Exists(directory),
+            "Copies are numbered in order with SHA-256 sidecars under System\\SAAR In Progress of the local copy, not the system folder."
         );
         Assert(
-            storage.ReadAuditLogs("mapping-key").Contains("SAAR COPY STORED: request req-1"),
-            "Storing a copy is audited."
+            !storage.ReadAuditLogs("mapping-key").Contains("SAAR COPY STORED"),
+            "Storing a copy writes no audit line to the system folder; the page's SAAR COPY ADDED line records it."
         );
         Assert(
-            storage.ReadSaarFile("mapping-key", "req-1", "01.pdf").SequenceEqual(first),
-            "A stored copy reads back."
+            rejected(() => storage.ReadSaarFile("mapping-key", "req-1", "01.pdf")),
+            "Without Full Access a copy not yet committed is not read from the local copy."
+        );
+        Action<string, string, byte[]> seed = (request, name, bytes) =>
+        {
+            string folder = Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName, request);
+            Directory.CreateDirectory(folder);
+            File.WriteAllBytes(Path.Combine(folder, name), bytes);
+            File.WriteAllText(Path.Combine(folder, name + ".sha256"), sha(bytes) + "  " + name + "\n");
+        };
+        // As a Commit would publish them.
+        seed("req-1", "01.pdf", first);
+        seed("req-1", "02.pdf", second);
+        Assert(
+            storage.ReadSaarFile("mapping-key", "req-1", "01.pdf").SequenceEqual(first)
+                && storage.ReadSaarFile("mapping-key", "req-1", "01.pdf", sha(first)).SequenceEqual(first)
+                && rejected(() => storage.ReadSaarFile("mapping-key", "req-1", "01.pdf", sha(second)))
+                && rejected(() => storage.ReadSaarFile("mapping-key", "req-1", "01.pdf", "not-a-hash")),
+            "A committed copy reads back from the system folder, checked against the SHA-256 its request recorded."
         );
         Assert(
             rejected(() => storage.ReadSaarFile("mapping-key", "req-1", "..\\01.pdf"))
@@ -1887,8 +2755,8 @@ internal static class PortableStorageTests
         string ended = Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName, "req-ended"),
             recent = Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName, "req-recent"),
             foreign = Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName, "req-foreign");
-        storage.StoreSaarCopy("mapping-key", "req-ended", sha(first), first);
-        storage.StoreSaarCopy("mapping-key", "req-recent", sha(first), first);
+        seed("req-ended", "01.pdf", first);
+        seed("req-recent", "01.pdf", first);
         Directory.CreateDirectory(foreign);
         File.WriteAllText(Path.Combine(foreign, "notes.txt"), "kept");
         DateTime old = DateTime.UtcNow.AddDays(-3);
@@ -1899,16 +2767,17 @@ internal static class PortableStorageTests
             Directory.SetLastWriteTimeUtc(folder, old);
         }
         Assert(
-            storage.RemoveSaarCopiesExcept(
+            storage.RemoveEndedSaarCopyFolders(
                 "mapping-key",
-                new HashSet<string>(new[] { "req-1" }),
-                DateTime.UtcNow - PortableStorage.SaarCopyCleanupGrace
+                new HashSet<string>(new[] { "req-ended", "req-recent", "req-foreign" }),
+                DateTime.UtcNow - PortableStorage.SaarCopyCleanupGrace,
+                new List<string>()
             ) == 1
                 && !Directory.Exists(ended)
                 && Directory.Exists(directory)
                 && Directory.Exists(recent)
                 && Directory.Exists(foreign),
-            "Only the old copies of a request that is no longer open are removed; open, recent and unexpected folders stay."
+            "Only the old copies of an ended request are removed; other, recent and unexpected folders stay."
         );
         Assert(
             storage
@@ -1916,9 +2785,146 @@ internal static class PortableStorageTests
                 .Contains("SAAR COPIES REMOVED: 1 ended request no longer open; req-ended"),
             "Removing copies is audited."
         );
+        string inProgress = Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName);
+        string lockA = Path.Combine(inProgress, "req-lock-a"),
+            lockB = Path.Combine(inProgress, "req-lock-b"),
+            lockC = Path.Combine(inProgress, "req-lock-c");
+        seed("req-lock-a", "01.pdf", first);
+        seed("req-lock-b", "01.pdf", first);
+        seed("req-lock-b", "02.pdf", second);
+        seed("req-lock-c", "01.pdf", first);
+        Action ageLockFolders = () =>
+        {
+            foreach (string folder in new[] { lockA, lockB, lockC }.Where(Directory.Exists))
+            {
+                foreach (string file in Directory.GetFiles(folder))
+                {
+                    try
+                    {
+                        File.SetLastWriteTimeUtc(file, old);
+                    }
+                    catch (IOException)
+                    {
+                        // The locked copy keeps the old time it was given before the lock.
+                    }
+                }
+                Directory.SetLastWriteTimeUtc(folder, old);
+            }
+        };
+        ageLockFolders();
+        var lockEnded = new HashSet<string>(new[] { "req-lock-a", "req-lock-b", "req-lock-c" });
+        var lockFailures = new List<string>();
+        // A copy open on another computer: the second of three ended folders cannot be fully removed.
+        using (new FileStream(Path.Combine(lockB, "02.pdf"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            int lockRemoved = storage.RemoveEndedSaarCopyFolders(
+                "mapping-key",
+                lockEnded,
+                DateTime.UtcNow - PortableStorage.SaarCopyCleanupGrace,
+                lockFailures
+            );
+            Assert(
+                lockRemoved == 2
+                    && !Directory.Exists(lockA)
+                    && !Directory.Exists(lockC)
+                    && File.Exists(Path.Combine(lockB, "02.pdf"))
+                    && File.Exists(Path.Combine(lockB, "02.pdf.sha256"))
+                    && !File.Exists(Path.Combine(lockB, "01.pdf"))
+                    && lockFailures.Count == 1
+                    && lockFailures[0].StartsWith("req-lock-b: ", StringComparison.Ordinal),
+                "A folder that cannot be removed is reported and the folders after it are still removed; no PDF loses its sidecar."
+            );
+            Assert(
+                storage
+                    .ReadAuditLogs("mapping-key")
+                    .Contains(
+                        "SAAR COPIES REMOVED: 2 ended requests no longer open; req-lock-a, req-lock-c; partly removed, rest kept for a later Commit: req-lock-b"
+                    ),
+                "Folders removed before and after a failure, and the partly removed one, are audited."
+            );
+            ageLockFolders();
+            var lockPublished = new Dictionary<string, object>
+            {
+                {
+                    "systems",
+                    new object[]
+                    {
+                        new Dictionary<string, object>
+                        {
+                            { "id", "mapping-key" },
+                            {
+                                "saarRequests",
+                                new object[]
+                                {
+                                    new Dictionary<string, object> { { "id", "req-lock-b" }, { "status", "cancelled" } },
+                                }
+                            },
+                        },
+                    }
+                },
+            };
+            List<string> lockWarnings = storage.RemoveEndedSaarCopiesAfterCommit("mapping-key", lockPublished);
+            Assert(
+                lockWarnings.Count == 1 && lockWarnings[0].Contains("req-lock-b") && Directory.Exists(lockB),
+                "A copy still open is a Commit warning that names the request."
+            );
+        }
+        ageLockFolders();
         Assert(
-            storage.RemoveEndedSaarCopies("mapping-key").Contains("\"removed\":0") && Directory.Exists(directory),
-            "Without this system in the saved record nothing is removed."
+            storage.RemoveEndedSaarCopyFolders(
+                "mapping-key",
+                lockEnded,
+                DateTime.UtcNow - PortableStorage.SaarCopyCleanupGrace,
+                new List<string>()
+            ) == 1
+                && !Directory.Exists(lockB),
+            "Once the copy is closed, a later cleanup removes the rest of the folder."
+        );
+        Func<string, string, Dictionary<string, object>> endedRecord = (id, status) =>
+            new Dictionary<string, object> { { "id", id }, { "status", status } };
+        string unrecorded = Path.Combine(
+            sharedRoot,
+            "System",
+            PortableStorage.SaarInProgressDirectoryName,
+            "req-unrecorded"
+        );
+        seed("req-unrecorded", "01.pdf", first);
+        foreach (string folder in new[] { recent, unrecorded })
+        {
+            foreach (string file in Directory.GetFiles(folder))
+                File.SetLastWriteTimeUtc(file, old);
+            Directory.SetLastWriteTimeUtc(folder, old);
+        }
+        var published = new Dictionary<string, object>
+        {
+            {
+                "systems",
+                new object[]
+                {
+                    new Dictionary<string, object>
+                    {
+                        { "id", "mapping-key" },
+                        {
+                            "saarRequests",
+                            new object[] { endedRecord("req-1", "open"), endedRecord("req-recent", "cancelled") }
+                        },
+                    },
+                }
+            },
+        };
+        Assert(
+            storage.RemoveEndedSaarCopiesAfterCommit("other-system", published).Count == 0
+                && Directory.Exists(recent)
+                && storage.RemoveEndedSaarCopiesAfterCommit("mapping-key", published).Count == 0
+                && !Directory.Exists(recent)
+                && Directory.Exists(directory)
+                && Directory.Exists(unrecorded),
+            "After a Commit only a request the published record ends loses its copies; an open request and a folder with no record keep theirs."
+        );
+        Assert(
+            storage.RemoveEndedSaarCopiesAfterCommit("mapping-key", new Dictionary<string, object>()).Count == 1
+                && Directory.Exists(directory),
+            "A cleanup that cannot read the published record removes nothing and returns a Commit warning."
         );
         File.AppendAllText(Path.Combine(directory, "01.pdf"), "% edited\n");
         Assert(
@@ -1926,6 +2932,11 @@ internal static class PortableStorageTests
             "A copy edited after it was stored is not used."
         );
         Directory.Delete(Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName), true);
+        Assert(
+            rejected(() => storage.ReadSaarFile("mapping-key", "req-1", "01.pdf"))
+                && !Directory.Exists(Path.Combine(sharedRoot, "System", PortableStorage.SaarInProgressDirectoryName)),
+            "Reading a copy never creates SAAR In Progress in the system folder."
+        );
         File.Delete(Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormFilename));
         File.Delete(Path.Combine(sharedRoot, "Template", PortableStorage.SaarFormMapFilename));
     }
@@ -2374,6 +3385,689 @@ internal static class PortableStorageTests
             "A malformed upload is reported against the uploaded form, not DD2875_Blank.pdf."
         );
         clear();
+    }
+
+    private static void RunSaarTemplateCache(PortableStorage storage, string sharedRoot)
+    {
+        const string system = "mapping-key";
+        string templates = Path.Combine(sharedRoot, "Template"),
+            pdfPath = Path.Combine(templates, PortableStorage.SaarFormFilename),
+            mapPath = Path.Combine(templates, PortableStorage.SaarFormMapFilename);
+        Func<string, byte[]> form = tag =>
+            Encoding.ASCII.GetBytes("%PDF-1.4\n% " + tag + "\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
+        Func<byte[], Dictionary<string, object>> upload = pdf => new Dictionary<string, object>
+        {
+            { "pdf", Convert.ToBase64String(pdf) },
+            { "sha256", Sha256(pdf) },
+            {
+                "map",
+                new Dictionary<string, object>
+                {
+                    { "requester", "C USER SIGNATURE" },
+                    { "supervisor", "C SUPERVISOR SIGNATURE" },
+                    { "isso", "C IAO SIGNATURE" },
+                    { "securityManager", "C SECURITY MANAGER SIGNATURE" },
+                    { "accountCreated", "C CREATED BY SIGNATURE" },
+                }
+            },
+        };
+        Func<Dictionary<string, object>, string> post = request =>
+            storage.SaarFormSetting(system, "POST", Encoding.UTF8.GetBytes(Json.Serialize(request)));
+        Func<Dictionary<string, object>> get = () =>
+            (Dictionary<string, object>)Json.DeserializeObject(storage.SaarFormSetting(system, "GET", null));
+        Func<Func<object>, int> reads = action =>
+        {
+            int before = storage.SaarTemplatePdfReads;
+            action();
+            return storage.SaarTemplatePdfReads - before;
+        };
+        Func<Action, bool> refused = action =>
+        {
+            try
+            {
+                action();
+                return false;
+            }
+            catch (InvalidDataException)
+            {
+                return true;
+            }
+        };
+        foreach (string file in Directory.GetFiles(templates, "DD2875_*"))
+            File.Delete(file);
+        byte[] first = form("cached form");
+        Assert(
+            reads(() => post(upload(first))) == 1
+                && reads(() => get()) == 0
+                && reads(() => get()) == 0
+                && Equals(get()["configured"], true),
+            "SAAR Requests reads and hashes a stored form once; later opens reuse it while it is unchanged."
+        );
+        string staged = null;
+        Assert(
+            reads(() => staged = storage.StageOutlookTemplateAttachment(system, "saar-form")) == 0
+                && reads(() => storage.SaarFormAttachmentName(system)) == 0
+                && reads(() => storage.ReadSaarFile(system, null, "")) == 0
+                && Sha256(File.ReadAllBytes(staged)) == Sha256(first),
+            "An Outlook draft attaches the default form without reading it from the system folder again."
+        );
+        Directory.Delete(Path.GetDirectoryName(staged), true);
+        DateTime written = File.GetLastWriteTimeUtc(pdfPath);
+        byte[] tampered = (byte[])first.Clone();
+        tampered[tampered.Length - 8] = (byte)'X';
+        File.WriteAllBytes(pdfPath, tampered);
+        File.SetLastWriteTimeUtc(pdfPath, written);
+        Assert(
+            Sha256(storage.ReadSaarFile(system, null, "")) == Sha256(first),
+            "A form edited without changing its length or time is never served: the bytes handed out match the recorded SHA-256."
+        );
+        File.SetLastWriteTimeUtc(pdfPath, written.AddMinutes(1));
+        Dictionary<string, object> changed = null;
+        Assert(
+            reads(() => changed = get()) == 1
+                && !Equals(changed["configured"], true)
+                && Convert.ToString(changed["problem"]).Contains("changed after it was set up")
+                && refused(() => storage.ReadSaarFile(system, null, "")),
+            "A changed write time makes RAPTOR read the form again, and the edited form is refused."
+        );
+        post(new Dictionary<string, object>(upload(first)) { { "id", "blank" } });
+        Assert(
+            Equals(get()["configured"], true) && reads(() => get()) == 0,
+            "Replace writes the form straight to the system folder and the next open uses it."
+        );
+        string mapText = File.ReadAllText(mapPath);
+        File.WriteAllText(mapPath, "not json");
+        Assert(
+            Convert.ToString(get()["problem"]).Contains("is unreadable"),
+            "A changed map file is read again even when the PDF is unchanged."
+        );
+        File.WriteAllText(mapPath, mapText);
+        byte[] second = form("second cached form");
+        var added = upload(second);
+        added["makeDefault"] = true;
+        post(added);
+        Assert(
+            Convert.ToString(get()["default"]) == "rev2" && storage.SaarFormAttachmentName(system) == "DD2875_rev2.pdf",
+            "Make Default takes effect at once."
+        );
+        string aside = templates + "-aside";
+        Directory.Move(templates, aside);
+        try
+        {
+            Assert(
+                !Equals(get()["configured"], true) && !Directory.Exists(templates),
+                "Reading the form status never creates Template in the system folder."
+            );
+        }
+        finally
+        {
+            Directory.Move(aside, templates);
+        }
+        foreach (string file in Directory.GetFiles(templates, "DD2875_*"))
+            File.Delete(file);
+    }
+
+    private static void RunSaarCleanupAfterCommit(string parent)
+    {
+        string shared = Path.Combine(parent, "saar-cleanup-share"),
+            cache = Path.Combine(parent, "saar-cleanup", "mappings.json"),
+            copies = Path.Combine(shared, "System", PortableStorage.SaarInProgressDirectoryName);
+        Directory.CreateDirectory(shared);
+        using (var storage = new PortableStorage("DOMAIN\\saarcleanup", cache))
+        {
+            Assert(
+                storage.MapForFullSession("system-1", shared, "saar-cleanup-session"),
+                "The SAAR cleanup test requires its own isolated editor lease."
+            );
+            Func<string, string, Dictionary<string, object>> request = (id, status) =>
+            {
+                var value = new Dictionary<string, object>
+                {
+                    { "id", id },
+                    { "created", "2026-12-01T15:00:00.000Z" },
+                    { "createdBy", "Synthetic Operator" },
+                    {
+                        "person",
+                        new Dictionary<string, object>
+                        {
+                            { "last", "Example" },
+                            { "first", "Pat" },
+                            { "middle", "" },
+                            { "organization", "GOV" },
+                            { "email", "pat.example@example.test" },
+                            { "designation", "CIV" },
+                        }
+                    },
+                    { "accountType", "General" },
+                    { "privilegedTypes", new object[0] },
+                    { "justification", "Synthetic access." },
+                    { "stage", status == "closed" ? "complete" : "supervisor" },
+                    { "stageSince", "2026-12-01T15:00:00.000Z" },
+                    { "copies", new object[0] },
+                    { "drafts", new object[0] },
+                    { "status", status },
+                };
+                if (status != "open")
+                {
+                    value["ended"] = "2026-12-02T15:00:00.000Z";
+                    value["endedBy"] = "Synthetic Operator";
+                }
+                if (status == "closed")
+                    value["closedArtifact"] = "Example_Pat_(GOV)_GEN_SAAR_02DEC2026.pdf";
+                return value;
+            };
+            DateTime old = DateTime.UtcNow.AddDays(-3);
+            foreach (string id in new[] { "req-open", "req-closed", "req-cancelled", "req-unrecorded" })
+            {
+                string folder = Path.Combine(copies, id);
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(Path.Combine(folder, "01.pdf"), "%PDF-1.4\n%%EOF\n");
+                File.WriteAllText(Path.Combine(folder, "01.pdf.sha256"), new string('a', 64));
+                foreach (string file in Directory.GetFiles(folder))
+                    File.SetLastWriteTimeUtc(file, old);
+                Directory.SetLastWriteTimeUtc(folder, old);
+            }
+            var database = (Dictionary<string, object>)Json.DeserializeObject(Database("cleanup@example.mil"));
+            ((Dictionary<string, object>)((object[])database["systems"])[0])["saarRequests"] = new object[]
+            {
+                request("req-open", "open"),
+                request("req-closed", "closed"),
+                request("req-cancelled", "cancelled"),
+            };
+            byte[] commit = Encoding.UTF8.GetBytes(
+                Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "saar" } })
+            );
+            storage.SaveSystemState("system-1", commit);
+            Assert(
+                Directory.Exists(Path.Combine(copies, "req-closed"))
+                    && Directory.Exists(Path.Combine(copies, "req-cancelled")),
+                "Saving locally removes nothing from the system folder; ended requests keep their copies until Commit."
+            );
+            storage.PublishWorkspace("system-1", commit);
+            Assert(
+                !Directory.Exists(Path.Combine(copies, "req-closed"))
+                    && !Directory.Exists(Path.Combine(copies, "req-cancelled"))
+                    && Directory.Exists(Path.Combine(copies, "req-open"))
+                    && Directory.Exists(Path.Combine(copies, "req-unrecorded"))
+                    && storage.ReadAuditLogs("system-1").Contains("SAAR COPIES REMOVED: 2 ended requests no longer open"),
+                "After Commit publishes the record, only requests it records as closed or cancelled lose their copies; open requests and folders with no record keep theirs."
+            );
+        }
+    }
+
+    // Local-first PR 7: SAAR copies are kept in the local copy and published at Session Commit.
+    private static void RunSaarCopiesLocal(string parent)
+    {
+        string shared = Path.Combine(parent, "saar-local-share"),
+            cache = Path.Combine(parent, "saar-local", "mappings.json"),
+            copies = Path.Combine(shared, "System", PortableStorage.SaarInProgressDirectoryName);
+        Directory.CreateDirectory(shared);
+        Func<string, byte[]> pdf = text =>
+            Encoding.ASCII.GetBytes("%PDF-1.4\n% " + text + "\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
+        Func<string, string, Dictionary<string, object>> copy = (filename, hash) =>
+            new Dictionary<string, object>
+            {
+                { "filename", filename },
+                { "sha256", hash },
+                { "received", "2026-12-01T16:00:00.000Z" },
+                { "receivedBy", "Synthetic Operator" },
+                { "signedStages", new object[0] },
+            };
+        Func<string, string, object[], Dictionary<string, object>> request = (id, status, list) =>
+        {
+            var value = new Dictionary<string, object>
+            {
+                { "id", id },
+                { "created", "2026-12-01T15:00:00.000Z" },
+                { "createdBy", "Synthetic Operator" },
+                {
+                    "person",
+                    new Dictionary<string, object>
+                    {
+                        { "last", "Example" },
+                        { "first", "Pat" },
+                        { "middle", "" },
+                        { "organization", "GOV" },
+                        { "email", "pat.example@example.test" },
+                        { "designation", "CIV" },
+                    }
+                },
+                { "accountType", "General" },
+                { "privilegedTypes", new object[0] },
+                { "justification", "Synthetic access." },
+                { "stage", "supervisor" },
+                { "stageSince", "2026-12-01T15:00:00.000Z" },
+                { "copies", list },
+                { "drafts", new object[0] },
+                { "status", status },
+            };
+            if (status != "open")
+            {
+                value["ended"] = "2026-12-02T15:00:00.000Z";
+                value["endedBy"] = "Synthetic Operator";
+            }
+            return value;
+        };
+        Func<Dictionary<string, object>[], string> database = requests =>
+        {
+            var value = (Dictionary<string, object>)Json.DeserializeObject(Database("saar-local@example.mil"));
+            ((Dictionary<string, object>)((object[])value["systems"])[0])["saarRequests"] = requests
+                .Cast<object>()
+                .ToArray();
+            return Json.Serialize(value);
+        };
+        Func<string, byte[]> commitBody = text =>
+            Encoding.UTF8.GetBytes(
+                Json.Serialize(
+                    new Dictionary<string, object> { { "database", Json.DeserializeObject(text) }, { "csv", "saar" } }
+                )
+            );
+        Func<Action, string> failure = action =>
+        {
+            try
+            {
+                action();
+                return "";
+            }
+            catch (Exception error)
+            {
+                return error.GetType().Name + ": " + error.Message;
+            }
+        };
+        using (var storage = new PortableStorage("DOMAIN\\saarlocal", cache))
+        {
+            Assert(
+                storage.MapForFullSession("system-1", shared, "saar-local-session"),
+                "The local SAAR copy test requires its own isolated editor lease."
+            );
+            storage.PublishWorkspace("system-1", commitBody(database(new Dictionary<string, object>[0])));
+            string workspace = storage.LocalWorkspacePath("system-1"),
+                local = Path.Combine(workspace, "System", PortableStorage.SaarInProgressDirectoryName);
+            Func<int> waiting = () =>
+                Convert.ToInt32(
+                    (
+                        (Dictionary<string, object>)
+                            Json.DeserializeObject(
+                                storage.WorkspaceStatus(
+                                    "system-1",
+                                    Encoding.UTF8.GetBytes("{\"stateHash\":\"" + new string('a', 64) + "\"}")
+                                )
+                            )
+                    )["pendingSaarCopyCount"],
+                    CultureInfo.InvariantCulture
+                );
+
+            // Storing, reading, staging for Outlook and the status poll touch nothing in the system folder.
+            byte[] first = pdf("requester signed"),
+                second = pdf("sponsor signed");
+            ShareTouchProbe.Start();
+            var stored =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.StoreSaarCopy("system-1", "req-a", Sha256(first), first, "0"));
+            storage.StoreSaarCopy("system-1", "req-a", Sha256(second), second, "1");
+            byte[] read = storage.ReadSaarFile("system-1", "req-a", "02.pdf", Sha256(second));
+            string staged = storage.StageOutlookSaarCopyAttachment(
+                "system-1",
+                "req-a",
+                "01.pdf",
+                "Example_Pat_(GOV)_SAAR_copy_01.pdf",
+                Sha256(first)
+            );
+            int pending = waiting();
+            string[] touches = ShareTouchProbe.Stop(shared);
+            Assert(
+                touches.Length == 0,
+                "Storing, reading and attaching a SAAR copy and the status poll must make no system-folder operation: "
+                    + String.Join("; ", touches)
+            );
+            Assert(
+                Convert.ToString(stored["filename"]) == "01.pdf"
+                    && read.SequenceEqual(second)
+                    && File.ReadAllBytes(staged).SequenceEqual(first)
+                    && pending == 2
+                    && File.Exists(Path.Combine(local, "req-a", "02.pdf.sha256"))
+                    && !Directory.Exists(copies),
+                "Copies are stored, read and attached from the local copy and wait for Commit."
+            );
+            File.Delete(staged);
+            Directory.Delete(Path.GetDirectoryName(staged));
+            Assert(
+                Convert.ToString(
+                    (
+                        (Dictionary<string, object>)
+                            Json.DeserializeObject(
+                                storage.StoreSaarCopy("system-1", "req-b", Sha256(first), first, "4")
+                            )
+                    )["filename"]
+                ) == "05.pdf",
+                "Numbering follows the copies the request records as well as the local folder, without listing the system folder."
+            );
+            Directory.Delete(Path.Combine(local, "req-b"), true);
+
+            // Read-Only on the same Windows profile never sees a copy that is not committed.
+            using (var readOnly = new PortableStorage("DOMAIN\\saarlocal", cache))
+            {
+                readOnly.Map("system-1", shared);
+                Assert(
+                    failure(() => readOnly.ReadSaarFile("system-1", "req-a", "01.pdf", Sha256(first)))
+                        .StartsWith("FileNotFoundException", StringComparison.Ordinal),
+                    "Read-Only reads SAAR copies only from the system folder."
+                );
+            }
+
+            string withCopies = database(
+                new[]
+                {
+                    request(
+                        "req-a",
+                        "open",
+                        new object[] { copy("01.pdf", Sha256(first)), copy("02.pdf", Sha256(second)) }
+                    ),
+                }
+            );
+            string manifest = Path.Combine(shared, "System", "information-system-user-tracker.json");
+
+            // A crash after the first copy is published leaves the records unchanged; the retry finishes and does not
+            // write a copy the system folder already has with the same SHA-256.
+            string before = File.ReadAllText(manifest);
+            PortableStorage.FailAfterStageForTests = "commit-saar-copy-published";
+            string interrupted = failure(() => storage.PublishWorkspace("system-1", commitBody(withCopies)));
+            Assert(
+                interrupted.Contains("Injected interruption")
+                    && File.ReadAllBytes(Path.Combine(copies, "req-a", "01.pdf")).SequenceEqual(first)
+                    && !File.Exists(Path.Combine(copies, "req-a", "02.pdf"))
+                    && File.ReadAllText(manifest) == before,
+                "An interrupted Commit publishes copies before the records: " + interrupted
+            );
+            File.Delete(Path.Combine(local, "req-a", "01.pdf.published"));
+            ShareTouchProbe.Start();
+            var published =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.PublishWorkspace("system-1", commitBody(withCopies)));
+            string[] retryWrites = ShareTouchProbe
+                .Stop(shared)
+                .Where(item => item.StartsWith("write ", StringComparison.Ordinal) && item.Contains("req-a"))
+                .ToArray();
+            Assert(
+                Convert.ToInt32(published["publishedSaarCopies"], CultureInfo.InvariantCulture) == 1
+                    && retryWrites.Length == 2
+                    && retryWrites.All(item => item.Contains("02.pdf"))
+                    && File.ReadAllBytes(Path.Combine(copies, "req-a", "02.pdf")).SequenceEqual(second)
+                    && File.ReadAllText(Path.Combine(copies, "req-a", "02.pdf.sha256")) == Sha256(second) + "  02.pdf\n"
+                    && waiting() == 0
+                    && File.Exists(Path.Combine(local, "req-a", "01.pdf")),
+                "The retry skips the copy already published and writes only the other one: "
+                    + String.Join("; ", retryWrites)
+            );
+            Assert(
+                !storage.ReadAuditLogs("system-1").Contains("SAAR COPY STORED"),
+                "Storing a copy writes no audit line to the system folder."
+            );
+
+            // A local copy that no longer matches the request's SHA-256 is not served; the system folder's copy is.
+            File.WriteAllBytes(Path.Combine(local, "req-a", "02.pdf"), pdf("edited locally"));
+            Assert(
+                storage.ReadSaarFile("system-1", "req-a", "02.pdf", Sha256(second)).SequenceEqual(second),
+                "A wrong local copy falls back to the system folder."
+            );
+            File.WriteAllBytes(Path.Combine(local, "req-a", "02.pdf"), second);
+
+            // A different file under a name the committed records refer to fails closed; one no record refers to is
+            // replaced.
+            byte[] third = pdf("ISSM signed"),
+                other = pdf("another computer");
+            File.WriteAllBytes(Path.Combine(copies, "req-a", "03.pdf"), other);
+            string referenced = database(
+                new[]
+                {
+                    request(
+                        "req-a",
+                        "open",
+                        new object[]
+                        {
+                            copy("01.pdf", Sha256(first)),
+                            copy("02.pdf", Sha256(second)),
+                            copy("03.pdf", Sha256(other)),
+                        }
+                    ),
+                }
+            );
+            storage.PublishWorkspace("system-1", commitBody(referenced));
+            storage.StoreSaarCopy("system-1", "req-a", Sha256(third), third, "2");
+            string collision = database(
+                new[]
+                {
+                    request(
+                        "req-a",
+                        "open",
+                        new object[]
+                        {
+                            copy("01.pdf", Sha256(first)),
+                            copy("02.pdf", Sha256(second)),
+                            copy("03.pdf", Sha256(third)),
+                        }
+                    ),
+                }
+            );
+            string beforeCollision = File.ReadAllText(manifest);
+            string collided = failure(() => storage.PublishWorkspace("system-1", commitBody(collision)));
+            Assert(
+                collided.StartsWith("IOException", StringComparison.Ordinal)
+                    && collided.Contains("03.pdf")
+                    && File.ReadAllBytes(Path.Combine(copies, "req-a", "03.pdf")).SequenceEqual(other)
+                    && File.ReadAllText(manifest) == beforeCollision
+                    && storage.ReadRecoveryCenter("system-1").Contains("saar-copy-publish"),
+                "A different copy under a referenced name must fail closed before the records change: " + collided
+            );
+            byte[] orphan = pdf("left by an older version");
+            Directory.CreateDirectory(Path.Combine(copies, "req-c"));
+            File.WriteAllBytes(Path.Combine(copies, "req-c", "01.pdf"), orphan);
+            storage.StoreSaarCopy("system-1", "req-c", Sha256(first), first, "0");
+            // req-a's 03.pdf is set aside by the record no longer naming it; req-d starts and ends in this session.
+            storage.StoreSaarCopy("system-1", "req-d", Sha256(first), first, "0");
+            string ended = database(
+                new[]
+                {
+                    request(
+                        "req-a",
+                        "open",
+                        new object[] { copy("01.pdf", Sha256(first)), copy("02.pdf", Sha256(second)) }
+                    ),
+                    request("req-c", "open", new object[] { copy("01.pdf", Sha256(first)) }),
+                    request("req-d", "cancelled", new object[] { copy("01.pdf", Sha256(first)) }),
+                }
+            );
+            string endedResult = failure(() => storage.PublishWorkspace("system-1", commitBody(ended)));
+            Assert(
+                endedResult == ""
+                    && File.ReadAllBytes(Path.Combine(copies, "req-c", "01.pdf")).SequenceEqual(first)
+                    && !Directory.Exists(Path.Combine(copies, "req-d"))
+                    && !Directory.Exists(Path.Combine(local, "req-d")),
+                "An unreferenced file is replaced, and a request that started and ended in the session is never published: "
+                    + endedResult
+            );
+
+            // An unreferenced local copy stops counting as waiting after an hour and is removed after the grace period.
+            string stray = Path.Combine(local, "req-a", "03.pdf");
+            File.SetLastWriteTimeUtc(stray, DateTime.UtcNow.AddHours(-2));
+            Directory.CreateDirectory(Path.Combine(local, "req-gone"));
+            File.WriteAllBytes(Path.Combine(local, "req-gone", "01.pdf"), first);
+            File.SetLastWriteTimeUtc(Path.Combine(local, "req-gone", "01.pdf"), DateTime.UtcNow.AddDays(-15));
+            Directory.CreateDirectory(Path.Combine(local, "req-young"));
+            File.WriteAllBytes(Path.Combine(local, "req-young", "01.pdf"), first);
+            storage.PublishWorkspace("system-1", commitBody(ended));
+            Assert(
+                File.Exists(stray + ".held")
+                    && !Directory.Exists(Path.Combine(local, "req-gone"))
+                    && Directory.Exists(Path.Combine(local, "req-young"))
+                    && !Directory.Exists(Path.Combine(copies, "req-gone")),
+                "Orphan local copies are held, then purged after the grace period; a young one is kept."
+            );
+            Directory.Delete(Path.Combine(local, "req-young"), true);
+            Assert(waiting() == 0, "Held and published copies no longer wait for Commit.");
+
+            // After a reopen that pulls records where another computer committed a different 02.pdf, the local copy is
+            // quarantined and never served.
+            byte[] theirs = pdf("their copy two");
+            File.WriteAllBytes(Path.Combine(copies, "req-c", "02.pdf"), theirs);
+            File.WriteAllText(Path.Combine(copies, "req-c", "02.pdf.sha256"), Sha256(theirs) + "  02.pdf\n");
+            storage.StoreSaarCopy("system-1", "req-c", Sha256(second), second, "1");
+            storage.SaveManifest(
+                "system-1",
+                database(
+                    new[]
+                    {
+                        request(
+                            "req-a",
+                            "open",
+                            new object[] { copy("01.pdf", Sha256(first)), copy("02.pdf", Sha256(second)) }
+                        ),
+                        request(
+                            "req-c",
+                            "open",
+                            new object[] { copy("01.pdf", Sha256(first)), copy("02.pdf", Sha256(theirs)) }
+                        ),
+                    }
+                )
+            );
+            storage.FinalizeMappedBackups();
+            storage.VerifyLatest("system-1", "system-1");
+            Assert(
+                !File.Exists(Path.Combine(local, "req-c", "02.pdf"))
+                    && Directory
+                        .GetFiles(
+                            Path.Combine(workspace, "System", PortableStorage.SaarQuarantineDirectoryName, "req-c"),
+                            "02-*.pdf"
+                        )
+                        .Length == 1
+                    && storage.ReadRecoveryCenter("system-1").Contains("saar-copy-quarantine")
+                    && storage.ReadSaarFile("system-1", "req-c", "02.pdf", Sha256(theirs)).SequenceEqual(theirs),
+                "A local copy that differs from the pulled record is quarantined, and the committed copy is served."
+            );
+
+            // A copy the records name that is in neither the local copy nor the system folder fails closed at every
+            // Commit, not only the first: a local copy that changed is quarantined by Commit 1, and Commit 2 must not
+            // write records naming it.
+            byte[] fourth = pdf("information owner signed");
+            Func<object[], string> withC = extra =>
+                database(
+                    new[]
+                    {
+                        request(
+                            "req-a",
+                            "open",
+                            new object[] { copy("01.pdf", Sha256(first)), copy("02.pdf", Sha256(second)) }
+                        ),
+                        request(
+                            "req-c",
+                            "open",
+                            new object[] { copy("01.pdf", Sha256(first)), copy("02.pdf", Sha256(theirs)) }
+                                .Concat(extra)
+                                .ToArray()
+                        ),
+                    }
+                );
+            Assert(
+                Convert.ToString(
+                    (
+                        (Dictionary<string, object>)
+                            Json.DeserializeObject(
+                                storage.StoreSaarCopy("system-1", "req-c", Sha256(fourth), fourth, "2")
+                            )
+                    )["filename"]
+                ) == "03.pdf",
+                "The next req-c copy is 03.pdf."
+            );
+            File.WriteAllBytes(Path.Combine(local, "req-c", "03.pdf"), pdf("changed on disk"));
+            string lostRecords = withC(new object[] { copy("03.pdf", Sha256(fourth)) }),
+                beforeLost = File.ReadAllText(manifest);
+            string lost1 = failure(() => storage.PublishWorkspace("system-1", commitBody(lostRecords)));
+            string lost2 = failure(() => storage.PublishWorkspace("system-1", commitBody(lostRecords)));
+            Assert(
+                lost1.Contains("no longer matches")
+                    && !File.Exists(Path.Combine(local, "req-c", "03.pdf"))
+                    && lost2.StartsWith("IOException", StringComparison.Ordinal)
+                    && lost2.Contains("neither the local copy nor the system folder")
+                    && lost2.Contains(PortableStorage.SaarQuarantineDirectoryName)
+                    && !File.Exists(Path.Combine(copies, "req-c", "03.pdf"))
+                    && File.ReadAllText(manifest) == beforeLost,
+                "A copy lost after Commit 1 quarantined it must also stop Commit 2 before the records change: "
+                    + lost1
+                    + " | "
+                    + lost2
+            );
+            // Putting the original file back lets the Commit publish it.
+            File.WriteAllBytes(Path.Combine(local, "req-c", "03.pdf"), fourth);
+            Assert(
+                failure(() => storage.PublishWorkspace("system-1", commitBody(lostRecords))) == ""
+                    && File.ReadAllBytes(Path.Combine(copies, "req-c", "03.pdf")).SequenceEqual(fourth),
+                "The original file put back is published at the next Commit."
+            );
+
+            // A published marker for a copy whose records were never committed is not trusted: the share is checked
+            // again, and a different file an uncommitted session left there is replaced.
+            byte[] fifth = pdf("security manager signed");
+            storage.StoreSaarCopy("system-1", "req-c", Sha256(fifth), fifth, "3");
+            string fifthRecords = withC(
+                new object[] { copy("03.pdf", Sha256(fourth)), copy("04.pdf", Sha256(fifth)) }
+            );
+            PortableStorage.FailAfterStageForTests = "commit-saar-copy-published";
+            string fifthInterrupted = failure(() => storage.PublishWorkspace("system-1", commitBody(fifthRecords)));
+            File.WriteAllBytes(Path.Combine(copies, "req-c", "04.pdf"), pdf("another session"));
+            string fifthRetry = failure(() => storage.PublishWorkspace("system-1", commitBody(fifthRecords)));
+            Assert(
+                fifthInterrupted.Contains("Injected interruption")
+                    && File.Exists(Path.Combine(local, "req-c", "04.pdf.published"))
+                    && fifthRetry == ""
+                    && File.ReadAllBytes(Path.Combine(copies, "req-c", "04.pdf")).SequenceEqual(fifth),
+                "A marker for a copy the committed records do not name must not skip the check: " + fifthRetry
+            );
+
+            // A copy whose local copy is gone counts when the system folder already holds it with the same SHA-256.
+            byte[] sixth = pdf("account creator signed");
+            storage.StoreSaarCopy("system-1", "req-c", Sha256(sixth), sixth, "4");
+            string sixthRecords = withC(
+                new object[]
+                {
+                    copy("03.pdf", Sha256(fourth)),
+                    copy("04.pdf", Sha256(fifth)),
+                    copy("05.pdf", Sha256(sixth)),
+                }
+            );
+            PortableStorage.FailAfterStageForTests = "commit-saar-copy-published";
+            failure(() => storage.PublishWorkspace("system-1", commitBody(sixthRecords)));
+            foreach (string suffix in new[] { "", ".sha256", ".published" })
+                File.Delete(Path.Combine(local, "req-c", "05.pdf" + suffix));
+            var sixthResult =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.PublishWorkspace("system-1", commitBody(sixthRecords)));
+            Assert(
+                Convert.ToInt32(sixthResult["publishedSaarCopies"], CultureInfo.InvariantCulture) == 0
+                    && storage.ReadManifest("system-1").Contains(Sha256(sixth))
+                    && storage.ReadSaarFile("system-1", "req-c", "05.pdf", Sha256(sixth)).SequenceEqual(sixth),
+                "A copy already in the system folder lets the Commit go on without its local copy."
+            );
+
+            // A Commit refused because the records in the system folder changed writes no copy.
+            storage.StoreSaarCopy("system-1", "req-r", Sha256(first), first, "0");
+            storage.SaveSystemState(
+                "system-1",
+                commitBody(database(new[] { request("req-r", "open", new object[] { copy("01.pdf", Sha256(first)) }) }))
+            );
+            storage.SaveManifest("system-1", Database("someone-else@example.mil"));
+            string refused = failure(() =>
+                storage.PublishWorkspace(
+                    "system-1",
+                    commitBody(
+                        database(new[] { request("req-r", "open", new object[] { copy("01.pdf", Sha256(first)) }) })
+                    )
+                )
+            );
+            Assert(
+                refused.Contains("changed during this session") && !Directory.Exists(Path.Combine(copies, "req-r")),
+                "A refused Commit must write no SAAR copy to the system folder: " + refused
+            );
+        }
     }
 
     private static void RunIndividualEmailCc()
@@ -3025,6 +4719,320 @@ internal static class PortableStorageTests
     }
 
     // R.A.P.T.O.R. keeps one information system. A workstation from before that may list several mapped folders.
+    // Writes one valid audit entry after previous, the way the launcher would, straight into its daily file.
+    private static Dictionary<string, object> WriteSyntheticAuditEntry(
+        string auditDirectory,
+        Dictionary<string, object> previous,
+        DateTime instantUtc,
+        string action
+    )
+    {
+        MethodInfo entryHash = typeof(PortableStorage).GetMethod(
+            "AuditEntryHash",
+            BindingFlags.NonPublic | BindingFlags.Static
+        );
+        long sequence = previous == null ? 1 : Convert.ToInt64(previous["sequence"]) + 1;
+        string previousHash = previous == null ? new string('0', 64) : Convert.ToString(previous["entryHash"]),
+            timestamp = instantUtc.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
+        var entry = new Dictionary<string, object>
+        {
+            { "version", 1 },
+            { "sequence", sequence },
+            { "timestampUtc", timestamp },
+            { "actor", "DOMAIN\\audit-tester" },
+            { "action", action },
+            { "previousHash", previousHash },
+            {
+                "entryHash",
+                (string)
+                    entryHash.Invoke(
+                        null,
+                        new object[] { 1, sequence, timestamp, "DOMAIN\\audit-tester", action, previousHash }
+                    )
+            },
+        };
+        File.AppendAllText(
+            Path.Combine(
+                auditDirectory,
+                "audit-" + instantUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".jsonl"
+            ),
+            Json.Serialize(entry) + "\n",
+            new UTF8Encoding(false)
+        );
+        return entry;
+    }
+
+    private static Dictionary<string, object> LastAuditEntry(string auditDirectory)
+    {
+        string newest = Directory
+            .EnumerateFiles(auditDirectory, "audit-*.jsonl")
+            .OrderBy(Path.GetFileName, StringComparer.Ordinal)
+            .Last();
+        return (Dictionary<string, object>)Json.DeserializeObject(File.ReadAllLines(newest, Encoding.UTF8).Last());
+    }
+
+    // An append lists the audit folder once and reads only the newest daily file; older days' files are remembered in
+    // the local checkpoint. A change to an older file is still caught by complete verification (Verify, the viewer, and
+    // automatically once the last complete check is 7 days old). Reads never write the shared anchor log.
+    private static void RunAuditNewestFileCheckpoint(string parent)
+    {
+        string folder = Path.Combine(parent, "audit-newest-file"),
+            cache = Path.Combine(parent, "audit-newest-file-cache", "mappings.json"),
+            auditDirectory = Path.Combine(folder, "System", "Audit Logs"),
+            anchorPath = Path.Combine(auditDirectory, "head-anchors.jsonl");
+        Directory.CreateDirectory(auditDirectory);
+        Directory.CreateDirectory(Path.GetDirectoryName(cache));
+        Dictionary<string, object> previous = null;
+        for (int day = 1; day <= 3; day++)
+        {
+            for (int index = 1; index <= 2; index++)
+            {
+                string action = String.Format(CultureInfo.InvariantCulture, "OLD ACTION {0}{1}", day, index);
+                previous = WriteSyntheticAuditEntry(
+                    auditDirectory,
+                    previous,
+                    new DateTime(2020, 1, day, 9, index, 0, DateTimeKind.Utc),
+                    action
+                );
+            }
+        }
+        string olderFile = Path.Combine(auditDirectory, "audit-2020-01-02.jsonl");
+        using (var storage = new PortableStorage("DOMAIN\\audit-tester", cache))
+        {
+            storage.Map("audit-newest", folder);
+            Assert(
+                storage.ReadAuditLogs("audit-newest").Contains("\"entries\":6") && !File.Exists(anchorPath),
+                "Viewing the audit log verifies the chain but never creates the shared anchor log."
+            );
+            storage.AppendAudit("audit-newest", "FIRST TODAY");
+            Assert(File.Exists(anchorPath), "The first append writes the shared anchor log.");
+            string todayName = Path.GetFileName(
+                Directory
+                    .EnumerateFiles(auditDirectory, "audit-*.jsonl")
+                    .OrderBy(Path.GetFileName, StringComparer.Ordinal)
+                    .Last()
+            );
+            var probes = new List<string>();
+            PortableStorage.AuditShareProbeForTests = delegate(string probe)
+            {
+                lock (probes)
+                    probes.Add(probe);
+            };
+            try
+            {
+                storage.AppendAudit("audit-newest", "SECOND TODAY");
+            }
+            finally
+            {
+                PortableStorage.AuditShareProbeForTests = null;
+            }
+            string[] listings = probes.Where(probe => probe.StartsWith("list:", StringComparison.Ordinal)).ToArray(),
+                statted = probes
+                    .Where(probe => probe.StartsWith("stat:", StringComparison.Ordinal))
+                    .Select(probe => probe.Substring(5))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+            Assert(
+                listings.Length == 1 && statted.Length == 1 && statted[0] == todayName,
+                "An append lists the audit folder once and reads only today's file from the share. Share reads: "
+                    + String.Join(", ", probes.ToArray())
+            );
+
+            // Entries written without an anchor (a session that stopped before its anchor) leave the anchor log behind.
+            // Every read path still verifies, but only the next append writes the catching-up anchor.
+            WriteSyntheticAuditEntry(
+                auditDirectory,
+                LastAuditEntry(auditDirectory),
+                DateTimeOffset
+                    .Parse(
+                        Convert.ToString(LastAuditEntry(auditDirectory)["timestampUtc"]),
+                        CultureInfo.InvariantCulture
+                    )
+                    .UtcDateTime.AddTicks(1),
+                "WRITTEN WITHOUT ANCHOR"
+            );
+            byte[] anchorsBefore = File.ReadAllBytes(anchorPath);
+            Assert(
+                storage.ReadAuditLogs("audit-newest").Contains("\"healthy\":true")
+                    && storage.ReadOperators("audit-newest").Contains("\"auditEntries\":9")
+                    && storage.VerifyAuditLogs("audit-newest").Contains("\"entries\":9")
+                    && storage.ReadLastLogon("audit-newest").Length > 0
+                    && File.ReadAllBytes(anchorPath).SequenceEqual(anchorsBefore),
+                "Verify, the audit viewer, the operator list, and last logon must not write the shared anchor log."
+            );
+            // The anchored head is among the newest entries the complete verification just read, so confirming it needs
+            // no second listing and scan of the whole history.
+            probes.Clear();
+            PortableStorage.AuditShareProbeForTests = delegate(string probe)
+            {
+                lock (probes)
+                    probes.Add(probe);
+            };
+            try
+            {
+                storage.VerifyAuditLogs("audit-newest");
+            }
+            finally
+            {
+                PortableStorage.AuditShareProbeForTests = null;
+            }
+            Assert(
+                probes.Count(probe => probe.StartsWith("list:", StringComparison.Ordinal)) == 1,
+                "Verify with a lagging anchor log lists the audit folder once. Share reads: "
+                    + String.Join(", ", probes.ToArray())
+            );
+            storage.AppendAudit("audit-newest", "THIRD TODAY");
+            Assert(
+                File.ReadAllBytes(anchorPath).Length > anchorsBefore.Length
+                    && storage.VerifyAuditLogs("audit-newest").Contains("\"anchoredEntries\":10"),
+                "The next append brings the anchor log up to date."
+            );
+
+            // An older day's file changed without changing its length or time is never re-read by an append, but every
+            // complete verification refuses it.
+            byte[] intactOlder = File.ReadAllBytes(olderFile);
+            DateTime olderTime = File.GetLastWriteTimeUtc(olderFile);
+            File.WriteAllText(
+                olderFile,
+                Encoding.UTF8.GetString(intactOlder).Replace("OLD ACTION 21", "OLD ACTION 29"),
+                new UTF8Encoding(false)
+            );
+            File.SetLastWriteTimeUtc(olderFile, olderTime);
+            Assert(
+                File.ReadAllBytes(olderFile).Length == intactOlder.Length
+                    && !File.ReadAllBytes(olderFile).SequenceEqual(intactOlder),
+                "The tampered older file keeps its length."
+            );
+            foreach (string check in new[] { "verify", "view" })
+            {
+                bool refused = false;
+                try
+                {
+                    if (check == "verify")
+                        storage.VerifyAuditLogs("audit-newest");
+                    else
+                        storage.ReadAuditLogs("audit-newest");
+                }
+                catch (InvalidDataException)
+                {
+                    refused = true;
+                }
+                Assert(refused, "A complete verification (" + check + ") must refuse a changed older audit file.");
+            }
+
+            // Positive control for the 7-day gate: while the last complete verification is recent, an append with the
+            // tampered older file in place still reuses the checkpoint and reads only today's file.
+            probes.Clear();
+            PortableStorage.AuditShareProbeForTests = delegate(string probe)
+            {
+                lock (probes)
+                    probes.Add(probe);
+            };
+            try
+            {
+                storage.AppendAudit("audit-newest", "WITHIN THE WEEK");
+            }
+            finally
+            {
+                PortableStorage.AuditShareProbeForTests = null;
+            }
+            string[] recentStats = probes
+                .Where(probe => probe.StartsWith("stat:", StringComparison.Ordinal))
+                .Select(probe => probe.Substring(5))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            Assert(
+                probes.Count(probe => probe.StartsWith("list:", StringComparison.Ordinal)) == 1
+                    && recentStats.Length == 1
+                    && recentStats[0] == todayName,
+                "Within 7 days of a complete verification an append reuses the checkpoint. Share reads: "
+                    + String.Join(", ", probes.ToArray())
+            );
+
+            // Once the last complete verification is 7 days old, the next append verifies the whole chain first.
+            string checkpointPath = Directory
+                .EnumerateFiles(Path.GetDirectoryName(cache), "verified-audit-head.cache", SearchOption.AllDirectories)
+                .Single();
+            byte[] entropy = (byte[])
+                typeof(PortableStorage)
+                    .GetMethod("AuditCheckpointEntropy", BindingFlags.NonPublic | BindingFlags.Static)
+                    .Invoke(null, null);
+            var envelope =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        Encoding.UTF8.GetString(
+                            ProtectedData.Unprotect(
+                                File.ReadAllBytes(checkpointPath),
+                                entropy,
+                                DataProtectionScope.CurrentUser
+                            )
+                        )
+                    );
+            envelope["fullVerifiedAtUtc"] = DateTime.UtcNow.AddDays(-8).ToString("o", CultureInfo.InvariantCulture);
+            File.WriteAllBytes(
+                checkpointPath,
+                ProtectedData.Protect(
+                    Encoding.UTF8.GetBytes(Json.Serialize(envelope)),
+                    entropy,
+                    DataProtectionScope.CurrentUser
+                )
+            );
+            bool weeklyRefused = false;
+            try
+            {
+                storage.AppendAudit("audit-newest", "AFTER A WEEK");
+            }
+            catch (InvalidDataException)
+            {
+                weeklyRefused = true;
+            }
+            Assert(
+                weeklyRefused,
+                "When the last complete verification is 7 days old, an append verifies the whole chain and refuses a changed older file."
+            );
+            File.WriteAllBytes(olderFile, intactOlder);
+            File.SetLastWriteTimeUtc(olderFile, olderTime);
+            storage.AppendAudit("audit-newest", "AFTER RESTORE");
+            Assert(
+                storage.VerifyAuditLogs("audit-newest").Contains("\"entries\":12"),
+                "With the older file restored, appends continue and a complete verification passes."
+            );
+
+            // Reading today's file length and time after the entries are written can fail on a flaky share. The entries
+            // are already on disk, so the append still succeeds and writes its anchor; failing it would invite a retry
+            // that writes the same action twice.
+            int todayStats = 0;
+            PortableStorage.AuditShareProbeForTests = delegate(string probe)
+            {
+                if (probe == "stat:" + todayName && ++todayStats == 2)
+                    throw new IOException("Simulated share error reading the audit file after the append.");
+            };
+            try
+            {
+                storage.AppendAudit("audit-newest", "STAT FAILS AFTER WRITE");
+            }
+            finally
+            {
+                PortableStorage.AuditShareProbeForTests = null;
+            }
+            string verifiedAfterStatFailure = storage.VerifyAuditLogs("audit-newest");
+            Assert(
+                todayStats == 2
+                    && File.ReadAllLines(Path.Combine(auditDirectory, todayName), Encoding.UTF8)
+                        .Count(line => line.Contains("STAT FAILS AFTER WRITE")) == 1
+                    && verifiedAfterStatFailure.Contains("\"entries\":13")
+                    && verifiedAfterStatFailure.Contains("\"anchoredEntries\":13"),
+                "A failed read of the audit file after a successful append must not fail the append. Result: "
+                    + verifiedAfterStatFailure
+            );
+            storage.AppendAudit("audit-newest", "AFTER STAT FAILURE");
+            Assert(
+                storage.VerifyAuditLogs("audit-newest").Contains("\"entries\":14"),
+                "Appends continue after a failed read of the audit file."
+            );
+        }
+    }
+
     private static void RunSingleSystemMappingCache(string parent)
     {
         string first = Path.Combine(parent, "single-system-first"),
@@ -6570,13 +8578,21 @@ internal static class PortableStorageTests
         RunResubmittedCompletedEvidence(Path.GetDirectoryName(root));
         RunArchivedAfterCommitCompression(Path.GetDirectoryName(root));
         RunCommitCompletionReceipt(Path.GetDirectoryName(root));
+        RunSaarCleanupAfterCommit(Path.GetDirectoryName(root));
+        RunSaarCopiesLocal(Path.GetDirectoryName(root));
         RunCommitCompletionReceiptTwoItems(Path.GetDirectoryName(root));
+        RunCommittedEvidenceLocalRead(Path.GetDirectoryName(root));
+        RunCommittedEvidenceReceiptChecksLocalBytes(Path.GetDirectoryName(root));
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));
         RunOutlookIntakeSameName(Path.GetDirectoryName(root));
         RunPublicationRecovery(Path.GetDirectoryName(root));
         RunSingleSystemMappingCache(Path.GetDirectoryName(root));
+        RunAuditNewestFileCheckpoint(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
+        RunNewSaarsFolder(Path.GetDirectoryName(root));
+        RunNewSaarRoutes(Path.GetDirectoryName(root));
+        RunOutlookSaarRequests(Path.GetDirectoryName(root));
         string compatibilityRoot = Path.Combine(root, "write-compatibility"),
             compatibilityCache = Path.Combine(root, "write-compatibility-mappings.json");
         Directory.CreateDirectory(compatibilityRoot);
@@ -6977,6 +8993,7 @@ internal static class PortableStorageTests
         RunSaarFormSetting(storage, root);
         RunSaarCopies(storage, root);
         RunSaarTemplates(storage, root);
+        RunSaarTemplateCache(storage, root);
         Assert(
             !File.Exists(Path.Combine(root, "information-system-user-tracker.json"))
                 && File.Exists(Path.Combine(root, "System", "information-system-user-tracker.json"))
@@ -7616,20 +9633,7 @@ internal static class PortableStorageTests
                 && storage.ReadManifest("mapping-key").Contains("first@example.mil"),
             "The restore drill should verify and reconstruct a snapshot without changing the live manifest."
         );
-        byte[] queueBytes = Encoding.UTF8.GetBytes("{\"version\":1,\"items\":[]}");
-        storage.SaveRenamerQueue("mapping-key", queueBytes);
-        Assert(
-            storage.ReadRenamerQueue("mapping-key").Contains("\"version\":1")
-                && File.Exists(Path.Combine(root, "System", "tracker-document-renamer-queue.json"))
-                && !File.Exists(Path.Combine(root, "tracker-document-renamer-queue.json"))
-                && !storage.Scan("mapping-key", "legacy", true).Contains("tracker-document-renamer-queue.json"),
-            "The resumable renamer queue should round-trip beneath System and remain excluded from evidence scans."
-        );
-        storage.ClearRenamerQueue("mapping-key");
-        Assert(
-            storage.ReadRenamerQueue("mapping-key") == "null",
-            "Clearing the resumable renamer queue should be idempotent."
-        );
+        RunRenamerQueueLocal(storage, root);
 
         storage.SaveManifest("mapping-key", Database("second@example.mil"));
         storage.FinalizeMappedBackups();
@@ -8070,18 +10074,20 @@ internal static class PortableStorageTests
         {
             PortableStorage.ForceNativeEnumerationForTests = false;
         }
-        string sharedSyncIndexDirectory = Path.Combine(root, "System", "Sync Index");
+        string sharedSyncIndexDirectory = Path.Combine(root, "System", "Sync Index"),
+            localSyncIndexDirectory = Path.Combine(localEvidenceRoot, "System", "Sync Index");
         Assert(
-            Directory.Exists(sharedSyncIndexDirectory)
+            Directory.Exists(localSyncIndexDirectory)
                 && Directory
-                    .EnumerateFiles(sharedSyncIndexDirectory, "index-*.json", SearchOption.TopDirectoryOnly)
+                    .EnumerateFiles(localSyncIndexDirectory, "index-*.json", SearchOption.TopDirectoryOnly)
                     .Any()
                 && Directory
-                    .EnumerateFiles(sharedSyncIndexDirectory, "index-*.json.sha256", SearchOption.TopDirectoryOnly)
+                    .EnumerateFiles(localSyncIndexDirectory, "index-*.json.sha256", SearchOption.TopDirectoryOnly)
                     .Any()
                 && !File.Exists(Path.Combine(root, "tracker-sync-index.json")),
-            "A successful scan should store checksum-protected organization-sharded Sync indexes beneath System."
+            "A successful scan should store checksum-protected organization-sharded Sync indexes beneath the local System folder."
         );
+        RunFullRescanScratchLocal(storage, root, performanceCacheRoot);
         Assert(
             Directory.EnumerateFiles(performanceCacheRoot, "index-*.json", SearchOption.AllDirectories).Any(),
             "A successful scan should mirror verified Sync-index shards into the per-Windows-user local performance cache."
@@ -9204,12 +11210,15 @@ internal static class PortableStorageTests
         }
         Assert(rejectedFakeZip, "Launcher storage should reject bytes that are not a ZIP.");
         Assert(rejectedNonPdfEntry, "Launcher storage should reject a ZIP containing a non-PDF file.");
-        string reportResult = storage.StoreReport("mapping-key", "Compliance-Snapshot_TEST.pdf", PdfBytes());
+        string reportResult = storage.StoreReport("mapping-key", "Compliance-Snapshot_TEST.pdf", PdfBytes()),
+            localReports = Path.Combine(storage.LocalWorkspacePath("mapping-key"), "System", "Reports");
         Assert(
             reportResult.Contains("\"sha256\"")
-                && File.Exists(Path.Combine(root, "System", "Reports", "Compliance-Snapshot_TEST.pdf"))
-                && File.Exists(Path.Combine(root, "System", "Reports", "Compliance-Snapshot_TEST.pdf.sha256")),
-            "Compliance reports should be stored with a matching SHA-256 file."
+                && reportResult.Contains("\"publishAtCommit\":true")
+                && File.Exists(Path.Combine(localReports, "Compliance-Snapshot_TEST.pdf"))
+                && File.Exists(Path.Combine(localReports, "Compliance-Snapshot_TEST.pdf.sha256"))
+                && !File.Exists(Path.Combine(root, "System", "Reports", "Compliance-Snapshot_TEST.pdf")),
+            "Compliance reports should be kept in the local copy with a matching SHA-256 file until Session Commit."
         );
         string reportHash = Sha256(PdfBytes()),
             stagedReport = storage.StageOutlookReportAttachment(
@@ -9438,7 +11447,7 @@ internal static class PortableStorageTests
                 && LocalErrorReportCopies(mappingCache, root, dailyErrorName, lostMarker) == 1
                 && LocalErrorReportText(mappingCache, root, dailyErrorName)
                     .Contains("This entry may also be in the shared daily file in System/Error Reports")
-                && lostResult.Contains("Protected Local Copy/System/Error Reports/" + dailyErrorName)
+                && lostResult.Contains("Protected Local Copy/System/Error Reports/Fallback/" + dailyErrorName)
                 && lostResult.Contains("\"localFallback\":true"),
             "An error entry whose shared write never landed must be kept in the local fallback, marked as a possible duplicate."
         );
@@ -10326,6 +12335,8 @@ internal static class PortableStorageTests
         storage.Dispose();
         competingStorage.Dispose();
         RunLauncherE2E(Path.GetDirectoryName(root));
+        RunLocalFirstShareTouches(Path.GetDirectoryName(root));
+        RunCommitQueueFiles(Path.GetDirectoryName(root));
 
         Console.WriteLine("Portable storage integration tests passed.");
         return 0;
@@ -11261,6 +13272,13 @@ internal static class PortableStorageTests
                         "A recovered receipt must name the Complete copy it found; got: "
                             + (recovered == null ? "no record" : Convert.ToString(recovered["localPath"]))
                     );
+                    Assert(
+                        recovered.ContainsKey("localLength")
+                            && recovered.ContainsKey("localLastWriteUtcTicks")
+                            && recovered.ContainsKey("sharedLength")
+                            && recovered.ContainsKey("sharedLastWriteUtcTicks"),
+                        "A receipt rebuilt by recovery from a verified Complete copy must record both copies' sizes and times."
+                    );
                     string compressed = storage.CompressEvidence(systemId, canonical);
                     Assert(
                         compressed.Contains("\"alreadyCompleted\":true") && File.Exists(completeZip),
@@ -11402,6 +13420,261 @@ internal static class PortableStorageTests
                         + (localPath ?? "no record")
                 );
             }
+        }
+    }
+
+    // A committed Document is read from the verified '<Org> Complete' copy Commit left, with no read of the system
+    // folder file's contents. Any doubt about that copy (changed bytes, receipt hash mismatch, missing copy, a changed
+    // system-folder file, a receipt without sizes and times, or a Read-Only session) reads the system folder as before.
+    private static void RunCommittedEvidenceLocalRead(string parent)
+    {
+        const string name = "Doe_Jane_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf";
+        byte[] pdf = Encoding.ASCII.GetBytes(
+            "%PDF-1.4\n% committed local read\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+        );
+        string canonical = "Organizations/GOV/GOV DoD Cyber Cert/" + name,
+            relative = canonical + ".zip",
+            systemId = "committed-local-read",
+            shared;
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, systemId, out shared))
+        {
+            string organizationRoot = Path.Combine(storage.LocalWorkspacePath(systemId), "Organizations", "GOV"),
+                completeZip = Path.Combine(organizationRoot, "GOV Complete", name + ".zip"),
+                sharedZip = Path.Combine(shared, relative.Replace('/', Path.DirectorySeparatorChar));
+            File.WriteAllBytes(Path.Combine(organizationRoot, name), pdf);
+            storage.OrganizeEvidence(systemId, "Organizations/GOV/" + name, "DoD Cyber Cert");
+            storage.CompressEvidence(systemId, canonical);
+            string zipSha256 = Sha256(File.ReadAllBytes(LocalEvidenceFile(storage, systemId, relative)));
+            storage.PublishWorkspace(
+                systemId,
+                ChangedEvidenceRequest(
+                    new Dictionary<string, object>
+                    {
+                        { "kind", "DoD Cyber Cert" },
+                        { "filename", name + ".zip" },
+                        { "path", relative },
+                        { "sha256", zipSha256 },
+                    }
+                )
+            );
+            byte[] committed = File.ReadAllBytes(sharedZip);
+            DateTime sharedTime = File.GetLastWriteTimeUtc(sharedZip);
+            Assert(
+                File.Exists(completeZip) && File.ReadAllBytes(completeZip).SequenceEqual(committed),
+                "The committed-read fixture needs the same bytes in Complete and in the system folder."
+            );
+            Func<string> lockedRead = () =>
+            {
+                // No other handle may read the system-folder file while it is open this way.
+                using (new FileStream(sharedZip, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    try
+                    {
+                        byte[] read = storage.ReadRelativeFile(systemId, relative);
+                        string exists = storage.EvidenceExists(systemId, relative),
+                            status = storage.VerifyStoredEvidence(
+                                systemId,
+                                "GOV",
+                                "DoD Cyber Cert",
+                                name + ".zip",
+                                zipSha256
+                            ),
+                            pdfStatus = storage.VerifyStoredEvidencePdf(
+                                systemId,
+                                "GOV",
+                                "DoD Cyber Cert",
+                                name + ".zip",
+                                Sha256(pdf)
+                            );
+                        if (!read.SequenceEqual(committed))
+                            return "the bytes read differ from the committed bytes";
+                        if (!exists.Contains("\"exists\":true"))
+                            return "evidence-exists said " + exists;
+                        if (!status.Contains("\"stored\":true"))
+                            return "evidence-status said " + status;
+                        if (!pdfStatus.Contains("\"stored\":true"))
+                            return "evidence-pdf-status said " + pdfStatus;
+                        return null;
+                    }
+                    catch (Exception error)
+                    {
+                        return error.GetType().Name + ": " + error.Message;
+                    }
+                }
+            };
+            string failure = lockedRead();
+            Assert(
+                failure == null,
+                "A committed Document must be read from its verified local copy with no read of the system folder; got "
+                    + failure
+            );
+            Assert(
+                String.Equals(
+                    storage.EvidenceLocation(systemId, relative),
+                    Path.GetFullPath(sharedZip),
+                    StringComparison.OrdinalIgnoreCase
+                ),
+                "Open file location must keep showing the system-folder file."
+            );
+            File.SetLastWriteTimeUtc(completeZip, DateTime.UtcNow.AddHours(1));
+            failure = lockedRead();
+            Assert(
+                failure == null,
+                "A local copy whose time changed but whose bytes still match must be hashed again and used; got " + failure
+            );
+
+            byte[] tampered = (byte[])committed.Clone();
+            tampered[tampered.Length / 2] ^= 0x5A;
+            File.WriteAllBytes(completeZip, tampered);
+            Assert(
+                storage.ReadRelativeFile(systemId, relative).SequenceEqual(committed),
+                "A local copy whose bytes changed must not be served; the system-folder file must be read."
+            );
+            File.WriteAllBytes(completeZip, committed);
+            // The two writes can land in the same clock tick, and the hash cache is keyed by size and time, so give the
+            // restored copy a time of its own.
+            File.SetLastWriteTimeUtc(completeZip, DateTime.UtcNow.AddHours(2));
+
+            byte[] changedShared = (byte[])committed.Clone();
+            changedShared[changedShared.Length / 3] ^= 0x33;
+            File.WriteAllBytes(sharedZip, changedShared);
+            Assert(
+                storage.ReadRelativeFile(systemId, relative).SequenceEqual(changedShared),
+                "A later change to the system-folder file must be read from there, never hidden by the local copy."
+            );
+            // From here the system-folder file holds other bytes under the size and time Commit recorded, so each
+            // read shows which copy was used.
+            File.SetLastWriteTimeUtc(sharedZip, sharedTime);
+            Assert(
+                storage.ReadRelativeFile(systemId, relative).SequenceEqual(committed),
+                "Control: with a matching receipt the committed local copy must be used."
+            );
+
+            MethodInfo readMap = typeof(PortableStorage).GetMethod(
+                    "ReadLocalEvidenceMap",
+                    BindingFlags.Instance | BindingFlags.NonPublic
+                ),
+                writeMap = typeof(PortableStorage).GetMethod(
+                    "WriteLocalEvidenceMap",
+                    BindingFlags.Instance | BindingFlags.NonPublic
+                );
+            Func<Action<Dictionary<string, object>>, byte[]> readWithEntry = change =>
+            {
+                var records =
+                    (Dictionary<string, Dictionary<string, object>>)readMap.Invoke(storage, new object[] { systemId });
+                var saved = new Dictionary<string, object>(records[relative]);
+                change(records[relative]);
+                writeMap.Invoke(storage, new object[] { systemId, records });
+                try
+                {
+                    return storage.ReadRelativeFile(systemId, relative);
+                }
+                finally
+                {
+                    records[relative] = saved;
+                    writeMap.Invoke(storage, new object[] { systemId, records });
+                }
+            };
+            Assert(
+                readWithEntry(entry => entry["publishedSha256"] = new string('a', 64)).SequenceEqual(changedShared),
+                "A receipt whose local hash differs from the published hash must read the system folder."
+            );
+            Assert(
+                readWithEntry(entry => entry.Remove("sharedLastWriteUtcTicks")).SequenceEqual(changedShared),
+                "A receipt without the system-folder size and time must read the system folder."
+            );
+            string aside = completeZip + ".aside";
+            File.Move(completeZip, aside);
+            Assert(
+                storage.ReadRelativeFile(systemId, relative).SequenceEqual(changedShared),
+                "A missing local copy must read the system folder."
+            );
+            File.Move(aside, completeZip);
+
+            using (
+                var readOnly = new PortableStorage(
+                    "DOMAIN\\" + systemId,
+                    Path.Combine(parent, systemId, "mappings.json")
+                )
+            )
+            {
+                readOnly.MapReadOnly(systemId, shared);
+                Assert(
+                    readOnly.ReadRelativeFile(systemId, relative).SequenceEqual(changedShared),
+                    "A Read-Only session must keep reading committed Documents from the system folder."
+                );
+            }
+        }
+    }
+
+    // A Complete copy changed between the shared copy and Commit completion (same size, other bytes) must not be
+    // pinned by the receipt: its size and time are left out, so reads hash it again and use the system folder.
+    private static void RunCommittedEvidenceReceiptChecksLocalBytes(string parent)
+    {
+        const string name = "Doe_Jane_(GOV)_DoD_Cyber_Cert_03JAN2026.pdf";
+        byte[] pdf = Encoding.ASCII.GetBytes(
+            "%PDF-1.4\n% committed receipt local bytes\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+        );
+        string canonical = "Organizations/GOV/GOV DoD Cyber Cert/" + name,
+            relative = canonical + ".zip",
+            systemId = "committed-receipt-local-bytes",
+            shared;
+        using (PortableStorage storage = ChangedEvidenceStorage(parent, systemId, out shared))
+        {
+            string organizationRoot = Path.Combine(storage.LocalWorkspacePath(systemId), "Organizations", "GOV"),
+                sharedZip = Path.Combine(shared, relative.Replace('/', Path.DirectorySeparatorChar));
+            File.WriteAllBytes(Path.Combine(organizationRoot, name), pdf);
+            storage.OrganizeEvidence(systemId, "Organizations/GOV/" + name, "DoD Cyber Cert");
+            storage.CompressEvidence(systemId, canonical);
+            string zipSha256 = Sha256(File.ReadAllBytes(LocalEvidenceFile(storage, systemId, relative)));
+            PortableStorage.BeforeCommittedCopyReceiptForTests = path =>
+            {
+                byte[] bytes = File.ReadAllBytes(path);
+                bytes[bytes.Length / 2] ^= 0x5A;
+                File.WriteAllBytes(path, bytes);
+            };
+            try
+            {
+                storage.PublishWorkspace(
+                    systemId,
+                    ChangedEvidenceRequest(
+                        new Dictionary<string, object>
+                        {
+                            { "kind", "DoD Cyber Cert" },
+                            { "filename", name + ".zip" },
+                            { "path", relative },
+                            { "sha256", zipSha256 },
+                        }
+                    )
+                );
+            }
+            finally
+            {
+                PortableStorage.BeforeCommittedCopyReceiptForTests = null;
+            }
+            byte[] committed = File.ReadAllBytes(sharedZip);
+            string completeZip = Path.Combine(organizationRoot, "GOV Complete", name + ".zip");
+            Assert(
+                File.Exists(completeZip)
+                    && File.ReadAllBytes(completeZip).Length == committed.Length
+                    && !File.ReadAllBytes(completeZip).SequenceEqual(committed),
+                "The fixture needs a same-size Complete copy whose bytes differ from the published bytes."
+            );
+            Dictionary<string, object> receipt = LocalEvidenceRecord(storage, systemId, relative);
+            Assert(
+                receipt != null
+                    && !Convert.ToBoolean(receipt["pending"])
+                    && !receipt.ContainsKey("localLength")
+                    && !receipt.ContainsKey("localLastWriteUtcTicks"),
+                "A receipt must not record the size and time of a Complete copy that no longer holds the published bytes."
+            );
+            Assert(
+                storage.ReadRelativeFile(systemId, relative).SequenceEqual(committed)
+                    && storage
+                        .VerifyStoredEvidence(systemId, "GOV", "DoD Cyber Cert", name + ".zip", zipSha256)
+                        .Contains("\"stored\":true"),
+                "A Complete copy changed before Commit completion must not be served; the system folder must be read."
+            );
         }
     }
 

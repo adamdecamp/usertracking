@@ -89,11 +89,16 @@ internal sealed partial class PortableStorage
         return label != null && ValidSaarTemplateLabel(label) ? label.Trim() : "";
     }
 
+    // Reads never create the Template folder; every write goes through AtomicWrite, which creates it.
     private string SaarFormPath(string systemId, string filename)
     {
-        string directory = Path.Combine(Root(systemId), TemplateDirectoryName);
-        Directory.CreateDirectory(directory);
-        return Path.Combine(directory, filename);
+        return Path.Combine(Root(systemId), TemplateDirectoryName, filename);
+    }
+
+    /// <summary>The same path for a read: reading a form never creates Template in the system folder.</summary>
+    private string SaarFormReadPath(string systemId, string filename)
+    {
+        return Path.Combine(Root(systemId), TemplateDirectoryName, filename);
     }
 
     /// <summary>
@@ -165,7 +170,7 @@ internal sealed partial class PortableStorage
     internal Dictionary<string, object> SaarFormStatus(string systemId)
     {
         var cache = new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
-        string id = SaarDefaultTemplateId(systemId, SaarTemplateIds(systemId), cache);
+        string id = SaarDefaultTemplateId(systemId, SaarTemplateIds(systemId), ReadSaarTemplateIndex(systemId), cache);
         return LegacySaarFormStatus(SaarTemplateStatus(systemId, id ?? "blank", cache));
     }
 
@@ -188,69 +193,6 @@ internal sealed partial class PortableStorage
         status = ReadSaarTemplateStatus(systemId, id);
         cache[id] = status;
         return status;
-    }
-
-    /// <summary>One stored form's status; a usable form also carries its label, which the top level leaves out.</summary>
-    private Dictionary<string, object> ReadSaarTemplateStatus(string systemId, string id)
-    {
-        string pdfName = SaarTemplatePdfName(id),
-            pdfPath = SaarFormPath(systemId, pdfName),
-            mapPath = SaarFormPath(systemId, SaarTemplateMapName(id));
-        if (!File.Exists(pdfPath) || !File.Exists(mapPath))
-            return new Dictionary<string, object> { { "configured", false } };
-        var info = new FileInfo(pdfPath);
-        if (info.Length <= 0 || info.Length > SaarFormLimit)
-            return SaarFormProblem(
-                "Template\\" + pdfName + " is empty or exceeds the 25 MB limit. Set up the form again."
-            );
-        Dictionary<string, object> stored;
-        try
-        {
-            stored = json.DeserializeObject(File.ReadAllText(mapPath, Encoding.UTF8)) as Dictionary<string, object>;
-        }
-        catch (Exception)
-        {
-            stored = null;
-        }
-        if (stored == null || !stored.ContainsKey("sha256") || !stored.ContainsKey("map"))
-            return SaarFormProblem(
-                "The DD 2875 signature map for Template\\" + pdfName + " is unreadable. Set up the form again."
-            );
-        string hash = Sha256Bytes(File.ReadAllBytes(pdfPath));
-        if (
-            !String.Equals(
-                hash,
-                Convert.ToString(stored["sha256"], CultureInfo.InvariantCulture),
-                StringComparison.OrdinalIgnoreCase
-            )
-        )
-            return SaarFormProblem(
-                "Template\\"
-                    + pdfName
-                    + " changed after it was set up, so its signature map no longer applies. Set up the form again."
-            );
-        Dictionary<string, object> map;
-        try
-        {
-            map = ValidSaarFieldMap(stored["map"]);
-        }
-        catch (InvalidDataException error)
-        {
-            return SaarFormProblem(error.Message + " Set up the form again.");
-        }
-        return new Dictionary<string, object>
-        {
-            { "configured", true },
-            { "filename", pdfName },
-            { "sha256", hash },
-            { "size", info.Length },
-            {
-                "saved",
-                stored.ContainsKey("saved") ? Convert.ToString(stored["saved"], CultureInfo.InvariantCulture) : ""
-            },
-            { "map", map },
-            { "label", StoredSaarTemplateLabel(stored) },
-        };
     }
 
     private static Dictionary<string, object> SaarFormProblem(string message)

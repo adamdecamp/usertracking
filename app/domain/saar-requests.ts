@@ -1,5 +1,6 @@
 import type {OrganizationContact} from './organization-contacts.ts';
 import {saarStageKeys, type SaarStageKey} from './saar-stages.ts';
+import {saarTemplateIdPattern} from './saar-templates.ts';
 
 /**
  * Manifest v11: SAAR (DD 2875) requests in progress, kept on the system record so they travel with the system's
@@ -30,6 +31,16 @@ export type SaarRequestCopy = {
   evidence?: string;
   /** Bytes stored, so an account-creation draft can stay within mail size limits. Absent on copies stored before it was kept. */
   size?: number;
+  /**
+   * The DD 2875 template the copy matched when it was added, so RAPTOR knows the request's form without reading the
+   * copy again. Absent on copies added before it was kept.
+   */
+  matchedTemplateId?: string;
+  /**
+   * The SHA-256 of that template's blank PDF when the copy matched it. The template is trusted for this copy only while
+   * it still has this SHA-256, so a later Replace is caught without comparing clocks of different computers.
+   */
+  matchedTemplateSha256?: string;
 };
 /** An Outlook draft RAPTOR opened to route the form to a signer. RAPTOR never sends it. */
 export type SaarRequestDraft = {stage: SaarStageKey; to: string; at: string; by: string};
@@ -132,6 +143,18 @@ function decodeCopy(value: unknown): SaarRequestCopy | undefined {
     (!Number.isSafeInteger(value.size) || (value.size as number) < 1 || (value.size as number) > saarCopyByteLimit)
   )
     return;
+  if (
+    value.matchedTemplateId !== undefined &&
+    (typeof value.matchedTemplateId !== 'string' || !saarTemplateIdPattern.test(value.matchedTemplateId))
+  )
+    return;
+  if (
+    value.matchedTemplateSha256 !== undefined &&
+    (value.matchedTemplateId === undefined ||
+      typeof value.matchedTemplateSha256 !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(value.matchedTemplateSha256))
+  )
+    return;
   return {
     filename: value.filename,
     sha256: value.sha256,
@@ -139,7 +162,9 @@ function decodeCopy(value: unknown): SaarRequestCopy | undefined {
     receivedBy: value.receivedBy,
     signedStages: [...value.signedStages] as SaarStageKey[],
     ...(value.evidence !== undefined ? {evidence: value.evidence} : {}),
-    ...(value.size !== undefined ? {size: value.size as number} : {})
+    ...(value.size !== undefined ? {size: value.size as number} : {}),
+    ...(typeof value.matchedTemplateId === 'string' ? {matchedTemplateId: value.matchedTemplateId} : {}),
+    ...(typeof value.matchedTemplateSha256 === 'string' ? {matchedTemplateSha256: value.matchedTemplateSha256} : {})
   };
 }
 

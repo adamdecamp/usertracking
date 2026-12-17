@@ -275,7 +275,7 @@ test("storing a copy sends its SHA-256 and accepts only the launcher's matching 
     {filename: '01.pdf', sha256: hash, size: bytes.length},
     'the size stored is kept for the draft size limit'
   );
-  assert.equal(actions[0], `saar-copy?request=req-1&sha256=${hash}`);
+  assert.equal(actions[0], `saar-copy?request=req-1&sha256=${hash}&after=0`);
   await assert.rejects(
     storeSaarCopy(reply({filename: '01.pdf', sha256: '0'.repeat(64)}), request, bytes),
     /did not confirm/
@@ -329,7 +329,7 @@ test('a stored copy is read back only when it still matches the recorded SHA-256
       return new Response(body as BodyInit, {status: ok ? 200 : 404});
     };
   assert.deepEqual(await readSaarCopy(send(bytes), withCopy, '01.pdf'), bytes);
-  assert.equal(actions[0], 'saar-file?request=req-1&file=01.pdf');
+  assert.equal(actions[0], `saar-file?request=req-1&file=01.pdf&sha256=${hash}`);
   await assert.rejects(
     readSaarCopy(send(await makeCopy([elementAt(signatureNames, 0)])), withCopy, '01.pdf'),
     /no longer matches the SHA-256/
