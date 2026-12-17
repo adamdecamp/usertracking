@@ -251,3 +251,4 @@ tests/saar-window-read-only.test.ts
 tests/saar-in-progress-lifecycle.test.ts
 tests/background-commit-job.test.ts
 tests/background-commit-worker.test.ts
+tests/background-commit-handoff.test.ts

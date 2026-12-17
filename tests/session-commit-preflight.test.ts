@@ -179,7 +179,7 @@ test('logoff rechecks local evidence after a clean manual commit even when React
   );
   assert.match(
     shutdown,
-    /const queued=await runQueuedEvidenceMoves\(root,systemId\),result=await withOperationTimeout\(signal=>publishSystemWorkspace\(root,systemId,queued\.systems,queued\.users,signal\)/,
+    /const queued=await runQueuedEvidenceMoves\(root,systemId\),result=await withOperationTimeout\(signal=>publishSystemWorkspace\(root,systemId,queued\.systems,queued\.users,signal,undefined,background\)/,
     'Every shutdown path must run queued file moves, then enter the same local preflight used by manual Session Commit.'
   );
   assert.match(

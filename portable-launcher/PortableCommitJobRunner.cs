@@ -1,0 +1,364 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+
+// Background Commit, BG-3: drives the saved Commit job (PortableCommitJobWorker.cs) while the tray app runs. It runs
+// RunCommitJobOnce on a worker thread, waits out the retry schedule between runs (or until "Retry now"), resumes a job
+// found for the mapped system when the launcher starts, and stops at the next safe point when R.A.P.T.O.R. closes.
+// The routes, the request gate, the shutdown rules and the tray read it (PortableCommitJobTray.cs). Nothing starts
+// unless PortableStorage.BackgroundCommitEnabled is on, and it is off in this release.
+internal sealed partial class CommitJobRunner
+{
+    private static readonly string[] TerminalPhases = { "stopped", "needs-reconciliation", "failed" };
+    private readonly PortableStorage storage;
+    private readonly object gate = new object();
+    private readonly SemaphoreSlim wake = new SemaphoreSlim(0, 1);
+    private string systemId = "";
+    private string mappedPath = "";
+    private string jobId = "";
+    private bool active;
+    private bool resumed;
+    private bool retryNow;
+    private bool pauseNotified;
+    private int mapAttempts;
+    private CancellationTokenSource cancel;
+    private Task loop;
+    private string phase = "";
+    private string outcome = "none";
+    private string error = "";
+    private string nextRetryUtc = "";
+    private string finishedUtc = "";
+    private PortableStorage.CommitJobS3Result s3;
+    private Dictionary<string, object> summary = new Dictionary<string, object>();
+
+    internal CommitJobRunner(PortableStorage storage)
+    {
+        this.storage = storage;
+        Options = () => new PortableStorage.CommitJobWorkerOptions();
+        SystemName = id => id;
+    }
+
+    // The worker options for each run; tests pass a fixed clock and short waits.
+    internal Func<PortableStorage.CommitJobWorkerOptions> Options { get; set; }
+
+    // The name the tray shows for a system.
+    internal Func<string, string> SystemName { get; set; }
+
+    // Called after the state changes, with a balloon message (null for none) and whether it is a warning.
+    internal Action<string, bool> Notify { get; set; }
+
+    // True while a job is pending on this computer: running, waiting to retry or paused.
+    internal bool Active
+    {
+        get
+        {
+            lock (gate)
+                return active;
+        }
+    }
+
+    internal string ActiveSystemId
+    {
+        get
+        {
+            lock (gate)
+                return active ? systemId : null;
+        }
+    }
+
+    internal static bool IsTerminal(string jobPhase)
+    {
+        return TerminalPhases.Contains(jobPhase ?? "", StringComparer.Ordinal);
+    }
+
+    // Starts driving the system's job. False when a job is already being driven.
+    internal bool Start(string system, string job, string path, bool resumedAtStartup)
+    {
+        lock (gate)
+        {
+            if (active)
+                return false;
+            active = true;
+            systemId = system;
+            jobId = job ?? "";
+            mappedPath = path ?? "";
+            resumed = resumedAtStartup;
+            retryNow = resumedAtStartup;
+            pauseNotified = false;
+            mapAttempts = 0;
+            phase = "lease";
+            outcome = "running";
+            error = "";
+            nextRetryUtc = "";
+            finishedUtc = "";
+            s3 = null;
+            summary = new Dictionary<string, object>();
+            cancel = new CancellationTokenSource();
+            CancellationToken token = cancel.Token;
+            loop = Task.Run(() => Run(system, token));
+        }
+        Raise(resumedAtStartup ? "Resuming Commit for " + SystemName(system) : null, false);
+        return true;
+    }
+
+    // At launcher start: resumes a job left for the mapped system, read from the saved mapping list and this user's
+    // local copies. A job in a terminal phase is reported, not run.
+    internal bool ResumeAtStartup()
+    {
+        if (!PortableStorage.BackgroundCommitEnabled)
+            return false;
+        KeyValuePair<string, string>? mapping = storage.SavedCommitJobMapping();
+        if (!mapping.HasValue)
+            return false;
+        foreach (string root in storage.ScanCommitJobWorkspaces().Roots)
+        {
+            PortableStorage.CommitJobLoadResult load = storage.LoadCommitJobAt(root, mapping.Value.Key);
+            if (
+                load.Status != PortableStorage.CommitJobLoadStatus.Loaded
+                || !SamePath(load.Job.MappedPath, mapping.Value.Value)
+            )
+                continue;
+            PortableStorage.CommitJob job = load.Job;
+            if (!IsTerminal(job.Phase))
+                return Start(job.SystemId, job.JobId, job.MappedPath, true);
+            lock (gate)
+            {
+                systemId = job.SystemId;
+                jobId = job.JobId;
+                phase = job.Phase;
+                outcome = job.Phase;
+                error = job.LastError ?? "";
+            }
+            Raise("Commit needs attention: open R.A.P.T.O.R.", true);
+            return false;
+        }
+        return false;
+    }
+
+    // "Retry now": the next run starts at once and ignores the retry time.
+    internal void RetryNow()
+    {
+        lock (gate)
+        {
+            if (!active)
+                return;
+            retryNow = true;
+            if (wake.CurrentCount == 0)
+                wake.Release();
+        }
+    }
+
+    // Tray Exit (D7): asks the job to stop at its next safe point (before the next evidence file or the records file),
+    // waits for it, then releases the job's lease. The job file stays, so the Commit resumes at the next launch.
+    // False when the job did not stop within the timeout.
+    internal bool StopAtCheckpoint(TimeSpan timeout)
+    {
+        Task running;
+        string system;
+        CancellationTokenSource source;
+        lock (gate)
+        {
+            if (!active)
+                return true;
+            running = loop;
+            system = systemId;
+            source = cancel;
+        }
+        source.Cancel();
+        if (!running.Wait(timeout))
+            return false;
+        string id;
+        lock (gate)
+            id = jobId;
+        if (!String.IsNullOrEmpty(id))
+            try
+            {
+                storage.ReleaseLease(system, id);
+            }
+            catch { }
+        return true;
+    }
+
+    private async Task Run(string system, CancellationToken token)
+    {
+        while (true)
+        {
+            PortableStorage.CommitJobRunResult result;
+            try
+            {
+                if (token.IsCancellationRequested)
+                    result = new PortableStorage.CommitJobRunResult
+                    {
+                        Outcome = PortableStorage.CommitJobRunOutcome.Waiting,
+                    };
+                else
+                {
+                    if (!storage.IsMapped(system))
+                        storage.Map(system, mappedPath);
+                    PortableStorage.CommitJobWorkerOptions options = Options();
+                    options.Cancellation = token;
+                    lock (gate)
+                    {
+                        options.IgnoreRetryTime = retryNow;
+                        retryNow = false;
+                        outcome = "running";
+                        phase = s3 == null ? "publish" : "marker-clear-pending";
+                    }
+                    Raise(null, false);
+                    result = await storage.RunCommitJobOnceAsync(system, options).ConfigureAwait(false);
+                }
+            }
+            catch (Exception failure)
+            {
+                result = new PortableStorage.CommitJobRunResult
+                {
+                    Outcome = PortableStorage.CommitJobRunOutcome.NotMapped,
+                    Message = "The system folder is not available yet. " + failure.Message,
+                };
+            }
+            TimeSpan? wait = Record(system, result, token.IsCancellationRequested);
+            if (!wait.HasValue)
+                return;
+            try
+            {
+                await wake.WaitAsync(wait.Value, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { }
+        }
+    }
+
+    // Records one run and says how long to wait before the next, or null when the loop ends.
+    private TimeSpan? Record(string system, PortableStorage.CommitJobRunResult result, bool stopping)
+    {
+        Dictionary<string, object> published = PublishSummary(result.PublishResponse);
+        string message = null;
+        bool warning = false;
+        TimeSpan? wait = null;
+        lock (gate)
+        {
+            PortableStorage.CommitJob job = result.Job;
+            if (job != null)
+            {
+                jobId = job.JobId;
+                phase = job.Phase;
+                nextRetryUtc = job.NextRetryUtc ?? "";
+                if (job.S3Result != null)
+                    s3 = job.S3Result;
+            }
+            if (published != null)
+                summary = published;
+            error = result.Message ?? "";
+            switch (result.Outcome)
+            {
+                case PortableStorage.CommitJobRunOutcome.Completed:
+                    outcome = "completed";
+                    phase = "completed";
+                    error = "";
+                    nextRetryUtc = "";
+                    message = resumed
+                        ? "Commit completed at "
+                            + DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture)
+                            + " (resumed when R.A.P.T.O.R. started): "
+                            + SystemName(system)
+                        : "Commit complete: " + SystemName(system);
+                    break;
+                case PortableStorage.CommitJobRunOutcome.Paused:
+                case PortableStorage.CommitJobRunOutcome.Waiting:
+                case PortableStorage.CommitJobRunOutcome.NotMapped:
+                    outcome = "paused";
+                    // Stopped at the safe point for tray Exit: the loop ends and the job resumes at the next launch.
+                    if (stopping)
+                        break;
+                    wait = Until(result.Outcome == PortableStorage.CommitJobRunOutcome.NotMapped);
+                    if (!pauseNotified && result.Outcome != PortableStorage.CommitJobRunOutcome.Waiting)
+                    {
+                        pauseNotified = true;
+                        message = PausedMessage(system, wait.Value);
+                    }
+                    break;
+                case PortableStorage.CommitJobRunOutcome.NoJob:
+                    outcome = "none";
+                    break;
+                default:
+                    outcome =
+                        result.Outcome == PortableStorage.CommitJobRunOutcome.Unreadable ? "unreadable"
+                        : job != null && IsTerminal(job.Phase) ? job.Phase
+                        : "failed";
+                    message = "Commit needs attention: open R.A.P.T.O.R.";
+                    warning = true;
+                    break;
+            }
+            if (!wait.HasValue)
+            {
+                active = false;
+                finishedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+            }
+        }
+        Raise(message, warning || (message != null && wait.HasValue));
+        return wait;
+    }
+
+    // Call under the gate. The wait until the job's next retry time, at least a second and at most 15 minutes. A
+    // folder that could not be mapped is retried on the job's own schedule.
+    private TimeSpan Until(bool notMapped)
+    {
+        if (notMapped)
+            return PortableStorage.CommitJobRetryDelay(++mapAttempts);
+        DateTime due;
+        if (
+            !DateTime.TryParse(
+                nextRetryUtc,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
+                out due
+            )
+        )
+            return TimeSpan.FromSeconds(1);
+        TimeSpan left = due - Options().UtcNow();
+        return left < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1)
+            : left > PortableStorage.CommitJobDiskFullDelay ? PortableStorage.CommitJobDiskFullDelay
+            : left;
+    }
+
+    // Call under the gate. The paused balloon (Part 3 of the plan), worded by what the worker reported.
+    private string PausedMessage(string system, TimeSpan wait)
+    {
+        string after =
+            wait < TimeSpan.FromMinutes(1)
+                ? ((int)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture) + " sec"
+                : ((int)Math.Ceiling(wait.TotalMinutes)).ToString(CultureInfo.InvariantCulture) + " min";
+        if (error.StartsWith("Not enough disk space.", StringComparison.Ordinal))
+            return "Not enough disk space: the Commit for " + SystemName(system) + " retries in " + after;
+        if (error.StartsWith("This information system is busy", StringComparison.Ordinal))
+            return "Commit paused: another operation is running, retrying in " + after;
+        return "Commit paused: network unavailable, retrying in " + after;
+    }
+
+    private void Raise(string message, bool warning)
+    {
+        Action<string, bool> notify = Notify;
+        if (notify != null)
+            notify(message, warning);
+    }
+
+    private static bool SamePath(string left, string right)
+    {
+        try
+        {
+            return String.Equals(
+                Path.GetFullPath(left).TrimEnd('\\', '/'),
+                Path.GetFullPath(right).TrimEnd('\\', '/'),
+                StringComparison.OrdinalIgnoreCase
+            );
+        }
+        catch
+        {
+            return false;
+        }
+    }
+}

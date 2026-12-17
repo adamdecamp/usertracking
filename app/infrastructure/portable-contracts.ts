@@ -137,6 +137,8 @@ export type WorkspaceStatusResponse = {
   backup: string;
   dirty?: boolean | undefined;
   metadataCurrent?: boolean | undefined;
+  /** True when the launcher offers background Commit (commit-start); an older launcher, or its switch off, leaves it false. */
+  backgroundCommit?: boolean | undefined;
 };
 export const decodeWorkspaceStatusResponse: RuntimeDecoder<WorkspaceStatusResponse> = value => {
   const context = 'Workspace status',
@@ -183,7 +185,10 @@ export const decodeWorkspaceStatusResponse: RuntimeDecoder<WorkspaceStatusRespon
     ...(record.dirty === undefined ? {} : {dirty: booleanValue(record.dirty, context, '$.dirty')}),
     ...(record.metadataCurrent === undefined
       ? {}
-      : {metadataCurrent: booleanValue(record.metadataCurrent, context, '$.metadataCurrent')})
+      : {metadataCurrent: booleanValue(record.metadataCurrent, context, '$.metadataCurrent')}),
+    ...(record.backgroundCommit === undefined
+      ? {}
+      : {backgroundCommit: booleanValue(record.backgroundCommit, context, '$.backgroundCommit')})
   };
 };
 

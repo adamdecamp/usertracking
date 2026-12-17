@@ -1,4 +1,5 @@
 import {
+  CommitInProgressError,
   PortableRequestTimeoutError,
   PortableRequestUnconfirmedError,
   PortableStorageBusyError,
@@ -249,6 +250,7 @@ export async function portableStorageRequest(options: StorageRequestOptions) {
     if (!response.ok) {
       const message = portableErrorMessage((await response.text()).replace(/[\r\n\0]+/g, ' ').trim(), operationId);
       if (response.status === 503) throw new PortableStorageBusyError(message);
+      if (response.status === 409 && /^Commit in progress/.test(message)) throw new CommitInProgressError(message);
       if (response.status === 403 && /exclusive Full Access lease/i.test(message))
         throw new SessionLeaseLostError(message);
       throw new Error(message);

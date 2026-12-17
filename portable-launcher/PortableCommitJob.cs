@@ -75,6 +75,9 @@ internal sealed partial class PortableStorage
         // Stored with ManifestCommitted before the audit step, so a re-run counts from what the first run published.
         public CommitJobS3Result S3Result;
         public bool ManifestCommitted;
+
+        // Not stored: PublishWorkspace's answer from this launcher's run, for the page's Commit summary.
+        public string PublishResponse = "";
     }
 
     internal enum CommitJobLoadStatus

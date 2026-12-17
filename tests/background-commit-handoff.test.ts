@@ -1,0 +1,243 @@
+import {readSource} from './support/read-source.ts';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  BackgroundCommitFailedError,
+  commitJobEnded,
+  commitPanelDetail,
+  commitPanelPhase,
+  completedCommitResponse,
+  decodeCommitJobStatus,
+  decodeCommitStartResponse,
+  pollCommitJob,
+  type CommitJobStatus
+} from '../app/application/background-commit.ts';
+import {decodeWorkspaceStatusResponse} from '../app/infrastructure/portable-contracts.ts';
+import {CommitInProgressError, SessionLeaseLostError} from '../app/portable-request-utils.ts';
+import {readPageSource} from './page-source.ts';
+
+// Background Commit, BG-3: Commit Session and Log Off hand the Commit to the launcher's job (commit-start), follow it
+// (commit-status) and reload the local copy when it completes. It ships off: the launcher's switch is false, so
+// workspace-status never offers it and the page commits in the foreground as before. tests/PortableCommitJobRoutesTests.cs
+// runs the routes with the switch on (test-only): the 409 gate, the hand-off, completion, Exit and the startup resume.
+const page = readPageSource();
+const request = readSource(new URL('../app/infrastructure/portable-storage-request.ts', import.meta.url), 'utf8');
+const program = readSource(new URL('../portable-launcher/Program.cs', import.meta.url), 'utf8');
+const policy = readSource(new URL('../portable-launcher/LauncherPolicy.cs', import.meta.url), 'utf8');
+const tray = readSource(new URL('../portable-launcher/PortableCommitJobTray.cs', import.meta.url), 'utf8');
+const runner = readSource(new URL('../portable-launcher/PortableCommitJobRunner.cs', import.meta.url), 'utf8');
+const launcherTests = readSource(new URL('./PortableStorageTests.cs', import.meta.url), 'utf8');
+const routeTests = readSource(new URL('./PortableCommitJobRoutesTests.cs', import.meta.url), 'utf8');
+const between = (source: string, start: string, end: string) => {
+  const from = source.indexOf(start);
+  assert.ok(from >= 0, start);
+  const to = source.indexOf(end, from + start.length);
+  assert.ok(to > from, end);
+  return source.slice(from, to);
+};
+const commitInBackground = between(page, 'async function commitInBackground', 'async function runQueuedEvidenceMoves');
+const publish = between(page, 'async function publishSystemWorkspace', 'async function commitInBackground');
+
+const hash = 'a'.repeat(64);
+function status(overrides: Partial<CommitJobStatus> = {}): Record<string, unknown> {
+  return {
+    enabled: true,
+    active: true,
+    jobId: 'job-1',
+    handedOff: true,
+    phase: 'publish',
+    outcome: 'running',
+    error: '',
+    nextRetryUtc: '',
+    finishedUtc: '',
+    progressPhase: 'evidence-copy',
+    processed: 3,
+    total: 10,
+    publishedFiles: 0,
+    completedFiles: 0,
+    warnings: [],
+    finalManifestSha256: '',
+    summary: {},
+    ...overrides
+  };
+}
+
+test('commit-start and commit-status answers are decoded strictly', () => {
+  assert.deepEqual(decodeCommitStartResponse({accepted: true, handedOff: true, jobId: 'job-1'}), {
+    jobId: 'job-1',
+    handedOff: true
+  });
+  assert.throws(() => decodeCommitStartResponse({handedOff: true, jobId: '../x'}));
+  const decoded = decodeCommitJobStatus(
+    status({
+      outcome: 'completed',
+      active: false,
+      finalManifestSha256: hash,
+      summary: {saved: '2026-12-17T10:00:00Z', evidenceFastPath: true, publishedReports: 2}
+    })
+  );
+  assert.equal(decoded.outcome, 'completed');
+  assert.equal(decoded.summary.publishedReports, 2);
+  assert.throws(() => decodeCommitJobStatus(status({outcome: 'running', finalManifestSha256: 'not-a-hash'})));
+  assert.throws(() => decodeCommitJobStatus({...status(), outcome: 'exploded'}));
+});
+
+test('the status panel shows the Part 3 phases', () => {
+  const phase = (job: string, progress = '') => commitPanelPhase({phase: job, progressPhase: progress});
+  assert.equal(phase('handed-off'), 'Checking');
+  assert.equal(phase('queued-moves'), 'Applying Queued File Moves');
+  assert.equal(phase('publish', 'prepared'), 'Preparing Evidence');
+  assert.equal(phase('publish', 'evidence-copy'), 'Committing');
+  assert.equal(phase('publish', 'manifest-committed'), 'Verifying');
+  assert.equal(phase('audit'), 'Finishing');
+  const paused = decodeCommitJobStatus(status({outcome: 'paused', error: 'network unavailable.'}));
+  assert.match(commitPanelDetail(paused), /^Commit paused: network unavailable\./);
+  assert.match(commitPanelDetail(decodeCommitJobStatus(status())), /3 of 10 files/);
+});
+
+test('polling follows the job until it ends and survives a failed status read', async () => {
+  const answers: (CommitJobStatus | Error)[] = [
+    decodeCommitJobStatus(status()),
+    new Error('The launcher was busy.'),
+    decodeCommitJobStatus(status({outcome: 'paused'})),
+    decodeCommitJobStatus(status({active: false, outcome: 'completed', finalManifestSha256: hash}))
+  ];
+  const seen: string[] = [];
+  let delays = 0;
+  const final = await pollCommitJob(
+    'job-1',
+    async () => {
+      const next = answers.shift();
+      if (!next || next instanceof Error) throw next ?? new Error('no more answers');
+      return next;
+    },
+    {onStatus: job => seen.push(job.outcome), delay: async () => void delays++}
+  );
+  assert.equal(final.outcome, 'completed');
+  assert.deepEqual(seen, ['running', 'paused', 'completed']);
+  assert.equal(delays, 3);
+  await assert.rejects(
+    pollCommitJob('job-2', async () => decodeCommitJobStatus(status()), {delay: async () => undefined}),
+    /different background Commit/
+  );
+});
+
+test('a completed job gives the Commit summary its counts; any other end throws with the job error', () => {
+  const done = decodeCommitJobStatus(
+    status({
+      active: false,
+      outcome: 'completed',
+      finalManifestSha256: hash,
+      publishedFiles: 4,
+      completedFiles: 4,
+      warnings: ['One Incoming file was left in place.'],
+      summary: {saved: '2026-12-17T10:00:00Z', noChanges: false}
+    })
+  );
+  assert.ok(commitJobEnded(done, 'job-1'));
+  const response = completedCommitResponse(done);
+  assert.equal(response.publishedFiles, 4);
+  assert.deepEqual(response.completionErrors, ['One Incoming file was left in place.']);
+  assert.equal(response.manifestSha256, hash);
+  const stopped = decodeCommitJobStatus(
+    status({active: false, outcome: 'needs-reconciliation', error: 'The fence moved.'})
+  );
+  assert.ok(commitJobEnded(stopped, 'job-1'));
+  assert.throws(() => completedCommitResponse(stopped), BackgroundCommitFailedError);
+  assert.ok(!commitJobEnded(decodeCommitJobStatus(status({active: false, outcome: 'paused'})), 'job-1'));
+});
+
+test('the page hands off only when asked and offered, and reloads the local copy after completion', () => {
+  assert.match(publish, /backgroundCommitOffered\.current\s*=\s*status\.backgroundCommit\s*===\s*true/);
+  assert.match(
+    publish,
+    /if\s*\(background\s*&&\s*status\.backgroundCommit\s*===\s*true\)\s*return commitInBackground\(h,\s*systemId,\s*JSON\.stringify\(\{database,\s*csv\}\)/
+  );
+  // Hand-off: the hook (the LOG OFF audit line) runs before commit-start, then the session stops renewing the lease.
+  assert.ok(commitInBackground.indexOf('beforeHandOff') < commitInBackground.indexOf("'commit-start'"));
+  assert.ok(commitInBackground.indexOf("'commit-start'") < commitInBackground.indexOf('commitHandedOff.current.add'));
+  assert.match(commitInBackground, /'commit-status'/);
+  // Completion: the copy on disk is reloaded, never the request that was sent.
+  assert.match(commitInBackground, /'local-manifest'[^]*applyVerifiedSystemManifest\(systemId,\s*manifest\)/);
+  assert.doesNotMatch(commitInBackground, /applyVerifiedSystemManifest\(systemId,\s*body/);
+  assert.match(commitInBackground, /if\s*\(background\.keepSession\)\s*\{\s*const lease\s*=\s*await acquireLease/);
+  assert.match(commitInBackground, /\.finally\(\(\)\s*=>\s*commitHandedOff\.current\.delete\(systemId\)\)/);
+});
+
+test('Commit Session and Log Off ask for the background path; the COMMIT line is written once, after completion', () => {
+  const commitSession = between(page, 'async function commitSession', 'async function logOff');
+  assert.match(commitSession, /\{keepSession:\s*true\}/);
+  // One COMMIT line, after publishSystemWorkspace returns, so on the background path after the job completed.
+  assert.equal(commitSession.match(/COMMIT LOCAL WORKSPACE:/g)?.length, 1);
+  assert.ok(commitSession.indexOf('publishSystemWorkspace(') < commitSession.indexOf('COMMIT LOCAL WORKSPACE:'));
+  const logOff = page.slice(page.indexOf('async function logOff'));
+  assert.match(logOff, /publishForShutdown\(root,\s*systemId,\s*\{\s*keepSession:\s*false/);
+  assert.match(
+    logOff,
+    /beforeHandOff:[^]*?FULL ACCESS OPERATOR LOG OFF: handing the Commit[^]*?handOff\.started\s*=\s*true/
+  );
+  assert.match(logOff, /if\s*\(!handOff\.started\)\s*await releaseLeaseForShutdown\(root\)/);
+});
+
+test('switch off: the foreground Commit and Log Off run unchanged', () => {
+  // With backgroundCommit absent or false, publishSystemWorkspace falls through to workspace-publish as before.
+  assert.match(publish, /'workspace-publish'/);
+  assert.equal(decodeWorkspaceStatusResponse(workspaceStatus()).backgroundCommit, undefined);
+  assert.equal(decodeWorkspaceStatusResponse({...workspaceStatus(), backgroundCommit: false}).backgroundCommit, false);
+  // Closing the window publishes as before unless background Commit is offered or already holds the lease.
+  const shutdown = between(page, 'async function prepareShutdown', 'publishForShutdown(root,systemId);');
+  assert.match(shutdown, /else if\s*\(commitHandedOff\.current\.has\(systemId\)\)/);
+  assert.match(shutdown, /else if\s*\(backgroundCommitOffered\.current\)/);
+  assert.match(runner + tray, /BackgroundCommitEnabled/);
+  assert.match(
+    policy,
+    /!enabled\s*&&\s*\(\s*String\.Equals\(action, "commit-start", StringComparison\.Ordinal\)\s*\|\|\s*String\.Equals\(action, "commit-status", StringComparison\.Ordinal\)\s*\)\s*\)\s*return BackgroundCommitOffMessage;/
+  );
+});
+
+function workspaceStatus() {
+  return {
+    noChanges: true,
+    stateHash: hash,
+    databaseChangePending: false,
+    pendingEvidenceCount: 0,
+    interruptedRecovery: false,
+    saved: '2026-12-17T10:00:00Z',
+    backup: '2026-12-17T10:00:00Z',
+    evidenceWorkPending: false,
+    pendingFileCount: 0
+  };
+}
+
+test('409 Commit in progress becomes its own error; lease-renew after the hand-off is not Full Access lost', () => {
+  assert.match(
+    request,
+    /if\s*\(response\.status\s*===\s*409\s*&&\s*\/\^Commit in progress\/\.test\(message\)\)\s*throw new CommitInProgressError\(message\)/
+  );
+  assert.ok(!(new CommitInProgressError('Commit in progress.') instanceof SessionLeaseLostError));
+  const renew = between(page, 'const protectedOperationActive', 'leaseRenewPending.current=false');
+  assert.ok(renew.indexOf('commitHandedOff.current.has(systemId))return') < renew.indexOf('renewOrReacquireLease'));
+  assert.match(policy, /CommitInProgressMessage =\s*"Commit in progress: /);
+});
+
+test('the launcher gate, routes and Exit are wired and tested', () => {
+  assert.match(program, /if \(await RefuseForCommitJob\(stream, systemId, action, parts\[0\]\)\)/);
+  assert.match(program, /if \(await RefuseForCommitJob\(stream, null, "session-downgrade", parts\[0\]\)\)/);
+  assert.match(program, /storageBusy = activeStorageRequests > 0 \|\| longOperationActive \|\| CommitJobActive;/);
+  assert.match(
+    program,
+    /bool operationBusy = activeStorageRequests > 0 \|\| longOperationActive \|\| CommitJobActive;/
+  );
+  assert.match(
+    tray,
+    /CommitJobs\.StopAtCheckpoint\(Timeout\.InfiniteTimeSpan\);\s*RequestShutdown\("operator-exit"\);/
+  );
+  for (const name of [
+    'RunCommitJobGatePolicy();',
+    'RunCommitJobShutdownTables();',
+    'RunCommitJobTrayText();',
+    'RunCommitJobRoutes(Path.GetDirectoryName(root));'
+  ])
+    assert.ok(launcherTests.includes(name), name);
+  assert.match(routeTests, /PortableStorage\.BackgroundCommitEnabledForTests = true;/);
+});

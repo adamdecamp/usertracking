@@ -2,8 +2,8 @@ import {readSource} from './support/read-source.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-// Background Commit, BG-1: the job record and its persistence. It is not wired into Commit, routes, the page or the
-// tray yet. tests/PortableStorageTests.cs (RunCommitJobRecord and the tests after it) proves the round-trip, restart,
+// Background Commit, BG-1: the job record and its persistence. BG-3 wires it to commit-start, behind the switch.
+// tests/PortableStorageTests.cs (RunCommitJobRecord and the tests after it) proves the round-trip, restart,
 // unreadable, size-bound, denied-access and held-file cases.
 const job = readSource(new URL('../portable-launcher/PortableCommitJob.cs', import.meta.url), 'utf8');
 const jobFile = readSource(new URL('../portable-launcher/PortableCommitJobFile.cs', import.meta.url), 'utf8');
@@ -50,9 +50,11 @@ test('the stored request keeps the limits workspace-publish enforces', () => {
   assert.match(job, /ValidateDatabaseObject\(ObjectDictionary\(value\["database"\]\)\)/);
 });
 
-test('the job is not wired into Commit or the launcher routes yet', () => {
+test('the launcher reaches the job only through the routes BG-3 added, never by reading the file itself', () => {
   assert.doesNotMatch(storage, /CommitJob/);
-  assert.doesNotMatch(program, /CommitJob|commit-start|commit-status/);
+  assert.doesNotMatch(program, /LoadCommitJob|CreateCommitJob|DeleteCommitJob|commit-job\.json/);
+  assert.match(program, /action == "commit-start" && parts\[0\] == "POST"/);
+  assert.match(program, /action == "commit-status" && parts\[0\] == "GET"/);
 });
 
 test('the new launcher partials are compiled into the release and the test build, and tested', () => {

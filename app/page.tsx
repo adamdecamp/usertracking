@@ -53,7 +53,17 @@ import {SortableHeading} from './components/SortableHeading';
 import {OutlookIntakePanel} from './components/OutlookIntakePanel';
 
 import {createAuditAnchorReceipt} from './audit-anchor';
-import {publicationPhaseLabel, publicationPollDelay} from './application/publication-progress';
+import {publicationPhaseLabel, publicationPollDelay, waitForEvidenceReceipt} from './application/publication-progress';
+import {
+  BackgroundCommitFailedError,
+  commitPanelDetail,
+  commitPanelPhase,
+  completedCommitResponse,
+  decodeCommitJobStatus,
+  decodeCommitStartResponse,
+  pollCommitJob,
+  type BackgroundCommitRequest
+} from './application/background-commit';
 import {
   derivedAffiliatedOrganizations,
   formatAffiliatedOrganizations,
@@ -741,6 +751,9 @@ export default function Home() {
     systemPayloadCache = useRef(new SystemCommitPayloadCache()).current,
     saveGenerations = useRef(new SaveGenerations()).current,
     publicationBySystem = useRef(new Map<string, {stateHash: string; promise: Promise<PublishResponse>}>()),
+    // Background Commit: whether the launcher offers it (workspace-status), and the systems whose lease a job holds.
+    backgroundCommitOffered = useRef(false),
+    commitHandedOff = useRef(new Set<string>()),
     syncReviewBases = useRef(new Map<string, Promise<string>>()).current;
   useEffect(
     () =>
@@ -1009,6 +1022,9 @@ export default function Home() {
         return;
       }
       if (!root || accessMode !== 'full' || leaseRenewPending.current || protectedWork) return;
+      // After commit-start the job holds the lease, so lease-renew answering false means handed off, not Full Access
+      // lost: this session does not renew it until the job ends.
+      if (commitHandedOff.current.has(systemId)) return;
       leaseRenewPending.current = true;
       void renewOrReacquireLease(root, sessionId)
         .then(result => {
@@ -2182,7 +2198,8 @@ export default function Home() {
     nextSystems = systems,
     nextUsers = users,
     signal?: AbortSignal,
-    onPhase?: (phase: string, detail?: string, processed?: number, total?: number, unit?: string) => void
+    onPhase?: (phase: string, detail?: string, processed?: number, total?: number, unit?: string) => void,
+    background?: BackgroundCommitRequest
   ): Promise<PublishResponse> {
     if (!isPortableRoot(h)) {
       onPhase?.('Committing to System Folder', 'Saving the records and backup in the system folder.');
@@ -2195,7 +2212,7 @@ export default function Home() {
     if (inFlight) {
       if (inFlight.stateHash === stateHash) return inFlight.promise;
       await inFlight.promise;
-      return publishSystemWorkspace(h, systemId, nextSystems, nextUsers, signal, onPhase);
+      return publishSystemWorkspace(h, systemId, nextSystems, nextUsers, signal, onPhase, background);
     }
     const promise = (async (): Promise<PublishResponse> => {
       throwIfSyncCancelled(signal);
@@ -2208,6 +2225,7 @@ export default function Home() {
         }),
         status = await decodeJsonResponse(statusResponse, 'Workspace status', decodeWorkspaceStatusResponse, 64 * 1024);
       throwIfSyncCancelled(signal);
+      backgroundCommitOffered.current = status.backgroundCommit === true;
       // Skipped only when these exact records were already saved locally, the launcher has no unpublished saves and current metadata, and no evidence work waits. (The launcher's own noChanges compares hashes in different formats, so it is used only by an older launcher.)
       const nothingToPublish =
         status.dirty === undefined || status.metadataCurrent === undefined
@@ -2251,6 +2269,9 @@ export default function Home() {
       );
       const {database, csv} = await systemCommitPayload(nextSystems, nextUsers, systemId);
       throwIfSyncCancelled(signal);
+      // Only when the caller asked for it and the launcher offers it (its switch is off in this release).
+      if (background && status.backgroundCommit === true)
+        return commitInBackground(h, systemId, JSON.stringify({database, csv}), background, signal, onPhase);
       onPhase?.(
         'Committing to System Folder',
         status.evidenceWorkPending
@@ -2325,6 +2346,64 @@ export default function Home() {
       if (publicationBySystem.current.get(systemId)?.promise === promise) publicationBySystem.current.delete(systemId);
     }
   }
+  /**
+   * Background Commit (BG-3): hands the {database, csv} request to the launcher's job with commit-start (the job takes
+   * this session's lease), follows commit-status, then reloads the local copy from disk, never the copy sent, since
+   * the published records can differ. Commit Session then takes Full Access back; Log Off does not.
+   */
+  async function commitInBackground(
+    h: PortableRoot,
+    systemId: string,
+    body: string,
+    background: BackgroundCommitRequest,
+    signal?: AbortSignal,
+    onPhase?: (phase: string, detail?: string, processed?: number, total?: number, unit?: string) => void
+  ): Promise<PublishResponse> {
+    await background.beforeHandOff?.();
+    const started = await decodeJsonResponse(
+      await portableRequest(h, 'commit-start', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body,
+        signal
+      }),
+      'Background Commit start',
+      decodeCommitStartResponse,
+      4096
+    );
+    commitHandedOff.current.add(systemId);
+    const final = await pollCommitJob(
+      started.jobId,
+      async () =>
+        decodeJsonResponse(
+          await portableRequest(h, 'commit-status', {signal}),
+          'Background Commit status',
+          decodeCommitJobStatus,
+          256 * 1024
+        ),
+      {
+        delay: ms => waitForEvidenceReceipt(ms, signal),
+        onStatus: status => {
+          onPhase?.(commitPanelPhase(status), commitPanelDetail(status), status.processed, status.total, 'files');
+          updateHealth(systemId, {status: 'saving', message: commitPanelDetail(status)});
+        }
+      }
+    ).finally(() => commitHandedOff.current.delete(systemId));
+    if (background.keepSession) {
+      const lease = await acquireLease(h, sessionId);
+      if (!lease.acquired) throw new SessionLeaseLostError(leaseHolderMessage(lease));
+    }
+    const result = completedCommitResponse(final),
+      manifest: unknown = await (await portableRequest(h, 'local-manifest', {signal})).json();
+    if (manifest) await applyVerifiedSystemManifest(systemId, manifest);
+    updateHealth(systemId, {
+      status: 'healthy',
+      lastSaved: result.saved,
+      lastBackup: result.backup ?? result.saved,
+      message: 'Session committed to the system folder in the background.'
+    });
+    return result;
+  }
   // Runs the file moves record changes queued for this system, saves the result locally, and returns the records to publish.
   async function runQueuedEvidenceMoves(
     root: StorageRoot,
@@ -2387,10 +2466,10 @@ export default function Home() {
     if (result.audit.length) warnAuditFailure(await appendAudits(result.audit, systemId));
     return {systems: nextSystems, users: result.users, warnings: result.warnings};
   }
-  async function publishForShutdown(root: StorageRoot, systemId: string) {
+  async function publishForShutdown(root: StorageRoot, systemId: string, background?: BackgroundCommitRequest) {
     const queued = await runQueuedEvidenceMoves(root, systemId),
       result = await withOperationTimeout(
-        signal => publishSystemWorkspace(root, systemId, queued.systems, queued.users, signal),
+        signal => publishSystemWorkspace(root, systemId, queued.systems, queued.users, signal, undefined, background),
         {
           timeoutMs: shutdownPublicationTimeoutMs,
           maxTimeoutMs: shutdownPublicationTimeoutMs,
@@ -2518,7 +2597,18 @@ export default function Home() {
       if (root && systemId && sessionState === 'active') {
         if (accessMode === 'read-only')
           warnAuditFailure(await appendAudit(`READ-ONLY SESSION END: ${oneLine(reason)}`, systemId));
-        else {
+        else if (commitHandedOff.current.has(systemId)) {
+          /* A background Commit already holds the lease and publishes; nothing is left for this window to do. */
+        } else if (backgroundCommitOffered.current) {
+          // With background Commit offered, closing the window publishes nothing: the changes stay in the local copy.
+          warnAuditFailure(
+            await appendAudit(
+              `FULL ACCESS APPLICATION SHUTDOWN: no Commit was started; local changes stay in the local copy for the next Commit; reason ${oneLine(reason)}`,
+              systemId
+            )
+          );
+          await releaseLeaseForShutdown(root);
+        } else {
           const publication = await publishForShutdown(root, systemId);
           warnAuditFailure(
             await appendAudit(
@@ -7055,7 +7145,8 @@ export default function Home() {
               total,
               detail,
               unit ?? (phase === 'Checking Local Changes' ? 'checks' : 'files')
-            )
+            ),
+          {keepSession: true}
         ),
         details = [...queued.warnings, ...(result.completionErrors ?? [])].slice(0, 3).join(' | '),
         reportFiles = (result.publishedReports ?? 0) + (result.publishedErrorReports ?? 0),
@@ -7152,26 +7243,45 @@ export default function Home() {
     }
     let finalPublicationComplete = true,
       logOffWarnings = 0;
+    // Set when this Log Off hands its Commit to the background publisher, and when that Commit then fails.
+    const handOff = {started: false, failed: false};
     try {
       if (root && systemId) {
         if (accessMode === 'read-only')
           warnAuditFailure(await appendAudit('READ-ONLY SESSION END: operator logoff', systemId));
         else {
-          const publication = await publishForShutdown(root, systemId);
+          const publication = await publishForShutdown(root, systemId, {
+            keepSession: false,
+            // The LOG OFF line goes in before commit-start: while the job publishes, the launcher refuses audit writes.
+            beforeHandOff: async () => {
+              warnAuditFailure(
+                await appendAudit(
+                  'FULL ACCESS OPERATOR LOG OFF: handing the Commit of the local workspace to the background publisher on this computer, which releases the shared-folder lock when it finishes',
+                  systemId
+                )
+              );
+              handOff.started = true;
+              setSessionMessage(
+                'Log Off: R.A.P.T.O.R. is publishing your changes in the background. You may close this window; publishing continues from the system tray, and R.A.P.T.O.R. closes when it finishes.'
+              );
+            }
+          });
           logOffWarnings = publication.warningCount;
-          warnAuditFailure(
-            await appendAudit(
-              publication.performed
-                ? `FULL ACCESS OPERATOR LOG OFF: local workspace published, final shared backup completed, and shared-folder lock released${publication.auditSuffix}`
-                : `FULL ACCESS OPERATOR LOG OFF: protected local status confirmed no pending database, evidence, or recovery changes; shared-folder lock released${publication.auditSuffix}`,
-              systemId
-            )
-          );
-          await releaseLeaseForShutdown(root);
+          if (!handOff.started)
+            warnAuditFailure(
+              await appendAudit(
+                publication.performed
+                  ? `FULL ACCESS OPERATOR LOG OFF: local workspace published, final shared backup completed, and shared-folder lock released${publication.auditSuffix}`
+                  : `FULL ACCESS OPERATOR LOG OFF: protected local status confirmed no pending database, evidence, or recovery changes; shared-folder lock released${publication.auditSuffix}`,
+                systemId
+              )
+            );
+          if (!handOff.started) await releaseLeaseForShutdown(root);
         }
       }
     } catch (error) {
       finalPublicationComplete = false;
+      handOff.failed = error instanceof BackgroundCommitFailedError;
       void reportOperationalError(
         'The Commit at Log Off failed. Your changes are kept in the local copy.',
         error,
@@ -7183,7 +7293,9 @@ export default function Home() {
         trackerWindow().__portableHost
           ? finalPublicationComplete
             ? `Log Off is complete.${logOffWarnings ? ` ${logOffWarnings} Commit warning${logOffWarnings === 1 ? ' was' : 's were'} written to the audit log for review.` : ''} R.A.P.T.O.R. is closing.`
-            : 'The Commit at Log Off was not confirmed. Your changes are kept in the local copy.'
+            : handOff.started && !handOff.failed
+              ? 'Log Off is complete in this window. R.A.P.T.O.R. keeps publishing your changes from the system tray and closes when it finishes.'
+              : 'The Commit at Log Off was not confirmed. Your changes are kept in the local copy.'
           : `You are logged off. The ${accessMode === 'read-only' ? 'Read-Only' : 'Full Access'} session has ended.`
       );
       setSessionState('logged-off');

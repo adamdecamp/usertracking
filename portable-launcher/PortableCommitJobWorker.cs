@@ -8,8 +8,8 @@ using System.Threading.Tasks;
 
 // Background Commit, BG-2: the worker that runs a saved Commit job (PortableCommitJob.cs) through S1 (the lease,
 // PortableCommitJobLease.cs), S3 (publish) and S5 (finish). There is no S2 or S4 yet: the page still runs the queued
-// moves, and the audit line comes in BG-4. Nothing here is wired into the launcher's routes, the page or the tray
-// yet; RunCommitJobOnce is the step API the launcher will call.
+// moves, and the audit line comes in BG-4. The launcher drives RunCommitJobOnce through CommitJobRunner
+// (PortableCommitJobRunner.cs), and only while BackgroundCommitEnabled is on.
 //
 // One run loads the job, does what is due and saves the job after every step, so a run stopped at any point resumes
 // from the job file and the publication journal. PublishWorkspace is reused as it is: a re-run after the records file
@@ -29,6 +29,18 @@ internal sealed partial class PortableStorage
         TimeSpan.FromMinutes(15),
     };
     private readonly object commitJobRunGate = new object();
+
+    // The switch for background Commit (BG-3). It stays off in this release: there is no shared "Commit pending"
+    // marker yet, so other computers would not see a paused job. BG-5 adds the marker and turns this on behind the
+    // records file's minimum version (D9). While it is off, workspace-status reports backgroundCommit false, the page
+    // commits in the foreground as before, and commit-start and commit-status are refused. Only tests turn it on.
+    private const bool BackgroundCommitReleased = false;
+    internal static bool BackgroundCommitEnabledForTests { get; set; }
+
+    internal static bool BackgroundCommitEnabled
+    {
+        get { return BackgroundCommitReleased || BackgroundCommitEnabledForTests; }
+    }
 
     // Called with the system id just before the publish step calls PublishWorkspace, and just before the finish step.
     internal static Action<string> BeforeCommitJobPublishForTests { get; set; }
@@ -51,6 +63,10 @@ internal sealed partial class PortableStorage
 
         // Keep the job's Full Access lease when the job finishes, instead of releasing it.
         public bool KeepLease { get; set; }
+
+        // Set when R.A.P.T.O.R. is closing (tray Exit). Checked before the run starts, while it waits for the storage
+        // slot and before each evidence file and the records file; the job then pauses there and resumes later.
+        public CancellationToken Cancellation { get; set; }
     }
 
     internal enum CommitJobRunOutcome
@@ -74,6 +90,9 @@ internal sealed partial class PortableStorage
 
         // The job as last saved, or as it was when finished; null when no job could be loaded.
         public CommitJob Job;
+
+        // PublishWorkspace's answer when this run published; empty when the run did not reach the publish.
+        public string PublishResponse = "";
     }
 
     // 30 seconds, 1, 2, 5 and 10 minutes, then 15 minutes for every later attempt. attempt counts from 1.
@@ -119,6 +138,8 @@ internal sealed partial class PortableStorage
                 return CommitJobRun(CommitJobRunOutcome.NeedsReconciliation, job, job.LastError);
             if (job.Phase == "failed")
                 return CommitJobRun(CommitJobRunOutcome.Failed, job, job.LastError);
+            if (options.Cancellation.IsCancellationRequested)
+                return CommitJobRun(CommitJobRunOutcome.Waiting, job, job.LastError);
             if (!options.IgnoreRetryTime && !String.IsNullOrEmpty(job.NextRetryUtc))
             {
                 DateTime due = DateTime.Parse(
@@ -164,7 +185,7 @@ internal sealed partial class PortableStorage
     {
         string systemId = job.SystemId;
         SemaphoreSlim slot = StorageQueue(systemId);
-        if (!slot.Wait(options.SlotWait))
+        if (!slot.Wait(options.SlotWait, options.Cancellation))
         {
             string active = ActiveStorageOperation(systemId);
             throw new TimeoutException(
@@ -180,7 +201,16 @@ internal sealed partial class PortableStorage
             SaveCommitJob(job);
             if (BeforeCommitJobPublishForTests != null)
                 BeforeCommitJobPublishForTests(systemId);
-            string response = PublishWorkspace(systemId, job.Envelope, () => OwnsLease(systemId, job.JobId));
+            string response = PublishWorkspace(
+                systemId,
+                job.Envelope,
+                () =>
+                {
+                    options.Cancellation.ThrowIfCancellationRequested();
+                    return OwnsLease(systemId, job.JobId);
+                }
+            );
+            job.PublishResponse = response;
             Dictionary<string, object> result = ObjectDictionary(json.DeserializeObject(response));
             string manifestHash = Convert.ToString(
                 result.ContainsKey("manifestSha256") ? result["manifestSha256"] : null,
@@ -253,6 +283,8 @@ internal sealed partial class PortableStorage
     private CommitJobRunResult CommitJobFailure(CommitJob job, CommitJobWorkerOptions options, Exception error)
     {
         string message = CleanLine(error.Message, 1000);
+        if (error is OperationCanceledException && options.Cancellation.IsCancellationRequested)
+            return SaveCommitJobOutcome(StopCommitJobAtCheckpoint(job), CommitJobRunOutcome.Paused);
         if (error is PublicationLeaseLostException)
         {
             string reason;
@@ -322,6 +354,17 @@ internal sealed partial class PortableStorage
         return false;
     }
 
+    // R.A.P.T.O.R. is closing: the job stopped between files, before the records file, and runs again as soon as the
+    // launcher next starts. The caller releases the lease.
+    private static CommitJob StopCommitJobAtCheckpoint(CommitJob job)
+    {
+        job.Phase = "paused";
+        job.NextRetryUtc = "";
+        job.LastError =
+            "Paused because R.A.P.T.O.R. was closed. The Commit continues the next time R.A.P.T.O.R. opens on this computer.";
+        return job;
+    }
+
     // Keeps the lease and schedules the next run: by default the retry table, or 15 minutes when the disk is full.
     private CommitJobRunResult PauseCommitJob(
         CommitJob job,
@@ -379,6 +422,7 @@ internal sealed partial class PortableStorage
             Job = job,
             Message = message ?? "",
             NextRetryUtc = job == null ? "" : job.NextRetryUtc ?? "",
+            PublishResponse = job == null ? "" : job.PublishResponse ?? "",
         };
     }
 }

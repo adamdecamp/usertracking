@@ -52,6 +52,14 @@ export class PortableStorageBusyError extends Error {
   }
 }
 
+/** The launcher refused a change because a background Commit of this system is still publishing (409). */
+export class CommitInProgressError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CommitInProgressError';
+  }
+}
+
 export class SessionLeaseLostError extends Error {
   constructor(message = 'This tracker session is disconnected because another operator is active.') {
     super(message);

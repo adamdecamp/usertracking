@@ -66,6 +66,8 @@ internal static class LauncherPolicy
             && !String.Equals(action, "operation-status", StringComparison.Ordinal)
             && !String.Equals(action, "recovery", StringComparison.Ordinal)
             && !String.Equals(action, "catalog-recovery", StringComparison.Ordinal)
+            // The background Commit's status answers from memory while the job holds this queue for hours.
+            && !String.Equals(action, "commit-status", StringComparison.Ordinal)
             // Acquisition and renewal must remain available while a long operation
             // owns the per-system queue. Release is different: it must enter that
             // queue so the Windows exclusive lock cannot be dropped while an
@@ -80,6 +82,9 @@ internal static class LauncherPolicy
     {
         action = action ?? "";
         if (action.StartsWith("lease-", StringComparison.Ordinal))
+            return false;
+        // After commit-start the job holds the lease, so the page asks for the status without one (Full Access only).
+        if (String.Equals(action, "commit-status", StringComparison.Ordinal))
             return false;
         if (
             String.Equals(action, "select", StringComparison.Ordinal)
@@ -166,7 +171,10 @@ internal static class LauncherPolicy
         // so a two-minute queue deadline made Commit fail before publication began
         // on slow shared drives. Keep ordinary mutations bounded, but let the durable,
         // journaled publication wait for the operation ahead of it to finish.
-        if (String.Equals(action, "workspace-publish", StringComparison.Ordinal))
+        if (
+            String.Equals(action, "workspace-publish", StringComparison.Ordinal)
+            || String.Equals(action, "commit-start", StringComparison.Ordinal)
+        )
             return 4 * 60 * 60 * 1000;
         if (String.Equals(action, "audit-batch", StringComparison.Ordinal))
             return 10 * 60 * 1000;
@@ -250,7 +258,7 @@ internal static class LauncherPolicy
             action = action.Substring(0, query);
         if (action == "evidence" || action == "evidence-pdf")
             return 110L * MiB;
-        if (action == "state-commit" || action == "workspace-publish")
+        if (action == "state-commit" || action == "workspace-publish" || action == "commit-start")
             return 100L * MiB;
         if (
             action == "workspace-status"
@@ -294,6 +302,63 @@ internal static class LauncherPolicy
         if (action == "audit")
             return 8L * KiB;
         return 0;
+    }
+
+    internal const string CommitInProgressMessage =
+        "Commit in progress: R.A.P.T.O.R. is publishing this system's changes in the background. The system is view-only on this computer until the Commit finishes.";
+    internal const string BackgroundCommitOffMessage =
+        "Background Commit is not turned on in this version of R.A.P.T.O.R. Use Commit Session.";
+
+    // The request gate in front of the per-system queue (background Commit, BG-3). activeSystemId is the system with
+    // a pending background Commit, or null. Returns the 409 answer, or null to let the request through:
+    // - commit-start and commit-status are refused while background Commit is switched off;
+    // - while a job is pending, every request that changes something on its system is refused at once instead of
+    //   waiting hours behind the job, except commit-status and lease-renew; reads (GET and HEAD) still pass;
+    // - choosing or mapping a folder (which drops the held lease) is refused for any system, and a session-level
+    //   request (systemId null: the Read-Only downgrade, which releases every lease) is refused.
+    internal static string CommitJobRefusal(
+        bool enabled,
+        string activeSystemId,
+        string systemId,
+        string action,
+        string method
+    )
+    {
+        action = action ?? "";
+        method = method ?? "";
+        if (
+            !enabled
+            && (
+                String.Equals(action, "commit-start", StringComparison.Ordinal)
+                || String.Equals(action, "commit-status", StringComparison.Ordinal)
+            )
+        )
+            return BackgroundCommitOffMessage;
+        if (String.IsNullOrEmpty(activeSystemId))
+            return null;
+        if (
+            systemId == null
+            || String.Equals(action, "select", StringComparison.Ordinal)
+            || String.Equals(action, "select-readonly", StringComparison.Ordinal)
+            || String.Equals(action, "select-confirm", StringComparison.Ordinal)
+        )
+            return CommitInProgressMessage;
+        if (!String.Equals(systemId, activeSystemId, StringComparison.Ordinal))
+            return null;
+        if (
+            String.Equals(method, "GET", StringComparison.Ordinal)
+            || String.Equals(method, "HEAD", StringComparison.Ordinal)
+            || String.Equals(action, "commit-status", StringComparison.Ordinal)
+            || String.Equals(action, "lease-renew", StringComparison.Ordinal)
+        )
+            return null;
+        return CommitInProgressMessage;
+    }
+
+    // commit-start answers 202 Accepted: the job was saved and handed the lease, and runs on.
+    internal static int StorageSuccessStatus(string action)
+    {
+        return String.Equals(action, "commit-start", StringComparison.Ordinal) ? 202 : 200;
     }
 
     // Escapes text for use inside a JSON string literal; the caller writes the surrounding quotes.
