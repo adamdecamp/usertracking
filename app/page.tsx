@@ -166,6 +166,8 @@ import {waitingFilesText} from './application/commit-waiting';
 import {type SaarReadResult} from './application/saar-reader';
 import {saarReadFromFields} from './application/saar-read-result';
 import {createSyncDigests, digestOfCheckedBytes, type FileDigest} from './application/sync-file-digests';
+import {syncSaarReturns} from './application/sync-saar-returns';
+import {heldSaarTemplateNames, isHeldSaarTemplateName} from './application/saar-template-names';
 import {
   addSaarCandidate,
   changedVersionAuditLines,
@@ -2860,7 +2862,8 @@ export default function Home() {
                     cleanName,
                     cleanPath,
                     !isRecordedEvidence(recordedEvidence, dir.systemId, cleanName, cleanPath),
-                    filenameMatchesKind(withoutReworkMarker(cleanName), 'SAAR')
+                    filenameMatchesKind(withoutReworkMarker(cleanName), 'SAAR') ||
+                      isHeldSaarTemplateName(dir.systemId, cleanName)
                   )
                 : undefined;
           check?.catch(() => undefined);
@@ -3458,6 +3461,20 @@ export default function Home() {
           path: error.path,
           reason: `Archive check failed: ${error.message}`
         });
+      // Files that belong to an open SAAR request: never renamed, archived or offered for REWORK (no file is read for this).
+      const saarReturnsNow = (hashOnly: readonly ScannedEvidence[] = []) =>
+        syncSaarReturns({
+          hashOnly,
+          evidence: scanResult.evidence,
+          rejected: scanResult.rejected,
+          requests: sourceSystem.saarRequests ?? [],
+          templateNames: heldSaarTemplateNames(sourceSystem.id),
+          rootName: h.name,
+          digest: item => syncDigests.current.find(item),
+          inSaarArchive: insidePermanentSaarArchive,
+          formsChecked: isPortableRoot(h)
+        });
+      let saarReturns = saarReturnsNow();
       const reworkValidatedPaths = new Set(
           [...scanResult.evidence, ...scanResult.rejected].flatMap(item =>
             item.path && insideOrganizationRework(item.path) ? [scanPathKey(item.path)] : []
@@ -3546,7 +3563,12 @@ export default function Home() {
             ].filter(Boolean);
           return {item, target, folderOrganization, reasons};
         })
-        .filter(entry => entry.reasons.length > 0 && entry.target.toUpperCase() !== entry.item.filename.toUpperCase());
+        .filter(
+          entry =>
+            entry.reasons.length > 0 &&
+            entry.target.toUpperCase() !== entry.item.filename.toUpperCase() &&
+            !saarReturns.has(scanPathKey(entry.item.path))
+        );
       const normalizationCollisionPaths = new Set<string>(),
         normalizedSourcePaths = new Set<string>(),
         collisionDrafts: {
@@ -3681,6 +3703,7 @@ export default function Home() {
             !insideArchiveTree(item.path) &&
             !insidePermanentSaarArchive(item.path) &&
             !normalizationCollisionPaths.has(scanPathKey(item.path)) &&
+            !saarReturns.has(scanPathKey(item.path)) &&
             /\.pdf$/i.test(item.filename) &&
             documentNeedsFilenameNormalization(item.filename, item.path, h.name)
         )
@@ -3798,6 +3821,7 @@ export default function Home() {
                 item =>
                   !insidePermanentSaarArchive(item.path) &&
                   !normalizationCollisionPaths.has(scanPathKey(item.path)) &&
+                  !saarReturns.has(scanPathKey(item.path)) &&
                   filenameMatchesKind(item.filename, 'SAAR') &&
                   !validateNewUserSaarFilename(item.filename).valid
               )
@@ -3942,6 +3966,7 @@ export default function Home() {
           item =>
             !item.encryptedPdf &&
             !insidePermanentSaarArchive(item.path) &&
+            !saarReturns.has(scanPathKey(item.path)) &&
             requiresSaarFormClassification(item.filename) &&
             (legacyImport || !item.unchanged || insideOrganizationRework(item.path)) &&
             (!insideOrganizationRework(item.path) ||
@@ -4981,6 +5006,12 @@ export default function Home() {
         const possibleMatches = possibleExistingUserMatches(item.record, sourceUsers);
         if (possibleMatches.length) item.possibleMatches = possibleMatches;
       }
+      // Worked out again after Sync's rescans, so matched files stay out of ARCHIVE and every REWORK source.
+      // Correctly named SAARs headed for REWORK leave it only when their bytes equal a copy stored on an open request.
+      saarReturns = saarReturnsNow(
+        newUserCorrections.flatMap(item => (insideOrganizationRework(item.evidence.path) ? [] : [item.evidence]))
+      );
+      const notSaarReturn = (candidate: {path: string}) => !saarReturns.has(scanPathKey(candidate.path));
       const correctionFilenames = new Set(newUserCorrections.map(item => item.evidence.filename)),
         evidenceFiles = files.filter(looksLikeEvidenceFilename),
         knownUsers = [...sourceUsers, ...newUsers.map(item => item.record)],
@@ -4998,7 +5029,7 @@ export default function Home() {
           activeEvidence,
           candidates,
           h.name
-        ),
+        ).filter(notSaarReturn),
         incompleteActivePdfCorrections = scanResult.evidence
           .filter(
             item =>
@@ -5039,13 +5070,14 @@ export default function Home() {
               ? [{id: `rework:${path}`, filename, path, reason, ref}]
               : []
           )
-        ],
+        ].filter(notSaarReturn),
         archiveCandidates = distinctByPath(duplicateCandidates).filter(
           candidate => !inUsePaths.has(scanPathKey(candidate.path))
         ),
         reworkCandidates = distinctByPath(correctionSources).filter(
           candidate => !inUsePaths.has(scanPathKey(candidate.path))
         ),
+        saarRequestReturns = [...saarReturns.values()],
         excludedCleanupPaths = [
           ...normalizationFailures.flatMap(failure =>
             failure.path && inUsePaths.has(scanPathKey(failure.path)) ? [failure.path] : []
@@ -5140,6 +5172,7 @@ export default function Home() {
           archiveCandidates,
           zipCandidates,
           reworkCandidates,
+          saarRequestReturns,
           collisionCandidates,
           newUsers,
           disabledStatusUpdates,
@@ -5179,6 +5212,7 @@ export default function Home() {
         archiveCandidates.length ||
         zipCandidates.length ||
         reworkCandidates.length ||
+        saarRequestReturns.length ||
         collisionCandidates.length ||
         newUsers.length ||
         disabledStatusUpdates.length ||

@@ -2,6 +2,7 @@
 
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {readSaarTemplates, type SaarFormRequest} from '../application/saar-form-setup';
+import {rememberSaarTemplateNames} from '../application/saar-template-names';
 import {ingestedSaarCandidates, linkIngestedSaars, saarRequestUser} from '../application/saar-ingest-link';
 import {readReceivedSaar, startFromReceivedSaar, type ReceivedSaar} from '../application/saar-received';
 import {
@@ -125,6 +126,11 @@ export function SaarRequests({
       read => {
         if (!active) return;
         const problems = read.problems.map(saarTemplateProblemText);
+        // Sync recognizes a returned blank form by these names without reading the template list itself.
+        rememberSaarTemplateNames(
+          system.id,
+          read.templates.map(template => template.filename)
+        );
         if (read.templates.length) {
           setTemplates({templates: read.templates, defaultId: read.defaultId});
           setTemplateProblems(problems);
