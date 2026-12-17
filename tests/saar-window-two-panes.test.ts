@@ -296,7 +296,7 @@ test('a follow-up starts with the last recipient for the stage, and the Person c
   const flat = css.replace(/\s+/g, '');
   assert.ok(
     flat.includes(
-      '.saar-request-tabletbodyth{text-transform:none;letter-spacing:0;font-size:var(--text-sm);font-weight:normal;color:inherit}'
+      '.saar-request-tabletbodyth{text-transform:none;letter-spacing:0;font-size:inherit;font-weight:normal;color:inherit;vertical-align:top}'
     )
   );
   assert.ok(flat.includes('.saar-request-tabletbodythsmall{color:var(--ink-muted)}'));

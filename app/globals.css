@@ -1860,9 +1860,10 @@ td small,
 .saar-request-table tbody th {
   text-transform: none;
   letter-spacing: 0;
-  font-size: var(--text-sm);
+  font-size: inherit;
   font-weight: normal;
   color: inherit;
+  vertical-align: top;
 }
 .saar-request-table tbody th small {
   color: var(--ink-muted);
