@@ -873,6 +873,23 @@ internal static class PortableStorageTests
         return Json.Serialize(database);
     }
 
+    private static string DatabaseWithAccountStatus(string email, object status, bool disabled, int version)
+    {
+        Dictionary<string, object> database =
+            (Dictionary<string, object>)Json.DeserializeObject(DatabaseWithTimeZone(email, "America/Denver"));
+        Dictionary<string, object> user = (Dictionary<string, object>)((object[])database["users"])[0];
+        user["accountStatus"] = status;
+        user["disabled"] = disabled;
+        if (version != 2)
+        {
+            database["version"] = version;
+            database["recognitionAliases"] = new object[0];
+            database["minimumApplicationVersion"] = "1.0.0";
+            database["lastWriterVersion"] = "1.0.0";
+        }
+        return Json.Serialize(database);
+    }
+
     private static string DatabaseWithLegacyChangeArrays(string email)
     {
         Dictionary<string, object> database = (Dictionary<string, object>)Json.DeserializeObject(Database(email));
@@ -1320,6 +1337,36 @@ internal static class PortableStorageTests
                 )
                 && refused(new Dictionary<string, object> { { "trainingCompletions", "2026-03-01" } }),
             "Training completions must be unique DTA Training entries with real dates from 2000 on, exactly five fields, and at most 100 per user."
+        );
+    }
+
+    private static void RunUserAccountStatusValidation()
+    {
+        Func<object, object, bool> refused = (status, disabled) =>
+        {
+            var user = new Dictionary<string, object> { { "disabled", disabled }, { "accountStatus", status } };
+            try
+            {
+                PortableStorage.ValidateUserAccountStatus(user);
+                return false;
+            }
+            catch (InvalidDataException)
+            {
+                return true;
+            }
+        };
+        PortableStorage.ValidateUserAccountStatus(new Dictionary<string, object> { { "disabled", true } });
+        PortableStorage.ValidateUserAccountStatus(new Dictionary<string, object> { { "disabled", false } });
+        Assert(
+            !refused("inProgress", false)
+                && refused("inProgress", true)
+                && refused("InProgress", false)
+                && refused("active", false)
+                && refused("", false)
+                && refused(null, false)
+                && refused(1, false)
+                && refused(new string('x', 5000), false),
+            "accountStatus must be exactly inProgress, and only on a user who is not disabled."
         );
     }
 
@@ -7210,10 +7257,46 @@ internal static class PortableStorageTests
             );
         Assert(
             zonedManifest.Contains("\"timeZone\":\"America/Denver\"")
-                && zonedManifest.Contains("\"version\":13")
+                && zonedManifest.Contains("\"version\":14")
                 && zonedCatalog.Contains("\"version\":7"),
             "A system time zone must survive the sharded catalog round trip as manifest v9 in catalog v7."
         );
+        // Manifest v14: an In Progress user survives the round trip; an invalid account status or a newer version is refused
+        // without replacing the verified database.
+        storage.SaveManifest(
+            "mapping-key",
+            DatabaseWithAccountStatus("jane.doe@example.test", "inProgress", false, 14)
+        );
+        string inProgressManifest = storage.ReadManifest("mapping-key");
+        Assert(
+            inProgressManifest.Contains("\"accountStatus\":\"inProgress\"")
+                && inProgressManifest.Contains("\"version\":14"),
+            "Manifest v14 must keep an In Progress user's accountStatus."
+        );
+        foreach (
+            string bad in new[]
+            {
+                DatabaseWithAccountStatus("jane.doe@example.test", "inProgress", true, 14),
+                DatabaseWithAccountStatus("jane.doe@example.test", "active", false, 14),
+                DatabaseWithAccountStatus("jane.doe@example.test", "inProgress", false, 15),
+            }
+        )
+        {
+            bool refusedAccountStatus = false;
+            try
+            {
+                storage.SaveManifest("mapping-key", bad);
+            }
+            catch (InvalidDataException)
+            {
+                refusedAccountStatus = true;
+            }
+            Assert(
+                refusedAccountStatus && storage.ReadManifest("mapping-key") == inProgressManifest,
+                "A disabled In Progress user, an unknown accountStatus, or manifest v15 must be refused without replacing the verified database."
+            );
+        }
+        storage.SaveManifest("mapping-key", DatabaseWithTimeZone("first@example.mil", "America/Denver"));
         // A shared catalog in a newer format than this release reads is refused for both reading and saving, and nothing on the share changes.
         string catalogPath = Path.Combine(root, "System", "information-system-user-tracker.json"),
             catalogChecksumPath = catalogPath + ".sha256";
@@ -9994,6 +10077,7 @@ internal static class PortableStorageTests
         RunSaarRequestValidation();
         RunOrganizationNoticePolicyValidation();
         RunTrainingCompletionValidation();
+        RunUserAccountStatusValidation();
         object storageRootGate = typeof(PortableStorage)
             .GetMethod("RootLock", BindingFlags.NonPublic | BindingFlags.Instance)
             .Invoke(storage, new object[] { "mapping-key" });

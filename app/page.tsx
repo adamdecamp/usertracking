@@ -84,6 +84,7 @@ import {
 import {identityOrganizationKey} from './application/user-identity-duplicate';
 import {errorAuditAction, errorDetail, isMissingEvidenceError, oneLineText as oneLine} from './error-utils';
 import {changeDescription} from './domain/change-description';
+import {disableUserPatch} from './domain/user-account-status';
 import {
   accountStateSaarPassesStorageGate,
   preflightArchivedDisabledSaars,
@@ -4429,7 +4430,7 @@ export default function Home() {
           rolesAfter: [...user.roles],
           files: [selected.filename]
         };
-        return {...user, disabled: true, changes: [...(user.changes ?? []), change]};
+        return {...disableUserPatch(user), changes: [...(user.changes ?? []), change]};
       });
       const existingIdentityGroups = new Map<string, UserRecord[]>(),
         sourceUsersById = new Map(sourceUsers.map(user => [user.id, user]));

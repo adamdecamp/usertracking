@@ -41,7 +41,7 @@ const exception = {
 };
 function manifest() {
   return {
-    version: 13,
+    version: 14,
     minimumApplicationVersion: '1.0.0',
     lastWriterVersion: '1.0.0',
     systems: [{id: 's1', name: 'N', type: 'T', organization: 'O', archived: true, timeZone: 'America/Denver'}],

@@ -404,4 +404,16 @@ internal sealed partial class PortableStorage
                 throw new InvalidDataException("A user extraction-provenance record is invalid.");
         }
     }
+
+    // Manifest v14 adds an optional per-user accountStatus: "inProgress" while the account is being created through
+    // an open SAAR request. It is the only value, and a disabled record never carries it.
+    internal static void ValidateUserAccountStatus(Dictionary<string, object> user)
+    {
+        if (!user.ContainsKey("accountStatus"))
+            return;
+        if (!"inProgress".Equals(user["accountStatus"] as string, StringComparison.Ordinal))
+            throw new InvalidDataException("A user has an unsupported accountStatus.");
+        if (!(user.ContainsKey("disabled") && user["disabled"] is bool && !(bool)user["disabled"]))
+            throw new InvalidDataException("A disabled user cannot have an In Progress accountStatus.");
+    }
 }

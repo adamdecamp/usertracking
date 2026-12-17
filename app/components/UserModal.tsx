@@ -23,6 +23,7 @@ import {Status} from './TrackerViewParts';
 import {formatAffiliatedOrganizations, parseAffiliatedOrganizations} from '../affiliated-organization-utils';
 import {existingOrganizationName} from '../organization-name';
 import {noticePolicyFor} from '../domain/organization-notice-policy';
+import {disableUserPatch} from '../domain/user-account-status';
 import {oneLineText as oneLine} from '../error-utils';
 import {changeActionText, privilegedTypeChangeText} from '../application/user-information-edit';
 import {
@@ -781,13 +782,14 @@ export function UserModal({
           rolesAfter: [...draft.roles],
           files: Array.from(replacements.values(), a => a.filename)
         },
-        updated = clearComplianceNotificationHistory({
+        edited: UserRecord = {
           ...(modify ? draft : withAccessOf(draft, stored)),
           email: draft.email.trim(),
           disabled: statusChange ? !user.disabled : user.disabled,
           artifacts,
           changes: [...(draft.changes ?? []), record]
-        });
+        },
+        updated = clearComplianceNotificationHistory(edited.disabled ? disableUserPatch(edited) : edited);
       await onSave(
         updated,
         `MODIFY USER: ${user.last}, ${user.first}; ${action}; description ${record.description}`,

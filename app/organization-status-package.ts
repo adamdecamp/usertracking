@@ -2,6 +2,7 @@ import {sha256Bytes} from './backup-utils.ts';
 import {isValidTimeZone} from './compliance-time-zone.ts';
 import {isCalendarDay} from './domain/compliance-log.ts';
 import {isDateRecordedKind} from './domain/training-completions.ts';
+import {decodeAccountStatus, type UserAccountStatus} from './domain/user-account-status.ts';
 
 /**
  * The system a snapshot comes from. Its time zone decides which calendar day is "today" for due dates, so the reader
@@ -42,6 +43,8 @@ export type OrganizationStatusUser = {
   exceptions: OrganizationStatusException[];
   /** Training recorded by completion date (DTA Training). Older snapshots have none. */
   trainingCompletions?: {kind: string; completedOn: string}[];
+  /** Manifest v14 In Progress account; only on a user who is not disabled. Older snapshots have none. */
+  accountStatus?: UserAccountStatus;
 };
 export type OrganizationStatusPayload = {
   format: typeof organizationStatusPackageFormat;
@@ -275,6 +278,7 @@ export async function parseOrganizationStatusPackage(
           .filter(entry => isDateRecordedKind(entry.kind) && isCalendarDay(entry.completedOn))
       : [];
     if (!last || !first) throw new Error(`User record ${index + 1} is missing a name.`);
+    const accountStatus = decodeAccountStatus(user.accountStatus, user.disabled === true);
     return {
       id: clean(user.id, 100) || `imported-${index + 1}`,
       last,
@@ -286,7 +290,8 @@ export async function parseOrganizationStatusPackage(
       privilegedTypes: textArray(user.privilegedTypes, 50, 100),
       artifacts,
       exceptions,
-      ...(trainingCompletions.length ? {trainingCompletions} : {})
+      ...(trainingCompletions.length ? {trainingCompletions} : {}),
+      ...(accountStatus ? {accountStatus} : {})
     };
   });
   const payload: OrganizationStatusPayload = {
