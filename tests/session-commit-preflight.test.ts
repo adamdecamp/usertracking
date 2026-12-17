@@ -163,7 +163,7 @@ test('Session Commit queue wait matches its long-running transport window', () =
   );
   assert.match(
     request,
-    /stage==='scan'\|\|stage==='rework-retention'\|\|stage==='sync-pipeline'\|\|stage==='workspace-publish'\?4\*60\*60\*1000/,
+    /stage==='scan'\|\|stage==='rework-retention'\|\|stage==='sync-pipeline'\|\|stage==='workspace-publish'\|\|(?:\/\/[^\n]*\n)?stage==='commit-start'\?4\*60\*60\*1000/,
     'The browser transport must remain open for the same long Session Commit window.'
   );
 });

@@ -107,7 +107,8 @@ test('quick launcher steps get short limits and are retried on a fresh request',
     'last-results': {method: 'GET', timeoutMs: 45_000},
     'sync-job': {method: 'GET', timeoutMs: 20_000},
     operators: {method: 'GET', timeoutMs: 20_000},
-    'workspace-progress': {method: 'GET', timeoutMs: 20_000}
+    'workspace-progress': {method: 'GET', timeoutMs: 20_000},
+    'commit-status': {method: 'GET', timeoutMs: 20_000}
   });
   const original = globalThis.fetch;
   let calls = 0;

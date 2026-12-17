@@ -20,10 +20,15 @@ import type {PublishResponse} from '../infrastructure/portable-contracts.ts';
 
 /** How Commit Session and Log Off use the background path. */
 export type BackgroundCommitRequest = {
-  /** Commit Session takes Full Access back after the job; Log Off does not. */
+  /**
+   * Commit Session asks the launcher (keep=1) to hand Full Access back to this session when the job completes, then
+   * reloads the local copy; Log Off does neither, since the window closes.
+   */
   keepSession: boolean;
   /** Runs just before commit-start: Log Off writes its audit line here, while the launcher still accepts it. */
   beforeHandOff?: (() => Promise<void>) | undefined;
+  /** Runs once the launcher accepted commit-start (202): from here on the job, not this window, holds the Commit. */
+  onHandedOff?: (() => void) | undefined;
 };
 
 export type CommitStartResponse = {jobId: string; handedOff: boolean};
@@ -152,20 +157,46 @@ export class BackgroundCommitFailedError extends Error {
 }
 
 /**
+ * The launcher stopped answering after it took the Commit: it may have finished and closed (Log Off), or stopped. The
+ * job file stays on this computer, so an unfinished job resumes when R.A.P.T.O.R. starts again.
+ */
+export class CommitJobUnreachableError extends Error {
+  constructor() {
+    super(
+      'R.A.P.T.O.R. stopped answering after it took the Commit, so this window cannot tell whether it finished. If it did not, it resumes the next time R.A.P.T.O.R. starts on this computer; your changes are kept in the local copy until then.'
+    );
+    this.name = 'CommitJobUnreachableError';
+  }
+}
+
+/** Consecutive failed status reads after which polling gives up (about 30 seconds at the usual interval). */
+export const commitStatusReadLimit = 20;
+
+/**
  * Polls commit-status until the job ends and returns its last status. A status read that fails is retried on the
- * next tick: the job runs on in the launcher whatever happens to a single read.
+ * next tick, since the job runs on in the launcher whatever happens to a single read; after maxFailedReads failures in
+ * a row it throws CommitJobUnreachableError.
  */
 export async function pollCommitJob(
   jobId: string,
   read: () => Promise<CommitJobStatus>,
-  options: {onStatus?: (status: CommitJobStatus) => void; delay: (ms: number) => Promise<void>; intervalMs?: number}
+  options: {
+    onStatus?: (status: CommitJobStatus) => void;
+    delay: (ms: number) => Promise<void>;
+    intervalMs?: number;
+    maxFailedReads?: number;
+  }
 ): Promise<CommitJobStatus> {
+  let failedReads = 0;
   for (;;) {
     let status: CommitJobStatus | undefined;
     try {
       status = await read();
+      failedReads = 0;
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') throw error;
+      failedReads += 1;
+      if (failedReads >= (options.maxFailedReads ?? commitStatusReadLimit)) throw new CommitJobUnreachableError();
     }
     if (status) {
       if (status.jobId !== jobId) throw new Error('The launcher is reporting a different background Commit.');

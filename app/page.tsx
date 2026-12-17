@@ -56,6 +56,7 @@ import {createAuditAnchorReceipt} from './audit-anchor';
 import {publicationPhaseLabel, publicationPollDelay, waitForEvidenceReceipt} from './application/publication-progress';
 import {
   BackgroundCommitFailedError,
+  CommitJobUnreachableError,
   commitPanelDetail,
   commitPanelPhase,
   completedCommitResponse,
@@ -2349,7 +2350,8 @@ export default function Home() {
   /**
    * Background Commit (BG-3): hands the {database, csv} request to the launcher's job with commit-start (the job takes
    * this session's lease), follows commit-status, then reloads the local copy from disk, never the copy sent, since
-   * the published records can differ. Commit Session then takes Full Access back; Log Off does not.
+   * the published records can differ. For Commit Session the launcher hands Full Access back to this session when the
+   * job completes; Log Off neither reloads nor takes it back, since its window closes.
    */
   async function commitInBackground(
     h: PortableRoot,
@@ -2361,7 +2363,7 @@ export default function Home() {
   ): Promise<PublishResponse> {
     await background.beforeHandOff?.();
     const started = await decodeJsonResponse(
-      await portableRequest(h, 'commit-start', {
+      await portableRequest(h, background.keepSession ? 'commit-start?keep=1' : 'commit-start', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body,
@@ -2372,6 +2374,7 @@ export default function Home() {
       4096
     );
     commitHandedOff.current.add(systemId);
+    background.onHandedOff?.();
     const final = await pollCommitJob(
       started.jobId,
       async () =>
@@ -2389,12 +2392,20 @@ export default function Home() {
         }
       }
     ).finally(() => commitHandedOff.current.delete(systemId));
-    if (background.keepSession) {
-      const lease = await acquireLease(h, sessionId);
-      if (!lease.acquired) throw new SessionLeaseLostError(leaseHolderMessage(lease));
+    // The outcome first: a completed Commit is reported as completed whatever happens to Full Access afterwards.
+    const result = completedCommitResponse(final);
+    if (!background.keepSession) return result;
+    // The launcher handed the lease back on completion, so this confirms it. If another operator has Full Access by
+    // now, the Commit still stands; this window only loses Full Access.
+    const lease = await acquireLease(h, sessionId).catch(() => undefined);
+    if (!lease?.acquired) {
+      const holder = lease ? leaseHolderMessage(lease) : 'Full Access could not be confirmed.';
+      setSessionMessage(
+        `The Commit finished, but Full Access passed to another operator. ${holder} Reconnect to continue.`
+      );
+      setSessionState('blocked');
     }
-    const result = completedCommitResponse(final),
-      manifest: unknown = await (await portableRequest(h, 'local-manifest', {signal})).json();
+    const manifest: unknown = await (await portableRequest(h, 'local-manifest', {signal})).json();
     if (manifest) await applyVerifiedSystemManifest(systemId, manifest);
     updateHealth(systemId, {
       status: 'healthy',
@@ -7196,9 +7207,14 @@ export default function Home() {
         result.evidenceFastPath ? 'changes' : 'files'
       );
     } catch (error) {
-      const reported = await showOperationalError('Commit Session failed.', error, systemId, {
-        fallback: 'Your changes are kept in the local copy. Select Commit Session again to retry.'
-      });
+      const reported = await showOperationalError(
+        error instanceof CommitJobUnreachableError ? 'The Commit Session result is unknown.' : 'Commit Session failed.',
+        error,
+        systemId,
+        {
+          fallback: 'Your changes are kept in the local copy. Select Commit Session again to retry.'
+        }
+      );
       setSessionChangeSummary({state: 'attention', message: reported.detail});
       failProcessing('Commit Failed', reported.message);
     } finally {
@@ -7243,8 +7259,11 @@ export default function Home() {
     }
     let finalPublicationComplete = true,
       logOffWarnings = 0;
-    // Set when this Log Off hands its Commit to the background publisher, and when that Commit then fails.
-    const handOff = {started: false, failed: false};
+    // Background Commit: attempted once the LOG OFF line for it was written, started once the launcher accepted
+    // commit-start, failed when the job then ended without completing, unreachable when the launcher stopped answering
+    // after it took the Commit. warningsRecorded is false when the closing line with the warnings was not written.
+    const handOff = {attempted: false, started: false, failed: false, unreachable: false};
+    let warningsRecorded = true;
     try {
       if (root && systemId) {
         if (accessMode === 'read-only')
@@ -7254,12 +7273,15 @@ export default function Home() {
             keepSession: false,
             // The LOG OFF line goes in before commit-start: while the job publishes, the launcher refuses audit writes.
             beforeHandOff: async () => {
+              handOff.attempted = true;
               warnAuditFailure(
                 await appendAudit(
-                  'FULL ACCESS OPERATOR LOG OFF: handing the Commit of the local workspace to the background publisher on this computer, which releases the shared-folder lock when it finishes',
+                  'FULL ACCESS OPERATOR LOG OFF: starting a background Commit of the local workspace on this computer, which releases the shared-folder lock when it finishes',
                   systemId
                 )
               );
+            },
+            onHandedOff: () => {
               handOff.started = true;
               setSessionMessage(
                 'Log Off: R.A.P.T.O.R. is publishing your changes in the background. You may close this window; publishing continues from the system tray, and R.A.P.T.O.R. closes when it finishes.'
@@ -7267,7 +7289,14 @@ export default function Home() {
             }
           });
           logOffWarnings = publication.warningCount;
-          if (!handOff.started)
+          if (handOff.started) {
+            // The job completed and released the lock; the launcher takes audit writes again, so its warnings go here.
+            warningsRecorded = await appendAudit(
+              `FULL ACCESS OPERATOR LOG OFF: background Commit completed and shared-folder lock released${publication.auditSuffix}`,
+              systemId
+            );
+            warnAuditFailure(warningsRecorded);
+          } else {
             warnAuditFailure(
               await appendAudit(
                 publication.performed
@@ -7276,26 +7305,40 @@ export default function Home() {
                 systemId
               )
             );
-          if (!handOff.started) await releaseLeaseForShutdown(root);
+            await releaseLeaseForShutdown(root);
+          }
         }
       }
     } catch (error) {
       finalPublicationComplete = false;
-      handOff.failed = error instanceof BackgroundCommitFailedError;
-      void reportOperationalError(
-        'The Commit at Log Off failed. Your changes are kept in the local copy.',
-        error,
-        systemId
-      );
-      if (accessMode === 'full') await launcherPost('/api/backup-failed', true);
+      handOff.failed = handOff.started && error instanceof BackgroundCommitFailedError;
+      handOff.unreachable = handOff.started && error instanceof CommitJobUnreachableError;
+      // commit-start was refused or not answered: no job holds the Commit, so this Log Off failed like a foreground one.
+      if (handOff.attempted && !handOff.started)
+        warnAuditFailure(
+          await appendAudit(
+            'FULL ACCESS OPERATOR LOG OFF: the background Commit did not start; local changes stay in the local copy',
+            systemId
+          )
+        );
+      if (!handOff.unreachable) {
+        void reportOperationalError(
+          'The Commit at Log Off failed. Your changes are kept in the local copy.',
+          error,
+          systemId
+        );
+        if (accessMode === 'full') await launcherPost('/api/backup-failed', true);
+      }
     } finally {
       setSessionMessage(
         trackerWindow().__portableHost
           ? finalPublicationComplete
-            ? `Log Off is complete.${logOffWarnings ? ` ${logOffWarnings} Commit warning${logOffWarnings === 1 ? ' was' : 's were'} written to the audit log for review.` : ''} R.A.P.T.O.R. is closing.`
-            : handOff.started && !handOff.failed
-              ? 'Log Off is complete in this window. R.A.P.T.O.R. keeps publishing your changes from the system tray and closes when it finishes.'
-              : 'The Commit at Log Off was not confirmed. Your changes are kept in the local copy.'
+            ? `Log Off is complete.${logOffWarnings && warningsRecorded ? ` ${logOffWarnings} Commit warning${logOffWarnings === 1 ? ' was' : 's were'} written to the audit log for review.` : ''} R.A.P.T.O.R. is closing.`
+            : handOff.unreachable
+              ? 'Log Off is complete in this window. R.A.P.T.O.R. stopped answering after it took the Commit, so open R.A.P.T.O.R. again to check whether it finished. Your changes are kept in the local copy until it does.'
+              : handOff.started && !handOff.failed
+                ? 'Log Off is complete in this window. R.A.P.T.O.R. keeps publishing your changes from the system tray and closes when it finishes.'
+                : 'The Commit at Log Off was not confirmed. Your changes are kept in the local copy.'
           : `You are logged off. The ${accessMode === 'read-only' ? 'Read-Only' : 'Full Access'} session has ended.`
       );
       setSessionState('logged-off');
