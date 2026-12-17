@@ -203,6 +203,10 @@ internal sealed partial class PortableStorage
         {
             return null;
         }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static string LocalSaarSidecarHash(string path)

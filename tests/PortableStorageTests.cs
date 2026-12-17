@@ -3945,6 +3945,109 @@ internal static class PortableStorageTests
                 "A local copy that differs from the pulled record is quarantined, and the committed copy is served."
             );
 
+            // A copy the records name that is in neither the local copy nor the system folder fails closed at every
+            // Commit, not only the first: a local copy that changed is quarantined by Commit 1, and Commit 2 must not
+            // write records naming it.
+            byte[] fourth = pdf("information owner signed");
+            Func<object[], string> withC = extra =>
+                database(
+                    new[]
+                    {
+                        request(
+                            "req-a",
+                            "open",
+                            new object[] { copy("01.pdf", Sha256(first)), copy("02.pdf", Sha256(second)) }
+                        ),
+                        request(
+                            "req-c",
+                            "open",
+                            new object[] { copy("01.pdf", Sha256(first)), copy("02.pdf", Sha256(theirs)) }
+                                .Concat(extra)
+                                .ToArray()
+                        ),
+                    }
+                );
+            Assert(
+                Convert.ToString(
+                    (
+                        (Dictionary<string, object>)
+                            Json.DeserializeObject(
+                                storage.StoreSaarCopy("system-1", "req-c", Sha256(fourth), fourth, "2")
+                            )
+                    )["filename"]
+                ) == "03.pdf",
+                "The next req-c copy is 03.pdf."
+            );
+            File.WriteAllBytes(Path.Combine(local, "req-c", "03.pdf"), pdf("changed on disk"));
+            string lostRecords = withC(new object[] { copy("03.pdf", Sha256(fourth)) }),
+                beforeLost = File.ReadAllText(manifest);
+            string lost1 = failure(() => storage.PublishWorkspace("system-1", commitBody(lostRecords)));
+            string lost2 = failure(() => storage.PublishWorkspace("system-1", commitBody(lostRecords)));
+            Assert(
+                lost1.Contains("no longer matches")
+                    && !File.Exists(Path.Combine(local, "req-c", "03.pdf"))
+                    && lost2.StartsWith("IOException", StringComparison.Ordinal)
+                    && lost2.Contains("neither the local copy nor the system folder")
+                    && lost2.Contains(PortableStorage.SaarQuarantineDirectoryName)
+                    && !File.Exists(Path.Combine(copies, "req-c", "03.pdf"))
+                    && File.ReadAllText(manifest) == beforeLost,
+                "A copy lost after Commit 1 quarantined it must also stop Commit 2 before the records change: "
+                    + lost1
+                    + " | "
+                    + lost2
+            );
+            // Putting the original file back lets the Commit publish it.
+            File.WriteAllBytes(Path.Combine(local, "req-c", "03.pdf"), fourth);
+            Assert(
+                failure(() => storage.PublishWorkspace("system-1", commitBody(lostRecords))) == ""
+                    && File.ReadAllBytes(Path.Combine(copies, "req-c", "03.pdf")).SequenceEqual(fourth),
+                "The original file put back is published at the next Commit."
+            );
+
+            // A published marker for a copy whose records were never committed is not trusted: the share is checked
+            // again, and a different file an uncommitted session left there is replaced.
+            byte[] fifth = pdf("security manager signed");
+            storage.StoreSaarCopy("system-1", "req-c", Sha256(fifth), fifth, "3");
+            string fifthRecords = withC(
+                new object[] { copy("03.pdf", Sha256(fourth)), copy("04.pdf", Sha256(fifth)) }
+            );
+            PortableStorage.FailAfterStageForTests = "commit-saar-copy-published";
+            string fifthInterrupted = failure(() => storage.PublishWorkspace("system-1", commitBody(fifthRecords)));
+            File.WriteAllBytes(Path.Combine(copies, "req-c", "04.pdf"), pdf("another session"));
+            string fifthRetry = failure(() => storage.PublishWorkspace("system-1", commitBody(fifthRecords)));
+            Assert(
+                fifthInterrupted.Contains("Injected interruption")
+                    && File.Exists(Path.Combine(local, "req-c", "04.pdf.published"))
+                    && fifthRetry == ""
+                    && File.ReadAllBytes(Path.Combine(copies, "req-c", "04.pdf")).SequenceEqual(fifth),
+                "A marker for a copy the committed records do not name must not skip the check: " + fifthRetry
+            );
+
+            // A copy whose local copy is gone counts when the system folder already holds it with the same SHA-256.
+            byte[] sixth = pdf("account creator signed");
+            storage.StoreSaarCopy("system-1", "req-c", Sha256(sixth), sixth, "4");
+            string sixthRecords = withC(
+                new object[]
+                {
+                    copy("03.pdf", Sha256(fourth)),
+                    copy("04.pdf", Sha256(fifth)),
+                    copy("05.pdf", Sha256(sixth)),
+                }
+            );
+            PortableStorage.FailAfterStageForTests = "commit-saar-copy-published";
+            failure(() => storage.PublishWorkspace("system-1", commitBody(sixthRecords)));
+            foreach (string suffix in new[] { "", ".sha256", ".published" })
+                File.Delete(Path.Combine(local, "req-c", "05.pdf" + suffix));
+            var sixthResult =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(storage.PublishWorkspace("system-1", commitBody(sixthRecords)));
+            Assert(
+                Convert.ToInt32(sixthResult["publishedSaarCopies"], CultureInfo.InvariantCulture) == 0
+                    && storage.ReadManifest("system-1").Contains(Sha256(sixth))
+                    && storage.ReadSaarFile("system-1", "req-c", "05.pdf", Sha256(sixth)).SequenceEqual(sixth),
+                "A copy already in the system folder lets the Commit go on without its local copy."
+            );
+
             // A Commit refused because the records in the system folder changed writes no copy.
             storage.StoreSaarCopy("system-1", "req-r", Sha256(first), first, "0");
             storage.SaveSystemState(

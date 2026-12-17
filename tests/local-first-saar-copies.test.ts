@@ -108,8 +108,8 @@ test('Commit publishes after the conflict check and before the records, and clea
   );
   const planner = section(
     local,
-    'private static List<SaarCopyPublication> PlanSaarCopyPublication(',
-    'private static object[] SaarPublicationJournal('
+    'private List<SaarCopyPublication> PlanSaarCopyPublication(',
+    'private static bool PublishedMarkerMatches('
   );
   assert.match(
     planner,
@@ -117,10 +117,22 @@ test('Commit publishes after the conflict check and before the records, and clea
     'requests that ended in the session are never published'
   );
   assert.doesNotMatch(planner, /Root\(systemId\)|SupportDirectory|FileHashWithRetry|ReadAllBytesWithRetry/);
+  // A copy the last committed records do not name is planned even when its local copy is gone, and the published
+  // marker is trusted only for a copy they name.
+  assert.match(planner, /TryReadLocalWorkspaceBaseDatabase\(workspaceRoot, out baseDatabase, out ignored\)/);
+  assert.match(planner, /if \(committed && \(missing \|\| PublishedMarkerMatches\(source, hash\)\)\)\s*continue;/);
+  assert.match(planner, /Missing = missing \}/);
+  assert.doesNotMatch(planner, /!File\.Exists\(source\)\)\s*continue;/);
   assert.match(
     local,
-    /baseDatabase == null\s*\|\| RecordedSaarCopyHash\(baseDatabase,[\s\S]*?\|\| RecordedSaarCopyHash\(currentDatabase,/
+    /if \(item\.Missing\)[\s\S]*?FileHashWithRetry\(destination, SaarFormLimit\)[\s\S]*?throw new FileNotFoundException/
   );
+  // The collision check fails closed when the starting records cannot be read, and reads them before marking them read.
+  assert.match(
+    local,
+    /if \(baseDatabase == null\)\s*return "the starting records saved in the local copy could not be read/
+  );
+  assert.match(local, /ValidateDatabase\(current\);[\s\S]*?referencesRead = true;/);
   assert.match(local, /"saar-copy-publish"/);
   assert.match(
     commitFiles,

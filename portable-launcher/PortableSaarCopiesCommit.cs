@@ -23,22 +23,29 @@ internal sealed partial class PortableStorage
         public string Filename;
         public string Sha256;
         public string Source;
+
+        // The local copy is gone: Commit goes on only when the system folder already holds this copy.
+        public bool Missing;
     }
 
     /// <summary>
-    /// The copies this Commit publishes: each copy a request open in the requested records refers to whose local copy
-    /// has not been published yet. Reads only the local copy.
+    /// The copies this Commit publishes or checks: each copy a request open in the requested records refers to that the
+    /// last committed records (the starting records saved in the local copy) do not record with the same SHA-256, even
+    /// when its local copy is gone, and each committed copy whose local copy has no matching published marker. When the
+    /// starting records cannot be read, every copy is checked. Reads only the local copy.
     /// </summary>
-    private static List<SaarCopyPublication> PlanSaarCopyPublication(
+    private List<SaarCopyPublication> PlanSaarCopyPublication(
         string systemId,
         string workspaceRoot,
         Dictionary<string, object> requestedDatabase
     )
     {
         var plan = new List<SaarCopyPublication>();
-        string root = LocalSaarCopiesRoot(workspaceRoot);
-        if (!Directory.Exists(root))
-            return plan;
+        string root = LocalSaarCopiesRoot(workspaceRoot),
+            ignored;
+        Dictionary<string, object> baseDatabase;
+        if (!TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out baseDatabase, out ignored))
+            baseDatabase = null;
         foreach (Dictionary<string, object> request in SaarRequestsOf(requestedDatabase, systemId))
         {
             string id = SaarText(request, "id");
@@ -52,17 +59,18 @@ internal sealed partial class PortableStorage
                 string filename = SaarText(copy, "filename"),
                     hash = SaarText(copy, "sha256").ToLowerInvariant(),
                     source = Path.Combine(root, id, filename);
-                if (!SaarCopyName(filename) || !File.Exists(source))
+                if (!SaarCopyName(filename))
                     continue;
-                string published = source + SaarPublishedSuffix;
-                if (
-                    File.Exists(published)
+                bool committed =
+                    baseDatabase != null
                     && String.Equals(
-                        File.ReadAllText(published, Encoding.ASCII).Trim(),
+                        RecordedSaarCopyHash(baseDatabase, systemId, id, filename),
                         hash,
                         StringComparison.OrdinalIgnoreCase
-                    )
-                )
+                    ),
+                    missing = !File.Exists(source);
+                // A committed copy was published before its records; the marker is trusted only for such a copy.
+                if (committed && (missing || PublishedMarkerMatches(source, hash)))
                     continue;
                 plan.Add(
                     new SaarCopyPublication
@@ -74,11 +82,23 @@ internal sealed partial class PortableStorage
                         Filename = filename,
                         Sha256 = hash,
                         Source = source,
+                        Missing = missing,
                     }
                 );
             }
         }
         return plan;
+    }
+
+    private static bool PublishedMarkerMatches(string source, string hash)
+    {
+        string published = source + SaarPublishedSuffix;
+        return File.Exists(published)
+            && String.Equals(
+                File.ReadAllText(published, Encoding.ASCII).Trim(),
+                hash,
+                StringComparison.OrdinalIgnoreCase
+            );
     }
 
     // The publication plan as the Commit journal records it.
@@ -99,9 +119,11 @@ internal sealed partial class PortableStorage
     /// <summary>
     /// Publishes each planned copy to the system folder. Runs inside Session Commit after the records-file conflict
     /// check and before the records are written. A copy already there with the same SHA-256 is not written again, so an
-    /// interrupted Commit can run again. A different file under the same name fails closed when the starting records or
-    /// the records now in the system folder refer to that name, and is replaced only when neither does. Every failure is
-    /// queued in the Recovery Center and stops the Commit before the records change. Returns how many were written.
+    /// interrupted Commit can run again. A copy whose local copy is gone counts only when the system folder already
+    /// holds it with the same SHA-256. A different file under the same name fails closed when the starting records
+    /// cannot be read or when they or the records now in the system folder refer to that name, and is replaced only
+    /// when neither does. Every failure is queued in the Recovery Center and stops the Commit before the records
+    /// change. Returns how many were written.
     /// </summary>
     private int PublishSaarCopiesAtCommit(
         string systemId,
@@ -119,35 +141,39 @@ internal sealed partial class PortableStorage
         Dictionary<string, object> baseDatabase = null,
             currentDatabase = null;
         bool referencesRead = false;
-        Func<SaarCopyPublication, bool> referenced = item =>
+        // Why the name may not be replaced, or null when no record refers to it. Read once; a failed read is retried.
+        Func<SaarCopyPublication, string> referencedBy = item =>
         {
             if (!referencesRead)
             {
-                referencesRead = true;
-                string ignored;
+                string ignored,
+                    current = ReadManifest(systemId);
+                currentDatabase = current == null ? new Dictionary<string, object>() : ValidateDatabase(current);
                 if (!TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out baseDatabase, out ignored))
                     baseDatabase = null;
-                string current = ReadManifest(systemId);
-                currentDatabase = current == null ? new Dictionary<string, object>() : ValidateDatabase(current);
+                referencesRead = true;
             }
-            // A starting point that cannot be read counts as a reference, so the copy fails closed.
-            return baseDatabase == null
-                || RecordedSaarCopyHash(baseDatabase, systemId, item.RequestId, item.Filename) != null
-                || RecordedSaarCopyHash(currentDatabase, systemId, item.RequestId, item.Filename) != null;
+            if (baseDatabase == null)
+                return "the starting records saved in the local copy could not be read, so RAPTOR cannot show that no committed record names it";
+            return
+                RecordedSaarCopyHash(baseDatabase, systemId, item.RequestId, item.Filename) != null
+                    || RecordedSaarCopyHash(currentDatabase, systemId, item.RequestId, item.Filename) != null
+                ? "a committed record names that file"
+                : null;
         };
         foreach (SaarCopyPublication item in plan)
         {
             bool published = false;
             try
             {
-                if (PublishSaarCopy(sharedRoot, workspaceRoot, item, referenced))
+                if (PublishSaarCopy(sharedRoot, workspaceRoot, item, referencedBy))
                     written++;
                 published = true;
             }
             catch (Exception error)
             {
                 string detail =
-                    "SAAR request " + item.RequestId + " copy " + item.Filename + " — " + CleanLine(error.Message, 300);
+                    "SAAR request " + item.RequestId + " copy " + item.Filename + " — " + CleanLine(error.Message, 400);
                 failures.Add(detail);
                 QueueRecoveryRetry(
                     systemId,
@@ -169,7 +195,7 @@ internal sealed partial class PortableStorage
                 failures.Count.ToString(CultureInfo.InvariantCulture)
                     + " SAAR cop"
                     + (failures.Count == 1 ? "y" : "ies")
-                    + " could not be published, so the records were not committed. They stay in the local copy and are listed in the Recovery Center: "
+                    + " could not be published, so the records were not committed. Each is listed in the Recovery Center as Publishing a SAAR copy at Commit: "
                     + String.Join("; ", failures.Take(20))
             );
         return written;
@@ -180,9 +206,37 @@ internal sealed partial class PortableStorage
         string sharedRoot,
         string workspaceRoot,
         SaarCopyPublication item,
-        Func<SaarCopyPublication, bool> referenced
+        Func<SaarCopyPublication, string> referencedBy
     )
     {
+        string directory = Path.Combine(SupportDirectory(sharedRoot, SaarInProgressDirectoryName), item.RequestId),
+            destination = Path.Combine(directory, item.Filename);
+        if (item.Missing)
+        {
+            if (
+                !File.Exists(destination)
+                || !String.Equals(
+                    FileHashWithRetry(destination, SaarFormLimit),
+                    item.Sha256,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+                throw new FileNotFoundException(
+                    "the copy the records name is in neither the local copy nor the system folder, so the records were not committed. If the original file is found (RAPTOR keeps any copy it set aside in "
+                        + SaarQuarantineDirectoryName
+                        + "\\"
+                        + item.RequestId
+                        + " in the local copy), put it back as "
+                        + SaarInProgressDirectoryName
+                        + "\\"
+                        + item.RequestId
+                        + "\\"
+                        + item.Filename
+                        + " in the local copy, or cancel the request, then Commit again."
+                );
+            WriteSaarSidecarIfChanged(destination, item, false);
+            return false;
+        }
         byte[] bytes = File.ReadAllBytes(item.Source);
         if (!String.Equals(Sha256Bytes(bytes), item.Sha256, StringComparison.OrdinalIgnoreCase))
         {
@@ -195,13 +249,11 @@ internal sealed partial class PortableStorage
                     + " and was not published."
             );
         }
-        string directory = Path.Combine(SupportDirectory(sharedRoot, SaarInProgressDirectoryName), item.RequestId),
-            destination = Path.Combine(directory, item.Filename),
-            sidecarText = item.Sha256 + "  " + item.Filename + "\n";
         EnsureDirectory(directory);
         bool write = true;
         if (File.Exists(destination))
         {
+            string reason;
             if (
                 String.Equals(
                     FileHashWithRetry(destination, SaarFormLimit),
@@ -210,18 +262,29 @@ internal sealed partial class PortableStorage
                 )
             )
                 write = false;
-            else if (referenced(item))
+            else if ((reason = referencedBy(item)) != null)
                 throw new InvalidDataException(
                     "the system folder already holds a different "
                         + item.Filename
-                        + " that the committed records refer to. Reopen the system to reconcile before committing."
+                        + " and "
+                        + reason
+                        + ", so it was not replaced. This copy stays in the local copy. To Commit the other changes, cancel the request and start it again."
                 );
         }
         if (write)
             AtomicWrite(destination, bytes);
-        string sidecar = destination + ".sha256";
+        WriteSaarSidecarIfChanged(destination, item, write);
+        File.WriteAllText(item.Source + SaarPublishedSuffix, item.Sha256, Encoding.ASCII);
+        TryDelete(item.Source + SaarHeldSuffix);
+        return write;
+    }
+
+    private void WriteSaarSidecarIfChanged(string destination, SaarCopyPublication item, bool written)
+    {
+        string sidecar = destination + ".sha256",
+            sidecarText = item.Sha256 + "  " + item.Filename + "\n";
         if (
-            write
+            written
             || !File.Exists(sidecar)
             || !String.Equals(
                 Encoding.ASCII.GetString(ReadAllBytesWithRetry(sidecar, 4096)),
@@ -230,9 +293,6 @@ internal sealed partial class PortableStorage
             )
         )
             AtomicWrite(sidecar, Encoding.ASCII.GetBytes(sidecarText));
-        File.WriteAllText(item.Source + SaarPublishedSuffix, item.Sha256, Encoding.ASCII);
-        TryDelete(item.Source + SaarHeldSuffix);
-        return write;
     }
 
     // Moves a local copy (with its SHA-256 file and markers) to the quarantine folder; returns its new relative name.
