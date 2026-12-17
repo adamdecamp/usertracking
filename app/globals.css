@@ -1833,6 +1833,20 @@ td small,
 .saar-panel .directory-actions {
   margin-top: 6px;
 }
+/* A To field takes the panel's full width, so a whole address shows. */
+.saar-panel .directory-actions > label:has(> input[type='email']) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 100%;
+}
+.saar-panel .directory-actions > label > input[type='email'] {
+  flex: 1;
+  min-width: 0;
+}
+.saar-panel select {
+  max-width: 100%;
+}
 .saar-overview .saar-queue {
   margin-top: 0;
   padding-top: 0;
@@ -1841,6 +1855,17 @@ td small,
 .saar-request-table .link-button {
   white-space: normal;
   text-align: left;
+}
+/* The Person cell is a row header: keep the name and its Organization · email line in normal case, not th styling. */
+.saar-request-table tbody th {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: var(--text-sm);
+  font-weight: normal;
+  color: inherit;
+}
+.saar-request-table tbody th small {
+  color: var(--ink-muted);
 }
 /* The selected request's row carries a navy rule at its left edge. */
 .saar-request-table tr.selected > th {

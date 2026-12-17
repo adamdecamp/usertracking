@@ -286,3 +286,19 @@ test('the User Guide says how the panes work', () => {
   assert.match(guide, /<b>Email a different signature<\/b>/);
   assert.match(guide, /Changing its <b>To<\/b> changes it for every SAAR in that\s+draft\./);
 });
+
+test('a follow-up starts with the last recipient for the stage, and the Person cell is not styled as a column header', () => {
+  assert.ok(
+    panel.includes(
+      '(stage===request.stage?lastSaarDraftForStage(request)?.to:undefined)||suggestedSaarRecipient(request,stage,'
+    )
+  );
+  const flat = css.replace(/\s+/g, '');
+  assert.ok(
+    flat.includes(
+      '.saar-request-tabletbodyth{text-transform:none;letter-spacing:0;font-size:var(--text-sm);font-weight:normal;color:inherit}'
+    )
+  );
+  assert.ok(flat.includes('.saar-request-tabletbodythsmall{color:var(--ink-muted)}'));
+  assert.ok(flat.includes(".saar-panel.directory-actions>label>input[type='email']{flex:1;min-width:0}"));
+});
