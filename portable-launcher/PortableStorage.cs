@@ -2167,6 +2167,7 @@ internal sealed partial class PortableStorage : IDisposable
                             { "publicationSourceDestination", item.OriginalRelative },
                             { "pending", false },
                         };
+                        RecordCommittedCopyReceipt(committedEntry, completed, item.Destination, item.SourceSha256);
                         localEvidence[item.Relative] = committedEntry;
                         WriteLocalEvidenceMap(systemId, localEvidence);
                         FailAfter("commit-completion-map-written");
@@ -4428,7 +4429,7 @@ internal sealed partial class PortableStorage : IDisposable
     public byte[] ReadRelativeFile(string systemId, string relative)
     {
         string root,
-            path = ResolveEvidencePath(systemId, relative, out root);
+            path = ResolveEvidenceReadPath(systemId, relative, out root);
         var file = new FileInfo(path);
         if (!file.Exists)
             throw new FileNotFoundException("The selected evidence file no longer exists.");
@@ -6728,7 +6729,7 @@ internal sealed partial class PortableStorage : IDisposable
                     safeName
                 )
                 .Replace(Path.DirectorySeparatorChar, '/'),
-            path = ResolveEvidencePath(systemId, relative, out root),
+            path = ResolveEvidenceReadPath(systemId, relative, out root),
             actual = TryFileHash(path);
         bool stored = String.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
         return json.Serialize(
@@ -6768,7 +6769,7 @@ internal sealed partial class PortableStorage : IDisposable
                     safeName
                 )
                 .Replace(Path.DirectorySeparatorChar, '/'),
-            path = ResolveEvidencePath(systemId, relative, out root),
+            path = ResolveEvidenceReadPath(systemId, relative, out root),
             containerSha256 = TryFileHash(path),
             pdfSha256 = "";
         if (IsSha256(containerSha256))
@@ -10550,7 +10551,17 @@ internal sealed partial class PortableStorage : IDisposable
 
     private string ResolveEvidencePath(string systemId, string relative, out string evidenceRoot)
     {
-        string local = ResolveLocalEvidencePath(systemId, relative, out evidenceRoot);
+        return ResolveEvidencePathFromMap(systemId, relative, ReadLocalEvidenceMap(systemId), out evidenceRoot);
+    }
+
+    private string ResolveEvidencePathFromMap(
+        string systemId,
+        string relative,
+        Dictionary<string, Dictionary<string, object>> records,
+        out string evidenceRoot
+    )
+    {
+        string local = ResolveLocalEvidencePathFromMap(systemId, relative, records, out evidenceRoot);
         if (local != null)
             return local;
         evidenceRoot = Root(systemId);
@@ -10560,11 +10571,20 @@ internal sealed partial class PortableStorage : IDisposable
     // The local-copy file for relative, or null when only the system folder can hold it. localRoot is always set.
     private string ResolveLocalEvidencePath(string systemId, string relative, out string localRoot)
     {
+        return ResolveLocalEvidencePathFromMap(systemId, relative, ReadLocalEvidenceMap(systemId), out localRoot);
+    }
+
+    private string ResolveLocalEvidencePathFromMap(
+        string systemId,
+        string relative,
+        Dictionary<string, Dictionary<string, object>> records,
+        out string localRoot
+    )
+    {
         localRoot = LocalEvidenceRoot(systemId);
         string localPath = null,
             normalizedRelative = relative.Replace('\\', '/');
         Dictionary<string, object> staged;
-        var records = ReadLocalEvidenceMap(systemId);
         if (
             records.TryGetValue(normalizedRelative, out staged)
             && Convert.ToBoolean(staged["pending"], CultureInfo.InvariantCulture)
