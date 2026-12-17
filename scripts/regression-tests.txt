@@ -83,9 +83,11 @@ tests/saar-received.test.ts
 tests/saar-closeout.test.ts
 tests/saar-batch-returns.test.ts
 tests/saar-batch-intake.test.ts
+tests/saar-quick-wins.test.ts
 tests/saar-templates.test.ts
 tests/saar-signature-labels.test.ts
 tests/guide-saar-requests.test.ts
+tests/saar-window-words-shell.test.ts
 tests/operation-timeout.test.ts
 tests/portable-request-utils.test.ts
 tests/snapshot-date-zone.test.ts
@@ -137,6 +139,7 @@ tests/outlook-held-same-name.test.ts
 tests/notification-recipient-count.test.ts
 tests/notification-overflow.test.ts
 tests/organization-contacts.test.ts
+tests/organization-recipient-choices.test.ts
 tests/contact-custom-position-spelling.test.ts
 tests/all-users-email.test.ts
 tests/organization-report-email.test.ts
@@ -229,6 +232,8 @@ tests/user-record-saar-checks.test.ts
 tests/sync-saar-account.test.ts
 tests/sync-committed-namesake.test.ts
 tests/local-first-share-touch.test.ts
+tests/local-first-scratch-files.test.ts
+tests/local-first-commit-files.test.ts
 tests/full-access-watch.test.ts
 tests/new-saars-folder.test.ts
 tests/new-saars-routes.test.ts

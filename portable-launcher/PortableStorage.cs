@@ -121,16 +121,9 @@ internal sealed partial class PortableStorage : IDisposable
     private readonly Dictionary<string, PendingBackupState> pendingBackups = new Dictionary<string, PendingBackupState>(
         StringComparer.Ordinal
     );
-    private readonly Dictionary<string, FileSystemWatcher> changeWatchers = new Dictionary<string, FileSystemWatcher>(
-        StringComparer.Ordinal
-    );
-    private readonly Dictionary<string, ChangeHintState> changeHints = new Dictionary<string, ChangeHintState>(
-        StringComparer.Ordinal
-    );
     private readonly object mapGate = new object();
     private readonly object errorReportGate = new object();
     private readonly object backupGate = new object();
-    private readonly object changeHintGate = new object();
     private readonly object localWorkspaceAclGate = new object();
     private readonly HashSet<string> hardenedLocalWorkspaces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     private readonly Timer backupTimer;
@@ -154,8 +147,6 @@ internal sealed partial class PortableStorage : IDisposable
     [ThreadStatic]
     private static int threadEnumerationSnapshotMisses;
 
-    [ThreadStatic]
-    private static string threadPriorityOrganization;
     private JavaScriptSerializer json
     {
         get
@@ -248,6 +239,7 @@ internal sealed partial class PortableStorage : IDisposable
             Dictionary<string, object>
         >(StringComparer.OrdinalIgnoreCase);
         public bool Incremental;
+        public List<AuditFileStamp> FileStamps;
         public string FullVerifiedAtUtc;
         public string AnchorHash = AuditGenesisHash;
         public long AnchoredEntries;
@@ -291,14 +283,6 @@ internal sealed partial class PortableStorage : IDisposable
         public byte[] CsvBytes;
         public DateTime QueuedUtc;
         public bool FailureReported;
-    }
-
-    private sealed class ChangeHintState
-    {
-        public bool Baselined;
-        public bool Overflowed;
-        public readonly HashSet<string> Organizations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        public DateTime LastEventUtc;
     }
 
     private sealed class SyncJournalState
@@ -554,7 +538,6 @@ internal sealed partial class PortableStorage : IDisposable
             ResetLocalWorkspaceWatcher(systemId);
         SaveMappingCache();
         PruneEvidenceValidationCache(full, false);
-        StartChangeWatcher(systemId, full);
     }
 
     public bool MapForFullSession(string systemId, string path, string sessionId)
@@ -664,7 +647,6 @@ internal sealed partial class PortableStorage : IDisposable
         // The mapping cache is local to this Windows profile. Read-Only mapping never creates,
         // migrates, repairs, or reorganizes anything inside the selected shared folder.
         SaveMappingCache();
-        StartChangeWatcher(systemId, full);
     }
 
     public string CachedMappings(bool initializeSharedFolder = true, bool localOnly = false)
@@ -1404,6 +1386,15 @@ internal sealed partial class PortableStorage : IDisposable
 
     public string SaveManifest(string systemId, string text)
     {
+        Dictionary<string, object> saved;
+        return SaveManifest(systemId, text, true, out saved);
+    }
+
+    // Session Commit passes deferBackup false and writes the snapshot and CSV itself (WriteCommitBackup); saved is the
+    // database as written, or null when the records were unchanged.
+    private string SaveManifest(string systemId, string text, bool deferBackup, out Dictionary<string, object> saved)
+    {
+        saved = null;
         Dictionary<string, object> database = ValidateDatabase(text);
         string requestedStateHash = StateHash(database),
             now = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
@@ -1478,16 +1469,17 @@ internal sealed partial class PortableStorage : IDisposable
                     CompleteTransaction(transaction);
                 throw;
             }
-            string backupDirectory = SupportDirectory(root, "backup");
-            QueueBackup(systemId, database, null);
+            saved = database;
+            if (deferBackup)
+                QueueBackup(systemId, database, null);
             return json.Serialize(
                 new Dictionary<string, object>
                 {
                     { "saved", now },
-                    { "backup", LatestCreated(backupDirectory) ?? "" },
+                    { "backup", deferBackup ? LatestCreated(SupportDirectory(root, "backup")) ?? "" : "" },
                     { "backupQueuedAt", now },
                     { "snapshotCreated", false },
-                    { "backupPending", true },
+                    { "backupPending", deferBackup },
                     { "unchanged", false },
                     { "stateHash", requestedStateHash },
                     { "manifestSha256", destinationHash },
@@ -1599,7 +1591,8 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
-    private string SaveSharedSystemState(string systemId, byte[] bytes)
+    // Session Commit only. The snapshot and CSV are written here, inside the Commit, instead of 30 seconds later.
+    private string SaveSharedSystemState(string systemId, byte[] bytes, List<string> warnings)
     {
         if (bytes == null || bytes.LongLength <= 0 || bytes.LongLength > ManifestLimit * 2)
             throw new InvalidDataException("The combined records save is empty or exceeds the 100 MB safety limit.");
@@ -1620,26 +1613,31 @@ internal sealed partial class PortableStorage : IDisposable
         if (csvBytes.LongLength > ManifestLimit)
             throw new InvalidDataException("The CSV backup exceeds the 50 MB safety limit.");
         var timer = Stopwatch.StartNew();
+        Dictionary<string, object> savedDatabase;
         Dictionary<string, object> result = ObjectDictionary(
-            json.DeserializeObject(SaveManifest(systemId, json.Serialize(database)))
+            json.DeserializeObject(SaveManifest(systemId, json.Serialize(database), false, out savedDatabase))
         );
         bool unchanged =
             result.ContainsKey("unchanged") && Convert.ToBoolean(result["unchanged"], CultureInfo.InvariantCulture);
-        string csvPath = Path.Combine(
-            SupportDirectory(Root(systemId), "backup"),
-            "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv"
-        );
-        bool csvUnchanged = unchanged && File.Exists(csvPath) && new FileInfo(csvPath).Length == csvBytes.LongLength;
-        if (!csvUnchanged)
-            QueueBackup(systemId, null, csvBytes);
-        string queuedAt = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
-        result["csvSaved"] = csvUnchanged
-            ? File.GetLastWriteTimeUtc(csvPath).ToString("o", CultureInfo.InvariantCulture)
-            : queuedAt;
-        result["csvUnchanged"] = csvUnchanged;
-        result["backupPending"] = !unchanged || !csvUnchanged;
-        result["backupQueuedAt"] = queuedAt;
-        result["unchanged"] = unchanged && csvUnchanged;
+        bool csvWritten;
+        string csvSaved,
+            created = WriteCommitBackup(
+                systemId,
+                Root(systemId),
+                savedDatabase,
+                csvBytes,
+                !unchanged,
+                warnings,
+                out csvWritten,
+                out csvSaved
+            );
+        if (!String.IsNullOrEmpty(created))
+            result["backup"] = created;
+        result["snapshotCreated"] = !String.IsNullOrEmpty(created);
+        result["csvSaved"] = csvSaved;
+        result["csvUnchanged"] = created != null && !csvWritten;
+        result["backupPending"] = created == null;
+        result["unchanged"] = unchanged && created != null && !csvWritten;
         timer.Stop();
         result["commitDurationMs"] = timer.ElapsedMilliseconds;
         return json.Serialize(result);
@@ -1737,7 +1735,8 @@ internal sealed partial class PortableStorage : IDisposable
             && !interruptedFileOperation
             && !unindexedAssociatedEvidence
             && !ChangedRecordedEvidencePending(initialWorkspaceRoot);
-        if (!databaseChangePending && evidenceFastPath)
+        // Reports and error reports waiting in the local copy are copied at Commit even when nothing else changed.
+        if (!databaseChangePending && evidenceFastPath && PendingCommitFileCount(initialWorkspaceRoot) == 0)
         {
             CompleteLocalWorkspaceReview(workspaceReview);
             string unchangedAt =
@@ -1757,6 +1756,8 @@ internal sealed partial class PortableStorage : IDisposable
                     { "sharedPublished", false },
                     { "publishedFiles", 0 },
                     { "completedFiles", 0 },
+                    { "publishedReports", 0 },
+                    { "publishedErrorReports", 0 },
                     { "compressedForPublication", 0 },
                     { "deferredLocalPdfs", 0 },
                     { "reusedFiles", 0 },
@@ -2058,6 +2059,7 @@ internal sealed partial class PortableStorage : IDisposable
                 staged,
                 copied
             );
+            var commitFileWarnings = new List<string>();
             string resultText = manifestAlreadyCommitted
                 ? json.Serialize(
                     new Dictionary<string, object>
@@ -2067,7 +2069,25 @@ internal sealed partial class PortableStorage : IDisposable
                         { "stateHash", requestedStateHash },
                     }
                 )
-                : SaveSharedSystemState(systemId, bytes);
+                : SaveSharedSystemState(systemId, bytes, commitFileWarnings);
+            if (manifestAlreadyCommitted)
+            {
+                // An interrupted Commit already wrote these records; their backup may not have been written yet.
+                bool csvWritten;
+                string csvSaved;
+                WriteCommitBackup(
+                    systemId,
+                    sharedRoot,
+                    requestedDatabase,
+                    Encoding.UTF8.GetBytes(
+                        Convert.ToString(requestEnvelope["csv"], CultureInfo.InvariantCulture) ?? ""
+                    ),
+                    false,
+                    commitFileWarnings,
+                    out csvWritten,
+                    out csvSaved
+                );
+            }
             string publishedHash = ReadManifestChecksumHash(sharedManifest, false),
                 now = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
             WritePublicationJournal(
@@ -2079,6 +2099,7 @@ internal sealed partial class PortableStorage : IDisposable
                 copied
             );
             FailAfter("publication-manifest-committed");
+            CommitFilesResult commitFiles = PublishCommitFiles(sharedRoot, workspaceRoot, commitFileWarnings);
             WriteLocalWorkspaceState(
                 workspaceRoot,
                 new LocalWorkspaceState
@@ -2101,7 +2122,9 @@ internal sealed partial class PortableStorage : IDisposable
             // Changed-file warnings come first so they are never cut from a shortened list.
             var completionErrors = new List<string>(skips.Warnings);
             completionErrors.AddRange(preparationWarnings);
+            completionErrors.AddRange(commitFileWarnings);
             completionErrors.AddRange(AuditChangedRecordedEvidence(systemId, skips));
+            completionErrors.AddRange(RemoveEndedSaarCopiesAfterCommit(systemId, requestedDatabase));
             int completedFiles = 0,
                 finalizationProcessed = 0;
             foreach (PublicationEvidence item in staged)
@@ -2166,6 +2189,7 @@ internal sealed partial class PortableStorage : IDisposable
                             { "publicationSourceDestination", item.OriginalRelative },
                             { "pending", false },
                         };
+                        RecordCommittedCopyReceipt(committedEntry, completed, item.Destination, item.SourceSha256);
                         localEvidence[item.Relative] = committedEntry;
                         WriteLocalEvidenceMap(systemId, localEvidence);
                         FailAfter("commit-completion-map-written");
@@ -2269,6 +2293,8 @@ internal sealed partial class PortableStorage : IDisposable
             result["compressedForPublication"] = compressedForPublication;
             result["manifest"] = requestedDatabase;
             result["completedFiles"] = completedFiles;
+            result["publishedReports"] = commitFiles.Reports;
+            result["publishedErrorReports"] = commitFiles.ErrorReports;
             result["completionErrors"] = completionErrors.ToArray();
             result["workspacePath"] = workspaceRoot;
             result["manifestSha256"] = publishedHash;
@@ -2944,11 +2970,11 @@ internal sealed partial class PortableStorage : IDisposable
             using (var journalWriter = new SyncJournalWriter(this, journal.Path))
             {
                 FailAfter("scan-start");
-                Dictionary<string, Dictionary<string, object>> allPrevious = LoadSyncIndex(
-                        root,
-                        cleanRuleSet,
-                        cleanOrganization
-                    ),
+                // A Full Rescan of the system folder neither reads nor keeps a Sync Index: it revalidates everything,
+                // and no other run would read an index it left behind.
+                Dictionary<string, Dictionary<string, object>> allPrevious = scanningSharedRoot
+                        ? new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase)
+                        : LoadSyncIndex(root, cleanRuleSet, cleanOrganization),
                     previous = fullRescan
                         ? new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase)
                         : allPrevious;
@@ -3151,7 +3177,7 @@ internal sealed partial class PortableStorage : IDisposable
                             }
                         );
                     }
-                    foreach (DirectoryScanEntry directoryEntry in PrioritizedDirectories(directoryEntries))
+                    foreach (DirectoryScanEntry directoryEntry in directoryEntries.Where(item => item.IsDirectory))
                     {
                         string directory = directoryEntry.Path;
                         string name = Path.GetFileName(directory);
@@ -3258,7 +3284,8 @@ internal sealed partial class PortableStorage : IDisposable
                 }
                 validationTimer.Stop();
                 journalWriter.Flush();
-                SaveSyncIndex(root, cleanRuleSet, next, cleanOrganization);
+                if (!scanningSharedRoot)
+                    SaveSyncIndex(root, cleanRuleSet, next, cleanOrganization);
                 journalWriter.Append(
                     new Dictionary<string, object>
                     {
@@ -3501,7 +3528,7 @@ internal sealed partial class PortableStorage : IDisposable
                     }
                 );
             }
-            foreach (DirectoryScanEntry directoryEntry in PrioritizedDirectories(directoryEntries))
+            foreach (DirectoryScanEntry directoryEntry in directoryEntries.Where(item => item.IsDirectory))
             {
                 string directory = directoryEntry.Path;
                 string name = Path.GetFileName(directory);
@@ -3797,163 +3824,6 @@ internal sealed partial class PortableStorage : IDisposable
             TryDelete(stale);
     }
 
-    private void StartChangeWatcher(string systemId, string root)
-    {
-        try
-        {
-            string organizations = Path.Combine(root, "Organizations");
-            if (!Directory.Exists(organizations))
-            {
-                lock (changeHintGate)
-                {
-                    ChangeHintState unavailable;
-                    if (!changeHints.TryGetValue(systemId, out unavailable))
-                        changeHints[systemId] = unavailable = new ChangeHintState();
-                    unavailable.Overflowed = true;
-                }
-                return;
-            }
-            var watcher = new FileSystemWatcher(organizations)
-            {
-                IncludeSubdirectories = true,
-                NotifyFilter =
-                    NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
-                InternalBufferSize = 64 * 1024,
-            };
-            FileSystemEventHandler changed = delegate(object sender, FileSystemEventArgs eventArgs)
-            {
-                RecordChangeHint(systemId, organizations, eventArgs.FullPath);
-            };
-            RenamedEventHandler renamed = delegate(object sender, RenamedEventArgs eventArgs)
-            {
-                RecordChangeHint(systemId, organizations, eventArgs.OldFullPath);
-                RecordChangeHint(systemId, organizations, eventArgs.FullPath);
-            };
-            ErrorEventHandler failed = delegate
-            {
-                lock (changeHintGate)
-                {
-                    ChangeHintState state;
-                    if (!changeHints.TryGetValue(systemId, out state))
-                        changeHints[systemId] = state = new ChangeHintState();
-                    state.Overflowed = true;
-                    state.LastEventUtc = DateTime.UtcNow;
-                }
-            };
-            watcher.Created += changed;
-            watcher.Changed += changed;
-            watcher.Deleted += changed;
-            watcher.Renamed += renamed;
-            watcher.Error += failed;
-            watcher.EnableRaisingEvents = true;
-            lock (mapGate)
-            {
-                FileSystemWatcher previous;
-                if (changeWatchers.TryGetValue(systemId, out previous))
-                    try
-                    {
-                        previous.Dispose();
-                    }
-                    catch { }
-                changeWatchers[systemId] = watcher;
-            }
-            lock (changeHintGate)
-                if (!changeHints.ContainsKey(systemId))
-                    changeHints[systemId] = new ChangeHintState();
-        }
-        catch
-        {
-            lock (changeHintGate)
-            {
-                ChangeHintState state;
-                if (!changeHints.TryGetValue(systemId, out state))
-                    changeHints[systemId] = state = new ChangeHintState();
-                state.Overflowed = true;
-            }
-        }
-    }
-
-    private void RecordChangeHint(string systemId, string organizationsRoot, string path)
-    {
-        try
-        {
-            string relative = Relative(organizationsRoot, path);
-            string[] parts = relative.Split(
-                new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
-                StringSplitOptions.RemoveEmptyEntries
-            );
-            if (parts.Length == 0 || ReservedOrganizationName(parts[0]) || HasNewSaarsSegment(parts))
-                return;
-            lock (changeHintGate)
-            {
-                ChangeHintState state;
-                if (!changeHints.TryGetValue(systemId, out state))
-                    changeHints[systemId] = state = new ChangeHintState();
-                state.Organizations.Add(parts[0]);
-                state.LastEventUtc = DateTime.UtcNow;
-            }
-        }
-        catch
-        {
-            lock (changeHintGate)
-            {
-                ChangeHintState state;
-                if (!changeHints.TryGetValue(systemId, out state))
-                    changeHints[systemId] = state = new ChangeHintState();
-                state.Overflowed = true;
-            }
-        }
-    }
-
-    private string SuggestedChangeHintOrganization(string systemId, out bool noChanges, out int dirtyCount)
-    {
-        lock (changeHintGate)
-        {
-            ChangeHintState state;
-            if (!changeHints.TryGetValue(systemId, out state) || !state.Baselined || state.Overflowed)
-            {
-                noChanges = false;
-                dirtyCount = state == null ? 0 : state.Organizations.Count;
-                return null;
-            }
-            dirtyCount = state.Organizations.Count;
-            noChanges = dirtyCount == 0;
-            return dirtyCount == 1 ? state.Organizations.First() : null;
-        }
-    }
-
-    private void CompleteChangeHintScan(string systemId, string organization, bool authoritativeSystemScan)
-    {
-        lock (changeHintGate)
-        {
-            ChangeHintState state;
-            if (!changeHints.TryGetValue(systemId, out state))
-                changeHints[systemId] = state = new ChangeHintState();
-            if (authoritativeSystemScan)
-            {
-                state.Baselined = true;
-                state.Overflowed = false;
-                state.Organizations.Clear();
-            }
-            else if (!String.IsNullOrWhiteSpace(organization))
-                state.Organizations.Remove(organization);
-        }
-    }
-
-    private static IEnumerable<DirectoryScanEntry> PrioritizedDirectories(DirectoryScanEntry[] entries)
-    {
-        IEnumerable<DirectoryScanEntry> directories = entries.Where(item => item.IsDirectory);
-        if (String.IsNullOrWhiteSpace(threadPriorityOrganization))
-            return directories;
-        // A watcher event only changes traversal order. Every in-scope directory is still
-        // enumerated, so a missed or delayed network notification cannot hide evidence.
-        return directories.OrderBy(item =>
-            String.Equals(Path.GetFileName(item.Path), threadPriorityOrganization, StringComparison.OrdinalIgnoreCase)
-                ? 1
-                : 0
-        );
-    }
-
     private string LocalPerformanceCacheDirectory(string root, string purpose)
     {
         string rootKey = Sha256(
@@ -4162,7 +4032,7 @@ internal sealed partial class PortableStorage : IDisposable
         var result = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            string directory = Path.Combine(root, SystemDirectoryName, SyncIndexDirectoryName);
+            string directory = SyncIndexDirectory(root);
             string[] paths = Directory.Exists(directory)
                 ? (
                     String.IsNullOrWhiteSpace(organization)
@@ -4174,6 +4044,7 @@ internal sealed partial class PortableStorage : IDisposable
                 : new string[0];
             foreach (string indexPath in paths)
                 LoadSyncIndexFile(root, indexPath, ruleSetVersion, SyncIndexVersion, result);
+            // The single-file index of older versions lived in the Sync root's System folder.
             if (result.Count > 0 || paths.Length > 0)
                 return result;
             string legacyPath = SystemFile(root, SyncIndexFilename);
@@ -4329,7 +4200,7 @@ internal sealed partial class PortableStorage : IDisposable
         string organization = null
     )
     {
-        string directory = Path.Combine(root, SystemDirectoryName, SyncIndexDirectoryName);
+        string directory = SyncIndexDirectory(root);
         Directory.CreateDirectory(directory);
         try
         {
@@ -4427,7 +4298,7 @@ internal sealed partial class PortableStorage : IDisposable
     public byte[] ReadRelativeFile(string systemId, string relative)
     {
         string root,
-            path = ResolveEvidencePath(systemId, relative, out root);
+            path = ResolveEvidenceReadPath(systemId, relative, out root);
         var file = new FileInfo(path);
         if (!file.Exists)
             throw new FileNotFoundException("The selected evidence file no longer exists.");
@@ -4635,45 +4506,6 @@ internal sealed partial class PortableStorage : IDisposable
                 Directory.Delete(directory, false);
         }
         catch { }
-    }
-
-    public string ReadRenamerQueue(string systemId)
-    {
-        string path = SystemFile(Root(systemId), RenamerQueueFilename);
-        if (!File.Exists(path))
-            return "null";
-        string text = ReadText(path, RenamerQueueLimit);
-        object parsed = json.DeserializeObject(text);
-        if (!(parsed is Dictionary<string, object>))
-            throw new InvalidDataException("The saved Document Renamer queue is invalid.");
-        return text;
-    }
-
-    public string SaveRenamerQueue(string systemId, byte[] bytes)
-    {
-        if (bytes == null || bytes.LongLength == 0 || bytes.LongLength > RenamerQueueLimit)
-            throw new InvalidDataException("The Document Renamer queue is empty or exceeds the 20 MB limit.");
-        string text = new UTF8Encoding(false, true).GetString(bytes);
-        var value = json.DeserializeObject(text) as Dictionary<string, object>;
-        object rawVersion,
-            rawItems;
-        if (
-            value == null
-            || !value.TryGetValue("version", out rawVersion)
-            || Convert.ToInt32(rawVersion, CultureInfo.InvariantCulture) != 1
-            || !value.TryGetValue("items", out rawItems)
-            || !(rawItems is object[])
-            || ((object[])rawItems).Length > 10000
-        )
-            throw new InvalidDataException("The Document Renamer queue has an invalid structure.");
-        AtomicWrite(SystemFile(Root(systemId), RenamerQueueFilename), bytes);
-        return "{\"saved\":true}";
-    }
-
-    public string ClearRenamerQueue(string systemId)
-    {
-        TryDelete(SystemFile(Root(systemId), RenamerQueueFilename));
-        return "{\"cleared\":true}";
     }
 
     public string ArchiveEvidence(
@@ -5022,13 +4854,14 @@ internal sealed partial class PortableStorage : IDisposable
             if (String.IsNullOrWhiteSpace(cleanRuleSet))
                 cleanRuleSet = "legacy";
             string today = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                systemDirectory = Path.Combine(root, SystemDirectoryName),
+                markerDirectory = Path.Combine(root, SystemDirectoryName),
                 markerName = cleanOrganization == null
                     ? RetentionMarkerFilename
                     : ".retention-sweep-" + SafePart(cleanOrganization, 60) + ".txt",
-                markerPath = Path.Combine(systemDirectory, markerName);
+                markerPath = Path.Combine(markerDirectory, markerName);
+            // A Full Rescan on the system folder always sweeps in full, so it reads and writes no once-a-day marker.
             bool fastDaily = !forceFull && !legacyImport,
-                dailyFullSweep = forceFull;
+                dailyFullSweep = forceFull || !localWorkspace;
             try
             {
                 dailyFullSweep =
@@ -5375,7 +5208,7 @@ internal sealed partial class PortableStorage : IDisposable
                         errors.Add(RetentionError(root, effectiveSource, CleanLine(error.Message, 300)));
                     }
                 }
-                foreach (DirectoryScanEntry directoryEntry in PrioritizedDirectories(directoryEntries))
+                foreach (DirectoryScanEntry directoryEntry in directoryEntries.Where(item => item.IsDirectory))
                 {
                     string directory = directoryEntry.Path;
                     string name = Path.GetFileName(directory);
@@ -5414,9 +5247,9 @@ internal sealed partial class PortableStorage : IDisposable
                 }
             }
             AppendPreservedIncompleteAudits(systemId, root, preservedAudits, errors);
-            if (!fastDaily)
+            if (!fastDaily && localWorkspace)
             {
-                Directory.CreateDirectory(systemDirectory);
+                Directory.CreateDirectory(markerDirectory);
                 AtomicWrite(markerPath, Encoding.ASCII.GetBytes(today + Environment.NewLine));
             }
             return json.Serialize(
@@ -5449,21 +5282,7 @@ internal sealed partial class PortableStorage : IDisposable
         lock (RootLock(systemId))
         {
             string root = SyncOperationRoot(systemId, forceFull, legacyImport),
-                requestedOrganization = organization,
-                suggestedOrganization = null;
-            bool noHintChanges = false;
-            int dirtyHintCount = 0;
-            bool hintAvailable = false;
-            if (!forceFull && !legacyImport && String.IsNullOrWhiteSpace(organization))
-            {
-                suggestedOrganization = SuggestedChangeHintOrganization(
-                    systemId,
-                    out noHintChanges,
-                    out dirtyHintCount
-                );
-                hintAvailable = noHintChanges || !String.IsNullOrWhiteSpace(suggestedOrganization);
-            }
-            threadPriorityOrganization = suggestedOrganization;
+                requestedOrganization = organization;
             PruneEvidenceValidationCache(root, false);
             var total = Stopwatch.StartNew();
             BeginEnumerationSnapshot();
@@ -5517,10 +5336,6 @@ internal sealed partial class PortableStorage : IDisposable
                         : forceFull ? "full"
                         : "daily"
                     },
-                    { "changeHintAvailable", hintAvailable },
-                    { "changeHintNoChanges", noHintChanges },
-                    { "changeHintOrganization", suggestedOrganization ?? "" },
-                    { "dirtyHintCount", dirtyHintCount },
                 };
                 foreach (
                     string metric in new[]
@@ -5539,7 +5354,6 @@ internal sealed partial class PortableStorage : IDisposable
                 )
                     if (scanDiagnostics.ContainsKey(metric))
                         diagnostics[metric] = scanDiagnostics[metric];
-                CompleteChangeHintScan(systemId, organization, String.IsNullOrWhiteSpace(requestedOrganization));
                 return json.Serialize(
                     new Dictionary<string, object>
                     {
@@ -5551,7 +5365,6 @@ internal sealed partial class PortableStorage : IDisposable
             }
             finally
             {
-                threadPriorityOrganization = null;
                 EndEnumerationSnapshot();
             }
         }
@@ -6727,7 +6540,7 @@ internal sealed partial class PortableStorage : IDisposable
                     safeName
                 )
                 .Replace(Path.DirectorySeparatorChar, '/'),
-            path = ResolveEvidencePath(systemId, relative, out root),
+            path = ResolveEvidenceReadPath(systemId, relative, out root),
             actual = TryFileHash(path);
         bool stored = String.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
         return json.Serialize(
@@ -6767,7 +6580,7 @@ internal sealed partial class PortableStorage : IDisposable
                     safeName
                 )
                 .Replace(Path.DirectorySeparatorChar, '/'),
-            path = ResolveEvidencePath(systemId, relative, out root),
+            path = ResolveEvidenceReadPath(systemId, relative, out root),
             containerSha256 = TryFileHash(path),
             pdfSha256 = "";
         if (IsSha256(containerSha256))
@@ -6869,43 +6682,14 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
-    public string StoreReport(string systemId, string filename, byte[] bytes)
+    public string StoreErrorReport(string systemId, string filename, string text)
     {
-        if (bytes == null || bytes.Length == 0 || bytes.Length > 25L * 1024 * 1024)
-            throw new InvalidDataException("The compliance report is empty or exceeds the 25 MB limit.");
-        string safeName = SafePart(filename, 180);
-        if (!safeName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Compliance reports must use the PDF format.");
-        using (var memory = new MemoryStream(bytes, false))
-            ValidatePdfStream(memory, safeName, bytes.Length);
-        lock (RootLock(systemId))
-        {
-            string directory = SupportDirectory(Root(systemId), "Reports"),
-                path = Path.Combine(directory, safeName),
-                hash = Sha256Bytes(bytes),
-                saved = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
-            AtomicWrite(path, bytes);
-            try
-            {
-                AtomicWrite(path + ".sha256", Encoding.ASCII.GetBytes(hash + "  " + safeName + "\n"));
-            }
-            catch
-            {
-                TryDelete(path);
-                throw;
-            }
-            return json.Serialize(
-                new Dictionary<string, object>
-                {
-                    { "filename", safeName },
-                    { "saved", saved },
-                    { "sha256", hash },
-                }
-            );
-        }
+        return StoreErrorReport(systemId, filename, text, false);
     }
 
-    public string StoreErrorReport(string systemId, string filename, string text)
+    // direct: the app reports against a system that is not its session's own (one held only briefly, as for a
+    // Compliance Snapshot of another system). That system has no Commit here, so the entry is written as Read-Only does.
+    public string StoreErrorReport(string systemId, string filename, string text, bool direct)
     {
         string safeName = SafePart(filename, 180);
         if (!safeName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
@@ -6918,6 +6702,10 @@ internal sealed partial class PortableStorage : IDisposable
         {
             string dailyName =
                 "error-report-" + DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".txt";
+            // Full Access keeps the entry in the local copy until Session Commit; Read-Only (and direct) write the system
+            // folder.
+            if (!direct && HoldsFullAccess(systemId))
+                return StoreLocalErrorReport(systemId, dailyName, bytes);
             string sharedRoot = null,
                 sharedPath = null;
             long sharedWrittenAt = -1;
@@ -6950,8 +6738,10 @@ internal sealed partial class PortableStorage : IDisposable
                     );
                 // Otherwise the entry is kept in the Protected Local Copy. When the shared write had started, part or
                 // all of it may still have reached the shared file, so the copy says so; both carry the same Report ID.
-                string workspace = LocalWorkspaceRoot(systemId),
-                    path = Path.Combine(SupportDirectory(workspace, ErrorReportsDirectoryName), dailyName),
+                // It goes to Error Reports/Fallback, which Session Commit never copies, so a possible duplicate is
+                // never published and a Read-Only fallback never shows as waiting for Commit.
+                string fallback = LocalErrorFallbackDirectory(LocalWorkspaceRoot(systemId)),
+                    path = Path.Combine(fallback, dailyName),
                     warning =
                         "Error-report system-folder fallback: "
                         + CleanLine(sharedError.Message, 500)
@@ -6965,6 +6755,7 @@ internal sealed partial class PortableStorage : IDisposable
                         );
                 long localWrittenAt = -1;
                 byte[] localPayload = null;
+                Directory.CreateDirectory(fallback);
                 AppendErrorReportBytes(
                     path,
                     Encoding.UTF8.GetBytes(warning + entry),
@@ -6974,7 +6765,10 @@ internal sealed partial class PortableStorage : IDisposable
                 return json.Serialize(
                     new Dictionary<string, object>
                     {
-                        { "saved", "Protected Local Copy/System/" + ErrorReportsDirectoryName + "/" + dailyName },
+                        {
+                            "saved",
+                            "Protected Local Copy/System/" + ErrorReportsDirectoryName + "/Fallback/" + dailyName
+                        },
                         { "localFallback", true },
                     }
                 );
@@ -6987,6 +6781,7 @@ internal sealed partial class PortableStorage : IDisposable
     // writtenAt is the offset the entry (with its separator, as payload) was appended at, or -1 before any write.
     private static void AppendErrorReportBytes(string path, byte[] entry, ref long writtenAt, ref byte[] payload)
     {
+        ShareTouchProbe.Record("append", path);
         for (int attempt = 0; ; attempt++)
         {
             try
@@ -7175,7 +6970,7 @@ internal sealed partial class PortableStorage : IDisposable
             using (FileStream auditLock = WithSharedDirectory(directory, () => AcquireAuditFileLock(directory)))
             {
                 AuditState state = VerifyAuditChainIncrementalWithRetry(directory);
-                EnsureAuditAnchor(directory, state);
+                EnsureAuditAnchor(directory, state, true);
                 DateTimeOffset now = DateTimeOffset.UtcNow;
                 if (state.LastInstant.HasValue && now < state.LastInstant.Value.Subtract(TimeSpan.FromSeconds(1)))
                     throw new InvalidDataException("The system clock is earlier than the most recent audit entry.");
@@ -7214,10 +7009,10 @@ internal sealed partial class PortableStorage : IDisposable
                     );
                     if (currentPath != null && !String.Equals(currentPath, path, StringComparison.Ordinal))
                     {
-                        AppendAuditBytes(currentPath, Encoding.UTF8.GetBytes(buffer.ToString()));
+                        AppendAuditEntries(state, currentPath, Encoding.UTF8.GetBytes(buffer.ToString()));
                         buffer.Clear();
                     }
-                    if (!String.Equals(currentPath, path, StringComparison.Ordinal) && !File.Exists(path))
+                    if (!String.Equals(currentPath, path, StringComparison.Ordinal) && !AuditFileKnown(state, path))
                         state.Files++;
                     currentPath = path;
                     buffer.Append(json.Serialize(entry)).Append('\n');
@@ -7229,7 +7024,7 @@ internal sealed partial class PortableStorage : IDisposable
                     TrackLogonActivity(state, actor, timestamp, cleanAction);
                 }
                 if (currentPath != null)
-                    AppendAuditBytes(currentPath, Encoding.UTF8.GetBytes(buffer.ToString()));
+                    AppendAuditEntries(state, currentPath, Encoding.UTF8.GetBytes(buffer.ToString()));
                 AppendAuditAnchor(directory, state);
                 SaveAuditCheckpoint(directory, state);
             }
@@ -7268,11 +7063,20 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static void AppendAuditBytes(string path, byte[] bytes)
     {
+        AppendAuditBytes(path, bytes, -1);
+    }
+
+    // knownLength is the file's length as read under the audit lock, or -1 to read it now. A retry always reads it again.
+    private static void AppendAuditBytes(string path, byte[] bytes, long knownLength)
+    {
         for (int attempt = 0; ; attempt++)
         {
             try
             {
-                long existingLength = File.Exists(path) ? new FileInfo(path).Length : 0L;
+                long existingLength =
+                    attempt == 0 && knownLength >= 0 ? knownLength
+                    : File.Exists(path) ? new FileInfo(path).Length
+                    : 0L;
                 if (existingLength + bytes.Length > AuditFileLimit)
                     throw new InvalidDataException(Path.GetFileName(path) + " exceeds the audit-log size limit.");
                 using (
@@ -7290,211 +7094,6 @@ internal sealed partial class PortableStorage : IDisposable
                     throw;
                 Thread.Sleep(75 * (attempt + 1));
             }
-        }
-    }
-
-    private static byte[] AuditCheckpointEntropy()
-    {
-        return Encoding.UTF8.GetBytes("RAPTOR verified audit checkpoint v1");
-    }
-
-    private AuditState VerifyAuditChainIncrementalWithRetry(string directory)
-    {
-        for (int attempt = 0; ; attempt++)
-        {
-            try
-            {
-                AuditState cached = ReadAuditCheckpoint(directory);
-                if (cached != null)
-                {
-                    cached.Incremental = true;
-                    return cached;
-                }
-                return VerifyAuditChain(directory);
-            }
-            catch (IOException)
-            {
-                if (attempt >= 2)
-                    throw;
-                Thread.Sleep(75 * (attempt + 1));
-            }
-        }
-    }
-
-    private void SaveAuditCheckpoint(string directory, AuditState state)
-    {
-        try
-        {
-            string root = Path.GetDirectoryName(Path.GetDirectoryName(directory));
-            if (String.IsNullOrWhiteSpace(root))
-                return;
-            string[] paths = Directory.Exists(directory)
-                ? Directory
-                    .EnumerateFiles(directory, "audit-*.jsonl", SearchOption.TopDirectoryOnly)
-                    .OrderBy(Path.GetFileName, StringComparer.Ordinal)
-                    .ToArray()
-                : new string[0];
-            var files = new List<object>();
-            foreach (string path in paths)
-            {
-                var info = new FileInfo(path);
-                files.Add(
-                    new Dictionary<string, object>
-                    {
-                        { "name", info.Name },
-                        { "length", info.Length },
-                        { "modifiedUnixMs", new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds() },
-                    }
-                );
-            }
-            var envelope = new Dictionary<string, object>
-            {
-                { "version", AuditCheckpointVersion },
-                { "verifiedAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
-                {
-                    "fullVerifiedAtUtc",
-                    state.Incremental
-                        ? state.FullVerifiedAtUtc ?? ""
-                        : DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture)
-                },
-                { "entries", state.Entries },
-                { "filesCount", state.Files },
-                { "legacyFiles", state.LegacyFiles },
-                { "headHash", state.HeadHash },
-                { "anchorHash", state.AnchorHash ?? AuditGenesisHash },
-                { "anchoredEntries", state.AnchoredEntries },
-                { "firstTimestamp", state.FirstTimestamp ?? "" },
-                { "lastTimestamp", state.LastTimestamp ?? "" },
-                { "lastLogonActor", state.LastLogonActor ?? "" },
-                { "lastLogonTimestamp", state.LastLogonTimestamp ?? "" },
-                { "lastLogonAccessMode", state.LastLogonAccessMode ?? "" },
-                { "lastLogonActionCount", state.LastLogonActionCount },
-                { "lastLogonSyncActions", state.LastLogonSyncActions },
-                { "lastLogonUserChanges", state.LastLogonUserChanges },
-                { "lastLogonEvidenceActions", state.LastLogonEvidenceActions },
-                { "lastLogonReportActions", state.LastLogonReportActions },
-                { "lastLogonAdministrativeActions", state.LastLogonAdministrativeActions },
-                { "files", files.ToArray() },
-            };
-            byte[] clear = Encoding.UTF8.GetBytes(json.Serialize(envelope)),
-                encrypted = ProtectedData.Protect(clear, AuditCheckpointEntropy(), DataProtectionScope.CurrentUser);
-            AtomicWrite(
-                Path.Combine(LocalPerformanceCacheDirectory(root, "Audit"), LocalAuditCheckpointFilename),
-                encrypted
-            );
-        }
-        catch { }
-    }
-
-    private AuditState ReadAuditCheckpoint(string directory)
-    {
-        string path = null;
-        try
-        {
-            string root = Path.GetDirectoryName(Path.GetDirectoryName(directory));
-            if (String.IsNullOrWhiteSpace(root))
-                return null;
-            path = Path.Combine(LocalPerformanceCacheDirectory(root, "Audit"), LocalAuditCheckpointFilename);
-            if (!File.Exists(path) || new FileInfo(path).Length <= 0 || new FileInfo(path).Length > 10L * 1024 * 1024)
-                return null;
-            byte[] clear = UnprotectAuditCheckpoint(path, File.ReadAllBytes(path));
-            Dictionary<string, object> envelope = ObjectDictionary(
-                json.DeserializeObject(new UTF8Encoding(false, true).GetString(clear))
-            );
-            if (Convert.ToInt32(envelope["version"], CultureInfo.InvariantCulture) != AuditCheckpointVersion)
-                return null;
-            object[] cachedFiles = ObjectArray(envelope["files"]);
-            string[] current = Directory.Exists(directory)
-                ? Directory
-                    .EnumerateFiles(directory, "audit-*.jsonl", SearchOption.TopDirectoryOnly)
-                    .OrderBy(Path.GetFileName, StringComparer.Ordinal)
-                    .ToArray()
-                : new string[0];
-            if (cachedFiles.Length != current.Length)
-                return null;
-            for (int index = 0; index < current.Length; index++)
-            {
-                Dictionary<string, object> cached = ObjectDictionary(cachedFiles[index]);
-                var info = new FileInfo(current[index]);
-                if (
-                    !String.Equals(
-                        Convert.ToString(cached["name"], CultureInfo.InvariantCulture),
-                        info.Name,
-                        StringComparison.Ordinal
-                    )
-                    || Convert.ToInt64(cached["length"], CultureInfo.InvariantCulture) != info.Length
-                    || Convert.ToInt64(cached["modifiedUnixMs"], CultureInfo.InvariantCulture)
-                        != new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds()
-                )
-                    return null;
-            }
-            string headHash = Convert.ToString(envelope["headHash"], CultureInfo.InvariantCulture),
-                firstTimestamp = Convert.ToString(envelope["firstTimestamp"], CultureInfo.InvariantCulture),
-                lastTimestamp = Convert.ToString(envelope["lastTimestamp"], CultureInfo.InvariantCulture);
-            if (!IsSha256(headHash))
-                return null;
-            DateTimeOffset instant;
-            DateTimeOffset? parsedInstant =
-                String.IsNullOrWhiteSpace(lastTimestamp) ? (DateTimeOffset?)null
-                : DateTimeOffset.TryParse(
-                    lastTimestamp,
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                    out instant
-                )
-                    ? instant
-                : (DateTimeOffset?)null;
-            if (!String.IsNullOrWhiteSpace(lastTimestamp) && !parsedInstant.HasValue)
-                return null;
-            string anchorHash = Convert.ToString(envelope["anchorHash"], CultureInfo.InvariantCulture);
-            if (!IsSha256(anchorHash))
-                return null;
-            return new AuditState
-            {
-                Entries = Convert.ToInt64(envelope["entries"], CultureInfo.InvariantCulture),
-                Files = Convert.ToInt32(envelope["filesCount"], CultureInfo.InvariantCulture),
-                LegacyFiles = Convert.ToInt32(envelope["legacyFiles"], CultureInfo.InvariantCulture),
-                HeadHash = headHash.ToLowerInvariant(),
-                AnchorHash = anchorHash.ToLowerInvariant(),
-                AnchoredEntries = Convert.ToInt64(envelope["anchoredEntries"], CultureInfo.InvariantCulture),
-                FirstTimestamp = String.IsNullOrWhiteSpace(firstTimestamp) ? null : firstTimestamp,
-                LastTimestamp = String.IsNullOrWhiteSpace(lastTimestamp) ? null : lastTimestamp,
-                LastInstant = parsedInstant,
-                Incremental = true,
-                FullVerifiedAtUtc = envelope.ContainsKey("fullVerifiedAtUtc")
-                    ? EmptyToNull(Convert.ToString(envelope["fullVerifiedAtUtc"], CultureInfo.InvariantCulture))
-                    : null,
-                LastLogonActor = EmptyToNull(
-                    Convert.ToString(envelope["lastLogonActor"], CultureInfo.InvariantCulture)
-                ),
-                LastLogonTimestamp = EmptyToNull(
-                    Convert.ToString(envelope["lastLogonTimestamp"], CultureInfo.InvariantCulture)
-                ),
-                LastLogonAccessMode = EmptyToNull(
-                    Convert.ToString(envelope["lastLogonAccessMode"], CultureInfo.InvariantCulture)
-                ),
-                LastLogonActionCount = Convert.ToInt32(envelope["lastLogonActionCount"], CultureInfo.InvariantCulture),
-                LastLogonSyncActions = Convert.ToInt32(envelope["lastLogonSyncActions"], CultureInfo.InvariantCulture),
-                LastLogonUserChanges = Convert.ToInt32(envelope["lastLogonUserChanges"], CultureInfo.InvariantCulture),
-                LastLogonEvidenceActions = Convert.ToInt32(
-                    envelope["lastLogonEvidenceActions"],
-                    CultureInfo.InvariantCulture
-                ),
-                LastLogonReportActions = Convert.ToInt32(
-                    envelope["lastLogonReportActions"],
-                    CultureInfo.InvariantCulture
-                ),
-                LastLogonAdministrativeActions = Convert.ToInt32(
-                    envelope["lastLogonAdministrativeActions"],
-                    CultureInfo.InvariantCulture
-                ),
-            };
-        }
-        catch
-        {
-            if (!String.IsNullOrWhiteSpace(path))
-                TryDelete(path);
-            return null;
         }
     }
 
@@ -7655,11 +7254,7 @@ internal sealed partial class PortableStorage : IDisposable
     {
         if (target == 0)
             return AuditGenesisHash;
-        foreach (
-            string path in Directory
-                .EnumerateFiles(directory, "audit-*.jsonl", SearchOption.TopDirectoryOnly)
-                .OrderBy(item => Path.GetFileName(item), StringComparer.Ordinal)
-        )
+        foreach (string path in ListAuditFiles(directory))
             using (var reader = new StreamReader(path, new UTF8Encoding(false, true)))
             {
                 string line;
@@ -7697,14 +7292,11 @@ internal sealed partial class PortableStorage : IDisposable
     {
         // A full verification of the chain also verifies the whole anchor log again on the next audited action.
         ForgetAuditAnchorCheckpoint(directory);
-        var state = new AuditState();
+        var state = new AuditState { FileStamps = new List<AuditFileStamp>() };
         if (!Directory.Exists(directory))
             return state;
         state.LegacyFiles = Directory.EnumerateFiles(directory, "audit-*.txt", SearchOption.TopDirectoryOnly).Count();
-        string[] paths = Directory
-            .EnumerateFiles(directory, "audit-*.jsonl", SearchOption.TopDirectoryOnly)
-            .OrderBy(path => Path.GetFileName(path), StringComparer.Ordinal)
-            .ToArray();
+        string[] paths = ListAuditFiles(directory);
         if (paths.Length > 10000)
             throw new InvalidDataException("The audit-log file count exceeds the verification limit.");
         foreach (string path in paths)
@@ -7725,8 +7317,9 @@ internal sealed partial class PortableStorage : IDisposable
                 )
             )
                 throw new InvalidDataException("An audit-log filename is invalid.");
-            var info = new FileInfo(path);
-            if (info.Length <= 0 || info.Length > AuditFileLimit)
+            // Stat before reading: a line appended meanwhile leaves the remembered length short, forcing a full check.
+            AuditFileStamp stamp = StampAuditFile(path);
+            if (stamp.Length <= 0 || stamp.Length > AuditFileLimit)
                 throw new InvalidDataException(filename + " is empty or exceeds the audit-log size limit.");
             int fileEntries = 0;
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -7829,6 +7422,7 @@ internal sealed partial class PortableStorage : IDisposable
             if (fileEntries == 0)
                 throw new InvalidDataException(filename + " contains no audit entries.");
             state.Files++;
+            state.FileStamps.Add(stamp);
         }
         return state;
     }
@@ -8030,21 +7624,12 @@ internal sealed partial class PortableStorage : IDisposable
             catch { }
         HeldLease[] leases;
         string[] mappedRoots;
-        FileSystemWatcher[] watchers;
         lock (mapGate)
         {
             leases = heldLeases.Values.ToArray();
             heldLeases.Clear();
             mappedRoots = roots.Values.Concat(cachedRoots.Values).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            watchers = changeWatchers.Values.ToArray();
-            changeWatchers.Clear();
         }
-        foreach (FileSystemWatcher watcher in watchers)
-            try
-            {
-                watcher.Dispose();
-            }
-            catch { }
         foreach (HeldLease held in leases)
             DisposeLease(held, true);
         foreach (string root in mappedRoots)
@@ -8081,7 +7666,7 @@ internal sealed partial class PortableStorage : IDisposable
         Directory.CreateDirectory(directory);
         string stateHash = StateHash(database),
             today = DateTime.UtcNow.ToString("yyyy-MM-dd"),
-            latest = SnapshotPaths(directory).FirstOrDefault();
+            latest = force ? null : SnapshotPaths(directory).FirstOrDefault();
         if (!force && latest != null && Path.GetFileName(latest).Contains(today))
         {
             try
@@ -8227,6 +7812,7 @@ internal sealed partial class PortableStorage : IDisposable
 
     private IEnumerable<string> SnapshotPaths(string directory)
     {
+        ShareTouchProbe.Record("list", directory);
         if (!Directory.Exists(directory))
             return Enumerable.Empty<string>();
         return Directory
@@ -10756,7 +10342,17 @@ internal sealed partial class PortableStorage : IDisposable
 
     private string ResolveEvidencePath(string systemId, string relative, out string evidenceRoot)
     {
-        string local = ResolveLocalEvidencePath(systemId, relative, out evidenceRoot);
+        return ResolveEvidencePathFromMap(systemId, relative, ReadLocalEvidenceMap(systemId), out evidenceRoot);
+    }
+
+    private string ResolveEvidencePathFromMap(
+        string systemId,
+        string relative,
+        Dictionary<string, Dictionary<string, object>> records,
+        out string evidenceRoot
+    )
+    {
+        string local = ResolveLocalEvidencePathFromMap(systemId, relative, records, out evidenceRoot);
         if (local != null)
             return local;
         evidenceRoot = Root(systemId);
@@ -10766,11 +10362,20 @@ internal sealed partial class PortableStorage : IDisposable
     // The local-copy file for relative, or null when only the system folder can hold it. localRoot is always set.
     private string ResolveLocalEvidencePath(string systemId, string relative, out string localRoot)
     {
+        return ResolveLocalEvidencePathFromMap(systemId, relative, ReadLocalEvidenceMap(systemId), out localRoot);
+    }
+
+    private string ResolveLocalEvidencePathFromMap(
+        string systemId,
+        string relative,
+        Dictionary<string, Dictionary<string, object>> records,
+        out string localRoot
+    )
+    {
         localRoot = LocalEvidenceRoot(systemId);
         string localPath = null,
             normalizedRelative = relative.Replace('\\', '/');
         Dictionary<string, object> staged;
-        var records = ReadLocalEvidenceMap(systemId);
         if (
             records.TryGetValue(normalizedRelative, out staged)
             && Convert.ToBoolean(staged["pending"], CultureInfo.InvariantCulture)
@@ -12527,6 +12132,7 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static byte[] ReadAllBytesWithRetry(string path, long limit)
     {
+        ShareTouchProbe.Record("read", path);
         for (int attempt = 0; attempt < NetworkReadAttempts; attempt++)
         {
             try
@@ -12551,6 +12157,7 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static string FileHashWithRetry(string path, long limit)
     {
+        ShareTouchProbe.Record("hash", path);
         for (int attempt = 0; attempt < NetworkReadAttempts; attempt++)
         {
             try
@@ -12681,6 +12288,7 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static void AtomicWrite(string path, byte[] bytes)
     {
+        ShareTouchProbe.Record("write", path);
         string expectedHash = Sha256Bytes(bytes);
         for (int attempt = 0; ; attempt++)
         {

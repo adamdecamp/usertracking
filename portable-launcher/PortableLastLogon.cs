@@ -7,18 +7,11 @@ internal sealed partial class PortableStorage
 {
     private const int StartupAuditFullVerificationDays = 7;
 
-    // Startup reuses this Windows user's protected checkpoint when every audit filename, length, and
-    // modification time still matches it and a complete chain verification ran within the last week.
-    // Otherwise, and for another Windows user or computer, startup verifies the whole chain. Explicit
-    // verification, restoration, and audit viewing always verify the whole chain.
-    private AuditState VerifyAuditChainForStartup(string directory)
+    /// <summary>True when the checkpoint's last complete chain verification ran less than 7 days ago.</summary>
+    private static bool AuditFullVerificationRecent(AuditState cached, DateTimeOffset now)
     {
-        AuditState cached = ReadAuditCheckpoint(directory);
-        DateTimeOffset fullyVerified,
-            now = DateTimeOffset.UtcNow;
-        bool recent =
-            cached != null
-            && cached.FullVerifiedAtUtc != null
+        DateTimeOffset fullyVerified;
+        return cached.FullVerifiedAtUtc != null
             && DateTimeOffset.TryParse(
                 cached.FullVerifiedAtUtc,
                 CultureInfo.InvariantCulture,
@@ -27,7 +20,17 @@ internal sealed partial class PortableStorage
             )
             && fullyVerified <= now.AddMinutes(5)
             && now - fullyVerified < TimeSpan.FromDays(StartupAuditFullVerificationDays);
-        if (recent)
+    }
+
+    // Startup reuses this Windows user's protected checkpoint when every audit filename, length, and
+    // modification time still matches it and a complete chain verification ran within the last week.
+    // Otherwise, and for another Windows user or computer, startup verifies the whole chain. Explicit
+    // verification, restoration, and audit viewing always verify the whole chain.
+    private AuditState VerifyAuditChainForStartup(string directory)
+    {
+        AuditState cached = ReadAuditCheckpoint(directory, true);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        if (cached != null && AuditFullVerificationRecent(cached, now))
         {
             cached.Incremental = true;
             return cached;
@@ -39,13 +42,14 @@ internal sealed partial class PortableStorage
             || !String.Equals(cached.HeadHash, full.HeadHash, StringComparison.OrdinalIgnoreCase)
         )
             return full;
-        // The checkpoint covers exactly the chain just verified, so record the full verification on it. The
-        // audit lock and a second checkpoint read make sure no entry was appended in between.
+        // The checkpoint covers exactly the chain just verified, so record the full verification on it, with the file
+        // lengths and times read during that verification. The audit lock and a second checkpoint read make sure no
+        // entry was appended in between.
         try
         {
             using (AcquireAuditFileLock(directory))
             {
-                AuditState locked = ReadAuditCheckpoint(directory);
+                AuditState locked = ReadAuditCheckpoint(directory, false);
                 if (
                     locked != null
                     && locked.Entries == full.Entries
@@ -54,6 +58,7 @@ internal sealed partial class PortableStorage
                 {
                     locked.Incremental = true;
                     locked.FullVerifiedAtUtc = now.ToString("o", CultureInfo.InvariantCulture);
+                    locked.FileStamps = full.FileStamps;
                     SaveAuditCheckpoint(directory, locked);
                 }
             }
@@ -68,7 +73,7 @@ internal sealed partial class PortableStorage
         {
             string directory = SupportDirectory(Root(systemId), "Audit Logs");
             AuditState state = VerifyAuditChainIncrementalWithRetry(directory);
-            EnsureAuditAnchor(directory, state);
+            EnsureAuditAnchor(directory, state, false);
             SaveAuditCheckpoint(directory, state);
             return json.Serialize(LastLogonResult(state));
         }

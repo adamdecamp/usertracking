@@ -31,10 +31,10 @@ const custom: OrganizationContact = {
   methods: [{type: 'Phone', value: '(555) 555-0100 x12'}]
 };
 
-test('the five required positions are the standard dropdown choices, followed by custom positions already used', () => {
+test('the standard positions, including Distro List and GRP Email, are the dropdown choices, followed by custom positions already used', () => {
   assert.deepEqual(
     [...standardContactPositions],
-    ['Program Manager', 'CPSO/FSO/GSSO', 'ISSM', 'ISSO', 'System Administrator']
+    ['Program Manager', 'CPSO/FSO/GSSO', 'ISSM', 'ISSO', 'System Administrator', 'Distro List', 'GRP Email']
   );
   assert.deepEqual(contactPositionChoices([issm, custom, {...custom, id: 'c3', position: 'facility security lead'}]), [
     ...standardContactPositions,

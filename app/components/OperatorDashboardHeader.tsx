@@ -66,7 +66,11 @@ export function OperatorDashboardHeader(props: Props) {
   const mapped = Boolean(props.selectedSystemId && props.folderName),
     active = props.sessionState === 'active',
     snapshot = isOfflineSnapshotSystem(props.selectedSystemId),
-    commitReady = Boolean(props.sessionChanges.databaseChangePending || props.sessionChanges.pendingEvidenceCount);
+    commitReady = Boolean(
+      props.sessionChanges.databaseChangePending ||
+      props.sessionChanges.pendingEvidenceCount ||
+      props.sessionChanges.pendingFileCount
+    );
   const [openMenu, setOpenMenu] = useState<'users' | 'reports' | 'tools' | null>(null),
     menuGroup = useRef<HTMLDivElement>(null);
   useEffect(() => {
