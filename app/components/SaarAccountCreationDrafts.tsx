@@ -12,8 +12,10 @@ import {
 import type {SaarFormRequest} from '../application/saar-form-setup';
 import {requestSaarTemplate} from '../application/saar-routing';
 import type {OrganizationContact} from '../domain/organization-contacts';
+import type {OrganizationNoticePolicy} from '../domain/organization-notice-policy';
 import {saarFollowUpDays, saarRequestLabel, type SaarRequest} from '../domain/saar-requests';
 import type {SaarTemplateSet} from '../domain/saar-templates';
+import {OrganizationRecipientPicker} from './OrganizationRecipientPicker';
 
 export type SaarAccountCreationDraftsProps = {
   requests: readonly SaarRequest[];
@@ -21,6 +23,8 @@ export type SaarAccountCreationDraftsProps = {
   /** The system's DD 2875 templates; each request's Part IV field comes from the template its latest copy matches. */
   templates: SaarTemplateSet;
   contacts: readonly OrganizationContact[];
+  /** Group emails from Direct User Email, offered with each organization's contacts. */
+  noticePolicies?: readonly OrganizationNoticePolicy[] | undefined;
   systemName: string;
   systemOrganization: string;
   actor: string;
@@ -38,6 +42,7 @@ export function SaarAccountCreationDrafts({
   send,
   templates,
   contacts,
+  noticePolicies = [],
   systemName,
   systemOrganization,
   actor,
@@ -101,6 +106,11 @@ export function SaarAccountCreationDrafts({
     >
       {items.map(batch => {
         const id = `${followUp ? 'f' : 's'}:${batch.key}`;
+        // One organization can get several drafts (over 25 SAARs, or different addresses); number them so each draft's
+        // fields have their own accessible name.
+        const siblings = items.filter(item => item.organization === batch.organization),
+          part = siblings.length > 1 ? ` (draft ${siblings.indexOf(batch) + 1} of ${siblings.length})` : '',
+          target = `${batch.organization}${part}`;
         return (
           <li key={id}>
             <b>{batch.delegated ? batch.organization : `${batch.organization || 'System owner'} (system owner)`}</b>:{' '}
@@ -113,7 +123,7 @@ export function SaarAccountCreationDrafts({
                 <span>To</span>
                 <input
                   type="email"
-                  aria-label={`${followUp ? 'Follow-up' : 'Account creator'} email for ${batch.organization}`}
+                  aria-label={`${followUp ? 'Follow-up' : 'Account creator'} email for ${target}`}
                   placeholder="Who creates these accounts"
                   value={to[id] ?? batch.to}
                   maxLength={254}
@@ -124,6 +134,14 @@ export function SaarAccountCreationDrafts({
                   }}
                 />
               </label>
+              <OrganizationRecipientPicker
+                contacts={contacts}
+                noticePolicies={noticePolicies}
+                organization={batch.organization}
+                purpose={`the ${followUp ? 'follow-up' : 'account creation draft'} to ${target}`}
+                disabled={!!busy}
+                onPick={email => setTo(current => ({...current, [id]: email}))}
+              />
               <button
                 type="button"
                 className={followUp ? undefined : 'primary'}
