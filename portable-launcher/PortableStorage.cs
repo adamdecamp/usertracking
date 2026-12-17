@@ -162,6 +162,9 @@ internal sealed partial class PortableStorage : IDisposable
     internal static bool ForceNativeEnumerationForTests { get; set; }
     internal static bool ForceShellEnumerationForTests { get; set; }
     internal static string FailAfterStageForTests { get; set; }
+
+    // When set, FailAfter throws the error this returns for the stage instead of its IOException.
+    internal static Func<string, Exception> FailAfterErrorForTests { get; set; }
     internal static Action<string> AfterPublicationEvidenceCopyForTests { get; set; }
     internal static Func<string, uint?> ReparseTagOverrideForTests { get; set; }
     internal static byte[] AuditSigningKeyOverrideForTests { get; set; }
@@ -2038,6 +2041,7 @@ internal sealed partial class PortableStorage : IDisposable
             int copied = 0;
             var successfulPublications = new List<PublicationEvidence>();
             var publicationFailures = new List<string>();
+            var publicationErrors = new List<Exception>();
             // Transfer and verify evidence first. The shared JSON remains the commit record.
             foreach (PublicationEvidence item in staged)
             {
@@ -2067,6 +2071,7 @@ internal sealed partial class PortableStorage : IDisposable
                             + " — "
                             + CleanLine(error.Message, 300);
                     publicationFailures.Add(detail);
+                    publicationErrors.Add(error);
                     QueueRecoveryFileFailure(systemId, item.OperationKey, organization, detail);
                 }
                 if (AfterPublicationEvidenceCopyForTests != null)
@@ -2078,10 +2083,11 @@ internal sealed partial class PortableStorage : IDisposable
                 RecordPublishedEvidence(sharedRoot, successfulPublications, requestedDatabase)
             );
             if (publicationFailures.Count > 0)
-                throw new IOException(
+                throw PublicationEvidenceFailed(
                     publicationFailures.Count.ToString(CultureInfo.InvariantCulture)
                         + " organization-scoped evidence Commit action(s) failed while independent files continued: "
-                        + String.Join("; ", publicationFailures.Take(20))
+                        + String.Join("; ", publicationFailures.Take(20)),
+                    publicationErrors
                 );
             requireLease();
             int publishedSaarCopies = PublishSaarCopiesAtCommit(
@@ -10165,6 +10171,8 @@ internal sealed partial class PortableStorage : IDisposable
         if (String.Equals(FailAfterStageForTests, stage, StringComparison.Ordinal))
         {
             FailAfterStageForTests = null;
+            if (FailAfterErrorForTests != null)
+                throw FailAfterErrorForTests(stage);
             throw new IOException("Injected interruption after " + stage + ".");
         }
     }

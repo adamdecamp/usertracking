@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 // Background Commit, BG-2: creating a job and step S1, the Full Access lease (PortableCommitJobWorker.cs runs the
@@ -212,6 +213,39 @@ internal sealed partial class PortableStorage
     private static bool IsPublicationBaseMoved(Exception error)
     {
         return error is InvalidDataException && error.Data.Contains(PublicationBaseMovedKey);
+    }
+
+    private const string PublicationUnverifiedKey = "raptor-publication-unverified";
+
+    // The IOException TransferPublicationEvidence throws when the copy in the system folder does not match its SHA-256,
+    // marked so the evidence failure built from it can be told apart from a file or network error.
+    private static IOException PublicationVerificationFailed(string message)
+    {
+        var error = new IOException(message);
+        error.Data[PublicationUnverifiedKey] = true;
+        return error;
+    }
+
+    // The IOException PublishWorkspace throws after the evidence loop when some files failed. Its inner exception is
+    // the first per-file error that was a full disk, or else the first per-file error, so IsDiskFull sees a full disk.
+    // It is marked unverified when any file failed validation (InvalidDataException) or SHA-256 verification.
+    private static IOException PublicationEvidenceFailed(string message, List<Exception> errors)
+    {
+        Exception inner = errors.FirstOrDefault(IsDiskFull) ?? errors.FirstOrDefault();
+        var error = new IOException(message, inner);
+        if (
+            errors.Any(item =>
+                (item is InvalidDataException && !IsPublicationBaseMoved(item))
+                || item.Data.Contains(PublicationUnverifiedKey)
+            )
+        )
+            error.Data[PublicationUnverifiedKey] = true;
+        return error;
+    }
+
+    private static bool IsPublicationEvidenceUnverified(Exception error)
+    {
+        return error.Data.Contains(PublicationUnverifiedKey);
     }
 
     // Reads who the fence names without holding the lease. False when the fence is missing or cannot be read or parsed.

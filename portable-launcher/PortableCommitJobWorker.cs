@@ -244,8 +244,12 @@ internal sealed partial class PortableStorage
     }
 
     // Sorts a failure into the retry table. A lost lease is checked again so that only a certain loss stops the job;
-    // a changed records file needs reconciliation; a full disk or any other file, network or busy error pauses; a
-    // validation or other error fails the job. A stopped, needs-reconciliation or failed job is kept, not deleted.
+    // a changed records file needs reconciliation; a full disk or any other file, network or busy error pauses. An
+    // evidence file that failed validation or SHA-256 verification pauses until the job has made as many attempts as
+    // the retry table has steps (every pause since the last publish counts), then fails the job. Any other error
+    // fails the job, unless the records file may already hold the job's records: then the job pauses, and its next
+    // run takes PublishWorkspace's already-committed path or goes on to the finish step. A stopped,
+    // needs-reconciliation or failed job is kept, not deleted.
     private CommitJobRunResult CommitJobFailure(CommitJob job, CommitJobWorkerOptions options, Exception error)
     {
         string message = CleanLine(error.Message, 1000);
@@ -261,9 +265,49 @@ internal sealed partial class PortableStorage
             return EndCommitJob(job, "needs-reconciliation", CommitJobRunOutcome.NeedsReconciliation, message);
         if (IsDiskFull(error))
             return PauseCommitJob(job, options, message, true);
+        if (IsPublicationEvidenceUnverified(error) && job.Attempt + 1 >= CommitJobRetryDelays.Length)
+            return EndCommitJob(job, "failed", CommitJobRunOutcome.Failed, message);
         if (error is IOException || error is UnauthorizedAccessException || error is TimeoutException)
             return PauseCommitJob(job, options, message, false);
+        if (CommitJobRecordsMayBeCommitted(job))
+            return PauseCommitJob(job, options, message, false);
         return EndCommitJob(job, "failed", CommitJobRunOutcome.Failed, message);
+    }
+
+    // True when the job's records may already be in the system folder: the job saved its publish result, the
+    // publication journal reached manifest-committed, or the records file's state hash is the job's or the journal's
+    // target. Also true when this cannot be told (the records file or the journal could not be read), so that an
+    // unknown never ends a job whose records were published.
+    private bool CommitJobRecordsMayBeCommitted(CommitJob job)
+    {
+        if (job.ManifestCommitted)
+            return true;
+        try
+        {
+            string journalPath = LocalWorkspacePublicationPath(LocalWorkspaceRoot(job.SystemId)),
+                journalPhase = "",
+                journalTarget = "";
+            if (File.Exists(journalPath))
+            {
+                Dictionary<string, object> journal = ObjectDictionary(
+                    json.DeserializeObject(ReadProtectedLocalJson(journalPath, "workspace-publication", JournalLimit))
+                );
+                journalPhase = Convert.ToString(journal["phase"], CultureInfo.InvariantCulture);
+                journalTarget = Convert.ToString(journal["targetStateHash"], CultureInfo.InvariantCulture);
+            }
+            if (journalPhase == "manifest-committed")
+                return true;
+            string shared = ReadManifest(job.SystemId);
+            if (shared == null)
+                return false;
+            string sharedHash = StateHash(ValidateDatabase(shared));
+            return String.Equals(sharedHash, job.RequestedStateHash, StringComparison.OrdinalIgnoreCase)
+                || String.Equals(sharedHash, journalTarget, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return true;
+        }
     }
 
     private static bool IsDiskFull(Exception error)
