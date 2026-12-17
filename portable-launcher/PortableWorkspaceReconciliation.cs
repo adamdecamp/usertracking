@@ -174,6 +174,11 @@ internal sealed partial class PortableStorage
         merged["users"] = mergedUsers;
         merged["updated"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
         merged["lastWriterVersion"] = CurrentApplicationVersion;
+        // Keep the stricter minimum: local users merged in (an In Progress user, for example) may need a newer release.
+        string localMinimum = Convert.ToString(localDatabase["minimumApplicationVersion"], CultureInfo.InvariantCulture),
+            sharedMinimum = Convert.ToString(merged["minimumApplicationVersion"], CultureInfo.InvariantCulture);
+        if (CompareApplicationVersions(localMinimum, sharedMinimum) > 0)
+            merged["minimumApplicationVersion"] = localMinimum;
         ValidateDatabaseObject(merged);
         return merged;
     }

@@ -115,7 +115,7 @@ test('new completions are kept in date order, newest 100', () => {
 });
 
 test('manifest v13 keeps completions; rolling back refuses while any are recorded', () => {
-  assert.equal(currentManifestVersion, 13);
+  assert.equal(currentManifestVersion, 14);
   const v12 = {
     version: 12,
     systems: [],
@@ -124,7 +124,7 @@ test('manifest v13 keeps completions; rolling back refuses while any are recorde
     minimumApplicationVersion: '1.0.0',
     lastWriterVersion: '1.6.0'
   };
-  assert.equal(migrateManifestPayload(v12)?.version, 13);
+  assert.equal(migrateManifestPayload(v12)?.version, currentManifestVersion);
   assert.deepEqual(rollbackManifestV13ToV12({version: 13, users: [{id: 'u1', trainingCompletions: []}]}), {
     version: 12,
     users: [{id: 'u1'}]
@@ -206,7 +206,7 @@ test('the User Record records DTA Training by date, audited, in place of the fil
   assert.match(entry, /files do not count toward it/);
   const launcher = readSource(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8');
   assert.match(launcher, /ValidateUserTrainingCompletions\(user\);/);
-  assert.match(launcher, /version != 13/);
+  assert.match(launcher, /version != 14/);
 });
 
 test('Add User asks for no DTA Training file, and next steps ask for a date', async () => {

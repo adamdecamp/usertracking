@@ -1,6 +1,7 @@
 import type {OrganizationStatusPayload} from '../organization-status-package';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
 import {isDateRecordedKind} from '../domain/training-completions.ts';
+import {inProgressAccountStatus, isInProgressUser} from '../domain/user-account-status.ts';
 
 /** Systems opened from an organization snapshot file rather than a mapped folder. */
 export const isOfflineSnapshotSystem = (systemId?: string) => !!systemId && systemId.startsWith('offline-');
@@ -54,7 +55,8 @@ export function offlineSnapshotRecords(payload: OrganizationStatusPayload) {
               : []
           )
         }
-      : {})
+      : {}),
+    ...(isInProgressUser(user) ? {accountStatus: inProgressAccountStatus} : {})
   }));
   return {systemId, system, users};
 }

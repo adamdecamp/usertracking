@@ -8,11 +8,12 @@ import {applicationVersion} from './version.ts';
  * v10 adds optional per-user `complianceLog` (compliance history); v11 adds optional
  * per-system `saarRequests` (DD 2875 requests in progress); v12 adds optional
  * per-system `organizationNoticePolicies` (organizations not emailed directly); v13
- * adds optional per-user `trainingCompletions` (DTA Training recorded by date).
- * Older clients rebuild records field by field and would silently drop
- * these, so they must refuse newer databases rather than open them.
+ * adds optional per-user `trainingCompletions` (DTA Training recorded by date); v14
+ * adds optional per-user `accountStatus` ('inProgress': the account is being created
+ * through an open SAAR request). Older clients rebuild records field by field and
+ * would silently drop these, so they must refuse newer databases rather than open them.
  */
-export const currentManifestVersion = 13;
+export const currentManifestVersion = 14;
 export const currentBackupVersion = 1;
 export const currentAuditVersion = 1;
 export const currentSyncIndexVersion = 1;
@@ -295,5 +296,18 @@ export function rollbackManifestV13ToV12(value: unknown): JsonRecord | undefined
       return rest;
     });
   input.version = 12;
+  return input;
+}
+
+/**
+ * Explicit rollback for the additive v14 account status. Refuses while any user
+ * has an `accountStatus`, because v13 would forget it and show an In Progress
+ * person as an Active user; otherwise there is nothing to drop.
+ */
+export function rollbackManifestV14ToV13(value: unknown): JsonRecord | undefined {
+  if (!record(value) || value.version !== 14) return;
+  if (Array.isArray(value.users) && value.users.some(user => record(user) && 'accountStatus' in user)) return;
+  const input = clone(value);
+  input.version = 13;
   return input;
 }

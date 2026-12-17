@@ -6,6 +6,10 @@ internal sealed partial class PortableStorage
 {
     internal const string CurrentApplicationVersion = "1.9.7";
 
+    // The first release after 1.9.7, the last release that predates manifest v14. A records file that holds an In
+    // Progress user must require at least this version. app/version.ts holds the same value.
+    internal const string MinimumApplicationVersionForAccountStatus = "1.9.8";
+
     internal static bool ValidApplicationVersion(string value)
     {
         Version parsed;
