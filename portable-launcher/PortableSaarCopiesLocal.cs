@@ -289,3 +289,18 @@ internal sealed partial class PortableStorage
         return null;
     }
 }
+
+internal sealed partial class TrackerContext
+{
+    // POST saar-copy: stores a SAAR copy in the local copy. "after" is the highest copy number the request records.
+    private string SaarCopyRoute(string systemId, string target, byte[] body)
+    {
+        return storage.StoreSaarCopy(
+            systemId,
+            QueryValue(target, "request"),
+            QueryValue(target, "sha256"),
+            body,
+            OptionalQueryValue(target, "after")
+        );
+    }
+}
