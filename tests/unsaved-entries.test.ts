@@ -38,7 +38,7 @@ test('AccessibleModal asks only about changed fields and lets its windows mark e
   assert.match(source, /forgetSavedEntries\(changed\.current,section\)/);
   assert.match(
     source,
-    /<MarkSavedContext\.Provider value=\{markSaved\}>\{children\}<\/MarkSavedContext\.Provider>/,
+    /<MarkSavedContext\.Provider value=\{markSaved\}><LeaveWindowContext\.Provider value=\{leaveWindow\}>\{children\}<\/LeaveWindowContext\.Provider><\/MarkSavedContext\.Provider>/,
     'every window can reach it'
   );
 });
@@ -78,7 +78,11 @@ test('windows that save in place mark the saved section, not the whole window', 
   ];
   for (const [name, patterns] of cases) {
     const source = read(name);
-    assert.match(source, /import \{useMarkSaved\} from '\.\/AccessibleModal';/, `${name} uses the shared helper`);
+    assert.match(
+      source,
+      /import \{(?:useLeaveWindow,)?useMarkSaved\} from '\.\/AccessibleModal';/,
+      `${name} uses the shared helper`
+    );
     assert.doesNotMatch(
       source,
       /markSaved\(\)/,

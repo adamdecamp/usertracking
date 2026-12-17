@@ -112,7 +112,7 @@ test('the User Record leads with next steps, the read-only banner offers the swi
     modal = read('app/components/AccessibleModal.tsx');
   assert.match(
     page,
-    /<UserNextStepsPanel user=\{draft\} organizationNotice=\{!!noticePolicy\}\/><UserOrganizationContacts/
+    /<UserNextStepsPanel user=\{draft\} organizationNotice=\{!!noticePolicy\} saarWaitingOn=\{inProgress\?inProgressSaarWaitingOn\(system\.saarRequests\?\?\[\]\)\.get\(draft\.id\):undefined\}\/><UserOrganizationContacts/
   );
   assert.match(
     header,

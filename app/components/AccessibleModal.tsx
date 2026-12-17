@@ -28,6 +28,17 @@ export function useMarkSaved(): MarkSaved {
   return useContext(MarkSavedContext);
 }
 
+type LeaveWindow = (leave: () => void, confirmLabel: string, pending?: boolean) => Promise<void>;
+const LeaveWindowContext = createContext<LeaveWindow>(async leave => leave());
+/**
+ * Lets a control inside the window swap it for another window (such as Open SAAR Requests) without silently throwing
+ * away unsaved entries: when a field was changed, or pending says the section holds an unsaved choice, the operator is
+ * asked first, the same way × asks. Leaving forgets the window's changed fields, since they are no longer on screen.
+ */
+export function useLeaveWindow(): LeaveWindow {
+  return useContext(LeaveWindowContext);
+}
+
 export function AccessibleModal({
   label,
   onClose,
@@ -78,6 +89,22 @@ export function AccessibleModal({
     }
     closeRef.current();
   };
+  const leaveWindow = useCallback<LeaveWindow>(async (leave, confirmLabel, pending = false) => {
+    if (asking.current) return;
+    if (pending || changed.current.size > 0) {
+      asking.current = true;
+      const discard = await requestConfirmation({
+        title: unsavedChangesTitle,
+        summary: unsavedChangesSummary,
+        confirmLabel,
+        cancelLabel: 'Keep Editing'
+      });
+      asking.current = false;
+      if (!discard) return;
+    }
+    changed.current.clear();
+    leave();
+  }, []);
   const requestCloseRef = useRef(requestClose);
   useEffect(() => {
     requestCloseRef.current = requestClose;
@@ -203,7 +230,9 @@ export function AccessibleModal({
             ×
           </button>
         )}
-        <MarkSavedContext.Provider value={markSaved}>{children}</MarkSavedContext.Provider>
+        <MarkSavedContext.Provider value={markSaved}>
+          <LeaveWindowContext.Provider value={leaveWindow}>{children}</LeaveWindowContext.Provider>
+        </MarkSavedContext.Provider>
       </div>
     </div>
   );

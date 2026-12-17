@@ -28,7 +28,10 @@ test('the sections come in working order: Requirements, Follow-Up, Account Chang
 });
 
 test('the header names the person, status, facts and progress, and stays at the top', () => {
-  assert.match(modal, /<span className=\{`status \$\{draft\.disabled\?'missing':'current'\}`\}>/);
+  assert.match(
+    modal,
+    /<span className=\{`status \$\{draft\.disabled\?'missing':inProgress\?'in-progress':'current'\}`\} title=\{inProgress\?inProgressAccountTitle:undefined\}>\{accountStateLabel\(draft\)\}<\/span>/
+  );
   assert.match(modal, /<span className="record-facts">\{draft\.organization\} · /);
   assert.match(modal, /<span className="record-progress">\{userComplianceDetail\(draft\)\} · \{requirementProgress\(/);
   assert.match(modal, /className="link-button"/);
@@ -41,7 +44,10 @@ test('the header names the person, status, facts and progress, and stays at the 
 
 test('Follow-Up holds the advice, the contacts and the draft, with no boxes and no second main button', () => {
   const followUp = modal.slice(modal.indexOf('id="record-follow-up"'), modal.indexOf('id="record-account-changes"'));
-  assert.match(followUp, /<UserNextStepsPanel user=\{draft\} organizationNotice=\{!!noticePolicy\}\/>/);
+  assert.match(
+    followUp,
+    /<UserNextStepsPanel user=\{draft\} organizationNotice=\{!!noticePolicy\} saarWaitingOn=\{inProgress\?inProgressSaarWaitingOn\(system\.saarRequests\?\?\[\]\)\.get\(draft\.id\):undefined\}\/>/
+  );
   assert.match(followUp, /<UserOrganizationContacts /);
   assert.match(followUp, /className="prepare-draft"/);
   assert.doesNotMatch(followUp, /className="primary"/);

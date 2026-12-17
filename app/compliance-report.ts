@@ -39,6 +39,11 @@ export type ComplianceReportInput = {
   selectedOrganizations: string[];
   users: ReportUser[];
   requirements: ReportRequirement[];
+  /**
+   * Manifest v14: In Progress users in scope (accounts still being created through an open SAAR request). They are
+   * not in `users` or `requirements`, so no figure counts them; the PDF shows this one count line instead.
+   */
+  inProgressUsers?: number | undefined;
 };
 export type BreakdownRow = {label: string; users: number; current: number; missing: number; overdue: number};
 export type ComplianceReportProgress = (phase: string, processed: number, total: number) => void;
@@ -89,6 +94,7 @@ export function summarizeCompliance(input: ComplianceReportInput) {
     }
   return {
     users: input.users.length,
+    inProgressUsers: input.inProgressUsers ?? 0,
     generalUsers: input.users.filter(user => user.roles.includes('General')).length,
     privilegedUsers: input.users.filter(user => user.roles.includes('Privileged')).length,
     privilegedTypes: normalizePrivilegedTypes(input.users.flatMap(user => user.privilegedTypes)).sort(),
@@ -301,6 +307,12 @@ export async function createComplianceSnapshotPdf(input: ComplianceReportInput, 
     {label: 'Not Compliant Only Under Exception', value: String(summary.usersOnlyUnderException), color: amber},
     {label: 'Active Exceptions', value: String(summary.exceptions), color: amber}
   ]);
+  if (summary.inProgressUsers)
+    text(
+      `In Progress (account pending): ${summary.inProgressUsers}. These accounts are still being created through an open SAAR request and are not counted in any figure in this report.`,
+      8,
+      {color: gray, gap: 4}
+    );
   text(
     `Privileged User Types Represented (${summary.privilegedTypes.length}): ${summary.privilegedTypes.join(', ') || 'None'}`,
     8,

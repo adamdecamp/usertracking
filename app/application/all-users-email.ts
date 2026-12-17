@@ -2,8 +2,15 @@ import {notificationRecipientBatches} from '../workflow-utils.ts';
 import {batchByOrganization} from './organization-batches.ts';
 import {outlookDraftSubject, type OutlookDraftSubjectTag} from '../notification-utils.ts';
 import {noticePolicyFor, type OrganizationNoticePolicy} from '../domain/organization-notice-policy.ts';
+import {hasActiveAccount, type UserAccountStatus} from '../domain/user-account-status.ts';
 
-type Recipient = {systemId: string; email: string; disabled: boolean; organization?: string};
+type Recipient = {
+  systemId: string;
+  email: string;
+  disabled: boolean;
+  accountStatus?: UserAccountStatus | undefined;
+  organization?: string;
+};
 type Policies = readonly OrganizationNoticePolicy[];
 
 export const allUsersEmailTags: readonly OutlookDraftSubjectTag[] = ['Notice', 'Action Required', 'For Review'];
@@ -13,17 +20,18 @@ export const allUsersEmailTopicLimit = 60,
 
 const validEmail = (value: string) => value.length <= 254 && /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(value);
 
+/** Users of the system whose account exists: all-users mail never reaches a disabled or In Progress user. */
 const activeIn = (users: readonly Recipient[], systemId: string) =>
-  users.filter(user => user.systemId === systemId && !user.disabled);
+  users.filter(user => user.systemId === systemId && hasActiveAccount(user));
 
-/** Organizations with enabled users that asked not to be emailed directly; their group email is used instead. */
+/** Organizations with active users that asked not to be emailed directly; their group email is used instead. */
 export function groupEmailedOrganizations(users: readonly Recipient[], systemId: string, policies: Policies = []) {
   const active = activeIn(users, systemId);
   return policies.filter(policy => active.some(user => noticePolicyFor([policy], user.organization ?? '')));
 }
 
 /**
- * Official Emails of every enabled user in one information system, once each. Users of an organization that asked
+ * Official Emails of every active user (not disabled, not In Progress) in one information system, once each. Users of an organization that asked
  * not to be emailed directly are left out, and that organization's group email is included once instead.
  */
 export function activeUserEmails(users: readonly Recipient[], systemId: string, policies: Policies = []) {
@@ -40,7 +48,7 @@ export function activeUserEmails(users: readonly Recipient[], systemId: string, 
   ).sort();
 }
 
-/** Enabled users emailed directly who cannot be reached because their Official Email is blank or invalid. */
+/** Active users emailed directly who cannot be reached because their Official Email is blank or invalid. */
 export function activeUsersWithoutEmail(users: readonly Recipient[], systemId: string, policies: Policies = []) {
   return activeIn(users, systemId).filter(
     user => !noticePolicyFor(policies, user.organization ?? '') && !validEmail(user.email.trim().toLowerCase())

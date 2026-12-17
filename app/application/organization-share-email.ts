@@ -10,6 +10,7 @@ import {
   type OrganizationStatusPayload
 } from '../organization-status-package.ts';
 import {applicationVersion, complianceRuleSetVersion} from '../version.ts';
+import {hasActiveAccount, isInProgressUser} from '../domain/user-account-status.ts';
 
 export const shareFilePart = (value: string, maxLength = 80) =>
   oneLine(value)
@@ -20,7 +21,10 @@ export const shareFilePart = (value: string, maxLength = 80) =>
 export const systemDate = (system: SystemRecord, when: Date) => calendarDateIn(when, complianceTimeZoneFor(system.id));
 const day = (system: SystemRecord, when: Date) => systemDate(system, when).replaceAll('-', '');
 
-/** The compliance spreadsheet for some organizations' active users, one row per user. */
+/**
+ * The compliance spreadsheet for some organizations' active users, one row per user. Disabled and In Progress users
+ * (accounts still being created through an open SAAR request) are left out.
+ */
 export function organizationCsv(
   system: SystemRecord,
   activeUsers: readonly UserRecord[],
@@ -28,7 +32,7 @@ export function organizationCsv(
   asOf: Date
 ) {
   const result = filteredDirectoryCsvRows(
-      activeUsers.filter(user => !user.disabled && organizations.includes(user.organization)),
+      activeUsers.filter(user => hasActiveAccount(user) && organizations.includes(user.organization)),
       system,
       asOf
     ),
@@ -51,9 +55,17 @@ export function organizationCsvEmail(
     : '';
   return {
     subject: outlookDraftSubject('For Review', system.name, 'Compliance Spreadsheet', organization).slice(0, 200),
-    body: `Sir/Ma'am,\n\nAttached is the R.A.P.T.O.R. compliance spreadsheet for ${organization} on ${system.name} as of ${systemDate(system, asOf)}. It lists ${rowCount} active user${rowCount === 1 ? '' : 's'}, one per row, with Compliance first so it can be filtered in Excel; ${notCompliant} ${notCompliant === 1 ? 'is' : 'are'} not compliant${excepted}. Disabled users and other organizations are not included.\n\nPlease review any requirement shown as missing, due, or overdue and send updated documents to the system administration team. Contact us if a record appears incorrect.`
+    body: `Sir/Ma'am,\n\nAttached is the R.A.P.T.O.R. compliance spreadsheet for ${organization} on ${system.name} as of ${systemDate(system, asOf)}. It lists ${rowCount} active user${rowCount === 1 ? '' : 's'}, one per row, with Compliance first so it can be filtered in Excel; ${notCompliant} ${notCompliant === 1 ? 'is' : 'are'} not compliant${excepted}. Disabled users, accounts still being created, and other organizations are not included.\n\nPlease review any requirement shown as missing, due, or overdue and send updated documents to the system administration team. Contact us if a record appears incorrect.`
   };
 }
+
+/**
+ * The users an Organization Status File holds for one organization: its active and disabled users. In Progress users
+ * (accounts still being created through an open SAAR request) are left out, so the file never shows them as Not
+ * Compliant and its format is unchanged.
+ */
+export const organizationStatusUsers = (users: readonly UserRecord[], organization: string) =>
+  users.filter(user => user.organization === organization && !isInProgressUser(user));
 
 /** Everything an Organization Status File holds for one organization: its active and disabled users, without evidence files or paths. */
 export function organizationStatusPayload(
@@ -62,7 +74,7 @@ export function organizationStatusPayload(
   organization: string,
   generatedAt = new Date()
 ): OrganizationStatusPayload {
-  const organizationUsers = users.filter(user => user.organization === organization);
+  const organizationUsers = organizationStatusUsers(users, organization);
   if (!organization || !organizationUsers.length)
     throw new Error('Select an organization that has User Directory records.');
   return {
