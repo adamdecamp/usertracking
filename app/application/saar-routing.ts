@@ -21,6 +21,7 @@ import {
   type SaarTemplate,
   type SaarTemplateSet
 } from '../domain/saar-templates.ts';
+import {saarCopyNamePrefix} from '../domain/saar-request-returns.ts';
 import {decodeOperationReceipt} from '../infrastructure/portable-contracts.ts';
 import {decodeJsonResponse} from '../infrastructure/runtime-decoders.ts';
 import {readSaarFormFields, readSaarSignatureFields, type SaarFormFields} from '../saar-form-utils.ts';
@@ -72,14 +73,7 @@ export function suggestedSaarRecipient(
 
 /** The attachment name signers see for a stored copy: the person's name, the stage it is for, and the copy number. */
 export function saarCopyAttachmentName(request: SaarRequest, copy: SaarRequestCopy): string {
-  const part = (value: string) =>
-    value
-      .replace(/[^A-Za-z0-9 ()-]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/ /g, '_')
-      .slice(0, 40) || 'X';
-  return `${part(request.person.last)}_${part(request.person.first)}_(${part(request.person.organization)})_SAAR_copy_${copy.filename}`;
+  return `${saarCopyNamePrefix(request.person)}${copy.filename}`;
 }
 
 export function saarDraftMessage(request: SaarRequest, stage: SaarStageKey, systemName: string, fieldName?: string) {
