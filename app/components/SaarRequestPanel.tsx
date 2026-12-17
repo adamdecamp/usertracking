@@ -106,7 +106,9 @@ export function SaarRequestPanel({
   onCancel
 }: SaarRequestPanelProps) {
   const waiting: SaarStageKey = request.stage === 'complete' ? 'accountCreated' : request.stage;
+  // A follow-up goes to whoever got the last email for the stage the request waits on; otherwise the usual suggestion.
   const suggested = (stage: SaarStageKey) =>
+    (stage === request.stage ? lastSaarDraftForStage(request)?.to : undefined) ||
     suggestedSaarRecipient(request, stage, contacts, systemOrganization, noticePolicies);
   // The next step's To, and the stage and To under "Email a different signature…".
   const [to, setTo] = useState(() => suggested(waiting)),
