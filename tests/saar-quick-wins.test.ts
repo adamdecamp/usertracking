@@ -192,7 +192,7 @@ test("a copy that recorded its template is not downloaded to find the request's 
   const replaced = {templates: [{...old, sha256: 'f'.repeat(64), saved: '2026-12-06T00:00:00.000Z'}, current]};
   assert.equal(await requestSaarTemplate(send, recorded, {...replaced, defaultId: 'rev2'}), undefined);
   assert.equal(actions.length, 1);
-  assert.match(elementAt(actions, 0), /^saar-file\?request=req-1&file=01\.pdf$/);
+  assert.match(elementAt(actions, 0), /^saar-file\?request=req-1&file=01\.pdf&sha256=[0-9a-f]{64}$/);
 });
 
 test('a replaced template is caught by its SHA-256, not by comparing clocks of different computers', async () => {

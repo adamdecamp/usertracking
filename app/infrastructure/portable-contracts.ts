@@ -129,8 +129,10 @@ export type WorkspaceStatusResponse = {
   pendingEvidenceCount: number;
   interruptedRecovery: boolean;
   evidenceWorkPending: boolean;
-  /** Reports and error reports in the local copy that the next Session Commit copies to the system folder. */
+  /** Reports, error reports and SAAR copies in the local copy that the next Session Commit copies to the system folder. */
   pendingFileCount?: number | undefined;
+  /** The SAAR copies among them. */
+  pendingSaarCopyCount?: number | undefined;
   saved: string;
   backup: string;
   dirty?: boolean | undefined;
@@ -171,6 +173,11 @@ export const decodeWorkspaceStatusResponse: RuntimeDecoder<WorkspaceStatusRespon
     interruptedRecovery,
     evidenceWorkPending,
     ...(record.pendingFileCount === undefined ? {} : {pendingFileCount}),
+    ...(record.pendingSaarCopyCount === undefined
+      ? {}
+      : {
+          pendingSaarCopyCount: numberValue(record.pendingSaarCopyCount, context, '$.pendingSaarCopyCount', 0, 100000)
+        }),
     saved: stringValue(record.saved, context, '$.saved', 50),
     backup: stringValue(record.backup, context, '$.backup', 50),
     ...(record.dirty === undefined ? {} : {dirty: booleanValue(record.dirty, context, '$.dirty')}),

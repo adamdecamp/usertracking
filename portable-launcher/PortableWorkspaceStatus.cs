@@ -84,7 +84,7 @@ internal sealed partial class PortableStorage
                 || localFolderChange
                 || legacyRecovery
                 || ChangedRecordedEvidencePending(workspaceRoot);
-            // Reports and error reports that the next Session Commit copies to the system folder.
+            // Reports, error reports and SAAR copies that the next Session Commit copies to the system folder.
             int pendingFileCount = PendingCommitFileCount(workspaceRoot);
             return json.Serialize(
                 new Dictionary<string, object>
@@ -99,6 +99,7 @@ internal sealed partial class PortableStorage
                     { "interruptedRecovery", interruptedRecovery },
                     { "evidenceWorkPending", evidenceWorkPending },
                     { "pendingFileCount", pendingFileCount },
+                    { "pendingSaarCopyCount", PendingSaarCopyCount(workspaceRoot) },
                     { "saved", state == null ? "" : state.SavedAtUtc ?? "" },
                     { "backup", state == null ? "" : state.PulledAtUtc ?? "" },
                     { "initialized", initialized },
