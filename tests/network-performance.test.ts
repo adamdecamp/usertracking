@@ -54,7 +54,7 @@ test('Sync keeps resumable journals and a verified index mirror in the local per
   assert.match(storage, /LocalPerformanceCacheDirectory\(root, "Sync Index Shards"\)/);
 });
 
-test('shared Sync indexes are checksum-protected and sharded by organization', () => {
+test('Sync indexes are checksum-protected and sharded by organization', () => {
   assert.match(storage, /SyncIndexDirectoryName = "Sync Index"/);
   assert.match(storage, /SyncIndexShardFilename/);
   assert.match(storage, /index-org-/);
@@ -181,7 +181,7 @@ test('routine Archive Preflight stays within Incoming and Rework', () => {
   assert.match(preflight, /fastDaily = !forceFull && !legacyImport/);
   assert.match(preflight, /fastDaily && !current\.Item5 && !current\.Item6/);
   assert.match(preflight, /IsIncomingStorageDirectory/);
-  assert.match(preflight, /if \(!fastDaily\)[\s\S]*markerPath/);
+  assert.match(preflight, /if \(!fastDaily && localWorkspace\)[\s\S]*markerPath/);
 });
 
 test('portable Sync combines preflight and discovery while reusing directory metadata', () => {
@@ -239,17 +239,24 @@ test('database snapshots and CSV backups are coalesced but force-flushed before 
 });
 
 test('audit appends reuse a protected verified checkpoint while explicit verification stays full-chain', () => {
+  const checkpoint = readSource(new URL('../portable-launcher/PortableAuditCheckpoint.cs', import.meta.url), 'utf8');
   assert.match(storage, /LocalAuditCheckpointFilename = "verified-audit-head\.cache"/);
   assert.match(storage, /AppendAuditBatch[\s\S]*?VerifyAuditChainIncrementalWithRetry/);
-  assert.match(storage, /ProtectedData\.Protect[\s\S]*?AuditCheckpointEntropy/);
+  assert.match(checkpoint, /ProtectedData\.Protect\(clear, AuditCheckpointEntropy\(\)/);
   assert.match(storage, /public string VerifyAuditLogs[\s\S]*?VerifyAuditChainWithRetry/);
+  assert.match(
+    checkpoint,
+    /ReadAuditCheckpoint\(directory, false\);\s*if \(cached != null && AuditFullVerificationRecent\(cached, DateTimeOffset\.UtcNow\)\)/,
+    'an append reuses the checkpoint only while the last complete verification is under 7 days old'
+  );
 });
 
 test('startup reuses a recently fully verified audit checkpoint; explicit checks stay full-chain', () => {
   const lastLogon = readSource(new URL('../portable-launcher/PortableLastLogon.cs', import.meta.url), 'utf8');
+  const checkpoint = readSource(new URL('../portable-launcher/PortableAuditCheckpoint.cs', import.meta.url), 'utf8');
   assert.match(storage, /AuditState audit = startup \? VerifyAuditChainForStartup\([^;]*\) : VerifyAuditChain\(/);
   assert.match(
-    storage,
+    checkpoint,
     /"fullVerifiedAtUtc", state\.Incremental \? state\.FullVerifiedAtUtc \?\? "" : DateTime\.UtcNow/,
     'only a complete chain verification refreshes the full-verification time'
   );
@@ -281,20 +288,6 @@ test('startup reuses a recently fully verified audit checkpoint; explicit checks
       `${explicit} keeps the full-chain check`
     );
   }
-});
-
-test('Windows change notifications are advisory hints with overflow fallback to authoritative scans', () => {
-  assert.match(storage, /new FileSystemWatcher\(organizations\)/);
-  assert.match(storage, /watcher\.Error \+= failed/);
-  assert.match(storage, /state\.Overflowed = true/);
-  assert.match(storage, /SuggestedChangeHintOrganization/);
-  assert.match(storage, /CompleteChangeHintScan/);
-  assert.match(storage, /PrioritizedDirectories/);
-  const pipeline = storage.slice(
-    storage.indexOf('public string RunSyncPipeline'),
-    storage.indexOf('private static bool IsReworkStorageDirectory')
-  );
-  assert.doesNotMatch(pipeline, /if\s*\(noHintChanges\)/);
 });
 
 test('manifest refresh uses checksum and metadata before rereading the shared database', () => {
@@ -449,4 +442,15 @@ test('publication receipts are sharded per organization and file hashes stream w
   assert.match(storage, /class PublicationHashCache/);
   assert.match(storage, /FileHashWithRetry[\s\S]*?Sha256Stream/);
   assert.match(storage, /hashCache\.Container/);
+});
+
+test('a committed-Document read parses the local evidence map once', () => {
+  const reads = readSource(new URL('../portable-launcher/PortableCommittedEvidenceReads.cs', import.meta.url), 'utf8');
+  const start = reads.indexOf('private string ResolveEvidenceReadPath(');
+  const readPath = reads.slice(start, reads.indexOf('return local; }', start));
+  assert.equal(readPath.match(/ReadLocalEvidenceMap\(/g)?.length, 1);
+  assert.match(readPath, /ResolveEvidencePathFromMap\(systemId, relative, records, out evidenceRoot\)/);
+  assert.match(readPath, /CommittedLocalEvidenceCopy\(systemId, relative, records\)/);
+  assert.equal(reads.match(/ReadLocalEvidenceMap\(/g)?.length, 1);
+  assert.match(storage, /private string ResolveEvidencePathFromMap\([\s\S]*?records,\s*out string evidenceRoot/);
 });

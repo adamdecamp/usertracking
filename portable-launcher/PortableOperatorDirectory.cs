@@ -20,7 +20,7 @@ internal sealed partial class PortableStorage
         {
             string directory = SupportDirectory(Root(systemId), "Audit Logs");
             AuditState state = VerifyAuditChain(directory);
-            EnsureAuditAnchor(directory, state);
+            EnsureAuditAnchor(directory, state, false);
             SaveAuditCheckpoint(directory, state);
             object[] operators = state
                 .Operators.Values.OrderBy(item => Convert.ToString(item["fullName"], CultureInfo.InvariantCulture))

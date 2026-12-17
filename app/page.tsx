@@ -650,7 +650,7 @@ export default function Home() {
     [folderNames, setFolderNames] = useState<Record<string, string>>({}),
     [syncText, setSyncText] = useState<SyncButtonLabel>('Sync'),
     [hydrated, setHydrated] = useState(false);
-  // Only the Add User or user window opened by File Completed SAAR returns to SAAR Requests; closing it any other way forgets that.
+  // Only the Add User or user window opened by File on User Record / Add User and File SAAR returns to SAAR Requests; closing it any other way forgets that.
   const [saarReturnModal, setSaarReturnModal] = useState(modal);
   if (saarReturnModal !== modal) {
     setSaarReturnModal(modal);
@@ -6189,8 +6189,11 @@ export default function Home() {
       system.id
     ).then(warnAuditFailure);
   }
-  /** Saves a system's SAAR requests (manifest v11) and audits the change. */
-  async function saveSaarRequests(systemId: string, requests: SaarRequest[], audit: string) {
+  /**
+   * Saves a system's SAAR requests (manifest v11) locally and audits the change. A batch passes deferred: the audit
+   * line then goes there, and the batch writes all of its lines with auditSaarBatch.
+   */
+  async function saveSaarRequests(systemId: string, requests: SaarRequest[], audit: string, deferred?: string[]) {
     const root = rootFor(systemId),
       previous = systems.find(item => item.id === systemId);
     if (!root || !previous) throw new Error('The system folder is not mapped.');
@@ -6205,7 +6208,11 @@ export default function Home() {
     const nextSystems = systems.map(item => (item.id === systemId ? updated : item));
     await writeSystemManifest(root, systemId, nextSystems, users);
     setSystems(nextSystems);
-    warnAuditFailure(await appendAudit(audit, systemId));
+    if (deferred) deferred.push(audit);
+    else warnAuditFailure(await appendAudit(audit, systemId));
+  }
+  async function auditSaarBatch(systemId: string, lines: string[]) {
+    if (lines.length) warnAuditFailure(await appendAudits(lines, systemId));
   }
   /** Saves an edited information system; false when nothing changed, so the caller can say there was nothing to save. */
   async function updateInformationSystem(next: SystemRecord): Promise<boolean> {
@@ -7024,7 +7031,7 @@ export default function Home() {
       }
       setSessionMessage(
         accessMode === 'full' && root
-          ? 'Log Off started. You may close this window; R.A.P.T.O.R. will finish the Commit in the system tray.'
+          ? 'Log Off started. Keep this window open until it says Log Off is complete. If you close it sooner, anything not yet published stays in the local copy on this computer for the next Full Access session.'
           : 'Log Off started. You may close this window; R.A.P.T.O.R. will finish closing in the system tray.'
       );
       setSessionState('logged-off');
@@ -7861,7 +7868,13 @@ export default function Home() {
           closeDisabled={restoreSaving}
           backdropClassName={modal === 'evidence' ? 'evidence-backdrop' : ''}
           contentClassName={
-            modal === 'evidence' ? 'evidence-modal' : modal === 'renamer' ? 'evidence-modal renamer-modal' : ''
+            modal === 'evidence'
+              ? 'evidence-modal'
+              : modal === 'renamer'
+                ? 'evidence-modal renamer-modal'
+                : modal === 'saar-requests'
+                  ? 'saar-modal'
+                  : ''
           }
         >
           {system && (
@@ -8125,7 +8138,8 @@ export default function Home() {
                     await (await portableFile({kind: 'portable', systemId: system.id, path, name})).arrayBuffer()
                   )
                 }
-                onSave={(requests, audit) => saveSaarRequests(system.id, requests, audit)}
+                onSave={(requests, audit, deferred) => saveSaarRequests(system.id, requests, audit, deferred)}
+                onAuditBatch={lines => auditSaarBatch(system.id, lines)}
                 closeAfterFiling={closeAfterFiling}
                 onCloseAfterFilingUsed={() => setCloseAfterFiling(undefined)}
                 onFileCompletedSaar={(requestId, userId, file) => {

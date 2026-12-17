@@ -1354,8 +1354,6 @@ internal sealed partial class TrackerContext : ApplicationContext
                             QueryValue(target, "sha256"),
                             requestBody
                         );
-                    else if (action == "saar-copy-cleanup" && parts[0] == "POST")
-                        response = storage.RemoveEndedSaarCopies(systemId);
                     else if (action.StartsWith("new-saar-", StringComparison.Ordinal))
                     {
                         response = await NewSaarRoute(stream, systemId, action, parts[0], target, requestBody);
