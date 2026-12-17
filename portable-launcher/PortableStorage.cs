@@ -1734,7 +1734,8 @@ internal sealed partial class PortableStorage : IDisposable
             && !interruptedFileOperation
             && !unindexedAssociatedEvidence
             && !ChangedRecordedEvidencePending(initialWorkspaceRoot);
-        // Reports and error reports waiting in the local copy are copied at Commit even when nothing else changed.
+        // Reports, error reports and SAAR copies waiting in the local copy are copied at Commit even when nothing else
+        // changed. The count reads only the local copy, so this check never lists the system folder.
         if (!databaseChangePending && evidenceFastPath && PendingCommitFileCount(initialWorkspaceRoot) == 0)
         {
             CompleteLocalWorkspaceReview(workspaceReview);
@@ -2004,7 +2005,18 @@ internal sealed partial class PortableStorage : IDisposable
                         "The records file in the system folder changed during this session. No local records were committed. Reopen the system and reconcile the newer records in the system folder before retrying."
                     );
             }
-            WritePublicationJournal(workspaceRoot, "prepared", state.BaseSharedSha256, requestedStateHash, staged, 0);
+            // SAAR copies of requests open in these records whose local copy waits for Commit; read locally only.
+            List<SaarCopyPublication> saarPlan = PlanSaarCopyPublication(systemId, workspaceRoot, requestedDatabase);
+            object[] saarJournal = SaarPublicationJournal(saarPlan);
+            WritePublicationJournal(
+                workspaceRoot,
+                "prepared",
+                state.BaseSharedSha256,
+                requestedStateHash,
+                staged,
+                0,
+                saarJournal
+            );
             int copied = 0;
             var successfulPublications = new List<PublicationEvidence>();
             var publicationFailures = new List<string>();
@@ -2049,6 +2061,13 @@ internal sealed partial class PortableStorage : IDisposable
                         + " organization-scoped evidence Commit action(s) failed while independent files continued: "
                         + String.Join("; ", publicationFailures.Take(20))
                 );
+            int publishedSaarCopies = PublishSaarCopiesAtCommit(
+                systemId,
+                sharedRoot,
+                workspaceRoot,
+                requestedStateHash,
+                saarPlan
+            );
             WritePublicationJournal(
                 workspaceRoot,
                 "evidence-verified",
@@ -2094,7 +2113,8 @@ internal sealed partial class PortableStorage : IDisposable
                 state.BaseSharedSha256,
                 requestedStateHash,
                 staged,
-                copied
+                copied,
+                saarJournal
             );
             FailAfter("publication-manifest-committed");
             CommitFilesResult commitFiles = PublishCommitFiles(sharedRoot, workspaceRoot, commitFileWarnings);
@@ -2292,6 +2312,7 @@ internal sealed partial class PortableStorage : IDisposable
             result["completedFiles"] = completedFiles;
             result["publishedReports"] = commitFiles.Reports;
             result["publishedErrorReports"] = commitFiles.ErrorReports;
+            result["publishedSaarCopies"] = publishedSaarCopies;
             result["completionErrors"] = completionErrors.ToArray();
             result["workspacePath"] = workspaceRoot;
             result["manifestSha256"] = publishedHash;
@@ -2749,6 +2770,7 @@ internal sealed partial class PortableStorage : IDisposable
             );
             WriteLocalWorkspaceDatabase(workspaceRoot, manifestDatabase, manifestSha256, false);
         }
+        QuarantineMismatchedSaarCopies(systemId, workspaceRoot, manifestDatabase);
         string recoveryWarning =
             rejectedBackups.Count == 0 && !backupRebuilt
                 ? ""

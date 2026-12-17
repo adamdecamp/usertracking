@@ -438,6 +438,17 @@ export default function Guide() {
             <code>System\SAAR In Progress</code> by the next Commit after it ends (copies added in the last hour wait
             for a later Commit); the filed SAAR is the record.
           </li>
+          <li>
+            <b>Where copies wait.</b> Each copy you add or start a request from is kept in your local copy, so adding
+            it, reading it and attaching it to a draft do not use the system folder. The next Commit copies the copies
+            of open requests to <code>System\SAAR In Progress</code>; until then Read-Only users and other computers see
+            the copies from the last Commit. Copies of a request that starts and ends before you commit are never copied
+            there. If the system folder already holds a different copy under the same name that the committed records
+            name, the Commit stops before saving the records and the copy is listed in the Recovery Center. After you
+            reopen the system, a local copy that differs from the copy another computer committed under the same name is
+            set aside in the local copy&apos;s <code>System\SAAR In Progress Quarantine</code>, listed in the Recovery
+            Center and never used.
+          </li>
         </ol>
         <h3>Privileged Accounts</h3>
         <ul>

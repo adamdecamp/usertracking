@@ -14,7 +14,8 @@ internal sealed partial class PortableStorage
         string baseSharedSha256,
         string targetStateHash,
         List<PublicationEvidence> staged,
-        int completedCopies
+        int completedCopies,
+        object[] saarCopies = null
     )
     {
         if (
@@ -62,13 +63,15 @@ internal sealed partial class PortableStorage
             .ToArray();
         var journal = new Dictionary<string, object>
         {
-            { "version", LocalWorkspacePublicationVersion },
+            { "version", LocalWorkspacePublicationJournalVersion },
             { "updatedAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
             { "phase", phase },
             { "baseSharedSha256", baseSharedSha256 },
             { "targetStateHash", targetStateHash },
             { "completedCopies", completedCopies },
             { "items", items },
+            // Version 2: the SAAR copies this Commit publishes, as request, filename and SHA-256.
+            { "saarCopies", saarCopies ?? new object[0] },
         };
         WriteProtectedLocalJson(
             LocalWorkspacePublicationPath(workspaceRoot),

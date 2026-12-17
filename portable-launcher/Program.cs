@@ -1342,7 +1342,8 @@ internal sealed partial class TrackerContext : ApplicationContext
                         byte[] saarBytes = storage.ReadSaarFile(
                             systemId,
                             OptionalQueryValue(target, "request"),
-                            OptionalQueryValue(target, "file")
+                            OptionalQueryValue(target, "file"),
+                            OptionalQueryValue(target, "sha256")
                         );
                         await Respond(stream, 200, "application/pdf", saarBytes, false, "no-store");
                         return;
@@ -1352,7 +1353,8 @@ internal sealed partial class TrackerContext : ApplicationContext
                             systemId,
                             QueryValue(target, "request"),
                             QueryValue(target, "sha256"),
-                            requestBody
+                            requestBody,
+                            OptionalQueryValue(target, "after")
                         );
                     else if (action == "report" && parts[0] == "POST")
                         response = storage.StoreReport(systemId, QueryValue(target, "filename"), requestBody);

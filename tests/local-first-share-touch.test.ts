@@ -60,6 +60,7 @@ test('requests that write nothing but the local copy make no fence check at all'
     'organizations',
     'renamer-queue',
     'report',
+    'saar-copy',
     'sync-job',
     'last-results',
     'renamer-queue',
