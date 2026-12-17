@@ -30,6 +30,7 @@ internal sealed partial class TrackerContext
                     {
                         Notify = ShowCommitJobNotice,
                         SystemName = CommitJobSystemName,
+                        SessionWantsLease = SessionInFullAccess,
                     };
                 return commitJobRunner;
             }
@@ -40,6 +41,20 @@ internal sealed partial class TrackerContext
     private bool CommitJobActive
     {
         get { return CommitJobs.Active; }
+    }
+
+    // EvaluateLifecycle's busy test: storage requests, a long page operation, or a pending background Commit. While
+    // it is true, leases are not expired, no browser-closed or idle shutdown starts, and a shutdown already requested
+    // (Log Off, Exit) neither finalizes nor exits.
+    internal static bool LifecycleBusy(int activeStorageRequests, bool longOperationActive, bool commitJobActive)
+    {
+        return activeStorageRequests > 0 || longOperationActive || commitJobActive;
+    }
+
+    private bool SessionInFullAccess()
+    {
+        lock (sessionGate)
+            return String.Equals(sessionAccessMode, "full", StringComparison.Ordinal);
     }
 
     private string CommitJobSystemName(string systemId)
@@ -72,8 +87,9 @@ internal sealed partial class TrackerContext
 
     // POST commit-start, run inside the system's queue slot after the lease was checked against the fence: S0 saves
     // the {database, csv} request as the job, S1 hands the page's lease to it, and the runner takes over. The page's
-    // lease-renew then answers false, which the page reads as handed off.
-    private string StartCommitJob(string systemId, byte[] body, string leaseSession)
+    // lease-renew then answers false, which the page reads as handed off. With keep=1 (Commit Session) the job hands
+    // the lease back to the page session when it completes; otherwise (Log Off) it releases it.
+    private string StartCommitJob(string systemId, byte[] body, string leaseSession, string target)
     {
         if (!PortableStorage.BackgroundCommitEnabled)
             throw new InvalidOperationException(LauncherPolicy.BackgroundCommitOffMessage);
@@ -96,7 +112,13 @@ internal sealed partial class TrackerContext
                 "Full Access could not be handed to the background Commit, so it did not start. Your changes are kept in the local copy."
             );
         }
-        CommitJobs.Start(systemId, job.JobId, job.MappedPath, false);
+        CommitJobs.Start(
+            systemId,
+            job.JobId,
+            job.MappedPath,
+            false,
+            OptionalQueryValue(target, "keep") == "1" ? leaseSession : null
+        );
         return "{\"accepted\":true,\"handedOff\":true,\"jobId\":\"" + Json(job.JobId) + "\"}";
     }
 

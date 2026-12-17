@@ -21,6 +21,7 @@ internal sealed partial class CommitJobRunner
     private string systemId = "";
     private string mappedPath = "";
     private string jobId = "";
+    private string handBackSession;
     private bool active;
     private bool resumed;
     private bool retryNow;
@@ -41,6 +42,7 @@ internal sealed partial class CommitJobRunner
         this.storage = storage;
         Options = () => new PortableStorage.CommitJobWorkerOptions();
         SystemName = id => id;
+        SessionWantsLease = () => true;
     }
 
     // The worker options for each run; tests pass a fixed clock and short waits.
@@ -48,6 +50,10 @@ internal sealed partial class CommitJobRunner
 
     // The name the tray shows for a system.
     internal Func<string, string> SystemName { get; set; }
+
+    // Whether the page session that started the job still wants Full Access back when it completes (the launcher
+    // session is still in Full Access).
+    internal Func<bool> SessionWantsLease { get; set; }
 
     // Called after the state changes, with a balloon message (null for none) and whether it is a warning.
     internal Action<string, bool> Notify { get; set; }
@@ -71,13 +77,24 @@ internal sealed partial class CommitJobRunner
         }
     }
 
+    // The session id of the pending job's lease, or null when no job is pending.
+    internal string ActiveJobId
+    {
+        get
+        {
+            lock (gate)
+                return active && !String.IsNullOrEmpty(jobId) ? jobId : null;
+        }
+    }
+
     internal static bool IsTerminal(string jobPhase)
     {
         return TerminalPhases.Contains(jobPhase ?? "", StringComparer.Ordinal);
     }
 
-    // Starts driving the system's job. False when a job is already being driven.
-    internal bool Start(string system, string job, string path, bool resumedAtStartup)
+    // Starts driving the system's job. False when a job is already being driven. handBack is the page session that
+    // takes the lease back when the job completes (Commit Session); null releases it (Log Off, or a resumed job).
+    internal bool Start(string system, string job, string path, bool resumedAtStartup, string handBack = null)
     {
         lock (gate)
         {
@@ -87,6 +104,7 @@ internal sealed partial class CommitJobRunner
             systemId = system;
             jobId = job ?? "";
             mappedPath = path ?? "";
+            handBackSession = resumedAtStartup ? null : handBack;
             resumed = resumedAtStartup;
             retryNow = resumedAtStartup;
             pauseNotified = false;
@@ -198,12 +216,15 @@ internal sealed partial class CommitJobRunner
                     };
                 else
                 {
-                    if (!storage.IsMapped(system))
-                        storage.Map(system, mappedPath);
+                    // Registers the folder only: no shared write happens before S1 holds the lease.
+                    storage.MapForCommitJob(system, mappedPath);
                     PortableStorage.CommitJobWorkerOptions options = Options();
                     options.Cancellation = token;
+                    string handBack;
                     lock (gate)
                     {
+                        handBack = handBackSession;
+                        options.KeepLease = handBack != null;
                         options.IgnoreRetryTime = retryNow;
                         retryNow = false;
                         outcome = "running";
@@ -211,6 +232,8 @@ internal sealed partial class CommitJobRunner
                     }
                     Raise(null, false);
                     result = await storage.RunCommitJobOnceAsync(system, options).ConfigureAwait(false);
+                    if (options.KeepLease)
+                        HandLeaseBack(system, result, handBack);
                 }
             }
             catch (Exception failure)
@@ -230,6 +253,27 @@ internal sealed partial class CommitJobRunner
             }
             catch (OperationCanceledException) { }
         }
+    }
+
+    // S5 for Commit Session: a completed job's lease goes back to the page session, so nobody can take Full Access in
+    // between and the page keeps its session. A run that did not complete keeps the lease as usual. When the launcher
+    // session left Full Access meanwhile, or the hand-back fails, the lease is released as the worker would have.
+    private void HandLeaseBack(string system, PortableStorage.CommitJobRunResult result, string session)
+    {
+        string id = result.Job == null ? null : result.Job.JobId;
+        if (String.IsNullOrEmpty(id) || result.Outcome != PortableStorage.CommitJobRunOutcome.Completed)
+            return;
+        try
+        {
+            if (SessionWantsLease() && storage.HandCommitJobLeaseBack(system, id, session))
+                return;
+        }
+        catch { }
+        try
+        {
+            storage.ReleaseLease(system, id);
+        }
+        catch { }
     }
 
     // Records one run and says how long to wait before the next, or null when the loop ends.

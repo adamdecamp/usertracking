@@ -1155,7 +1155,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                     else if (action == "workspace-publish" && parts[0] == "POST")
                         response = storage.PublishWorkspace(systemId, requestBody);
                     else if (action == "commit-start" && parts[0] == "POST")
-                        response = StartCommitJob(systemId, requestBody, leaseSession);
+                        response = StartCommitJob(systemId, requestBody, leaseSession, target);
                     else if (action == "commit-status" && parts[0] == "GET")
                         response = CommitJobs.StatusJson(systemId);
                     else if (action == "workspace-open" && parts[0] == "POST")
@@ -1672,7 +1672,8 @@ internal sealed partial class TrackerContext : ApplicationContext
                     return false;
                 acquired.Add(item.Value);
             }
-            storage.ReleaseAllLeases();
+            // A background Commit that commit-start handed the lease while this waited keeps it.
+            storage.ReleaseAllLeasesExcept(CommitJobs.ActiveJobId);
             return true;
         }
         finally
@@ -2829,7 +2830,7 @@ internal sealed partial class TrackerContext : ApplicationContext
         {
             if (longOperationActive && DateTime.UtcNow - lastLongOperationHeartbeatUtc >= TimeSpan.FromMinutes(5))
                 longOperationActive = false;
-            storageBusy = activeStorageRequests > 0 || longOperationActive || CommitJobActive;
+            storageBusy = LifecycleBusy(activeStorageRequests, longOperationActive, CommitJobActive);
         }
         if (!storageBusy)
             storage.ExpireLeases(TimeSpan.FromMinutes(3));
@@ -2838,7 +2839,7 @@ internal sealed partial class TrackerContext : ApplicationContext
         lock (lifecycleGate)
         {
             DateTime now = DateTime.UtcNow;
-            bool operationBusy = activeStorageRequests > 0 || longOperationActive || CommitJobActive;
+            bool operationBusy = LifecycleBusy(activeStorageRequests, longOperationActive, CommitJobActive);
             if (operationBusy)
             {
                 lastPresenceUtc = now;

@@ -204,7 +204,7 @@ internal static partial class PortableStorageTests
             );
             string started = send(
                 "POST",
-                "commit-start?session=e2e-session",
+                "commit-start?session=e2e-session&keep=1",
                 Encoding.UTF8.GetBytes(CommitJobBody("second@example.test"))
             );
             var accepted =
@@ -297,13 +297,14 @@ internal static partial class PortableStorageTests
                     && storage.ReadManifest("e2e-system").Contains("second@example.test")
                     && storage.LoadCommitJob("e2e-system").Status == PortableStorage.CommitJobLoadStatus.None
                     && !storage.HoldsLease("e2e-system", jobId)
+                    && storage.HoldsLease("e2e-system", "e2e-session")
                     && !(bool)TrackerMember(context, "CommitJobActive"),
-                "The job publishes, reports the final manifest hash, deletes its file and releases the lease. "
+                "The job publishes, reports the final manifest hash, deletes its file and hands the lease back to the page (keep=1). "
                     + Json.Serialize(done)
             );
             Assert(
                 send("POST", "lease-acquire?session=e2e-session", null).Contains("\"acquired\":true"),
-                "After the job the gate opens and the page takes Full Access again."
+                "After the job the gate opens and the page's Full Access is current."
             );
 
             // Tray Exit during a job: stop before the records file, release the lease, keep the job, then shut down.

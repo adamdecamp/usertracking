@@ -197,12 +197,6 @@ internal sealed partial class PortableStorage
         }
     }
 
-    internal bool IsMapped(string systemId)
-    {
-        lock (mapGate)
-            return roots.ContainsKey(systemId ?? "");
-    }
-
     // True only on proof: the folder lists without the file, or the folder itself does not exist. A folder or file
     // that cannot be read right now is not proof that the job is gone.
     private static bool CommitJobFileIsAbsent(string path)

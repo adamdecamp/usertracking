@@ -53,11 +53,12 @@ test('only the launcher runner drives the worker, and only behind the background
     worker,
     /internal static bool BackgroundCommitEnabled \{ get \{ return BackgroundCommitReleased \|\| BackgroundCommitEnabledForTests; \} \}/
   );
-  // The page names the routes only in the background-commit module and in the Commit path that uses it.
+  // The page names the routes only in the Commit path that uses them, and the transport gives them their time limits.
   const pageUses = appSources(fileURLToPath(new URL('../app', import.meta.url))).filter(source =>
     /'commit-start'|'commit-status'/.test(source)
   );
-  assert.equal(pageUses.length, 1);
+  assert.equal(pageUses.length, 2);
+  assert.equal(pageUses.filter(source => source.includes('export const quickStepTimeouts')).length, 1);
 });
 
 test('every lease check inside the background publish is OwnsLease, the real fence read', () => {
@@ -102,13 +103,23 @@ test('the background publish takes the per-system slot the HTTP workspace-publis
 test('the hand-off re-keys the held lease under the lease lock without closing its handle', () => {
   const handOff = lease.slice(
     lease.indexOf('internal bool HandOffLeaseToCommitJob'),
-    lease.indexOf('private CommitJobLeaseState EnsureCommitJobLease')
+    lease.indexOf('internal bool HandCommitJobLeaseBack')
   );
   assert.match(handOff, /lock \(LeaseLock\(systemId\)\)/);
   assert.match(handOff, /LeaseFenceCurrent\(systemId, held\)/);
   assert.match(handOff, /held\.SessionId = job\.JobId;/);
   assert.match(handOff, /InitializeLeaseFence\(systemId, held\);/);
   assert.doesNotMatch(handOff, /DisposeLease|ReleaseLease|AcquireLease|Stream\.Dispose/);
+  // BG-3: Commit Session gets the lease back the same way when the job completes.
+  const handBack = lease.slice(
+    lease.indexOf('internal bool HandCommitJobLeaseBack'),
+    lease.indexOf('internal void ReleaseAllLeasesExcept')
+  );
+  assert.match(handBack, /lock \(LeaseLock\(systemId\)\)/);
+  assert.match(handBack, /LeaseFenceCurrent\(systemId, held\)/);
+  assert.match(handBack, /held\.SessionId = toSessionId;/);
+  assert.match(handBack, /InitializeLeaseFence\(systemId, held\);/);
+  assert.doesNotMatch(handBack, /DisposeLease|ReleaseLease|AcquireLease|Stream\.Dispose/);
 });
 
 test('the publication result is saved before the finish step, and the job file is deleted last', () => {

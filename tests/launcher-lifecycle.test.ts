@@ -166,7 +166,12 @@ test('Sync confirms launcher activity before its first serialized storage reques
 test('long scans and verified updates hold the launcher and browser session active end to end', () => {
   assert.match(launcher, /\/api\/operation-active/);
   assert.match(launcher, /\/api\/operation-idle/);
-  assert.match(launcher, /activeStorageRequests > 0 \|\| longOperationActive/);
+  // The busy test lives in LifecycleBusy (PortableCommitJobTray.cs), which also counts a pending background Commit.
+  assert.match(launcher, /LifecycleBusy\(activeStorageRequests, longOperationActive, CommitJobActive\)/);
+  assert.match(
+    readSource(new URL('../portable-launcher/PortableCommitJobTray.cs', import.meta.url), 'utf8'),
+    /return activeStorageRequests > 0 \|\| longOperationActive \|\| commitJobActive;/
+  );
   assert.match(launcher, /lastLongOperationHeartbeatUtc >= TimeSpan\.FromMinutes\(5\)/);
   const apply = page.slice(page.indexOf('async function applyVerifiedSync'), page.indexOf('function resetFilters'));
   assert.match(apply, /syncInProgress\.current=true/);
@@ -175,7 +180,7 @@ test('long scans and verified updates hold the launcher and browser session acti
   assert.match(launcherSession, /setInterval\(\(\)=>void setLauncherLongOperation\(true,true\),30\*1000\)/);
   assert.match(
     storageRequest,
-    /stage==='scan'\|\|stage==='rework-retention'\|\|stage==='sync-pipeline'\|\|stage==='workspace-publish'\?4\*60\*60\*1000/
+    /stage==='scan'\|\|stage==='rework-retention'\|\|stage==='sync-pipeline'\|\|stage==='workspace-publish'\|\|(?:\/\/[^\n]*\n)?stage==='commit-start'\?4\*60\*60\*1000/
   );
 });
 
