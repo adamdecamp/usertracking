@@ -1,0 +1,384 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+// Background Commit, BG-2: the worker that runs a saved Commit job (PortableCommitJob.cs) through S1 (the lease,
+// PortableCommitJobLease.cs), S3 (publish) and S5 (finish). There is no S2 or S4 yet: the page still runs the queued
+// moves, and the audit line comes in BG-4. Nothing here is wired into the launcher's routes, the page or the tray
+// yet; RunCommitJobOnce is the step API the launcher will call.
+//
+// One run loads the job, does what is due and saves the job after every step, so a run stopped at any point resumes
+// from the job file and the publication journal. PublishWorkspace is reused as it is: a re-run after the records file
+// was committed takes its manifestAlreadyCommitted or noChanges path, or finds the records unchanged (SaveManifest
+// never rewrites the same records), so the records file is not written again; evidence already in the system folder
+// is reused, not copied twice.
+internal sealed partial class PortableStorage
+{
+    internal static readonly TimeSpan CommitJobDiskFullDelay = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan[] CommitJobRetryDelays =
+    {
+        TimeSpan.FromSeconds(30),
+        TimeSpan.FromMinutes(1),
+        TimeSpan.FromMinutes(2),
+        TimeSpan.FromMinutes(5),
+        TimeSpan.FromMinutes(10),
+        TimeSpan.FromMinutes(15),
+    };
+    private readonly object commitJobRunGate = new object();
+
+    // Called with the system id just before the publish step calls PublishWorkspace, and just before the finish step.
+    internal static Action<string> BeforeCommitJobPublishForTests { get; set; }
+    internal static Action<string> BeforeCommitJobFinishForTests { get; set; }
+
+    internal sealed class CommitJobWorkerOptions
+    {
+        // The clock for the retry schedule; tests pass a fixed one.
+        public Func<DateTime> UtcNow = () => DateTime.UtcNow;
+
+        // The wait before the next run after the given attempt, and the wait after a full disk.
+        public Func<int, TimeSpan> RetryDelay = CommitJobRetryDelay;
+        public TimeSpan DiskFullDelay = CommitJobDiskFullDelay;
+
+        // How long the publish step waits for the system's storage slot before pausing.
+        public TimeSpan SlotWait = TimeSpan.FromMinutes(2);
+
+        // Run now even if the next retry is not due yet ("Retry now").
+        public bool IgnoreRetryTime { get; set; }
+
+        // Keep the job's Full Access lease when the job finishes, instead of releasing it.
+        public bool KeepLease { get; set; }
+    }
+
+    internal enum CommitJobRunOutcome
+    {
+        NoJob,
+        NotMapped,
+        Unreadable,
+        Waiting,
+        Completed,
+        Paused,
+        Stopped,
+        NeedsReconciliation,
+        Failed,
+    }
+
+    internal sealed class CommitJobRunResult
+    {
+        public CommitJobRunOutcome Outcome;
+        public string Message = "";
+        public string NextRetryUtc = "";
+
+        // The job as last saved, or as it was when finished; null when no job could be loaded.
+        public CommitJob Job;
+    }
+
+    // 30 seconds, 1, 2, 5 and 10 minutes, then 15 minutes for every later attempt. attempt counts from 1.
+    internal static TimeSpan CommitJobRetryDelay(int attempt)
+    {
+        return CommitJobRetryDelays[Math.Max(0, Math.Min(attempt, CommitJobRetryDelays.Length) - 1)];
+    }
+
+    // Runs RunCommitJobOnce on a dedicated worker thread.
+    internal Task<CommitJobRunResult> RunCommitJobOnceAsync(string systemId, CommitJobWorkerOptions options)
+    {
+        return Task.Factory.StartNew(
+            () => RunCommitJobOnce(systemId, options),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default
+        );
+    }
+
+    // One pass over the system's job. Blocks for as long as the publish runs: call it from a worker thread, never the
+    // UI thread. A job that cannot be read is left untouched and reported. A stopped, needs-reconciliation or failed
+    // job is reported and not run again.
+    internal CommitJobRunResult RunCommitJobOnce(string systemId, CommitJobWorkerOptions options)
+    {
+        options = options ?? new CommitJobWorkerOptions();
+        ValidateSystemId(systemId);
+        lock (mapGate)
+            if (!roots.ContainsKey(systemId))
+                return CommitJobRun(CommitJobRunOutcome.NotMapped, null, "The system folder is not mapped.");
+        if (!Monitor.TryEnter(commitJobRunGate))
+            return CommitJobRun(CommitJobRunOutcome.Waiting, null, "The background Commit is already running.");
+        try
+        {
+            CommitJobLoadResult load = LoadCommitJob(systemId);
+            if (load.Status == CommitJobLoadStatus.None)
+                return CommitJobRun(CommitJobRunOutcome.NoJob, null, "");
+            if (load.Status == CommitJobLoadStatus.Unreadable)
+                return CommitJobRun(CommitJobRunOutcome.Unreadable, null, load.Reason);
+            CommitJob job = load.Job;
+            if (job.Phase == "stopped")
+                return CommitJobRun(CommitJobRunOutcome.Stopped, job, job.LastError);
+            if (job.Phase == "needs-reconciliation")
+                return CommitJobRun(CommitJobRunOutcome.NeedsReconciliation, job, job.LastError);
+            if (job.Phase == "failed")
+                return CommitJobRun(CommitJobRunOutcome.Failed, job, job.LastError);
+            if (!options.IgnoreRetryTime && !String.IsNullOrEmpty(job.NextRetryUtc))
+            {
+                DateTime due = DateTime.Parse(
+                    job.NextRetryUtc,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal
+                );
+                if (due > options.UtcNow())
+                    return CommitJobRun(CommitJobRunOutcome.Waiting, job, job.LastError);
+            }
+            try
+            {
+                if (!job.ManifestCommitted)
+                {
+                    job.Phase = "lease";
+                    SaveCommitJob(job);
+                    string reason;
+                    CommitJobLeaseState lease = EnsureCommitJobLease(job, out reason);
+                    if (lease == CommitJobLeaseState.Lost)
+                        return EndCommitJob(job, "stopped", CommitJobRunOutcome.Stopped, reason);
+                    if (lease == CommitJobLeaseState.Unknown)
+                        return PauseCommitJob(job, options, reason, false);
+                    PublishCommitJob(job, options);
+                }
+                FinishCommitJob(job, options);
+                return CommitJobRun(CommitJobRunOutcome.Completed, job, "");
+            }
+            catch (Exception error)
+            {
+                return CommitJobFailure(job, options, error);
+            }
+        }
+        finally
+        {
+            Monitor.Exit(commitJobRunGate);
+        }
+    }
+
+    // S3. Takes the system's storage slot (PortableStorageQueue.cs), the one the HTTP workspace-publish takes, so the
+    // local preparation and save inside PublishWorkspace never race an HTTP mutation. Every lease check inside
+    // PublishWorkspace is OwnsLease, a real fence read. The result is saved before anything else happens.
+    private void PublishCommitJob(CommitJob job, CommitJobWorkerOptions options)
+    {
+        string systemId = job.SystemId;
+        SemaphoreSlim slot = StorageQueue(systemId);
+        if (!slot.Wait(options.SlotWait))
+        {
+            string active = ActiveStorageOperation(systemId);
+            throw new TimeoutException(
+                "This information system is busy completing "
+                    + (String.IsNullOrWhiteSpace(active) ? "another verified operation" : active)
+                    + "; the background Commit will retry."
+            );
+        }
+        SetActiveStorageOperation(systemId, "background commit");
+        try
+        {
+            job.Phase = "publish";
+            SaveCommitJob(job);
+            if (BeforeCommitJobPublishForTests != null)
+                BeforeCommitJobPublishForTests(systemId);
+            string response = PublishWorkspace(systemId, job.Envelope, () => OwnsLease(systemId, job.JobId));
+            Dictionary<string, object> result = ObjectDictionary(json.DeserializeObject(response));
+            string manifestHash = Convert.ToString(
+                result.ContainsKey("manifestSha256") ? result["manifestSha256"] : null,
+                CultureInfo.InvariantCulture
+            );
+            if (!IsSha256(manifestHash))
+            {
+                string sharedManifest = SystemFile(Root(systemId), ManifestFilename);
+                manifestHash = File.Exists(sharedManifest)
+                    ? ReadManifestChecksumHash(sharedManifest, false)
+                    : AbsentSharedManifestHash;
+            }
+            job.S3Result = new CommitJobS3Result
+            {
+                PublishedFiles = CommitJobCount(result, "publishedFiles"),
+                CompletedFiles = CommitJobCount(result, "completedFiles"),
+                Warnings = BoundCommitJobWarnings(
+                    (
+                        result.ContainsKey("completionErrors") ? ObjectArray(result["completionErrors"]) : new object[0]
+                    ).Select(item => Convert.ToString(item, CultureInfo.InvariantCulture))
+                ),
+                FinalManifestSha256 = manifestHash.ToLowerInvariant(),
+            };
+            job.ManifestCommitted = true;
+            job.Attempt = 0;
+            job.NextRetryUtc = "";
+            job.LastError = "";
+            SaveCommitJob(job);
+        }
+        finally
+        {
+            ClearActiveStorageOperation(systemId);
+            slot.Release();
+        }
+    }
+
+    private static int CommitJobCount(Dictionary<string, object> result, string key)
+    {
+        object value;
+        return result.TryGetValue(key, out value) && value != null
+            ? Convert.ToInt32(value, CultureInfo.InvariantCulture)
+            : 0;
+    }
+
+    // S5. Each part can run again: releasing a lease the job no longer holds and flushing no backups do nothing. The
+    // job file is deleted last, so a stop before that repeats only this step.
+    private void FinishCommitJob(CommitJob job, CommitJobWorkerOptions options)
+    {
+        if (job.Phase != "marker-clear-pending")
+        {
+            job.Phase = "marker-clear-pending";
+            job.NextRetryUtc = "";
+            SaveCommitJob(job);
+        }
+        if (BeforeCommitJobFinishForTests != null)
+            BeforeCommitJobFinishForTests(job.SystemId);
+        if (!options.KeepLease)
+            ReleaseLease(job.SystemId, job.JobId);
+        FinalizePendingBackups();
+        DeleteCommitJob(job.SystemId);
+    }
+
+    // Sorts a failure into the retry table. A lost lease is checked again so that only a certain loss stops the job;
+    // a changed records file needs reconciliation; a full disk or any other file, network or busy error pauses. An
+    // evidence file that failed validation or SHA-256 verification pauses until the job has made as many attempts as
+    // the retry table has steps (every pause since the last publish counts), then fails the job. Any other error
+    // fails the job, unless the records file may already hold the job's records: then the job pauses, and its next
+    // run takes PublishWorkspace's already-committed path or goes on to the finish step. A stopped,
+    // needs-reconciliation or failed job is kept, not deleted.
+    private CommitJobRunResult CommitJobFailure(CommitJob job, CommitJobWorkerOptions options, Exception error)
+    {
+        string message = CleanLine(error.Message, 1000);
+        if (error is PublicationLeaseLostException)
+        {
+            string reason;
+            CommitJobLeaseState state = CommitJobLeaseAfterStop(job, out reason);
+            return state == CommitJobLeaseState.Lost
+                ? EndCommitJob(job, "stopped", CommitJobRunOutcome.Stopped, message + " " + reason)
+                : PauseCommitJob(job, options, message + " " + reason, false);
+        }
+        if (IsPublicationBaseMoved(error))
+            return EndCommitJob(job, "needs-reconciliation", CommitJobRunOutcome.NeedsReconciliation, message);
+        if (IsDiskFull(error))
+            return PauseCommitJob(job, options, message, true);
+        if (IsPublicationEvidenceUnverified(error) && job.Attempt + 1 >= CommitJobRetryDelays.Length)
+            return EndCommitJob(job, "failed", CommitJobRunOutcome.Failed, message);
+        if (error is IOException || error is UnauthorizedAccessException || error is TimeoutException)
+            return PauseCommitJob(job, options, message, false);
+        if (CommitJobRecordsMayBeCommitted(job))
+            return PauseCommitJob(job, options, message, false);
+        return EndCommitJob(job, "failed", CommitJobRunOutcome.Failed, message);
+    }
+
+    // True when the job's records may already be in the system folder: the job saved its publish result, the
+    // publication journal reached manifest-committed, or the records file's state hash is the job's or the journal's
+    // target. Also true when this cannot be told (the records file or the journal could not be read), so that an
+    // unknown never ends a job whose records were published.
+    private bool CommitJobRecordsMayBeCommitted(CommitJob job)
+    {
+        if (job.ManifestCommitted)
+            return true;
+        try
+        {
+            string journalPath = LocalWorkspacePublicationPath(LocalWorkspaceRoot(job.SystemId)),
+                journalPhase = "",
+                journalTarget = "";
+            if (File.Exists(journalPath))
+            {
+                Dictionary<string, object> journal = ObjectDictionary(
+                    json.DeserializeObject(ReadProtectedLocalJson(journalPath, "workspace-publication", JournalLimit))
+                );
+                journalPhase = Convert.ToString(journal["phase"], CultureInfo.InvariantCulture);
+                journalTarget = Convert.ToString(journal["targetStateHash"], CultureInfo.InvariantCulture);
+            }
+            if (journalPhase == "manifest-committed")
+                return true;
+            string shared = ReadManifest(job.SystemId);
+            if (shared == null)
+                return false;
+            string sharedHash = StateHash(ValidateDatabase(shared));
+            return String.Equals(sharedHash, job.RequestedStateHash, StringComparison.OrdinalIgnoreCase)
+                || String.Equals(sharedHash, journalTarget, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private static bool IsDiskFull(Exception error)
+    {
+        for (Exception current = error; current != null; current = current.InnerException)
+        {
+            // ERROR_DISK_FULL (112) and ERROR_HANDLE_DISK_FULL (39).
+            int code = current.HResult & 0xFFFF;
+            if (current is IOException && (code == 112 || code == 39))
+                return true;
+        }
+        return false;
+    }
+
+    // Keeps the lease and schedules the next run: by default the retry table, or 15 minutes when the disk is full.
+    private CommitJobRunResult PauseCommitJob(
+        CommitJob job,
+        CommitJobWorkerOptions options,
+        string message,
+        bool diskFull
+    )
+    {
+        job.Attempt = job.Attempt + 1;
+        TimeSpan delay = diskFull ? options.DiskFullDelay : options.RetryDelay(job.Attempt);
+        job.NextRetryUtc = options.UtcNow().Add(delay).ToString("o", CultureInfo.InvariantCulture);
+        job.Phase = "paused";
+        job.LastError = (diskFull ? "Not enough disk space. " : "") + message;
+        return SaveCommitJobOutcome(job, CommitJobRunOutcome.Paused);
+    }
+
+    // A terminal phase for automation. The job is kept for the operator, and its lease is released so the next
+    // interactive Full Access can reconcile.
+    private CommitJobRunResult EndCommitJob(CommitJob job, string phase, CommitJobRunOutcome outcome, string message)
+    {
+        job.Phase = phase;
+        job.NextRetryUtc = "";
+        job.LastError = message;
+        CommitJobRunResult result = SaveCommitJobOutcome(job, outcome);
+        try
+        {
+            ReleaseLease(job.SystemId, job.JobId);
+        }
+        catch { }
+        return result;
+    }
+
+    private CommitJobRunResult SaveCommitJobOutcome(CommitJob job, CommitJobRunOutcome outcome)
+    {
+        try
+        {
+            SaveCommitJob(job);
+            return CommitJobRun(outcome, job, job.LastError);
+        }
+        catch (Exception error)
+        {
+            return CommitJobRun(
+                outcome,
+                job,
+                job.LastError + " The job file could not be updated: " + CleanLine(error.Message, 300)
+            );
+        }
+    }
+
+    private static CommitJobRunResult CommitJobRun(CommitJobRunOutcome outcome, CommitJob job, string message)
+    {
+        return new CommitJobRunResult
+        {
+            Outcome = outcome,
+            Job = job,
+            Message = message ?? "",
+            NextRetryUtc = job == null ? "" : job.NextRetryUtc ?? "",
+        };
+    }
+}

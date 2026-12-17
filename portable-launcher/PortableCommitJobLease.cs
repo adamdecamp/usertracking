@@ -1,0 +1,292 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+// Background Commit, BG-2: creating a job and step S1, the Full Access lease (PortableCommitJobWorker.cs runs the
+// steps). Nothing here is wired into the launcher's routes, the page or the tray yet.
+//
+// Hand-off: the page's lease becomes the job's lease without closing the FileShare.None lock handle, so no other
+// session can take Full Access in between. Resume: when this launcher no longer holds the lease (it restarted, or the
+// lease was released), the job takes it again under its own session id only if the fence in the system folder still
+// names the job; any other name means someone else had Full Access since, and the job stops.
+internal sealed partial class PortableStorage
+{
+    internal enum CommitJobLeaseState
+    {
+        // The fence in the system folder names the job's lease.
+        Owned,
+
+        // Certain: another session holds or held Full Access since the job took it.
+        Lost,
+
+        // The fence or the lock could not be read or opened right now; try again later.
+        Unknown,
+    }
+
+    // S0's record: a new job for the {database, csv} request, saved in phase "accepted". The caller hands the lease
+    // over next (HandOffLeaseToCommitJob).
+    internal CommitJob CreateCommitJob(string systemId, byte[] envelope)
+    {
+        ValidateCommitJobEnvelope(envelope);
+        Dictionary<string, object> database = ObjectDictionary(
+            ObjectDictionary(json.DeserializeObject(new UTF8Encoding(false, true).GetString(envelope)))["database"]
+        );
+        LocalWorkspaceState state = ReadLocalWorkspaceState(LocalWorkspaceRoot(systemId));
+        string now = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+        var job = new CommitJob
+        {
+            JobId = Guid.NewGuid().ToString("N"),
+            SystemId = systemId,
+            MappedPath = Root(systemId),
+            Actor = actor,
+            Computer = Environment.MachineName,
+            CreatedUtc = now,
+            StartedUtc = now,
+            RequestedStateHash = StateHash(database),
+            BaseSharedSha256 = state != null && IsSha256(state.BaseSharedSha256) ? state.BaseSharedSha256 : "",
+            Envelope = envelope,
+        };
+        SaveCommitJob(job);
+        return job;
+    }
+
+    // S1 hand-off. Under the lease lock, and only while the page's lease is current (a real fence read), the held
+    // lease is re-keyed to the job: the fence is rewritten naming the job with the next generation, and the lock
+    // handle stays open throughout. The job then records the generation and moves to phase "lease". False when the
+    // page does not hold a current lease or the fence could not be rewritten; the page keeps its lease if the fence
+    // was not changed, and if it was, the page's next fenced check fails closed. If saving the job afterwards throws,
+    // the lease stays with the job, and the worker's next run reads the generation from the held lease.
+    internal bool HandOffLeaseToCommitJob(string systemId, string fromSessionId, CommitJob job)
+    {
+        ValidateSessionId(fromSessionId);
+        lock (LeaseLock(systemId))
+        {
+            HeldLease held;
+            lock (mapGate)
+                heldLeases.TryGetValue(systemId, out held);
+            if (
+                held == null
+                || !String.Equals(held.SessionId, fromSessionId, StringComparison.Ordinal)
+                || !LeaseFenceCurrent(systemId, held)
+            )
+                return false;
+            long previousGeneration = held.Generation;
+            lock (mapGate)
+                held.SessionId = job.JobId;
+            try
+            {
+                InitializeLeaseFence(systemId, held);
+                WriteLeaseMetadata(held, false);
+            }
+            catch
+            {
+                lock (mapGate)
+                {
+                    held.SessionId = fromSessionId;
+                    held.Generation = previousGeneration;
+                }
+                return false;
+            }
+            job.FenceGeneration = held.Generation;
+            job.Phase = "lease";
+            SaveCommitJob(job);
+            return true;
+        }
+    }
+
+    // S1 for a run of the worker. A lease this launcher holds for the job is checked with a real fence read. When it
+    // holds none, the fence must still name the job; the job then acquires the lease again (a fresh generation) and
+    // checks that nobody acquired in between. job.FenceGeneration is set to the generation in force.
+    private CommitJobLeaseState EnsureCommitJobLease(CommitJob job, out string reason)
+    {
+        string systemId = job.SystemId;
+        lock (LeaseLock(systemId))
+        {
+            HeldLease held;
+            lock (mapGate)
+                heldLeases.TryGetValue(systemId, out held);
+            if (held != null)
+            {
+                CommitJobLeaseState state = HeldCommitJobLeaseState(job, held, out reason);
+                if (state == CommitJobLeaseState.Owned)
+                    job.FenceGeneration = held.Generation;
+                return state;
+            }
+            string owner;
+            long generation;
+            if (!TryReadLeaseFenceOwner(systemId, out owner, out generation))
+            {
+                reason = "The Full Access record in the system folder could not be read.";
+                return CommitJobLeaseState.Unknown;
+            }
+            if (!String.Equals(owner, job.JobId, StringComparison.Ordinal))
+            {
+                reason = "Another Full Access session took the system folder after this Commit paused.";
+                return CommitJobLeaseState.Lost;
+            }
+            // AcquireLease takes the same lease lock again; the lock is re-entrant on this thread.
+            if (!AcquireLease(systemId, job.JobId))
+            {
+                reason = "The Full Access lock in the system folder could not be opened.";
+                return CommitJobLeaseState.Unknown;
+            }
+            lock (mapGate)
+                heldLeases.TryGetValue(systemId, out held);
+            if (held == null || held.Generation != generation + 1)
+            {
+                // The fence moved between the read above and the acquire.
+                ReleaseLease(systemId, job.JobId);
+                reason = "Another Full Access session took the system folder while this Commit resumed.";
+                return CommitJobLeaseState.Lost;
+            }
+            job.FenceGeneration = held.Generation;
+            reason = "";
+            return CommitJobLeaseState.Owned;
+        }
+    }
+
+    // After the publish step stopped on a failed lease check: Lost only when the fence certainly names someone else;
+    // a fence that cannot be read is Unknown. Never acquires.
+    private CommitJobLeaseState CommitJobLeaseAfterStop(CommitJob job, out string reason)
+    {
+        string systemId = job.SystemId;
+        lock (LeaseLock(systemId))
+        {
+            HeldLease held;
+            lock (mapGate)
+                heldLeases.TryGetValue(systemId, out held);
+            if (held != null)
+                return HeldCommitJobLeaseState(job, held, out reason);
+            string owner;
+            long generation;
+            if (TryReadLeaseFenceOwner(systemId, out owner, out generation))
+            {
+                if (!String.Equals(owner, job.JobId, StringComparison.Ordinal))
+                {
+                    reason = "Another Full Access session took the system folder during this Commit.";
+                    return CommitJobLeaseState.Lost;
+                }
+                reason = "This launcher no longer holds the Full Access lock; the next run takes it again.";
+                return CommitJobLeaseState.Unknown;
+            }
+            reason = "The Full Access record in the system folder could not be read.";
+            return CommitJobLeaseState.Unknown;
+        }
+    }
+
+    // Call under LeaseLock. The same fence read OwnsLease makes, keeping Lost apart from Unknown.
+    private CommitJobLeaseState HeldCommitJobLeaseState(CommitJob job, HeldLease held, out string reason)
+    {
+        if (!String.Equals(held.SessionId, job.JobId, StringComparison.Ordinal))
+        {
+            reason = "Another session in this launcher holds Full Access for the system folder.";
+            return CommitJobLeaseState.Lost;
+        }
+        string fenceReason;
+        long readStart = Stopwatch.GetTimestamp();
+        LeaseFenceState state = ReadLeaseFence(job.SystemId, held, true, out fenceReason);
+        RecordFullAccessWatch(held, state, fenceReason, readStart);
+        reason =
+            state == LeaseFenceState.Current ? ""
+            : state == LeaseFenceState.Lost ? "The Full Access lease was lost (" + fenceReason + ")."
+            : "The Full Access record in the system folder could not be checked (" + fenceReason + ").";
+        return state == LeaseFenceState.Current ? CommitJobLeaseState.Owned
+            : state == LeaseFenceState.Lost ? CommitJobLeaseState.Lost
+            : CommitJobLeaseState.Unknown;
+    }
+
+    private const string PublicationBaseMovedKey = "raptor-publication-base-moved";
+
+    // The error PublishWorkspace throws when the records file in the system folder changed since the local copy was
+    // taken: still an InvalidDataException for the HTTP route, marked so the worker can tell it apart.
+    private static InvalidDataException PublicationBaseMoved(string message)
+    {
+        var error = new InvalidDataException(message);
+        error.Data[PublicationBaseMovedKey] = true;
+        return error;
+    }
+
+    private static bool IsPublicationBaseMoved(Exception error)
+    {
+        return error is InvalidDataException && error.Data.Contains(PublicationBaseMovedKey);
+    }
+
+    private const string PublicationUnverifiedKey = "raptor-publication-unverified";
+
+    // The IOException TransferPublicationEvidence throws when the copy in the system folder does not match its SHA-256,
+    // marked so the evidence failure built from it can be told apart from a file or network error.
+    private static IOException PublicationVerificationFailed(string message)
+    {
+        var error = new IOException(message);
+        error.Data[PublicationUnverifiedKey] = true;
+        return error;
+    }
+
+    // The IOException PublishWorkspace throws after the evidence loop when some files failed. Its inner exception is
+    // the first per-file error that was a full disk, or else the first per-file error, so IsDiskFull sees a full disk.
+    // It is marked unverified when any file failed validation (InvalidDataException) or SHA-256 verification.
+    private static IOException PublicationEvidenceFailed(string message, List<Exception> errors)
+    {
+        Exception inner = errors.FirstOrDefault(IsDiskFull) ?? errors.FirstOrDefault();
+        var error = new IOException(message, inner);
+        if (
+            errors.Any(item =>
+                (item is InvalidDataException && !IsPublicationBaseMoved(item))
+                || item.Data.Contains(PublicationUnverifiedKey)
+            )
+        )
+            error.Data[PublicationUnverifiedKey] = true;
+        return error;
+    }
+
+    private static bool IsPublicationEvidenceUnverified(Exception error)
+    {
+        return error.Data.Contains(PublicationUnverifiedKey);
+    }
+
+    // Reads who the fence names without holding the lease. False when the fence is missing or cannot be read or parsed.
+    private bool TryReadLeaseFenceOwner(string systemId, out string sessionId, out long generation)
+    {
+        sessionId = null;
+        generation = 0;
+        try
+        {
+            string path = LeaseFencePath(systemId);
+            ShareTouchProbe.Record("fence-read", path);
+            if (!File.Exists(path))
+                return false;
+            Dictionary<string, object> current = ObjectDictionary(
+                json.DeserializeObject(ReadText(path, LeaseFenceLimit))
+            );
+            if (
+                Convert.ToInt32(current["version"], CultureInfo.InvariantCulture) != LeaseFenceVersion
+                || !Int64.TryParse(
+                    Convert.ToString(current["generation"], CultureInfo.InvariantCulture),
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out generation
+                )
+            )
+                return false;
+            sessionId = Convert.ToString(current["sessionId"], CultureInfo.InvariantCulture);
+            return !String.IsNullOrEmpty(sessionId);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+}
+
+// Thrown by PublishWorkspace when its leaseHeld check answers false. Nothing more is written to the system folder.
+internal sealed class PublicationLeaseLostException : InvalidOperationException
+{
+    public PublicationLeaseLostException()
+        : base(
+            "The Full Access lease could not be confirmed, so Commit stopped before writing more to the system folder. The local copy was kept."
+        ) { }
+}

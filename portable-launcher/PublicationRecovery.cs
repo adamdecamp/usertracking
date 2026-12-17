@@ -168,7 +168,7 @@ internal sealed partial class PortableStorage
             }
         }
         if (!String.Equals(hashCache.Container(item.Destination), item.Sha256, StringComparison.OrdinalIgnoreCase))
-            throw new IOException(
+            throw PublicationVerificationFailed(
                 "An evidence copy in the system folder failed SHA-256 verification after transfer. The records file was not changed."
             );
         return transferred;

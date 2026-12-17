@@ -36,6 +36,9 @@ internal sealed partial class PortableStorage
         "audit",
         "marker-clear-pending",
         "paused",
+        // The lease was lost or the fence moved, so the worker stopped writing to the system folder; it does not
+        // retry on its own (PortableCommitJobWorker.cs).
+        "stopped",
         "needs-reconciliation",
         "failed",
     };

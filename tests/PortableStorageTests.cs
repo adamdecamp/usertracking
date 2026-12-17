@@ -8654,6 +8654,17 @@ internal static partial class PortableStorageTests
         RunCommitJobRecord(Path.GetDirectoryName(root));
         RunCommitJobBounds(Path.GetDirectoryName(root));
         RunCommitJobDeniedAndHeld(Path.GetDirectoryName(root));
+        RunCommitJobRetrySchedule();
+        RunCommitJobHandOff(Path.GetDirectoryName(root));
+        RunCommitJobResumeEachPhase(Path.GetDirectoryName(root));
+        RunCommitJobLeaseLostMidCopy(Path.GetDirectoryName(root));
+        RunCommitJobFenceMovedWhilePaused(Path.GetDirectoryName(root));
+        RunCommitJobPausesAndResumes(Path.GetDirectoryName(root));
+        RunCommitJobKeepsStoredResult(Path.GetDirectoryName(root));
+        RunCommitJobResumeMidCopy(Path.GetDirectoryName(root));
+        RunCommitJobResumesAfterManifestError(Path.GetDirectoryName(root));
+        RunCommitJobEvidenceFailures(Path.GetDirectoryName(root));
+        RunCommitJobTerminalOutcomes(Path.GetDirectoryName(root));
         RunAuditNewestFileCheckpoint(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
         RunNewSaarsFolder(Path.GetDirectoryName(root));
@@ -14217,6 +14228,978 @@ internal static partial class PortableStorageTests
                 "A job file released during the retries is replaced whole."
             );
             storage.DeleteCommitJob(systemId);
+        }
+    }
+
+    // Background Commit, BG-2: the worker (PortableCommitJobWorker.cs) and the lease hand-off
+    // (PortableCommitJobLease.cs), driven step by step without the tray.
+    private sealed class CommitJobFixture
+    {
+        public string SystemId;
+        public string Shared;
+        public string Cache;
+        public byte[] Request;
+        public string[] Filenames;
+    }
+
+    private const string CommitJobPageSession = "commit-job-page-session";
+
+    private static readonly DateTime CommitJobClock = new DateTime(2026, 12, 17, 14, 0, 0, DateTimeKind.Utc);
+
+    private static PortableStorage.CommitJobWorkerOptions CommitJobOptions(DateTime now)
+    {
+        return new PortableStorage.CommitJobWorkerOptions { UtcNow = () => now, SlotWait = TimeSpan.FromSeconds(5) };
+    }
+
+    // A system with committed records and two evidence ZIPs waiting in the local copy, in Full Access for the page.
+    private static CommitJobFixture NewCommitJobFixture(string parent, string systemId, out PortableStorage storage)
+    {
+        var fixture = new CommitJobFixture
+        {
+            SystemId = systemId,
+            Shared = Path.Combine(parent, systemId + "-share"),
+            Cache = Path.Combine(parent, systemId, "mappings.json"),
+            Filenames = new[]
+            {
+                "Shaw_Vivian_(GOV)_GEN_SAAR_25SEP2026.pdf.zip",
+                "Shaw_Vivian_(GOV)_GEN_SAAR_26SEP2026.pdf.zip",
+            },
+        };
+        Directory.CreateDirectory(fixture.Shared);
+        storage = new PortableStorage("DOMAIN\\" + systemId, fixture.Cache);
+        Assert(
+            storage.MapForFullSession(systemId, fixture.Shared, CommitJobPageSession),
+            "The page session takes Full Access."
+        );
+        var database = (Dictionary<string, object>)Json.DeserializeObject(Database(systemId + "@example.test"));
+        storage.PublishWorkspace(
+            systemId,
+            Encoding.UTF8.GetBytes(
+                Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "initial" } })
+            )
+        );
+        var artifacts = new List<object>();
+        for (int index = 0; index < fixture.Filenames.Length; index++)
+        {
+            string filename = fixture.Filenames[index];
+            byte[] pdf = Encoding.ASCII.GetBytes(
+                "%PDF-1.4\n% background commit evidence "
+                    + index.ToString(CultureInfo.InvariantCulture)
+                    + "\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+            );
+            byte[] zip = TimestampedEvidenceZip(filename.Substring(0, filename.Length - 4), pdf, 25 + index);
+            storage.StoreEvidence(systemId, "GOV", "SAAR", filename, zip);
+            artifacts.Add(
+                new Dictionary<string, object>
+                {
+                    { "kind", "SAAR" },
+                    { "filename", filename },
+                    { "path", "Organizations/GOV/GOV SAAR/" + filename },
+                    { "sha256", Sha256(zip) },
+                }
+            );
+        }
+        ((Dictionary<string, object>)((object[])database["users"])[0])["artifacts"] = artifacts.ToArray();
+        string csv = String.Join("\n", fixture.Filenames.Select(name => PublicationCsv("GOV", name)));
+        fixture.Request = Encoding.UTF8.GetBytes(
+            Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", csv } })
+        );
+        return fixture;
+    }
+
+    // S0 and the S1 hand-off, as the commit-start route will run them.
+    private static PortableStorage.CommitJob StartCommitJob(PortableStorage storage, CommitJobFixture fixture)
+    {
+        PortableStorage.CommitJob job = storage.CreateCommitJob(fixture.SystemId, fixture.Request);
+        Assert(
+            storage.HandOffLeaseToCommitJob(fixture.SystemId, CommitJobPageSession, job),
+            "The page's lease is handed to the job."
+        );
+        return job;
+    }
+
+    private static string CommitJobManifestHash(CommitJobFixture fixture)
+    {
+        return Sha256(
+            File.ReadAllBytes(Path.Combine(fixture.Shared, "System", "information-system-user-tracker.json"))
+        );
+    }
+
+    private static string[] CommitJobSharedZips(CommitJobFixture fixture)
+    {
+        string directory = Path.Combine(fixture.Shared, "Organizations");
+        return Directory.Exists(directory)
+            ? Directory.GetFiles(directory, "*.zip", SearchOption.AllDirectories)
+            : new string[0];
+    }
+
+    // What a Read-Only operator with their own local copy reads from the system folder.
+    private static bool ReadOnlySeesCommit(CommitJobFixture fixture)
+    {
+        string cache = Path.Combine(
+            Path.GetDirectoryName(Path.GetDirectoryName(fixture.Cache)),
+            fixture.SystemId + "-reader-" + Guid.NewGuid().ToString("N").Substring(0, 8),
+            "mappings.json"
+        );
+        using (var reader = new PortableStorage("DOMAIN\\reader", cache))
+        {
+            reader.MapReadOnly(fixture.SystemId, fixture.Shared);
+            string manifest = reader.ReadManifest(fixture.SystemId);
+            return fixture.Filenames.All(name => manifest.Contains(name));
+        }
+    }
+
+    // Another workstation takes Full Access: the fence names its session with the next generation.
+    private static void MoveCommitJobFence(CommitJobFixture fixture)
+    {
+        string path = Path.Combine(fixture.Shared, "System", "exclusive-editor-fence.json");
+        var fence = (Dictionary<string, object>)Json.DeserializeObject(File.ReadAllText(path));
+        File.WriteAllText(
+            path,
+            Json.Serialize(
+                new Dictionary<string, object>
+                {
+                    { "version", 1 },
+                    { "generation", Convert.ToInt64(fence["generation"]) + 1 },
+                    { "sessionId", "other-workstation-session" },
+                    { "actor", "DOMAIN\\other" },
+                    { "computer", "WORKSTATION-02" },
+                    { "createdAtUtc", DateTime.UtcNow.ToString("o") },
+                }
+            )
+        );
+    }
+
+    private static Dictionary<string, object> CommitJobFence(CommitJobFixture fixture)
+    {
+        return (Dictionary<string, object>)
+            Json.DeserializeObject(
+                File.ReadAllText(Path.Combine(fixture.Shared, "System", "exclusive-editor-fence.json"))
+            );
+    }
+
+    private static void RunCommitJobRetrySchedule()
+    {
+        Assert(
+            new[] { 1, 2, 3, 4, 5, 6, 7, 50 }
+                .Select(PortableStorage.CommitJobRetryDelay)
+                .SequenceEqual(new[] { 0.5, 1, 2, 5, 10, 15, 15, 15 }.Select(minutes => TimeSpan.FromMinutes(minutes)))
+                && PortableStorage.CommitJobDiskFullDelay == TimeSpan.FromMinutes(15),
+            "The background Commit retries after 30 seconds, 1, 2, 5 and 10 minutes, then every 15 minutes."
+        );
+    }
+
+    private static void RunCommitJobHandOff(string parent)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-handoff", out storage);
+        using (storage)
+        using (var other = new PortableStorage("DOMAIN\\other", Path.Combine(parent, "commit-job-other", "m.json")))
+        {
+            other.Map(fixture.SystemId, fixture.Shared);
+            FieldInfo heldField = typeof(PortableStorage).GetField(
+                "heldLeases",
+                BindingFlags.Instance | BindingFlags.NonPublic
+            );
+            Func<FileStream> heldStream = () =>
+            {
+                object held = ((System.Collections.IDictionary)heldField.GetValue(storage))[fixture.SystemId];
+                return (FileStream)held.GetType().GetField("Stream").GetValue(held);
+            };
+            FileStream before = heldStream();
+            long generationBefore = Convert.ToInt64(CommitJobFence(fixture)["generation"]);
+            PortableStorage.CommitJob job = storage.CreateCommitJob(fixture.SystemId, fixture.Request);
+            Assert(
+                job.Phase == "accepted" && storage.LoadCommitJob(fixture.SystemId).Job.JobId == job.JobId,
+                "S0 saves the job before the lease is handed over."
+            );
+            // A second session keeps trying to take Full Access throughout the hand-off.
+            bool racing = true,
+                racerAcquired = false;
+            int racerAttempts = 0;
+            var racer = new Thread(() =>
+            {
+                while (Volatile.Read(ref racing))
+                {
+                    racerAttempts++;
+                    if (other.AcquireLease(fixture.SystemId, "racing-session"))
+                    {
+                        racerAcquired = true;
+                        other.ReleaseLease(fixture.SystemId, "racing-session");
+                    }
+                }
+            });
+            racer.Start();
+            Thread.Sleep(100);
+            bool handed = storage.HandOffLeaseToCommitJob(fixture.SystemId, CommitJobPageSession, job);
+            Thread.Sleep(100);
+            Volatile.Write(ref racing, false);
+            racer.Join();
+            Dictionary<string, object> fence = CommitJobFence(fixture);
+            Assert(
+                handed && !racerAcquired && racerAttempts > 0,
+                "No other session can take Full Access while the lease is handed to the job."
+            );
+            Assert(
+                Object.ReferenceEquals(before, heldStream()) && heldStream().CanWrite,
+                "The hand-off keeps the same open lock handle, so there is no gap."
+            );
+            Assert(
+                Convert.ToString(fence["sessionId"]) == job.JobId
+                    && Convert.ToInt64(fence["generation"]) == generationBefore + 1
+                    && job.FenceGeneration == generationBefore + 1
+                    && storage.LoadCommitJob(fixture.SystemId).Job.FenceGeneration == job.FenceGeneration
+                    && storage.LoadCommitJob(fixture.SystemId).Job.Phase == "lease",
+                "The fence names the job with the next generation, and the job records it."
+            );
+            Assert(
+                storage.OwnsLease(fixture.SystemId, job.JobId)
+                    && !storage.RenewLease(fixture.SystemId, CommitJobPageSession)
+                    && !storage.OwnsLease(fixture.SystemId, CommitJobPageSession)
+                    && !storage.HandOffLeaseToCommitJob(fixture.SystemId, CommitJobPageSession, job),
+                "After the hand-off the job owns the lease and the page session no longer does."
+            );
+            PortableStorage.CommitJobWorkerOptions keep = CommitJobOptions(CommitJobClock);
+            keep.KeepLease = true;
+            PortableStorage.CommitJobRunResult run = storage.RunCommitJobOnce(fixture.SystemId, keep);
+            Assert(
+                run.Outcome == PortableStorage.CommitJobRunOutcome.Completed
+                    && storage.LoadCommitJob(fixture.SystemId).Status == PortableStorage.CommitJobLoadStatus.None
+                    && run.Job.ManifestCommitted
+                    && run.Job.S3Result.PublishedFiles == 2
+                    && run.Job.S3Result.FinalManifestSha256 == CommitJobManifestHash(fixture)
+                    && ReadOnlySeesCommit(fixture),
+                "The handed-off job publishes, stores its result and deletes its job file. " + run.Message
+            );
+            Assert(
+                storage.OwnsLease(fixture.SystemId, job.JobId)
+                    && !other.AcquireLease(fixture.SystemId, "after-session"),
+                "A job asked to keep the lease finishes still holding it."
+            );
+            storage.ReleaseLease(fixture.SystemId, job.JobId);
+            Assert(
+                other.AcquireLease(fixture.SystemId, "after-session"),
+                "Once released, another session can take Full Access."
+            );
+            other.ReleaseLease(fixture.SystemId, "after-session");
+        }
+    }
+
+    // Interrupted at each publication journal phase, then resumed by a restarted launcher.
+    // An interruption injected after each journal phase. "publication-evidence-copy" is injected inside the per-file
+    // try, so it acts as a failure of the first file after its copy: the loop goes on with the second file and the
+    // evidence failure stops the publish afterwards, with both ZIPs copied. RunCommitJobResumeMidCopy covers a crash
+    // between the copies.
+    private static void RunCommitJobResumeEachPhase(string parent)
+    {
+        string[] phases =
+        {
+            "publication-prepared",
+            "publication-evidence-copy",
+            "publication-evidence-verified",
+            "publication-manifest-committed",
+            "publication-local-finalize",
+        };
+        for (int index = 0; index < phases.Length; index++)
+        {
+            string phase = phases[index];
+            bool manifestWritten = index >= 3;
+            PortableStorage storage;
+            CommitJobFixture fixture = NewCommitJobFixture(
+                parent,
+                "commit-job-resume-" + index.ToString(CultureInfo.InvariantCulture),
+                out storage
+            );
+            string before = CommitJobManifestHash(fixture),
+                interrupted;
+            using (storage)
+            {
+                StartCommitJob(storage, fixture);
+                PortableStorage.FailAfterStageForTests = phase;
+                PortableStorage.CommitJobRunResult paused;
+                try
+                {
+                    paused = storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock));
+                }
+                finally
+                {
+                    PortableStorage.FailAfterStageForTests = null;
+                }
+                interrupted = CommitJobManifestHash(fixture);
+                Assert(
+                    paused.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                        && paused.Job.Phase == "paused"
+                        && paused.Job.Attempt == 1
+                        && paused.Job.LastError.Contains("Injected interruption")
+                        && !paused.Job.ManifestCommitted
+                        && paused.NextRetryUtc == CommitJobClock.AddSeconds(30).ToString("o"),
+                    phase + ": an interruption pauses the job and schedules the first retry."
+                );
+                Assert(
+                    (interrupted != before) == manifestWritten && ReadOnlySeesCommit(fixture) == manifestWritten,
+                    phase + ": Read-Only reads the old records until the records file is committed."
+                );
+                Assert(
+                    CommitJobSharedZips(fixture).Length == (index == 0 ? 0 : 2),
+                    phase + ": the evidence copied before the publish stopped is in the system folder."
+                );
+                Assert(
+                    storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock.AddSeconds(10))).Outcome
+                        == PortableStorage.CommitJobRunOutcome.Waiting,
+                    phase + ": a run before the retry is due waits."
+                );
+            }
+            // The launcher restarts: disposing it closed the lock, and the job resumes under its own session.
+            using (var restarted = new PortableStorage("DOMAIN\\" + fixture.SystemId, fixture.Cache))
+            {
+                restarted.Map(fixture.SystemId, fixture.Shared);
+                PortableStorage.CommitJobRunResult resumed = restarted.RunCommitJobOnce(
+                    fixture.SystemId,
+                    CommitJobOptions(CommitJobClock.AddMinutes(1))
+                );
+                string after = CommitJobManifestHash(fixture);
+                string[] zips = CommitJobSharedZips(fixture);
+                Assert(
+                    resumed.Outcome == PortableStorage.CommitJobRunOutcome.Completed
+                        && restarted.LoadCommitJob(fixture.SystemId).Status == PortableStorage.CommitJobLoadStatus.None,
+                    phase + ": the restarted launcher resumes and finishes the job. " + resumed.Message
+                );
+                Assert(
+                    manifestWritten ? after == interrupted : after != before,
+                    phase + ": the records file is written once."
+                );
+                Assert(
+                    zips.Length == 2 && !zips.Any(zip => zip.Contains("_CONFLICT_")) && ReadOnlySeesCommit(fixture),
+                    phase + ": the resume reuses the evidence already copied, with no duplicate ZIPs."
+                );
+                Assert(
+                    resumed.Job.S3Result != null
+                        && resumed.Job.S3Result.FinalManifestSha256 == after
+                        && !File.Exists(
+                            Path.Combine(
+                                restarted.LocalWorkspacePath(fixture.SystemId),
+                                "System",
+                                "workspace-publication.json"
+                            )
+                        ),
+                    phase + ": the job stored the final records hash and the publication journal was finished."
+                );
+                Assert(
+                    restarted.AcquireLease(fixture.SystemId, "after-resume"),
+                    phase + ": the finished job releases the lease."
+                );
+                restarted.ReleaseLease(fixture.SystemId, "after-resume");
+            }
+        }
+    }
+
+    private static void RunCommitJobLeaseLostMidCopy(string parent)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-lease-lost", out storage);
+        using (storage)
+        {
+            string before = CommitJobManifestHash(fixture);
+            PortableStorage.CommitJob job = StartCommitJob(storage, fixture);
+            int copies = 0;
+            PortableStorage.AfterPublicationEvidenceCopyForTests = relative =>
+            {
+                if (++copies == 1)
+                    MoveCommitJobFence(fixture);
+            };
+            PortableStorage.CommitJobRunResult run;
+            try
+            {
+                run = storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock));
+            }
+            finally
+            {
+                PortableStorage.AfterPublicationEvidenceCopyForTests = null;
+            }
+            Assert(
+                run.Outcome == PortableStorage.CommitJobRunOutcome.Stopped
+                    && run.Job.Phase == "stopped"
+                    && !run.Job.ManifestCommitted
+                    && run.Message.Length > 0,
+                "A lease lost while evidence is copied stops the job. " + run.Message
+            );
+            Assert(
+                CommitJobManifestHash(fixture) == before
+                    && !ReadOnlySeesCommit(fixture)
+                    && CommitJobSharedZips(fixture).Length == 1,
+                "The job stops before the next file and before the records file."
+            );
+            PortableStorage.CommitJobLoadResult kept = storage.LoadCommitJob(fixture.SystemId);
+            Assert(
+                kept.Status == PortableStorage.CommitJobLoadStatus.Loaded
+                    && kept.Job.JobId == job.JobId
+                    && kept.Job.Phase == "stopped"
+                    && storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock.AddHours(1))).Outcome
+                        == PortableStorage.CommitJobRunOutcome.Stopped
+                    && CommitJobSharedZips(fixture).Length == 1
+                    && CommitJobManifestHash(fixture) == before,
+                "A stopped job is kept for the operator and never run again on its own."
+            );
+        }
+    }
+
+    private static void RunCommitJobFenceMovedWhilePaused(string parent)
+    {
+        // Still running (as after a sleep): the job holds the lock, and the fence moved meanwhile.
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-fence-held", out storage);
+        using (storage)
+        {
+            string before = CommitJobManifestHash(fixture);
+            StartCommitJob(storage, fixture);
+            PortableStorage.BeforeCommitJobPublishForTests = systemId =>
+            {
+                throw new IOException("The network path was not found.");
+            };
+            PortableStorage.CommitJobRunResult paused;
+            try
+            {
+                paused = storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock));
+            }
+            finally
+            {
+                PortableStorage.BeforeCommitJobPublishForTests = null;
+            }
+            Assert(
+                paused.Outcome == PortableStorage.CommitJobRunOutcome.Paused,
+                "A network error pauses the job. " + paused.Message
+            );
+            MoveCommitJobFence(fixture);
+            PortableStorage.CommitJobRunResult resumed = storage.RunCommitJobOnce(
+                fixture.SystemId,
+                CommitJobOptions(CommitJobClock.AddMinutes(1))
+            );
+            Assert(
+                resumed.Outcome == PortableStorage.CommitJobRunOutcome.Stopped
+                    && CommitJobManifestHash(fixture) == before
+                    && CommitJobSharedZips(fixture).Length == 0
+                    && !ReadOnlySeesCommit(fixture),
+                "A fence that moved while the job was paused stops it before the records file. " + resumed.Message
+            );
+        }
+
+        // Restarted: the lock was closed, and another session took Full Access and let it go while the job was paused.
+        fixture = NewCommitJobFixture(parent, "commit-job-fence-released", out storage);
+        string released;
+        using (storage)
+        {
+            released = CommitJobManifestHash(fixture);
+            StartCommitJob(storage, fixture);
+            PortableStorage.BeforeCommitJobPublishForTests = systemId =>
+            {
+                throw new IOException("The network path was not found.");
+            };
+            try
+            {
+                storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock));
+            }
+            finally
+            {
+                PortableStorage.BeforeCommitJobPublishForTests = null;
+            }
+        }
+        using (
+            var other = new PortableStorage("DOMAIN\\other", Path.Combine(parent, "commit-job-fence-other", "m.json"))
+        )
+        {
+            Assert(
+                other.MapForFullSession(fixture.SystemId, fixture.Shared, "other-workstation-session"),
+                "Another session can take Full Access while the job's launcher is closed."
+            );
+            other.ReleaseLease(fixture.SystemId, "other-workstation-session");
+        }
+        using (var restarted = new PortableStorage("DOMAIN\\" + fixture.SystemId, fixture.Cache))
+        {
+            restarted.Map(fixture.SystemId, fixture.Shared);
+            PortableStorage.CommitJobRunResult resumed = restarted.RunCommitJobOnce(
+                fixture.SystemId,
+                CommitJobOptions(CommitJobClock.AddMinutes(1))
+            );
+            Assert(
+                resumed.Outcome == PortableStorage.CommitJobRunOutcome.Stopped
+                    && CommitJobManifestHash(fixture) == released
+                    && CommitJobSharedZips(fixture).Length == 0
+                    && Convert.ToString(CommitJobFence(fixture)["sessionId"]) == "other-workstation-session",
+                "A resume after someone else had Full Access stops without taking the lease again. " + resumed.Message
+            );
+        }
+    }
+
+    private static void RunCommitJobPausesAndResumes(string parent)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-disk-full", out storage);
+        using (storage)
+        {
+            string before = CommitJobManifestHash(fixture);
+            StartCommitJob(storage, fixture);
+            var failures = new Queue<Exception>(
+                new Exception[]
+                {
+                    new IOException("The network path was not found."),
+                    new UnauthorizedAccessException("Access to the path is denied."),
+                    new IOException("There is not enough space on the disk.", unchecked((int)0x80070070)),
+                }
+            );
+            PortableStorage.BeforeCommitJobPublishForTests = systemId =>
+            {
+                if (failures.Count > 0)
+                    throw failures.Dequeue();
+            };
+            try
+            {
+                DateTime now = CommitJobClock;
+                PortableStorage.CommitJobRunResult first = storage.RunCommitJobOnce(
+                    fixture.SystemId,
+                    CommitJobOptions(now)
+                );
+                Assert(
+                    first.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                        && first.NextRetryUtc == now.AddSeconds(30).ToString("o"),
+                    "The first network error retries after 30 seconds."
+                );
+                now = now.AddSeconds(30);
+                PortableStorage.CommitJobRunResult second = storage.RunCommitJobOnce(
+                    fixture.SystemId,
+                    CommitJobOptions(now)
+                );
+                Assert(
+                    second.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                        && second.Job.Attempt == 2
+                        && second.NextRetryUtc == now.AddMinutes(1).ToString("o"),
+                    "The second error retries after a minute."
+                );
+                now = now.AddMinutes(1);
+                PortableStorage.CommitJobRunResult full = storage.RunCommitJobOnce(
+                    fixture.SystemId,
+                    CommitJobOptions(now)
+                );
+                PortableStorage.CommitJob saved = storage.LoadCommitJob(fixture.SystemId).Job;
+                Assert(
+                    full.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                        && saved.Phase == "paused"
+                        && saved.Attempt == 3
+                        && saved.NextRetryUtc == now.AddMinutes(15).ToString("o")
+                        && saved.LastError.StartsWith("Not enough disk space.", StringComparison.Ordinal)
+                        && CommitJobManifestHash(fixture) == before,
+                    "A full disk pauses the job for 15 minutes, and the pause is saved in the job."
+                );
+                Assert(
+                    storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(now.AddMinutes(14))).Outcome
+                        == PortableStorage.CommitJobRunOutcome.Waiting,
+                    "The job waits out the disk-full pause."
+                );
+                // "Retry now" runs before the pause is over.
+                PortableStorage.CommitJobWorkerOptions retryNow = CommitJobOptions(now.AddMinutes(14));
+                retryNow.IgnoreRetryTime = true;
+                PortableStorage.CommitJobRunResult done = storage.RunCommitJobOnce(fixture.SystemId, retryNow);
+                Assert(
+                    done.Outcome == PortableStorage.CommitJobRunOutcome.Completed
+                        && CommitJobManifestHash(fixture) != before
+                        && CommitJobSharedZips(fixture).Length == 2
+                        && ReadOnlySeesCommit(fixture),
+                    "After the pause the job resumes and publishes. " + done.Message
+                );
+            }
+            finally
+            {
+                PortableStorage.BeforeCommitJobPublishForTests = null;
+            }
+        }
+    }
+
+    // A stop after the records file was committed resumes at the finish step with the stored counts.
+    private static void RunCommitJobKeepsStoredResult(string parent)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-stored-result", out storage);
+        using (storage)
+        {
+            StartCommitJob(storage, fixture);
+            int publishes = 0;
+            bool finishFails = true;
+            PortableStorage.BeforeCommitJobPublishForTests = systemId => publishes++;
+            PortableStorage.BeforeCommitJobFinishForTests = systemId =>
+            {
+                if (finishFails)
+                {
+                    finishFails = false;
+                    throw new IOException("The network path was not found.");
+                }
+            };
+            try
+            {
+                PortableStorage.CommitJobRunResult paused = storage.RunCommitJobOnce(
+                    fixture.SystemId,
+                    CommitJobOptions(CommitJobClock)
+                );
+                string committed = CommitJobManifestHash(fixture);
+                PortableStorage.CommitJob saved = storage.LoadCommitJob(fixture.SystemId).Job;
+                Assert(
+                    paused.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                        && saved.ManifestCommitted
+                        && saved.S3Result.PublishedFiles == 2
+                        && saved.S3Result.CompletedFiles == 2
+                        && saved.S3Result.FinalManifestSha256 == committed,
+                    "The publication result is saved in the job as soon as the publish returns."
+                );
+                PortableStorage.CommitJobRunResult done = storage.RunCommitJobOnce(
+                    fixture.SystemId,
+                    CommitJobOptions(CommitJobClock.AddMinutes(1))
+                );
+                Assert(
+                    done.Outcome == PortableStorage.CommitJobRunOutcome.Completed
+                        && publishes == 1
+                        && done.Job.S3Result.PublishedFiles == 2
+                        && done.Job.S3Result.CompletedFiles == 2
+                        && CommitJobManifestHash(fixture) == committed
+                        && storage.LoadCommitJob(fixture.SystemId).Status == PortableStorage.CommitJobLoadStatus.None,
+                    "The resume finishes without publishing again and keeps the stored counts."
+                );
+            }
+            finally
+            {
+                PortableStorage.BeforeCommitJobPublishForTests = null;
+                PortableStorage.BeforeCommitJobFinishForTests = null;
+            }
+        }
+    }
+
+    // A crash after the first of two evidence copies (outside the per-file error handling), then a resume from a
+    // restarted launcher.
+    private static void RunCommitJobResumeMidCopy(string parent)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-mid-copy", out storage);
+        string before = CommitJobManifestHash(fixture);
+        using (storage)
+        {
+            StartCommitJob(storage, fixture);
+            int copies = 0;
+            PortableStorage.AfterPublicationEvidenceCopyForTests = relative =>
+            {
+                if (++copies == 1)
+                    throw new IOException("Injected crash after evidence copy 1.");
+            };
+            PortableStorage.CommitJobRunResult paused;
+            try
+            {
+                paused = storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock));
+            }
+            finally
+            {
+                PortableStorage.AfterPublicationEvidenceCopyForTests = null;
+            }
+            Assert(
+                paused.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                    && paused.Job.LastError.Contains("Injected crash after evidence copy 1")
+                    && !paused.Job.ManifestCommitted,
+                "A crash between evidence copies pauses the job. " + paused.Message
+            );
+            Assert(
+                CommitJobSharedZips(fixture).Length == 1
+                    && CommitJobManifestHash(fixture) == before
+                    && !ReadOnlySeesCommit(fixture),
+                "After the crash one ZIP is in the system folder and Read-Only still reads the old records."
+            );
+        }
+        using (var restarted = new PortableStorage("DOMAIN\\" + fixture.SystemId, fixture.Cache))
+        {
+            restarted.Map(fixture.SystemId, fixture.Shared);
+            PortableStorage.CommitJobRunResult resumed = restarted.RunCommitJobOnce(
+                fixture.SystemId,
+                CommitJobOptions(CommitJobClock.AddMinutes(1))
+            );
+            string[] zips = CommitJobSharedZips(fixture);
+            Assert(
+                resumed.Outcome == PortableStorage.CommitJobRunOutcome.Completed
+                    && zips.Length == 2
+                    && !zips.Any(zip => zip.Contains("_CONFLICT_"))
+                    && CommitJobManifestHash(fixture) != before
+                    && resumed.Job.S3Result.FinalManifestSha256 == CommitJobManifestHash(fixture)
+                    && ReadOnlySeesCommit(fixture),
+                "The resume copies the remaining ZIP once, with no conflict copies, and writes the records. "
+                    + resumed.Message
+            );
+        }
+    }
+
+    // A failure that is not a file or network error, after the records file was written, pauses the job instead of
+    // failing it, inside the publish and in the finish step; the next run completes it.
+    private static void RunCommitJobResumesAfterManifestError(string parent)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-after-manifest", out storage);
+        using (storage)
+        {
+            StartCommitJob(storage, fixture);
+            PortableStorage.FailAfterStageForTests = "publication-manifest-committed";
+            PortableStorage.FailAfterErrorForTests = stage => new InvalidDataException(
+                "Injected validation error after " + stage + "."
+            );
+            PortableStorage.CommitJobRunResult paused;
+            try
+            {
+                paused = storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock));
+            }
+            finally
+            {
+                PortableStorage.FailAfterStageForTests = null;
+                PortableStorage.FailAfterErrorForTests = null;
+            }
+            string committed = CommitJobManifestHash(fixture);
+            Assert(
+                paused.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                    && paused.Job.Phase == "paused"
+                    && !paused.Job.ManifestCommitted
+                    && ReadOnlySeesCommit(fixture),
+                "A non-file error after the records file was written pauses the job. " + paused.Message
+            );
+            bool finishFails = true;
+            PortableStorage.BeforeCommitJobFinishForTests = systemId =>
+            {
+                if (finishFails)
+                {
+                    finishFails = false;
+                    throw new InvalidOperationException("Injected error in the finish step.");
+                }
+            };
+            PortableStorage.CommitJobRunResult finishPaused;
+            PortableStorage.CommitJobRunResult done;
+            try
+            {
+                finishPaused = storage.RunCommitJobOnce(
+                    fixture.SystemId,
+                    CommitJobOptions(CommitJobClock.AddMinutes(1))
+                );
+                done = storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock.AddMinutes(5)));
+            }
+            finally
+            {
+                PortableStorage.BeforeCommitJobFinishForTests = null;
+            }
+            Assert(
+                finishPaused.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                    && finishPaused.Job.ManifestCommitted
+                    && finishPaused.Job.S3Result.FinalManifestSha256 == committed,
+                "A non-file error in the finish step pauses the job and keeps its result. " + finishPaused.Message
+            );
+            string[] zips = CommitJobSharedZips(fixture);
+            Assert(
+                done.Outcome == PortableStorage.CommitJobRunOutcome.Completed
+                    && CommitJobManifestHash(fixture) == committed
+                    && zips.Length == 2
+                    && !zips.Any(zip => zip.Contains("_CONFLICT_"))
+                    && storage.LoadCommitJob(fixture.SystemId).Status == PortableStorage.CommitJobLoadStatus.None,
+                "The job then completes without writing the records file again. " + done.Message
+            );
+            Assert(
+                storage.AcquireLease(fixture.SystemId, "after-manifest-error"),
+                "The completed job released its lease."
+            );
+            storage.ReleaseLease(fixture.SystemId, "after-manifest-error");
+        }
+    }
+
+    // A full disk while evidence is copied is reported as a full disk, through the evidence failure the copy loop
+    // throws; an evidence file that keeps failing validation fails the job at the end of the retry table.
+    private static void RunCommitJobEvidenceFailures(string parent)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-evidence-disk-full", out storage);
+        using (storage)
+        {
+            string before = CommitJobManifestHash(fixture);
+            StartCommitJob(storage, fixture);
+            PortableStorage.FailAfterStageForTests = "publication-evidence-copy";
+            PortableStorage.FailAfterErrorForTests = stage => new IOException(
+                "There is not enough space on the disk.",
+                unchecked((int)0x80070070)
+            );
+            PortableStorage.CommitJobRunResult full;
+            try
+            {
+                full = storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock));
+            }
+            finally
+            {
+                PortableStorage.FailAfterStageForTests = null;
+                PortableStorage.FailAfterErrorForTests = null;
+            }
+            Assert(
+                full.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                    && full.NextRetryUtc == CommitJobClock.Add(PortableStorage.CommitJobDiskFullDelay).ToString("o")
+                    && full.Job.LastError.StartsWith("Not enough disk space.", StringComparison.Ordinal)
+                    && CommitJobManifestHash(fixture) == before,
+                "A full disk during an evidence copy pauses the job for the disk-full delay. " + full.Message
+            );
+            PortableStorage.CommitJobRunResult done = storage.RunCommitJobOnce(
+                fixture.SystemId,
+                CommitJobOptions(CommitJobClock.AddMinutes(15))
+            );
+            Assert(
+                done.Outcome == PortableStorage.CommitJobRunOutcome.Completed
+                    && CommitJobSharedZips(fixture).Length == 2
+                    && ReadOnlySeesCommit(fixture),
+                "After the disk-full pause the job resumes and publishes. " + done.Message
+            );
+        }
+
+        fixture = NewCommitJobFixture(parent, "commit-job-evidence-unverified", out storage);
+        using (storage)
+        {
+            string before = CommitJobManifestHash(fixture);
+            StartCommitJob(storage, fixture);
+            PortableStorage.CommitJobWorkerOptions options = CommitJobOptions(CommitJobClock);
+            options.IgnoreRetryTime = true;
+            var outcomes = new List<PortableStorage.CommitJobRunOutcome>();
+            PortableStorage.FailAfterErrorForTests = stage => new InvalidDataException(
+                "A locally prepared evidence file changed before transfer."
+            );
+            try
+            {
+                for (int attempt = 1; attempt <= 6; attempt++)
+                {
+                    PortableStorage.FailAfterStageForTests = "publication-evidence-copy";
+                    outcomes.Add(storage.RunCommitJobOnce(fixture.SystemId, options).Outcome);
+                }
+            }
+            finally
+            {
+                PortableStorage.FailAfterStageForTests = null;
+                PortableStorage.FailAfterErrorForTests = null;
+            }
+            PortableStorage.CommitJobLoadResult kept = storage.LoadCommitJob(fixture.SystemId);
+            Assert(
+                outcomes.Take(5).All(outcome => outcome == PortableStorage.CommitJobRunOutcome.Paused)
+                    && outcomes[5] == PortableStorage.CommitJobRunOutcome.Failed
+                    && kept.Status == PortableStorage.CommitJobLoadStatus.Loaded
+                    && kept.Job.Phase == "failed"
+                    && kept.Job.LastError.Contains("changed before transfer")
+                    && CommitJobManifestHash(fixture) == before
+                    && !ReadOnlySeesCommit(fixture),
+                "An evidence validation failure pauses through the retry table, then fails the job before the records file. "
+                    + String.Join(",", outcomes)
+            );
+            Assert(storage.AcquireLease(fixture.SystemId, "after-unverified"), "A failed job releases its lease.");
+            storage.ReleaseLease(fixture.SystemId, "after-unverified");
+        }
+    }
+
+    private static void RunCommitJobTerminalOutcomes(string parent)
+    {
+        using (
+            var unmapped = new PortableStorage(
+                "DOMAIN\\unmapped",
+                Path.Combine(parent, "commit-job-unmapped", "m.json")
+            )
+        )
+            Assert(
+                unmapped.RunCommitJobOnce("commit-job-unmapped", null).Outcome
+                    == PortableStorage.CommitJobRunOutcome.NotMapped,
+                "A system that is not mapped is reported, not run."
+            );
+
+        // The records file in the system folder changed after the local copy was taken.
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-base-moved", out storage);
+        using (storage)
+        {
+            Assert(
+                storage.RunCommitJobOnce(fixture.SystemId, null).Outcome == PortableStorage.CommitJobRunOutcome.NoJob,
+                "A system without a job reports no job."
+            );
+            StartCommitJob(storage, fixture);
+            using (
+                var writer = new PortableStorage(
+                    "DOMAIN\\writer",
+                    Path.Combine(parent, "commit-job-base-writer", "m.json")
+                )
+            )
+            {
+                writer.Map(fixture.SystemId, fixture.Shared);
+                writer.SaveManifest(fixture.SystemId, Database("newer-records@example.test"));
+            }
+            string moved = CommitJobManifestHash(fixture);
+            PortableStorage.CommitJobRunResult run = storage.RunCommitJobOnce(
+                fixture.SystemId,
+                CommitJobOptions(CommitJobClock)
+            );
+            Assert(
+                run.Outcome == PortableStorage.CommitJobRunOutcome.NeedsReconciliation
+                    && storage.LoadCommitJob(fixture.SystemId).Job.Phase == "needs-reconciliation"
+                    && CommitJobManifestHash(fixture) == moved
+                    && CommitJobSharedZips(fixture).Length == 0,
+                "A changed records file ends the job as needs reconciliation and writes nothing. " + run.Message
+            );
+            Assert(
+                storage.AcquireLease(fixture.SystemId, "reconcile-session"),
+                "A job that needs reconciliation releases its lease for the next interactive session."
+            );
+            storage.ReleaseLease(fixture.SystemId, "reconcile-session");
+        }
+
+        // A validation error fails the job; a busy storage slot pauses it; an unreadable job is left alone.
+        fixture = NewCommitJobFixture(parent, "commit-job-failed", out storage);
+        using (storage)
+        {
+            StartCommitJob(storage, fixture);
+            SemaphoreSlim slot = storage.StorageQueue(fixture.SystemId);
+            slot.Wait();
+            PortableStorage.CommitJobRunResult busy;
+            try
+            {
+                PortableStorage.CommitJobWorkerOptions options = CommitJobOptions(CommitJobClock);
+                options.SlotWait = TimeSpan.Zero;
+                busy = storage.RunCommitJobOnce(fixture.SystemId, options);
+            }
+            finally
+            {
+                slot.Release();
+            }
+            Assert(
+                busy.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                    && busy.Message.Contains("busy")
+                    && CommitJobSharedZips(fixture).Length == 0,
+                "The job waits for the system's storage slot, the one HTTP workspace-publish takes, and pauses while it is taken."
+            );
+            PortableStorage.BeforeCommitJobPublishForTests = systemId =>
+            {
+                throw new InvalidDataException("The stored Commit request failed validation.");
+            };
+            PortableStorage.CommitJobRunResult failed;
+            try
+            {
+                failed = storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock.AddMinutes(1)));
+            }
+            finally
+            {
+                PortableStorage.BeforeCommitJobPublishForTests = null;
+            }
+            Assert(
+                failed.Outcome == PortableStorage.CommitJobRunOutcome.Failed
+                    && storage.LoadCommitJob(fixture.SystemId).Job.Phase == "failed"
+                    && storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock.AddHours(1))).Outcome
+                        == PortableStorage.CommitJobRunOutcome.Failed
+                    && CommitJobSharedZips(fixture).Length == 0,
+                "A validation error fails the job; the job is kept and not run again."
+            );
+            string jobPath = storage.CommitJobPath(fixture.SystemId);
+            byte[] unreadable = Encoding.ASCII.GetBytes("not a protected job");
+            File.WriteAllBytes(jobPath, unreadable);
+            PortableStorage.CommitJobRunResult report = storage.RunCommitJobOnce(fixture.SystemId, null);
+            Assert(
+                report.Outcome == PortableStorage.CommitJobRunOutcome.Unreadable
+                    && report.Message.Length > 0
+                    && File.ReadAllBytes(jobPath).SequenceEqual(unreadable),
+                "A job that cannot be unprotected is reported and left untouched."
+            );
+            storage.DeleteCommitJob(fixture.SystemId);
         }
     }
 

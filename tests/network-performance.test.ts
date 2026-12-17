@@ -14,6 +14,7 @@ const workspacePublicationProgress = readSource(
 const commitFiles = readSource(new URL('../portable-launcher/PortableCommitFiles.cs', import.meta.url), 'utf8');
 const workspaceStatus = readSource(new URL('../portable-launcher/PortableWorkspaceStatus.cs', import.meta.url), 'utf8');
 const launcher = readSource(new URL('../portable-launcher/Program.cs', import.meta.url), 'utf8');
+const storageQueue = readSource(new URL('../portable-launcher/PortableStorageQueue.cs', import.meta.url), 'utf8');
 const policy = readSource(new URL('../portable-launcher/LauncherPolicy.cs', import.meta.url), 'utf8');
 const systemCommitService = readSource(new URL('../app/application/system-commit-service.ts', import.meta.url), 'utf8');
 
@@ -118,7 +119,7 @@ test('compression stays in the protected local workspace and deletes its source 
 });
 
 test('each mapped system has an independent launcher operation queue', () => {
-  assert.match(launcher, /Dictionary<string, SemaphoreSlim> storageOperations/);
+  assert.match(storageQueue, /Dictionary<string, SemaphoreSlim> storageOperations/);
   assert.match(launcher, /StorageQueue\(systemId\)/);
   assert.match(storage, /\[ThreadStatic\] private static JavaScriptSerializer threadJson/);
   assert.doesNotMatch(launcher, /new SemaphoreSlim\(1, 1\);\s*\/\/ all storage/i);
