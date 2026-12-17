@@ -9,6 +9,7 @@ import {
 import {nextSaarStage, saarStageLabels, signedSaarStages, type SaarStageKey} from '../domain/saar-stages.ts';
 import type {SaarTemplateSet} from '../domain/saar-templates.ts';
 import type {UserRecord} from '../domain/tracker-models.ts';
+import {isInProgressUser} from '../domain/user-account-status.ts';
 import {inspectEvidenceBytes} from '../evidence-validation.ts';
 import {disabledSaarFilename} from '../filename-utils.ts';
 import {readSaarFormFields, readSaarSignatureFields} from '../saar-form-utils.ts';
@@ -168,16 +169,19 @@ async function readFailure(caught: unknown, bytes: Uint8Array, encryptedMarker: 
 
 /**
  * Who the official email belongs to in this system: the one active user, several active users (never a guess between
- * them), only disabled records, or no one. IP-2/IP-3: an In Progress user is not an account holder; switch the active
- * test to isInProgressUser (app/domain/user-account-status.ts) when it exists.
+ * them), records whose account is not created yet (In Progress) or disabled, or no one. An In Progress user is not an
+ * account holder (isInProgressUser): its account is still being created through a SAAR request, so a SAAR is never
+ * filed on it, used to disable it, or treated as a modification of its account from here.
  */
-type UserMatch = {user: UserRecord} | {several: UserRecord[]} | {disabled: UserRecord[]} | undefined;
+type UserMatch =
+  {user: UserRecord} | {several: UserRecord[]} | {inProgress: UserRecord[]} | {disabled: UserRecord[]} | undefined;
 function userMatchFor(users: readonly UserRecord[], systemId: string, email: string): UserMatch {
   const same = users.filter(user => user.systemId === systemId && lower(user.email) === email),
-    active = same.filter(user => !user.disabled),
+    active = same.filter(user => !user.disabled && !isInProgressUser(user)),
     [only] = active;
   if (only && active.length === 1) return {user: only};
   if (active.length > 1) return {several: active};
+  if (same.some(isInProgressUser)) return {inProgress: same};
   return same.length ? {disabled: same} : undefined;
 }
 
@@ -187,6 +191,13 @@ const disabledRecordText = (records: readonly UserRecord[]) => {
   return only && records.length === 1
     ? `the user record for ${listName(only)} is disabled`
     : 'every user record with this email is disabled';
+};
+/** "the user record for Doe, Jane is In Progress", or with several records "every user record … is In Progress or disabled". */
+const inProgressRecordText = (records: readonly UserRecord[]) => {
+  const [only] = records;
+  return only && records.length === 1
+    ? `the user record for ${listName(only)} is In Progress`
+    : 'every user record with this email is In Progress or disabled';
 };
 const severalActiveText = 'more than one active user has this email';
 const fileOnUser: NewSaarButton = {id: 'file-on-user-record', label: 'File on User Record…'};
@@ -354,6 +365,11 @@ export async function classifyNewSaar(file: NewSaarFile, context: NewSaarContext
     user = users && 'user' in users ? users.user : undefined,
     several = users && 'several' in users ? {userIds: users.several.map(item => item.id)} : undefined,
     disabledRecords = users && 'disabled' in users ? users.disabled : undefined,
+    inProgressRecords = users && 'inProgress' in users ? users.inProgress : undefined,
+    // Why no account holder matches, when records with the email exist.
+    notHolderText = inProgressRecords
+      ? inProgressRecordText(inProgressRecords)
+      : disabledRecords && disabledRecordText(disabledRecords),
     userFields = user ? {userId: user.id} : (several ?? {});
   // 4. A disable SAAR.
   if (disabled)
@@ -372,8 +388,8 @@ export async function classifyNewSaar(file: NewSaarFile, context: NewSaarContext
           class: '4',
           text: several
             ? `Disable SAAR; ${severalActiveText}`
-            : disabledRecords
-              ? `Disable SAAR; ${disabledRecordText(disabledRecords)}`
+            : notHolderText
+              ? `Disable SAAR; ${notHolderText}`
               : 'Disable SAAR; no active user matches this email',
           primary: openPdf,
           secondary: [clear]
@@ -399,11 +415,11 @@ export async function classifyNewSaar(file: NewSaarFile, context: NewSaarContext
         primary: openPdf,
         secondary: [fileOnUser, clear]
       };
-    if (disabledRecords)
+    if (notHolderText)
       return {
         ...known,
         class: '3',
-        text: `Completed SAAR; ${disabledRecordText(disabledRecords)}`,
+        text: `Completed SAAR; ${notHolderText}`,
         primary: openPdf,
         secondary: [clear]
       };
@@ -420,8 +436,8 @@ export async function classifyNewSaar(file: NewSaarFile, context: NewSaarContext
     ? ' This person already has an account; if this is a modification, file it on the user record.'
     : several
       ? ' More than one active user has this email; if this is a modification, file it on the right user record.'
-      : disabledRecords
-        ? ` ${disabledRecordText(disabledRecords).replace(/^./, letter => letter.toUpperCase())}.`
+      : notHolderText
+        ? ` ${notHolderText.replace(/^./, letter => letter.toUpperCase())}.`
         : '';
   return {
     ...known,
