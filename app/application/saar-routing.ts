@@ -135,7 +135,12 @@ export async function openSaarDraft(
   const latest = request.copies.at(-1),
     {subject, body} = saarDraftMessage(request, stage, systemName, fieldName);
   const attachment = latest
-    ? {saarRequest: request.id, saarFile: latest.filename, saarAttachmentName: saarCopyAttachmentName(request, latest)}
+    ? {
+        saarRequest: request.id,
+        saarFile: latest.filename,
+        saarAttachmentName: saarCopyAttachmentName(request, latest),
+        saarSha256: latest.sha256
+      }
     : {templateTypes: ['saar-form']};
   const response = await send('outlook-draft', {
     method: 'POST',
@@ -285,12 +290,15 @@ export function withReturnedSaarCopy(
   };
 }
 
-/** Reads a stored copy back and checks it is the copy the request recorded. */
+/**
+ * Reads a stored copy back and checks it is the copy the request recorded. The launcher is sent the recorded SHA-256, so
+ * in Full Access it reads the local copy when it matches and the system folder otherwise.
+ */
 export async function readSaarCopy(send: SaarFormRequest, request: SaarRequest, filename: string): Promise<Uint8Array> {
   const copy = request.copies.find(item => item.filename === filename);
   if (!copy) throw new Error('That copy is not recorded on this SAAR request.');
   const response = await send(
-    `saar-file?request=${encodeURIComponent(request.id)}&file=${encodeURIComponent(filename)}`
+    `saar-file?request=${encodeURIComponent(request.id)}&file=${encodeURIComponent(filename)}&sha256=${copy.sha256}`
   );
   if (!response.ok)
     throw new Error((await response.text().catch(() => '')).slice(0, 300) || 'The SAAR copy could not be read.');
@@ -300,18 +308,29 @@ export async function readSaarCopy(send: SaarFormRequest, request: SaarRequest, 
   return bytes;
 }
 
-/** Stores the returned copy in System\SAAR In Progress\<request id>\ and returns where it went. */
+/** The highest copy number the request records, so the launcher numbers a new copy without listing the system folder. */
+export function recordedSaarCopyNumber(request: SaarRequest) {
+  return Math.max(0, ...request.copies.map(copy => Number.parseInt(copy.filename.slice(0, 2), 10) || 0));
+}
+
+/**
+ * Stores the returned copy in System\SAAR In Progress\<request id>\ of the protected local copy and returns where it
+ * went. Session Commit publishes it to the system folder while the request is open.
+ */
 export async function storeSaarCopy(
   send: SaarFormRequest,
   request: SaarRequest,
   bytes: Uint8Array
 ): Promise<{filename: string; sha256: string; size: number}> {
   const sha256 = await sha256Bytes(bytes),
-    response = await send(`saar-copy?request=${encodeURIComponent(request.id)}&sha256=${sha256}`, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/pdf'},
-      body: bytes as BodyInit
-    });
+    response = await send(
+      `saar-copy?request=${encodeURIComponent(request.id)}&sha256=${sha256}&after=${recordedSaarCopyNumber(request)}`,
+      {
+        method: 'POST',
+        headers: {'Content-Type': 'application/pdf'},
+        body: bytes as BodyInit
+      }
+    );
   const stored = await decodeJsonResponse(response, 'SAAR copy', value => {
     const record = value as {filename?: unknown; sha256?: unknown};
     if (typeof record?.filename !== 'string' || !/^[0-9]{2}\.pdf$/.test(record.filename) || record.sha256 !== sha256)
