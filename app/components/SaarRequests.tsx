@@ -902,7 +902,7 @@ export function SaarRequests({
                 value={draft.userId ?? ''}
                 onChange={event => chooseUser(event.target.value)}
               >
-                <option value="">New person (no user record)</option>
+                <option value="">New person (no user record yet)</option>
                 {active.map(user => {
                   const label = `${user.last}, ${user.first} (${user.organization})`,
                     twin = active.some(

@@ -450,7 +450,7 @@ export default function Guide() {
           </li>
           <li>
             <b>Start a request.</b> Choose <b>Start SAAR Request</b>, pick the person&apos;s <b>User Record</b> (or{' '}
-            <b>New person (no user record)</b>), and say who creates the account. For a delegated organization, the{' '}
+            <b>New person (no user record yet)</b>), and say who creates the account. For a delegated organization, the{' '}
             <b>Account Creator Email</b> is where its Part IV email goes. A new request waits on the requester&apos;s
             signature. For a new person, R.A.P.T.O.R. adds an <b>In Progress</b> user record in the same save, so
             documents the person sends meanwhile (for example the DoD Cyber Cert and User Agreement) are filed on that
