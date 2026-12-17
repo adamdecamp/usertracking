@@ -114,7 +114,7 @@ test('every SAAR recipient field offers the right organization’s contacts', ()
   );
   assert.match(
     actions,
-    /<OrganizationRecipientPicker contacts=\{contacts\} noticePolicies=\{noticePolicies\} organization=\{signerOrganization\} purpose=\{`the signer of \$\{label\}`\} disabled=\{busy\} onPick=\{setTo\}\/>/
+    /<OrganizationRecipientPicker contacts=\{contacts\} noticePolicies=\{noticePolicies\} organization=\{signerOrganization\} purpose=\{`the signer of \$\{label\}`\} disabled=\{!!busy\} onPick=\{setTo\}\/>/
   );
   const drafts = read('../app/components/SaarAccountCreationDrafts.tsx');
   assert.match(
@@ -131,7 +131,7 @@ test('every SAAR recipient field offers the right organization’s contacts', ()
   const list = read('../app/components/SaarRequests.tsx');
   assert.match(
     list,
-    /<OrganizationRecipientPicker contacts=\{system\.organizationContacts\?\?\[\]\} noticePolicies=\{system\.organizationNoticePolicies\?\?\[\]\} organization=\{draft\.delegatedTo\.organization\} purpose="the Return Email"/
+    /<OrganizationRecipientPicker contacts=\{system\.organizationContacts\?\?\[\]\} noticePolicies=\{system\.organizationNoticePolicies\?\?\[\]\} organization=\{draft\.delegatedTo\.organization\} purpose="the Account Creator Email"/
   );
   assert.equal(
     list.match(/noticePolicies=\{system\.organizationNoticePolicies\?\?\[\]\}/g)?.length,
@@ -141,7 +141,7 @@ test('every SAAR recipient field offers the right organization’s contacts', ()
   const intake = read('../app/components/SaarBatchIntake.tsx');
   assert.match(
     intake,
-    /<OrganizationRecipientPicker contacts=\{contacts\} noticePolicies=\{noticePolicies\} organization=\{input\.delegatedTo\.organization\} purpose=\{`the Return Email for \$\{label\}`\} disabled=\{busy\} compact onPick=/,
+    /<OrganizationRecipientPicker contacts=\{contacts\} noticePolicies=\{noticePolicies\} organization=\{input\.delegatedTo\.organization\} purpose=\{`the Account Creator Email for \$\{label\}`\} disabled=\{busy\} compact onPick=/,
     'the review table hides the caption like its other fields'
   );
 });

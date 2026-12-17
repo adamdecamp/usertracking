@@ -14,6 +14,7 @@ import {
   withReturnedSaarCopy,
   withSaarDraft
 } from '../application/saar-routing';
+import {DialogMessage, useDialogMessage} from './DialogMessage';
 import {OrganizationRecipientPicker} from './OrganizationRecipientPicker';
 import type {OrganizationContact} from '../domain/organization-contacts';
 import type {OrganizationNoticePolicy} from '../domain/organization-notice-policy';
@@ -70,9 +71,9 @@ export function SaarRequestActions({
     [to, setTo] = useState(() =>
       suggestedSaarRecipient(request, waiting, contacts, systemOrganization, noticePolicies)
     ),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
-    [message, setMessage] = useState('');
+    // Which button is working, so only that one says so.
+    [busy, setBusy] = useState<'' | 'draft' | 'copy' | 'view'>(''),
+    [message, showMessage] = useDialogMessage();
   const [seenStage, setSeenStage] = useState(request.stage);
   if (seenStage !== request.stage) {
     setSeenStage(request.stage);
@@ -119,30 +120,31 @@ export function SaarRequestActions({
         ? (request.delegatedTo?.organization ?? systemOrganization)
         : request.person.organization;
   const handOff = stage === 'accountCreated' && request.stage === 'accountCreated';
+  // The button names the signature the email asks for, with the stage's full label: the recipient comes from the
+  // stage's contact position, which may be the sponsor or the PM rather than a supervisor or an owner.
   const draftLabel =
     stage === 'accountCreated'
       ? followUp
-        ? 'Follow Up on Account Creation'
+        ? 'Draft Account Creation Follow-up'
         : request.delegatedTo
-          ? `Send to ${request.delegatedTo.organization} for Account Creation`
-          : 'Send for Account Creation'
-      : followUp
-        ? 'Prepare Follow-up Draft'
-        : 'Prepare Outlook Draft';
-  const run = async (work: () => Promise<string>) => {
-    setBusy(true);
-    setError('');
-    setMessage('');
+          ? `Draft Email to ${request.delegatedTo.organization} for Account Creation`
+          : 'Draft Account Creation Email'
+      : `${followUp ? 'Draft Follow-up' : 'Draft Email'} for ${saarStageLabels[stage]} signature`;
+  const run = async (kind: 'draft' | 'copy' | 'view', work: () => Promise<string>) => {
+    setBusy(kind);
+    showMessage('');
     try {
-      setMessage(await work());
+      showMessage(await work());
     } catch (caught) {
-      setError(failure(caught, 'The SAAR request could not be updated.'));
+      showMessage(failure(caught, 'The SAAR request could not be updated.'), 'error');
     } finally {
-      setBusy(false);
+      setBusy('');
     }
   };
+  // Without a readable form nothing can be drafted or read; the window's form line says why.
+  const formMissing = !templates;
   const draft = () =>
-    run(async () => {
+    run('draft', async () => {
       if (!templates) throw new Error("Set up this system's DD 2875 form in System Tools > DD 2875 Form first.");
       // A field name is given only when the request's template is known; the attached blank is always the default.
       const template = known ? known.template : await requestSaarTemplate(send, request, templates);
@@ -166,7 +168,7 @@ export function SaarRequestActions({
   const addCopy = (file: File | undefined) => {
     if (input.current) input.current.value = '';
     if (!file) return;
-    void run(async () => {
+    void run('copy', async () => {
       if (!templates) throw new Error("Set up this system's DD 2875 form in System Tools > DD 2875 Form first.");
       const read = await readReturnedSaarCopy(new Uint8Array(await file.arrayBuffer()), templates, request),
         stored = await storeSaarCopy(send, request, read.bytes),
@@ -186,7 +188,7 @@ export function SaarRequestActions({
     });
   };
   const view = (filename: string) =>
-    run(async () => {
+    run('view', async () => {
       const bytes = await readSaarCopy(send, request, filename),
         url = URL.createObjectURL(new Blob([bytes as BlobPart], {type: 'application/pdf'}));
       window.open(url, '_blank', 'noopener');
@@ -195,27 +197,21 @@ export function SaarRequestActions({
     });
   return (
     <div className="saar-request-actions">
-      {message && (
-        <p className="hint" role="status">
-          {message}
-        </p>
-      )}
-      {error && (
-        <p className="restore-warning" role="alert">
-          {error}
-        </p>
-      )}
+      <DialogMessage message={message} />
       {handOff && (
         <p className="hint">
           Every approval is signed.{' '}
           {request.delegatedTo
             ? `${request.delegatedTo.organization} creates the account and returns the completed SAAR.`
-            : 'Send it to whoever creates the account; they sign Part IV "Created By" and return it.'}
+            : 'The account creator signs Part IV "Created By" and returns it.'}
         </p>
       )}
       {last && (
         <p className="hint">
-          Last draft for {saarStageLabels[last.stage]}: {new Date(last.at).toLocaleDateString()} to {last.to}.
+          {last.stage === 'accountCreated'
+            ? 'Last account creation email'
+            : `Last email for ${saarStageLabels[last.stage]} signature`}
+          : {new Date(last.at).toLocaleDateString()} to {last.to}.
         </p>
       )}
       <div className="directory-actions">
@@ -226,7 +222,7 @@ export function SaarRequestActions({
               <select
                 aria-label={`Stage to route for ${label}`}
                 value={stage}
-                disabled={busy}
+                disabled={!!busy}
                 onChange={event => {
                   const next = event.target.value as SaarStageKey;
                   setStage(next);
@@ -249,7 +245,7 @@ export function SaarRequestActions({
                 aria-label={`Signer email for ${label}`}
                 value={to}
                 maxLength={254}
-                disabled={busy}
+                disabled={!!busy}
                 onChange={event => setTo(event.target.value)}
               />
             </label>
@@ -258,16 +254,17 @@ export function SaarRequestActions({
               noticePolicies={noticePolicies}
               organization={signerOrganization}
               purpose={`the signer of ${label}`}
-              disabled={busy}
+              disabled={!!busy}
               onPick={setTo}
             />
             <button
               type="button"
               className={handOff ? 'primary' : undefined}
-              disabled={busy || !to.trim()}
+              disabled={!!busy || formMissing || !to.trim()}
+              aria-describedby={formMissing ? 'saar-form-problem' : undefined}
               onClick={() => void draft()}
             >
-              {draftLabel}
+              {busy === 'draft' ? 'Preparing…' : draftLabel}
             </button>
           </>
         )}
@@ -275,13 +272,18 @@ export function SaarRequestActions({
           ref={input}
           type="file"
           accept="application/pdf,.pdf"
-          aria-label={`Add Returned Copy for ${label}`}
-          disabled={busy}
+          aria-label={`Add Signed Copy for ${label}`}
+          disabled={!!busy || formMissing}
           hidden
           onChange={event => addCopy(event.target.files?.[0])}
         />
-        <button type="button" disabled={busy} onClick={() => input.current?.click()}>
-          {busy ? 'Working…' : 'Add Returned Copy…'}
+        <button
+          type="button"
+          disabled={!!busy || formMissing}
+          aria-describedby={formMissing ? 'saar-form-problem' : undefined}
+          onClick={() => input.current?.click()}
+        >
+          {busy === 'copy' ? 'Adding…' : 'Add Signed Copy…'}
         </button>
       </div>
       {(request.copies.length > 0 || request.drafts.length > 0) && (
@@ -293,8 +295,8 @@ export function SaarRequestActions({
           <ul>
             {request.copies.map(copy => (
               <li key={copy.filename}>
-                <button type="button" disabled={busy} onClick={() => void view(copy.filename)}>
-                  View copy {copy.filename}
+                <button type="button" disabled={!!busy} onClick={() => void view(copy.filename)}>
+                  Open copy {copy.filename}
                 </button>
               </li>
             ))}

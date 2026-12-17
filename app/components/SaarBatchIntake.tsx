@@ -80,17 +80,14 @@ export function SaarBatchIntake({
     <form
       ref={formRef}
       className="saar-batch-intake"
-      aria-label="Start from Received SAARs"
+      aria-label="Start from Signed SAARs"
       onSubmit={event => {
         event.preventDefault();
         onStart(prepared);
       }}
     >
-      <h3>Start from Received SAARs</h3>
-      <p className="hint">
-        Check what RAPTOR read from each SAAR, set who creates each account, and start the requests. Files that cannot
-        start are listed with the reason and left out.
-      </p>
+      <h3>Start from Signed SAARs</h3>
+      <p className="hint">Check each row, then start. Files that cannot start are left out with the reason.</p>
       <div className="directory-actions">
         <label>
           <span>Account Created By (every row)</span>
@@ -267,8 +264,8 @@ export function SaarBatchIntake({
                       {input.delegatedTo && (
                         <input
                           type="email"
-                          aria-label={`Return Email for ${label}`}
-                          placeholder="Return email"
+                          aria-label={`Account Creator Email for ${label}`}
+                          placeholder="Account creator email"
                           value={input.delegatedTo.email}
                           maxLength={254}
                           disabled={busy}
@@ -286,7 +283,7 @@ export function SaarBatchIntake({
                           contacts={contacts}
                           noticePolicies={noticePolicies}
                           organization={input.delegatedTo.organization}
-                          purpose={`the Return Email for ${label}`}
+                          purpose={`the Account Creator Email for ${label}`}
                           disabled={busy}
                           compact
                           onPick={email =>

@@ -212,10 +212,7 @@ test('a result line reads as success or failure, beside the button that caused i
 });
 
 test('every window has a title, and its name for screen readers is that title', () => {
-  assert.match(
-    component('SaarRequests.tsx'),
-    /aria-label="SAAR Requests"><p className="eyebrow">User Administration<\/p><h2>SAAR Requests<\/h2>/
-  );
+  assert.match(component('SaarRequests.tsx'), /aria-label="SAAR Requests"><h2>SAAR Requests<\/h2>/);
   assert.match(
     component('SaarFormSetup.tsx'),
     /aria-label="DD 2875 Form"><p className="eyebrow">System Tools<\/p><h2>DD 2875 Form<\/h2>/
