@@ -139,7 +139,11 @@ test('the page blocks on a renewal failure only once the grace decision says so'
     page.indexOf('void renewOrReacquireLease(root,sessionId)'),
     page.indexOf('leaseRenewPending.current=false;')
   );
-  assert.ok(renewal.includes('}else setLeaseRenewFailure(null)}).catch(async error=>{'));
+  assert.ok(
+    renewal.includes(
+      '}else{setLeaseRenewFailure(null);setFullAccessLost(fullAccessLostWarning(lastFullAccessWatch(root,sessionId)))}}).catch(async error=>{'
+    )
+  );
   const failure = renewal.slice(renewal.indexOf('.catch(async error=>{'));
   const grace = failure.indexOf(
     'const confirmedAt=leaseConfirmedAtMs(root,sessionId);if(!leaseRenewalFailureBlocks(error,confirmedAt,Date.now())){setLeaseRenewFailure({error,confirmedAt});return}'

@@ -20,8 +20,20 @@ test('closing with unsaved entries asks in the app’s own window, once, and nev
   assert.doesNotMatch(modal, /isConnected/);
   const saar = component('SaarRequests.tsx');
   assert.match(saar, /const closeDraft=\(\)=>\{markSaved\(startForm\.current\);setDraft\(undefined\);/);
-  assert.match(saar, /\)\{markSaved\(cancelRow\.current\);setCancelling\(undefined\)\}/);
-  assert.match(saar, /<span className="directory-actions" ref=\{cancelRow\}>/);
+  const panel = component('SaarRequestPanel.tsx');
+  assert.match(
+    panel,
+    /if\(await onCancel\(cancelling,cancelChoice\)\)\{markSaved\(cancelRow\.current\);setCancelling\(undefined\)\}/
+  );
+  assert.match(
+    panel,
+    /<div className="saar-cancel" ref=\{cancelRow\} role="group" aria-label="Cancel this request\?">/
+  );
+  // Another request or the overview takes the panel's place, so its To and reason no longer count as unsaved.
+  assert.match(
+    saar,
+    /const showRequest=\(id:string\|undefined,focus:\(\)=>HTMLElement\|null\|undefined\)=>\{markSaved\(panelArea\.current\?\.querySelector\('\.saar-request-panel'\)\);setSelectedId\(id\);/
+  );
   assert.match(
     saar,
     /setReceivedOutcomes\(result\.outcomes\);markSaved\(batchForm\.current\);setReceivedBatch\(undefined\);/
@@ -212,10 +224,7 @@ test('a result line reads as success or failure, beside the button that caused i
 });
 
 test('every window has a title, and its name for screen readers is that title', () => {
-  assert.match(
-    component('SaarRequests.tsx'),
-    /aria-label="SAAR Requests"><p className="eyebrow">User Administration<\/p><h2>SAAR Requests<\/h2>/
-  );
+  assert.match(component('SaarRequests.tsx'), /aria-label="SAAR Requests"><h2>SAAR Requests<\/h2>/);
   assert.match(
     component('SaarFormSetup.tsx'),
     /aria-label="DD 2875 Form"><p className="eyebrow">System Tools<\/p><h2>DD 2875 Form<\/h2>/
@@ -256,7 +265,10 @@ test('keyboard focus follows inline forms in and out, and never escapes to the p
     /if\(!dialog\.contains\(active\)&&!inNotes\)\{const own=visibleControls\(dialog\);event\.preventDefault\(\);\(\(event\.shiftKey\?own\.at\(-1\):own\[0\]\)\?\?dialog\)\.focus\(\);return\}/
   );
   assert.match(component('SystemsModal.tsx'), /\}else if\(focusAfterEdit\.current\)editButton\.current\?\.focus\(\);/);
-  assert.match(component('SaarRequests.tsx'), /\}else if\(draftWasOpen\.current\)startButton\.current\?\.focus\(\);/);
+  assert.match(
+    component('SaarRequests.tsx'),
+    /\}else if\(formWasOpen\.current\)\(panelHeading\.current\?\?\(opener\.current==='received'\?receivedButton\.current:startButton\.current\)\)\?\.focus\(\);/
+  );
   for (const name of ['OrganizationContacts.tsx', 'OrganizationNoticePolicies.tsx'])
     assert.match(
       component(name),
@@ -298,10 +310,10 @@ test('buttons say what they do', () => {
   ])
     assert.ok(share.includes(`>${label}</button>`), label);
   assert.doesNotMatch(share, />Email Each Organization</);
-  const saar = component('SaarRequests.tsx');
+  const saar = component('SaarRequestPanel.tsx');
   assert.match(
     saar,
-    />Keep Request<\/button><button type="button" disabled=\{busy\|\|!cancelling\.reason\.trim\(\)\} onClick=\{\(\)=>void cancel\(\)\}>\{\(target=>cancelling\.choice==='delete'&&target\?\.documents&&!target\.adopted\?'Cancel Request and Delete User':'Cancel Request'\)\(saarCancelUser\(request,users,system\.id\)\)\}<\/button>/
+    />Keep Request<\/button><button type="button" className="danger-button" disabled=\{off\|\|!cancelling\.trim\(\)\} onClick=\{\(\)=>void confirmCancel\(\)\}>\{cancelChoice==='delete'&&cancelUser\?\.documents&&!cancelUser\.adopted\?'Cancel Request and Delete User':'Cancel Request'\}<\/button>/
   );
   assert.match(saar, />Cancel Request…<\/button>/);
   // Turning direct email back on still asks with the danger style.
@@ -331,11 +343,9 @@ test('batch 7b review: cancelling an inline form clears its unsaved entries', ()
     src('../app/components/OutlookSendFromSetting.tsx'),
     /markSaved\(formRef\.current\); setEditing\(false\); \}\} >/
   );
-  const saar = src('../app/components/SaarRequests.tsx');
+  const saar = src('../app/components/SaarRequests.tsx'),
+    panel = src('../app/components/SaarRequestPanel.tsx');
   assert.match(saar, /onCancel=\{\(\) => \{ markSaved\(batchForm\.current\); setReceivedBatch\(undefined\); \}\}/);
-  assert.match(saar, /markSaved\(cancelRow\.current\); setCancelling\(undefined\);/);
-  assert.match(
-    saar,
-    /markSaved\(cancelRow\.current\); setCancelling\(\{id: request\.id, reason: '', choice: 'disable'\}\);/
-  );
+  assert.match(panel, /markSaved\(cancelRow\.current\); setCancelling\(undefined\);/);
+  assert.match(panel, /markSaved\(cancelRow\.current\); setCancelling\(''\); setCancelChoice\('disable'\);/);
 });

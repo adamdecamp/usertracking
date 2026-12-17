@@ -77,7 +77,7 @@ export type SaarStartIdentity =
 
 /**
  * The identity check every Start path runs before anything is stored. An Active user with the request's Official Email
- * (or the one chosen as Existing User) takes the request. An Active record with the same name and organization and no
+ * (or the one chosen as its User Record) takes the request. An Active record with the same name and organization and no
  * Official Email is offered as "Use this record". A Disabled or In Progress match, or an Active record with the same
  * name and organization and another email, is refused, so Sync never sees two records for one person.
  */
@@ -89,7 +89,8 @@ export function saarStartIdentity(
   const inSystem = users.filter(user => user.systemId === systemId);
   if (input.userId) {
     const chosen = inSystem.find(user => user.id === input.userId);
-    if (!chosen) throw new Error('The chosen user record is no longer in this system. Choose the Existing User again.');
+    if (!chosen)
+      throw new Error('The chosen user record is no longer in this system. Choose it under User Record again.');
     if (chosen.disabled) throw new Error(disabledRefusal(chosen));
     if (isInProgressUser(chosen)) throw new Error(inProgressRefusal(chosen));
     return {kind: 'existing', user: chosen};
@@ -101,7 +102,7 @@ export function saarStartIdentity(
   if (disabledByEmail) throw new Error(disabledRefusal(disabledByEmail));
   if (inProgressByEmail) throw new Error(inProgressRefusal(inProgressByEmail));
   if (byEmail.length > 1)
-    throw new Error(`More than one user record has the Official Email ${email}. Choose the user under Existing User.`);
+    throw new Error(`More than one user record has the Official Email ${email}. Choose the user under User Record.`);
   if (byEmail[0]) return {kind: 'existing', user: byEmail[0]};
   const key = identityOrganizationKey(input.person.last, input.person.first, input.person.organization),
     byIdentity = inSystem.filter(user => identityOrganizationKey(user.last, user.first, user.organization) === key);
@@ -114,7 +115,7 @@ export function saarStartIdentity(
   const other = byIdentity[0];
   if (other)
     throw new Error(
-      `${personName(other)} already has an Active user record${other.email.trim() ? ` with the Official Email ${other.email.trim()}` : ''}. Choose that user under Existing User, or check the name, organization and email.`
+      `${personName(other)} already has an Active user record${other.email.trim() ? ` with the Official Email ${other.email.trim()}` : ''}. Choose that user under User Record, or check the name, organization and email.`
     );
   return {kind: 'new'};
 }

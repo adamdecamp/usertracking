@@ -1,6 +1,6 @@
 'use client';
 
-import {Fragment, useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {readSaarTemplates, type SaarFormRequest} from '../application/saar-form-setup';
 import {rememberSaarTemplateNames} from '../application/saar-template-names';
 import {ingestedSaarCandidates, linkIngestedSaars, saarRequestUser} from '../application/saar-ingest-link';
@@ -19,11 +19,10 @@ import {
   closeSaarRequest,
   completedSaarCopy,
   completedSaarHandoffName,
-  endedSaarRequestIds,
-  removeEndedSaarCopies,
   saarCloseOutEvidence
 } from '../application/saar-closeout';
 import {readSaarCopy} from '../application/saar-routing';
+import type {SaarBatchSaves} from '../application/saar-batch-audit';
 import {addReturnedSaars, maxReturnedSaarBatch, type ReturnedSaarOutcome} from '../application/saar-batch-returns';
 import {
   maxReceivedSaarBatch,
@@ -34,13 +33,19 @@ import {
 } from '../application/saar-batch-intake';
 import {SaarAccountCreationDrafts} from './SaarAccountCreationDrafts';
 import {SaarBatchIntake} from './SaarBatchIntake';
-import {SaarRequestActions} from './SaarRequestActions';
+import {saarPersonName, SaarRequestPanel} from './SaarRequestPanel';
+import {SaarStatusTable} from './SaarStatusTable';
+import {useSaarAccountCreation} from './useSaarAccountCreation';
+import {saarNextStep} from '../application/saar-next-step';
+import {OrganizationRecipientPicker} from './OrganizationRecipientPicker';
 import {isInProgressUser} from '../domain/user-account-status';
 import {
   cancelSaarRequest,
   createSaarRequest,
   daysAtSaarStage,
   delegationEmailFor,
+  firstSaarDraftForStage,
+  lastSaarDraftForStage,
   newSaarRequestProblems,
   saarFollowUpDays,
   saarFollowUpDue,
@@ -54,12 +59,15 @@ import {
 import {saarStageLabels} from '../domain/saar-stages';
 import {saarTemplateProblemText, type SaarTemplateSet} from '../domain/saar-templates';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
-import {StatusLine} from './StatusLine';
+import {DialogMessage, type DialogMessageState} from './DialogMessage';
 import {useMarkSaved} from './AccessibleModal';
 import {requestConfirmation} from './ConfirmationCenter';
 
 const failure = (caught: unknown, fallback: string) => (caught instanceof Error ? caught.message : fallback);
 const designations: SaarDesignationCode[] = ['MIL', 'CIV', 'CTR'];
+/** What a system with no readable DD 2875 form cannot do: the SAAR file buttons and the signer drafts need the form. */
+const formUnreadEffect =
+  'Until then RAPTOR cannot read signed SAARs or draft any SAAR email; you can still start a request.';
 const blank: NewSaarRequest = {
   person: {last: '', first: '', middle: '', organization: '', email: '', designation: '' as SaarDesignationCode},
   accountType: 'General',
@@ -73,10 +81,13 @@ export type SaarRequestsProps = {
   canWrite: boolean;
   actor: string;
   /**
-   * Saves the system's whole request list and records the audit line. A user change (an In Progress record created,
-   * made Active, disabled or removed) is saved in the same write, applied to the latest records.
+   * Saves the system's whole request list and records the audit line. With deferred, the save stays local and the
+   * audit line goes into deferred, for onAuditBatch to write with the rest of a batch. A user change (an In Progress
+   * record created, made Active, disabled or removed) is saved in the same write, applied to the latest records.
    */
-  onSave: (requests: SaarRequest[], audit: string, patch?: SaarUserPatch) => Promise<void>;
+  onSave: (requests: SaarRequest[], audit: string, deferred?: string[], patch?: SaarUserPatch) => Promise<void>;
+  /** Writes the audit lines a batch gathered, in one write. */
+  onAuditBatch: (lines: string[]) => Promise<void>;
   now?: (() => Date) | undefined;
   newId?: (() => string) | undefined;
   /** Launcher access for routing and returned copies; absent outside the portable launcher. */
@@ -85,15 +96,17 @@ export type SaarRequestsProps = {
   readEvidence?: ((path: string, name: string) => Promise<Uint8Array>) | undefined;
   /** Opens the user's update (or Add User for a new person) with the completed SAAR, so it is filed under the usual evidence rules. */
   onFileCompletedSaar?: ((requestId: string, userId: string | undefined, file: File) => void) | undefined;
-  /** The request whose completed SAAR the operator just filed through File Completed SAAR: it is closed as this window opens. */
+  /** The request whose completed SAAR the operator just filed through File on User Record: it is closed as this window opens. */
   closeAfterFiling?: string | undefined;
   onCloseAfterFilingUsed?: (() => void) | undefined;
 };
 
 /**
  * User Administration > SAAR Requests. Lists every SAAR request with the stage it waits on and for how long. Full Access
- * starts a request for an existing user or a new person, says whether the system owner or a delegated organization
- * creates the account, and cancels a request with a reason. Read-Only Access sees the list only.
+ * works in two panes: selecting a person opens that request beside the list, with its one next step; with nothing
+ * selected the pane shows who each request waits on, the account creation drafts and Check Filed SAARs. Starting a
+ * request or reviewing several signed SAARs takes the window's place until it is done. Read-Only Access sees a status
+ * table only (SaarStatusTable).
  */
 export function SaarRequests({
   system,
@@ -101,6 +114,7 @@ export function SaarRequests({
   canWrite,
   actor,
   onSave,
+  onAuditBatch,
   now = () => new Date(),
   newId = () => crypto.randomUUID(),
   send,
@@ -138,13 +152,16 @@ export function SaarRequests({
           setFormProblem(
             [
               ...problems,
-              "Set up this system's DD 2875 form in System Tools > DD 2875 Form to route SAARs and read returned copies."
+              `This system has no ${problems.length ? 'usable ' : ''}DD 2875 form. Set it up in System Tools > DD 2875 Form. ${formUnreadEffect}`
             ].join(' ')
           );
       },
       caught => {
+        // A failed read is not a missing form: the form may well be set up, so the line says what failed and how to retry.
         if (active)
-          setFormProblem(caught instanceof Error ? caught.message : 'The DD 2875 form status could not be read.');
+          setFormProblem(
+            `${failure(caught, 'The DD 2875 form status could not be read.')} ${formUnreadEffect} Close and reopen SAAR Requests to try again.`
+          );
       }
     );
     return () => {
@@ -152,16 +169,9 @@ export function SaarRequests({
     };
   }, [system.id, canWrite]);
   const requests = useMemo(() => system.saarRequests ?? [], [system.saarRequests]);
-  // Copies of requests that are no longer open are removed when the list opens and whenever a request ends.
-  const lastRequests = useRef<{system: string; requests: readonly SaarRequest[]}>(undefined);
-  useEffect(() => {
-    const send = latestSend.current,
-      previous = lastRequests.current;
-    lastRequests.current = {system: system.id, requests};
-    if (!send || !canWrite) return;
-    if (previous?.system === system.id && !endedSaarRequestIds(previous.requests, requests).length) return;
-    void removeEndedSaarCopies(send);
-  }, [system.id, canWrite, requests]);
+  // Batches save each row locally and write their audit lines in chunks of ten. The copies of ended requests are
+  // removed by the launcher after a Session Commit publishes the record, never from here.
+  const batchSaves: SaarBatchSaves = {save: onSave, auditBatch: onAuditBatch};
   const [received, setReceived] = useState<ReceivedSaar & {filename: string}>(),
     receivedInput = useRef<HTMLInputElement>(null);
   const returnedInput = useRef<HTMLInputElement>(null),
@@ -173,9 +183,7 @@ export function SaarRequests({
     if (!files.length || !send || !templates) return;
     void (async () => {
       setBusy(true);
-      setError('');
-      setMessage('');
-      setReturnedOutcomes(undefined);
+      clearResult();
       try {
         if (files.length > maxReturnedSaarBatch)
           throw new Error(`Choose up to ${maxReturnedSaarBatch} SAARs at a time.`);
@@ -185,13 +193,15 @@ export function SaarRequests({
         const result = await addReturnedSaars(send, read, requests, templates, {
           now: () => now().toISOString(),
           actor,
-          onApplied: (next, audit) => onSave(next, audit)
+          saves: batchSaves
         });
         const added = result.outcomes.filter(item => item.added).length;
         setReturnedOutcomes(result.outcomes);
-        setMessage(`Added ${added} of ${files.length} returned SAAR${files.length === 1 ? '' : 's'}.`);
+        // A file that was not added shows as an error, so a batch where nothing worked does not read as a success.
+        if (added) setMessage(`Added ${added} of ${files.length} signed cop${files.length === 1 ? 'y' : 'ies'}.`);
+        if (added < files.length) setError(`${files.length - added} not added; see Each file below.`);
       } catch (caught) {
-        setError(failure(caught, 'The returned SAARs could not be added.'));
+        setError(failure(caught, 'The signed copies could not be added.'));
       } finally {
         setBusy(false);
       }
@@ -201,13 +211,12 @@ export function SaarRequests({
     [showEnded, setShowEnded] = useState(false),
     [draft, setDraft] = useState<NewSaarRequest>(),
     [privilegedText, setPrivilegedText] = useState(''),
-    [cancelling, setCancelling] = useState<{id: string; reason: string; choice: SaarCancelChoice}>(),
     // The Active record with no Official Email the operator was offered; the next Start links it.
     [adoptOffer, setAdoptOffer] = useState<string>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [message, setMessage] = useState('');
-  // The Existing User picker: In Progress users are left out, because they already have the open request.
+  // The User Record picker: In Progress users are left out, because they already have the open request.
   const active = useMemo(
     () =>
       users
@@ -234,9 +243,25 @@ export function SaarRequests({
         Number(left.status !== 'open') - Number(right.status !== 'open') ||
         Date.parse(left.stageSince) - Date.parse(right.stageSince)
     );
+  // Why the SAAR file buttons are off: the form is still being read, or it is missing or could not be read.
+  const formNote = formProblem || 'Reading the DD 2875 form…';
   const today = now(),
-    queue = saarQueueSummary(requests, today, stage => `Waiting on ${saarStageLabels[stage]}`),
-    stageLabel = (stage: keyof typeof saarStageLabels) => `Waiting on ${saarStageLabels[stage]}`;
+    stageLabel = (stage: keyof typeof saarStageLabels) =>
+      stage === 'accountCreated' ? 'Waiting on account creation' : `Waiting on ${saarStageLabels[stage]} signature`,
+    // Read-Only Access sees this text as its Status column, so it holds status only; the delegated Organization counts
+    // as status. tests/saar-window-read-only.test.ts pins that no contact, end or creator details reach it.
+    // Before any account creation email, the request waits on the operator, not on the account creator.
+    waitingOn = (request: SaarRequest) =>
+      request.status === 'open' &&
+      request.stage === 'accountCreated' &&
+      !firstSaarDraftForStage(request, 'accountCreated')
+        ? request.delegatedTo
+          ? `Ready to send to ${request.delegatedTo.organization} for account creation`
+          : 'Ready for account creation'
+        : saarRequestWaitingOn(request, stageLabel),
+    // Follow Up only once something was emailed for the stage: a request nobody has emailed needs its first email.
+    followUpShown = (request: SaarRequest) => saarFollowUpDue(request, today) && !!lastSaarDraftForStage(request),
+    queue = saarQueueSummary(requests, today, stageLabel, {waitingOn, followUpDue: followUpShown});
   const candidate = draft && {
       ...draft,
       privilegedTypes:
@@ -258,22 +283,77 @@ export function SaarRequests({
       return false;
     }
   })();
-  // Opening the start form puts the keyboard in its first field; closing it hands the keyboard back to the button
-  // that opened it, so focus never drops to the page behind the window.
   const startForm = useRef<HTMLFormElement>(null),
     startButton = useRef<HTMLButtonElement>(null),
-    draftOpen = !!draft,
-    draftWasOpen = useRef(false),
-    cancelRow = useRef<HTMLSpanElement>(null),
+    receivedButton = useRef<HTMLButtonElement>(null),
     batchForm = useRef<HTMLFormElement>(null);
+  // Opening the start form or the batch review puts the keyboard in its first field. Closing it goes to the request
+  // it started, or back to the button that opened it, which reappears with the list.
+  const [receivedBatch, setReceivedBatch] = useState<ReceivedSaarRow[]>(),
+    formOpen = !!draft || !!receivedBatch,
+    formWasOpen = useRef(false),
+    opener = useRef<'start' | 'received'>('start');
+  const [selectedId, setSelectedId] = useState<string>(),
+    panelHeading = useRef<HTMLHeadingElement>(null),
+    overviewHeading = useRef<HTMLHeadingElement>(null),
+    panelArea = useRef<HTMLDivElement>(null),
+    listArea = useRef<HTMLDivElement>(null),
+    focusAfterRender = useRef<(() => HTMLElement | null | undefined) | undefined>(undefined);
   useEffect(() => {
-    if (draftOpen) {
-      const first = startForm.current?.querySelector<HTMLElement>('select, input, textarea');
-      first?.focus();
-      startForm.current?.scrollIntoView?.({block: 'nearest'});
-    } else if (draftWasOpen.current) startButton.current?.focus();
-    draftWasOpen.current = draftOpen;
-  }, [draftOpen]);
+    if (formOpen) {
+      const form = startForm.current ?? batchForm.current;
+      form?.querySelector<HTMLElement>('select, input, textarea')?.focus();
+      form?.scrollIntoView?.({block: 'nearest'});
+    } else if (formWasOpen.current)
+      (panelHeading.current ?? (opener.current === 'received' ? receivedButton.current : startButton.current))?.focus();
+    formWasOpen.current = formOpen;
+  }, [formOpen]);
+  // Selecting a request, going back, or a request leaving the list says where the keyboard goes once the panel is drawn.
+  useEffect(() => {
+    const target = focusAfterRender.current;
+    if (!target) return;
+    focusAfterRender.current = undefined;
+    target()?.focus();
+  });
+  // Full Access works in two panes: the list, and the selected request or the overview beside it.
+  const panes = canWrite && !!send,
+    selected = panes ? requests.find(item => item.id === selectedId) : undefined;
+  // The panel's fields go when another request or the overview takes its place, so they no longer count as unsaved.
+  const showRequest = (id: string | undefined, focus: () => HTMLElement | null | undefined) => {
+    markSaved(panelArea.current?.querySelector('.saar-request-panel'));
+    setSelectedId(id);
+    focusAfterRender.current = focus;
+  };
+  // A start form or batch review replaces the panes; when it closes, the keyboard goes to what it started or opened it.
+  const clearSelection = () => {
+    markSaved(panelArea.current?.querySelector('.saar-request-panel'));
+    setSelectedId(undefined);
+  };
+  // Choosing the request already shown only moves the keyboard: its typed fields stay unsaved, and no render is due
+  // to run a pending focus later, in the middle of typing.
+  const select = (id: string) => {
+    if (id === selectedId) {
+      panelHeading.current?.focus();
+      return;
+    }
+    showRequest(id, () => panelHeading.current);
+  };
+  const back = () => {
+    const id = selectedId;
+    showRequest(
+      undefined,
+      () =>
+        [...(listArea.current?.querySelectorAll<HTMLButtonElement>('button[data-request-id]') ?? [])].find(
+          button => button.dataset.requestId === id
+        ) ?? overviewHeading.current
+    );
+  };
+  // A request that closed or was cancelled stays in view only while closed and cancelled requests are shown.
+  const leaveRequest = (id: string) => {
+    if (selectedId !== id) return;
+    if (showEnded) showRequest(id, () => panelHeading.current);
+    else showRequest(undefined, () => overviewHeading.current);
+  };
   const setPerson = (change: Partial<NewSaarRequest['person']>) =>
     setDraft(current => current && {...current, person: {...current.person, ...change}});
   const chooseUser = (id: string) => {
@@ -304,8 +384,7 @@ export function SaarRequests({
       return;
     }
     setBusy(true);
-    setError('');
-    setMessage('');
+    clearResult();
     try {
       const result = await linkIngestedSaars({
         send,
@@ -316,7 +395,7 @@ export function SaarRequests({
         readEvidence,
         now,
         actor,
-        save: onSave
+        saves: batchSaves
       });
       setMessage(result.linked.join(' ') || (announceNothing ? 'No new filed SAARs match an open request.' : ''));
       if (result.skipped.length) setError(`Some filed SAARs were not linked: ${result.skipped.join(' ')}`);
@@ -331,8 +410,7 @@ export function SaarRequests({
     if (!file || !templates) return;
     void (async () => {
       setBusy(true);
-      setError('');
-      setMessage('');
+      clearResult();
       try {
         const read = await readReceivedSaar(new Uint8Array(await file.arrayBuffer()), templates, {
           users,
@@ -341,6 +419,7 @@ export function SaarRequests({
         });
         setReceived({...read, filename: file.name.slice(0, 200)});
         setPrivilegedText('');
+        clearSelection();
         setDraft({
           ...(read.userId ? {userId: read.userId} : {}),
           person: read.person,
@@ -355,8 +434,28 @@ export function SaarRequests({
       }
     })();
   };
-  const [receivedBatch, setReceivedBatch] = useState<ReceivedSaarRow[]>(),
-    [receivedOutcomes, setReceivedOutcomes] = useState<ReceivedSaarOutcome[]>();
+  const [receivedOutcomes, setReceivedOutcomes] = useState<ReceivedSaarOutcome[]>();
+  // Each action replaces the window's result: its message, its error and the per-file list under them.
+  const clearResult = () => {
+    setError('');
+    setMessage('');
+    setReceivedOutcomes(undefined);
+    setReturnedOutcomes(undefined);
+  };
+  const windowMessage = useMemo<DialogMessageState>(() => ({text: message, tone: 'ok'}), [message]),
+    windowError = useMemo<DialogMessageState>(() => ({text: error, tone: 'error'}), [error]),
+    eachFile = [
+      ...(receivedOutcomes ?? []).map(item => ({
+        file: item.file,
+        result: item.started ? 'Started' : 'Not started',
+        message: item.message
+      })),
+      ...(returnedOutcomes ?? []).map(item => ({
+        file: item.file,
+        result: item.added ? 'Added' : 'Not added',
+        message: item.message
+      }))
+    ];
   const pickReceivedFiles = (list: FileList | null) => {
     const files = [...(list ?? [])];
     if (files.length < 2) {
@@ -367,9 +466,7 @@ export function SaarRequests({
     if (!templates) return;
     void (async () => {
       setBusy(true);
-      setError('');
-      setMessage('');
-      setReceivedOutcomes(undefined);
+      clearResult();
       try {
         if (files.length > maxReceivedSaarBatch)
           throw new Error(`Choose up to ${maxReceivedSaarBatch} SAARs at a time.`);
@@ -379,6 +476,7 @@ export function SaarRequests({
         setReceivedBatch(
           await readReceivedSaarBatch(read, templates, {users, systemId: system.id, organizations, requests})
         );
+        clearSelection();
       } catch (caught) {
         setError(failure(caught, 'The received SAARs could not be read.'));
       } finally {
@@ -390,8 +488,7 @@ export function SaarRequests({
     if (!send || !templates) return;
     void (async () => {
       setBusy(true);
-      setError('');
-      setMessage('');
+      clearResult();
       try {
         const result = await startReceivedSaarBatch(send, rows, requests, {
           newId,
@@ -399,15 +496,18 @@ export function SaarRequests({
           actor,
           users,
           systemId: system.id,
-          onApplied: (next, audit, patch) => onSave(next, audit, patch)
+          saves: batchSaves
         });
         const started = result.outcomes.filter(item => item.started).length;
         setReceivedOutcomes(result.outcomes);
         markSaved(batchForm.current);
         setReceivedBatch(undefined);
-        setMessage(
-          `Started ${started} of ${result.outcomes.length} SAAR request${result.outcomes.length === 1 ? '' : 's'}.`
-        );
+        if (started)
+          setMessage(
+            `Started ${started} of ${result.outcomes.length} SAAR request${result.outcomes.length === 1 ? '' : 's'}.`
+          );
+        if (started < result.outcomes.length)
+          setError(`${result.outcomes.length - started} not started; see Each file below.`);
       } catch (caught) {
         setError(failure(caught, 'The SAAR requests could not be started.'));
       } finally {
@@ -426,10 +526,9 @@ export function SaarRequests({
   const linkedOnOpen = useRef(false);
   const save = async (next: SaarRequest[], audit: string, done: string, patch?: SaarUserPatch) => {
     setBusy(true);
-    setError('');
-    setMessage('');
+    clearResult();
     try {
-      await onSave(next, audit, patch);
+      await onSave(next, audit, undefined, patch);
       setMessage(done);
       return true;
     } catch (caught) {
@@ -464,8 +563,7 @@ export function SaarRequests({
     if (received) {
       if (!send || !templates) return;
       setBusy(true);
-      setError('');
-      setMessage('');
+      clearResult();
       try {
         const result = await startFromReceivedSaar(send, candidate, received, requests, {
           id: newId(),
@@ -477,9 +575,10 @@ export function SaarRequests({
           userId: newId(),
           adopt: identity.kind === 'adopt'
         });
-        await onSave([...requests, result.request], result.audit, result.patch);
+        await onSave([...requests, result.request], result.audit, undefined, result.patch);
         setMessage(result.message);
         closeDraft();
+        setSelectedId(result.request.id);
       } catch (caught) {
         setError(failure(caught, 'The SAAR request could not be started.'));
       } finally {
@@ -510,31 +609,38 @@ export function SaarRequests({
       await save(
         [...requests, request],
         `SAAR REQUEST STARTED: ${saarRequestLabel(request)}; ${request.person.designation}; ${access}; account ${creator}${linked.audit}`,
-        `The SAAR request for ${saarRequestLabel(request)} is started. It waits on the requester's signature.${linked.message}`,
+        `Started the SAAR request for ${saarRequestLabel(request)}. Next: the requester's signature.${linked.message}`,
         linked.patch
       )
-    )
+    ) {
       closeDraft();
+      setSelectedId(request.id);
+    }
   };
   const closeOut = async (request: SaarRequest, onFiling = false) => {
     const evidence = saarCloseOutEvidence(request, users, system.id);
     if (!evidence) {
-      setError('File the completed SAAR on the user first.');
+      clearResult();
+      setError('File the completed SAAR on the user record first.');
       return;
     }
     let result: ReturnType<typeof closeSaarRequest>;
     try {
       result = closeSaarRequest(request, evidence, {now: today.toISOString(), actor});
     } catch (caught) {
+      clearResult();
       setError(failure(caught, 'The SAAR request could not be closed.'));
       return;
     }
-    await save(
-      requests.map(item => (item.id === request.id ? result.request : item)),
-      onFiling ? `${result.audit}; closed when the completed SAAR was filed` : result.audit,
-      result.message,
-      result.patch
-    );
+    if (
+      await save(
+        requests.map(item => (item.id === request.id ? result.request : item)),
+        onFiling ? `${result.audit}; closed when the completed SAAR was filed` : result.audit,
+        result.message,
+        result.patch
+      )
+    )
+      leaveRequest(request.id);
   };
   // One save at a time as the window opens: close the request just filed, otherwise link ingested SAARs, so neither overwrites the other.
   useEffect(() => {
@@ -549,8 +655,7 @@ export function SaarRequests({
     const copy = completedSaarCopy(request);
     if (!send || !copy || !onFileCompletedSaar) return;
     setBusy(true);
-    setError('');
-    setMessage('');
+    clearResult();
     try {
       const bytes = await readSaarCopy(send, request, copy.filename),
         // Off the page thread: the handoff name uses the Part IV Created By date, which may need the form's printed labels.
@@ -566,15 +671,14 @@ export function SaarRequests({
       setBusy(false);
     }
   };
-  const cancel = async () => {
-    const request = requests.find(item => item.id === cancelling?.id);
-    if (!request || !cancelling) return;
+  const cancel = async (request: SaarRequest, reason: string, choice: SaarCancelChoice) => {
     let ended: SaarRequest;
     try {
-      ended = cancelSaarRequest(request, {now: today.toISOString(), actor, reason: cancelling.reason});
+      ended = cancelSaarRequest(request, {now: today.toISOString(), actor, reason});
     } catch (caught) {
+      clearResult();
       setError(failure(caught, 'The SAAR request could not be cancelled.'));
-      return;
+      return false;
     }
     // An In Progress user never outlives its request: a record that existed before returns to Active; one the request
     // created is removed, kept as Disabled, deleted, or given a new request.
@@ -584,7 +688,7 @@ export function SaarRequests({
       target &&
       !target.adopted &&
       target.documents &&
-      cancelling.choice === 'delete' &&
+      choice === 'delete' &&
       !(await requestConfirmation({
         title: `Delete ${target.user.last}, ${target.user.first}?`,
         summary:
@@ -600,25 +704,22 @@ export function SaarRequests({
         danger: true
       }))
     )
-      return;
+      return false;
     const withUser = target
-      ? cancelSaarRequestUser(requests, ended, target, cancelling.choice, {
+      ? cancelSaarRequestUser(requests, ended, target, choice, {
           now: today.toISOString(),
           actor,
           newRequestId: newId()
         })
       : undefined;
-    if (
-      await save(
-        withUser?.requests ?? requests.map(item => (item.id === ended.id ? ended : item)),
-        `SAAR REQUEST CANCELLED: ${saarRequestLabel(ended)}; ${ended.endReason}${withUser?.audit ?? ''}`,
-        `The SAAR request for ${saarRequestLabel(ended)} is cancelled.${withUser?.message ?? ''}`,
-        withUser?.patch
-      )
-    ) {
-      markSaved(cancelRow.current);
-      setCancelling(undefined);
-    }
+    const saved = await save(
+      withUser?.requests ?? requests.map(item => (item.id === ended.id ? ended : item)),
+      `SAAR REQUEST CANCELLED: ${saarRequestLabel(ended)}; ${ended.endReason}${withUser?.audit ?? ''}`,
+      `Cancelled the SAAR request for ${saarRequestLabel(ended)}.${withUser?.message ?? ''}`,
+      withUser?.patch
+    );
+    if (saved) leaveRequest(request.id);
+    return saved;
   };
   // The one-time link for an open request started before In Progress users existed.
   const adopt = async (request: SaarRequest, identity: SaarStartIdentity) => {
@@ -630,140 +731,145 @@ export function SaarRequests({
         actor
       });
     } catch (caught) {
+      clearResult();
       setError(failure(caught, 'No user record could be linked.'));
       return;
     }
     await save(
       requests.map(item => (item.id === request.id ? linked.request : item)),
       `SAAR REQUEST IN PROGRESS USER: ${saarRequestLabel(request)}${linked.audit.replace('; new person', '')} for the open request`,
-      `The SAAR request for ${saarRequestLabel(request)} is linked to a user record.${linked.message}`,
+      `Linked the SAAR request for ${saarRequestLabel(request)} to a user record.${linked.message}`,
       linked.patch
     );
   };
+  const accountCreation = useSaarAccountCreation({
+    requests,
+    send,
+    templates,
+    contacts: system.organizationContacts ?? [],
+    systemName: system.name,
+    systemOrganization: system.organization,
+    actor,
+    now,
+    onSave
+  });
   return (
     <section className="saar-requests" aria-label="SAAR Requests">
-      <p className="eyebrow">User Administration</p>
       <h2>SAAR Requests</h2>
-      <p className="hint">
-        Each SAAR request shows the signature it waits on and for how long. Signers sign in their own PDF reader; RAPTOR
-        never signs. When another organization creates the account, the request waits for that organization to return
-        the completed SAAR.
-      </p>
       {/* Also the reason the SAAR file buttons are disabled, which their tooltip alone cannot give a keyboard user. */}
-      {canWrite && send && formProblem && (
+      {canWrite && send && !templates && (
         <p className="hint" id="saar-form-problem">
-          {formProblem}
+          {formNote}
         </p>
       )}
       {canWrite && send && templateProblems.length > 0 && (
         <p className="hint">
-          Some DD 2875 templates have a problem (see System Tools &gt; DD 2875 Form): {templateProblems.join(' ')}
+          DD 2875 form problems (fix in System Tools &gt; DD 2875 Form): {templateProblems.join(' ')}
         </p>
       )}
-      <StatusLine className="hint" message={message} />
-      {error && (
-        <p className="restore-warning" role="alert">
-          {error}
-        </p>
+      {/* A result can be a success and a failure at once (some filed SAARs linked, others not), so both can show. */}
+      <DialogMessage message={windowMessage} />
+      {error && <DialogMessage message={windowError} />}
+      {eachFile.length > 0 && (
+        <details className="saar-batch-outcomes">
+          <summary>Each file ({eachFile.length})</summary>
+          <ul className="hint">
+            {eachFile.map((item, index) => (
+              <li key={`${index}:${item.file}`}>
+                {item.result}: <b>{item.file}</b> {item.message}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
-      {receivedOutcomes && (
-        <ul className="hint saar-batch-outcomes" aria-label="Received SAARs">
-          {receivedOutcomes.map((item, index) => (
-            <li key={`${index}:${item.file}`}>
-              {item.started ? 'Started' : 'Not started'}: <b>{item.file}</b> {item.message}
-            </li>
-          ))}
-        </ul>
-      )}
-      {returnedOutcomes && (
-        <ul className="hint saar-batch-outcomes" aria-label="Returned SAARs">
-          {returnedOutcomes.map((item, index) => (
-            <li key={`${index}:${item.file}`}>
-              {item.added ? 'Added' : 'Not added'}: <b>{item.file}</b> {item.message}
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="directory-actions">
-        {canWrite && !draft && (
-          <button
-            ref={startButton}
-            type="button"
-            className="primary"
-            disabled={busy}
-            onClick={() => {
-              setDraft(blank);
-              setError('');
-              setMessage('');
-            }}
-          >
-            Start SAAR Request…
-          </button>
-        )}
-        {canWrite && send && !draft && (
-          <>
-            <input
-              ref={receivedInput}
-              type="file"
-              accept="application/pdf,.pdf"
-              aria-label="Start from Received SAAR"
-              disabled={busy || !templates}
-              multiple
-              hidden
-              onChange={event => pickReceivedFiles(event.target.files)}
-            />
+      {/* A start form or a batch review takes the window's place while it is open, so its Cancel is the only Cancel. */}
+      {!formOpen && (
+        <div className="directory-actions">
+          {canWrite && (
             <button
+              ref={startButton}
               type="button"
-              disabled={busy || !templates}
-              title={
-                templates
-                  ? 'Choose one or more SAARs that reached you signed; several open a review of all of them'
-                  : 'Set up the DD 2875 form in System Tools first'
-              }
-              aria-describedby={!templates && formProblem ? 'saar-form-problem' : undefined}
-              onClick={() => receivedInput.current?.click()}
+              disabled={busy}
+              onClick={() => {
+                opener.current = 'start';
+                clearSelection();
+                setDraft(blank);
+                clearResult();
+              }}
             >
-              Start from Received SAAR…
+              Start SAAR Request…
             </button>
-          </>
-        )}
-        {canWrite && send && !draft && (
-          <>
+          )}
+          {canWrite && send && (
+            <>
+              <input
+                ref={receivedInput}
+                type="file"
+                accept="application/pdf,.pdf"
+                aria-label="Start from Signed SAARs"
+                disabled={busy || !templates}
+                multiple
+                hidden
+                onChange={event => pickReceivedFiles(event.target.files)}
+              />
+              <button
+                ref={receivedButton}
+                type="button"
+                disabled={busy || !templates}
+                title={
+                  templates
+                    ? 'Choose one or more SAARs that reached you signed; several open a review of all of them'
+                    : formNote
+                }
+                aria-describedby={templates ? undefined : 'saar-form-problem'}
+                onClick={() => {
+                  opener.current = 'received';
+                  receivedInput.current?.click();
+                }}
+              >
+                Start from Signed SAARs…
+              </button>
+            </>
+          )}
+          {canWrite && send && (
+            <>
+              <input
+                ref={returnedInput}
+                type="file"
+                accept="application/pdf,.pdf"
+                multiple
+                aria-label="Add Signed Copies"
+                disabled={busy || !templates}
+                hidden
+                onChange={event => pickReturned(event.target.files)}
+              />
+              <button
+                type="button"
+                disabled={busy || !templates}
+                title={
+                  templates ? 'Choose one or more signed SAARs; each goes to the open request with its email' : formNote
+                }
+                aria-describedby={templates ? undefined : 'saar-form-problem'}
+                onClick={() => returnedInput.current?.click()}
+              >
+                Add Signed Copies…
+              </button>
+            </>
+          )}
+          <label data-ignore-unsaved>
             <input
-              ref={returnedInput}
-              type="file"
-              accept="application/pdf,.pdf"
-              multiple
-              aria-label="Add Returned SAARs"
-              disabled={busy || !templates}
-              hidden
-              onChange={event => pickReturned(event.target.files)}
-            />
-            <button
-              type="button"
-              disabled={busy || !templates}
-              title={
-                templates
-                  ? 'Choose one or more signed SAARs; each goes to the open request with its email'
-                  : 'Set up the DD 2875 form in System Tools first'
-              }
-              aria-describedby={!templates && formProblem ? 'saar-form-problem' : undefined}
-              onClick={() => returnedInput.current?.click()}
-            >
-              Add Returned SAARs…
-            </button>
-          </>
-        )}
-        {canWrite && send && readEvidence && (
-          <button type="button" disabled={busy || !templates} onClick={() => void linkIngested(true)}>
-            Check Filed SAARs
-          </button>
-        )}
-        <label data-ignore-unsaved>
-          <input type="checkbox" checked={showEnded} onChange={event => setShowEnded(event.target.checked)} /> Show
-          closed and cancelled
-        </label>
-      </div>
+              type="checkbox"
+              checked={showEnded}
+              onChange={event => {
+                setShowEnded(event.target.checked);
+                // A closed or cancelled request leaves the list, so its panel goes too.
+                if (!event.target.checked && selected && selected.status !== 'open') setSelectedId(undefined);
+              }}
+            />{' '}
+            Show closed and cancelled
+          </label>
+        </div>
+      )}
       {canWrite && draft && (
         <form
           ref={startForm}
@@ -774,7 +880,7 @@ export function SaarRequests({
             void start();
           }}
         >
-          <h3>{received ? 'Start from Received SAAR' : 'Start SAAR Request'}</h3>
+          <h3>{received ? 'Start from Signed SAAR' : 'Start SAAR Request'}</h3>
           {received && (
             <p className="hint">
               {received.filename}: signed{' '}
@@ -782,21 +888,21 @@ export function SaarRequests({
               {received.next === 'complete'
                 ? 'Every mapped signature is present.'
                 : `Next: ${saarStageLabels[received.next]}.`}{' '}
-              Check what RAPTOR read from the form, choose the account type, and start the request.
+              Check the fields RAPTOR read, choose the account type, then start.
               {received.formOrganization
-                ? ` The form names the organization "${received.formOrganization}"; choose the matching organization.`
+                ? ` The form says "${received.formOrganization}"; choose the matching Organization.`
                 : ''}
             </p>
           )}
           <div className="form-grid">
             <label>
-              <span>Existing User</span>
+              <span>User Record</span>
               <select
-                aria-label="Existing User"
+                aria-label="User Record"
                 value={draft.userId ?? ''}
                 onChange={event => chooseUser(event.target.value)}
               >
-                <option value="">New person</option>
+                <option value="">New person (no user record yet)</option>
                 {active.map(user => {
                   const label = `${user.last}, ${user.first} (${user.organization})`,
                     twin = active.some(
@@ -969,10 +1075,10 @@ export function SaarRequests({
             {draft.delegatedTo && (
               <label>
                 <span>
-                  Return Email<span className="required-marker">(required)</span>
+                  Account Creator Email<span className="required-marker">(required)</span>
                 </span>
                 <input
-                  aria-label="Return Email"
+                  aria-label="Account Creator Email"
                   aria-required="true"
                   type="email"
                   value={draft.delegatedTo.email}
@@ -985,6 +1091,17 @@ export function SaarRequests({
                   }
                 />
               </label>
+            )}
+            {draft.delegatedTo && (
+              <OrganizationRecipientPicker
+                contacts={system.organizationContacts ?? []}
+                noticePolicies={system.organizationNoticePolicies ?? []}
+                organization={draft.delegatedTo.organization}
+                purpose="the Account Creator Email"
+                onPick={email =>
+                  setDraft({...draft, delegatedTo: {organization: draft.delegatedTo?.organization ?? '', email}})
+                }
+              />
             )}
           </div>
           <label className="wide">
@@ -1001,11 +1118,14 @@ export function SaarRequests({
             />
           </label>
           {problems.length > 0 && (
-            <ul className="hint">
-              {problems.map(problem => (
-                <li key={problem}>{problem}</li>
-              ))}
-            </ul>
+            <div className="hint saar-still-needed">
+              <span id="saar-still-needed">Still needed:</span>
+              <ul aria-labelledby="saar-still-needed">
+                {problems.map(problem => (
+                  <li key={problem}>{problem}</li>
+                ))}
+              </ul>
+            </div>
           )}
           <div className="form-actions">
             <button type="button" disabled={busy} onClick={closeDraft}>
@@ -1023,6 +1143,7 @@ export function SaarRequests({
           rows={receivedBatch}
           organizations={organizations}
           contacts={system.organizationContacts ?? []}
+          noticePolicies={system.organizationNoticePolicies ?? []}
           busy={busy}
           onStart={startBatch}
           onCancel={() => {
@@ -1032,20 +1153,17 @@ export function SaarRequests({
           formRef={batchForm}
         />
       )}
-      {canWrite && send && templates && !receivedBatch && (
-        <SaarAccountCreationDrafts
-          requests={requests}
-          send={send}
-          templates={templates}
-          contacts={system.organizationContacts ?? []}
-          systemName={system.name}
-          systemOrganization={system.organization}
-          actor={actor}
-          now={now}
-          onSave={onSave}
+      {!canWrite && (
+        <SaarStatusTable
+          requests={shown}
+          total={requests.length}
+          queue={queue}
+          waitingOn={waitingOn}
+          followUpShown={followUpShown}
+          today={today}
         />
       )}
-      {queue.length > 0 && (
+      {canWrite && !formOpen && !panes && queue.length > 0 && (
         <ul className="saar-queue" aria-label="SAAR requests by who they wait on">
           {queue.map(line => (
             <li key={line.waitingOn}>
@@ -1055,226 +1173,167 @@ export function SaarRequests({
           ))}
         </ul>
       )}
-      {!shown.length ? (
-        <div className="empty">{requests.length ? 'No open SAAR requests.' : 'No SAAR requests yet.'}</div>
-      ) : (
-        <table className="saar-request-table">
-          <thead>
-            <tr>
-              <th scope="col">Person</th>
-              <th scope="col">Access</th>
-              <th scope="col">Status</th>
-              <th scope="col">Days</th>
-              <th scope="col">Started</th>
-              {canWrite && (
-                <th scope="col">
-                  <span className="visually-hidden">Actions</span>
-                </th>
-              )}
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map(request => (
-              <Fragment key={request.id}>
-                <tr>
-                  <th scope="row">
-                    {saarRequestLabel(request)}
-                    <br />
-                    <small>
-                      {request.person.email} · {request.person.designation}
-                      {request.userId ? '' : ' · new person'}
-                    </small>
-                    {canWrite &&
-                      !saarRequestUser(request, users, system.id) &&
-                      (adoption =>
-                        adoption &&
-                        ('problem' in adoption ? (
-                          <>
-                            <br />
-                            <small>{adoption.problem}</small>
-                          </>
-                        ) : (
-                          <>
-                            <br />
-                            <button
-                              type="button"
-                              disabled={busy}
-                              title="Links this request to a user record so documents can be filed while the account is created"
-                              onClick={() => void adopt(request, adoption.identity)}
-                            >
-                              {adoption.label}
-                            </button>
-                          </>
-                        )))(saarRequestAdoption(request, users, system.id))}
-                  </th>
-                  <td>
-                    {request.accountType}
-                    {request.privilegedTypes.length ? ` (${request.privilegedTypes.join(', ')})` : ''}
-                    {request.delegatedTo && (
-                      <>
-                        <br />
-                        <small>Account by {request.delegatedTo.organization}</small>
-                      </>
-                    )}
-                  </td>
-                  <td>
-                    {saarRequestWaitingOn(request, stageLabel)}
-                    {request.endReason && (
-                      <>
-                        <br />
-                        <small>{request.endReason}</small>
-                      </>
-                    )}
-                  </td>
-                  <td>
-                    {request.status === 'open' ? daysAtSaarStage(request, today) : '—'}
-                    {saarFollowUpDue(request, today) && (
-                      <>
-                        <br />
-                        <small
-                          className="saar-follow-up"
-                          title={`No reply for ${saarFollowUpDays} days or more since the last draft for this stage`}
-                        >
-                          Follow Up
-                        </small>
-                      </>
-                    )}
-                  </td>
-                  <td>
-                    {new Date(request.created).toLocaleDateString()}
-                    <br />
-                    <small>{request.createdBy}</small>
-                  </td>
-                  {canWrite && (
-                    <td>
-                      {request.status === 'open' &&
-                        request.stage === 'complete' &&
-                        (saarCloseOutEvidence(request, users, system.id) ? (
-                          <button
-                            type="button"
-                            className="primary"
-                            disabled={busy}
-                            onClick={() => void closeOut(request)}
-                          >
-                            Close Out
-                          </button>
-                        ) : (
-                          send &&
-                          onFileCompletedSaar &&
-                          completedSaarCopy(request) && (
-                            <button
-                              type="button"
-                              className="primary"
-                              disabled={busy}
-                              title={
-                                saarRequestUser(request, users, system.id)
-                                  ? 'Opens the user with the completed SAAR ready to file'
-                                  : 'Opens Add User with the completed SAAR'
-                              }
-                              onClick={() => void fileCompleted(request)}
-                            >
-                              File Completed SAAR…
-                            </button>
-                          )
-                        ))}
-                      {request.status === 'open' &&
-                        (cancelling?.id === request.id ? (
-                          <span className="directory-actions" ref={cancelRow}>
-                            <input
-                              aria-label={`Reason for cancelling ${saarRequestLabel(request)}`}
-                              placeholder="Reason"
-                              value={cancelling.reason}
-                              maxLength={500}
-                              onChange={event => setCancelling({...cancelling, reason: event.target.value})}
-                            />
-                            {(target =>
-                              target &&
-                              (target.adopted ? (
-                                <small>The user record existed before this request and returns to Active.</small>
-                              ) : target.documents ? (
-                                <label>
-                                  <small>
-                                    The In Progress user record holds {target.documents} document
-                                    {target.documents === 1 ? '' : 's'}.
-                                  </small>
-                                  <select
-                                    aria-label={`What happens to ${target.user.last}, ${target.user.first}'s In Progress user record`}
-                                    value={cancelling.choice}
-                                    onChange={event =>
-                                      setCancelling({...cancelling, choice: event.target.value as SaarCancelChoice})
-                                    }
-                                  >
-                                    <option value="disable">Keep as Disabled</option>
-                                    <option value="delete">Delete the user record</option>
-                                    <option value="restart">Keep it and start a new request</option>
-                                  </select>
-                                </label>
-                              ) : (
-                                <small>The In Progress user record holds no documents and is removed.</small>
-                              )))(saarCancelUser(request, users, system.id))}
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => {
-                                markSaved(cancelRow.current);
-                                setCancelling(undefined);
-                              }}
-                            >
-                              Keep Request
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy || !cancelling.reason.trim()}
-                              onClick={() => void cancel()}
-                            >
-                              {(target =>
-                                cancelling.choice === 'delete' && target?.documents && !target.adopted
-                                  ? 'Cancel Request and Delete User'
-                                  : 'Cancel Request')(saarCancelUser(request, users, system.id))}
-                            </button>
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => {
-                              markSaved(cancelRow.current);
-                              setCancelling({id: request.id, reason: '', choice: 'disable'});
-                            }}
-                          >
-                            Cancel Request…
-                          </button>
-                        ))}
-                    </td>
-                  )}
-                </tr>
-                {canWrite && send && request.status === 'open' && (
-                  <tr className="saar-request-route">
-                    <td colSpan={6}>
-                      <SaarRequestActions
-                        request={request}
-                        send={send}
-                        templates={templates}
-                        contacts={system.organizationContacts ?? []}
-                        noticePolicies={system.organizationNoticePolicies ?? []}
-                        systemName={system.name}
-                        systemOrganization={system.organization}
-                        actor={actor}
-                        now={now}
-                        onChange={(next, audit) =>
-                          onSave(
-                            requests.map(item => (item.id === next.id ? next : item)),
-                            audit
-                          )
-                        }
-                      />
-                    </td>
+      {canWrite && !formOpen && (
+        <div className={panes ? 'saar-panes' : undefined}>
+          <div ref={listArea}>
+            {!shown.length ? (
+              <div className="empty">{requests.length ? 'No open SAAR requests.' : 'No SAAR requests yet.'}</div>
+            ) : (
+              <table className="saar-request-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Person</th>
+                    <th scope="col">{panes ? 'Waiting On' : 'Status'}</th>
+                    <th scope="col">Days at Stage</th>
                   </tr>
-                )}
-              </Fragment>
-            ))}
-          </tbody>
-        </table>
+                </thead>
+                <tbody>
+                  {shown.map(request => (
+                    <tr key={request.id} className={request.id === selected?.id ? 'selected' : undefined}>
+                      <th scope="row">
+                        {/* Full Access selects a request by its name; outside the portable launcher there is no panel to open. */}
+                        {panes ? (
+                          <button
+                            type="button"
+                            className="link-button"
+                            data-request-id={request.id}
+                            aria-current={request.id === selected?.id ? 'true' : undefined}
+                            onClick={() => select(request.id)}
+                          >
+                            {saarPersonName(request)}
+                          </button>
+                        ) : (
+                          saarPersonName(request)
+                        )}
+                        <br />
+                        <small>
+                          {request.person.organization}
+                          {panes ? ` · ${request.person.email}` : ''}
+                        </small>
+                      </th>
+                      {/* An ended request waits on nobody: under Waiting On it shows when it ended, as the panel does. */}
+                      <td>
+                        {waitingOn(request)}
+                        {panes && request.status !== 'open' && request.ended
+                          ? ` ${new Date(request.ended).toLocaleDateString()}`
+                          : ''}
+                      </td>
+                      <td>
+                        {request.status === 'open' ? daysAtSaarStage(request, today) : '—'}
+                        {followUpShown(request) && (
+                          <>
+                            <br />
+                            <small
+                              className="saar-follow-up"
+                              title={`No reply for ${saarFollowUpDays} days or more since the last email for this stage`}
+                            >
+                              Follow Up
+                            </small>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+          {panes && send && (
+            <div className="saar-panel" ref={panelArea}>
+              {selected ? (
+                <SaarRequestPanel
+                  key={selected.id}
+                  request={selected}
+                  status={waitingOn(selected)}
+                  followUpShown={followUpShown(selected)}
+                  daysAtStage={daysAtSaarStage(selected, today)}
+                  next={saarNextStep(selected, {
+                    filed: !!saarCloseOutEvidence(selected, users, system.id),
+                    completedCopy: !!completedSaarCopy(selected),
+                    userRecord: !!saarRequestUser(selected, users, system.id),
+                    batches: accountCreation.batches,
+                    followUps: accountCreation.followUps,
+                    now: today
+                  })}
+                  send={send}
+                  templates={templates}
+                  contacts={system.organizationContacts ?? []}
+                  noticePolicies={system.organizationNoticePolicies ?? []}
+                  systemName={system.name}
+                  systemOrganization={system.organization}
+                  actor={actor}
+                  now={now}
+                  accountCreation={accountCreation}
+                  windowBusy={busy}
+                  headingRef={panelHeading}
+                  onBack={back}
+                  onChange={(next, audit) =>
+                    onSave(
+                      requests.map(item => (item.id === next.id ? next : item)),
+                      audit
+                    )
+                  }
+                  onCloseOut={() => void closeOut(selected)}
+                  onFile={onFileCompletedSaar ? () => void fileCompleted(selected) : undefined}
+                  adoption={
+                    saarRequestUser(selected, users, system.id)
+                      ? undefined
+                      : saarRequestAdoption(selected, users, system.id)
+                  }
+                  onAdopt={identity => void adopt(selected, identity)}
+                  cancelUser={saarCancelUser(selected, users, system.id)}
+                  onCancel={(reason, choice) => cancel(selected, reason, choice)}
+                />
+              ) : (
+                <div className="saar-overview">
+                  <h3 ref={overviewHeading} tabIndex={-1}>
+                    Waiting On
+                  </h3>
+                  {queue.length > 0 ? (
+                    <ul className="saar-queue" aria-label="SAAR requests by who they wait on">
+                      {queue.map(line => (
+                        <li key={line.waitingOn}>
+                          {line.waitingOn}: {line.count} (oldest {line.oldestDays} day
+                          {line.oldestDays === 1 ? '' : 's'})
+                          {line.followUps > 0 && <strong> · {line.followUps} due a follow-up</strong>}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="hint">No open requests.</p>
+                  )}
+                  {templates && (
+                    <SaarAccountCreationDrafts
+                      accountCreation={accountCreation}
+                      contacts={system.organizationContacts ?? []}
+                      noticePolicies={system.organizationNoticePolicies ?? []}
+                    />
+                  )}
+                  {readEvidence && (
+                    <div className="saar-panel-section">
+                      <button
+                        type="button"
+                        disabled={busy || !templates}
+                        aria-describedby={templates ? undefined : 'saar-form-problem'}
+                        onClick={() => void linkIngested(true)}
+                      >
+                        Check Filed SAARs
+                      </button>
+                    </div>
+                  )}
+                  {queue.length === 0 && (
+                    <dl className="saar-panel-section hint">
+                      <dt>Start from Signed SAARs</dt>
+                      <dd>A signed SAAR that arrived with no request in RAPTOR.</dd>
+                      <dt>Add Signed Copies</dt>
+                      <dd>A copy a signer returned for an open request.</dd>
+                    </dl>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       )}
     </section>
   );

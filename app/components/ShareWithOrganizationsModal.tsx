@@ -241,8 +241,8 @@ export function ShareWithOrganizationsModal({
         <section className="change-box">
           <strong>Compliance Snapshot (PDF)</strong>
           <p className="hint">
-            A PDF of each requirement&apos;s status, stored and audited in the Reports folder. Email it to give each
-            organization its own PDF, addressed to its Organization Contacts.{groupHint}
+            A PDF of each requirement&apos;s status, audited and copied to the Reports folder at the next Commit. Email
+            it to give each organization its own PDF, addressed to its Organization Contacts.{groupHint}
           </p>
           <div className="directory-actions">
             <button type="button" disabled={!chosen.length} onClick={() => onPdf(chosen, false)}>

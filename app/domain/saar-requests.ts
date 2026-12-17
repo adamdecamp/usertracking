@@ -1,5 +1,6 @@
 import type {OrganizationContact} from './organization-contacts.ts';
 import {saarStageKeys, type SaarStageKey} from './saar-stages.ts';
+import {saarTemplateIdPattern} from './saar-templates.ts';
 import {normalizePrivilegedTypes} from '../privileged-type-utils.ts';
 
 /**
@@ -31,6 +32,16 @@ export type SaarRequestCopy = {
   evidence?: string;
   /** Bytes stored, so an account-creation draft can stay within mail size limits. Absent on copies stored before it was kept. */
   size?: number;
+  /**
+   * The DD 2875 template the copy matched when it was added, so RAPTOR knows the request's form without reading the
+   * copy again. Absent on copies added before it was kept.
+   */
+  matchedTemplateId?: string;
+  /**
+   * The SHA-256 of that template's blank PDF when the copy matched it. The template is trusted for this copy only while
+   * it still has this SHA-256, so a later Replace is caught without comparing clocks of different computers.
+   */
+  matchedTemplateSha256?: string;
 };
 /** An Outlook draft RAPTOR opened to route the form to a signer. RAPTOR never sends it. */
 export type SaarRequestDraft = {stage: SaarStageKey; to: string; at: string; by: string};
@@ -133,6 +144,18 @@ function decodeCopy(value: unknown): SaarRequestCopy | undefined {
     (!Number.isSafeInteger(value.size) || (value.size as number) < 1 || (value.size as number) > saarCopyByteLimit)
   )
     return;
+  if (
+    value.matchedTemplateId !== undefined &&
+    (typeof value.matchedTemplateId !== 'string' || !saarTemplateIdPattern.test(value.matchedTemplateId))
+  )
+    return;
+  if (
+    value.matchedTemplateSha256 !== undefined &&
+    (value.matchedTemplateId === undefined ||
+      typeof value.matchedTemplateSha256 !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(value.matchedTemplateSha256))
+  )
+    return;
   return {
     filename: value.filename,
     sha256: value.sha256,
@@ -140,7 +163,9 @@ function decodeCopy(value: unknown): SaarRequestCopy | undefined {
     receivedBy: value.receivedBy,
     signedStages: [...value.signedStages] as SaarStageKey[],
     ...(value.evidence !== undefined ? {evidence: value.evidence} : {}),
-    ...(value.size !== undefined ? {size: value.size as number} : {})
+    ...(value.size !== undefined ? {size: value.size as number} : {}),
+    ...(typeof value.matchedTemplateId === 'string' ? {matchedTemplateId: value.matchedTemplateId} : {}),
+    ...(typeof value.matchedTemplateSha256 === 'string' ? {matchedTemplateSha256: value.matchedTemplateSha256} : {})
   };
 }
 
@@ -411,20 +436,31 @@ export function saarFollowUpDue(request: SaarRequest, now: Date): boolean {
 
 export type SaarQueueLine = {waitingOn: string; count: number; oldestDays: number; followUps: number};
 
-/** Open requests grouped by who they wait on, longest wait first, for the tracker's summary line. */
+/**
+ * Open requests grouped by who they wait on, longest wait first, for the tracker's summary line. A window that words a
+ * request's status or its follow-up differently passes its own, so the summary matches the list beside it.
+ */
 export function saarQueueSummary(
   requests: readonly SaarRequest[],
   now: Date,
-  stageLabel: (stage: SaarStageKey) => string
+  stageLabel: (stage: SaarStageKey) => string,
+  wording: {
+    waitingOn?: ((request: SaarRequest) => string) | undefined;
+    followUpDue?: ((request: SaarRequest) => boolean) | undefined;
+  } = {}
 ): SaarQueueLine[] {
+  const {
+    waitingOn: waitingOnFor = (request: SaarRequest) => saarRequestWaitingOn(request, stageLabel),
+    followUpDue = (request: SaarRequest) => saarFollowUpDue(request, now)
+  } = wording;
   const lines = new Map<string, SaarQueueLine>();
   for (const request of requests) {
     if (request.status !== 'open') continue;
-    const waitingOn = saarRequestWaitingOn(request, stageLabel),
+    const waitingOn = waitingOnFor(request),
       line = lines.get(waitingOn) ?? {waitingOn, count: 0, oldestDays: 0, followUps: 0};
     line.count += 1;
     line.oldestDays = Math.max(line.oldestDays, daysAtSaarStage(request, now));
-    if (saarFollowUpDue(request, now)) line.followUps += 1;
+    if (followUpDue(request)) line.followUps += 1;
     lines.set(waitingOn, line);
   }
   return [...lines.values()].sort(

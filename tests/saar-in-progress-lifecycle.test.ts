@@ -127,9 +127,18 @@ test('every Start path saves the record with the request, and the page applies i
     batch = read('../app/application/saar-batch-intake.ts'),
     page = read('../app/page.tsx');
   assert.match(list, /linked\.message\}`,\s*linked\.patch\)/, 'manual Start');
-  assert.match(list, /await onSave\(\[\.\.\.requests,result\.request\],result\.audit,result\.patch\)/, 'received');
-  assert.match(list, /onApplied:\(next,audit,patch\)=>onSave\(next,audit,patch\)/, 'batch');
-  assert.match(batch, /await context\.onApplied\(updated,`[^`]*`,result\.patch\)/);
+  assert.match(
+    list,
+    /await onSave\(\[\.\.\.requests,result\.request\],result\.audit,undefined,result\.patch\)/,
+    'received'
+  );
+  assert.match(list, /users,systemId:system\.id,saves:batchSaves\}\)/, 'batch');
+  assert.match(batch, /await apply\(updated,`[^`]*`,result\.patch\)/);
+  assert.match(
+    read('../app/application/saar-batch-audit.ts'),
+    /return await run\(async\(requests,audit,patch\)=>\{await saves\.save\(requests,audit,lines,patch\);/,
+    'a batch row saves its user change with it'
+  );
   assert.match(
     received,
     /const identity:SaarStartIdentity=saarStartIdentity\(input,context\.users,context\.systemId\);[\s\S]*?const linked=linkStartedSaarRequest\([^)]*\),stored=await storeSaarCopy\(/,
@@ -175,7 +184,7 @@ test('the identity check at Start uses an Active user, offers a blank-email reco
   );
   assert.throws(
     () => saarStartIdentity(input(), [{...active, email: 'ana.r@example.test'}], 'sys'),
-    /already has an Active user record with the Official Email ana\.r@example\.test\. Choose that user under Existing User/
+    /already has an Active user record with the Official Email ana\.r@example\.test\. Choose that user under User Record/
   );
   assert.deepEqual(saarStartIdentity(input(), [{...active, systemId: 'other'}], 'sys'), {kind: 'new'});
   // The request and the record spell privileged types the same way.
@@ -221,7 +230,15 @@ test('open new-person requests from before get a one-time Create In Progress Use
   );
   assert.equal(saarRequestAdoption({...legacy, userId: 'u-x'}, [], 'sys'), undefined);
   const list = read('../app/components/SaarRequests.tsx');
-  assert.match(list, /onClick=\{\(\)=>void adopt\(request,adoption\.identity\)\}>\{adoption\.label\}<\/button>/);
+  // The request panel offers it while the request has no user record.
+  assert.match(
+    read('../app/components/SaarRequestPanel.tsx'),
+    /onClick=\{\(\)=>onAdopt\(adoption\.identity\)\}>\{adoption\.label\}<\/button>/
+  );
+  assert.match(
+    list,
+    /adoption=\{saarRequestUser\(selected,users,system\.id\)\?undefined:saarRequestAdoption\(selected,users,system\.id\)\} ?onAdopt=\{identity=>void adopt\(selected,identity\)\}/
+  );
   assert.match(list, /`SAAR REQUEST IN PROGRESS USER: \$\{saarRequestLabel\(request\)\}/);
 });
 
@@ -375,11 +392,11 @@ test('cancelling the request of an adopted record returns it to Active and never
   );
   // A record the request created is not adopted.
   assert.equal(isAdoptedInProgressUser(applySaarUserPatch([], startNew([]).patch!)[0]!), false);
-  const list = read('../app/components/SaarRequests.tsx'),
-    modal = read('../app/components/UserModal.tsx');
+  const modal = read('../app/components/UserModal.tsx');
+  // The request panel holds Cancel Request.
   assert.match(
-    list,
-    /target\.adopted\?<small>The user record existed before this request and returns to Active\.<\/small>:target\.documents\?/
+    read('../app/components/SaarRequestPanel.tsx'),
+    /cancelUser\.adopted\?<p className="hint">The user record existed before this request and returns to Active\.<\/p>:cancelUser\.documents\?/
   );
   assert.match(
     modal,
@@ -441,7 +458,7 @@ test('cancelling with Delete the user record asks the Delete User confirmation f
   const list = read('../app/components/SaarRequests.tsx');
   assert.match(
     list,
-    /if\(target&&!target\.adopted&&target\.documents&&cancelling\.choice==='delete'&&!\(await requestConfirmation\(\{title:`Delete \$\{target\.user\.last\}, \$\{target\.user\.first\}\?`,[\s\S]*?Reversal requires restoration from a verified backup\.[\s\S]*?confirmLabel:'Delete User',danger:true\}\)\)\)return;const withUser=/
+    /if\(target&&!target\.adopted&&target\.documents&&choice==='delete'&&!\(await requestConfirmation\(\{title:`Delete \$\{target\.user\.last\}, \$\{target\.user\.first\}\?`,[\s\S]*?Reversal requires restoration from a verified backup\.[\s\S]*?confirmLabel:'Delete User',danger:true\}\)\)\)return false;const withUser=/
   );
 });
 

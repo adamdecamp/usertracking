@@ -24,7 +24,7 @@ import {
 import {saarCopyNamePrefix} from '../domain/saar-request-returns.ts';
 import {decodeOperationReceipt} from '../infrastructure/portable-contracts.ts';
 import {decodeJsonResponse} from '../infrastructure/runtime-decoders.ts';
-import {readSaarFormFields, readSaarSignatureFields, type SaarFormFields} from '../saar-form-utils.ts';
+import {readSaarSignatureFields, type SaarFormFields} from '../saar-form-utils.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
 
 const lower = (value: string) => value.trim().toLowerCase();
@@ -135,7 +135,12 @@ export async function openSaarDraft(
   const latest = request.copies.at(-1),
     {subject, body} = saarDraftMessage(request, stage, systemName, fieldName);
   const attachment = latest
-    ? {saarRequest: request.id, saarFile: latest.filename, saarAttachmentName: saarCopyAttachmentName(request, latest)}
+    ? {
+        saarRequest: request.id,
+        saarFile: latest.filename,
+        saarAttachmentName: saarCopyAttachmentName(request, latest),
+        saarSha256: latest.sha256
+      }
     : {templateTypes: ['saar-form']};
   const response = await send('outlook-draft', {
     method: 'POST',
@@ -163,8 +168,8 @@ export type ReturnedSaarCopy = {
   email?: string;
   /** The signature map of the template this copy matched; its stages are read with it. */
   map: SaarFieldMap;
-  /** The matched template. */
-  template: {id: string; label: string; filename: string};
+  /** The matched template, with the SHA-256 of its blank PDF. */
+  template: {id: string; label: string; filename: string; sha256: string};
   /** True when the system keeps more than one template, so confirmations name the one used. */
   severalTemplates: boolean;
 };
@@ -211,7 +216,9 @@ export async function readSaarCopyForm(
   if (!bytes.length || bytes.length > 25 * 1024 * 1024) throw new Error('Choose a signed SAAR PDF of up to 25 MB.');
   if (!templates.templates.length)
     throw new Error("Set up this system's DD 2875 form in System Tools > DD 2875 Form first.");
-  const fields = await readSaarSignatureFields(bytes),
+  // Both reads run in the background PDF reader, so a batch of copies does not freeze the window.
+  const read = await (await import('../pdf-check-client.ts')).readSaarCopyFieldsOffThread(bytes),
+    fields = read.signatures,
     names = fields.map(field => field.name),
     match = matchSaarTemplate(names, templates.templates, templates.defaultId);
   if ('problem' in match) {
@@ -226,8 +233,7 @@ export async function readSaarCopyForm(
     );
   }
   const {template} = match,
-    // Only the person and email are needed here, so the printed Part IV labels are not read.
-    form = await readSaarFormFields(bytes, {partIvLabels: false}).catch(() => undefined),
+    {form} = read,
     email = form?.email?.trim().toLowerCase();
   return {
     copy: {
@@ -236,13 +242,60 @@ export async function readSaarCopyForm(
       formFieldOrder: names,
       ...(email ? {email} : {}),
       map: template.map,
-      template: {id: template.id, label: saarTemplateLabel(template), filename: template.filename},
+      template: {
+        id: template.id,
+        label: saarTemplateLabel(template),
+        filename: template.filename,
+        sha256: template.sha256
+      },
       severalTemplates: templates.templates.length > 1
     },
     ...(form ? {form} : {}),
     template,
     map: template.map
   };
+}
+
+/**
+ * The copy on the request with the most signed stages that the copy just read lacks, with those stages; undefined when
+ * the read copy has every stage any copy on the request has. Every copy counts, not only the last, so a legacy request
+ * whose last copy is not its most advanced still refuses a copy older than an earlier one. Ties name the later copy.
+ * Stages are compared by key, so copies read with different templates still compare.
+ */
+export function newerSaarCopy(
+  request: SaarRequest,
+  read: Pick<ReturnedSaarCopy, 'map' | 'signedFieldNames' | 'formFieldOrder'>
+): {copy: SaarRequestCopy; missing: SaarStageKey[]} | undefined {
+  const signed = new Set(signedSaarStages(read.map, read.signedFieldNames, read.formFieldOrder));
+  let newest: {copy: SaarRequestCopy; missing: SaarStageKey[]} | undefined;
+  for (const copy of request.copies) {
+    const missing = copy.signedStages.filter(stage => !signed.has(stage));
+    if (missing.length && missing.length >= (newest?.missing.length ?? 0)) newest = {copy, missing};
+  }
+  return newest;
+}
+
+/** A copy older than one already on the request, refused before it is stored. */
+export class SaarOlderCopyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SaarOlderCopyError';
+  }
+}
+
+/**
+ * Refuses a copy older than one already on the request, so a stage never moves backwards. Every path that adds a copy
+ * calls this before storeSaarCopy, so a refused copy is never stored; withReturnedSaarCopy itself never throws for it.
+ */
+export function assertNotOlderCopy(
+  request: SaarRequest,
+  read: Pick<ReturnedSaarCopy, 'map' | 'signedFieldNames' | 'formFieldOrder'>
+): void {
+  const newer = newerSaarCopy(request, read);
+  if (newer)
+    throw new SaarOlderCopyError(
+      `This SAAR is older than copy ${newer.copy.filename.replace(/\.pdf$/i, '')} on the request for ${saarRequestLabel(request)} (missing ${newer.missing.map(stage => saarStageLabels[stage]).join(', ')}). It was not added.`
+    );
 }
 
 /** Applies a stored copy to the request: records it and moves the request to the first unsigned stage. */
@@ -269,7 +322,9 @@ export function withReturnedSaarCopy(
         receivedBy: by,
         signedStages,
         ...(ingested ? {evidence: ingested.evidence} : {}),
-        ...(copy.size !== undefined ? {size: copy.size} : {})
+        ...(copy.size !== undefined ? {size: copy.size} : {}),
+        matchedTemplateId: read.template.id,
+        matchedTemplateSha256: read.template.sha256
       }
     ],
     stage,
@@ -277,12 +332,15 @@ export function withReturnedSaarCopy(
   };
 }
 
-/** Reads a stored copy back and checks it is the copy the request recorded. */
+/**
+ * Reads a stored copy back and checks it is the copy the request recorded. The launcher is sent the recorded SHA-256, so
+ * in Full Access it reads the local copy when it matches and the system folder otherwise.
+ */
 export async function readSaarCopy(send: SaarFormRequest, request: SaarRequest, filename: string): Promise<Uint8Array> {
   const copy = request.copies.find(item => item.filename === filename);
   if (!copy) throw new Error('That copy is not recorded on this SAAR request.');
   const response = await send(
-    `saar-file?request=${encodeURIComponent(request.id)}&file=${encodeURIComponent(filename)}`
+    `saar-file?request=${encodeURIComponent(request.id)}&file=${encodeURIComponent(filename)}&sha256=${copy.sha256}`
   );
   if (!response.ok)
     throw new Error((await response.text().catch(() => '')).slice(0, 300) || 'The SAAR copy could not be read.');
@@ -292,18 +350,29 @@ export async function readSaarCopy(send: SaarFormRequest, request: SaarRequest, 
   return bytes;
 }
 
-/** Stores the returned copy in System\SAAR In Progress\<request id>\ and returns where it went. */
+/** The highest copy number the request records, so the launcher numbers a new copy without listing the system folder. */
+export function recordedSaarCopyNumber(request: SaarRequest) {
+  return Math.max(0, ...request.copies.map(copy => Number.parseInt(copy.filename.slice(0, 2), 10) || 0));
+}
+
+/**
+ * Stores the returned copy in System\SAAR In Progress\<request id>\ of the protected local copy and returns where it
+ * went. Session Commit publishes it to the system folder while the request is open.
+ */
 export async function storeSaarCopy(
   send: SaarFormRequest,
   request: SaarRequest,
   bytes: Uint8Array
 ): Promise<{filename: string; sha256: string; size: number}> {
   const sha256 = await sha256Bytes(bytes),
-    response = await send(`saar-copy?request=${encodeURIComponent(request.id)}&sha256=${sha256}`, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/pdf'},
-      body: bytes as BodyInit
-    });
+    response = await send(
+      `saar-copy?request=${encodeURIComponent(request.id)}&sha256=${sha256}&after=${recordedSaarCopyNumber(request)}`,
+      {
+        method: 'POST',
+        headers: {'Content-Type': 'application/pdf'},
+        body: bytes as BodyInit
+      }
+    );
   const stored = await decodeJsonResponse(response, 'SAAR copy', value => {
     const record = value as {filename?: unknown; sha256?: unknown};
     if (typeof record?.filename !== 'string' || !/^[0-9]{2}\.pdf$/.test(record.filename) || record.sha256 !== sha256)
@@ -321,8 +390,10 @@ let copyReads: Promise<void> = Promise.resolve();
 
 /**
  * The template a request is on: the one its latest stored copy matches, or the default when no copy has come back.
- * With only one template stored that template is the answer, and no copy is read. Undefined when the copy cannot be
- * read or matches no single template.
+ * With only one template stored that template is the answer, and no copy is read. A copy that recorded the template it
+ * matched, with that template's SHA-256, is not read either while the template still has that SHA-256; after a Replace
+ * (or on a copy that recorded no SHA-256) the copy is read again. Undefined when the copy cannot be read or matches no
+ * single template.
  */
 export async function requestSaarTemplate(
   send: SaarFormRequest,
@@ -332,6 +403,10 @@ export async function requestSaarTemplate(
   const latest = request.copies.at(-1);
   if (templates.templates.length === 1) return templates.templates[0];
   if (!latest) return defaultSaarTemplate(templates);
+  const recorded = templates.templates.find(
+    template => template.id === latest.matchedTemplateId && template.sha256 === latest.matchedTemplateSha256
+  );
+  if (recorded) return recorded;
   const key = `${latest.sha256}|${templates.templates.map(item => `${item.id}:${item.sha256}`).join(',')}`;
   if (!requestTemplates.has(key)) {
     let pending = pendingRequestTemplates.get(key);

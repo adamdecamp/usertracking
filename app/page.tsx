@@ -31,6 +31,7 @@ import {
   leaseRenewGraceRemainingMs,
   leaseRenewalFailureBlocks
 } from './application/lease-renewal';
+import {fullAccessLostWarning} from './application/full-access-watch';
 import {useRecoveryCenter} from './components/useRecoveryCenter';
 import {AccessModeGate, OperatorIdentityGate, SessionLock} from './components/SessionPanels';
 import {LastLogonNotice} from './components/LastLogonNotice';
@@ -168,10 +169,12 @@ import {normalizePrivilegedTypes, privilegedTypeMatches} from './privileged-type
 import {isLegacyImport, shouldReadPdfForFilenameNormalization, syncModeLabel, type SyncMode} from './sync-mode-utils';
 import {verifySyncProvenance} from './provenance-utils';
 import {saarEmailAdmission} from './saar-ingest-utils';
+import {waitingFilesText} from './application/commit-waiting';
 import {type SaarReadResult} from './application/saar-reader';
 import {saarReadFromFields} from './application/saar-read-result';
 import {createSyncDigests, digestOfCheckedBytes, type FileDigest} from './application/sync-file-digests';
-import {syncSaarReturns} from './application/sync-saar-returns';
+import {syncSaarReturns, type SyncSaarReturn} from './application/sync-saar-returns';
+import {moveSyncSaarReturns, syncSaarMoveMessage} from './application/sync-saar-move';
 import {heldSaarTemplateNames, isHeldSaarTemplateName} from './application/saar-template-names';
 import {
   addSaarCandidate,
@@ -427,6 +430,7 @@ import {
   browserSupportDirectory,
   currentActor,
   isPortableRoot,
+  lastFullAccessWatch,
   leaseConfirmedAtMs,
   leaseHolderMessage,
   leaseRenewMs,
@@ -673,7 +677,7 @@ export default function Home() {
     [folderNames, setFolderNames] = useState<Record<string, string>>({}),
     [syncText, setSyncText] = useState<SyncButtonLabel>('Sync'),
     [hydrated, setHydrated] = useState(false);
-  // Only the Add User or user window opened by File Completed SAAR returns to SAAR Requests; closing it any other way forgets that.
+  // Only the Add User or user window opened by File on User Record / Add User and File SAAR returns to SAAR Requests; closing it any other way forgets that.
   const [saarReturnModal, setSaarReturnModal] = useState(modal);
   if (saarReturnModal !== modal) {
     setSaarReturnModal(modal);
@@ -705,6 +709,8 @@ export default function Home() {
   const [leaseRenewFailure, setLeaseRenewFailure] = useState<{error: unknown; confirmedAt: number | undefined} | null>(
     null
   );
+  // The warning from the launcher's background Full Access check, reported with each lease renewal; null while held.
+  const [fullAccessLost, setFullAccessLost] = useState<string | null>(null);
   const [reconciliationReportGenerating, setReconciliationReportGenerating] = useState(false),
     [reconciliationReportStatus, setReconciliationReportStatus] = useState(''),
     [reconciliationSavedAt, setReconciliationSavedAt] = useState(''),
@@ -734,7 +740,8 @@ export default function Home() {
     committedStateHashes = useRef(new Map<string, string>()),
     systemPayloadCache = useRef(new SystemCommitPayloadCache()).current,
     saveGenerations = useRef(new SaveGenerations()).current,
-    publicationBySystem = useRef(new Map<string, {stateHash: string; promise: Promise<PublishResponse>}>());
+    publicationBySystem = useRef(new Map<string, {stateHash: string; promise: Promise<PublishResponse>}>()),
+    syncReviewBases = useRef(new Map<string, Promise<string>>()).current;
   useEffect(
     () =>
       installGlobalErrorReporting(async (context, error) => {
@@ -870,6 +877,7 @@ export default function Home() {
             saved.sync.baseStateHash);
     if (saved.sync && syncCurrent && !inMemory) {
       const review = restoredSyncReview(saved.sync, root, saveGenerations.current(systemId));
+      syncReviewBases.set(systemId, Promise.resolve(saved.sync.baseStateHash));
       pendingSyncBySystem.current.set(systemId, review);
       setPendingSync(review);
     }
@@ -881,28 +889,61 @@ export default function Home() {
       notify(message, 'info', 'Saved Results Available');
     }
   }
+  // keepBase: save the open review again with the records fingerprint it was first saved with (a move to New SAARs
+  // changes no records), never one of the current records, which may have changed since the review was built.
   const rememberSyncReview = (
     systemId: string,
     review: PendingSync | null,
     baseSystems: SystemRecord[] = [],
-    baseUsers: UserRecord[] = []
+    baseUsers: UserRecord[] = [],
+    keepBase = false
   ) => {
-    const request = outlookRequest(systemId);
+    const request = outlookRequest(systemId),
+      base =
+        request && review
+          ? (keepBase && syncReviewBases.get(systemId)) ||
+            recordsFingerprint(baseSystems, baseUsers, recognitionAliases, systemId, sha256Hex)
+          : undefined;
+    if (base) syncReviewBases.set(systemId, base);
+    else syncReviewBases.delete(systemId);
     if (request)
       void (async () => {
-        if (!review) {
+        if (!review || !base) {
           await clearLastResult(request, 'sync');
           return;
         }
-        const saved = savedSyncReview(
-          review,
-          await recordsFingerprint(baseSystems, baseUsers, recognitionAliases, systemId, sha256Hex),
-          currentActor()
-        );
+        const saved = savedSyncReview(review, await base, currentActor());
         await saveLastResult(request, saved);
         setLastResults(current => current && {...current, sync: saved, syncCurrent: true});
       })().catch(() => undefined);
   };
+  // Sync review's Move to New SAARs folder: local moves only; the moved rows leave the review and its saved copy.
+  async function moveSaarReturnsToNewSaars(review: PendingSync, items: SyncSaarReturn[]) {
+    const request = outlookRequest(review.systemId);
+    if (!request) return;
+    try {
+      const result = await moveSyncSaarReturns(request, items),
+        moved = new Set(result.movedIds);
+      if (result.leaseLost && !moved.size && !result.failures.length) throw result.leaseLost.error;
+      if (moved.size) {
+        const next = {...review, saarRequestReturns: review.saarRequestReturns?.filter(item => !moved.has(item.id))};
+        pendingSyncBySystem.current.set(review.systemId, next);
+        setPendingSync(current => (current?.systemId === review.systemId ? next : current));
+        rememberSyncReview(review.systemId, next, review.systems, review.users, true);
+      }
+      notify(
+        syncSaarMoveMessage(result),
+        result.failures.length || result.leaseLost ? 'warning' : 'success',
+        'Move to New SAARs Folder'
+      );
+      if (result.leaseLost)
+        void reportOperationalError('Move to New SAARs folder stopped.', result.leaseLost.error, review.systemId, {
+          audit: false
+        }).catch(() => undefined);
+    } catch (error) {
+      await showOperationalError('Move to New SAARs folder failed.', error, review.systemId, {audit: false});
+    }
+  }
   async function discardLastResult(kind: LastResultKind) {
     const request = outlookRequest(effectiveSelected);
     if (request) await clearLastResult(request, kind).catch(() => undefined);
@@ -985,7 +1026,10 @@ export default function Home() {
                 audit: false
               }
             );
-          } else setLeaseRenewFailure(null);
+          } else {
+            setLeaseRenewFailure(null);
+            setFullAccessLost(fullAccessLostWarning(lastFullAccessWatch(root, sessionId)));
+          }
         })
         .catch(async error => {
           if (protectedOperationActive(systemId)) return;
@@ -1015,6 +1059,14 @@ export default function Home() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- disconnectForInactivity is redefined every render; as a dependency it would restart the idle and lease timers on every render
   }, [accessMode, sessionId, sessionState, systems, users]);
+  // A Full Access loss warning belongs to the session that had it: leaving Full Access or the active session clears it,
+  // so a later Full Access session starts without it (adjusting state during render, as React recommends).
+  const fullAccessActive = accessMode === 'full' && sessionState === 'active',
+    [fullAccessWasActive, setFullAccessWasActive] = useState(fullAccessActive);
+  if (fullAccessWasActive !== fullAccessActive) {
+    setFullAccessWasActive(fullAccessActive);
+    if (!fullAccessActive) setFullAccessLost(null);
+  }
   // Processing time never counts as idle time: the idle clock restarts when a long process finishes.
   useEffect(() => {
     const running = processing?.state === 'running';
@@ -1805,11 +1857,13 @@ export default function Home() {
                       : committedStateHashes.current.get(effectiveSelected) !== stateHash ||
                         status.dirty ||
                         !status.metadataCurrent,
-                  clean = !databaseChangePending && !status.evidenceWorkPending;
+                  clean = !databaseChangePending && !status.evidenceWorkPending && !status.pendingFileCount;
                 setSessionChangeSummary({
                   state: clean ? 'clean' : status.interruptedRecovery ? 'attention' : 'pending',
                   databaseChangePending,
                   pendingEvidenceCount: status.pendingEvidenceCount,
+                  pendingFileCount: status.pendingFileCount,
+                  pendingSaarCopyCount: status.pendingSaarCopyCount,
                   interruptedRecovery: status.interruptedRecovery,
                   lastCommittedAt: status.saved,
                   message: status.interruptedRecovery
@@ -2161,7 +2215,8 @@ export default function Home() {
           : committedStateHashes.current.get(systemId) === stateHash &&
             !status.dirty &&
             status.metadataCurrent &&
-            !status.evidenceWorkPending;
+            !status.evidenceWorkPending &&
+            !status.pendingFileCount;
       if (nothingToPublish) {
         committedStateHashes.current.set(systemId, stateHash);
         updateHealth(systemId, {
@@ -2190,7 +2245,9 @@ export default function Home() {
         'Preparing Evidence',
         status.evidenceWorkPending
           ? `${status.pendingEvidenceCount} indexed evidence file${status.pendingEvidenceCount === 1 ? ' is' : 's are'} pending or recovery work is required.`
-          : 'Only records changed; evidence files are not processed.'
+          : status.pendingFileCount
+            ? `Waiting in the local copy: ${waitingFilesText(status.pendingFileCount, status.pendingSaarCopyCount)}; evidence files are not processed.`
+            : 'Only records changed; evidence files are not processed.'
       );
       const {database, csv} = await systemCommitPayload(nextSystems, nextUsers, systemId);
       throwIfSyncCancelled(signal);
@@ -2249,7 +2306,9 @@ export default function Home() {
       const message = result.noChanges
         ? 'No changes to commit. Records and evidence files were not changed.'
         : result.evidenceFastPath
-          ? 'Record changes were committed. No evidence files needed processing.'
+          ? result.unchanged && (result.publishedReports ?? 0) + (result.publishedErrorReports ?? 0)
+            ? 'Waiting reports were copied to the system folder. No record or evidence changes needed committing.'
+            : 'Record changes were committed. No evidence files needed processing.'
           : `Session committed to the system folder. ${result.publishedFiles ?? 0} verified evidence file${result.publishedFiles === 1 ? '' : 's'} copied to the system folder; ${result.completedFiles ?? 0} local cop${result.completedFiles === 1 ? 'y was' : 'ies were'} moved to Complete.${compressionSummary}${result.reusedFiles ? ` ${result.reusedFiles} existing shared ZIP${result.reusedFiles === 1 ? ' was' : 's were'} reused.` : ''}${result.archivedConflicts ? ` ${result.archivedConflicts} routed or conflicting file cop${result.archivedConflicts === 1 ? 'y was' : 'ies were'} preserved with a review filename.` : ''}${completionWarning}${deferredWarning}`;
       updateHealth(systemId, {
         status: 'healthy',
@@ -2324,7 +2383,8 @@ export default function Home() {
     await writeSystemManifest(root, systemId, nextSystems, result.users);
     setSystems(nextSystems);
     setUsers(result.users);
-    for (const line of result.audit) warnAuditFailure(await appendAudit(line, systemId));
+    // One audit batch for every queued move, not one shared audit append per line.
+    if (result.audit.length) warnAuditFailure(await appendAudits(result.audit, systemId));
     return {systems: nextSystems, users: result.users, warnings: result.warnings};
   }
   async function publishForShutdown(root: StorageRoot, systemId: string) {
@@ -6226,10 +6286,17 @@ export default function Home() {
     ).then(warnAuditFailure);
   }
   /**
-   * Saves a system's SAAR requests (manifest v11) and audits the change. A user change saved with them (manifest v14 In
-   * Progress lifecycle) is applied to the latest records in the same local write.
+   * Saves a system's SAAR requests (manifest v11) locally and audits the change. A batch passes deferred: the audit
+   * line then goes there, and the batch writes all of its lines with auditSaarBatch. A user change saved with them
+   * (manifest v14 In Progress lifecycle) is applied to the latest records in the same local write.
    */
-  async function saveSaarRequests(systemId: string, requests: SaarRequest[], audit: string, patch?: SaarUserPatch) {
+  async function saveSaarRequests(
+    systemId: string,
+    requests: SaarRequest[],
+    audit: string,
+    deferred?: string[],
+    patch?: SaarUserPatch
+  ) {
     const root = rootFor(systemId),
       previous = systems.find(item => item.id === systemId);
     if (!root || !previous) throw new Error('The system folder is not mapped.');
@@ -6255,8 +6322,13 @@ export default function Home() {
       pendingSyncBySystem.current.delete(systemId);
       if (pendingSync?.systemId === systemId) setPendingSync(null);
     }
-    warnAuditFailure(await appendAudit(audit, systemId));
-    if (patch?.auditAfter) warnAuditFailure(await appendAudit(patch.auditAfter, systemId));
+    // A user deletion's completion line follows the request's own line, in the batch when there is one.
+    const lines = [audit, ...(patch?.auditAfter ? [patch.auditAfter] : [])];
+    if (deferred) deferred.push(...lines);
+    else for (const line of lines) warnAuditFailure(await appendAudit(line, systemId));
+  }
+  async function auditSaarBatch(systemId: string, lines: string[]) {
+    if (lines.length) warnAuditFailure(await appendAudits(lines, systemId));
   }
   /** Saves an edited information system; false when nothing changed, so the caller can say there was nothing to save. */
   async function updateInformationSystem(next: SystemRecord): Promise<boolean> {
@@ -6985,11 +7057,15 @@ export default function Home() {
               unit ?? (phase === 'Checking Local Changes' ? 'checks' : 'files')
             )
         ),
-        details = [...queued.warnings, ...(result.completionErrors ?? [])].slice(0, 3).join(' | ');
+        details = [...queued.warnings, ...(result.completionErrors ?? [])].slice(0, 3).join(' | '),
+        reportFiles = (result.publishedReports ?? 0) + (result.publishedErrorReports ?? 0),
+        reportNote = reportFiles
+          ? ` ${reportFiles} waiting report file${reportFiles === 1 ? ' was' : 's were'} copied to the system folder.`
+          : '';
       if (!result.noChanges)
         warnAuditFailure(
           await appendAudit(
-            `COMMIT LOCAL WORKSPACE: ${result.evidenceFastPath ? 'database-only change; no evidence processing required' : `published ${result.publishedFiles ?? 0} verified evidence files; moved ${result.completedFiles ?? 0} local copies to the organization Complete folder`}; ${result.completionErrors?.length ?? 0} publication warnings${details ? `; ${details}` : ''}`,
+            `COMMIT LOCAL WORKSPACE: ${result.evidenceFastPath ? 'database-only change; no evidence processing required' : `published ${result.publishedFiles ?? 0} verified evidence files; moved ${result.completedFiles ?? 0} local copies to the organization Complete folder`}; published ${result.publishedReports ?? 0} reports and ${result.publishedErrorReports ?? 0} error-report files; ${result.completionErrors?.length ?? 0} publication warnings${details ? `; ${details}` : ''}`,
             systemId
           )
         );
@@ -7024,8 +7100,8 @@ export default function Home() {
         result.evidenceFastPath ? 1 : (result.publishedFiles ?? 0),
         result.evidenceFastPath ? 1 : (result.publishedFiles ?? 0),
         result.evidenceFastPath
-          ? `The records were updated in the system folder. No evidence files had changed.${warning}`
-          : `The records and evidence in the system folder are up to date.${warning}`,
+          ? `${result.unchanged && reportFiles ? 'The records in the system folder were already up to date.' : 'The records were updated in the system folder.'} No evidence files had changed.${reportNote}${warning}`
+          : `The records and evidence in the system folder are up to date.${reportNote}${warning}`,
         result.evidenceFastPath ? 'changes' : 'files'
       );
     } catch (error) {
@@ -7068,7 +7144,7 @@ export default function Home() {
       }
       setSessionMessage(
         accessMode === 'full' && root
-          ? 'Log Off started. You may close this window; R.A.P.T.O.R. will finish the Commit in the system tray.'
+          ? 'Log Off started. Keep this window open until it says Log Off is complete. If you close it sooner, anything not yet published stays in the local copy on this computer for the next Full Access session.'
           : 'Log Off started. You may close this window; R.A.P.T.O.R. will finish closing in the system tray.'
       );
       setSessionState('logged-off');
@@ -7630,6 +7706,7 @@ export default function Home() {
         }}
         onSwitchAccess={() => void switchAccessMode()}
         switchAccessDisabled={syncRunning || sessionState !== 'active' || !rootFor(effectiveSelected)}
+        fullAccessWarning={fullAccessActive ? fullAccessLost : null}
       />
       <StorageHealthCard
         health={health}
@@ -7913,7 +7990,13 @@ export default function Home() {
           closeDisabled={restoreSaving}
           backdropClassName={modal === 'evidence' ? 'evidence-backdrop' : ''}
           contentClassName={
-            modal === 'evidence' ? 'evidence-modal' : modal === 'renamer' ? 'evidence-modal renamer-modal' : ''
+            modal === 'evidence'
+              ? 'evidence-modal'
+              : modal === 'renamer'
+                ? 'evidence-modal renamer-modal'
+                : modal === 'saar-requests'
+                  ? 'saar-modal'
+                  : ''
           }
         >
           {system && (
@@ -8115,6 +8198,11 @@ export default function Home() {
                 key={`${pendingSync.systemId}:${pendingSync.candidates.length}:${pendingSync.newUsers.length}:${pendingCleanupCount}`}
                 pending={pendingSync}
                 busy={processing?.state === 'running'}
+                onMoveToNewSaars={
+                  fullAccessActive && isPortableRoot(pendingSync.handle)
+                    ? items => moveSaarReturnsToNewSaars(pendingSync, items)
+                    : undefined
+                }
                 onApply={(
                   candidateIds,
                   reactivationUserIds,
@@ -8178,7 +8266,10 @@ export default function Home() {
                     await (await portableFile({kind: 'portable', systemId: system.id, path, name})).arrayBuffer()
                   )
                 }
-                onSave={(requests, audit, patch) => saveSaarRequests(system.id, requests, audit, patch)}
+                onSave={(requests, audit, deferred, patch) =>
+                  saveSaarRequests(system.id, requests, audit, deferred, patch)
+                }
+                onAuditBatch={lines => auditSaarBatch(system.id, lines)}
                 closeAfterFiling={closeAfterFiling}
                 onCloseAfterFilingUsed={() => setCloseAfterFiling(undefined)}
                 onFileCompletedSaar={(requestId, userId, file) => {

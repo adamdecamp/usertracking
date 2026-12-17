@@ -2,12 +2,9 @@ import {saarRequestLabel, type SaarRequest, type SaarRequestCopy} from '../domai
 import type {Artifact, UserRecord} from '../domain/tracker-models.ts';
 import {canonicalArtifactKind, canonicalManualEvidenceFilename} from '../filename-utils.ts';
 import {normalizePrivilegedType} from '../privileged-type-utils.ts';
-import type {SaarFormRequest} from './saar-form-setup.ts';
-import {saarRequestUser} from './saar-ingest-link.ts';
+import {saarRequestUser, withCopyEvidence} from './saar-ingest-link.ts';
 import {endInProgress, type SaarUserPatch} from './saar-in-progress-lifecycle.ts';
 import {isInProgressUser} from '../domain/user-account-status.ts';
-import {decodeSaarCopyCleanupResponse} from '../infrastructure/launcher-response-decoders.ts';
-import {decodeJsonResponse} from '../infrastructure/runtime-decoders.ts';
 
 /** The copy with Part IV "Created By" signed: the newest one, since a request is complete only once that stage is signed. */
 export function completedSaarCopy(request: SaarRequest): SaarRequestCopy | undefined {
@@ -63,8 +60,11 @@ export function closeSaarRequest(
   if (request.status !== 'open' || request.stage !== 'complete')
     throw new Error('Only an open SAAR request with Part IV signed can be closed out.');
   const filename = evidence.artifact.filename.slice(0, 260),
+    copy = completedSaarCopy(request),
+    // The completed copy names the SAAR it was filed as, so the record links the two by name and not only by time.
+    filedCopy = copy ? withCopyEvidence(request, copy.filename, filename) : request,
     next: SaarRequest = {
-      ...request,
+      ...filedCopy,
       userId: evidence.user.id,
       status: 'closed',
       ended: context.now,
@@ -135,25 +135,4 @@ export function completedSaarHandoffName(
   return canonical
     ? canonical.replace(/\.zip$/i, '')
     : `${part(request.person.last)}_${part(request.person.first)}_SAAR_${token}.pdf`;
-}
-
-/** Request IDs that were open in before but are not open in after: closed, cancelled or dropped from the list. */
-export function endedSaarRequestIds(before: readonly SaarRequest[], after: readonly SaarRequest[]): string[] {
-  const open = new Set(after.filter(request => request.status === 'open').map(request => request.id));
-  return before.filter(request => request.status === 'open' && !open.has(request.id)).map(request => request.id);
-}
-
-/**
- * Asks the launcher to remove the in-progress copies of requests that are no longer open in the saved record. The
- * launcher reads the open requests from the saved database itself and keeps any folder written in the last hour.
- * Best effort: a failure leaves the copies for the next time.
- */
-export async function removeEndedSaarCopies(send: SaarFormRequest): Promise<number> {
-  try {
-    const response = await send('saar-copy-cleanup', {method: 'POST'});
-    if (!response.ok) return 0;
-    return (await decodeJsonResponse(response, 'SAAR copy cleanup', decodeSaarCopyCleanupResponse)).removed;
-  } catch {
-    return 0;
-  }
 }

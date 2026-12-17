@@ -265,6 +265,15 @@ internal sealed partial class PortableStorage
                 RequiredBoundedString(copy, "filename", 180, false, "SAAR request copy");
                 SaarInstant(copy, "received");
                 OptionalBoundedString(copy, "evidence", 260, "SAAR request copy");
+                // The DD 2875 template the copy matched when it was added; copies added before it was kept have none.
+                if (copy.ContainsKey("matchedTemplateId") && !SaarTemplateId(copy["matchedTemplateId"] as string))
+                    throw new InvalidDataException("A SAAR request copy names an invalid DD 2875 template.");
+                // The SHA-256 of that template's blank PDF when the copy matched it; only kept with the template id.
+                if (
+                    copy.ContainsKey("matchedTemplateSha256")
+                    && (!copy.ContainsKey("matchedTemplateId") || !IsSha256(copy["matchedTemplateSha256"] as string))
+                )
+                    throw new InvalidDataException("A SAAR request copy names an invalid DD 2875 template SHA-256.");
                 if (copy.ContainsKey("size"))
                 {
                     long size;

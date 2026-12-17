@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 
 import test from 'node:test';
 import {
-  endedSaarRequestIds,
   closeSaarRequest,
   completedSaarCopy,
   completedSaarHandoffName,
@@ -250,12 +249,32 @@ test('closing records the filed SAAR and the user, and still decodes', () => {
 
 test('Full Access files the completed SAAR through Add User or the user update, then closes out', () => {
   const list = readSource(new URL('../app/components/SaarRequests.tsx', import.meta.url), 'utf8'),
+    panel = readSource(new URL('../app/components/SaarRequestPanel.tsx', import.meta.url), 'utf8'),
     page = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8'),
     add = readSource(new URL('../app/components/AddUser.tsx', import.meta.url), 'utf8'),
     modal = readSource(new URL('../app/components/UserModal.tsx', import.meta.url), 'utf8');
+  // The selected request's next step: Close Out once the SAAR is filed, otherwise file it on the user record.
   assert.match(
     list,
-    /\{canWrite&&<td>\{request\.status==='open'&&request\.stage==='complete'&&\(saarCloseOutEvidence\(request,users,system\.id\)\?<button[\s\S]*?onClick=\{\(\)=>void closeOut\(request\)\}>Close Out<\/button>:\(?send&&onFileCompletedSaar&&completedSaarCopy\(request\)&&<button[\s\S]*?>File Completed SAAR…<\/button>\)?\)\}/
+    /next=\{saarNextStep\(selected,\{filed:!!saarCloseOutEvidence\(selected,users,system\.id\),completedCopy:!!completedSaarCopy\(selected\),userRecord:!!saarRequestUser\(selected,users,system\.id\),/
+  );
+  assert.match(
+    list,
+    /onCloseOut=\{\(\)=>void closeOut\(selected\)\} onFile=\{onFileCompletedSaar\?\(\)=>void fileCompleted\(selected\):undefined\}/
+  );
+  assert.match(
+    panel,
+    /case 'closeOut':return <><p className="hint">The completed SAAR is filed on the user record\.<\/p><div className="directory-actions"><button type="button" className="primary" disabled=\{off\} onClick=\{onCloseOut\}>Close Out<\/button>/
+  );
+  // Saving the user record only brings the operator back; the request closes once the filed SAAR is found on it.
+  assert.match(
+    panel,
+    /<p className="hint">File the completed SAAR on the user record\. Saving it there brings you back here; the request closes once the filed SAAR is on the record\.<\/p>/
+  );
+  assert.doesNotMatch(panel, /brings you back here and closes this request/);
+  assert.match(
+    panel,
+    /\{onFile&&<button type="button" className="primary" disabled=\{off\} onClick=\{onFile\}>\{next\.userRecord\?'File on User Record…':'Add User and File SAAR…'\}<\/button>\}/
   );
   assert.match(
     page,
@@ -302,11 +321,13 @@ test('Full Access files the completed SAAR through Add User or the user update, 
 });
 
 test('a completed request keeps returned copies and history but has nothing left to route', () => {
-  const actions = readSource(new URL('../app/components/SaarRequestActions.tsx', import.meta.url), 'utf8');
-  assert.match(
-    actions,
-    /\{request\.stage!=='complete'&&<>\s*<label><span>Stage<\/span>[\s\S]*?\{draftLabel\}<\/button>\s*<\/>\}/
-  );
+  const actions = readSource(new URL('../app/components/SaarRequestPanel.tsx', import.meta.url), 'utf8');
+  // "Email a different signature…" is for a request still collecting signatures; a complete one keeps Add Signed
+  // Copy (a wrong or replacement Part IV copy) beside its step, and its history.
+  assert.match(actions, /\{open&&request\.stage!=='complete'&&<details className="saar-other-signature">/);
+  for (const kind of ['closeOut', 'file', 'noCompletedCopy'])
+    assert.match(actions, new RegExp(`case '${kind}':return <>[\\s\\S]*?\\{addCopyButton\\(false\\)\\}`), kind);
+  assert.match(actions, /\{history\.length>0&&<div className="saar-panel-section"><h4>History<\/h4>/);
 });
 
 test('two active users with the same name and organization are told apart by email when starting a request', () => {
@@ -326,13 +347,15 @@ test('the SAAR request table fits the SAAR Requests window instead of the direct
   );
 });
 
-test('the requests that ended between two saves are the ones open before and not open after', () => {
-  const open = (id: string) => ({id, status: 'open'}) as never,
-    ended = (id: string) => ({id, status: 'closed'}) as never;
-  assert.deepEqual(
-    endedSaarRequestIds([open('a'), open('b'), open('c'), ended('d')], [ended('a'), open('c'), open('e')]),
-    ['a', 'b'],
-    'closed, cancelled or dropped requests count; new and already-ended ones do not'
+test("SAAR Requests never removes copies itself; the launcher removes ended requests' copies after Commit", () => {
+  const component = readSource(new URL('../app/components/SaarRequests.tsx', import.meta.url), 'utf8'),
+    program = readSource(new URL('../portable-launcher/Program.cs', import.meta.url), 'utf8'),
+    storage = readSource(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8');
+  assert.doesNotMatch(component, /saar-copy-cleanup|removeEndedSaarCopies/, 'opening the window removes nothing');
+  assert.doesNotMatch(program, /saar-copy-cleanup/, 'no route removes copies outside Commit');
+  assert.match(
+    storage,
+    /completionErrors\.AddRange\(AuditChangedRecordedEvidence\(systemId, skips\)\);completionErrors\.AddRange\(RemoveEndedSaarCopiesAfterCommit\(systemId, requestedDatabase\)\);/,
+    'cleanup runs after the records file is published, from the database that Commit published'
   );
-  assert.deepEqual(endedSaarRequestIds([open('a')], [open('a')]), []);
 });

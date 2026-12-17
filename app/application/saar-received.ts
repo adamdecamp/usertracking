@@ -17,6 +17,7 @@ import {
   type SaarUserPatch
 } from './saar-in-progress-lifecycle.ts';
 import {
+  assertNotOlderCopy,
   readSaarCopyForm,
   saarTemplateAudit,
   saarTemplateMessage,
@@ -48,7 +49,14 @@ export async function readReceivedSaar(
   templates: SaarTemplateSet,
   context: {users: readonly UserRecord[]; systemId: string; organizations: readonly string[]}
 ): Promise<ReceivedSaar> {
-  const {copy, form, map} = await readSaarCopyForm(bytes, templates);
+  return receivedSaarFromForm(await readSaarCopyForm(bytes, templates), context);
+}
+
+/** The received SAAR from a form already read, so a caller that has read it does not read the PDF again. */
+export function receivedSaarFromForm(
+  {copy, form, map}: Pick<Awaited<ReturnType<typeof readSaarCopyForm>>, 'copy' | 'form' | 'map'>,
+  context: {users: readonly UserRecord[]; systemId: string; organizations: readonly string[]}
+): ReceivedSaar {
   if (!copy.email)
     throw new Error(
       'RAPTOR could not read the official email address on this SAAR. Check that it is the filled-in form, not a scan or a flattened copy.'
@@ -119,13 +127,14 @@ export async function startFromReceivedSaar(
   const open = openSaarRequestFor(existing, input.person.email);
   if (open)
     throw new Error(
-      `${saarRequestLabel(open)} already has an open SAAR request. Add this PDF to that request with Add Returned Copy instead.`
+      `${saarRequestLabel(open)} already has an open SAAR request. Add this PDF to that request with Add Signed Copy instead.`
     );
   const request = createSaarRequest(input, context);
   if (received.copy.email !== request.person.email)
     throw new Error(
       `This SAAR is for ${received.copy.email}, not ${request.person.email}. Keep the official email the form shows.`
     );
+  assertNotOlderCopy(request, received.copy);
   const identity: SaarStartIdentity = saarStartIdentity(input, context.users, context.systemId);
   if (identity.kind === 'adopt' && !context.adopt) throw new Error(adoptOfferText(identity.user));
   const linked = linkStartedSaarRequest(request, identity, context.users, context.systemId, context),
