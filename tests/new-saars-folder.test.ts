@@ -124,7 +124,7 @@ test('the launcher keeps New SAARs local, unscanned, unpublished and quiet', () 
   for (const [start, end] of [
     ['public void Map(', 'public bool MapForFullSession('],
     ['public string ListOrganizations(', 'public string CreateOrganization('],
-    ['public string CreateOrganization(', 'public string StoreReport('],
+    ['public string CreateOrganization(', 'public string StoreErrorReport('],
     ['private string LocalIntakeDirectory(', 'private string StageLocalArchive(']
   ] as const)
     assert.doesNotMatch(between(storage, start, end), /New SAARs|NewSaarsSuffix/, start);
