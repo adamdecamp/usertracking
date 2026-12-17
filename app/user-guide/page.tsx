@@ -470,6 +470,20 @@ export default function Guide() {
             added in the last hour wait for a later Commit); the filed SAAR is the record. A cancelled request cannot be
             reopened.
           </li>
+          <li>
+            <b>Where copies wait.</b> Each copy you add or start a request from is kept in your local copy, so adding
+            it, reading it and attaching it to a draft do not use the system folder. The next Commit copies the copies
+            of open requests to <code>System\SAAR In Progress</code>; until then Read-Only users and other computers see
+            the copies from the last Commit. Copies of a request that starts and ends before you commit are never copied
+            there. If the system folder already holds a different copy under the same name that the committed records
+            name, the Commit stops before saving the records and the copy is listed in the Recovery Center; cancelling
+            the request and starting it again lets the other changes commit. A copy the records name that is in neither
+            your local copy nor the system folder, such as one set aside because it changed after it was added, stops
+            the Commit the same way until the original file is put back or the request is cancelled. After you reopen
+            the system, a local copy that differs from the copy another computer committed under the same name is set
+            aside in the local copy&apos;s <code>System\SAAR In Progress Quarantine</code>, listed in the Recovery
+            Center and never used.
+          </li>
         </ol>
         <h3>Privileged Accounts</h3>
         <ul>

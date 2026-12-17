@@ -24,7 +24,9 @@ const actions: Readonly<Record<string, string>> = {
   organizations: 'Saving organizations',
   'last-logon': 'Recording last logon',
   'sync-job': 'Sync',
-  'catalog-restore-previous': 'Restoring the earlier records'
+  'catalog-restore-previous': 'Restoring the earlier records',
+  'saar-copy-publish': 'Publishing a SAAR copy at Commit',
+  'saar-copy-quarantine': 'Setting aside a local SAAR copy'
 };
 const words = (value: string) => value.replace(/[-_]+/g, ' ').replace(/^\w/, letter => letter.toUpperCase());
 

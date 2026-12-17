@@ -162,6 +162,7 @@ import {normalizePrivilegedTypes, privilegedTypeMatches} from './privileged-type
 import {isLegacyImport, shouldReadPdfForFilenameNormalization, syncModeLabel, type SyncMode} from './sync-mode-utils';
 import {verifySyncProvenance} from './provenance-utils';
 import {saarEmailAdmission} from './saar-ingest-utils';
+import {waitingFilesText} from './application/commit-waiting';
 import {type SaarReadResult} from './application/saar-reader';
 import {saarReadFromFields} from './application/saar-read-result';
 import {createSyncDigests, digestOfCheckedBytes, type FileDigest} from './application/sync-file-digests';
@@ -1836,6 +1837,7 @@ export default function Home() {
                   databaseChangePending,
                   pendingEvidenceCount: status.pendingEvidenceCount,
                   pendingFileCount: status.pendingFileCount,
+                  pendingSaarCopyCount: status.pendingSaarCopyCount,
                   interruptedRecovery: status.interruptedRecovery,
                   lastCommittedAt: status.saved,
                   message: status.interruptedRecovery
@@ -2229,7 +2231,7 @@ export default function Home() {
         status.evidenceWorkPending
           ? `${status.pendingEvidenceCount} indexed evidence file${status.pendingEvidenceCount === 1 ? ' is' : 's are'} pending or recovery work is required.`
           : status.pendingFileCount
-            ? `${status.pendingFileCount} report${status.pendingFileCount === 1 ? ' is' : 's are'} waiting in the local copy; evidence files are not processed.`
+            ? `Waiting in the local copy: ${waitingFilesText(status.pendingFileCount, status.pendingSaarCopyCount)}; evidence files are not processed.`
             : 'Only records changed; evidence files are not processed.'
       );
       const {database, csv} = await systemCommitPayload(nextSystems, nextUsers, systemId);
