@@ -1362,11 +1362,14 @@ internal sealed partial class TrackerContext : ApplicationContext
                     }
                     else if (action == "report" && parts[0] == "POST")
                         response = storage.StoreReport(systemId, QueryValue(target, "filename"), requestBody);
+                    else if (action == "report-direct" && parts[0] == "POST")
+                        response = storage.StoreReportDirect(systemId, QueryValue(target, "filename"), requestBody);
                     else if (action == "error-report" && parts[0] == "POST")
                         response = storage.StoreErrorReport(
                             systemId,
                             QueryValue(target, "filename"),
-                            Encoding.UTF8.GetString(requestBody)
+                            Encoding.UTF8.GetString(requestBody),
+                            OptionalQueryValue(target, "direct") == "1"
                         );
                     else if (action == "audit" && parts[0] == "POST")
                     {

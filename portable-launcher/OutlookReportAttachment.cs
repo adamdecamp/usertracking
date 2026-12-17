@@ -3,10 +3,11 @@ using System.IO;
 using System.Text.RegularExpressions;
 
 /// <summary>
-/// Attaches a Compliance Snapshot that was already stored in this system's
-/// Reports folder to an Outlook draft. The browser names the stored report and
-/// its SHA-256 instead of uploading the PDF again, so the attachment is the
-/// exact audited copy and nothing outside the Reports folder can be attached.
+/// Attaches a stored Compliance Snapshot or Organization Notice to an Outlook
+/// draft: the local copy's waiting report first, otherwise the one in the
+/// system's Reports folder. The browser names the stored report and its SHA-256
+/// instead of uploading the PDF again, so the attachment is the exact audited
+/// copy and nothing outside the Reports folders can be attached.
 /// </summary>
 internal sealed partial class PortableStorage
 {
@@ -67,12 +68,19 @@ internal sealed partial class PortableStorage
     public string StageOutlookReportAttachment(string systemId, string filename, string expectedSha256)
     {
         ValidateOutlookReportReference(filename, expectedSha256);
-        string source = Path.Combine(Root(systemId), SystemDirectoryName, "Reports", filename);
-        if (!File.Exists(source))
-            throw new FileNotFoundException(
-                "The report is no longer in this system's Reports folder, so it was not attached."
-            );
-        byte[] bytes = ReadAllBytesWithRetry(source, 25L * 1024 * 1024);
+        // A report waiting for Session Commit is attached from the local copy, so the draft never waits on the
+        // system folder. One that was already committed is read from System/Reports.
+        byte[] bytes = LocalReportForAttachment(systemId, filename);
+        if (bytes == null || !String.Equals(Sha256Bytes(bytes), expectedSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            string source = Path.Combine(Root(systemId), SystemDirectoryName, "Reports", filename);
+            if (File.Exists(source))
+                bytes = ReadAllBytesWithRetry(source, 25L * 1024 * 1024);
+            else if (bytes == null)
+                throw new FileNotFoundException(
+                    "The report is no longer in this system's Reports folder, so it was not attached."
+                );
+        }
         if (!String.Equals(Sha256Bytes(bytes), expectedSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("The stored report changed after it was generated, so it was not attached.");
         string directory = Path.Combine(

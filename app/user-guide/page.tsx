@@ -313,10 +313,11 @@ export default function Guide() {
             are left out, and the notice says so.
           </li>
           <li>
-            Either one stores an <b>Organization Notice</b> PDF in the system&apos;s Reports folder, records its SHA-256
-            in the audit log, and opens one Outlook draft to the group email with the PDF, a compliance spreadsheet of
-            the same users, and any applicable templates attached. Each listed user&apos;s history records the notice as
-            sent through the organization&apos;s group email. Nothing is sent until you send the draft.
+            Either one stores an <b>Organization Notice</b> PDF, copied to the system&apos;s Reports folder at the next
+            Commit, records its SHA-256 in the audit log, and opens one Outlook draft to the group email with the PDF, a
+            compliance spreadsheet of the same users, and any applicable templates attached. Each listed user&apos;s
+            history records the notice as sent through the organization&apos;s group email. Nothing is sent until you
+            send the draft.
           </li>
           <li>
             <b>Share with Organizations</b> emails the organization&apos;s Compliance Snapshot, spreadsheet, and status
@@ -933,7 +934,11 @@ export default function Guide() {
           </li>
           <li>Viewing, searching, filtering, and theme changes are not audited.</li>
           <li>
-            Operational failures append to one daily text report under <code>System/Error Reports</code>.
+            Operational failures append to one daily text report under <code>System/Error Reports</code>. In Full Access
+            the entry is kept in the local copy first and copied there at the next Commit (to a numbered overflow file
+            if the daily file is full); Read-Only writes it straight away. If Read-Only cannot reach the system folder,
+            the entry is kept in the local copy&apos;s <code>System/Error Reports/Fallback</code>, which Commit never
+            copies.
           </li>
           <li>
             Use <b>View Audit Log</b> to verify the chain and review entries.
@@ -978,7 +983,8 @@ export default function Guide() {
           <li>Missing requirements remain in normal reporting and are not Reconciliation issues.</li>
           <li>Reconciliation is read-only and never moves files or changes records.</li>
           <li>
-            Choose <b>Generate PDF Report</b> for a correction reference stored under <code>System/Reports</code>.
+            Choose <b>Generate PDF Report</b> for a correction reference copied to <code>System/Reports</code> at the
+            next Commit.
           </li>
         </ul>
         <h3>Temporary Exceptions</h3>
@@ -1053,7 +1059,15 @@ export default function Guide() {
             <b>Not Compliant Only Under Exception</b>.
           </li>
           <li>
-            A copy is stored under <code>System/Reports</code>.
+            A copy is kept in the local copy and copied to <code>System/Reports</code> at the next Commit. Until then
+            Read-Only users and other computers do not see it; an Outlook draft attaches the local copy. A report whose
+            local copy no longer matches its SHA-256, or lost its SHA-256 file in an interrupted save, is moved to the
+            local copy&apos;s <code>System/Reports/Rejected</code> for review and shown once as a Commit warning.
+          </li>
+          <li>
+            A report for a system other than the one you are working in is written to that system&apos;s{' '}
+            <code>System/Reports</code> straight away, while R.A.P.T.O.R. holds its Full Access for a moment, because
+            that system has no Commit on this computer.
           </li>
         </ul>
         <h3>Email Each Organization Its Compliance Snapshot</h3>
@@ -1063,8 +1077,8 @@ export default function Guide() {
             the contact positions to address, such as <b>ISSM</b> and <b>ISSO</b>.
           </li>
           <li>
-            Each selected organization gets its own PDF covering only its active users. Every PDF is stored and audited
-            under <code>System/Reports</code> like any other Compliance Snapshot.
+            Each selected organization gets its own PDF covering only its active users. Every PDF is audited and copied
+            to <code>System/Reports</code> at the next Commit like any other Compliance Snapshot.
           </li>
           <li>
             Each organization&apos;s PDF is attached to its own Outlook draft, addressed to its{' '}

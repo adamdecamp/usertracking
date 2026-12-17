@@ -474,11 +474,13 @@ export async function writeErrorReport(
       'Review this daily report in Notepad. Preserve it with inspection records if an error affected evidence processing.'
     ].join('\r\n');
   if (isPortableRoot(root)) {
-    const response = await portableRequest(root, `error-report?filename=${encodeURIComponent(filename)}`, {
-      method: 'POST',
-      headers: {'Content-Type': 'text/plain; charset=utf-8'},
-      body
-    });
+    // A system other than the session's own (held only briefly) has no Commit here, so its entry is written now.
+    const direct = systemId !== trackerWindow().__activeSystemId ? '&direct=1' : '',
+      response = await portableRequest(root, `error-report?filename=${encodeURIComponent(filename)}${direct}`, {
+        method: 'POST',
+        headers: {'Content-Type': 'text/plain; charset=utf-8'},
+        body
+      });
     // portableRequest throws on a non-2xx reply; a 2xx reply means the launcher appended the entry.
     return savedErrorReportPath(response, filename);
   }
@@ -509,7 +511,7 @@ function errorReportNote(delivery: ErrorReportDelivery, reportId: string, mapped
   if (delivery.state === 'pending')
     return `\n\nThe text error report was still being written after ${timeoutMs / 1000} seconds. It is queued only if that write fails. Report ID: ${reportId}`;
   if (delivery.state === 'unconfirmed')
-    return `\n\nThe launcher did not confirm the text error report in time. It may already be in today's file in System/Error Reports, so it was not queued again. Report ID: ${reportId}`;
+    return `\n\nThe launcher did not confirm the text error report in time. It may already be in today's error report file, so it was not queued again. Report ID: ${reportId}`;
   return `\n\nThe error was queued because the text error report could not be written. It is written with the same Report ID when the system folder is mapped or restored. Report ID: ${reportId}`;
 }
 export async function reportOperationalError(

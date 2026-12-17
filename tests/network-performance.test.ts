@@ -11,6 +11,7 @@ const workspacePublicationProgress = readSource(
   new URL('../portable-launcher/PortableWorkspacePublicationProgress.cs', import.meta.url),
   'utf8'
 );
+const commitFiles = readSource(new URL('../portable-launcher/PortableCommitFiles.cs', import.meta.url), 'utf8');
 const workspaceStatus = readSource(new URL('../portable-launcher/PortableWorkspaceStatus.cs', import.meta.url), 'utf8');
 const launcher = readSource(new URL('../portable-launcher/Program.cs', import.meta.url), 'utf8');
 const policy = readSource(new URL('../portable-launcher/LauncherPolicy.cs', import.meta.url), 'utf8');
@@ -219,12 +220,15 @@ test('changed evidence is staged locally once and validated with adaptive bounde
 
 test('unchanged database state avoids redundant shared writes and daily CSV rewrites', () => {
   assert.match(storage, /String\.Equals\(StateHash\(existing\), requestedStateHash[\s\S]*?"unchanged", true/);
-  assert.match(storage, /bool csvUnchanged = unchanged && File\.Exists\(csvPath\)/);
+  assert.match(
+    commitFiles,
+    /if \(recordsChanged \|\| !File\.Exists\(csvPath\) \|\| new FileInfo\(csvPath\)\.Length != csvBytes\.LongLength\)/
+  );
   assert.match(page, /committedStateHashes=useRef\(new Map<string,string>\(\)\)/);
   assert.match(page, /if\(knownHash===currentHash\)return\{saved:previousSaved,backup:previousBackup,unchanged:true\}/);
 });
 
-test('database snapshots and CSV backups are coalesced but force-flushed before shutdown', () => {
+test('queued backups (legacy routes, a Commit backup that failed) are coalesced and force-flushed before shutdown', () => {
   assert.match(storage, /BackupCoalesceSeconds = 30/);
   assert.match(storage, /new Timer\(delegate \{ try \{ FlushDueBackups\(false\)/);
   assert.match(storage, /public void FinalizeMappedBackups\(\)[\s\S]*?FlushDueBackups\(true\)/);
@@ -389,7 +393,10 @@ test('workspace publication streams evidence and appends bounded progress withou
     storage.indexOf('private PublicationEvidence PreparePublicationDestination')
   );
   assert.match(publish, /recoverUnindexedLocalEvidence && Directory\.Exists\(localOrganizations\)/);
-  assert.match(publish, /if \(!databaseChangePending && evidenceFastPath\)/);
+  assert.match(
+    publish,
+    /if \(!databaseChangePending && evidenceFastPath && PendingCommitFileCount\(initialWorkspaceRoot\) == 0\)/
+  );
   assert.match(publish, /evidenceFastPath \? new Dictionary<string, string>[\s\S]*?: PrepareLocalPublicationEvidence/);
   assert.match(publish, /"noChanges", true/);
   assert.match(page, /Checking Local Changes/);

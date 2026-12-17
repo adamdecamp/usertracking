@@ -14,7 +14,7 @@ const page = readPageSource(),
 test('publication is skipped only when the records are saved, nothing is unpublished, and no evidence work waits', () => {
   assert.match(
     publish,
-    /const nothingToPublish=status\.dirty===undefined\|\|status\.metadataCurrent===undefined\?status\.noChanges:committedStateHashes\.current\.get\(systemId\)===stateHash&&!status\.dirty&&status\.metadataCurrent&&!status\.evidenceWorkPending;/
+    /const nothingToPublish=status\.dirty===undefined\|\|status\.metadataCurrent===undefined\?status\.noChanges:committedStateHashes\.current\.get\(systemId\)===stateHash&&!status\.dirty&&status\.metadataCurrent&&!status\.evidenceWorkPending&&!status\.pendingFileCount;/
   );
   assert.ok(
     publish.indexOf('if(nothingToPublish){') < publish.indexOf("'workspace-publish'"),
