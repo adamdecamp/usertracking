@@ -539,9 +539,9 @@ export default function Guide() {
             <b>Disabled Users</b>, or <b>All Users</b>.
           </li>
           <li>
-            The <b>Active Users</b> tile excludes Disabled and In Progress users. When there are In Progress users, a
-            line under it, <i>In Progress: N</i>, lists them in the directory. The Compliant, Not Compliant, Due,
-            Overdue, and Missing tiles do not count In Progress users.
+            The <b>Active Users</b> tile excludes Disabled and In Progress users. The <b>In Progress Users</b> tile
+            beside it counts accounts still being created through an open SAAR request and lists them in the directory.
+            The Compliant, Not Compliant, Due, Overdue, and Missing tiles do not count In Progress users.
           </li>
           <li>The Privileged User Type filter and column hide when General is selected.</li>
           <li>

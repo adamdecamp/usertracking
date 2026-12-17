@@ -7598,18 +7598,19 @@ export default function Home() {
         onClearHistory={clearOperationHistory}
       />
       <section className="stats">
-        <div className="stat-group">
-          <article>
-            <span>Active Users</span>
-            <strong>{stats.activeUsers}</strong>
-            <small>{system ? 'Excludes Disabled and In Progress Users' : 'No System Selected'}</small>
-          </article>
-          {stats.inProgressUsers > 0 && (
-            <button className="link-button stat-sub" onClick={showInProgressUsers}>
-              In Progress: {stats.inProgressUsers} <span aria-hidden="true">→</span>
-            </button>
-          )}
-        </div>
+        <article>
+          <span>Active Users</span>
+          <strong>{stats.activeUsers}</strong>
+          <small>{system ? 'Excludes Disabled and In Progress Users' : 'No System Selected'}</small>
+        </article>
+        <button className="stat-card in-progress-card" onClick={showInProgressUsers}>
+          <span>In Progress Users</span>
+          <strong>{stats.inProgressUsers}</strong>
+          <small>Accounts Still Being Created</small>
+          <em className="stat-action">
+            Show in Directory <span aria-hidden="true">→</span>
+          </em>
+        </button>
         <button className="stat-card ok" onClick={() => showCompliance(complianceLabels.compliant)}>
           <span>Compliant Users</span>
           <strong>{stats.compliantUsers}</strong>
