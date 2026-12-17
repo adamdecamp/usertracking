@@ -48,6 +48,9 @@ internal sealed partial class PortableStorage
             live != null && IsLocalWorkspaceRoot(systemId, liveRoot)
                 ? Relative(localRoot, live).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
                 : null;
+        // A live path inside New SAARs is never compressed, and no other copy is picked in its place.
+        if (liveParts != null && liveParts.Take(liveParts.Length - 1).Any(IsNewSaarsDirectory))
+            throw new InvalidDataException("Only active evidence files can be compressed.");
         if (
             liveParts != null
             && live.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
