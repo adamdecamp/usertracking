@@ -6195,8 +6195,11 @@ export default function Home() {
       system.id
     ).then(warnAuditFailure);
   }
-  /** Saves a system's SAAR requests (manifest v11) and audits the change. */
-  async function saveSaarRequests(systemId: string, requests: SaarRequest[], audit: string) {
+  /**
+   * Saves a system's SAAR requests (manifest v11) locally and audits the change. A batch passes deferred: the audit
+   * line then goes there, and the batch writes all of its lines with auditSaarBatch.
+   */
+  async function saveSaarRequests(systemId: string, requests: SaarRequest[], audit: string, deferred?: string[]) {
     const root = rootFor(systemId),
       previous = systems.find(item => item.id === systemId);
     if (!root || !previous) throw new Error('The system folder is not mapped.');
@@ -6211,7 +6214,11 @@ export default function Home() {
     const nextSystems = systems.map(item => (item.id === systemId ? updated : item));
     await writeSystemManifest(root, systemId, nextSystems, users);
     setSystems(nextSystems);
-    warnAuditFailure(await appendAudit(audit, systemId));
+    if (deferred) deferred.push(audit);
+    else warnAuditFailure(await appendAudit(audit, systemId));
+  }
+  async function auditSaarBatch(systemId: string, lines: string[]) {
+    if (lines.length) warnAuditFailure(await appendAudits(lines, systemId));
   }
   /** Saves an edited information system; false when nothing changed, so the caller can say there was nothing to save. */
   async function updateInformationSystem(next: SystemRecord): Promise<boolean> {
@@ -8135,7 +8142,8 @@ export default function Home() {
                     await (await portableFile({kind: 'portable', systemId: system.id, path, name})).arrayBuffer()
                   )
                 }
-                onSave={(requests, audit) => saveSaarRequests(system.id, requests, audit)}
+                onSave={(requests, audit, deferred) => saveSaarRequests(system.id, requests, audit, deferred)}
+                onAuditBatch={lines => auditSaarBatch(system.id, lines)}
                 closeAfterFiling={closeAfterFiling}
                 onCloseAfterFilingUsed={() => setCloseAfterFiling(undefined)}
                 onFileCompletedSaar={(requestId, userId, file) => {

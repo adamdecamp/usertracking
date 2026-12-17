@@ -435,7 +435,8 @@ export default function Guide() {
             opens the user (or Add User for a new person) with the SAAR already chosen; saving returns to SAAR Requests
             and closes the request. <b>Close Out</b> closes a request whose SAAR was filed another way. Once a request
             is closed or cancelled, the copies RAPTOR kept while it was in progress are removed from{' '}
-            <code>System\SAAR In Progress</code>; the filed SAAR is the record.
+            <code>System\SAAR In Progress</code> by the next Commit after it ends (copies added in the last hour wait
+            for a later Commit); the filed SAAR is the record.
           </li>
         </ol>
         <h3>Privileged Accounts</h3>

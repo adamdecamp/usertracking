@@ -2122,6 +2122,7 @@ internal sealed partial class PortableStorage : IDisposable
             completionErrors.AddRange(preparationWarnings);
             completionErrors.AddRange(commitFileWarnings);
             completionErrors.AddRange(AuditChangedRecordedEvidence(systemId, skips));
+            completionErrors.AddRange(RemoveEndedSaarCopiesAfterCommit(systemId, requestedDatabase));
             int completedFiles = 0,
                 finalizationProcessed = 0;
             foreach (PublicationEvidence item in staged)
