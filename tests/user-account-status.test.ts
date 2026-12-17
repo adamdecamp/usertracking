@@ -15,15 +15,22 @@ import {
 } from '../app/domain/user-account-status.ts';
 import {saarDisplayStatus, requirementStatusLabel} from '../app/user-requirements.ts';
 import {
+  compareApplicationVersions,
   currentManifestVersion,
   migrateManifestPayload,
   rollbackManifestV13ToV12,
   rollbackManifestV14ToV13
 } from '../app/data-migrations.ts';
 import {buildBackupSnapshot, verifyStoredBackupSnapshot} from '../app/backup-utils.ts';
+import {applicationVersion, minimumApplicationVersionForAccountStatus} from '../app/version.ts';
 import {createOrganizationStatusPackage, parseOrganizationStatusPackage} from '../app/organization-status-package.ts';
 import {organizationStatusPayload} from '../app/application/organization-share-email.ts';
 import {offlineSnapshotRecords} from '../app/application/offline-snapshot.ts';
+import {
+  buildSystemCommitPayload,
+  commitMinimumApplicationVersion,
+  SystemCommitPayloadCache
+} from '../app/application/system-commit-service.ts';
 import type {SystemRecord, UserRecord} from '../app/domain/tracker-models.ts';
 
 // manifest-service.ts uses extensionless relative imports (resolved by Next), which Node's ESM loader refuses.
@@ -203,27 +210,138 @@ function sourceFiles(directory: string): string[] {
   });
 }
 
-test('nothing in the app sets an In Progress account status yet', () => {
-  // Only the helper module names the value, and only the offline status-file view copies it from a checked record.
-  // The SAAR request lifecycle (a later change) will be the first place that creates one.
-  const allowed = new Set(['app/domain/user-account-status.ts', 'app/application/offline-snapshot.ts']);
-  const naming = sourceFiles(join(root, 'app'))
-    .filter(path => {
-      const code = readFileSync(path, 'utf8')
-        .replace(/\/\*[\s\S]*?\*\//g, '')
-        .replace(/\/\/.*$/gm, '');
-      return /['"`]inProgress['"`]|inProgressAccountStatus|accountStatus\s*:/.test(code);
-    })
-    .map(path => relative(root, path).split(sep).join('/'))
-    .filter(path => !allowed.has(path));
-  assert.deepEqual(naming, []);
+const appSources = () =>
+  sourceFiles(join(root, 'app')).map(path => ({
+    path: relative(root, path).split(sep).join('/'),
+    code: readFileSync(path, 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '')
+  }));
+
+/**
+ * Every place in app/ that could give a record an account status, with the files allowed to do it today: the helper
+ * module, the offline status-file view (copies it from a checked record), and the two decoders (manifest and
+ * status file), which take it only through decodeAccountStatus. A new creator in any form shows up here.
+ */
+const statusHelper = 'app/domain/user-account-status.ts',
+  statusDecoders = ['app/application/manifest-service.ts', 'app/organization-status-package.ts'],
+  creatorPatterns = {
+    names: /['"`]inProgress['"`]|inProgressAccountStatus|accountStatus\s*:/,
+    assigns: /\.accountStatus\s*=(?!=)|\[\s*['"`]accountStatus['"`]\s*\]\s*=(?!=)/,
+    decodes: /decodeAccountStatus\s*\(/,
+    shorthand: /[{,]\s*accountStatus\s*[,}]/
+  },
+  creatorChecks: {kind: string; pattern: RegExp; allowed: string[]}[] = [
+    {kind: 'names', pattern: creatorPatterns.names, allowed: [statusHelper, 'app/application/offline-snapshot.ts']},
+    {kind: 'assigns', pattern: creatorPatterns.assigns, allowed: []},
+    {kind: 'decodes', pattern: creatorPatterns.decodes, allowed: [statusHelper, ...statusDecoders]},
+    {kind: 'shorthand', pattern: creatorPatterns.shorthand, allowed: statusDecoders}
+  ];
+
+function accountStatusCreators(): string[] {
+  return appSources().flatMap(({path, code}) =>
+    creatorChecks
+      .filter(check => check.pattern.test(code) && !check.allowed.includes(path))
+      .map(check => `${path} ${check.kind}`)
+  );
+}
+
+test('the creator scan catches assignments, decoder calls and shorthand copies', () => {
+  assert.match('user.accountStatus = status;', creatorPatterns.assigns);
+  assert.match("user['accountStatus'] = status;", creatorPatterns.assigns);
+  assert.doesNotMatch('user.accountStatus === status', creatorPatterns.assigns);
+  assert.doesNotMatch('user.accountStatus !== undefined', creatorPatterns.assigns);
+  assert.match('decodeAccountStatus(value, false)', creatorPatterns.decodes);
+  assert.match('return {...user, accountStatus};', creatorPatterns.shorthand);
+  assert.match('return {accountStatus, id};', creatorPatterns.shorthand);
+  assert.doesNotMatch("import {decodeAccountStatus} from './x';", creatorPatterns.shorthand);
 });
 
-test('every disabled: true write on an existing record goes through disableUserPatch', () => {
+test('nothing creates an In Progress account status until applicationVersion reaches the manifest v14 minimum', () => {
+  // The shared catalog is always stored as catalog v7, so only the minimum application version keeps a release that
+  // predates manifest v14 from opening the share and dropping the status. The SAAR request lifecycle (a later change)
+  // will be the first place that creates one, and it may land only with the version bump.
+  assert.ok((compareApplicationVersions(minimumApplicationVersionForAccountStatus, '1.9.7') ?? 0) > 0);
+  if ((compareApplicationVersions(applicationVersion, minimumApplicationVersionForAccountStatus) ?? -1) >= 0) return;
+  assert.deepEqual(
+    accountStatusCreators(),
+    [],
+    `Bump applicationVersion to ${minimumApplicationVersionForAccountStatus} or later before any code sets accountStatus.`
+  );
+});
+
+test('a commit with an In Progress user requires a release that 1.9.7 is not', async () => {
+  assert.equal(commitMinimumApplicationVersion([user()]), applicationVersion);
+  const minimum = commitMinimumApplicationVersion([user(), user({id: 'u2', accountStatus: 'inProgress'})]);
+  assert.ok((compareApplicationVersions(minimum, minimumApplicationVersionForAccountStatus) ?? -1) >= 0);
+  assert.ok((compareApplicationVersions(minimum, applicationVersion) ?? -1) >= 0);
+  const payload = await buildSystemCommitPayload([system], [user({accountStatus: 'inProgress'})], 's1', {
+    hashState: async () => 'hash',
+    buildCsv: () => 'csv'
+  });
+  assert.equal(payload.database.minimumApplicationVersion, minimum);
+  assert.ok((compareApplicationVersions(payload.database.minimumApplicationVersion, '1.9.7') ?? 0) > 0);
+  const cached = await new SystemCommitPayloadCache().get([system], [user({accountStatus: 'inProgress'})], 's1', {
+    hashState: async () => 'hash',
+    buildCsv: () => 'csv'
+  });
+  assert.equal(cached.database.minimumApplicationVersion, minimum);
+  // The launcher holds the same floor.
+  const launcher = readFileSync(join(root, 'portable-launcher', 'PortableClientCompatibility.cs'), 'utf8');
+  assert.match(
+    launcher,
+    new RegExp(
+      `MinimumApplicationVersionForAccountStatus = "${minimumApplicationVersionForAccountStatus.replace(/\./g, '\\.')}"`
+    )
+  );
+});
+
+/**
+ * Every `disabled:` value written in app/ that is not `false`, a type, or a copy of an existing record's `.disabled`.
+ * Each must be listed here with its reason; a new disable path fails until it goes through disableUserPatch.
+ */
+const allowedDisabledWrites = new Set([
+  'app/domain/user-account-status.ts disabled: true', // disableUserPatch itself
+  'app/components/UserModal.tsx disabled: statusChange ? !user.disabled : user.disabled', // wrapped by disableUserPatch below
+  'app/workflow-utils.ts disabled: disabledSaarFilename(filename)', // a SAAR file's state, not a user record
+  'app/workflow-utils.ts disabled: true', // reactivation check: the recorded disable date, not a user record
+  "app/application/user-compliance.ts disabled: 'Disabled'", // a label
+  'app/components/OrganizationStatusModal.tsx disabled: disabledCount' // a count
+]);
+
+function disabledWrites(code: string): string[] {
+  return [...code.matchAll(/(?<![.\w$])disabled\s*:\s*([^,}\n]+)/g)]
+    .map(match => (match[1] ?? '').trim())
+    .filter(
+      value =>
+        !/^(false|boolean|number|unknown)\b/.test(value) && !/^[A-Za-z_$][\w$]*(?:\.[\w$]+)*\.disabled\b/.test(value)
+    );
+}
+
+test('the disabled-write scan catches new disable paths in any form', () => {
+  assert.deepEqual(disabledWrites('const next = {...record, disabled: true};'), ['true']);
+  assert.deepEqual(disabledWrites('return {...item, disabled: !wasActive, roles};'), ['!wasActive']);
+  assert.deepEqual(disabledWrites('return {...item, disabled: shouldDisable};'), ['shouldDisable']);
+  assert.deepEqual(disabledWrites('return {...u, disabled: false, email: user.disabled ? a : b};'), []);
+  assert.deepEqual(disabledWrites('copy = {disabled: user.disabled, x: u.disabled ? 1 : 2};'), []);
+});
+
+test('every disabled write in app/ goes through disableUserPatch or is listed with its reason', () => {
+  const writes = appSources().flatMap(({path, code}) =>
+    disabledWrites(code).map(value => `${path} disabled: ${value}`)
+  );
+  assert.deepEqual(
+    writes.filter(write => !allowedDisabledWrites.has(write)),
+    []
+  );
+  const assignments = appSources()
+    .filter(({code}) => /\.disabled\s*=(?!=)|\[\s*['"`]disabled['"`]\s*\]\s*=(?!=)/.test(code))
+    .map(({path}) => path);
+  assert.deepEqual(assignments, []);
   const page = readSource(join(root, 'app', 'page.tsx'), 'utf8'),
     modal = readSource(join(root, 'app', 'components', 'UserModal.tsx'), 'utf8');
   assert.match(page, /return\{\.\.\.disableUserPatch\(user\),changes:\[\.\.\.\(user\.changes\?\?\[\]\),change\]\}/);
-  assert.doesNotMatch(page, /\.\.\.user,disabled:true/);
+  assert.match(page, /const record=disableUserPatch<UserRecord>\(\{id:uid\(\),/);
   assert.match(
     modal,
     /updated=clearComplianceNotificationHistory\(edited\.disabled\?disableUserPatch\(edited\):edited\)/

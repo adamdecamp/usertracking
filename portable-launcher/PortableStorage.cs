@@ -8488,7 +8488,7 @@ internal sealed partial class PortableStorage : IDisposable
             ValidateExtractionProvenance(ObjectDictionary(user["extractionProvenance"]));
             ValidateUserComplianceLog(user);
             ValidateUserTrainingCompletions(user);
-            ValidateUserAccountStatus(user);
+            ValidateUserAccountStatus(user, minimumVersion);
         }
         object[] aliases = RequiredArray(value, "recognitionAliases", 100000, "records file");
         var aliasIds = new HashSet<string>(StringComparer.Ordinal);

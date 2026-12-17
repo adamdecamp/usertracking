@@ -257,7 +257,8 @@ export function decodeTrackerManifest(value: unknown): TrackerDatabase | undefin
     const trainingCompletions =
       u.trainingCompletions === undefined ? undefined : decodeTrainingCompletions(u.trainingCompletions);
     if (u.trainingCompletions !== undefined && !trainingCompletions) return;
-    // An invalid account status (another value, or set on a disabled record) is dropped, not refused.
+    // An invalid account status (another value, or set on a disabled record) is dropped here, not refused. The launcher
+    // refuses such a records file when it opens or saves it, so this applies only to payloads that did not pass through it.
     const accountStatus = decodeAccountStatus(u.accountStatus, u.disabled);
     users.push({
       id: u.id,

@@ -406,8 +406,11 @@ internal sealed partial class PortableStorage
     }
 
     // Manifest v14 adds an optional per-user accountStatus: "inProgress" while the account is being created through
-    // an open SAAR request. It is the only value, and a disabled record never carries it.
-    internal static void ValidateUserAccountStatus(Dictionary<string, object> user)
+    // an open SAAR request. It is the only value, and a disabled record never carries it. The shared catalog always
+    // stores catalog v7, so its version alone cannot stop an older release from opening the share and dropping the
+    // field: a records file with an In Progress user must also require MinimumApplicationVersionForAccountStatus,
+    // which every older release refuses. These checks run when a records file is read and when it is saved.
+    internal static void ValidateUserAccountStatus(Dictionary<string, object> user, string minimumApplicationVersion)
     {
         if (!user.ContainsKey("accountStatus"))
             return;
@@ -415,5 +418,11 @@ internal sealed partial class PortableStorage
             throw new InvalidDataException("A user has an unsupported accountStatus.");
         if (!(user.ContainsKey("disabled") && user["disabled"] is bool && !(bool)user["disabled"]))
             throw new InvalidDataException("A disabled user cannot have an In Progress accountStatus.");
+        if (CompareApplicationVersions(minimumApplicationVersion, MinimumApplicationVersionForAccountStatus) < 0)
+            throw new InvalidDataException(
+                "A records file with an In Progress user must require R.A.P.T.O.R. "
+                    + MinimumApplicationVersionForAccountStatus
+                    + " or newer, so that older releases refuse it."
+            );
     }
 }

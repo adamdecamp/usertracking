@@ -1,6 +1,6 @@
 import type {RecognitionAlias, SystemRecord, UserRecord} from '../domain/tracker-models';
-import {applicationVersion} from '../version.ts';
-import {currentManifestVersion} from '../data-migrations.ts';
+import {applicationVersion, minimumApplicationVersionForAccountStatus} from '../version.ts';
+import {compareApplicationVersions, currentManifestVersion} from '../data-migrations.ts';
 
 export type SystemCommitDatabase = {
   version: typeof currentManifestVersion;
@@ -44,6 +44,21 @@ type CacheEntry = {
 const emptyAliases: RecognitionAlias[] = [];
 
 /**
+ * The minimum application version a commit records. It is this release, raised to
+ * `minimumApplicationVersionForAccountStatus` when any committed user has an account status: the shared catalog
+ * does not record manifest v14, so this minimum is what makes a release that predates v14 refuse the share instead
+ * of dropping the status and writing those people back as ordinary Active users. The launcher refuses a records file
+ * with an In Progress user and a lower minimum, and a minimum newer than itself, so a build older than that floor
+ * cannot commit an In Progress user at all.
+ */
+export function commitMinimumApplicationVersion(users: readonly Pick<UserRecord, 'accountStatus'>[]): string {
+  if (!users.some(user => user.accountStatus !== undefined)) return applicationVersion;
+  return (compareApplicationVersions(minimumApplicationVersionForAccountStatus, applicationVersion) ?? 0) > 0
+    ? minimumApplicationVersionForAccountStatus
+    : applicationVersion;
+}
+
+/**
  * Builds the authoritative payload for exactly one information system.
  *
  * Keeping this operation outside the React page makes its security boundary
@@ -80,7 +95,7 @@ export async function buildSystemCommitPayload(
   const state = await buildSystemCommitState(systems, users, systemId, dependencies, aliases);
   const database: SystemCommitDatabase = {
     version: currentManifestVersion,
-    minimumApplicationVersion: applicationVersion,
+    minimumApplicationVersion: commitMinimumApplicationVersion(state.scopedUsers),
     lastWriterVersion: applicationVersion,
     updated: (dependencies.now ?? (() => new Date().toISOString()))(),
     systems: state.scopedSystems,
@@ -140,7 +155,7 @@ export class SystemCommitPayloadCache {
       entry.payload = entry.state.then(state => {
         const database: SystemCommitDatabase = {
           version: currentManifestVersion,
-          minimumApplicationVersion: applicationVersion,
+          minimumApplicationVersion: commitMinimumApplicationVersion(state.scopedUsers),
           lastWriterVersion: applicationVersion,
           updated: (dependencies.now ?? (() => new Date().toISOString()))(),
           systems: state.scopedSystems,
