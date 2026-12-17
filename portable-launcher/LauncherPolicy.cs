@@ -124,7 +124,8 @@ internal static class LauncherPolicy
                 || String.Equals(action, "saar-copy", StringComparison.Ordinal)
                 || String.Equals(action, "new-saar-open", StringComparison.Ordinal)
                 || String.Equals(action, "new-saar-handle", StringComparison.Ordinal)
-                || String.Equals(action, "new-saar-restore", StringComparison.Ordinal);
+                || String.Equals(action, "new-saar-restore", StringComparison.Ordinal)
+                || String.Equals(action, "new-saar-move", StringComparison.Ordinal);
         if (delete)
             return String.Equals(action, "sync-job", StringComparison.Ordinal)
                 || String.Equals(action, "last-results", StringComparison.Ordinal)
@@ -273,7 +274,12 @@ internal static class LauncherPolicy
             return 40L * MiB;
         if (action == "saar-copy")
             return 26L * MiB;
-        if (action == "new-saar-open" || action == "new-saar-handle" || action == "new-saar-restore")
+        if (
+            action == "new-saar-open"
+            || action == "new-saar-handle"
+            || action == "new-saar-restore"
+            || action == "new-saar-move"
+        )
             return 4L * KiB;
         if (action == "renamer-queue")
             return 20L * MiB;

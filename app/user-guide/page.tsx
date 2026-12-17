@@ -916,6 +916,19 @@ export default function Guide() {
           <li>Each confirmed evidence match displays the destination user record before changes are applied.</li>
           <li>The newest valid file date controls each user requirement.</li>
           <li>Duplicates, collisions, and conflicts are review items and do not stop unrelated work.</li>
+          <li>
+            A file that matches an open SAAR request is never offered for REWORK. The Sync review lists it, unticked,
+            under <b>Belongs to an open SAAR request</b>, and Sync leaves it where it is. In Full Access in the Windows
+            application, <b>Move to New SAARs Folder</b> moves a PDF that sits directly in the organization folder into
+            that organization&apos;s New SAARs folder in the local copy on this computer, where Sync no longer lists it.
+            The move drops a <code>REWORK_</code> prefix and adds <code> (2)</code> to <code> (20)</code> when a
+            different file already has the name; the message after the move names each file as it is now called. To add
+            it to its request, choose <b>Add Returned SAARs</b> in SAAR Requests and pick it from that folder. The move
+            never replaces or deletes a file, and leaves the file in place if the same file is already waiting in that
+            folder or if it changed after Sync read it. If Full Access ends partway, the files already moved leave the
+            review and the message says how many were not moved. Files an earlier Sync marked REWORK get a hint with one
+            button to move them all.
+          </li>
           <li>Stop Sync discards uncommitted scan results while retaining safe recovery checkpoints.</li>
           <li>Failed individual files are logged while the remaining files continue.</li>
           <li>
