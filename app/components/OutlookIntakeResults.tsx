@@ -40,7 +40,7 @@ export function OutlookIntakeResults({
               <td>
                 {row.meaning}
                 {row.files.length > 0 && row.key !== 'held' && (
-                  <details open={row.key === 'copied'}>
+                  <details open={row.key === 'copied' || row.key === 'new-saars'}>
                     <summary>Show {row.files.length === 1 ? 'File' : `${row.files.length} Files`}</summary>
                     <ul className="outlook-intake-list">
                       {row.files.map((file, index) => (

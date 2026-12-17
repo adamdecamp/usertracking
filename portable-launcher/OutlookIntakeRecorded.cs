@@ -39,6 +39,9 @@ internal sealed class OutlookRecordedIndex
 
     /// <summary>The working database could not be read, so no recorded document is known.</summary>
     internal bool Unreadable;
+
+    /// <summary>This system's open SAAR requests (OutlookIntakeSaarRequests.cs); null when they could not be read.</summary>
+    internal List<OutlookSaarRequest> SaarRequests;
     internal string LocalRoot,
         SharedRoot;
     internal Dictionary<string, string> LocalCopies;
@@ -82,6 +85,10 @@ internal sealed class OutlookHeldNameCheck
         Sha256;
     internal OutlookRecordedNameMatch Match;
 
+    // Who an open SAAR request already holding these bytes is for, and whether the corrected name is a copy name.
+    internal string SaarCopyOf;
+    internal bool SaarNamed;
+
     // An unexpected error from the check, reported once the locked path has validated the request.
     internal Exception Failure;
 }
@@ -119,6 +126,7 @@ internal sealed partial class PortableStorage
             index.Unreadable = true;
             return index;
         }
+        index.SaarRequests = OutlookOpenSaarRequests(database);
         index.LocalRoot = System.IO.Path.GetFullPath(LocalEvidenceRoot(systemId));
         index.SharedRoot = System.IO.Path.GetFullPath(Root(systemId));
         try

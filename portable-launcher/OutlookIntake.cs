@@ -376,7 +376,8 @@ internal sealed partial class PortableStorage
             catch { }
         }
         int alreadyRecorded = skipped.Count(entry => entry.ContainsKey("recorded")),
-            duplicates = skipped.Count(entry => entry.ContainsKey("duplicate"));
+            duplicates = skipped.Count(entry => entry.ContainsKey("duplicate")),
+            toNewSaars = saved.Count(entry => entry.ContainsKey("newSaars"));
         AppendAudit(
             systemId,
             "OUTLOOK INTAKE: folder "
@@ -384,8 +385,9 @@ internal sealed partial class PortableStorage
                 + "; "
                 + scanned
                 + " messages read; "
-                + saved.Count
+                + (saved.Count - toNewSaars)
                 + " PDF attachments copied to organization intake for Sync review; "
+                + (toNewSaars > 0 ? toNewSaars + " returned SAARs copied to local New SAARs folders; " : "")
                 + skipped.Count
                 + " attachments skipped; "
                 + alreadyRecorded
@@ -500,6 +502,13 @@ internal sealed partial class PortableStorage
                 );
                 duplicate["recorded"] = true;
                 skipped.Add(duplicate);
+                return true;
+            }
+            // The same PDF already stored as a copy on an open SAAR request is a re-sent copy too.
+            string saarCopyOf = OutlookSaarCopyOwner(recorded.Value, pdfHash);
+            if (saarCopyOf != null)
+            {
+                skipped.Add(OutlookSaarCopySkip(filename, organization, sender, received, saarCopyOf));
                 return true;
             }
             // The same PDF waiting for Sync, held in Needs Attention, or taken earlier in this check is a duplicate, whatever its name.
@@ -635,9 +644,12 @@ internal sealed partial class PortableStorage
                     OutlookWaitingAdd(waiting.Value, pdfHash, heldAs);
                 return held;
             }
+            // A copy attachment name of an open SAAR request (or of several) waits in the local New SAARs folder, not for Sync.
+            bool newSaars = OutlookSaarCopyNamed(recorded.Value, filename);
+            string waitingIn = newSaars ? "waiting in " + OutlookNewSaarsName(organization) : "waiting for Sync";
             lock (RootLock(systemId))
             {
-                string destination = Path.Combine(LocalIntakeDirectory(systemId, organization), filename);
+                string destination = Path.Combine(OutlookIntakeDestination(systemId, organization, newSaars), filename);
                 if (File.Exists(destination))
                 {
                     if (
@@ -654,7 +666,7 @@ internal sealed partial class PortableStorage
                                 organization,
                                 sender,
                                 received,
-                                "The same file is already waiting for Sync."
+                                "The same file is already " + waitingIn + "."
                             )
                         );
                         return true;
@@ -663,7 +675,10 @@ internal sealed partial class PortableStorage
                         OutlookHeldSkip(
                             systemId,
                             OutlookHoldConflict,
-                            "A different file with this name is already waiting for Sync. Run Sync first, then choose Retry.",
+                            "A different file with this name is already "
+                                + waitingIn
+                                + (newSaars ? ". Handle it in SAAR Requests first" : ". Run Sync first")
+                                + ", then choose Retry.",
                             filename,
                             code,
                             organization,
@@ -679,11 +694,17 @@ internal sealed partial class PortableStorage
                 }
                 AtomicWrite(destination, bytes);
             }
-            saved.Add(OutlookIntakeEntry(filename, organization, sender, received, null));
+            var copied = OutlookIntakeEntry(filename, organization, sender, received, null);
+            if (newSaars)
+                copied["newSaars"] = true;
+            saved.Add(copied);
             OutlookWaitingAdd(
                 waiting.Value,
                 pdfHash,
-                "copied earlier in this check as " + filename + " in " + organization
+                "copied earlier in this check as "
+                    + filename
+                    + " in "
+                    + (newSaars ? OutlookNewSaarsName(organization) : organization)
             );
             return true;
         }

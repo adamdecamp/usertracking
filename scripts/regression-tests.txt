@@ -232,3 +232,4 @@ tests/local-first-share-touch.test.ts
 tests/full-access-watch.test.ts
 tests/new-saars-folder.test.ts
 tests/new-saars-routes.test.ts
+tests/outlook-saar-new-saars.test.ts

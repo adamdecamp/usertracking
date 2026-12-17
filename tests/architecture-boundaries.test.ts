@@ -117,7 +117,8 @@ test('architectural size budgets prevent silent monolith growth', () => {
     'PortableShareTouch.cs',
     'PortableNewSaars.cs',
     'PortableNewSaarFiles.cs',
-    'PortableNewSaarHandled.cs'
+    'PortableNewSaarHandled.cs',
+    'OutlookIntakeSaarRequests.cs'
   ]) {
     const lines = readFileSync(join(root, 'portable-launcher', file), 'utf8').split(/\r?\n/).length;
     assert.ok(lines <= 450, `${file} is ${lines} lines; keep the launcher capability focused.`);

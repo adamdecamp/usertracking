@@ -334,6 +334,9 @@ internal sealed partial class PortableStorage
         // Unreadable records name no recorded document, as when Check Outlook copies a new attachment.
         OutlookRecordedIndex recordedIndex = OutlookRecordedEvidence(systemId, TimeSpan.Zero);
         check.Match = OutlookRecordedSameName(recordedIndex, check.Sha256, check.Corrected);
+        // The same open SAAR request check as a new attachment, from the same read of the working database.
+        check.SaarCopyOf = OutlookSaarCopyOwner(recordedIndex, check.Sha256);
+        check.SaarNamed = OutlookSaarCopyNamed(recordedIndex, check.Corrected);
         SaveOutlookRecordedCache(systemId, recordedIndex);
         return check;
     }
@@ -479,6 +482,12 @@ internal sealed partial class PortableStorage
                         + corrected
                         + ". Nothing needs to be copied; Dismiss it."
                 );
+            if (nameCheck.SaarCopyOf != null)
+                throw new InvalidOperationException(
+                    "This exact PDF is already a copy on the SAAR request for "
+                        + nameCheck.SaarCopyOf
+                        + ". Nothing needs to be copied; Dismiss it."
+                );
             if (
                 sameName != null
                 && !copyForReview
@@ -537,7 +546,10 @@ internal sealed partial class PortableStorage
                         + corrected
                         + " any more. Choose Correct to copy it to organization intake."
                 );
-            string destination = Path.Combine(LocalIntakeDirectory(systemId, chosen), corrected);
+            // A copy attachment name of an open SAAR request waits in the local New SAARs folder, not for Sync.
+            bool newSaars = nameCheck.SaarNamed && !copyForReview;
+            string waitingIn = newSaars ? "waiting in " + OutlookNewSaarsName(chosen) : "waiting for Sync",
+                destination = Path.Combine(OutlookIntakeDestination(systemId, chosen, newSaars), corrected);
             bool alreadyWaiting = false;
             if (File.Exists(destination))
             {
@@ -549,17 +561,27 @@ internal sealed partial class PortableStorage
                     )
                 )
                     throw new InvalidOperationException(
-                        "A different file named "
-                            + corrected
-                            + " is already waiting for Sync in "
-                            + chosen
-                            + ". Run Sync first, then try again."
+                        newSaars
+                            ? "A different file named "
+                                + corrected
+                                + " is already "
+                                + waitingIn
+                                + ". Handle it in SAAR Requests first, then try again."
+                            : "A different file named "
+                                + corrected
+                                + " is already waiting for Sync in "
+                                + chosen
+                                + ". Run Sync first, then try again."
                     );
                 alreadyWaiting = true;
             }
             else
                 AtomicWrite(destination, bytes);
             DeleteOutlookHold(directory, id);
+            string outcome =
+                alreadyWaiting ? "the same file was already " + waitingIn + " as " + corrected
+                : newSaars ? "copied to " + OutlookNewSaarsName(chosen) + " as " + corrected + " for SAAR Requests"
+                : "copied to organization intake as " + corrected + " for Sync review";
             if (copyForReview)
                 AppendAudit(
                     systemId,
@@ -577,11 +599,7 @@ internal sealed partial class PortableStorage
                         )
                         + sameName.Label
                         + "; "
-                        + (
-                            alreadyWaiting
-                                ? "the same file was already waiting for Sync as " + corrected
-                                : "copied to organization intake as " + corrected + " for Sync review"
-                        )
+                        + outcome
                         + "; no user record changed"
                 );
             else
@@ -599,28 +617,21 @@ internal sealed partial class PortableStorage
                         + "; organization "
                         + chosen
                         + "; "
-                        + (
-                            alreadyWaiting
-                                ? "the same file was already waiting for Sync as " + corrected
-                                : "copied to organization intake as " + corrected + " for Sync review"
-                        )
+                        + outcome
                         + "; no user record changed"
                 );
+            var assigned = new Dictionary<string, object>
+            {
+                { "filename", corrected },
+                { "organization", chosen },
+                { "sender", sender },
+                { "receivedUtc", Convert.ToString(held["receivedUtc"]) },
+            };
+            if (newSaars)
+                assigned["newSaars"] = true;
             return OutlookHeldResponse(
                 systemId,
-                new Dictionary<string, object>
-                {
-                    {
-                        "assigned",
-                        new Dictionary<string, object>
-                        {
-                            { "filename", corrected },
-                            { "organization", chosen },
-                            { "sender", sender },
-                            { "receivedUtc", Convert.ToString(held["receivedUtc"]) },
-                        }
-                    },
-                },
+                new Dictionary<string, object> { { "assigned", assigned } },
                 organizations
             );
         }
