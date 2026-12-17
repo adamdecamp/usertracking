@@ -58,13 +58,6 @@ function nullableOptionalString(
 /** No cap of its own in the launcher: the byte limit of the reply bounds these lists. */
 const unboundedItems = Number.MAX_SAFE_INTEGER;
 
-// saar-copy-cleanup: PortableSaarCopies.RemoveEndedSaarCopies always sends {removed: int}.
-export const decodeSaarCopyCleanupResponse: RuntimeDecoder<{removed: number}> = value => {
-  const context = 'SAAR copy cleanup',
-    record = objectValue(value, context);
-  return {removed: numberValue(record.removed, context, '$.removed')};
-};
-
 // unarchive-select-folder / unarchive-select-files: Program.cs sends {cancelled:true,items:[]} on cancel; otherwise
 // PortableStorage.ListUnarchiveCandidates sends {cancelled:false, items:[{path, filename, folder, size}]}.
 export type UnarchiveSelectionItem = {path: string; filename: string; folder: string; size: number};

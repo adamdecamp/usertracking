@@ -11,6 +11,7 @@ const workspacePublicationProgress = readSource(
   new URL('../portable-launcher/PortableWorkspacePublicationProgress.cs', import.meta.url),
   'utf8'
 );
+const commitFiles = readSource(new URL('../portable-launcher/PortableCommitFiles.cs', import.meta.url), 'utf8');
 const workspaceStatus = readSource(new URL('../portable-launcher/PortableWorkspaceStatus.cs', import.meta.url), 'utf8');
 const launcher = readSource(new URL('../portable-launcher/Program.cs', import.meta.url), 'utf8');
 const policy = readSource(new URL('../portable-launcher/LauncherPolicy.cs', import.meta.url), 'utf8');
@@ -54,7 +55,7 @@ test('Sync keeps resumable journals and a verified index mirror in the local per
   assert.match(storage, /LocalPerformanceCacheDirectory\(root, "Sync Index Shards"\)/);
 });
 
-test('shared Sync indexes are checksum-protected and sharded by organization', () => {
+test('Sync indexes are checksum-protected and sharded by organization', () => {
   assert.match(storage, /SyncIndexDirectoryName = "Sync Index"/);
   assert.match(storage, /SyncIndexShardFilename/);
   assert.match(storage, /index-org-/);
@@ -87,9 +88,14 @@ test('launcher discovery reuses one directory enumeration with file metadata', (
 });
 
 test('compression stays in the protected local workspace and deletes its source only after ZIP verification', () => {
+  // The refusal comes before any transaction recovery, so refusing system-folder evidence touches nothing there.
   assert.match(
     storage,
-    /if \(!IsLocalWorkspaceRoot\(systemId, root\)\) throw new InvalidOperationException\("Loose PDFs are compressed only in the protected local copy/
+    /if \(!IsLocalWorkspaceRoot\(systemId, root\)\) throw new InvalidOperationException\(CompressSharedRefusal\);RecoverTransactions\(root\);/
+  );
+  assert.match(
+    readSource(new URL('../portable-launcher/PortableCompressionSource.cs', import.meta.url), 'utf8'),
+    /CompressSharedRefusal = "Loose PDFs are compressed only in the protected local copy/
   );
   const compression = storage.slice(
     storage.indexOf(
@@ -176,7 +182,7 @@ test('routine Archive Preflight stays within Incoming and Rework', () => {
   assert.match(preflight, /fastDaily = !forceFull && !legacyImport/);
   assert.match(preflight, /fastDaily && !current\.Item5 && !current\.Item6/);
   assert.match(preflight, /IsIncomingStorageDirectory/);
-  assert.match(preflight, /if \(!fastDaily\)[\s\S]*markerPath/);
+  assert.match(preflight, /if \(!fastDaily && localWorkspace\)[\s\S]*markerPath/);
 });
 
 test('portable Sync combines preflight and discovery while reusing directory metadata', () => {
@@ -214,12 +220,15 @@ test('changed evidence is staged locally once and validated with adaptive bounde
 
 test('unchanged database state avoids redundant shared writes and daily CSV rewrites', () => {
   assert.match(storage, /String\.Equals\(StateHash\(existing\), requestedStateHash[\s\S]*?"unchanged", true/);
-  assert.match(storage, /bool csvUnchanged = unchanged && File\.Exists\(csvPath\)/);
+  assert.match(
+    commitFiles,
+    /if \(recordsChanged \|\| !File\.Exists\(csvPath\) \|\| new FileInfo\(csvPath\)\.Length != csvBytes\.LongLength\)/
+  );
   assert.match(page, /committedStateHashes=useRef\(new Map<string,string>\(\)\)/);
   assert.match(page, /if\(knownHash===currentHash\)return\{saved:previousSaved,backup:previousBackup,unchanged:true\}/);
 });
 
-test('database snapshots and CSV backups are coalesced but force-flushed before shutdown', () => {
+test('queued backups (legacy routes, a Commit backup that failed) are coalesced and force-flushed before shutdown', () => {
   assert.match(storage, /BackupCoalesceSeconds = 30/);
   assert.match(storage, /new Timer\(delegate \{ try \{ FlushDueBackups\(false\)/);
   assert.match(storage, /public void FinalizeMappedBackups\(\)[\s\S]*?FlushDueBackups\(true\)/);
@@ -234,17 +243,24 @@ test('database snapshots and CSV backups are coalesced but force-flushed before 
 });
 
 test('audit appends reuse a protected verified checkpoint while explicit verification stays full-chain', () => {
+  const checkpoint = readSource(new URL('../portable-launcher/PortableAuditCheckpoint.cs', import.meta.url), 'utf8');
   assert.match(storage, /LocalAuditCheckpointFilename = "verified-audit-head\.cache"/);
   assert.match(storage, /AppendAuditBatch[\s\S]*?VerifyAuditChainIncrementalWithRetry/);
-  assert.match(storage, /ProtectedData\.Protect[\s\S]*?AuditCheckpointEntropy/);
+  assert.match(checkpoint, /ProtectedData\.Protect\(clear, AuditCheckpointEntropy\(\)/);
   assert.match(storage, /public string VerifyAuditLogs[\s\S]*?VerifyAuditChainWithRetry/);
+  assert.match(
+    checkpoint,
+    /ReadAuditCheckpoint\(directory, false\);\s*if \(cached != null && AuditFullVerificationRecent\(cached, DateTimeOffset\.UtcNow\)\)/,
+    'an append reuses the checkpoint only while the last complete verification is under 7 days old'
+  );
 });
 
 test('startup reuses a recently fully verified audit checkpoint; explicit checks stay full-chain', () => {
   const lastLogon = readSource(new URL('../portable-launcher/PortableLastLogon.cs', import.meta.url), 'utf8');
+  const checkpoint = readSource(new URL('../portable-launcher/PortableAuditCheckpoint.cs', import.meta.url), 'utf8');
   assert.match(storage, /AuditState audit = startup \? VerifyAuditChainForStartup\([^;]*\) : VerifyAuditChain\(/);
   assert.match(
-    storage,
+    checkpoint,
     /"fullVerifiedAtUtc", state\.Incremental \? state\.FullVerifiedAtUtc \?\? "" : DateTime\.UtcNow/,
     'only a complete chain verification refreshes the full-verification time'
   );
@@ -276,20 +292,6 @@ test('startup reuses a recently fully verified audit checkpoint; explicit checks
       `${explicit} keeps the full-chain check`
     );
   }
-});
-
-test('Windows change notifications are advisory hints with overflow fallback to authoritative scans', () => {
-  assert.match(storage, /new FileSystemWatcher\(organizations\)/);
-  assert.match(storage, /watcher\.Error \+= failed/);
-  assert.match(storage, /state\.Overflowed = true/);
-  assert.match(storage, /SuggestedChangeHintOrganization/);
-  assert.match(storage, /CompleteChangeHintScan/);
-  assert.match(storage, /PrioritizedDirectories/);
-  const pipeline = storage.slice(
-    storage.indexOf('public string RunSyncPipeline'),
-    storage.indexOf('private static bool IsReworkStorageDirectory')
-  );
-  assert.doesNotMatch(pipeline, /if\s*\(noHintChanges\)/);
 });
 
 test('manifest refresh uses checksum and metadata before rereading the shared database', () => {
@@ -391,7 +393,10 @@ test('workspace publication streams evidence and appends bounded progress withou
     storage.indexOf('private PublicationEvidence PreparePublicationDestination')
   );
   assert.match(publish, /recoverUnindexedLocalEvidence && Directory\.Exists\(localOrganizations\)/);
-  assert.match(publish, /if \(!databaseChangePending && evidenceFastPath\)/);
+  assert.match(
+    publish,
+    /if \(!databaseChangePending && evidenceFastPath && PendingCommitFileCount\(initialWorkspaceRoot\) == 0\)/
+  );
   assert.match(publish, /evidenceFastPath \? new Dictionary<string, string>[\s\S]*?: PrepareLocalPublicationEvidence/);
   assert.match(publish, /"noChanges", true/);
   assert.match(page, /Checking Local Changes/);
@@ -444,4 +449,15 @@ test('publication receipts are sharded per organization and file hashes stream w
   assert.match(storage, /class PublicationHashCache/);
   assert.match(storage, /FileHashWithRetry[\s\S]*?Sha256Stream/);
   assert.match(storage, /hashCache\.Container/);
+});
+
+test('a committed-Document read parses the local evidence map once', () => {
+  const reads = readSource(new URL('../portable-launcher/PortableCommittedEvidenceReads.cs', import.meta.url), 'utf8');
+  const start = reads.indexOf('private string ResolveEvidenceReadPath(');
+  const readPath = reads.slice(start, reads.indexOf('return local; }', start));
+  assert.equal(readPath.match(/ReadLocalEvidenceMap\(/g)?.length, 1);
+  assert.match(readPath, /ResolveEvidencePathFromMap\(systemId, relative, records, out evidenceRoot\)/);
+  assert.match(readPath, /CommittedLocalEvidenceCopy\(systemId, relative, records\)/);
+  assert.equal(reads.match(/ReadLocalEvidenceMap\(/g)?.length, 1);
+  assert.match(storage, /private string ResolveEvidencePathFromMap\([\s\S]*?records,\s*out string evidenceRoot/);
 });

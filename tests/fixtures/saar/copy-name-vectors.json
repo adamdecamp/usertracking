@@ -1,0 +1,84 @@
+{
+  "description": "Synthetic vectors for RAPTOR's SAAR copy attachment name (saarCopyAttachmentName) and for recognizing a returned copy by name. The TypeScript matcher and the launcher's C# rebuild must both pass every vector.",
+  "names": [
+    {
+      "person": {"last": "Doe", "first": "Jane", "organization": "ABC"},
+      "copy": "02.pdf",
+      "name": "Doe_Jane_(ABC)_SAAR_copy_02.pdf"
+    },
+    {
+      "person": {"last": "Van Der Berg", "first": "Mary Ann", "organization": "ABC East"},
+      "copy": "03.pdf",
+      "name": "Van_Der_Berg_Mary_Ann_(ABC_East)_SAAR_copy_03.pdf"
+    },
+    {
+      "person": {"last": "Doe-Smith", "first": "Jane", "organization": "ABC (East)"},
+      "copy": "01.pdf",
+      "name": "Doe-Smith_Jane_(ABC_(East))_SAAR_copy_01.pdf"
+    },
+    {
+      "person": {"last": "O'Neil", "first": "  Jane  ", "organization": "A&B Org"},
+      "copy": "04.pdf",
+      "name": "O_Neil_Jane_(A_B_Org)_SAAR_copy_04.pdf"
+    },
+    {
+      "person": {"last": "Abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz", "first": "Jane", "organization": "ABC"},
+      "copy": "05.pdf",
+      "name": "Abcdefghijklmnopqrstuvwxyzabcdefghijklmn_Jane_(ABC)_SAAR_copy_05.pdf"
+    },
+    {
+      "person": {"last": "Doe", "first": "Jane", "organization": "Example Organization With A Very Long Name Indeed"},
+      "copy": "06.pdf",
+      "name": "Doe_Jane_(Example_Organization_With_A_Very_Long_Na)_SAAR_copy_06.pdf"
+    },
+    {
+      "person": {"last": "Doe", "first": "Jane", "organization": "Abcdefghij Abcdefghij Abcdefghij Abcdef Tail"},
+      "copy": "07.pdf",
+      "name": "Doe_Jane_(Abcdefghij_Abcdefghij_Abcdefghij_Abcdef_)_SAAR_copy_07.pdf"
+    },
+    {
+      "person": {"last": "Doe", "first": "!!!", "organization": "ABC"},
+      "copy": "08.pdf",
+      "name": "Doe_X_(ABC)_SAAR_copy_08.pdf"
+    },
+    {
+      "person": {"last": "Doe", "first": "José", "organization": "ABC"},
+      "copy": "09.pdf",
+      "name": "Doe_Jos_(ABC)_SAAR_copy_09.pdf"
+    },
+    {
+      "person": {"last": "Doe", "first": "Mary Ann", "organization": "ABC\tEast"},
+      "copy": "10.pdf",
+      "name": "Doe_Mary_Ann_(ABC_East)_SAAR_copy_10.pdf"
+    }
+  ],
+  "matches": {
+    "person": {"last": "Doe", "first": "Jane", "organization": "ABC"},
+    "recognized": [
+      "Doe_Jane_(ABC)_SAAR_copy_02.pdf",
+      "doe_jane_(abc)_saar_copy_02.PDF",
+      "Doe_Jane_(ABC)_SAAR_copy_02_2.pdf",
+      "Doe_Jane_(ABC)_SAAR_copy_02 (1).pdf",
+      "Doe_Jane_(ABC)_SAAR_copy_02(1).pdf",
+      "REWORK_Doe_Jane_(ABC)_SAAR_copy_02.pdf",
+      "REWORK_Doe_Jane_(ABC)_SAAR_copy_02_3.pdf",
+      "Doe_Jane_(ABC)_SAAR_copy_02_R1a2b3c4d.pdf",
+      "Doe_Jane_(ABC)_SAAR_copy_02_2_R1a2b3c4d.pdf",
+      "Organizations/ABC/Doe_Jane_(ABC)_SAAR_copy_11.pdf"
+    ],
+    "notRecognized": [
+      "Doe_Jane_(ABC)_SAAR_copy_2.pdf",
+      "Doe_Jane_(ABC)_SAAR_copy_02.pdf.zip",
+      "Doe_Jane_(ABC)_SAAR_copy_02_final.pdf",
+      "Doe_Jane_(ABC)_GEN_SAAR_01DEC2026.pdf",
+      "Doe_Janet_(ABC)_SAAR_copy_02.pdf",
+      "Doe_Jane_(ABCD)_SAAR_copy_02.pdf",
+      "Roe_Doe_Jane_(ABC)_SAAR_copy_02.pdf",
+      "Doe_Jane_(ABC)_SAAR_copy_.pdf",
+      "Doe_Jane_(ABC)_SAAR_copy_02_2_R1a2b3c4d_3.pdf",
+      "Doe_Jane_(ABC)_SAAR_copy_02_R1a2b3c4d (1).pdf",
+      "Doe_Jane_(ABC)_SAAR_copy_٠٢.pdf",
+      "Doe_Jane_(ABC)_SAAR_copy_02_٢.pdf"
+    ]
+  }
+}

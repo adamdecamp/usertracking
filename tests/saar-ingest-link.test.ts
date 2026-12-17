@@ -244,7 +244,9 @@ test('linking reads the filed SAAR, keeps a copy, records where it came from, an
     receivedBy: actor,
     signedStages: ['requester', 'securityManager', 'supervisor', 'isso', 'accountCreated'],
     evidence: 'Rivera_Ana_(Example Org)_GEN_SAAR_02DEC2026.pdf',
-    size: result.request.copies.at(-1)?.size
+    size: result.request.copies.at(-1)?.size,
+    matchedTemplateId: 'blank',
+    matchedTemplateSha256: elementAt(templates.templates, 0).sha256
   });
   assert.ok((result.request.copies.at(-1)?.size ?? 0) > 0, 'the copy records how large it is');
   assert.match(
@@ -278,6 +280,7 @@ test('linking every candidate saves each request once and reports SAARs it could
     ])
   ];
   const saves: {requests: SaarRequest[]; audit: string}[] = [],
+    batches: string[][] = [],
     files = new Map([
       ['chen-good.pdf', good],
       ['chen-other.pdf', other]
@@ -294,10 +297,17 @@ test('linking every candidate saves each request once and reports SAARs it could
     readEvidence: async (_path, name) => files.get(name)!,
     now: () => new Date('2026-12-03T00:00:00.000Z'),
     actor,
-    save: async (requests, audit) => {
-      saves.push({requests, audit});
+    saves: {
+      save: async (requests, audit, deferred) => {
+        saves.push({requests, audit});
+        deferred.push(audit);
+      },
+      auditBatch: async lines => {
+        batches.push(lines);
+      }
     }
   });
+  assert.deepEqual(batches, [[elementAt(saves, 0).audit]], 'the linked SAAR is audited in one batch at the end');
   assert.equal(saves.length, 1);
   assert.equal(elementAt(result.requests, 0).stage, 'securityManager');
   assert.equal(result.linked.length, 1);
@@ -319,7 +329,11 @@ test('Full Access links ingested SAARs when SAAR Requests opens and on request; 
     /if\(!send\|\|!readEvidence\|\|!templates\|\|!canWrite\)return;/,
     'Read-Only Access never links'
   );
-  assert.match(component, />Check Filed SAARs<\/button>\}/);
+  // Check Filed SAARs is in the overview, beside the requests it can move.
+  assert.match(
+    component,
+    /\{readEvidence&&<div className="saar-panel-section"><button type="button" disabled=\{busy\|\|!templates\}[^>]*onClick=\{\(\)=>void linkIngested\(true\)\}>Check Filed SAARs<\/button><\/div>\}/
+  );
   assert.match(validation, /OptionalBoundedString\(copy, "evidence", 260, "SAAR request copy"\);/);
 });
 

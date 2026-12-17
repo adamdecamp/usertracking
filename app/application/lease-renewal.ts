@@ -12,7 +12,8 @@ export const recentLeaseRenewalMs = 90_000;
 
 /**
  * True when the lease was renewed recently enough that the save need not renew it again. The Windows launcher still
- * checks the lease before every save, so a lease lost since then is refused there.
+ * checks before every save that it holds the lease, so a lease it released since then is refused there; a save to
+ * the system folder, Commit Session included, also checks the shared Full Access record.
  */
 export function leaseRenewedRecently(renewedAtMs: number | undefined, nowMs: number, windowMs = recentLeaseRenewalMs) {
   return renewedAtMs !== undefined && nowMs >= renewedAtMs && nowMs - renewedAtMs < windowMs;
