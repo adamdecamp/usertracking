@@ -163,7 +163,7 @@ test('Session Commit queue wait matches its long-running transport window', () =
   );
   assert.match(
     request,
-    /stage==='scan'\|\|stage==='rework-retention'\|\|stage==='sync-pipeline'\|\|stage==='workspace-publish'\?4\*60\*60\*1000/,
+    /stage==='scan'\|\|stage==='rework-retention'\|\|stage==='sync-pipeline'\|\|stage==='workspace-publish'\|\|(?:\/\/[^\n]*\n)?stage==='commit-start'\?4\*60\*60\*1000/,
     'The browser transport must remain open for the same long Session Commit window.'
   );
 });
@@ -179,7 +179,7 @@ test('logoff rechecks local evidence after a clean manual commit even when React
   );
   assert.match(
     shutdown,
-    /const queued=await runQueuedEvidenceMoves\(root,systemId\),result=await withOperationTimeout\(signal=>publishSystemWorkspace\(root,systemId,queued\.systems,queued\.users,signal\)/,
+    /const queued=await runQueuedEvidenceMoves\(root,systemId\),result=await withOperationTimeout\(signal=>publishSystemWorkspace\(root,systemId,queued\.systems,queued\.users,signal,undefined,background\)/,
     'Every shutdown path must run queued file moves, then enter the same local preflight used by manual Session Commit.'
   );
   assert.match(

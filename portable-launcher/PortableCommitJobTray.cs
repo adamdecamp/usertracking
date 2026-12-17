@@ -1,0 +1,259 @@
+using System;
+using System.IO;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+// Background Commit, BG-3, in the tray app: the commit-start and commit-status routes, the request gate, the Exit
+// path, the tray tooltip, balloons and menu. CommitJobRunner (PortableCommitJobRunner.cs) runs the job;
+// EvaluateLifecycle counts a pending job as storage work and as an operation (Program.cs). Every part waits on
+// PortableStorage.BackgroundCommitEnabled, which is off in this release: no job can start, so the gate, the tray
+// additions and the Exit question are never reached.
+internal sealed partial class TrackerContext
+{
+    private const string CommitJobExitQuestion =
+        "Publishing is not finished. Exit anyway?\n\nR.A.P.T.O.R. stops the Commit at the next safe point and resumes it the next time you open R.A.P.T.O.R. on this computer. If another operator opens Full Access for this system first, the Commit stops and your changes stay in the local copy.";
+    private readonly object commitJobRunnerGate = new object();
+    private CommitJobRunner commitJobRunner;
+    private System.Threading.Timer commitJobTrayTimer;
+
+    private CommitJobRunner CommitJobs
+    {
+        get
+        {
+            lock (commitJobRunnerGate)
+            {
+                if (commitJobRunner == null)
+                    commitJobRunner = new CommitJobRunner(storage)
+                    {
+                        Notify = ShowCommitJobNotice,
+                        SystemName = CommitJobSystemName,
+                        SessionWantsLease = SessionInFullAccess,
+                    };
+                return commitJobRunner;
+            }
+        }
+    }
+
+    // True while a background Commit is pending on this computer: running, waiting to retry or paused.
+    private bool CommitJobActive
+    {
+        get { return CommitJobs.Active; }
+    }
+
+    // EvaluateLifecycle's busy test: storage requests, a long page operation, or a pending background Commit. While
+    // it is true, leases are not expired, no browser-closed or idle shutdown starts, and a shutdown already requested
+    // (Log Off, Exit) neither finalizes nor exits.
+    internal static bool LifecycleBusy(int activeStorageRequests, bool longOperationActive, bool commitJobActive)
+    {
+        return activeStorageRequests > 0 || longOperationActive || commitJobActive;
+    }
+
+    private bool SessionInFullAccess()
+    {
+        lock (sessionGate)
+            return String.Equals(sessionAccessMode, "full", StringComparison.Ordinal);
+    }
+
+    private string CommitJobSystemName(string systemId)
+    {
+        try
+        {
+            return storage.FolderName(systemId);
+        }
+        catch
+        {
+            return systemId;
+        }
+    }
+
+    // The request gate in front of the per-system queue (LauncherPolicy.CommitJobRefusal). True when it answered.
+    private async Task<bool> RefuseForCommitJob(NetworkStream stream, string systemId, string action, string method)
+    {
+        string refusal = LauncherPolicy.CommitJobRefusal(
+            PortableStorage.BackgroundCommitEnabled,
+            CommitJobs.ActiveSystemId,
+            systemId,
+            action,
+            method
+        );
+        if (refusal == null)
+            return false;
+        await Respond(stream, 409, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(refusal), false, "no-store");
+        return true;
+    }
+
+    // POST commit-start, run inside the system's queue slot after the lease was checked against the fence: S0 saves
+    // the {database, csv} request as the job, S1 hands the page's lease to it, and the runner takes over. The page's
+    // lease-renew then answers false, which the page reads as handed off. With keep=1 (Commit Session) the job hands
+    // the lease back to the page session when it completes; otherwise (Log Off) it releases it.
+    private string StartCommitJob(string systemId, byte[] body, string leaseSession, string target)
+    {
+        if (!PortableStorage.BackgroundCommitEnabled)
+            throw new InvalidOperationException(LauncherPolicy.BackgroundCommitOffMessage);
+        PortableStorage.CommitJobLoadResult existing = storage.LoadCommitJob(systemId);
+        if (existing.Status == PortableStorage.CommitJobLoadStatus.Unreadable)
+            throw new InvalidDataException(
+                "A saved background Commit on this computer could not be read, so a new one was not started. "
+                    + existing.Reason
+            );
+        if (
+            existing.Status == PortableStorage.CommitJobLoadStatus.Loaded
+            && !CommitJobRunner.IsTerminal(existing.Job.Phase)
+        )
+            throw new InvalidOperationException(LauncherPolicy.CommitInProgressMessage);
+        PortableStorage.CommitJob job = storage.CreateCommitJob(systemId, body);
+        if (!storage.HandOffLeaseToCommitJob(systemId, leaseSession, job))
+        {
+            storage.DeleteCommitJob(systemId);
+            throw new InvalidOperationException(
+                "Full Access could not be handed to the background Commit, so it did not start. Your changes are kept in the local copy."
+            );
+        }
+        CommitJobs.Start(
+            systemId,
+            job.JobId,
+            job.MappedPath,
+            false,
+            OptionalQueryValue(target, "keep") == "1" ? leaseSession : null
+        );
+        return "{\"accepted\":true,\"handedOff\":true,\"jobId\":\"" + Json(job.JobId) + "\"}";
+    }
+
+    // Adds "Commit status" and "Retry now" to the tray menu (shown only while a job is pending), then resumes a job
+    // left for the mapped system.
+    private void StartCommitJobs(ContextMenuStrip menu)
+    {
+        var status = new ToolStripMenuItem(
+            "Commit status",
+            null,
+            delegate
+            {
+                MessageBox.Show(
+                    CommitJobs.StatusText(),
+                    "R.A.P.T.O.R. Commit Status",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information
+                );
+            }
+        )
+        {
+            Visible = false,
+        };
+        var retry = new ToolStripMenuItem(
+            "Retry now",
+            null,
+            delegate
+            {
+                CommitJobs.RetryNow();
+            }
+        )
+        {
+            Visible = false,
+        };
+        menu.Items.Add(status);
+        menu.Items.Add(retry);
+        menu.Opening += delegate
+        {
+            bool pending = CommitJobActive;
+            status.Visible = pending;
+            retry.Visible = pending;
+        };
+        Task.Run(
+            delegate
+            {
+                try
+                {
+                    CommitJobs.ResumeAtStartup();
+                }
+                catch (Exception error)
+                {
+                    Program.WriteLocalError("Background Commit resume at startup", error);
+                }
+            }
+        );
+    }
+
+    // Tray Exit. With no job pending it is the usual operator exit. During a job (D7) it asks first, then stops the
+    // job at its next safe point and releases the lease before the shutdown begins, so the exit watchdog in
+    // ExitThreadCore starts only after that.
+    private void ExitFromTray()
+    {
+        if (!CommitJobActive)
+        {
+            RequestShutdown("operator-exit");
+            return;
+        }
+        if (
+            MessageBox.Show(
+                CommitJobExitQuestion,
+                "R.A.P.T.O.R.",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2
+            ) != DialogResult.Yes
+        )
+            return;
+        ShowCommitJobNotice("Stopping the Commit at the next safe point, then closing.", false);
+        Task.Run(
+            delegate
+            {
+                StopCommitJobForExit();
+            }
+        );
+    }
+
+    private void StopCommitJobForExit()
+    {
+        CommitJobs.StopAtCheckpoint(Timeout.InfiniteTimeSpan);
+        RequestShutdown("operator-exit");
+    }
+
+    private void ShowCommitJobNotice(string message, bool warning)
+    {
+        if (tray == null || dispatcher == null)
+            return;
+        bool pending = CommitJobActive;
+        lock (commitJobRunnerGate)
+        {
+            if (pending && commitJobTrayTimer == null)
+                commitJobTrayTimer = new System.Threading.Timer(
+                    delegate
+                    {
+                        ShowCommitJobNotice(null, false);
+                    },
+                    null,
+                    2000,
+                    2000
+                );
+            else if (!pending && commitJobTrayTimer != null)
+            {
+                commitJobTrayTimer.Dispose();
+                commitJobTrayTimer = null;
+            }
+        }
+        string text = CommitJobs.TrayText();
+        try
+        {
+            dispatcher.BeginInvoke(
+                new Action(
+                    delegate
+                    {
+                        tray.Text = text;
+                        if (message != null)
+                            tray.ShowBalloonTip(
+                                10000,
+                                "R.A.P.T.O.R.",
+                                message,
+                                warning ? ToolTipIcon.Warning : ToolTipIcon.Info
+                            );
+                    }
+                )
+            );
+        }
+        // The tray is closing.
+        catch (InvalidOperationException) { }
+    }
+}

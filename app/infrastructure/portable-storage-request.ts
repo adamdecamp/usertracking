@@ -1,4 +1,5 @@
 import {
+  CommitInProgressError,
   PortableRequestTimeoutError,
   PortableRequestUnconfirmedError,
   PortableStorageBusyError,
@@ -40,7 +41,9 @@ export const quickStepTimeouts: Readonly<Record<string, {method: 'GET' | 'POST';
   'last-results': {method: 'GET', timeoutMs: 45_000},
   'sync-job': {method: 'GET', timeoutMs: 20_000},
   operators: {method: 'GET', timeoutMs: 20_000},
-  'workspace-progress': {method: 'GET', timeoutMs: 20_000}
+  'workspace-progress': {method: 'GET', timeoutMs: 20_000},
+  // Polled while a background Commit runs; a launcher that stopped answering is noticed within a few reads.
+  'commit-status': {method: 'GET', timeoutMs: 20_000}
 };
 
 /**
@@ -129,7 +132,12 @@ export async function portableStorageRequest(options: StorageRequestOptions) {
       ? leaseRenewTimeoutMs
       : quickStep
         ? (quickStepTimeoutMs ?? quickStep.timeoutMs)
-        : stage === 'scan' || stage === 'rework-retention' || stage === 'sync-pipeline' || stage === 'workspace-publish'
+        : stage === 'scan' ||
+            stage === 'rework-retention' ||
+            stage === 'sync-pipeline' ||
+            stage === 'workspace-publish' ||
+            // The launcher lets commit-start wait as long as workspace-publish behind other work on the system.
+            stage === 'commit-start'
           ? 4 * 60 * 60 * 1000
           : stage === 'select' ||
               stage === 'select-readonly' ||
@@ -173,7 +181,8 @@ export async function portableStorageRequest(options: StorageRequestOptions) {
         throw error instanceof PortableRequestTimeoutError && !init?.signal?.aborted
           ? nothingSavedTimeout(error)
           : error;
-      const durablePublication = stage === 'workspace-publish' || stage === 'audit-batch',
+      // commit-start too: the launcher may still take it after a timeout, and the receipt then carries the job id.
+      const durablePublication = stage === 'workspace-publish' || stage === 'audit-batch' || stage === 'commit-start',
         // A lost connection is checked for ten seconds; a timeout keeps asking longer, since the launcher may still be
         // working through the change.
         timedOut = error instanceof PortableRequestTimeoutError,
@@ -249,6 +258,7 @@ export async function portableStorageRequest(options: StorageRequestOptions) {
     if (!response.ok) {
       const message = portableErrorMessage((await response.text()).replace(/[\r\n\0]+/g, ' ').trim(), operationId);
       if (response.status === 503) throw new PortableStorageBusyError(message);
+      if (response.status === 409 && /^Commit in progress/.test(message)) throw new CommitInProgressError(message);
       if (response.status === 403 && /exclusive Full Access lease/i.test(message))
         throw new SessionLeaseLostError(message);
       throw new Error(message);

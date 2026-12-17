@@ -6,7 +6,8 @@ import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 
 // Background Commit, BG-2: the worker that runs a saved Commit job through S1 (lease), S3 (publish) and S5 (finish).
-// It is not wired into the launcher routes, the page or the tray yet. tests/PortableStorageTests.cs
+// BG-3 drives it from the launcher (CommitJobRunner), only while the background Commit switch is on; see
+// tests/background-commit-handoff.test.ts. tests/PortableStorageTests.cs
 // (RunCommitJobRetrySchedule and the tests after it) covers the hand-off, an interruption injected after each journal
 // phase and a crash between evidence copies with their resumes, the lost lease, the moved fence, the pauses (a full
 // disk while evidence is copied among them), errors after the records file was written and the terminal outcomes.
@@ -37,7 +38,7 @@ function appSources(directory: string): string[] {
   });
 }
 
-test('the worker is not wired into the launcher routes, the page or the tray yet', () => {
+test('only the launcher runner drives the worker, and only behind the background Commit switch', () => {
   const sources = launcherSources();
   for (const name of ['Program.cs', 'PortableStorage.cs', 'LauncherPolicy.cs']) {
     assert.ok(
@@ -45,16 +46,27 @@ test('the worker is not wired into the launcher routes, the page or the tray yet
       name
     );
   }
-  for (const [name, source] of sources) {
-    assert.doesNotMatch(source, /CommitJob|commit-start|commit-status|commit-job|RunCommitJobOnce/, name);
-  }
-  for (const source of appSources(fileURLToPath(new URL('../app', import.meta.url)))) {
-    assert.doesNotMatch(source, /commit-start|commit-status|commit-job/);
-  }
+  // Outside the PortableCommitJob* files nothing runs the worker; Program.cs only reaches it through the tray partial.
+  for (const [name, source] of sources) assert.doesNotMatch(source, /RunCommitJobOnce|commit-job\.json/, name);
+  assert.match(worker, /private const bool BackgroundCommitReleased = false;/);
+  assert.match(
+    worker,
+    /internal static bool BackgroundCommitEnabled \{ get \{ return BackgroundCommitReleased \|\| BackgroundCommitEnabledForTests; \} \}/
+  );
+  // The page names the routes only in the Commit path that uses them, and the transport gives them their time limits.
+  const pageUses = appSources(fileURLToPath(new URL('../app', import.meta.url))).filter(source =>
+    /'commit-start'|'commit-status'/.test(source)
+  );
+  assert.equal(pageUses.length, 2);
+  assert.equal(pageUses.filter(source => source.includes('export const quickStepTimeouts')).length, 1);
 });
 
 test('every lease check inside the background publish is OwnsLease, the real fence read', () => {
-  assert.match(worker, /PublishWorkspace\(systemId, job\.Envelope, \(\) => OwnsLease\(systemId, job\.JobId\)\)/);
+  // The lease check also stops at the checkpoint when the launcher exits (BG-3): the cancellation throws before it.
+  assert.match(
+    worker,
+    /PublishWorkspace\(\s*systemId,\s*job\.Envelope,\s*\(\) =>\s*\{\s*options\.Cancellation\.ThrowIfCancellationRequested\(\);\s*return OwnsLease\(systemId, job\.JobId\);\s*\}\s*\)/
+  );
   for (const source of [worker, lease]) assert.doesNotMatch(source, /HoldsLease|LeaseCheckReadsFence/);
   const publish = storage.slice(
     storage.indexOf('internal string PublishWorkspace(string systemId, byte[] bytes, Func<bool> leaseHeld)'),
@@ -91,13 +103,23 @@ test('the background publish takes the per-system slot the HTTP workspace-publis
 test('the hand-off re-keys the held lease under the lease lock without closing its handle', () => {
   const handOff = lease.slice(
     lease.indexOf('internal bool HandOffLeaseToCommitJob'),
-    lease.indexOf('private CommitJobLeaseState EnsureCommitJobLease')
+    lease.indexOf('internal bool HandCommitJobLeaseBack')
   );
   assert.match(handOff, /lock \(LeaseLock\(systemId\)\)/);
   assert.match(handOff, /LeaseFenceCurrent\(systemId, held\)/);
   assert.match(handOff, /held\.SessionId = job\.JobId;/);
   assert.match(handOff, /InitializeLeaseFence\(systemId, held\);/);
   assert.doesNotMatch(handOff, /DisposeLease|ReleaseLease|AcquireLease|Stream\.Dispose/);
+  // BG-3: Commit Session gets the lease back the same way when the job completes.
+  const handBack = lease.slice(
+    lease.indexOf('internal bool HandCommitJobLeaseBack'),
+    lease.indexOf('internal void ReleaseAllLeasesExcept')
+  );
+  assert.match(handBack, /lock \(LeaseLock\(systemId\)\)/);
+  assert.match(handBack, /LeaseFenceCurrent\(systemId, held\)/);
+  assert.match(handBack, /held\.SessionId = toSessionId;/);
+  assert.match(handBack, /InitializeLeaseFence\(systemId, held\);/);
+  assert.doesNotMatch(handBack, /DisposeLease|ReleaseLease|AcquireLease|Stream\.Dispose/);
 });
 
 test('the publication result is saved before the finish step, and the job file is deleted last', () => {

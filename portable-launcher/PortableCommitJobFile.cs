@@ -181,6 +181,22 @@ internal sealed partial class PortableStorage
         };
     }
 
+    // For the startup resume: the system this computer has mapped, read from the saved mapping list without touching
+    // the system folder, or null when none is saved.
+    internal KeyValuePair<string, string>? SavedCommitJobMapping()
+    {
+        lock (mapGate)
+        {
+            if (cachedRoots.Count == 0)
+                return null;
+            string systemId =
+                !String.IsNullOrEmpty(lastSystemId) && cachedRoots.ContainsKey(lastSystemId)
+                    ? lastSystemId
+                    : cachedRoots.Keys.First();
+            return new KeyValuePair<string, string>(systemId, cachedRoots[systemId]);
+        }
+    }
+
     // True only on proof: the folder lists without the file, or the folder itself does not exist. A folder or file
     // that cannot be read right now is not proof that the job is gone.
     private static bool CommitJobFileIsAbsent(string path)

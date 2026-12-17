@@ -7,7 +7,7 @@ using System.Linq;
 using System.Text;
 
 // Background Commit, BG-2: creating a job and step S1, the Full Access lease (PortableCommitJobWorker.cs runs the
-// steps). Nothing here is wired into the launcher's routes, the page or the tray yet.
+// steps). CommitJobRunner (PortableCommitJobRunner.cs) and commit-start (PortableCommitJobTray.cs) call it.
 //
 // Hand-off: the page's lease becomes the job's lease without closing the FileShare.None lock handle, so no other
 // session can take Full Access in between. Resume: when this launcher no longer holds the lease (it restarted, or the
@@ -95,6 +95,89 @@ internal sealed partial class PortableStorage
             job.Phase = "lease";
             SaveCommitJob(job);
             return true;
+        }
+    }
+
+    // S5 for Commit Session, the reverse of the hand-off: the completed job's lease is re-keyed to the page session
+    // without closing the lock handle, so no other session can take Full Access in between, and it counts as renewed
+    // now. False when the job does not hold a current lease or the fence could not be rewritten; the caller then
+    // releases what the job still holds.
+    internal bool HandCommitJobLeaseBack(string systemId, string jobId, string toSessionId)
+    {
+        ValidateSessionId(toSessionId);
+        lock (LeaseLock(systemId))
+        {
+            HeldLease held;
+            lock (mapGate)
+                heldLeases.TryGetValue(systemId, out held);
+            if (
+                held == null
+                || !String.Equals(held.SessionId, jobId, StringComparison.Ordinal)
+                || !LeaseFenceCurrent(systemId, held)
+            )
+                return false;
+            long previousGeneration = held.Generation;
+            lock (mapGate)
+                held.SessionId = toSessionId;
+            try
+            {
+                InitializeLeaseFence(systemId, held);
+                WriteLeaseMetadata(held, false);
+            }
+            catch
+            {
+                lock (mapGate)
+                {
+                    held.SessionId = jobId;
+                    held.Generation = previousGeneration;
+                }
+                return false;
+            }
+            lock (mapGate)
+                held.LastRenewedUtc = DateTime.UtcNow;
+            return true;
+        }
+    }
+
+    // The Read-Only downgrade: releases every held lease except the one a pending background Commit holds
+    // (keepSessionId, or null for none), so a downgrade that won the queue race against commit-start cannot take the
+    // lease from the job it just started.
+    internal void ReleaseAllLeasesExcept(string keepSessionId)
+    {
+        var released = new List<HeldLease>();
+        lock (mapGate)
+            foreach (KeyValuePair<string, HeldLease> item in heldLeases.ToArray())
+                if (!String.Equals(item.Value.SessionId, keepSessionId, StringComparison.Ordinal))
+                {
+                    heldLeases.Remove(item.Key);
+                    released.Add(item.Value);
+                }
+        foreach (HeldLease held in released)
+            DisposeLease(held, true);
+    }
+
+    // For the background Commit runner: registers the job's system folder without writing to it, as MapReadOnly
+    // does. Unlike Map it creates no folders and replays no storage transactions, because the job may not hold Full
+    // Access yet (at startup another operator may). S1 takes the lease before anything is written, and the publish
+    // recovers the transaction journals itself, under the lease. A system already mapped is left as it is.
+    internal void MapForCommitJob(string systemId, string path)
+    {
+        ValidateSystemId(systemId);
+        lock (mapGate)
+            if (roots.ContainsKey(systemId))
+                return;
+        string full = NormalizeRootPath(path);
+        if (!Directory.Exists(full))
+            throw new DirectoryNotFoundException("The system folder is not available.");
+        lock (mapGate)
+        {
+            if (roots.ContainsKey(systemId))
+                return;
+            roots[systemId] = full;
+            if (!rootLocks.ContainsKey(systemId))
+                rootLocks[systemId] = new object();
+            if (!leaseLocks.ContainsKey(systemId))
+                leaseLocks[systemId] = new object();
         }
     }
 

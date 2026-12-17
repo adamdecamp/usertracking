@@ -199,12 +199,13 @@ internal sealed partial class TrackerContext : ApplicationContext
                 OpenTracker();
             }
         );
+        StartCommitJobs(menu);
         menu.Items.Add(
             "Exit",
             null,
             delegate
             {
-                RequestShutdown("operator-exit");
+                ExitFromTray();
             }
         );
         tray.ContextMenuStrip = menu;
@@ -539,6 +540,8 @@ internal sealed partial class TrackerContext : ApplicationContext
             }
             if (path == "/api/session-downgrade" && parts[0] == "POST")
             {
+                if (await RefuseForCommitJob(stream, null, "session-downgrade", parts[0]))
+                    return;
                 if (!await DowngradeSessionAndReleaseLeases())
                 {
                     await Respond(
@@ -816,6 +819,8 @@ internal sealed partial class TrackerContext : ApplicationContext
                     );
                     return;
                 }
+                if (await RefuseForCommitJob(stream, systemId, action, parts[0]))
+                    return;
                 // Before queueing, the lease held in memory is enough; the fenced check runs once, after queueing.
                 if (StorageActionRequiresLease(action, parts[0]) && !storage.HoldsLease(systemId, leaseSession))
                 {
@@ -1149,6 +1154,10 @@ internal sealed partial class TrackerContext : ApplicationContext
                         response = storage.RestorePreviousCatalog(systemId);
                     else if (action == "workspace-publish" && parts[0] == "POST")
                         response = storage.PublishWorkspace(systemId, requestBody);
+                    else if (action == "commit-start" && parts[0] == "POST")
+                        response = StartCommitJob(systemId, requestBody, leaseSession, target);
+                    else if (action == "commit-status" && parts[0] == "GET")
+                        response = CommitJobs.StatusJson(systemId);
                     else if (action == "workspace-open" && parts[0] == "POST")
                     {
                         string workspacePath = storage.LocalWorkspacePath(systemId);
@@ -1413,7 +1422,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                     {
                         await Respond(
                             stream,
-                            200,
+                            LauncherPolicy.StorageSuccessStatus(action),
                             "application/json; charset=utf-8",
                             Encoding.UTF8.GetBytes(response),
                             false,
@@ -1663,7 +1672,8 @@ internal sealed partial class TrackerContext : ApplicationContext
                     return false;
                 acquired.Add(item.Value);
             }
-            storage.ReleaseAllLeases();
+            // A background Commit that commit-start handed the lease while this waited keeps it.
+            storage.ReleaseAllLeasesExcept(CommitJobs.ActiveJobId);
             return true;
         }
         finally
@@ -2820,7 +2830,7 @@ internal sealed partial class TrackerContext : ApplicationContext
         {
             if (longOperationActive && DateTime.UtcNow - lastLongOperationHeartbeatUtc >= TimeSpan.FromMinutes(5))
                 longOperationActive = false;
-            storageBusy = activeStorageRequests > 0 || longOperationActive;
+            storageBusy = LifecycleBusy(activeStorageRequests, longOperationActive, CommitJobActive);
         }
         if (!storageBusy)
             storage.ExpireLeases(TimeSpan.FromMinutes(3));
@@ -2829,7 +2839,7 @@ internal sealed partial class TrackerContext : ApplicationContext
         lock (lifecycleGate)
         {
             DateTime now = DateTime.UtcNow;
-            bool operationBusy = activeStorageRequests > 0 || longOperationActive;
+            bool operationBusy = LifecycleBusy(activeStorageRequests, longOperationActive, CommitJobActive);
             if (operationBusy)
             {
                 lastPresenceUtc = now;
@@ -2894,6 +2904,7 @@ internal sealed partial class TrackerContext : ApplicationContext
     {
         string reason =
             status == 200 ? "OK"
+            : status == 202 ? "Accepted"
             : status == 400 ? "Bad Request"
             : status == 401 ? "Unauthorized"
             : status == 403 ? "Forbidden"
