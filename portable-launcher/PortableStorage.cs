@@ -11030,7 +11030,7 @@ internal sealed partial class PortableStorage : IDisposable
             || !String.Equals(raw, safe, StringComparison.Ordinal)
             || ReservedOrganizationName(raw)
         )
-            throw new InvalidDataException("The organization name is invalid or reserved for application storage.");
+            throw OrganizationNameError(raw);
         return raw;
     }
 

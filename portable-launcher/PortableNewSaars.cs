@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 // The "<ORG> New SAARs" folder holds SAARs that came back but are not processed yet. It exists only in the local
 // workspace and only once something asks for it. It is never created at Map or on the system folder, never
@@ -20,10 +21,40 @@ internal sealed partial class PortableStorage
     }
 
     // An organization may not be named like the folder, so "<ORG> New SAARs" is never an organization folder.
+    // Mirrors validOrganizationFolderName in app/document-renamer-utils.ts for ASCII names: the name with only its
+    // letters and digits is "NEWSAARS", or the name with each run of other characters read as one space ends in
+    // " NEW SAARS" (so "GOV-New-SAARs" is reserved on both sides).
     private static bool ReservedNewSaarsOrganizationName(string comparable, string upper)
     {
+        string spaced = Regex.Replace(upper ?? "", "[^A-Z0-9+]+", " ").Trim();
         return String.Equals(comparable, "NEWSAARS", StringComparison.Ordinal)
-            || upper.EndsWith(NewSaarsSuffix.ToUpperInvariant(), StringComparison.Ordinal);
+            || spaced.EndsWith(NewSaarsSuffix.ToUpperInvariant(), StringComparison.Ordinal);
+    }
+
+    // The error for a refused organization name. Reserving the New SAARs name is new, so an organization that
+    // already has such a name gets a message that names it and says what to do, in place of the generic refusal.
+    // Session Commit and the Organizations list validate every user's organization, so they stop with this message.
+    private static InvalidDataException OrganizationNameError(string raw)
+    {
+        string name = raw ?? "";
+        if (
+            name.Length <= 80
+            && String.Equals(name, SafePart(name, 80), StringComparison.Ordinal)
+            && ReservedNewSaarsOrganizationName(ComparableStorageName(name), name.Trim().ToUpperInvariant())
+        )
+            return new InvalidDataException(
+                "The organization name \""
+                    + name
+                    + "\" is now reserved for the New SAARs folder. Rename that organization, and the organization of"
+                    + " each of its users, before you continue."
+            );
+        return new InvalidDataException("The organization name is invalid or reserved for application storage.");
+    }
+
+    // A record or map entry that names a New SAARs file never makes it a Commit source: null in that case.
+    private static string OutsideNewSaars(string root, string path)
+    {
+        return path == null || HasNewSaarsSegment(PathSegments(root, path)) ? null : path;
     }
 
     // True when any segment is a New SAARs folder. The last segment counts too, because an event or path can name

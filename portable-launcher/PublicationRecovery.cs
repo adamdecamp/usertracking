@@ -849,13 +849,14 @@ internal sealed partial class PortableStorage
     )
     {
         Dictionary<string, object> mapped;
+        // The recorded path or the map entry may name a New SAARs file; that is never a Commit source.
         if (!records.TryGetValue(zipCanonical, out mapped) && !records.TryGetValue(lookup, out mapped))
-            return SafeRelativePath(root, lookup);
+            return OutsideNewSaars(root, SafeRelativePath(root, lookup));
         string candidate = SafeRelativePath(root, Convert.ToString(mapped["localPath"], CultureInfo.InvariantCulture));
         return
             Convert.ToBoolean(mapped["pending"], CultureInfo.InvariantCulture)
             || !IsFinalCompleteLocalEvidencePath(root, candidate)
-            ? candidate
+            ? OutsideNewSaars(root, candidate)
             : null;
     }
 

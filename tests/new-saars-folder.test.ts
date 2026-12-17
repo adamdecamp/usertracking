@@ -23,7 +23,18 @@ test('"<ORG> New SAARs" is the New SAARs folder, and a SAAR document folder is n
 });
 
 test('an organization folder may not be named like a managed folder, Incoming included', () => {
-  for (const name of ['GOV New SAARs', 'New SAARs', 'GOV Incoming', 'Incoming', 'GOV Rework', 'GOV Archive'])
+  // The same names are reserved by ReservedNewSaarsOrganizationName in the launcher, hyphenated and compact forms too.
+  for (const name of [
+    'GOV New SAARs',
+    'New SAARs',
+    'NewSAARs',
+    'New-SAARs',
+    'GOV-New-SAARs',
+    'GOV Incoming',
+    'Incoming',
+    'GOV Rework',
+    'GOV Archive'
+  ])
     assert.equal(validOrganizationFolderName(name), false, name);
   for (const name of ['GOV', 'Fort New', 'SAARS Group', 'Incoming Team'])
     assert.equal(validOrganizationFolderName(name), true, name);
@@ -84,6 +95,22 @@ test('the launcher keeps New SAARs local, unscanned, unpublished and quiet', () 
     /ReservedNewSaarsOrganizationName\(comparable, upper\)/
   );
   assert.match(publication, /IsCompleteStorageDirectory\(name\) \|\| IsNewSaarsDirectory\(name\)/);
+  // The recorded path and the map entry never make a New SAARs file a Commit source, on any search path.
+  const mapped = between(
+    publication,
+    'private string MappedPublicationSource(',
+    'private string TryMappedPublicationSource('
+  );
+  assert.equal(
+    mapped.match(/OutsideNewSaars\(root, /g)?.length,
+    2,
+    'both MappedPublicationSource returns must be guarded'
+  );
+  // A refused New SAARs name gets a message that names it.
+  assert.match(
+    between(storage, 'private static string ValidOrganizationName', 'public string RestoreActiveEvidence'),
+    /throw OrganizationNameError\(raw\)/
+  );
   assert.match(status, /IgnoredLocalWorkspaceEvent\(/);
   // The path helper attaches the watcher without exposing the workspace and never calls LocalWorkspacePath.
   const helper = between(

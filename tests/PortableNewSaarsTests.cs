@@ -48,6 +48,55 @@ internal static partial class PortableStorageTests
             : new string[0];
     }
 
+    // A valid PDF whose bytes, and so its SHA-256, differ from PdfBytes().
+    private static byte[] OtherPdfBytes()
+    {
+        return Encoding.ASCII.GetBytes("%PDF-1.4\n% other\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
+    }
+
+    private static string[] SharedFilesNamed(string shared, string prefix)
+    {
+        return Directory
+            .EnumerateFiles(shared, "*", SearchOption.AllDirectories)
+            .Where(path => Path.GetFileName(path).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            .Select(path => path.Substring(shared.Length))
+            .ToArray();
+    }
+
+    // Runs one Session Commit with a single GOV user whose artifacts are given. Removing the recovery marker makes it
+    // take the full evidence path (the recovery walk and the recorded-source search) rather than the fast path. A
+    // refusal is allowed; the callers check what was published and what stayed local.
+    private static void CommitArtifacts(PortableStorage storage, string systemId, string filename, object[] artifacts)
+    {
+        string marker = (string)InvokePrivate(
+            null,
+            "SystemFile",
+            (string)InvokePrivate(storage, "LocalWorkspaceRoot", systemId),
+            "workspace-evidence-map.v2"
+        );
+        Assert(File.Exists(marker), "The evidence recovery marker must exist before the New SAARs Commit checks.");
+        File.Delete(marker);
+        var database = (Dictionary<string, object>)Json.DeserializeObject(Database(systemId + "@example.mil"));
+        ((Dictionary<string, object>)((object[])database["users"])[0])["artifacts"] = artifacts;
+        try
+        {
+            storage.PublishWorkspace(
+                systemId,
+                Encoding.UTF8.GetBytes(
+                    Json.Serialize(
+                        new Dictionary<string, object>
+                        {
+                            { "database", database },
+                            { "csv", PublicationCsv("GOV", filename) },
+                        }
+                    )
+                )
+            );
+        }
+        catch (InvalidDataException) { }
+        catch (IOException) { }
+    }
+
     private static void WaitForWatcher()
     {
         Thread.Sleep(900);
@@ -70,7 +119,17 @@ internal static partial class PortableStorageTests
                     && !StaticPredicate("IsManagedStorageDirectory", name),
                 name + " must still be a SAAR document folder."
             );
-        foreach (string name in new[] { "GOV New SAARs", "New SAARs", "NEW-SAARS", "Gov new saars" })
+        foreach (
+            string name in new[]
+            {
+                "GOV New SAARs",
+                "New SAARs",
+                "NEW-SAARS",
+                "Gov new saars",
+                "NewSAARs",
+                "GOV-New-SAARs",
+            }
+        )
             Assert(
                 StaticPredicate("ReservedOrganizationName", name),
                 "An organization may not be named like the New SAARs folder: " + name
@@ -186,6 +245,121 @@ internal static partial class PortableStorageTests
             Assert(
                 found.GetType().GetField("Path").GetValue(found) == null,
                 "FindLocalPublicationSource must not offer a New SAARs file as a Commit source."
+            );
+
+            // The recorded-source fallback: a differing same-named PDF in the SAAR folder sends Commit to the record's
+            // own path, which names New SAARs and holds the recorded version. That file is still never published.
+            string fallbackPdf = "Lane_Morgan_(GOV)_GEN_SAAR_09DEC2026.pdf",
+                fallbackSaar = Path.Combine(localOrganization, "GOV SAAR");
+            Directory.CreateDirectory(fallbackSaar);
+            File.WriteAllBytes(Path.Combine(localNewSaars, fallbackPdf), PdfBytes());
+            File.WriteAllBytes(Path.Combine(fallbackSaar, fallbackPdf), OtherPdfBytes());
+            CommitArtifacts(
+                storage,
+                "new-saars",
+                fallbackPdf,
+                new object[]
+                {
+                    new Dictionary<string, object>
+                    {
+                        { "kind", "SAAR" },
+                        { "filename", fallbackPdf },
+                        { "path", "Organizations/GOV/GOV New SAARs/" + fallbackPdf },
+                        { "sha256", Sha256(PdfBytes()) },
+                    },
+                }
+            );
+            Assert(
+                SharedFilesNamed(shared, "Lane_Morgan").Length == 0
+                    && File.Exists(Path.Combine(localNewSaars, fallbackPdf))
+                    && Sha256(File.ReadAllBytes(Path.Combine(localNewSaars, fallbackPdf))) == Sha256(PdfBytes())
+                    && File.Exists(Path.Combine(fallbackSaar, fallbackPdf)),
+                "The recorded-source fallback must never publish a New SAARs file. System folder: "
+                    + String.Join("; ", SharedFilesNamed(shared, "Lane_Morgan"))
+            );
+            File.Delete(Path.Combine(localNewSaars, fallbackPdf));
+            File.Delete(Path.Combine(fallbackSaar, fallbackPdf));
+
+            // The moved-evidence walk: a pending map entry whose file is gone is never re-pointed at a hash-identical
+            // copy that waits only in New SAARs, so Commit publishes nothing.
+            string movedPdf = "Pike_Jordan_(GOV)_GEN_SAAR_10DEC2026.pdf",
+                movedDestination = "Organizations/GOV/GOV SAAR/" + movedPdf;
+            File.WriteAllBytes(Path.Combine(localNewSaars, movedPdf), PdfBytes());
+            var map =
+                (Dictionary<string, Dictionary<string, object>>)
+                    InvokePrivate(storage, "ReadLocalEvidenceMap", "new-saars");
+            map[movedDestination] = new Dictionary<string, object>
+            {
+                { "destination", movedDestination },
+                { "localPath", movedDestination },
+                { "sha256", Sha256(PdfBytes()) },
+                { "pending", true },
+            };
+            InvokePrivate(storage, "WriteLocalEvidenceMap", "new-saars", map);
+            CommitArtifacts(
+                storage,
+                "new-saars",
+                movedPdf,
+                new object[]
+                {
+                    new Dictionary<string, object>
+                    {
+                        { "kind", "SAAR" },
+                        { "filename", movedPdf },
+                        { "path", movedDestination },
+                        { "sha256", Sha256(PdfBytes()) },
+                    },
+                }
+            );
+            var after =
+                (Dictionary<string, Dictionary<string, object>>)
+                    InvokePrivate(storage, "ReadLocalEvidenceMap", "new-saars");
+            string[] repointed = after
+                .Values.Select(item => Convert.ToString(item["localPath"], CultureInfo.InvariantCulture))
+                .Where(path => path.IndexOf("New SAARs", StringComparison.OrdinalIgnoreCase) >= 0)
+                .ToArray();
+            Assert(
+                repointed.Length == 0
+                    && SharedFilesNamed(shared, "Pike_Jordan").Length == 0
+                    && File.Exists(Path.Combine(localNewSaars, movedPdf)),
+                "A pending map entry must never be re-pointed at New SAARs or published from it. Map: "
+                    + String.Join("; ", repointed)
+                    + " System folder: "
+                    + String.Join("; ", SharedFilesNamed(shared, "Pike_Jordan"))
+            );
+            after.Remove(movedDestination);
+            InvokePrivate(storage, "WriteLocalEvidenceMap", "new-saars", after);
+            File.Delete(Path.Combine(localNewSaars, movedPdf));
+
+            // An organization that already has a name now reserved for the folder stops Commit with a message that
+            // names it, not the generic refusal.
+            var reservedDatabase = (Dictionary<string, object>)Json.DeserializeObject(Database("reserved@example.mil"));
+            ((Dictionary<string, object>)((object[])reservedDatabase["users"])[0])["organization"] = "Field-New-SAARs";
+            string reservedMessage = null;
+            try
+            {
+                storage.PublishWorkspace(
+                    "new-saars",
+                    Encoding.UTF8.GetBytes(
+                        Json.Serialize(
+                            new Dictionary<string, object>
+                            {
+                                { "database", reservedDatabase },
+                                { "csv", PublicationCsv("Field-New-SAARs", "none.pdf") },
+                            }
+                        )
+                    )
+                );
+            }
+            catch (InvalidDataException error)
+            {
+                reservedMessage = error.Message;
+            }
+            Assert(
+                reservedMessage != null
+                    && reservedMessage.Contains("\"Field-New-SAARs\"")
+                    && reservedMessage.Contains("reserved for the New SAARs folder"),
+                "Commit must name an organization whose name is now reserved: " + reservedMessage
             );
 
             // The fast-path check: a recorded PDF waiting only in New SAARs is not unindexed evidence.

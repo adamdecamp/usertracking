@@ -110,7 +110,9 @@ export function validOrganizationFolderName(value: string) {
     !key.endsWith(' REWORK') &&
     !key.endsWith(' ARCHIVE') &&
     !key.endsWith(' INCOMING') &&
-    !key.endsWith(' NEW SAARS')
+    !key.endsWith(' NEW SAARS') &&
+    // Mirrors ReservedNewSaarsOrganizationName in portable-launcher/PortableNewSaars.cs: "NewSAARs" is reserved too.
+    key.replace(/[^A-Z0-9]/g, '') !== 'NEWSAARS'
   );
 }
 
