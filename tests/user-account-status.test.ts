@@ -304,7 +304,9 @@ const allowedDisabledWrites = new Set([
   'app/workflow-utils.ts disabled: disabledSaarFilename(filename)', // a SAAR file's state, not a user record
   'app/workflow-utils.ts disabled: true', // reactivation check: the recorded disable date, not a user record
   "app/application/user-compliance.ts disabled: 'Disabled'", // a label
-  'app/components/OrganizationStatusModal.tsx disabled: disabledCount' // a count
+  'app/components/OrganizationStatusModal.tsx disabled: disabledCount', // a count
+  'app/application/new-saar-folder.ts disabled: UserRecord[]', // a match result's type: the disabled records found
+  'app/application/new-saar-folder.ts disabled: same' // a match result, not a user record
 ]);
 
 function disabledWrites(code: string): string[] {

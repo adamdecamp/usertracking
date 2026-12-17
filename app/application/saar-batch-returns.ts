@@ -6,6 +6,7 @@ import type {SaarTemplateSet} from '../domain/saar-templates.ts';
 import {withSaarAuditBatch, type SaarBatchSaves} from './saar-batch-audit.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
 import {
+  assertNotOlderCopy,
   readSaarCopyForm,
   saarTemplateAudit,
   type ReturnedSaarCopy,
@@ -96,6 +97,7 @@ async function applyReturnedSaars(
         });
         continue;
       }
+      assertNotOlderCopy(request, copy);
       const stored = await storeSaarCopy(send, request, copy.bytes),
         next = withReturnedSaarCopy(request, stored, copy, context.now(), context.actor);
       const signed =
