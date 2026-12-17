@@ -6,15 +6,22 @@ using System.Linq;
 
 internal sealed partial class PortableStorage
 {
+    // The folder that holds every local copy, beside the folder mappings cache.
+    private string LocalWorkspaceParentDirectory()
+    {
+        string parent = Path.GetDirectoryName(mappingCachePath);
+        return String.IsNullOrWhiteSpace(parent)
+            ? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "InformationSystemUserTracker"
+            )
+            : parent;
+    }
+
     private string LocalWorkspaceRoot(string systemId)
     {
         string sharedRoot = Root(systemId),
-            parent = Path.GetDirectoryName(mappingCachePath);
-        if (String.IsNullOrWhiteSpace(parent))
-            parent = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "InformationSystemUserTracker"
-            );
+            parent = LocalWorkspaceParentDirectory();
         string rootKey = Sha256(
                     Path.GetFullPath(sharedRoot)
                         .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
