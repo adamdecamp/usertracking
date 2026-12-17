@@ -257,5 +257,8 @@ test('the dashboard, directory and User Record show the only-under-exception wor
     modal,
     /'No follow-up draft is needed: every missing or overdue item is under an active exception\. This user is still Not Compliant\.'/
   );
-  assert.match(modal, /<UserNextStepsPanel user=\{draft\} organizationNotice=\{!!noticePolicy\}\/>/);
+  assert.match(
+    modal,
+    /<UserNextStepsPanel user=\{draft\} organizationNotice=\{!!noticePolicy\} saarWaitingOn=\{inProgress\?inProgressSaarWaitingOn\(system\.saarRequests\?\?\[\]\)\.get\(draft\.id\):undefined\}\/>/
+  );
 });

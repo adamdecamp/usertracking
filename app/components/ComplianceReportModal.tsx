@@ -9,6 +9,7 @@ import {complianceTimeZoneFor, instantOnCalendarDay, latestReportingDate} from '
 import {daysOverdueFor, gapExceptionFor, requiredKinds, statusFor} from '../user-status-utils';
 import {applicationVersion, complianceRuleSetVersion} from '../version';
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
+import {hasActiveAccount, isInProgressUser} from '../domain/user-account-status';
 import {OrganizationEmailOptions} from './OrganizationEmailOptions';
 import {useMarkSaved} from './AccessibleModal';
 import {
@@ -48,8 +49,7 @@ export function ComplianceReportModal({
     defaults = systems.filter(system => !system.archived).map(system => system.id),
     systemIds = (defaults.length ? defaults : systems.map(system => system.id)).slice(0, 1),
     [organizations, setOrganizations] = useState<string[]>(
-      preset?.organizations ??
-        Array.from(new Set(users.filter(user => !user.disabled).map(user => user.organization))).sort()
+      preset?.organizations ?? Array.from(new Set(users.filter(hasActiveAccount).map(user => user.organization))).sort()
     ),
     [reportingDate, setReportingDate] = useState(today),
     [generating, setGenerating] = useState(false),
@@ -58,11 +58,20 @@ export function ComplianceReportModal({
     [emailing, setEmailing] = useState(preset?.emailing ?? false),
     [positions, setPositions] = useState(['ISSM', 'ISSO']),
     availableOrganizations = Array.from(
-      new Set(users.filter(user => !user.disabled && systemIds.includes(user.systemId)).map(user => user.organization))
+      new Set(
+        users.filter(user => hasActiveAccount(user) && systemIds.includes(user.systemId)).map(user => user.organization)
+      )
     ).sort(),
     selectedOrganizations = organizations.filter(value => availableOrganizations.includes(value)),
+    // In Progress users (accounts still being created through an open SAAR request) have no per-user rows and no
+    // compliance counts; the Snapshot shows them as one count line.
     usersInScope = users.filter(
-      user => !user.disabled && systemIds.includes(user.systemId) && selectedOrganizations.includes(user.organization)
+      user =>
+        hasActiveAccount(user) && systemIds.includes(user.systemId) && selectedOrganizations.includes(user.organization)
+    ),
+    inProgressInScope = users.filter(
+      user =>
+        isInProgressUser(user) && systemIds.includes(user.systemId) && selectedOrganizations.includes(user.organization)
     ),
     contacts = systems
       .filter(system => systemIds.includes(system.id))
@@ -157,7 +166,8 @@ export function ComplianceReportModal({
             selectedSystems,
             selectedOrganizations: scope.organizations,
             users: reportUsers,
-            requirements
+            requirements,
+            inProgressUsers: inProgressInScope.filter(user => scope.organizations.includes(user.organization)).length
           },
           bytes = await createComplianceSnapshotPdf(input, (phase, processed, total) => {
             onProcessing({
@@ -375,6 +385,7 @@ export function ComplianceReportModal({
       <div className="message-summary">
         <strong>
           {usersInScope.length} Active User{usersInScope.length === 1 ? '' : 's'} Included
+          {inProgressInScope.length > 0 && ` · ${inProgressInScope.length} In Progress (one count line only)`}
         </strong>
         <span>
           {systems.find(system => system.id === systemIds[0])?.name ?? 'No System'} · {selectedOrganizations.length}{' '}

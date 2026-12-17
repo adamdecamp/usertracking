@@ -15,6 +15,14 @@ export function isInProgressUser(user: AccountStateFields): boolean {
 }
 
 /**
+ * True for an enabled record whose account exists: not disabled and not In Progress. Group, automated and all-users
+ * mail, organization notices, the Organization Status File and the organization CSVs reach only these users.
+ */
+export function hasActiveAccount(user: AccountStateFields): boolean {
+  return !user.disabled && !isInProgressUser(user);
+}
+
+/**
  * The stored `accountStatus` for an untrusted record: `'inProgress'` only for an enabled record. Any other value,
  * and the field on a disabled record, gives `undefined`, so the decoder drops it instead of refusing the file.
  */

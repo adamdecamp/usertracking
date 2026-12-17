@@ -8110,6 +8110,7 @@ export default function Home() {
                 onDelete={deleteUserRecord}
                 onPreview={(user, artifact) => void openEvidenceLocation(user, artifact)}
                 onPrepareNotification={prepareIndividualNotificationDraft}
+                onOpenSaarRequests={system?.id === activeUser.systemId ? () => setModal('saar-requests') : undefined}
               />
             </Suspense>
           )}{' '}
