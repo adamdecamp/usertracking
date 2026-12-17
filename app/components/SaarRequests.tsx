@@ -24,6 +24,7 @@ import {
 import {SaarAccountCreationDrafts} from './SaarAccountCreationDrafts';
 import {SaarBatchIntake} from './SaarBatchIntake';
 import {saarPersonName, SaarRequestPanel} from './SaarRequestPanel';
+import {SaarStatusTable} from './SaarStatusTable';
 import {useSaarAccountCreation} from './useSaarAccountCreation';
 import {saarNextStep} from '../application/saar-next-step';
 import {OrganizationRecipientPicker} from './OrganizationRecipientPicker';
@@ -92,8 +93,8 @@ export type SaarRequestsProps = {
  * User Administration > SAAR Requests. Lists every SAAR request with the stage it waits on and for how long. Full Access
  * works in two panes: selecting a person opens that request beside the list, with its one next step; with nothing
  * selected the pane shows who each request waits on, the account creation drafts and Check Filed SAARs. Starting a
- * request or reviewing several signed SAARs takes the window's place until it is done. Read-Only Access sees the list
- * only.
+ * request or reviewing several signed SAARs takes the window's place until it is done. Read-Only Access sees a status
+ * table only (SaarStatusTable).
  */
 export function SaarRequests({
   system,
@@ -233,6 +234,8 @@ export function SaarRequests({
   const today = now(),
     stageLabel = (stage: keyof typeof saarStageLabels) =>
       stage === 'accountCreated' ? 'Waiting on account creation' : `Waiting on ${saarStageLabels[stage]} signature`,
+    // Read-Only Access sees this text as its Status column, so it holds status only; the delegated Organization counts
+    // as status. tests/saar-window-read-only.test.ts pins that no contact, end or creator details reach it.
     // Before any account creation email, the request waits on the operator, not on the account creator.
     waitingOn = (request: SaarRequest) =>
       request.status === 'open' &&
@@ -1036,7 +1039,17 @@ export function SaarRequests({
           formRef={batchForm}
         />
       )}
-      {!formOpen && !panes && queue.length > 0 && (
+      {!canWrite && (
+        <SaarStatusTable
+          requests={shown}
+          total={requests.length}
+          queue={queue}
+          waitingOn={waitingOn}
+          followUpShown={followUpShown}
+          today={today}
+        />
+      )}
+      {canWrite && !formOpen && !panes && queue.length > 0 && (
         <ul className="saar-queue" aria-label="SAAR requests by who they wait on">
           {queue.map(line => (
             <li key={line.waitingOn}>
@@ -1046,7 +1059,7 @@ export function SaarRequests({
           ))}
         </ul>
       )}
-      {!formOpen && (
+      {canWrite && !formOpen && (
         <div className={panes ? 'saar-panes' : undefined}>
           <div ref={listArea}>
             {!shown.length ? (
@@ -1064,7 +1077,7 @@ export function SaarRequests({
                   {shown.map(request => (
                     <tr key={request.id} className={request.id === selected?.id ? 'selected' : undefined}>
                       <th scope="row">
-                        {/* Full Access selects a request by its name; Read-Only Access sees the status only. */}
+                        {/* Full Access selects a request by its name; outside the portable launcher there is no panel to open. */}
                         {panes ? (
                           <button
                             type="button"

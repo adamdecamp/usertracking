@@ -411,8 +411,8 @@ export default function Guide() {
         <h3>SAAR Requests</h3>
         <p>
           User Administration &gt; <b>SAAR Requests</b> tracks each DD 2875 from the first signature until it is filed.
-          Full Access starts, sends and closes requests; Read-Only Access sees the list. Signers sign in their own PDF
-          reader with their CAC; R.A.P.T.O.R. never signs. Each request shows the signature it waits on and its{' '}
+          Full Access starts, sends and closes requests; Read-Only Access sees the status only. Signers sign in their
+          own PDF reader with their CAC; R.A.P.T.O.R. never signs. Each request shows the signature it waits on and its{' '}
           <b>Days at Stage</b>. <b>Follow Up</b> appears once an email for that signature has had no reply for three
           days. When another organization creates the account, the request waits for that organization to return the
           completed SAAR.
@@ -422,6 +422,11 @@ export default function Guide() {
           waits on, one button for the next step, and every copy and email in time order. <b>Back to Overview</b>{' '}
           returns to the overview, which shows how many requests wait on each signature, the account creation drafts and{' '}
           <b>Check Filed SAARs</b>.
+        </p>
+        <p>
+          Read-Only Access shows status only: one line with how many open requests are at each stage, and a table of
+          each person&apos;s Organization, status and <b>Days at Stage</b>. <b>Show closed and cancelled</b> adds the
+          requests that have ended.
         </p>
         <p>
           Beside each SAAR <b>To</b> or <b>Account Creator Email</b> field, <b>Organization contacts</b> lists that
