@@ -1699,6 +1699,29 @@ internal static partial class PortableStorageTests
         return Json.Serialize(database);
     }
 
+    private static string DatabaseWithAccountStatus(
+        string email,
+        object status,
+        bool disabled,
+        int version,
+        string minimumApplicationVersion
+    )
+    {
+        Dictionary<string, object> database =
+            (Dictionary<string, object>)Json.DeserializeObject(DatabaseWithTimeZone(email, "America/Denver"));
+        Dictionary<string, object> user = (Dictionary<string, object>)((object[])database["users"])[0];
+        user["accountStatus"] = status;
+        user["disabled"] = disabled;
+        if (version != 2)
+        {
+            database["version"] = version;
+            database["recognitionAliases"] = new object[0];
+            database["minimumApplicationVersion"] = minimumApplicationVersion;
+            database["lastWriterVersion"] = "1.0.0";
+        }
+        return Json.Serialize(database);
+    }
+
     private static string DatabaseWithLegacyChangeArrays(string email)
     {
         Dictionary<string, object> database = (Dictionary<string, object>)Json.DeserializeObject(Database(email));
@@ -2146,6 +2169,44 @@ internal static partial class PortableStorageTests
                 )
                 && refused(new Dictionary<string, object> { { "trainingCompletions", "2026-03-01" } }),
             "Training completions must be unique DTA Training entries with real dates from 2000 on, exactly five fields, and at most 100 per user."
+        );
+    }
+
+    private static void RunUserAccountStatusValidation()
+    {
+        string floor = PortableStorage.MinimumApplicationVersionForAccountStatus;
+        Func<object, object, string, bool> refusedWith = (status, disabled, minimum) =>
+        {
+            var user = new Dictionary<string, object> { { "disabled", disabled }, { "accountStatus", status } };
+            try
+            {
+                PortableStorage.ValidateUserAccountStatus(user, minimum);
+                return false;
+            }
+            catch (InvalidDataException)
+            {
+                return true;
+            }
+        };
+        Func<object, object, bool> refused = (status, disabled) => refusedWith(status, disabled, floor);
+        PortableStorage.ValidateUserAccountStatus(new Dictionary<string, object> { { "disabled", true } }, "1.0.0");
+        PortableStorage.ValidateUserAccountStatus(new Dictionary<string, object> { { "disabled", false } }, "1.0.0");
+        Assert(
+            !refused("inProgress", false)
+                && refused("inProgress", true)
+                && refused("InProgress", false)
+                && refused("active", false)
+                && refused("", false)
+                && refused(null, false)
+                && refused(1, false)
+                && refused(new string('x', 5000), false),
+            "accountStatus must be exactly inProgress, and only on a user who is not disabled."
+        );
+        Assert(
+            refusedWith("inProgress", false, "1.9.7")
+                && refusedWith("inProgress", false, "1.0.0")
+                && !refusedWith("inProgress", false, "99.0.0"),
+            "An In Progress user is accepted only in a records file whose minimum application version older releases refuse."
         );
     }
 
@@ -9227,10 +9288,71 @@ internal static partial class PortableStorageTests
             );
         Assert(
             zonedManifest.Contains("\"timeZone\":\"America/Denver\"")
-                && zonedManifest.Contains("\"version\":13")
+                && zonedManifest.Contains("\"version\":14")
                 && zonedCatalog.Contains("\"version\":7"),
             "A system time zone must survive the sharded catalog round trip as manifest v9 in catalog v7."
         );
+        // Manifest v14: the shared catalog is always stored as catalog v7, so the manifest version cannot keep 1.9.7 away
+        // from an In Progress user. The guard is the minimum application version: a records file with an In Progress
+        // user must require MinimumApplicationVersionForAccountStatus, which 1.9.7 refuses. A build older than that floor
+        // therefore cannot save an In Progress user at all; a build at or past it saves one only with that minimum.
+        string accountStatusFloor = PortableStorage.MinimumApplicationVersionForAccountStatus,
+            verifiedBeforeAccountStatus = storage.ReadManifest("mapping-key");
+        bool buildSupportsAccountStatus =
+            PortableStorage.CompareApplicationVersions(PortableStorage.CurrentApplicationVersion, accountStatusFloor) >= 0;
+        Assert(
+            PortableStorage.CompareApplicationVersions(accountStatusFloor, "1.9.7") > 0,
+            "The In Progress minimum application version must be newer than 1.9.7, the last release that predates manifest v14."
+        );
+        var refusedAccountStatusDatabases = new List<string>
+        {
+            DatabaseWithAccountStatus("jane.doe@example.test", "inProgress", true, 14, accountStatusFloor),
+            DatabaseWithAccountStatus("jane.doe@example.test", "active", false, 14, accountStatusFloor),
+            DatabaseWithAccountStatus("jane.doe@example.test", "inProgress", false, 15, accountStatusFloor),
+            // An In Progress user whose records file a 1.9.7 workstation would still open.
+            DatabaseWithAccountStatus("jane.doe@example.test", "inProgress", false, 14, "1.9.7"),
+        };
+        if (buildSupportsAccountStatus)
+        {
+            storage.SaveManifest(
+                "mapping-key",
+                DatabaseWithAccountStatus("jane.doe@example.test", "inProgress", false, 14, accountStatusFloor)
+            );
+            verifiedBeforeAccountStatus = storage.ReadManifest("mapping-key");
+            var savedCatalog = (Dictionary<string, object>)Json.DeserializeObject(
+                File.ReadAllText(Path.Combine(root, "System", "information-system-user-tracker.json"), Encoding.UTF8)
+            );
+            Assert(
+                verifiedBeforeAccountStatus.Contains("\"accountStatus\":\"inProgress\"")
+                    && verifiedBeforeAccountStatus.Contains("\"version\":14")
+                    && PortableStorage.CompareApplicationVersions(
+                        (string)savedCatalog["minimumApplicationVersion"],
+                        "1.9.7"
+                    ) > 0,
+                "Manifest v14 must keep an In Progress user's accountStatus in a catalog that a 1.9.7 workstation refuses."
+            );
+        }
+        else
+            refusedAccountStatusDatabases.Add(
+                DatabaseWithAccountStatus("jane.doe@example.test", "inProgress", false, 14, accountStatusFloor)
+            );
+        foreach (string bad in refusedAccountStatusDatabases)
+        {
+            bool refusedAccountStatus = false;
+            try
+            {
+                storage.SaveManifest("mapping-key", bad);
+            }
+            catch (InvalidDataException)
+            {
+                refusedAccountStatus = true;
+            }
+            Assert(
+                refusedAccountStatus && storage.ReadManifest("mapping-key") == verifiedBeforeAccountStatus,
+                "A disabled In Progress user, an unknown accountStatus, manifest v15, an In Progress user an older release would open, or (before the version bump) any In Progress user must be refused without replacing the verified database."
+            );
+        }
+        storage.SaveManifest("mapping-key", DatabaseWithTimeZone("first@example.mil", "America/Denver"));
         // A shared catalog in a newer format than this release reads is refused for both reading and saving, and nothing on the share changes.
         string catalogPath = Path.Combine(root, "System", "information-system-user-tracker.json"),
             catalogChecksumPath = catalogPath + ".sha256";
@@ -12003,6 +12125,7 @@ internal static partial class PortableStorageTests
         RunSaarRequestValidation();
         RunOrganizationNoticePolicyValidation();
         RunTrainingCompletionValidation();
+        RunUserAccountStatusValidation();
         object storageRootGate = typeof(PortableStorage)
             .GetMethod("RootLock", BindingFlags.NonPublic | BindingFlags.Instance)
             .Invoke(storage, new object[] { "mapping-key" });

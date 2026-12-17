@@ -79,7 +79,7 @@ test('every policy change is described for the system-edit audit', () => {
 });
 
 test('manifest v12 keeps policies, and v11 rollback is refused while any exists', () => {
-  assert.equal(currentManifestVersion, 13);
+  assert.equal(currentManifestVersion, 14);
   const system = {id: 's1', name: 'System', type: 'Test', organization: 'GOV', archived: false},
     manifest = (systems: unknown[]) => ({
       version: 12,

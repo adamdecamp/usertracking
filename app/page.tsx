@@ -85,6 +85,7 @@ import {
 import {identityOrganizationKey} from './application/user-identity-duplicate';
 import {errorAuditAction, errorDetail, isMissingEvidenceError, oneLineText as oneLine} from './error-utils';
 import {changeDescription} from './domain/change-description';
+import {disableUserPatch} from './domain/user-account-status';
 import {
   accountStateSaarPassesStorageGate,
   preflightArchivedDisabledSaars,
@@ -4514,7 +4515,7 @@ export default function Home() {
           rolesAfter: [...user.roles],
           files: [selected.filename]
         };
-        return {...user, disabled: true, changes: [...(user.changes ?? []), change]};
+        return {...disableUserPatch(user), changes: [...(user.changes ?? []), change]};
       });
       const existingIdentityGroups = new Map<string, UserRecord[]>(),
         sourceUsersById = new Map(sourceUsers.map(user => [user.id, user]));
@@ -4928,7 +4929,8 @@ export default function Home() {
           )
         )
           continue;
-        const record: UserRecord = {
+        // A new record, so there is no accountStatus to drop; it still disables through the one helper.
+        const record = disableUserPatch<UserRecord>({
           id: uid(),
           systemId: sourceSystem.id,
           organization: selected.organization,
@@ -4937,7 +4939,7 @@ export default function Home() {
           first: selected.identity.first,
           middle: '',
           email: '',
-          disabled: true,
+          disabled: false,
           roles: [selected.role],
           privilegedUsernames: [],
           privilegedTypes: normalizePrivilegedTypes(selected.privilegedTypes),
@@ -4959,7 +4961,7 @@ export default function Home() {
             }
           ],
           exceptions: []
-        };
+        });
         newUsers.push({
           id: record.id,
           record,
