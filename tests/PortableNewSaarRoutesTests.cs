@@ -122,6 +122,7 @@ internal static partial class PortableStorageTests
     {
         RunNewSaarRouteFiles(parent);
         RunNewSaarPurgeRules(parent);
+        RunNewSaarJunctions(parent);
         RunNewSaarRoutesOverHttp(parent);
     }
 
@@ -230,7 +231,7 @@ internal static partial class PortableStorageTests
             var longEntry =
                 (Dictionary<string, object>)
                     InvokePrivate(
-                        null,
+                        storage,
                         "NewSaarFileEntry",
                         workspace,
                         "GOV",
@@ -531,8 +532,19 @@ internal static partial class PortableStorageTests
                 "A file whose action is in the local record cannot be put back."
             );
 
-            // A Commit that does not include the started request (it ended in the same session) completes after both
-            // actions: the start (now absent there) and the clear are purged; the lost copy is still offered.
+            // Reopening the system runs the real resume and reconcile path: the started request stays in the local
+            // record, so its file is neither purged nor offered.
+            storage.VerifyLatest("nsp", "system-1");
+            Dictionary<string, object> reopened = NewSaarList(storage, "nsp", "GOV");
+            Assert(
+                kept("Started.pdf")
+                    && NewSaarEntries(reopened, "handled").All(item => (string)item["name"] != "Started.pdf"),
+                "After reopening, the started request's file is kept and not offered: " + Json.Serialize(reopened)
+            );
+
+            // The Commit that follows does not include the started request (it was dropped from the session before
+            // Commit, as when a session is thrown away and reconciled). The record then lacks the start, so the
+            // action is undone: its file is kept and offered for Put back. The clear is purged by the Commit counter.
             CommitDatabase(
                 storage,
                 "nsp",
@@ -544,88 +556,249 @@ internal static partial class PortableStorageTests
             );
             Dictionary<string, object> second = NewSaarList(storage, "nsp", "GOV");
             Assert(
-                !kept("Started.pdf")
+                kept("Started.pdf")
                     && !kept("Cleared.pdf")
                     && kept("Discarded.pdf")
                     && NewSaarEntries(second, "handled")
                         .Select(item => (string)item["name"])
-                        .SequenceEqual(new[] { "Discarded.pdf" }),
-                "After a Commit, an absent request's file and a clear are purged; the lost copy is still offered: "
+                        .OrderBy(name => name)
+                        .SequenceEqual(new[] { "Discarded.pdf", "Started.pdf" }),
+                "After a Commit that leaves out a started request, its file is kept and offered; the clear is purged: "
                     + Json.Serialize(second)
             );
-            string discardedId = Sha256(discarded).Substring(0, 8) + "_Discarded.pdf";
-            storage.RestoreNewSaar(
+            foreach (var pair in new[] { Tuple.Create("Discarded.pdf", discarded), Tuple.Create("Started.pdf", started) })
+            {
+                storage.RestoreNewSaar(
+                    "nsp",
+                    NewSaarBody(
+                        "organization",
+                        "GOV",
+                        "id",
+                        Sha256(pair.Item2).Substring(0, 8) + "_" + pair.Item1,
+                        "sha256",
+                        Sha256(pair.Item2)
+                    )
+                );
+                Assert(
+                    File.ReadAllBytes(Path.Combine(folder, pair.Item1)).SequenceEqual(pair.Item2),
+                    "A file whose action the records lost is put back unchanged: " + pair.Item1
+                );
+            }
+
+            // A purge that cannot delete the file (it is open elsewhere) keeps the file and its note for a retry.
+            byte[] locked = TaggedPdf("locked");
+            handle("Locked.pdf", locked, new object[] { "action", "clear", "reason", "operator" });
+            string lockedPath = Path.Combine(handledDirectory, Sha256(locked).Substring(0, 8) + "_Locked.pdf");
+            CommitDatabase(
+                storage,
                 "nsp",
-                NewSaarBody("organization", "GOV", "id", discardedId, "sha256", Sha256(discarded))
+                DatabaseWithRequests(
+                    "purge-locked@example.mil",
+                    RouteSaarRequest("req-open", "open", Sha256(referenced)),
+                    RouteSaarRequest("req-closed", "closed")
+                )
             );
+            using (new FileStream(lockedPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                NewSaarList(storage, "nsp", "GOV");
+                Assert(
+                    File.Exists(lockedPath) && File.Exists(lockedPath + ".note.json"),
+                    "A file that cannot be deleted keeps its note."
+                );
+            }
+            Dictionary<string, object> retried = NewSaarList(storage, "nsp", "GOV");
             Assert(
-                File.ReadAllBytes(Path.Combine(folder, "Discarded.pdf")).SequenceEqual(discarded),
-                "The copy a discarded session lost is put back unchanged."
+                !File.Exists(lockedPath)
+                    && !File.Exists(lockedPath + ".note.json")
+                    && Convert.ToInt32(retried["purged"]) == 1,
+                "The next listing purges the file and then its note: " + Json.Serialize(retried)
             );
 
-            // The rules one by one on synthetic notes: the committed user holding the filed name, a cancelled
-            // request, an absent request before any Commit, and a clear before any Commit.
+            // The rules one by one on synthetic notes. Filed names never decide: an older committed artifact with the
+            // same name neither purges the file nor blocks Put back; the artifact's own SHA-256 does.
             var committed = DatabaseWithRequests("rules@example.mil", RouteSaarRequest("req-cancelled", "cancelled"));
+            string filedName = "Hale_Robin_(GOV)_GEN_SAAR_05DEC2026.pdf.zip",
+                filedSha = new string('e', 64);
             ((Dictionary<string, object>)((object[])committed["users"])[0])["artifacts"] = new object[]
             {
                 new Dictionary<string, object>
                 {
                     { "kind", "SAAR" },
-                    { "filename", "Hale_Robin_(GOV)_GEN_SAAR_05DEC2026.pdf.zip" },
-                    { "sha256", new string('e', 64) },
+                    { "filename", filedName },
+                    { "sha256", filedSha },
                 },
             };
-            Func<Dictionary<string, object>, DateTime?, bool> purgeable = (note, committedAt) =>
+            var committedHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { filedSha };
+            Func<Dictionary<string, object>, long, bool> purgeable = (note, commits) =>
                 (bool)
                     typeof(PortableStorage)
                         .GetMethod("NewSaarPurgeable", BindingFlags.NonPublic | BindingFlags.Static)
-                        .Invoke(
-                            null,
-                            new object[]
-                            {
-                                note,
-                                committed,
-                                new HashSet<string>(StringComparer.OrdinalIgnoreCase),
-                                committedAt,
-                            }
-                        );
+                        .Invoke(null, new object[] { note, committed, committedHashes, commits });
+            Func<Dictionary<string, object>, bool> inRecord = note =>
+                (bool)
+                    typeof(PortableStorage)
+                        .GetMethod("NewSaarActionInRecord", BindingFlags.NonPublic | BindingFlags.Static)
+                        .Invoke(null, new object[] { note, committed });
             Func<object[], Dictionary<string, object>> note2 = pairs =>
             {
                 var value = new Dictionary<string, object>
                 {
                     { "sha256", new string('a', 64) },
                     { "handledUtc", "2026-12-10T12:00:00.0000000Z" },
+                    { "commitSequence", 3 },
                 };
                 for (int index = 0; index < pairs.Length; index += 2)
                     value[(string)pairs[index]] = pairs[index + 1];
                 return value;
             };
-            DateTime before = new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc),
-                after = new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc);
+            Dictionary<string, object> sameName = note2(
+                    new object[] { "action", "file-on-user", "userId", "user-1", "evidence", filedName }
+                ),
+                filedAs = note2(
+                    new object[]
+                    {
+                        "action",
+                        "file-on-user",
+                        "userId",
+                        "user-1",
+                        "evidence",
+                        filedName,
+                        "evidenceSha256",
+                        filedSha,
+                    }
+                ),
+                clear = note2(new object[] { "action", "clear", "reason", "operator" });
             Assert(
-                purgeable(
-                    note2(
-                        new object[]
-                        {
-                            "action",
-                            "file-on-user",
-                            "userId",
-                            "user-1",
-                            "evidence",
-                            "Hale_Robin_(GOV)_GEN_SAAR_05DEC2026.pdf.zip",
-                        }
-                    ),
-                    null
-                )
-                    && !purgeable(note2(new object[] { "action", "file-on-user", "userId", "user-1" }), null)
-                    && purgeable(note2(new object[] { "action", "add-to-request", "requestId", "req-cancelled" }), null)
-                    && !purgeable(note2(new object[] { "action", "start-request", "requestId", "req-absent" }), null)
-                    && !purgeable(note2(new object[] { "action", "start-request", "requestId", "req-absent" }), before)
-                    && purgeable(note2(new object[] { "action", "start-request", "requestId", "req-absent" }), after)
-                    && !purgeable(note2(new object[] { "action", "clear", "reason", "operator" }), before)
-                    && purgeable(note2(new object[] { "action", "clear", "reason", "operator" }), after),
-                "Each purge rule holds on its own, and nothing is purged before a Commit unless committed data needs it."
+                !purgeable(sameName, 9)
+                    && !inRecord(sameName)
+                    && purgeable(filedAs, 0)
+                    && inRecord(filedAs)
+                    && purgeable(note2(new object[] { "action", "add-to-request", "requestId", "req-cancelled" }), 0)
+                    && !purgeable(note2(new object[] { "action", "start-request", "requestId", "req-absent" }), 0)
+                    && !purgeable(note2(new object[] { "action", "start-request", "requestId", "req-absent" }), 9)
+                    && !purgeable(clear, 3)
+                    && purgeable(clear, 4)
+                    && !purgeable(note2(new object[] { "action", "clear", "reason", "operator", "commitSequence", null }), 9),
+                "Each purge rule holds on its own: hashes only, an absent request is kept, a clear waits for the Commit"
+                    + " counter to pass its own, and nothing is purged on a filed name."
             );
+        }
+    }
+
+    // Real directory junctions (mklink /J needs no admin): a New SAARs folder and a handled organization folder that
+    // lead outside the workspace are refused by list, file, handle and put back, and nothing is moved.
+    private static void RunNewSaarJunctions(string parent)
+    {
+        string shared = Path.Combine(parent, "new-saar-junction-share"),
+            outside = Path.Combine(parent, "new-saar-junction-outside"),
+            cache = Path.Combine(parent, "new-saar-junction", "mappings.json");
+        Directory.CreateDirectory(shared);
+        Directory.CreateDirectory(outside);
+        Action<string, string> junction = (link, target) =>
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(
+                "cmd.exe",
+                "/c mklink /J \"" + link + "\" \"" + target + "\""
+            )
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            using (System.Diagnostics.Process process = System.Diagnostics.Process.Start(start))
+            {
+                process.StandardOutput.ReadToEnd();
+                process.StandardError.ReadToEnd();
+                process.WaitForExit();
+                Assert(
+                    process.ExitCode == 0 && (File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0,
+                    "The test junction could not be created: " + link
+                );
+            }
+        };
+        using (var storage = new PortableStorage("DOMAIN\\new-saar-junction", cache))
+        {
+            Assert(storage.MapForFullSession("nsj", shared, "nsj-session"), "The junction test needs its own lease.");
+            storage.CreateOrganization("nsj", "GOV");
+            storage.CreateOrganization("nsj", "ABC");
+            string workspace = (string)InvokePrivate(storage, "LocalWorkspaceRoot", "nsj");
+            byte[] bytes = TaggedPdf("junction");
+            string name = "Hale_Robin_(GOV)_SAAR_copy_01.pdf",
+                sha = Sha256(bytes),
+                waitingTarget = Path.Combine(outside, "waiting"),
+                handledTarget = Path.Combine(outside, "handled"),
+                id = sha.Substring(0, 8) + "_" + name;
+            Directory.CreateDirectory(waitingTarget);
+            Directory.CreateDirectory(handledTarget);
+            File.WriteAllBytes(Path.Combine(waitingTarget, name), bytes);
+            File.WriteAllBytes(Path.Combine(handledTarget, id), bytes);
+            Func<string, byte[]> clearBody = organization =>
+                NewSaarBody(
+                    "organization",
+                    organization,
+                    "file",
+                    name,
+                    "sha256",
+                    sha,
+                    "action",
+                    "clear",
+                    "reason",
+                    "operator"
+                );
+
+            // The New SAARs folder itself is a junction.
+            junction(Path.Combine(workspace, "Organizations", "GOV", "GOV New SAARs"), waitingTarget);
+            ShareTouchProbe.Start();
+            Assert(
+                Refused<UnauthorizedAccessException>(() => storage.ListNewSaars("nsj", "GOV"))
+                    && Refused<UnauthorizedAccessException>(() => storage.ReadNewSaarFile("nsj", "GOV", name, sha))
+                    && Refused<UnauthorizedAccessException>(() => storage.HandleNewSaar("nsj", clearBody("GOV")))
+                    && NewSaarEntries(NewSaarList(storage, "nsj", null), "files").Length == 0
+                    && File.ReadAllBytes(Path.Combine(waitingTarget, name)).SequenceEqual(bytes),
+                "A junction New SAARs folder is refused by list, file and handle, skipped by the full listing, and"
+                    + " its file is not moved."
+            );
+            // The attribute guard on its own: with the tag check told the junction is a harmless placeholder, the
+            // real reparse point is still refused.
+            PortableStorage.ReparseTagOverrideForTests = path => 0x9000001Au;
+            try
+            {
+                Assert(
+                    Refused<UnauthorizedAccessException>(() => storage.ListNewSaars("nsj", "GOV")),
+                    "A real reparse point on the New SAARs folder is refused by its attribute too."
+                );
+            }
+            finally
+            {
+                PortableStorage.ReparseTagOverrideForTests = null;
+            }
+
+            // The handled organization folder is a junction.
+            string folder = storage.LocalNewSaarsDirectory("nsj", "ABC");
+            File.WriteAllBytes(Path.Combine(folder, name), bytes);
+            string handled = storage.LocalNewSaarsHandledDirectory("nsj", "ABC");
+            Directory.CreateDirectory(Path.GetDirectoryName(handled));
+            junction(handled, handledTarget);
+            Assert(
+                Refused<UnauthorizedAccessException>(() => storage.ListNewSaars("nsj", "ABC"))
+                    && Refused<UnauthorizedAccessException>(() => storage.HandleNewSaar("nsj", clearBody("ABC")))
+                    && Refused<UnauthorizedAccessException>(() =>
+                        storage.RestoreNewSaar("nsj", NewSaarBody("organization", "ABC", "id", id, "sha256", sha))
+                    )
+                    && File.ReadAllBytes(Path.Combine(folder, name)).SequenceEqual(bytes)
+                    && File.ReadAllBytes(Path.Combine(handledTarget, id)).SequenceEqual(bytes)
+                    && Directory.GetFiles(handledTarget).Length == 1,
+                "A junction handled folder is refused by list, handle and put back, and nothing is moved or written."
+            );
+            string[] touches = ShareTouchProbe.Stop(shared);
+            Assert(
+                touches.Length == 0,
+                "The junction refusals make no system-folder operation: " + String.Join("; ", touches)
+            );
+            // Removes only the links, never what they point to.
+            foreach (string link in new[] { handled, Path.Combine(workspace, "Organizations", "GOV", "GOV New SAARs") })
+                Directory.Delete(link);
         }
     }
 

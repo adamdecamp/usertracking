@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Text.RegularExpressions;
 
 // The New SAARs handled area, local System\New SAARs Handled\<ORG>. After an action succeeds the file moves here
@@ -11,14 +10,13 @@ using System.Text.RegularExpressions;
 // move. Put back moves it to the New SAARs folder again while its action is not in the local record. The listing
 // purges an entry only against the last committed record (the local base copy) and the local Commit receipts:
 // - its PDF SHA-256 is referenced there (a request copy, a filed artifact or a Commit receipt's pdfSha256), or the
-//   committed user holds the filed name it records;
-// - its request is closed or cancelled there, or absent there after a Commit completed after the action;
-// - it is a clear, and a Commit completed after it.
+//   SHA-256 of the artifact it was filed as (found in the local record when it was handled) is;
+// - its request is closed or cancelled there. A request absent there is an undone action, so its file is kept;
+// - it is a clear, and a Commit completed after it (the Commit counter has passed the one in its note).
 // Nothing here writes the system folder or a shared audit line; the note is the only record.
 internal sealed partial class PortableStorage
 {
     private const string NewSaarNoteSuffix = ".note.json";
-    private const string NewSaarCommitMarkerName = ".last-commit";
 
     private static readonly string[] NewSaarRequestActions = { "add-to-request", "start-request" };
     private static readonly string[] NewSaarUserActions = { "file-on-user", "add-user", "disable-user" };
@@ -68,7 +66,10 @@ internal sealed partial class PortableStorage
                     "The file is larger than 100 MB. Remove it from the New SAARs folder in Explorer."
                 );
             if (!String.Equals(StreamedFileSha256(path), sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                ForgetNewSaarSha256(path);
                 throw new InvalidDataException("The file changed after it was listed. Check again.");
+            }
             string directory = LocalNewSaarsHandledDirectory(systemId, clean);
             Directory.CreateDirectory(directory);
             EnsureNewSaarPlainPath(workspace, directory);
@@ -79,6 +80,8 @@ internal sealed partial class PortableStorage
                 throw new InvalidDataException(
                     "The file name is too long to keep in the handled area. Rename it shorter in the New SAARs folder."
                 );
+            if (!File.Exists(destination))
+                TryDelete(notePath); // A note without its file: a Put back that could not remove it.
             if (File.Exists(destination) || File.Exists(notePath))
                 throw new InvalidDataException(
                     "The same file is already in the handled area. Put that one back first."
@@ -93,6 +96,7 @@ internal sealed partial class PortableStorage
                 { "size", size },
                 { "action", action },
                 { "handledUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
+                { "commitSequence", NewSaarsCommitSequence(workspace) },
             };
             if (requestId != null)
                 note["requestId"] = requestId;
@@ -100,6 +104,9 @@ internal sealed partial class PortableStorage
                 note["userId"] = userId;
             if (evidence != null)
                 note["evidence"] = evidence;
+            string filed = evidence == null ? null : NewSaarFiledSha256(workspace, userId, evidence);
+            if (filed != null)
+                note["evidenceSha256"] = filed;
             if (reason != null)
                 note["reason"] = reason;
             // The note is written first, so a moved file always has its note.
@@ -274,7 +281,7 @@ internal sealed partial class PortableStorage
             }
             catch (InvalidDataException) { }
         }
-        DateTime? committedAt = NewSaarsCommittedAt(workspace);
+        long commitSequence = NewSaarsCommitSequence(workspace);
         foreach (string organization in organizations)
         {
             string directory = LocalNewSaarsHandledDirectory(systemId, organization);
@@ -301,12 +308,15 @@ internal sealed partial class PortableStorage
                     TryDelete(notePath);
                     continue;
                 }
-                if (haveCommitted && NewSaarPurgeable(note, committed, committedHashes, committedAt))
+                if (haveCommitted && NewSaarPurgeable(note, committed, committedHashes, commitSequence))
                 {
+                    // The note goes only after its file; a file that cannot be deleted now keeps both for a retry.
                     TryDelete(source);
-                    TryDelete(notePath);
                     if (!File.Exists(source))
+                    {
+                        TryDelete(notePath);
                         purged++;
+                    }
                     continue;
                 }
                 if (NewSaarActionInRecord(note, local))
@@ -334,7 +344,7 @@ internal sealed partial class PortableStorage
                         { "id", name },
                         { "organization", organization },
                         { "name", name.Substring(9) },
-                        { "sha256", size <= NewSaarHashLimit ? StreamedFileSha256(path) : "" },
+                        { "sha256", size <= NewSaarHashLimit ? CachedNewSaarSha256(path, new FileInfo(path)) : "" },
                         { "size", size },
                         { "action", "unknown" },
                         { "handledUtc", "" },
@@ -362,73 +372,29 @@ internal sealed partial class PortableStorage
         Dictionary<string, object> note,
         Dictionary<string, object> committed,
         HashSet<string> committedHashes,
-        DateTime? committedAt
+        long commitSequence
     )
     {
-        if (committedHashes.Contains(NewSaarText(note, "sha256")))
+        string filed = NewSaarText(note, "evidenceSha256"),
+            requestId = NewSaarText(note, "requestId");
+        if (committedHashes.Contains(NewSaarText(note, "sha256")) || (filed != null && committedHashes.Contains(filed)))
             return true;
-        if (NewSaarUserHolds(committed, note))
+        if (
+            requestId != null
+            && NewSaarRequests(committed)
+                .Any(item => NewSaarText(item, "id") == requestId && NewSaarText(item, "status") != "open")
+        )
             return true;
-        DateTime handledAt;
-        bool committedAfter =
-            committedAt.HasValue
-            && DateTime.TryParse(
-                NewSaarText(note, "handledUtc"),
+        object noted;
+        long handledAt;
+        return NewSaarText(note, "action") == "clear"
+            && note.TryGetValue("commitSequence", out noted)
+            && Int64.TryParse(
+                Convert.ToString(noted, CultureInfo.InvariantCulture),
+                NumberStyles.None,
                 CultureInfo.InvariantCulture,
-                DateTimeStyles.RoundtripKind,
                 out handledAt
             )
-            && committedAt.Value.ToUniversalTime() > handledAt.ToUniversalTime();
-        string requestId = NewSaarText(note, "requestId");
-        if (requestId != null)
-        {
-            Dictionary<string, object> request = NewSaarRequests(committed)
-                .FirstOrDefault(item => NewSaarText(item, "id") == requestId);
-            if (request == null ? committedAfter : NewSaarText(request, "status") != "open")
-                return true;
-        }
-        return NewSaarText(note, "action") == "clear" && committedAfter;
-    }
-
-    // Called when a Session Commit has written the shared records (publication phase manifest-committed). Records the
-    // time for the clear and absent-request purge rules, only once the handled area exists; never fails the Commit.
-    private static void MarkNewSaarsCommitted(string workspaceRoot)
-    {
-        try
-        {
-            string root = Path.Combine(workspaceRoot, SystemDirectoryName, NewSaarsHandledDirectoryName);
-            if (Directory.Exists(root))
-                AtomicWrite(
-                    Path.Combine(root, NewSaarCommitMarkerName),
-                    Encoding.ASCII.GetBytes(DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture))
-                );
-        }
-        catch (Exception) { }
-    }
-
-    private static DateTime? NewSaarsCommittedAt(string workspace)
-    {
-        try
-        {
-            string path = Path.Combine(
-                workspace,
-                SystemDirectoryName,
-                NewSaarsHandledDirectoryName,
-                NewSaarCommitMarkerName
-            );
-            DateTime value;
-            if (
-                File.Exists(path)
-                && DateTime.TryParse(
-                    File.ReadAllText(path, Encoding.ASCII).Trim(),
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.RoundtripKind,
-                    out value
-                )
-            )
-                return value;
-        }
-        catch (Exception) { }
-        return null;
+            && commitSequence > handledAt;
     }
 }

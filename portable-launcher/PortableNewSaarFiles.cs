@@ -146,7 +146,7 @@ internal sealed partial class PortableStorage
 
     // One waiting file: null for a temporary, hidden or system file; otherwise its name and organization with either
     // size, time and SHA-256 or an error (path-too-long, link, unreadable).
-    private static Dictionary<string, object> NewSaarFileEntry(string workspace, string organization, string path)
+    private Dictionary<string, object> NewSaarFileEntry(string workspace, string organization, string path)
     {
         string name = path.Substring(path.LastIndexOfAny(new[] { '\\', '/' }) + 1);
         if (name.StartsWith(".isut-", StringComparison.Ordinal))
@@ -172,7 +172,7 @@ internal sealed partial class PortableStorage
             entry["modifiedUtc"] = info.LastWriteTimeUtc.ToString("o", CultureInfo.InvariantCulture);
             entry["tooLarge"] = info.Length > SaarFormLimit;
             if (info.Length <= NewSaarHashLimit)
-                entry["sha256"] = StreamedFileSha256(path);
+                entry["sha256"] = CachedNewSaarSha256(path, info);
         }
         catch (PathTooLongException)
         {
@@ -191,6 +191,37 @@ internal sealed partial class PortableStorage
             entry["error"] = "unreadable";
         }
         return entry;
+    }
+
+    // Listing hashes by full path, size and last write time, so a refresh re-reads only new or changed files. Every
+    // action still hashes the bytes it moves or serves; a handle that finds other bytes drops the cached hash.
+    private readonly Dictionary<string, Tuple<long, DateTime, string>> newSaarHashes = new Dictionary<
+        string,
+        Tuple<long, DateTime, string>
+    >(StringComparer.OrdinalIgnoreCase);
+
+    private string CachedNewSaarSha256(string path, FileInfo info)
+    {
+        long size = info.Length;
+        DateTime written = info.LastWriteTimeUtc;
+        Tuple<long, DateTime, string> cached;
+        lock (newSaarHashes)
+            if (newSaarHashes.TryGetValue(path, out cached) && cached.Item1 == size && cached.Item2 == written)
+                return cached.Item3;
+        string sha256 = StreamedFileSha256(path);
+        lock (newSaarHashes)
+        {
+            if (newSaarHashes.Count >= 4 * NewSaarListLimit)
+                newSaarHashes.Clear();
+            newSaarHashes[path] = Tuple.Create(size, written, sha256);
+        }
+        return sha256;
+    }
+
+    private void ForgetNewSaarSha256(string path)
+    {
+        lock (newSaarHashes)
+            newSaarHashes.Remove(path);
     }
 
     // Refuses a path that is, or passes through, any link: a symbolic link or junction that could leave the workspace
@@ -334,42 +365,60 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // True when the record holds the note's action: the request has a copy with the file's SHA-256, or the user has
-    // the filed name the note records or an artifact with that SHA-256. A clear is never in the record.
+    // True when the record holds the note's action: the request has a copy with the file's SHA-256, or the user has an
+    // artifact with that SHA-256 or with the SHA-256 of the artifact it was filed as. Never by name: filed names can
+    // repeat. A clear is never in the record.
     private static bool NewSaarActionInRecord(Dictionary<string, object> note, Dictionary<string, object> database)
     {
         if (database == null)
             return false;
         string requestId = NewSaarText(note, "requestId"),
-            sha256 = NewSaarText(note, "sha256");
+            userId = NewSaarText(note, "userId"),
+            sha256 = NewSaarText(note, "sha256"),
+            filed = NewSaarText(note, "evidenceSha256");
         if (requestId != null)
             return NewSaarRequests(database)
                 .Where(item => NewSaarText(item, "id") == requestId)
                 .SelectMany(item => NewSaarList(item, "copies"))
                 .Any(copy => String.Equals(NewSaarText(copy, "sha256"), sha256, StringComparison.OrdinalIgnoreCase));
-        return NewSaarUserHolds(database, note);
+        return userId != null
+            && NewSaarUserArtifacts(database, userId)
+                .Select(artifact => NewSaarText(artifact, "sha256"))
+                .Any(held =>
+                    String.Equals(held, sha256, StringComparison.OrdinalIgnoreCase)
+                    || (filed != null && String.Equals(held, filed, StringComparison.OrdinalIgnoreCase))
+                );
     }
 
-    private static bool NewSaarUserHolds(Dictionary<string, object> database, Dictionary<string, object> note)
+    // The SHA-256 of the one artifact filed under this name on the user in the local record that the committed record
+    // does not already hold (an older artifact with the same name), or null when there is not exactly one.
+    private string NewSaarFiledSha256(string workspace, string userId, string evidence)
     {
-        string userId = NewSaarText(note, "userId"),
-            evidence = NewSaarText(note, "evidence"),
-            sha256 = NewSaarText(note, "sha256");
-        return userId != null
-            && NewSaarList(database, "users")
-                .Where(user => NewSaarText(user, "id") == userId)
-                .SelectMany(user => NewSaarList(user, "artifacts"))
-                .Any(artifact =>
-                    String.Equals(NewSaarText(artifact, "sha256"), sha256, StringComparison.OrdinalIgnoreCase)
-                    || (
-                        evidence != null
-                        && String.Equals(
-                            NewSaarText(artifact, "filename"),
-                            evidence,
-                            StringComparison.OrdinalIgnoreCase
-                        )
-                    )
-                );
+        Dictionary<string, object> committed;
+        string ignored;
+        var older = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (TryReadLocalWorkspaceBaseDatabase(workspace, out committed, out ignored))
+            foreach (Dictionary<string, object> artifact in NewSaarUserArtifacts(committed, userId))
+                older.Add(NewSaarText(artifact, "sha256") ?? "");
+        string[] filed = NewSaarUserArtifacts(ReadNewSaarLocalDatabase(workspace), userId)
+            .Where(artifact =>
+                String.Equals(NewSaarText(artifact, "filename"), evidence, StringComparison.OrdinalIgnoreCase)
+            )
+            .Select(artifact => (NewSaarText(artifact, "sha256") ?? "").ToLowerInvariant())
+            .Where(sha256 => IsSha256(sha256) && !older.Contains(sha256))
+            .Distinct()
+            .ToArray();
+        return filed.Length == 1 ? filed[0] : null;
+    }
+
+    private static IEnumerable<Dictionary<string, object>> NewSaarUserArtifacts(
+        Dictionary<string, object> database,
+        string userId
+    )
+    {
+        return NewSaarList(database, "users")
+            .Where(user => NewSaarText(user, "id") == userId)
+            .SelectMany(user => NewSaarList(user, "artifacts"));
     }
 
     private static IEnumerable<Dictionary<string, object>> NewSaarRequests(Dictionary<string, object> database)
