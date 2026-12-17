@@ -125,7 +125,9 @@ internal sealed partial class CommitJobRunner
     }
 
     // At launcher start: resumes a job left for the mapped system, read from the saved mapping list and this user's
-    // local copies. A job in a terminal phase is reported, not run.
+    // local copies. A job in a terminal phase is reported, not run; its Commit pending marker is cleared if it is still
+    // in the system folder (a clear that failed when the job ended), and retried on the marker timer while that fails.
+    // This runs on a worker thread (PortableCommitJobTray.cs), so the system folder is never touched on the UI thread.
     internal bool ResumeAtStartup()
     {
         if (!PortableStorage.BackgroundCommitEnabled)
@@ -153,6 +155,7 @@ internal sealed partial class CommitJobRunner
                 error = job.LastError ?? "";
             }
             Raise("Commit needs attention: open R.A.P.T.O.R.", true);
+            storage.ClearEndedCommitJobMarker(job.SystemId, job.JobId, job.MappedPath);
             return false;
         }
         return false;

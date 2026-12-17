@@ -347,6 +347,9 @@ internal sealed partial class PortableStorage : IDisposable
         public string ContentSha256;
         public long SharedLength;
         public long SharedModifiedUnixMs;
+
+        // The records file's minimumApplicationVersion as stored, before migration; empty when it has none.
+        public string MinimumApplicationVersion = "";
     }
 
     private sealed class PublicationEvidence
@@ -4026,7 +4029,13 @@ internal sealed partial class PortableStorage : IDisposable
                 || !String.Equals(contentHash, Sha256(manifest), StringComparison.OrdinalIgnoreCase)
             )
                 return null;
-            ValidateDatabase(manifest);
+            // The minimum version as the records file states it, before migration (background Commit's gate, D9).
+            Dictionary<string, object> database = ParseDatabaseText(manifest);
+            object minimum;
+            string minimumVersion = database.TryGetValue("minimumApplicationVersion", out minimum)
+                ? Convert.ToString(minimum, CultureInfo.InvariantCulture) ?? ""
+                : "";
+            MigrateDatabaseObject(database);
             DateTime parsed,
                 verified;
             if (
@@ -4053,6 +4062,7 @@ internal sealed partial class PortableStorage : IDisposable
                 ContentSha256 = contentHash.ToLowerInvariant(),
                 SharedLength = Convert.ToInt64(envelope["sharedLength"], CultureInfo.InvariantCulture),
                 SharedModifiedUnixMs = Convert.ToInt64(envelope["sharedModifiedUnixMs"], CultureInfo.InvariantCulture),
+                MinimumApplicationVersion = minimumVersion,
             };
             lock (manifestCacheMemo)
             {
@@ -7620,6 +7630,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch { }
         StopFullAccessWatch();
+        StopPendingPublicationTimer();
         DisposeWorkspaceStatusWatchers();
         // The launcher normally finalizes backups before disposal. Forced shutdown
         // deliberately skips a second network flush so a stalled share cannot hold
@@ -7888,18 +7899,22 @@ internal sealed partial class PortableStorage : IDisposable
 
     private Dictionary<string, object> ValidateDatabase(string text)
     {
+        return MigrateDatabaseObject(ParseDatabaseText(text));
+    }
+
+    // The records file as written, before MigrateDatabaseObject.
+    private Dictionary<string, object> ParseDatabaseText(string text)
+    {
         if (Encoding.UTF8.GetByteCount(text) > ManifestLimit)
             throw new InvalidDataException("The records file exceeds the 50 MB safety limit.");
-        Dictionary<string, object> value;
         try
         {
-            value = ObjectDictionary(json.DeserializeObject(text));
+            return ObjectDictionary(json.DeserializeObject(text));
         }
         catch (Exception)
         {
             throw new InvalidDataException("The records file is invalid JSON.");
         }
-        return MigrateDatabaseObject(value);
     }
 
     private static Dictionary<string, object> MigrateDatabaseObject(Dictionary<string, object> value)

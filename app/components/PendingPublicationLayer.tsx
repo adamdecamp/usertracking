@@ -3,9 +3,11 @@
 import {useEffect, useState} from 'react';
 import {AccessibleModal} from './AccessibleModal';
 import {requestConfirmation} from './ConfirmationCenter';
+import {notify} from './NotificationCenter';
 import {
   currentAgeSeconds,
   pendingPublicationBanner,
+  staleTakeOverNotice,
   takeOverAfterRefusal,
   takeOverReasonMinimum
 } from '../application/pending-publication';
@@ -31,11 +33,13 @@ export function requestTakeOverReason(marker: PendingPublication) {
 /**
  * Takes Full Access, and when a pending background Commit's marker refuses it, offers the audited take-over: a typed
  * reason, then a second confirmation naming the computer and the last activity. Returns the refusal unchanged when
- * the operator does not take over.
+ * the operator does not take over. When the acquire cleared a stale marker (no activity for 7 days), says whose
+ * pending Commit was taken over.
  */
 export async function acquireLeaseOrTakeOver(root: StorageRoot, sessionId: string) {
   const first = await acquireLease(root, sessionId);
   if (!isPortableRoot(root)) return first;
+  if (first.takenOver) notify(staleTakeOverNotice(first.takenOver), 'warning', 'Stale Pending Commit Taken Over');
   return takeOverAfterRefusal(first, {
     reason: requestTakeOverReason,
     confirm: requestConfirmation,

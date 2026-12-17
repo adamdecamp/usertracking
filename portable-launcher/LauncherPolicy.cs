@@ -312,7 +312,7 @@ internal static class LauncherPolicy
     internal const string BackgroundCommitOffMessage =
         "Background Commit is not turned on in this version of R.A.P.T.O.R. Use Commit Session.";
     internal const string BackgroundCommitNotOfferedMessage =
-        "Background Commit is not offered for this system yet: its records file still allows R.A.P.T.O.R. versions that do not recognize a pending background Commit. Commit Session again; it runs in the foreground.";
+        "Background Commit is not available for this system right now, and nothing was committed. Commit Session again; when background Commit is still not available, it runs in the foreground.";
 
     // The request gate in front of the per-system queue (background Commit, BG-3). activeSystemId is the system with
     // a pending background Commit, or null. Returns the 409 answer, or null to let the request through:

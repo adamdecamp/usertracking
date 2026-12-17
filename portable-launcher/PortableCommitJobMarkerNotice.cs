@@ -6,8 +6,8 @@ using System.Text;
 
 // Background Commit, BG-5: what the "Commit pending" marker check (PortableCommitJobMarkerLease.cs) tells people. The
 // audit lines for a take-over, a stale marker and a self-clear; the notice a take-over leaves in the system folder for
-// the job's computer, which that computer turns into a Recovery Center entry when the job stops; the lease-acquire
-// answer the page reads; and the folder-mapping refusal text.
+// the job's computer, which that computer turns into a Recovery Center entry when the job stops; the page's answers
+// (lease-acquire and GET pending-publication); and the folder-mapping refusal text.
 internal sealed partial class PortableStorage
 {
     private string PendingPublicationAuditLine(PendingPublicationClearance clearance)
@@ -80,16 +80,12 @@ internal sealed partial class PortableStorage
         );
     }
 
-    // When a job ends: clears its own marker (best effort; a marker of another job is never touched), and for a
-    // stopped job adds a Recovery Center entry, worded from the take-over notice when there is one. Returns the
-    // message the job keeps.
+    // When a job ends: clears its own marker (a marker of another job is never touched; a clear that fails is retried,
+    // PortableCommitJobMarkerClear.cs), and for a stopped job adds a Recovery Center entry, worded from the take-over
+    // notice when there is one. Returns the message the job keeps.
     private string EndCommitJobMarker(CommitJob job, string phase, string message)
     {
-        try
-        {
-            ClearPendingPublicationMarker(job.SystemId, job.JobId);
-        }
-        catch { }
+        ClearEndedCommitJobMarker(job.SystemId, job.JobId, job.MappedPath);
         if (phase != "stopped")
             return message;
         string notice = "";
@@ -128,8 +124,10 @@ internal sealed partial class PortableStorage
         return text;
     }
 
-    // POST lease-acquire: {acquired, holder, pendingPublication}. override names the job the operator confirmed
-    // taking over, and the body holds {"reason": "..."}.
+    // POST lease-acquire: {acquired, holder, pendingPublication, takenOver}. override names the job the operator
+    // confirmed taking over, and the body holds {"reason": "..."}. pendingPublication is the marker that refused the
+    // lease. takenOver is a stale marker this session's acquire cleared without asking (no activity for 7 days), here
+    // or when the folder was chosen; it is reported once, so the page can tell the operator whose Commit they took over.
     internal string LeaseAcquireJson(string systemId, string sessionId, string overrideJobId, byte[] body)
     {
         PendingPublicationTakeover takeover = null;
@@ -151,6 +149,16 @@ internal sealed partial class PortableStorage
         PendingPublicationMarker marker;
         LeaseAcquireOutcome outcome = TryAcquireLease(systemId, sessionId, takeover, out marker);
         bool acquired = outcome == LeaseAcquireOutcome.Acquired;
+        Tuple<string, DateTime, PendingPublicationMarker> stale = null;
+        if (acquired)
+            lock (pendingPublicationTakeovers)
+                if (
+                    pendingPublicationTakeovers.TryGetValue(systemId, out stale)
+                    && String.Equals(stale.Item1, sessionId, StringComparison.Ordinal)
+                )
+                    pendingPublicationTakeovers.Remove(systemId);
+                else
+                    stale = null;
         return "{\"acquired\":"
             + (acquired ? "true" : "false")
             + ",\"holder\":"
@@ -161,6 +169,8 @@ internal sealed partial class PortableStorage
                     ? json.Serialize(PendingPublicationView(marker, DateTime.UtcNow))
                     : "null"
             )
+            + ",\"takenOver\":"
+            + (stale == null ? "null" : json.Serialize(PendingPublicationView(stale.Item3, stale.Item2)))
             + "}";
     }
 
@@ -185,5 +195,48 @@ internal sealed partial class PortableStorage
             + " has a Commit in progress (last activity "
             + PendingPublicationAge(DateTime.UtcNow - marker.HeartbeatAtUtc)
             + " ago). To view it now, log off and sign in again with Read-Only Access, or try again later.";
+    }
+
+    // GET pending-publication, for the Read-Only banner: state none, present (with the marker) or unknown (the marker
+    // could not be read or the system folder did not answer; the page keeps what it showed and asks again later).
+    internal string PendingPublicationJson(string systemId)
+    {
+        PendingPublicationMarker marker;
+        try
+        {
+            marker = ReadPendingPublicationMarker(systemId);
+        }
+        catch
+        {
+            return "{\"state\":\"unknown\"}";
+        }
+        if (marker == null)
+            return "{\"state\":\"none\"}";
+        if (!marker.Readable)
+            return "{\"state\":\"unknown\"}";
+        return json.Serialize(
+            new Dictionary<string, object>
+            {
+                { "state", "present" },
+                { "pendingPublication", PendingPublicationView(marker, DateTime.UtcNow) },
+            }
+        );
+    }
+
+    // The marker as the page reads it (portable-contracts.ts, decodePendingPublication).
+    private static Dictionary<string, object> PendingPublicationView(PendingPublicationMarker marker, DateTime utcNow)
+    {
+        return new Dictionary<string, object>
+        {
+            { "readable", marker.Readable },
+            { "actor", marker.Actor },
+            { "computer", marker.Computer },
+            { "jobId", marker.JobId },
+            { "startedUtc", marker.StartedUtc },
+            { "heartbeatUtc", marker.HeartbeatUtc },
+            { "phase", marker.Phase },
+            { "heartbeatAgeSeconds", (long)Math.Max(0, (utcNow - marker.HeartbeatAtUtc).TotalSeconds) },
+            { "stale", marker.Stale(utcNow) },
+        };
     }
 }

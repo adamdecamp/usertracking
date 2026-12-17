@@ -6,6 +6,7 @@ import {
   currentAgeSeconds,
   pendingPublicationBanner,
   pendingPublicationRefusal,
+  staleTakeOverNotice,
   takeOverAfterRefusal,
   takeOverConfirmation,
   takeOverJob,
@@ -22,7 +23,8 @@ import {readPageSource} from './page-source.ts';
 
 // Background Commit, BG-5: the shared "Commit pending" marker. tests/PortableCommitJobMarkerTests.cs proves the
 // launcher side (the refusal after the lock file is open, the audited take-over and stale clear, the self-clear, the
-// heartbeat, the clear retry, an unreadable marker and the version gate). These tests cover the page's side and pin
+// heartbeat, the clear retry, a heartbeat racing S5, a dropped share, an ended job's clear, an unreadable marker and
+// the version gate). These tests cover the page's side and pin
 // the wiring between the two.
 const page = readPageSource();
 const pageOnly = readSource(new URL('../app/page.tsx', import.meta.url), 'utf8');
@@ -39,13 +41,14 @@ const markerLease = readSource(
   new URL('../portable-launcher/PortableCommitJobMarkerLease.cs', import.meta.url),
   'utf8'
 );
+const markerClear = readSource(
+  new URL('../portable-launcher/PortableCommitJobMarkerClear.cs', import.meta.url),
+  'utf8'
+);
+const runner = readSource(new URL('../portable-launcher/PortableCommitJobRunner.cs', import.meta.url), 'utf8');
 const worker = readSource(new URL('../portable-launcher/PortableCommitJobWorker.cs', import.meta.url), 'utf8');
 const status = readSource(new URL('../portable-launcher/PortableWorkspaceStatus.cs', import.meta.url), 'utf8');
 const tray = readSource(new URL('../portable-launcher/PortableCommitJobTray.cs', import.meta.url), 'utf8');
-const clientVersion = readSource(
-  new URL('../portable-launcher/PortableClientCompatibility.cs', import.meta.url),
-  'utf8'
-);
 const launcherTests = readSource(new URL('./PortableStorageTests.cs', import.meta.url), 'utf8');
 const storageTests = readSource(new URL('../scripts/Test-PortableStorage.ps1', import.meta.url), 'utf8');
 
@@ -75,14 +78,29 @@ test('activity ages are whole units of at least a minute', () => {
 
 test('the Read-Only banner names the operator, the computer and the last activity', () => {
   const banner = pendingPublicationBanner(pending());
+  // The marker stays while the job waits, while its launcher is closed and until its clear succeeds, so the banner
+  // never says the Commit is publishing right now.
   assert.match(
     banner,
-    /^Commit pending: DOMAIN\\operator-a on WORKSTATION-A is publishing changes to this system \(started .+, last activity 12 minutes ago\)\. You are seeing the last committed records\.$/
+    /^Commit pending: DOMAIN\\operator-a on WORKSTATION-A has a Commit to this system that has not finished \(started .+, last activity 12 minutes ago\)\. You are seeing the last committed records\.$/
   );
+  assert.doesNotMatch(banner, /is publishing/);
   assert.match(pendingPublicationBanner(pending(), 2 * 3_600), /last activity 2 hours ago/);
+  assert.match(
+    pendingPublicationBanner(pending({phase: 'paused'})),
+    /last activity 12 minutes ago\)\. It is paused\. You are seeing the last committed records\.$/
+  );
   assert.match(
     pendingPublicationBanner(pending({stale: true, heartbeatAgeSeconds: 8 * 86_400})),
     /last activity 8 days ago\)\. You are seeing the last committed records\. With no activity for 7 days it counts as stale, so the next Full Access sign-in takes over\.$/
+  );
+  // The worker marks the marker paused when the job pauses (written by the next heartbeat) and at the tray Exit safe
+  // point (written at once, before the lease is released).
+  assert.match(worker, /SetPendingPublicationPhase\(job\.SystemId, "paused"\);/);
+  assert.match(worker, /\.";PausePendingPublicationMarker\(job\);return job;/);
+  assert.match(
+    marker,
+    /private void PausePendingPublicationMarker\(CommitJob job\) \{ SetPendingPublicationPhase\(job\.SystemId, "paused"\);/
   );
   assert.match(layer, /<section className="read-only-banner" role="status"><div><strong>Commit Pending<\/strong>/);
   assert.match(layer, /export const pendingPublicationPollMs=5\*60\*1000;/);
@@ -110,6 +128,36 @@ test('a lease refused by the marker decodes and is explained with the pending Co
   assert.match(
     session,
     /export function leaseHolderMessage\(result:LeaseAcquireResponse\)\{if\(result\.pendingPublication\)return pendingPublicationRefusal\(result\.pendingPublication\);/
+  );
+  // A stale marker the acquire cleared without asking is reported once with the acquired lease.
+  const stale = pending({stale: true, heartbeatAgeSeconds: 8 * 86_400});
+  assert.deepEqual(decodeLeaseAcquireResponse({acquired: true, holder: null, takenOver: stale}), {
+    acquired: true,
+    holder: undefined,
+    takenOver: stale
+  });
+  assert.throws(() => decodeLeaseAcquireResponse({acquired: false, holder: null, takenOver: stale}));
+  assert.equal(
+    staleTakeOverNotice(stale),
+    'DOMAIN\\operator-a on WORKSTATION-A had a Commit to this system that had not finished and showed no activity for 8 days, so this Full Access sign-in took over. Unless its records were already committed, their Commit stops the next time it runs and their Recovery Center says so; their changes stay in the local copy on their computer. The take-over is recorded in the audit log.'
+  );
+  assert.equal(
+    staleTakeOverNotice(
+      pending({readable: false, actor: '', computer: '', jobId: '', heartbeatAgeSeconds: 9 * 86_400})
+    ),
+    'A Commit pending record in the system folder that could not be read had not changed for 9 days, so this Full Access sign-in took over. The take-over is recorded in the audit log.'
+  );
+  assert.match(
+    layer,
+    /if\(first\.takenOver\)notify\(staleTakeOverNotice\(first\.takenOver\),'warning','Stale Pending Commit Taken Over'\);return takeOverAfterRefusal\(/
+  );
+  assert.match(
+    markerNotice,
+    /\+ ",\\"takenOver\\":" \+ \(stale == null \? "null" : json\.Serialize\(PendingPublicationView\(stale\.Item3, stale\.Item2\)\)\)/
+  );
+  assert.match(
+    markerLease,
+    /if \(clearance\.Action == PendingPublicationAction\.ClearStale\) lock \(pendingPublicationTakeovers\) pendingPublicationTakeovers\[systemId\] = Tuple\.Create\(sessionId, DateTime\.UtcNow, clearance\.Marker\);/
   );
   assert.deepEqual(decodePendingPublicationStatus({state: 'none'}), {state: 'none'});
   assert.deepEqual(decodePendingPublicationStatus({state: 'unknown'}), {state: 'unknown'});
@@ -141,7 +189,7 @@ test('taking over asks for a reason, then a confirmation naming the computer and
   assert.deepEqual(taken, {acquired: true});
   assert.deepEqual(calls, [
     'reason aaaa',
-    'confirm Computer: WORKSTATION-A | Last activity: 12 minutes ago | Their pending Commit stops the next time it runs; their changes stay in the local copy on their computer. | The take-over and your reason are recorded in the audit log, and they are told in their Recovery Center.',
+    'confirm Computer: WORKSTATION-A | Last activity: 12 minutes ago | Unless its records were already committed, their pending Commit stops the next time it runs; their changes stay in the local copy on their computer. | The take-over and your reason are recorded in the audit log; when their Commit stops, their Recovery Center says who took over and why.',
     'send aaaa The workstation was rebuilt'
   ]);
 
@@ -224,12 +272,15 @@ test('with the version gate closed, workspace-status does not offer background C
     tray,
     /if \(!storage\.BackgroundCommitOffered\(systemId\)\) throw new InvalidOperationException\(LauncherPolicy\.BackgroundCommitNotOfferedMessage\);/
   );
+  // The marker-aware release is fixed (the first build with the marker check); the current version only has to be at
+  // or after it, which PortableCommitJobMarkerTests.cs checks, so a version bump does not move the gate.
   assert.match(marker, /internal const string MarkerAwareApplicationVersion = "1\.9\.8";/);
-  assert.match(clientVersion, /CurrentApplicationVersion = "1\.9\.8"/);
+  // The minimum is read once per local records copy, when that copy is first checked, not parsed on every status.
   assert.match(
     marker,
-    /internal bool BackgroundCommitOffered\(string systemId\) \{ if \(!BackgroundCommitEnabled\) return false;[^]*?ReadLocalManifestCache\(Root\(systemId\), out cachedAtUtc\);[^]*?MinimumVersionAllowsBackgroundCommit\(/
+    /internal bool BackgroundCommitOffered\(string systemId\) \{ if \(!BackgroundCommitEnabled\) return false;try \{ ManifestCacheRecord cached = ReadLocalManifestCacheRecord\(Root\(systemId\)\);return cached != null && MinimumVersionAllowsBackgroundCommit\(cached\.MinimumApplicationVersion\);/
   );
+  assert.doesNotMatch(marker, /DeserializeObject\(cached\)/);
 });
 
 test('the marker is written after S1, kept by a heartbeat, and cleared at S5 and when the job ends', () => {
@@ -237,8 +288,27 @@ test('the marker is written after S1, kept by a heartbeat, and cleared at S5 and
     worker,
     /if \(lease == CommitJobLeaseState\.Unknown\) return PauseCommitJob\([^;]+;WritePendingPublicationMarker\(job\);/
   );
-  assert.match(worker, /ClearPendingPublicationMarker\(job\.SystemId, job\.JobId\);/);
+  assert.match(worker, /FinishPendingPublication\(job\);if \(!options\.KeepLease\)/);
   assert.match(worker, /message = EndCommitJobMarker\(job, phase, message\);/);
+  assert.match(
+    markerNotice,
+    /ClearEndedCommitJobMarker\(job\.SystemId, job\.JobId, job\.MappedPath\);if \(phase != "stopped"\)/
+  );
+  assert.match(
+    runner,
+    /storage\.ClearEndedCommitJobMarker\(job\.SystemId, job\.JobId, job\.MappedPath\);return false;/
+  );
+  // The clear and the heartbeat exclude each other under the lease lock.
+  assert.match(
+    markerClear,
+    /internal bool ClearPendingPublicationMarker\(string systemId, string jobId\) \{ lock \(LeaseLock\(systemId\)\)/
+  );
+  assert.match(
+    marker,
+    /private bool HeartbeatPendingPublication\(string systemId, string jobId\) \{ lock \(LeaseLock\(systemId\)\)/
+  );
+  // Readers never block the owner's rewrite or delete.
+  assert.match(marker, /FileMode\.Open, FileAccess\.Read, FileShare\.ReadWrite \| FileShare\.Delete,/);
   assert.match(worker, /private const bool BackgroundCommitReleased = false;/);
   assert.match(marker, /PendingPublicationFilename = "tracker-pending-publication\.json"/);
   assert.match(marker, /PendingPublicationHeartbeat = TimeSpan\.FromMinutes\(5\)/);
@@ -257,17 +327,33 @@ test('the marker is written after S1, kept by a heartbeat, and cleared at S5 and
     'RunPendingPublicationHeartbeat',
     'RunPendingPublicationClearRetry',
     'RunPendingPublicationUnreadable',
+    'RunPendingPublicationHeartbeatRace',
+    'RunPendingPublicationShareDrop',
+    'RunPendingPublicationEndedClear',
     'RunBackgroundCommitVersionGate'
   ])
     assert.match(launcherTests, new RegExp(`${name}\\(Path\\.GetDirectoryName\\(root\\)\\);`), name);
   assert.match(storageTests, /tests\\PortableCommitJobMarkerTests\.cs/);
 });
 
-// 4.7: a Read-Only session must not see a pending Commit's evidence or receipts before its records file names them.
-// Read-Only reads go through these actions only. None lists the shared Organizations folders or receipt shards: file,
-// evidence and SAAR reads take paths named by the records file the page holds, and receipts are read only by Full
-// Access Sync, relabel recovery and Commit. A new action here needs the same check.
-test('Read-Only reads stay on the audited list, which never enumerates the shared folders', () => {
+// 4.7 (correction 16): a Read-Only session must not see a pending Commit's evidence ZIPs or receipt shards, which land
+// in the system folder before its records file, as committed. Read-Only reads go through these actions only, and
+// what was checked for each:
+// - file, evidence-status, evidence-pdf-status, evidence-exists and saar-file take a path, file name or SHA-256 from
+//   the records the page holds (the committed records file), so a ZIP no committed record names is never asked for;
+// - organizations lists the local copy's folders only;
+// - backups lists System\backup, which Commit writes only after the records file (WriteCommitBackup after
+//   SaveSharedSystemState); every other snapshot is of a records file already committed;
+// - audit-view, operators and last-logon read Audit Logs, where the job's COMMIT line is written only after the
+//   records file (S4);
+// - manifest and catalog-recovery read the committed records file and its catalog, which the records-file save
+//   writes itself (a job pauses only between evidence files, before that save);
+// - saar-form lists the system's blank DD 2875 forms, which Commit does not write; pending-publication reads the
+//   marker; local-manifest, sync-job, last-results, operation-status, workspace-progress and recovery read the local
+//   copy or this launcher's own files;
+// - publication receipt shards are read only by Scan, relabel recovery and Commit, none of which Read-Only may call.
+// A new action here needs the same check.
+test('Read-Only reads stay on the audited list, each driven by the committed records file', () => {
   const start = policy.indexOf('internal static bool ReadOnlyStorageActionAllowed('),
     body = policy.slice(start, policy.indexOf('internal static long RequestBodyLimit(', start)),
     getActions = [

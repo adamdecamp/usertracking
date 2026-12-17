@@ -8683,6 +8683,9 @@ internal static partial class PortableStorageTests
         RunPendingPublicationHeartbeat(Path.GetDirectoryName(root));
         RunPendingPublicationClearRetry(Path.GetDirectoryName(root));
         RunPendingPublicationUnreadable(Path.GetDirectoryName(root));
+        RunPendingPublicationHeartbeatRace(Path.GetDirectoryName(root));
+        RunPendingPublicationShareDrop(Path.GetDirectoryName(root));
+        RunPendingPublicationEndedClear(Path.GetDirectoryName(root));
         RunBackgroundCommitVersionGate(Path.GetDirectoryName(root));
         RunAuditNewestFileCheckpoint(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
@@ -14271,12 +14274,18 @@ internal static partial class PortableStorageTests
     }
 
     // A system with committed records and two evidence ZIPs waiting in the local copy, in Full Access for the page.
-    private static CommitJobFixture NewCommitJobFixture(string parent, string systemId, out PortableStorage storage)
+    // shared, when given, is the system folder's path (for example one reached through a junction).
+    private static CommitJobFixture NewCommitJobFixture(
+        string parent,
+        string systemId,
+        out PortableStorage storage,
+        string shared = null
+    )
     {
         var fixture = new CommitJobFixture
         {
             SystemId = systemId,
-            Shared = Path.Combine(parent, systemId + "-share"),
+            Shared = shared ?? Path.Combine(parent, systemId + "-share"),
             Cache = Path.Combine(parent, systemId, "mappings.json"),
             Filenames = new[]
             {

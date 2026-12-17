@@ -17,7 +17,8 @@ using System.Threading;
 //   long ago the job last showed activity. The operator may take over with a typed reason and a second confirmation
 //   (D5, option a); the take-over is audited and leaves a notice that the job's computer turns into a Recovery Center
 //   entry when the job next runs and stops on the moved fence.
-// - stale (no activity for 7 days): does not block. It is cleared, audited and noticed the same way.
+// - stale (no activity for 7 days): does not block (D5: the stale rule frees the system). It is cleared, audited and
+//   noticed the same way, and the page is told whose pending Commit the operator took over (LeaseAcquireJson).
 // - the same operator on the same computer, with no pending local job for it: an orphan this operator left (its
 //   clear failed, or the job file is gone). It is cleared and audited.
 // A marker that cannot be read refuses as "try again"; a take-over (job "unreadable") clears it, and after 7 days by
@@ -63,6 +64,11 @@ internal sealed partial class PortableStorage
     private readonly Dictionary<string, Tuple<DateTime, PendingPublicationMarker>> pendingPublicationRefusals =
         new Dictionary<string, Tuple<DateTime, PendingPublicationMarker>>(StringComparer.Ordinal);
 
+    // The stale marker a session's acquire cleared without asking, by system id: the session, when, and the marker.
+    // The next lease-acquire answer for that session reports it once (LeaseAcquireJson).
+    private readonly Dictionary<string, Tuple<string, DateTime, PendingPublicationMarker>> pendingPublicationTakeovers =
+        new Dictionary<string, Tuple<string, DateTime, PendingPublicationMarker>>(StringComparer.Ordinal);
+
     // False when refused. A stale or orphaned marker whose audit line, notice or delete failed counts as refused.
     public bool AcquireLease(string systemId, string sessionId)
     {
@@ -107,16 +113,21 @@ internal sealed partial class PortableStorage
             return outcome;
         // The lock file stays open, so no other session can take the lease while the audit line and the notice are
         // written. Neither is written under the lease lock (the audit takes RootLock). If either fails, the marker
-        // is left as it was.
+        // is left as it was. A notice is removed again whenever the take-over does not move the fence, so it never
+        // blames this operator for a stop they did not cause.
+        bool notice = clearance.Action != PendingPublicationAction.SelfClear && clearance.Marker.Readable;
+        string noticePath = notice ? PendingPublicationNoticePath(systemId, clearance.Marker.JobId) : null;
         try
         {
             AppendAuditBatch(systemId, new[] { PendingPublicationAuditLine(clearance) });
-            if (clearance.Action != PendingPublicationAction.SelfClear && clearance.Marker.Readable)
+            if (notice)
                 WritePendingPublicationNotice(systemId, clearance);
         }
         catch
         {
             clearance.Stream.Dispose();
+            if (notice)
+                TryDelete(noticePath);
             throw;
         }
         lock (LeaseLock(systemId))
@@ -127,6 +138,8 @@ internal sealed partial class PortableStorage
             if (held != null)
             {
                 clearance.Stream.Dispose();
+                if (notice)
+                    TryDelete(noticePath);
                 return LeaseAcquireOutcome.Refused;
             }
             try
@@ -138,11 +151,23 @@ internal sealed partial class PortableStorage
             catch
             {
                 clearance.Stream.Dispose();
+                if (notice)
+                    TryDelete(noticePath);
                 throw;
             }
-            return RegisterLease(systemId, sessionId, clearance.Stream)
-                ? LeaseAcquireOutcome.Acquired
-                : LeaseAcquireOutcome.Refused;
+            if (!RegisterLease(systemId, sessionId, clearance.Stream))
+            {
+                // The fence write may have gone through before the lock file's metadata failed; the notice stays then.
+                string owner;
+                long generation;
+                if (notice && !(TryReadLeaseFenceOwner(systemId, out owner, out generation) && owner == sessionId))
+                    TryDelete(noticePath);
+                return LeaseAcquireOutcome.Refused;
+            }
+            if (clearance.Action == PendingPublicationAction.ClearStale)
+                lock (pendingPublicationTakeovers)
+                    pendingPublicationTakeovers[systemId] = Tuple.Create(sessionId, DateTime.UtcNow, clearance.Marker);
+            return LeaseAcquireOutcome.Acquired;
         }
     }
 

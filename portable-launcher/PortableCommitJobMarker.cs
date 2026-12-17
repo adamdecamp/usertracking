@@ -16,12 +16,16 @@ using System.Threading;
 // - Kept fresh every 5 minutes by its own timer, which takes the lease lock but never RootLock: the publish holds
 //   RootLock for as long as it runs, which can be hours.
 // - Cleared at S5 (phase marker-clear-pending, retried until it succeeds) and when the job ends stopped,
-//   needs-reconciliation or failed; only a marker that names the job is ever cleared.
-// - Readers treat a missing marker as none, and a marker they cannot read as unknown: the lease check refuses and
-//   asks to try again, and the Read-Only banner keeps what it showed last.
+//   needs-reconciliation or failed (retried on the same timer and at the next launcher start until it succeeds); only
+//   a marker that names the job is ever cleared. The clear and the heartbeat both run under the lease lock, so a
+//   heartbeat never writes back a marker the clear just deleted.
+// - Readers open it sharing read, write and delete, so a reader never blocks the owner's rewrite or delete. A missing
+//   marker is none only when the system folder answers; a marker that cannot be read, or a folder that does not
+//   answer, is unknown: the lease check refuses and asks to try again, and the Read-Only banner keeps what it showed.
 //
-// The lease check, the stale rule, the audited take-over and the self-clear are in PortableCommitJobMarkerLease.cs;
-// their audit lines and the take-over notice in PortableCommitJobMarkerNotice.cs.
+// The clear is in PortableCommitJobMarkerClear.cs. The lease check, the stale rule, the audited take-over and the
+// self-clear are in PortableCommitJobMarkerLease.cs; their audit lines, the take-over notice and the page's answers
+// (lease-acquire, pending-publication) in PortableCommitJobMarkerNotice.cs. The version gate (D9) is at the end here.
 internal sealed partial class PortableStorage
 {
     internal const string PendingPublicationFilename = "tracker-pending-publication.json";
@@ -33,12 +37,15 @@ internal sealed partial class PortableStorage
     // D9: the first release that reads the marker. Background Commit is offered only for a system whose records file
     // already requires this version or newer, so every copy of R.A.P.T.O.R. that can open the system honours the
     // marker; otherwise Commit runs in the foreground. Every Commit records the committing release as the minimum
-    // (system-commit-service.ts), so the first foreground Commit from this release opens the gate.
+    // (system-commit-service.ts), so the first foreground Commit from this release opens the gate. This is a fixed
+    // release, not the current one: it must name the first build that ships the marker check in AcquireLease. If a
+    // 1.9.8 is built from a branch without that check, raise it to the first build that has it; never lower it.
     internal const string MarkerAwareApplicationVersion = "1.9.8";
 
     internal sealed class PendingPublicationMarker
     {
-        // False when the file exists but could not be read or parsed; the other fields are then empty.
+        // False when the file exists but could not be read or parsed, or the system folder did not answer; the other
+        // fields are then empty.
         public bool Readable;
         public string Actor = "";
         public string Computer = "";
@@ -48,12 +55,17 @@ internal sealed partial class PortableStorage
         public string HeartbeatUtc = "";
         public string Phase = "";
 
-        // The heartbeat time, or for an unreadable marker the file's last write time.
+        // The heartbeat time, or for an unreadable marker the file's last write time (now when that is not known).
         public DateTime HeartbeatAtUtc;
 
         public bool Stale(DateTime utcNow)
         {
             return utcNow - HeartbeatAtUtc >= PendingPublicationStaleAfter;
+        }
+
+        public PendingPublicationMarker Copy()
+        {
+            return (PendingPublicationMarker)MemberwiseClone();
         }
     }
 
@@ -62,55 +74,92 @@ internal sealed partial class PortableStorage
         string,
         PendingPublicationMarker
     >(StringComparer.Ordinal);
+
+    // Ended jobs whose marker clear failed, by system id: the job id and the system folder path.
+    private readonly Dictionary<string, Tuple<string, string>> pendingPublicationClears = new Dictionary<
+        string,
+        Tuple<string, string>
+    >(StringComparer.Ordinal);
     private readonly object pendingPublicationGate = new object();
     private Timer pendingPublicationTimer;
 
     // Called with the system id just after the lease lock file is opened, before the marker is read.
     internal static Action<string> AfterLeaseLockOpenedForTests { get; set; }
 
+    // Called with the system id after a heartbeat read the marker and before it writes it again.
+    internal static Action<string> BeforePendingPublicationHeartbeatWriteForTests { get; set; }
+
     private string PendingPublicationPath(string systemId)
     {
         return SystemFilePath(Root(systemId), PendingPublicationFilename);
     }
 
-    // Null when there is no marker. A marker that exists but cannot be read or parsed after three quick tries (a
-    // damaged file, a file held open, or a share that answered with part of it) comes back with Readable false. The
-    // tries are 100 ms apart, not the long network retries, because the lease check reads it.
+    // Null only when there is certainly no marker: the file was not found and the system folder answered. A marker
+    // that cannot be read or parsed after three quick tries (a damaged file, a file held open, a share that answered
+    // with part of it, or a system folder that did not answer) comes back with Readable false. The tries are 100 ms
+    // apart, not the long network retries, because the lease check reads it.
     internal PendingPublicationMarker ReadPendingPublicationMarker(string systemId)
     {
         string path = PendingPublicationPath(systemId);
         ShareTouchProbe.Record("marker-read", path);
+        bool unreachable = false;
         for (int attempt = 0; attempt < 3; attempt++)
         {
             try
             {
-                var info = new FileInfo(path);
-                if (!info.Exists)
-                    return null;
-                if (info.Length > PendingPublicationLimit)
-                    throw new InvalidDataException("The pending-publication marker is too large.");
-                return ParsePendingPublicationMarker(File.ReadAllText(path, Encoding.UTF8));
+                return ParsePendingPublicationMarker(ReadPendingPublicationText(path));
             }
             catch (FileNotFoundException)
             {
                 return null;
             }
+            catch (DirectoryNotFoundException)
+            {
+                // The System folder is missing (no marker), or the system folder itself did not answer.
+                if (Directory.Exists(Root(systemId)))
+                    return null;
+                unreachable = true;
+            }
             catch
             {
-                if (attempt < 2)
-                    Thread.Sleep(100);
+                unreachable = false;
             }
+            if (attempt < 2)
+                Thread.Sleep(100);
         }
-        DateTime written;
-        try
-        {
-            written = File.GetLastWriteTimeUtc(path);
-        }
-        catch
-        {
-            written = DateTime.UtcNow;
-        }
+        DateTime written = DateTime.UtcNow;
+        if (!unreachable)
+            try
+            {
+                // 1601 means the file is gone now or its folder did not answer: unknown and fresh, never stale.
+                DateTime lastWrite = File.GetLastWriteTimeUtc(path);
+                if (lastWrite.Year > 1601)
+                    written = lastWrite;
+            }
+            catch { }
         return new PendingPublicationMarker { Readable = false, HeartbeatAtUtc = written };
+    }
+
+    private static string ReadPendingPublicationText(string path)
+    {
+        using (
+            FileStream stream = OpenCompatibleFileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                4096
+            )
+        )
+        {
+            if (stream.Length > PendingPublicationLimit)
+                throw new InvalidDataException("The pending-publication marker is too large.");
+            var bytes = new byte[(int)stream.Length];
+            for (int read = 0, count; read < bytes.Length; read += count)
+                if ((count = stream.Read(bytes, read, bytes.Length - read)) <= 0)
+                    throw new EndOfStreamException("The pending-publication marker ended early.");
+            return new UTF8Encoding(false, true).GetString(bytes).TrimStart((char)0xFEFF);
+        }
     }
 
     private PendingPublicationMarker ParsePendingPublicationMarker(string text)
@@ -164,7 +213,8 @@ internal sealed partial class PortableStorage
 
     // S1: writes or refreshes the job's marker, under the lease lock and only while this launcher holds the job's
     // lease, then keeps it fresh on the heartbeat timer. Throws when the lease is not the job's or the write fails;
-    // the worker then pauses, as for any other file or network error.
+    // the worker then pauses, as for any other file or network error. A take-over notice left for the job is removed:
+    // the job holds its lease again, so no take-over moved its fence (a take-over that did stops the job at S1).
     private void WritePendingPublicationMarker(CommitJob job)
     {
         var marker = new PendingPublicationMarker
@@ -185,21 +235,28 @@ internal sealed partial class PortableStorage
                 );
             marker.HeartbeatUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
             WritePendingPublicationFile(job.SystemId, marker);
+            lock (pendingPublicationGate)
+            {
+                pendingPublicationHeartbeats[job.SystemId] = marker;
+                EnsurePendingPublicationTimer();
+            }
         }
-        lock (pendingPublicationGate)
-        {
-            pendingPublicationHeartbeats[job.SystemId] = marker;
-            if (pendingPublicationTimer == null)
-                pendingPublicationTimer = new Timer(
-                    delegate
-                    {
-                        HeartbeatPendingPublications();
-                    },
-                    null,
-                    PendingPublicationHeartbeat,
-                    PendingPublicationHeartbeat
-                );
-        }
+        TryDelete(PendingPublicationNoticePath(job.SystemId, job.JobId));
+    }
+
+    // Call under pendingPublicationGate.
+    private void EnsurePendingPublicationTimer()
+    {
+        if (pendingPublicationTimer == null)
+            pendingPublicationTimer = new Timer(
+                delegate
+                {
+                    HeartbeatPendingPublications();
+                },
+                null,
+                PendingPublicationHeartbeat,
+                PendingPublicationHeartbeat
+            );
     }
 
     // The phase the next heartbeat writes ("publishing" or "paused").
@@ -213,37 +270,35 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // The heartbeat timer. For each marker this launcher keeps: under the lease lock (never RootLock), and only while
-    // this launcher still holds the job's lease and the marker on the share still names the job, the heartbeat time is
-    // rewritten. A marker whose lease was released (tray Exit) or that another operator took over is no longer kept.
-    // A write that fails (share unavailable) is tried again at the next tick.
+    // Tray Exit (D7): the job stopped at a safe point and its lease is released next, so no heartbeat writes again.
+    // The marker says "paused" now, while the lease is still held. Best effort.
+    private void PausePendingPublicationMarker(CommitJob job)
+    {
+        SetPendingPublicationPhase(job.SystemId, "paused");
+        try
+        {
+            HeartbeatPendingPublication(job.SystemId, job.JobId);
+        }
+        catch { }
+    }
+
+    // The timer: refreshes each marker this launcher keeps, then tries again each ended job's marker clear that failed.
+    // A heartbeat write that fails (share unavailable) is tried again at the next tick.
     internal void HeartbeatPendingPublications()
     {
         KeyValuePair<string, PendingPublicationMarker>[] markers;
+        KeyValuePair<string, Tuple<string, string>>[] clears;
         lock (pendingPublicationGate)
+        {
             markers = pendingPublicationHeartbeats.ToArray();
+            clears = pendingPublicationClears.ToArray();
+        }
         foreach (KeyValuePair<string, PendingPublicationMarker> item in markers)
         {
-            bool keep = false;
+            bool keep;
             try
             {
-                lock (LeaseLock(item.Key))
-                {
-                    PendingPublicationMarker current = HoldsLease(item.Key, item.Value.JobId)
-                        ? ReadPendingPublicationMarker(item.Key)
-                        : null;
-                    keep = current != null && (!current.Readable || current.JobId == item.Value.JobId);
-                    if (keep && current.Readable)
-                    {
-                        PendingPublicationMarker next;
-                        lock (pendingPublicationGate)
-                        {
-                            next = item.Value;
-                            next.HeartbeatUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
-                        }
-                        WritePendingPublicationFile(item.Key, next);
-                    }
-                }
+                keep = HeartbeatPendingPublication(item.Key, item.Value.JobId);
             }
             catch (IOException)
             {
@@ -253,9 +308,61 @@ internal sealed partial class PortableStorage
             {
                 keep = true;
             }
-            catch { }
+            catch
+            {
+                keep = false;
+            }
             if (!keep)
                 StopPendingPublicationHeartbeat(item.Key, item.Value.JobId);
+        }
+        foreach (KeyValuePair<string, Tuple<string, string>> item in clears)
+            if (TryClearEndedCommitJobMarker(item.Key, item.Value.Item1, item.Value.Item2, 1))
+                lock (pendingPublicationGate)
+                {
+                    Tuple<string, string> current;
+                    if (
+                        pendingPublicationClears.TryGetValue(item.Key, out current)
+                        && current.Item1 == item.Value.Item1
+                    )
+                        pendingPublicationClears.Remove(item.Key);
+                    StopPendingPublicationTimerWhenIdle();
+                }
+    }
+
+    // One heartbeat, under the lease lock (never RootLock). It writes only while the marker is still registered for the
+    // job (a clear that ran first unregistered it), this launcher holds the job's lease, the fence in the system folder
+    // still names it, and the marker on the share still names the job. False when the marker is no longer this
+    // launcher's to keep: the lease was released (tray Exit), or the marker is gone or names another job.
+    private bool HeartbeatPendingPublication(string systemId, string jobId)
+    {
+        lock (LeaseLock(systemId))
+        {
+            PendingPublicationMarker registered;
+            lock (pendingPublicationGate)
+                if (!pendingPublicationHeartbeats.TryGetValue(systemId, out registered) || registered.JobId != jobId)
+                    return true;
+            HeldLease held;
+            lock (mapGate)
+                heldLeases.TryGetValue(systemId, out held);
+            if (held == null || !String.Equals(held.SessionId, jobId, StringComparison.Ordinal))
+                return false;
+            if (!LeaseFenceCurrent(systemId, held))
+                return true;
+            PendingPublicationMarker current = ReadPendingPublicationMarker(systemId);
+            if (current == null || current.Readable && current.JobId != jobId)
+                return false;
+            if (!current.Readable)
+                return true;
+            if (BeforePendingPublicationHeartbeatWriteForTests != null)
+                BeforePendingPublicationHeartbeatWriteForTests(systemId);
+            PendingPublicationMarker next;
+            lock (pendingPublicationGate)
+            {
+                registered.HeartbeatUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+                next = registered.Copy();
+            }
+            WritePendingPublicationFile(systemId, next);
+            return true;
         }
     }
 
@@ -269,36 +376,33 @@ internal sealed partial class PortableStorage
                 && String.Equals(marker.JobId, jobId, StringComparison.Ordinal)
             )
                 pendingPublicationHeartbeats.Remove(systemId);
-            if (pendingPublicationHeartbeats.Count == 0 && pendingPublicationTimer != null)
+            StopPendingPublicationTimerWhenIdle();
+        }
+    }
+
+    // Dispose: the timer stops; what it would still have done is left to the next launcher start.
+    private void StopPendingPublicationTimer()
+    {
+        lock (pendingPublicationGate)
+            if (pendingPublicationTimer != null)
             {
                 pendingPublicationTimer.Dispose();
                 pendingPublicationTimer = null;
             }
-        }
     }
 
-    // Clears the job's marker: only a readable marker that names the job is deleted, and a marker of another job is
-    // left alone. Throws, so S5 pauses and runs again until the marker is certainly gone, when the delete fails, when
-    // the marker cannot be read (it may be the job's), and when no marker is found but the system folder itself does
-    // not answer (File.Exists is false on an unreachable share too). True when it deleted a marker.
-    internal bool ClearPendingPublicationMarker(string systemId, string jobId)
+    // Call under pendingPublicationGate.
+    private void StopPendingPublicationTimerWhenIdle()
     {
-        StopPendingPublicationHeartbeat(systemId, jobId);
-        PendingPublicationMarker marker = ReadPendingPublicationMarker(systemId);
-        if (marker == null && !Directory.Exists(Root(systemId)))
-            throw new IOException(
-                "The system folder is not available, so the Commit pending marker could not be checked."
-            );
-        if (marker != null && !marker.Readable)
-            throw new IOException(
-                "The Commit pending marker in the system folder could not be read; clearing it is retried."
-            );
-        if (marker == null || !String.Equals(marker.JobId, jobId, StringComparison.Ordinal))
-            return false;
-        string path = PendingPublicationPath(systemId);
-        ShareTouchProbe.Record("marker-delete", path);
-        File.Delete(path);
-        return true;
+        if (
+            pendingPublicationHeartbeats.Count == 0
+            && pendingPublicationClears.Count == 0
+            && pendingPublicationTimer != null
+        )
+        {
+            pendingPublicationTimer.Dispose();
+            pendingPublicationTimer = null;
+        }
     }
 
     internal static bool MinimumVersionAllowsBackgroundCommit(string minimumApplicationVersion)
@@ -309,69 +413,21 @@ internal sealed partial class PortableStorage
 
     // Whether this launcher offers background Commit for the system (workspace-status and commit-start): the switch,
     // and the version gate (D9) on the records file's minimumApplicationVersion. That is read from the protected local
-    // copy of the last records file this launcher read from or wrote to the system folder, so the check makes no
-    // system-folder operation. Anything that cannot be read answers false: Commit then runs in the foreground.
+    // copy of the last records file this launcher read from or wrote to the system folder, as recorded when that copy
+    // was first read and checked (ReadLocalManifestCacheRecord), so the check makes no system-folder operation and does
+    // not parse the records again. Anything that cannot be read answers false: Commit then runs in the foreground.
     internal bool BackgroundCommitOffered(string systemId)
     {
         if (!BackgroundCommitEnabled)
             return false;
         try
         {
-            string cachedAtUtc,
-                cached = ReadLocalManifestCache(Root(systemId), out cachedAtUtc);
-            if (String.IsNullOrWhiteSpace(cached))
-                return false;
-            Dictionary<string, object> database = ObjectDictionary(json.DeserializeObject(cached));
-            object minimum;
-            return database.TryGetValue("minimumApplicationVersion", out minimum)
-                && MinimumVersionAllowsBackgroundCommit(Convert.ToString(minimum, CultureInfo.InvariantCulture));
+            ManifestCacheRecord cached = ReadLocalManifestCacheRecord(Root(systemId));
+            return cached != null && MinimumVersionAllowsBackgroundCommit(cached.MinimumApplicationVersion);
         }
         catch
         {
             return false;
         }
-    }
-
-    // GET pending-publication, for the Read-Only banner: state none, present (with the marker) or unknown (the marker
-    // could not be read or the system folder did not answer; the page keeps what it showed and asks again later).
-    internal string PendingPublicationJson(string systemId)
-    {
-        PendingPublicationMarker marker;
-        try
-        {
-            marker = ReadPendingPublicationMarker(systemId);
-        }
-        catch
-        {
-            return "{\"state\":\"unknown\"}";
-        }
-        if (marker == null)
-            return "{\"state\":\"none\"}";
-        if (!marker.Readable)
-            return "{\"state\":\"unknown\"}";
-        return json.Serialize(
-            new Dictionary<string, object>
-            {
-                { "state", "present" },
-                { "pendingPublication", PendingPublicationView(marker, DateTime.UtcNow) },
-            }
-        );
-    }
-
-    // The marker as the page reads it (portable-contracts.ts, decodePendingPublication).
-    private static Dictionary<string, object> PendingPublicationView(PendingPublicationMarker marker, DateTime utcNow)
-    {
-        return new Dictionary<string, object>
-        {
-            { "readable", marker.Readable },
-            { "actor", marker.Actor },
-            { "computer", marker.Computer },
-            { "jobId", marker.JobId },
-            { "startedUtc", marker.StartedUtc },
-            { "heartbeatUtc", marker.HeartbeatUtc },
-            { "phase", marker.Phase },
-            { "heartbeatAgeSeconds", (long)Math.Max(0, (utcNow - marker.HeartbeatAtUtc).TotalSeconds) },
-            { "stale", marker.Stale(utcNow) },
-        };
     }
 }

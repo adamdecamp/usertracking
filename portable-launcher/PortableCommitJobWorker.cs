@@ -269,8 +269,8 @@ internal sealed partial class PortableStorage
     }
 
     // S5. Each part can run again: clearing a marker already gone, releasing a lease the job no longer holds and
-    // flushing no backups do nothing. A marker clear that fails (share unavailable) throws, so the job pauses in
-    // marker-clear-pending and the next run clears it. The job file is deleted last.
+    // flushing no backups do nothing. A marker clear that fails (share unavailable) throws, so the job pauses and the
+    // next run, in marker-clear-pending, clears it; the take-over notice for the job goes too. The job file goes last.
     private void FinishCommitJob(CommitJob job, CommitJobWorkerOptions options)
     {
         if (job.Phase != "marker-clear-pending")
@@ -281,7 +281,7 @@ internal sealed partial class PortableStorage
         }
         if (BeforeCommitJobFinishForTests != null)
             BeforeCommitJobFinishForTests(job.SystemId);
-        ClearPendingPublicationMarker(job.SystemId, job.JobId);
+        FinishPendingPublication(job);
         if (!options.KeepLease)
             ReleaseLease(job.SystemId, job.JobId);
         FinalizePendingBackups();
@@ -370,13 +370,14 @@ internal sealed partial class PortableStorage
     }
 
     // R.A.P.T.O.R. is closing: the job stopped between files, before the records file, and runs again as soon as the
-    // launcher next starts. The caller releases the lease.
-    private static CommitJob StopCommitJobAtCheckpoint(CommitJob job)
+    // launcher next starts. Its marker says "paused" first; then the caller releases the lease.
+    private CommitJob StopCommitJobAtCheckpoint(CommitJob job)
     {
         job.Phase = "paused";
         job.NextRetryUtc = "";
         job.LastError =
             "Paused because R.A.P.T.O.R. was closed. The Commit continues the next time R.A.P.T.O.R. opens on this computer.";
+        PausePendingPublicationMarker(job);
         return job;
     }
 

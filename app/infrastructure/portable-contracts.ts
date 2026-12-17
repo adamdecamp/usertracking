@@ -62,6 +62,8 @@ export type LeaseAcquireResponse = {
   holder?: LeaseHolder | undefined;
   /** Set when a background Commit's marker refused the lease. */
   pendingPublication?: PendingPublication | undefined;
+  /** Set once after an acquire that cleared a stale marker (no activity for 7 days): whose pending Commit was taken over. */
+  takenOver?: PendingPublication | undefined;
 };
 export const decodeLeaseAcquireResponse: RuntimeDecoder<LeaseAcquireResponse> = value => {
   const context = 'Lease acquisition',
@@ -70,7 +72,11 @@ export const decodeLeaseAcquireResponse: RuntimeDecoder<LeaseAcquireResponse> = 
     pendingPublication =
       record.pendingPublication === undefined || record.pendingPublication === null
         ? undefined
-        : decodePendingPublication(record.pendingPublication, context, '$.pendingPublication');
+        : decodePendingPublication(record.pendingPublication, context, '$.pendingPublication'),
+    takenOver =
+      record.takenOver === undefined || record.takenOver === null
+        ? undefined
+        : decodePendingPublication(record.takenOver, context, '$.takenOver');
   let holder: LeaseHolder | undefined;
   if (record.holder !== undefined && record.holder !== null) {
     const value = objectValue(record.holder, context, '$.holder'),
@@ -85,7 +91,9 @@ export const decodeLeaseAcquireResponse: RuntimeDecoder<LeaseAcquireResponse> = 
   }
   if (acquired && (holder || pendingPublication))
     throw new Error(`${context} returned a holder for an acquired lease.`);
-  return pendingPublication ? {acquired, holder, pendingPublication} : {acquired, holder};
+  if (!acquired && takenOver) throw new Error(`${context} returned a taken-over Commit for a refused lease.`);
+  if (pendingPublication) return {acquired, holder, pendingPublication};
+  return takenOver ? {acquired, holder, takenOver} : {acquired, holder};
 };
 
 /**
