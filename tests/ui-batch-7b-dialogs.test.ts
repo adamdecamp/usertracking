@@ -313,7 +313,7 @@ test('buttons say what they do', () => {
   const saar = component('SaarRequestPanel.tsx');
   assert.match(
     saar,
-    />Keep Request<\/button><button type="button" className="danger-button" disabled=\{off\|\|!cancelling\.trim\(\)\} onClick=\{\(\)=>void confirmCancel\(\)\}>\{cancelChoice==='delete'&&cancelUser\?\.documents\?'Cancel Request and Delete User':'Cancel Request'\}<\/button>/
+    />Keep Request<\/button><button type="button" className="danger-button" disabled=\{off\|\|!cancelling\.trim\(\)\} onClick=\{\(\)=>void confirmCancel\(\)\}>\{cancelChoice==='delete'&&cancelUser\?\.documents&&!cancelUser\.adopted\?'Cancel Request and Delete User':'Cancel Request'\}<\/button>/
   );
   assert.match(saar, />Cancel Request…<\/button>/);
   // Turning direct email back on still asks with the danger style.

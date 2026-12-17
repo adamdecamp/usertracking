@@ -61,6 +61,7 @@ import {saarTemplateProblemText, type SaarTemplateSet} from '../domain/saar-temp
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
 import {DialogMessage, type DialogMessageState} from './DialogMessage';
 import {useMarkSaved} from './AccessibleModal';
+import {requestConfirmation} from './ConfirmationCenter';
 
 const failure = (caught: unknown, fallback: string) => (caught instanceof Error ? caught.message : fallback);
 const designations: SaarDesignationCode[] = ['MIL', 'CIV', 'CTR'];
@@ -272,6 +273,16 @@ export function SaarRequests({
           : []
     },
     problems = candidate ? newSaarRequestProblems(candidate) : [];
+  // The offer stands only while the draft still names that record: an edit that makes it a new person drops the label.
+  const offerStands = (() => {
+    if (!adoptOffer || !candidate) return false;
+    try {
+      const identity = saarStartIdentity(candidate, users, system.id);
+      return identity.kind === 'adopt' && identity.user.id === adoptOffer;
+    } catch {
+      return false;
+    }
+  })();
   const startForm = useRef<HTMLFormElement>(null),
     startButton = useRef<HTMLButtonElement>(null),
     receivedButton = useRef<HTMLButtonElement>(null),
@@ -669,15 +680,38 @@ export function SaarRequests({
       setError(failure(caught, 'The SAAR request could not be cancelled.'));
       return false;
     }
-    // An In Progress user never outlives its request: it is removed, kept as Disabled, deleted, or given a new request.
-    const target = saarCancelUser(request, users, system.id),
-      withUser = target
-        ? cancelSaarRequestUser(requests, ended, target, choice, {
-            now: today.toISOString(),
-            actor,
-            newRequestId: newId()
-          })
-        : undefined;
+    // An In Progress user never outlives its request: a record that existed before returns to Active; one the request
+    // created is removed, kept as Disabled, deleted, or given a new request.
+    const target = saarCancelUser(request, users, system.id);
+    // Deleting a record is confirmed the way Delete User confirms it.
+    if (
+      target &&
+      !target.adopted &&
+      target.documents &&
+      choice === 'delete' &&
+      !(await requestConfirmation({
+        title: `Delete ${target.user.last}, ${target.user.first}?`,
+        summary:
+          'The SAAR request is cancelled and the User Directory record is removed now. Its documents move to the organization Archive at the next Commit. Reversal requires restoration from a verified backup.',
+        items: [
+          `Organization: ${target.user.organization}`,
+          `Roles: ${target.user.roles.join(', ') || 'None'}`,
+          `Associated documents: ${target.documents}`,
+          `Justification: SAAR request cancelled: ${ended.endReason ?? ''}`,
+          'SAARs are kept permanently; other located documents move to the organization Archive.'
+        ],
+        confirmLabel: 'Delete User',
+        danger: true
+      }))
+    )
+      return false;
+    const withUser = target
+      ? cancelSaarRequestUser(requests, ended, target, choice, {
+          now: today.toISOString(),
+          actor,
+          newRequestId: newId()
+        })
+      : undefined;
     const saved = await save(
       withUser?.requests ?? requests.map(item => (item.id === ended.id ? ended : item)),
       `SAAR REQUEST CANCELLED: ${saarRequestLabel(ended)}; ${ended.endReason}${withUser?.audit ?? ''}`,
@@ -1098,7 +1132,7 @@ export function SaarRequests({
               Cancel
             </button>
             <button type="submit" className="primary" disabled={busy || problems.length > 0}>
-              {busy ? 'Saving…' : adoptOffer ? 'Use This Record and Start' : 'Start Request'}
+              {busy ? 'Saving…' : offerStands ? 'Use This Record and Start' : 'Start Request'}
             </button>
           </div>
         </form>

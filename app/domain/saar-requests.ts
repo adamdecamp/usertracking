@@ -1,6 +1,7 @@
 import type {OrganizationContact} from './organization-contacts.ts';
 import {saarStageKeys, type SaarStageKey} from './saar-stages.ts';
 import {saarTemplateIdPattern} from './saar-templates.ts';
+import {normalizePrivilegedTypes} from '../privileged-type-utils.ts';
 
 /**
  * Manifest v11: SAAR (DD 2875) requests in progress, kept on the system record so they travel with the system's
@@ -291,7 +292,7 @@ export function newSaarRequestProblems(request: NewSaarRequest): string[] {
     problems.push('Choose the organization.');
   if (!email(oneLine(person.email))) problems.push('Enter the official email address.');
   if (!designations.includes(person.designation)) problems.push('Choose MIL, CIV or CTR.');
-  if (request.accountType === 'Privileged' && !request.privilegedTypes.length)
+  if (request.accountType === 'Privileged' && !normalizePrivilegedTypes(request.privilegedTypes).length)
     problems.push('Choose at least one privileged account type.');
   if (
     request.delegatedTo &&
@@ -329,8 +330,8 @@ export function createSaarRequest(
       designation: person.designation
     },
     accountType: input.accountType,
-    privilegedTypes:
-      input.accountType === 'Privileged' ? [...new Set(input.privilegedTypes.map(oneLine).filter(Boolean))] : [],
+    // Spelled as the user record spells them (DEV, S-DTA), so the request and its record agree.
+    privilegedTypes: input.accountType === 'Privileged' ? normalizePrivilegedTypes(input.privilegedTypes) : [],
     justification: input.justification.replace(/\r\n?/g, '\n').trim(),
     ...(input.delegatedTo
       ? {

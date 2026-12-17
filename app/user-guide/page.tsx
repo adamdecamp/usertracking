@@ -503,17 +503,21 @@ export default function Guide() {
             <b>Add User and File SAAR</b> for a request with no user record. It opens the user record, including an In
             Progress one (or Add User), with the SAAR already chosen; saving returns to SAAR Requests and closes the
             request. <b>Close Out</b> closes a request whose SAAR was filed another way. Closing makes an In Progress
-            user Active: compliance and compliance history start then. Once a request is closed or cancelled, the copies
+            user Active: compliance and compliance history start then (a record linked with <b>Use This Record</b>{' '}
+            existed before the request, so its history continues). Once a request is closed or cancelled, the copies
             RAPTOR kept while it was in progress are removed from <code>System\SAAR In Progress</code> by the next
             Commit after it ends (copies added in the last hour wait for a later Commit); the filed SAAR is the record.{' '}
             <b>Cancel Request</b>, at the bottom of a request, asks for a reason first; a cancelled request cannot be
             reopened.
           </li>
           <li>
-            <b>Cancel with an In Progress user record.</b> An In Progress user record with no documents is removed with
-            the request. One that holds documents offers <b>Keep as Disabled</b> (the default: the record is disabled
-            and its documents move to the organization Archive at the next Commit), <b>Delete the user record</b> (as
-            Delete User does), or <b>Keep it and start a new request</b> (a new request for the same person waits on the
+            <b>Cancel with an In Progress user record.</b> A record linked with <b>Use This Record</b> existed before
+            the request: cancelling returns it to Active with the blank Official Email it had before, and nothing is
+            removed, disabled or archived. An In Progress user record the request created with no documents is removed
+            with the request. One that holds documents offers <b>Keep as Disabled</b> (the default: the record is
+            disabled and its documents move to the organization Archive at the next Commit),{' '}
+            <b>Delete the user record</b> (as Delete User does, after the same confirmation; reversal requires a
+            verified backup), or <b>Keep it and start a new request</b> (a new request for the same person waits on the
             requester&apos;s signature).
           </li>
           <li>

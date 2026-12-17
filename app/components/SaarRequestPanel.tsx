@@ -87,7 +87,7 @@ export type SaarRequestPanelProps = {
    */
   adoption?: ReturnType<typeof saarRequestAdoption>;
   onAdopt: (identity: SaarStartIdentity) => void;
-  /** The In Progress user record the cancel acts on, if the request has one. */
+  /** The In Progress user record the cancel acts on, if the request has one, and whether it existed before the request. */
   cancelUser?: ReturnType<typeof saarCancelUser>;
   /** Cancels the request with the reason and what happens to its In Progress user record; resolves to whether it was saved. */
   onCancel: (reason: string, choice: SaarCancelChoice) => Promise<boolean>;
@@ -661,7 +661,9 @@ export function SaarRequestPanel({
                 <code>System\SAAR In Progress</code>.
               </p>
               {cancelUser &&
-                (cancelUser.documents ? (
+                (cancelUser.adopted ? (
+                  <p className="hint">The user record existed before this request and returns to Active.</p>
+                ) : cancelUser.documents ? (
                   <label>
                     <small>
                       The In Progress user record holds {cancelUser.documents} document
@@ -701,7 +703,7 @@ export function SaarRequestPanel({
                   disabled={off || !cancelling.trim()}
                   onClick={() => void confirmCancel()}
                 >
-                  {cancelChoice === 'delete' && cancelUser?.documents
+                  {cancelChoice === 'delete' && cancelUser?.documents && !cancelUser.adopted
                     ? 'Cancel Request and Delete User'
                     : 'Cancel Request'}
                 </button>

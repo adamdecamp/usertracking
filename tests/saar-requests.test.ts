@@ -45,7 +45,7 @@ test('starting a SAAR request cleans its fields and waits on the requester', () 
       designation: 'CIV'
     },
     accountType: 'Privileged',
-    privilegedTypes: ['Admin', 'CM'],
+    privilegedTypes: ['ADMIN', 'CM'], // spelled as the user record spells them
     justification: 'Needs admin access\nfor the lab.',
     stage: 'requester',
     stageSince: context.now,
@@ -234,7 +234,7 @@ test('User Administration lists SAAR Requests for everyone; only Full Access see
   );
   assert.match(
     page,
-    /async function saveSaarRequests\(systemId:string,requests:SaarRequest\[\],audit:string,deferred\?:string\[\],patch\?:SaarUserPatch\)\{[\s\S]*?await writeSystemManifest\(root,systemId,nextSystems,patched\.users\);setSystems\(nextSystems\);[\s\S]*?const lines=\[audit,\.\.\.\(patch\?\.auditAfter\?\[patch\.auditAfter\]:\[\]\)\];if\(deferred\)deferred\.push\(\.\.\.lines\);else for\(const line of lines\)warnAuditFailure\(await appendAudit\(line,systemId\)\)/
+    /async function saveSaarRequests\(systemId:string,requests:SaarRequest\[\],audit:string,deferred\?:string\[\],patch\?:SaarUserPatch\)\{[\s\S]*?await writeSystemManifest\(root,systemId,nextSystems,patched\.users\);(?:\/\/[^\n]*\n)?latestUsers\.current=patched\.users;setSystems\(nextSystems\);[\s\S]*?const lines=\[audit,\.\.\.\(patch\?\.auditAfter\?\[patch\.auditAfter\]:\[\]\)\];if\(deferred\)deferred\.push\(\.\.\.lines\);else for\(const line of lines\)warnAuditFailure\(await appendAudit\(line,systemId\)\)/
   );
 });
 
