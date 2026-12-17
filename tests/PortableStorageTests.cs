@@ -11,7 +11,7 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 
-internal static class PortableStorageTests
+internal static partial class PortableStorageTests
 {
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 100 * 1024 * 1024 };
 
@@ -6919,6 +6919,7 @@ internal static class PortableStorageTests
         RunPublicationRecovery(Path.GetDirectoryName(root));
         RunSingleSystemMappingCache(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
+        RunNewSaarsFolder(Path.GetDirectoryName(root));
         string compatibilityRoot = Path.Combine(root, "write-compatibility"),
             compatibilityCache = Path.Combine(root, "write-compatibility-mappings.json");
         Directory.CreateDirectory(compatibilityRoot);

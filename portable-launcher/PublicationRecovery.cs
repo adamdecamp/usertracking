@@ -243,6 +243,7 @@ internal sealed partial class PortableStorage
                 if (
                     IsReworkStorageDirectory(name)
                     || IsCompleteStorageDirectory(name)
+                    || IsNewSaarsDirectory(name)
                     || String.Equals(folder.Path, incoming, StringComparison.OrdinalIgnoreCase)
                 )
                     continue;
@@ -440,7 +441,7 @@ internal sealed partial class PortableStorage
                     break;
                 if (entry.IsDirectory)
                 {
-                    if (!entry.IsReparsePoint)
+                    if (!entry.IsReparsePoint && !IsNewSaarsDirectory(Path.GetFileName(entry.Path)))
                         queue.Enqueue(entry.Path);
                     continue;
                 }
@@ -770,7 +771,8 @@ internal sealed partial class PortableStorage
             )
             {
                 string name = Path.GetFileName(directory);
-                if (IsReworkStorageDirectory(name) || IsCompleteStorageDirectory(name))
+                // A SAAR waiting in New SAARs is never published as evidence.
+                if (IsReworkStorageDirectory(name) || IsCompleteStorageDirectory(name) || IsNewSaarsDirectory(name))
                     continue;
                 string candidate = Path.Combine(directory, filename);
                 if (File.Exists(candidate) && !candidates.Contains(candidate, StringComparer.OrdinalIgnoreCase))

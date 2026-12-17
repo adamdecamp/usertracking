@@ -52,7 +52,9 @@ internal sealed partial class PortableStorage
             liveParts != null
             && live.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
             && File.Exists(live)
-            && !liveParts.Take(liveParts.Length - 1).Any(IsCompleteStorageDirectory)
+            && !liveParts
+                .Take(liveParts.Length - 1)
+                .Any(part => IsCompleteStorageDirectory(part) || IsNewSaarsDirectory(part))
         )
         {
             root = liveRoot;

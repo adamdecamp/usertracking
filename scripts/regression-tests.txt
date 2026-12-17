@@ -230,3 +230,4 @@ tests/sync-saar-account.test.ts
 tests/sync-committed-namesake.test.ts
 tests/local-first-share-touch.test.ts
 tests/full-access-watch.test.ts
+tests/new-saars-folder.test.ts
