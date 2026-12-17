@@ -27,7 +27,10 @@ const record = {
 };
 
 test('Edit User Information takes a one-letter Middle Initial, as Add User and SAAR import do', () => {
-  assert.match(modal, /<label>Middle Initial<input maxLength=\{1\} value=\{identityDraft\.middle\}/);
+  assert.match(
+    modal,
+    /<label>Middle Initial<input maxLength=\{1\} disabled=\{inProgress\} value=\{identityDraft\.middle\}/
+  );
   assert.match(
     page,
     /middle=oneLine\(input\.middle\)\.slice\(0,10\)/,

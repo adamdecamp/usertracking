@@ -4,7 +4,17 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {readSaarTemplates, type SaarFormRequest} from '../application/saar-form-setup';
 import {rememberSaarTemplateNames} from '../application/saar-template-names';
 import {ingestedSaarCandidates, linkIngestedSaars, saarRequestUser} from '../application/saar-ingest-link';
-import {readReceivedSaar, startFromReceivedSaar, type ReceivedSaar} from '../application/saar-received';
+import {adoptOfferText, readReceivedSaar, startFromReceivedSaar, type ReceivedSaar} from '../application/saar-received';
+import {
+  cancelSaarRequestUser,
+  linkStartedSaarRequest,
+  saarCancelUser,
+  saarRequestAdoption,
+  saarStartIdentity,
+  type SaarCancelChoice,
+  type SaarStartIdentity,
+  type SaarUserPatch
+} from '../application/saar-in-progress-lifecycle';
 import {
   closeSaarRequest,
   completedSaarCopy,
@@ -51,6 +61,7 @@ import {saarTemplateProblemText, type SaarTemplateSet} from '../domain/saar-temp
 import type {SystemRecord, UserRecord} from '../domain/tracker-models';
 import {DialogMessage, type DialogMessageState} from './DialogMessage';
 import {useMarkSaved} from './AccessibleModal';
+import {requestConfirmation} from './ConfirmationCenter';
 
 const failure = (caught: unknown, fallback: string) => (caught instanceof Error ? caught.message : fallback);
 const designations: SaarDesignationCode[] = ['MIL', 'CIV', 'CTR'];
@@ -71,9 +82,10 @@ export type SaarRequestsProps = {
   actor: string;
   /**
    * Saves the system's whole request list and records the audit line. With deferred, the save stays local and the
-   * audit line goes into deferred, for onAuditBatch to write with the rest of a batch.
+   * audit line goes into deferred, for onAuditBatch to write with the rest of a batch. A user change (an In Progress
+   * record created, made Active, disabled or removed) is saved in the same write, applied to the latest records.
    */
-  onSave: (requests: SaarRequest[], audit: string, deferred?: string[]) => Promise<void>;
+  onSave: (requests: SaarRequest[], audit: string, deferred?: string[], patch?: SaarUserPatch) => Promise<void>;
   /** Writes the audit lines a batch gathered, in one write. */
   onAuditBatch: (lines: string[]) => Promise<void>;
   now?: (() => Date) | undefined;
@@ -199,6 +211,8 @@ export function SaarRequests({
     [showEnded, setShowEnded] = useState(false),
     [draft, setDraft] = useState<NewSaarRequest>(),
     [privilegedText, setPrivilegedText] = useState(''),
+    // The Active record with no Official Email the operator was offered; the next Start links it.
+    [adoptOffer, setAdoptOffer] = useState<string>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [message, setMessage] = useState('');
@@ -259,6 +273,16 @@ export function SaarRequests({
           : []
     },
     problems = candidate ? newSaarRequestProblems(candidate) : [];
+  // The offer stands only while the draft still names that record: an edit that makes it a new person drops the label.
+  const offerStands = (() => {
+    if (!adoptOffer || !candidate) return false;
+    try {
+      const identity = saarStartIdentity(candidate, users, system.id);
+      return identity.kind === 'adopt' && identity.user.id === adoptOffer;
+    } catch {
+      return false;
+    }
+  })();
   const startForm = useRef<HTMLFormElement>(null),
     startButton = useRef<HTMLButtonElement>(null),
     receivedButton = useRef<HTMLButtonElement>(null),
@@ -470,6 +494,8 @@ export function SaarRequests({
           newId,
           now: () => now().toISOString(),
           actor,
+          users,
+          systemId: system.id,
           saves: batchSaves
         });
         const started = result.outcomes.filter(item => item.started).length;
@@ -493,15 +519,16 @@ export function SaarRequests({
   const closeDraft = () => {
     markSaved(startForm.current);
     setDraft(undefined);
+    setAdoptOffer(undefined);
     setReceived(undefined);
     setPrivilegedText('');
   };
   const linkedOnOpen = useRef(false);
-  const save = async (next: SaarRequest[], audit: string, done: string) => {
+  const save = async (next: SaarRequest[], audit: string, done: string, patch?: SaarUserPatch) => {
     setBusy(true);
     clearResult();
     try {
-      await onSave(next, audit);
+      await onSave(next, audit, undefined, patch);
       setMessage(done);
       return true;
     } catch (caught) {
@@ -511,8 +538,28 @@ export function SaarRequests({
       setBusy(false);
     }
   };
+  // The identity check runs before anything is stored. An Active record with no Official Email and the same name and
+  // organization is offered once: the next Start uses it.
+  const startIdentity = (): SaarStartIdentity | undefined => {
+    if (!candidate) return;
+    try {
+      const identity = saarStartIdentity(candidate, users, system.id);
+      if (identity.kind === 'adopt' && adoptOffer !== identity.user.id) {
+        setAdoptOffer(identity.user.id);
+        setError(adoptOfferText(identity.user));
+        return;
+      }
+      return identity;
+    } catch (caught) {
+      setError(failure(caught, 'The SAAR request could not be started.'));
+      return;
+    }
+  };
   const start = async () => {
     if (!candidate) return;
+    setError('');
+    const identity = startIdentity();
+    if (!identity) return;
     if (received) {
       if (!send || !templates) return;
       setBusy(true);
@@ -522,9 +569,13 @@ export function SaarRequests({
           id: newId(),
           now: today.toISOString(),
           actor,
-          filename: received.filename
+          filename: received.filename,
+          users,
+          systemId: system.id,
+          userId: newId(),
+          adopt: identity.kind === 'adopt'
         });
-        await onSave([...requests, result.request], result.audit);
+        await onSave([...requests, result.request], result.audit, undefined, result.patch);
         setMessage(result.message);
         closeDraft();
         setSelectedId(result.request.id);
@@ -535,9 +586,16 @@ export function SaarRequests({
       }
       return;
     }
-    let request: SaarRequest;
+    let request: SaarRequest, linked: ReturnType<typeof linkStartedSaarRequest>;
     try {
-      request = createSaarRequest(candidate, {id: newId(), now: today.toISOString(), actor});
+      linked = linkStartedSaarRequest(
+        createSaarRequest(candidate, {id: newId(), now: today.toISOString(), actor}),
+        identity,
+        users,
+        system.id,
+        {userId: newId(), now: today.toISOString(), actor}
+      );
+      request = linked.request;
     } catch (caught) {
       setError(failure(caught, 'The SAAR request is incomplete.'));
       return;
@@ -550,8 +608,9 @@ export function SaarRequests({
     if (
       await save(
         [...requests, request],
-        `SAAR REQUEST STARTED: ${saarRequestLabel(request)}; ${request.person.designation}; ${access}; account ${creator}${request.userId ? '' : '; new person'}`,
-        `Started the SAAR request for ${saarRequestLabel(request)}. Next: the requester's signature.`
+        `SAAR REQUEST STARTED: ${saarRequestLabel(request)}; ${request.person.designation}; ${access}; account ${creator}${linked.audit}`,
+        `Started the SAAR request for ${saarRequestLabel(request)}. Next: the requester's signature.${linked.message}`,
+        linked.patch
       )
     ) {
       closeDraft();
@@ -577,7 +636,8 @@ export function SaarRequests({
       await save(
         requests.map(item => (item.id === request.id ? result.request : item)),
         onFiling ? `${result.audit}; closed when the completed SAAR was filed` : result.audit,
-        result.message
+        result.message,
+        result.patch
       )
     )
       leaveRequest(request.id);
@@ -611,7 +671,7 @@ export function SaarRequests({
       setBusy(false);
     }
   };
-  const cancel = async (request: SaarRequest, reason: string) => {
+  const cancel = async (request: SaarRequest, reason: string, choice: SaarCancelChoice) => {
     let ended: SaarRequest;
     try {
       ended = cancelSaarRequest(request, {now: today.toISOString(), actor, reason});
@@ -620,13 +680,67 @@ export function SaarRequests({
       setError(failure(caught, 'The SAAR request could not be cancelled.'));
       return false;
     }
+    // An In Progress user never outlives its request: a record that existed before returns to Active; one the request
+    // created is removed, kept as Disabled, deleted, or given a new request.
+    const target = saarCancelUser(request, users, system.id);
+    // Deleting a record is confirmed the way Delete User confirms it.
+    if (
+      target &&
+      !target.adopted &&
+      target.documents &&
+      choice === 'delete' &&
+      !(await requestConfirmation({
+        title: `Delete ${target.user.last}, ${target.user.first}?`,
+        summary:
+          'The SAAR request is cancelled and the User Directory record is removed now. Its documents move to the organization Archive at the next Commit. Reversal requires restoration from a verified backup.',
+        items: [
+          `Organization: ${target.user.organization}`,
+          `Roles: ${target.user.roles.join(', ') || 'None'}`,
+          `Associated documents: ${target.documents}`,
+          `Justification: SAAR request cancelled: ${ended.endReason ?? ''}`,
+          'SAARs are kept permanently; other located documents move to the organization Archive.'
+        ],
+        confirmLabel: 'Delete User',
+        danger: true
+      }))
+    )
+      return false;
+    const withUser = target
+      ? cancelSaarRequestUser(requests, ended, target, choice, {
+          now: today.toISOString(),
+          actor,
+          newRequestId: newId()
+        })
+      : undefined;
     const saved = await save(
-      requests.map(item => (item.id === ended.id ? ended : item)),
-      `SAAR REQUEST CANCELLED: ${saarRequestLabel(ended)}; ${ended.endReason}`,
-      `Cancelled the SAAR request for ${saarRequestLabel(ended)}.`
+      withUser?.requests ?? requests.map(item => (item.id === ended.id ? ended : item)),
+      `SAAR REQUEST CANCELLED: ${saarRequestLabel(ended)}; ${ended.endReason}${withUser?.audit ?? ''}`,
+      `Cancelled the SAAR request for ${saarRequestLabel(ended)}.${withUser?.message ?? ''}`,
+      withUser?.patch
     );
     if (saved) leaveRequest(request.id);
     return saved;
+  };
+  // The one-time link for an open request started before In Progress users existed.
+  const adopt = async (request: SaarRequest, identity: SaarStartIdentity) => {
+    let linked: ReturnType<typeof linkStartedSaarRequest>;
+    try {
+      linked = linkStartedSaarRequest(request, identity, users, system.id, {
+        userId: newId(),
+        now: today.toISOString(),
+        actor
+      });
+    } catch (caught) {
+      clearResult();
+      setError(failure(caught, 'No user record could be linked.'));
+      return;
+    }
+    await save(
+      requests.map(item => (item.id === request.id ? linked.request : item)),
+      `SAAR REQUEST IN PROGRESS USER: ${saarRequestLabel(request)}${linked.audit.replace('; new person', '')} for the open request`,
+      `Linked the SAAR request for ${saarRequestLabel(request)} to a user record.${linked.message}`,
+      linked.patch
+    );
   };
   const accountCreation = useSaarAccountCreation({
     requests,
@@ -788,7 +902,7 @@ export function SaarRequests({
                 value={draft.userId ?? ''}
                 onChange={event => chooseUser(event.target.value)}
               >
-                <option value="">New person (no user record)</option>
+                <option value="">New person (no user record yet)</option>
                 {active.map(user => {
                   const label = `${user.last}, ${user.first} (${user.organization})`,
                     twin = active.some(
@@ -1018,7 +1132,7 @@ export function SaarRequests({
               Cancel
             </button>
             <button type="submit" className="primary" disabled={busy || problems.length > 0}>
-              {busy ? 'Saving…' : 'Start Request'}
+              {busy ? 'Saving…' : offerStands ? 'Use This Record and Start' : 'Start Request'}
             </button>
           </div>
         </form>
@@ -1161,7 +1275,14 @@ export function SaarRequests({
                   }
                   onCloseOut={() => void closeOut(selected)}
                   onFile={onFileCompletedSaar ? () => void fileCompleted(selected) : undefined}
-                  onCancel={reason => cancel(selected, reason)}
+                  adoption={
+                    saarRequestUser(selected, users, system.id)
+                      ? undefined
+                      : saarRequestAdoption(selected, users, system.id)
+                  }
+                  onAdopt={identity => void adopt(selected, identity)}
+                  cancelUser={saarCancelUser(selected, users, system.id)}
+                  onCancel={(reason, choice) => cancel(selected, reason, choice)}
                 />
               ) : (
                 <div className="saar-overview">

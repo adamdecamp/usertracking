@@ -43,9 +43,12 @@ test('the SAAR buttons say what they do with one signed PDF, and the old names a
 test('the messages say what happened and what comes next, without promising more than the code does', () => {
   assert.match(
     list,
-    /`Started the SAAR request for \$\{saarRequestLabel\(request\)\}\. Next: the requester's signature\.`/
+    /`Started the SAAR request for \$\{saarRequestLabel\(request\)\}\. Next: the requester's signature\.\$\{linked\.message\}`/
   );
-  assert.match(list, /`Cancelled the SAAR request for \$\{saarRequestLabel\(ended\)\}\.`/);
+  assert.match(
+    list,
+    /`Cancelled the SAAR request for \$\{saarRequestLabel\(ended\)\}\.\$\{withUser\?\.message\?\?''\}`/
+  );
   assert.match(list, /'File the completed SAAR on the user record first\.'/);
   // A batch shows its successes in green and its failures in red: none added or started is only an error.
   assert.match(

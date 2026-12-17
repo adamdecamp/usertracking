@@ -311,6 +311,14 @@ import type {
 } from './tracker-workflow-types';
 
 import {formatDeleteUserCompletionAudit} from './application/user-deletion-service';
+import {
+  applySaarUserPatch,
+  deletedUserMove,
+  inProgressDeleteRefusal,
+  inProgressIdentityLocked,
+  withSaarUserPatch,
+  type SaarUserPatch
+} from './application/saar-in-progress-lifecycle';
 import {droppedMappingsNotice, readOnlyRecoveryFor, type ReadOnlyRecovery} from './application/read-only-recovery';
 import {isOfflineSnapshotSystem, offlineSnapshotRecords} from './application/offline-snapshot';
 import {userInformationEditNotice} from './application/user-information-edit';
@@ -593,6 +601,8 @@ export default function Home() {
   }, []);
   const [systems, setSystems] = useState<SystemRecord[]>(starterSystems),
     [users, setUsers] = useState<UserRecord[]>(starterUsers),
+    // The records as last rendered, for saves that finish after an await (SAAR request user changes).
+    latestUsers = useRef(users),
     [recognitionAliases, setRecognitionAliases] = useState<RecognitionAlias[]>([]),
     [selected, setSelected] = useState(''),
     [query, setQuery] = useState(''),
@@ -1369,6 +1379,9 @@ export default function Home() {
       );
     } catch {}
   }, []);
+  useLayoutEffect(() => {
+    latestUsers.current = users;
+  }, [users]);
   useLayoutEffect(() => {
     try {
       if (localStorage.getItem('isut-theme') === 'dark') document.querySelector('main.app')?.classList.add('dark');
@@ -4499,7 +4512,7 @@ export default function Home() {
           sourceIdentityCounts.get(key) !== 1 ||
           (email && sourceEmailCounts.get(email) !== 1) ||
           !selected ||
-          !shouldDisableUserFromSaarState(user.disabled, state)
+          !shouldDisableUserFromSaarState(user, state)
         )
           return user;
         disabledStatusUpdates.push({
@@ -6274,9 +6287,16 @@ export default function Home() {
   }
   /**
    * Saves a system's SAAR requests (manifest v11) locally and audits the change. A batch passes deferred: the audit
-   * line then goes there, and the batch writes all of its lines with auditSaarBatch.
+   * line then goes there, and the batch writes all of its lines with auditSaarBatch. A user change saved with them
+   * (manifest v14 In Progress lifecycle) is applied to the latest records in the same local write.
    */
-  async function saveSaarRequests(systemId: string, requests: SaarRequest[], audit: string, deferred?: string[]) {
+  async function saveSaarRequests(
+    systemId: string,
+    requests: SaarRequest[],
+    audit: string,
+    deferred?: string[],
+    patch?: SaarUserPatch
+  ) {
     const root = rootFor(systemId),
       previous = systems.find(item => item.id === systemId);
     if (!root || !previous) throw new Error('The system folder is not mapped.');
@@ -6288,11 +6308,24 @@ export default function Home() {
     else delete updated.saarRequests;
     if (kept.removed)
       audit += `; removed the ${kept.removed} SAAR request${kept.removed === 1 ? '' : 's'} that ended longest ago to stay within ${saarRequestLimit}`;
-    const nextSystems = systems.map(item => (item.id === systemId ? updated : item));
-    await writeSystemManifest(root, systemId, nextSystems, users);
+    const patched = withSaarUserPatch(updated, latestUsers.current, patch),
+      nextSystems = systems.map(item => (item.id === systemId ? patched.system : item));
+    if (patch?.auditBefore && !(await appendAudit(patch.auditBefore, systemId)))
+      throw new Error('The tamper-evident audit log could not record the deletion request. Nothing was changed.');
+    await writeSystemManifest(root, systemId, nextSystems, patched.users);
+    // The next save in the same batch builds on what was just written, before React renders it.
+    latestUsers.current = patched.users;
     setSystems(nextSystems);
-    if (deferred) deferred.push(audit);
-    else warnAuditFailure(await appendAudit(audit, systemId));
+    if (patch) setUsers(current => applySaarUserPatch(current, patch));
+    if (patch?.remove) {
+      setActiveUser(current => (current?.id === patch.remove ? null : current));
+      pendingSyncBySystem.current.delete(systemId);
+      if (pendingSync?.systemId === systemId) setPendingSync(null);
+    }
+    // A user deletion's completion line follows the request's own line, in the batch when there is one.
+    const lines = [audit, ...(patch?.auditAfter ? [patch.auditAfter] : [])];
+    if (deferred) deferred.push(...lines);
+    else for (const line of lines) warnAuditFailure(await appendAudit(line, systemId));
   }
   async function auditSaarBatch(systemId: string, lines: string[]) {
     if (lines.length) warnAuditFailure(await appendAudits(lines, systemId));
@@ -6637,6 +6670,11 @@ export default function Home() {
       throw new InputError(
         'Re-enable a disabled user before changing the name or Organization. Official Email, Middle Initial, and affiliations can still be corrected.'
       );
+    if (
+      isInProgressUser(previous) &&
+      (identityChanged || previous.middle !== middle || previous.email !== emailResult.email)
+    )
+      throw new InputError(inProgressIdentityLocked);
     const conflictSummary = userInformationEditConflicts(
       previous,
       {last, first, organization, email: emailResult.email},
@@ -6732,23 +6770,11 @@ export default function Home() {
     }
   }
   async function deleteUserRecord(user: UserRecord, justification: string) {
-    const root = rootFor(user.systemId);
+    const root = rootFor(user.systemId),
+      refusal = inProgressDeleteRefusal(user, systems.find(item => item.id === user.systemId)?.saarRequests ?? []);
     if (!root) throw new Error('The system folder is not mapped.');
-    const move = newPendingEvidenceMove('archive-deleted-user', user, currentActor(), {
-        user: {
-          id: user.id,
-          last: user.last,
-          first: user.first,
-          organization: user.organization,
-          disabled: user.disabled,
-          artifacts: user.artifacts.map(({kind, filename, path, sha256}) => ({
-            kind,
-            filename,
-            ...(path ? {path} : {}),
-            ...(sha256 ? {sha256} : {})
-          }))
-        }
-      }),
+    if (refusal) throw new Error(refusal);
+    const move = deletedUserMove(user, currentActor()),
       nextUsers = users.filter(item => item.id !== user.id),
       nextSystems = systems.map(item =>
         item.id === user.systemId
@@ -8240,7 +8266,9 @@ export default function Home() {
                     await (await portableFile({kind: 'portable', systemId: system.id, path, name})).arrayBuffer()
                   )
                 }
-                onSave={(requests, audit, deferred) => saveSaarRequests(system.id, requests, audit, deferred)}
+                onSave={(requests, audit, deferred, patch) =>
+                  saveSaarRequests(system.id, requests, audit, deferred, patch)
+                }
                 onAuditBatch={lines => auditSaarBatch(system.id, lines)}
                 closeAfterFiling={closeAfterFiling}
                 onCloseAfterFilingUsed={() => setCloseAfterFiling(undefined)}

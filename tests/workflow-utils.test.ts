@@ -560,9 +560,9 @@ test('uses the newest dated SAAR as the mutually exclusive active or disabled ac
     date: new Date('2026-08-27T00:00:00.000Z'),
     disabled: true
   });
-  assert.equal(shouldDisableUserFromSaarState(false, activeState), false);
-  assert.equal(shouldDisableUserFromSaarState(false, disabledState), true);
-  assert.equal(shouldDisableUserFromSaarState(true, activeState), false);
+  assert.equal(shouldDisableUserFromSaarState({disabled: false}, activeState), false);
+  assert.equal(shouldDisableUserFromSaarState({disabled: false}, disabledState), true);
+  assert.equal(shouldDisableUserFromSaarState({disabled: true}, activeState), false);
   assert.equal(newestSaarAccountState(['Brown_Jacob_(GDMS)_User_Agreement_28AUG2026.pdf.zip']), undefined);
 });
 

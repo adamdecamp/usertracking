@@ -3,6 +3,12 @@
 import {useEffect, useRef, useState, type Ref} from 'react';
 import type {AccountCreationBatch} from '../application/saar-batch-send';
 import type {SaarFormRequest} from '../application/saar-form-setup';
+import type {
+  SaarCancelChoice,
+  saarCancelUser,
+  SaarStartIdentity,
+  saarRequestAdoption
+} from '../application/saar-in-progress-lifecycle';
 import type {SaarNextStep} from '../application/saar-next-step';
 import {
   assertNotOlderCopy,
@@ -39,6 +45,7 @@ import {
 } from '../domain/saar-templates';
 
 const failure = (caught: unknown, fallback: string) => (caught instanceof Error ? caught.message : fallback);
+const cancelChoices: readonly SaarCancelChoice[] = ['disable', 'delete', 'restart'];
 const saars = (count: number) => `${count} SAAR${count === 1 ? '' : 's'}`;
 
 /** The person's name without the Organization, which the panel shows on its own line. */
@@ -74,8 +81,16 @@ export type SaarRequestPanelProps = {
   onCloseOut: () => void;
   /** Opens the user record (or Add User) with the completed SAAR; absent outside the portable launcher. */
   onFile?: (() => void) | undefined;
-  /** Cancels the request with the reason; resolves to whether it was saved. */
-  onCancel: (reason: string) => Promise<boolean>;
+  /**
+   * The one-time link for an open request started before In Progress users existed and with no user record:
+   * Create In Progress User, Use This Record, or why neither is possible.
+   */
+  adoption?: ReturnType<typeof saarRequestAdoption>;
+  onAdopt: (identity: SaarStartIdentity) => void;
+  /** The In Progress user record the cancel acts on, if the request has one, and whether it existed before the request. */
+  cancelUser?: ReturnType<typeof saarCancelUser>;
+  /** Cancels the request with the reason and what happens to its In Progress user record; resolves to whether it was saved. */
+  onCancel: (reason: string, choice: SaarCancelChoice) => Promise<boolean>;
 };
 
 /**
@@ -104,6 +119,9 @@ export function SaarRequestPanel({
   onChange,
   onCloseOut,
   onFile,
+  adoption,
+  onAdopt,
+  cancelUser,
   onCancel
 }: SaarRequestPanelProps) {
   const waiting: SaarStageKey = request.stage === 'complete' ? 'accountCreated' : request.stage;
@@ -118,7 +136,8 @@ export function SaarRequestPanel({
     // Which button is working, so only that one says so.
     [busy, setBusy] = useState<'' | 'draft' | 'other' | 'batch' | 'copy' | 'view'>(''),
     [message, showMessage] = useDialogMessage(),
-    [cancelling, setCancelling] = useState<string>();
+    [cancelling, setCancelling] = useState<string>(),
+    [cancelChoice, setCancelChoice] = useState<SaarCancelChoice>('disable');
   const [seenStage, setSeenStage] = useState(request.stage);
   if (seenStage !== request.stage) {
     setSeenStage(request.stage);
@@ -270,7 +289,7 @@ export function SaarRequestPanel({
   };
   const confirmCancel = async () => {
     if (cancelling === undefined) return;
-    if (await onCancel(cancelling)) {
+    if (await onCancel(cancelling, cancelChoice)) {
       markSaved(cancelRow.current);
       setCancelling(undefined);
     }
@@ -477,6 +496,21 @@ export function SaarRequestPanel({
         {request.person.organization} · {request.person.email} · {request.person.designation}
         {request.userId ? '' : ' · New person (no user record)'}
       </p>
+      {adoption &&
+        ('problem' in adoption ? (
+          <p className="hint">{adoption.problem}</p>
+        ) : (
+          <div className="directory-actions">
+            <button
+              type="button"
+              disabled={off}
+              title="Links this request to a user record so documents can be filed while the account is created"
+              onClick={() => onAdopt(adoption.identity)}
+            >
+              {adoption.label}
+            </button>
+          </div>
+        ))}
       <p className="hint">
         {request.accountType}
         {request.privilegedTypes.length ? ` (${request.privilegedTypes.join(', ')})` : ''} · Account created by{' '}
@@ -612,6 +646,7 @@ export function SaarRequestPanel({
               onClick={() => {
                 markSaved(cancelRow.current);
                 setCancelling('');
+                setCancelChoice('disable');
               }}
             >
               Cancel Request…
@@ -625,6 +660,30 @@ export function SaarRequestPanel({
                 Cancelling ends the request; it cannot be reopened. Its in-progress copies are removed later from{' '}
                 <code>System\SAAR In Progress</code>.
               </p>
+              {cancelUser &&
+                (cancelUser.adopted ? (
+                  <p className="hint">The user record existed before this request and returns to Active.</p>
+                ) : cancelUser.documents ? (
+                  <label>
+                    <small>
+                      The In Progress user record holds {cancelUser.documents} document
+                      {cancelUser.documents === 1 ? '' : 's'}.
+                    </small>
+                    <select
+                      aria-label={`What happens to ${cancelUser.user.last}, ${cancelUser.user.first}'s In Progress user record`}
+                      value={cancelChoice}
+                      onChange={event =>
+                        setCancelChoice(cancelChoices.find(item => item === event.target.value) ?? 'disable')
+                      }
+                    >
+                      <option value="disable">Keep as Disabled</option>
+                      <option value="delete">Delete the user record</option>
+                      <option value="restart">Keep it and start a new request</option>
+                    </select>
+                  </label>
+                ) : (
+                  <p className="hint">The In Progress user record holds no documents and is removed.</p>
+                ))}
               <div className="directory-actions">
                 <input
                   ref={cancelReason}
@@ -644,7 +703,9 @@ export function SaarRequestPanel({
                   disabled={off || !cancelling.trim()}
                   onClick={() => void confirmCancel()}
                 >
-                  Cancel Request
+                  {cancelChoice === 'delete' && cancelUser?.documents && !cancelUser.adopted
+                    ? 'Cancel Request and Delete User'
+                    : 'Cancel Request'}
                 </button>
               </div>
             </div>

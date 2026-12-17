@@ -253,11 +253,11 @@ test('SAAR Requests batches save locally per row and write their audit lines onc
   assert.equal(component.match(/saves:batchSaves/g)?.length, 3, 'returns, received batch and filed SAAR links');
   assert.match(
     page,
-    /if\(deferred\)deferred\.push\(audit\);else warnAuditFailure\(await appendAudit\(audit,systemId\)\)\}/
+    /if\(deferred\)deferred\.push\(\.\.\.lines\);else for\(const line of lines\)warnAuditFailure\(await appendAudit\(line,systemId\)\)\}/
   );
   assert.match(page, /if\(lines\.length\)warnAuditFailure\(await appendAudits\(lines,systemId\)\)\}/);
   assert.match(
     page,
-    /onSave=\{\(requests,audit,deferred\)=>saveSaarRequests\(system\.id,requests,audit,deferred\)\} onAuditBatch=\{lines=>auditSaarBatch\(system\.id,lines\)\}/
+    /onSave=\{\(requests,audit,deferred,patch\)=>saveSaarRequests\(system\.id,requests,audit,deferred,patch\)\} onAuditBatch=\{lines=>auditSaarBatch\(system\.id,lines\)\}/
   );
 });

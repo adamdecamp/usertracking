@@ -273,7 +273,7 @@ test('UserModal: In Progress pill, no SAAR draft, and Open SAAR Requests in plac
     accessible,
     /<LeaveWindowContext\.Provider value=\{leaveWindow\}>\{children\}<\/LeaveWindowContext\.Provider>/
   );
-  assert.match(modal, /so Disable User is not offered\./);
+  assert.match(modal, /so Disable User is\s+not offered and Delete User is not available\./);
   const page = readPageSource();
   assert.match(
     page,

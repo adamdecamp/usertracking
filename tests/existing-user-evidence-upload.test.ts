@@ -108,9 +108,10 @@ test('delete-user archival tolerates evidence that was already moved or is missi
     /if\(result\.blockingErrors\.length\)retained\.push\(move\)/,
     'Only non-missing archive failures keep a deleted user’s archive request for the next commit.'
   );
+  assert.match(deleteFlow, /const move=deletedUserMove\(user,currentActor\(\)\)/);
   assert.match(
-    deleteFlow,
-    /newPendingEvidenceMove\('archive-deleted-user'/,
+    readSource(new URL('../app/application/saar-in-progress-lifecycle.ts', import.meta.url), 'utf8'),
+    /return newPendingEvidenceMove\('archive-deleted-user'/,
     'Deleting a user queues its file archive for Session Commit.'
   );
   assert.doesNotMatch(

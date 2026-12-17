@@ -11,6 +11,12 @@ import type {SaarTemplateSet} from '../domain/saar-templates.ts';
 import type {UserRecord} from '../domain/tracker-models.ts';
 import type {SaarFormRequest} from './saar-form-setup.ts';
 import {
+  linkStartedSaarRequest,
+  saarStartIdentity,
+  type SaarStartIdentity,
+  type SaarUserPatch
+} from './saar-in-progress-lifecycle.ts';
+import {
   assertNotOlderCopy,
   readSaarCopyForm,
   saarTemplateAudit,
@@ -88,18 +94,35 @@ export function receivedSaarFromForm(
   };
 }
 
-export type ReceivedStartResult = {request: SaarRequest; audit: string; message: string};
+export type ReceivedStartResult = {
+  request: SaarRequest;
+  /** The In Progress record (or the linked record with no Official Email) saved with the request. */
+  patch?: SaarUserPatch | undefined;
+  audit: string;
+  message: string;
+};
 
 /**
  * Starts a request from a received SAAR: records it, keeps the PDF as the request's first copy, and moves it straight to
  * the first unsigned stage, usually the Information Owner / PM. Refuses a second open request for the same person.
+ * The identity check runs first: a new person gets an In Progress record in the same save as the request, and an
+ * Active record with no Official Email is linked only when the operator chose "Use this record" (`adopt`).
  */
 export async function startFromReceivedSaar(
   send: SaarFormRequest,
   input: NewSaarRequest,
   received: ReceivedSaar,
   existing: readonly SaarRequest[],
-  context: {id: string; now: string; actor: string; filename: string}
+  context: {
+    id: string;
+    now: string;
+    actor: string;
+    filename: string;
+    users: readonly UserRecord[];
+    systemId: string;
+    userId: string;
+    adopt?: boolean | undefined;
+  }
 ): Promise<ReceivedStartResult> {
   const open = openSaarRequestFor(existing, input.person.email);
   if (open)
@@ -112,8 +135,11 @@ export async function startFromReceivedSaar(
       `This SAAR is for ${received.copy.email}, not ${request.person.email}. Keep the official email the form shows.`
     );
   assertNotOlderCopy(request, received.copy);
-  const stored = await storeSaarCopy(send, request, received.copy.bytes),
-    next = withReturnedSaarCopy(request, stored, received.copy, context.now, context.actor);
+  const identity: SaarStartIdentity = saarStartIdentity(input, context.users, context.systemId);
+  if (identity.kind === 'adopt' && !context.adopt) throw new Error(adoptOfferText(identity.user));
+  const linked = linkStartedSaarRequest(request, identity, context.users, context.systemId, context),
+    stored = await storeSaarCopy(send, linked.request, received.copy.bytes),
+    next = withReturnedSaarCopy(linked.request, stored, received.copy, context.now, context.actor);
   const signed =
       next.copies
         .at(-1)!
@@ -126,7 +152,13 @@ export async function startFromReceivedSaar(
       : 'created by the system owner';
   return {
     request: next,
-    audit: `SAAR REQUEST STARTED FROM RECEIVED SAAR: ${saarRequestLabel(next)}; ${next.person.designation}; ${access}; account ${creator}${next.userId ? '' : '; new person'}; ${context.filename.slice(0, 120)} stored as ${stored.filename}; SHA-256 ${stored.sha256}; signed: ${signed}; now ${now}${saarTemplateAudit(received.copy)}`,
-    message: `The SAAR request for ${saarRequestLabel(next)} is started from ${context.filename}. Signed: ${signed}. The request is ${now}.${saarTemplateMessage(received.copy)}`
+    ...(linked.patch ? {patch: linked.patch} : {}),
+    audit: `SAAR REQUEST STARTED FROM RECEIVED SAAR: ${saarRequestLabel(next)}; ${next.person.designation}; ${access}; account ${creator}${linked.audit}; ${context.filename.slice(0, 120)} stored as ${stored.filename}; SHA-256 ${stored.sha256}; signed: ${signed}; now ${now}${saarTemplateAudit(received.copy)}`,
+    message: `The SAAR request for ${saarRequestLabel(next)} is started from ${context.filename}. Signed: ${signed}. The request is ${now}.${linked.message}${saarTemplateMessage(received.copy)}`
   };
+}
+
+/** The offer shown when an Active record with no Official Email has the person's name and organization. */
+export function adoptOfferText(user: Pick<UserRecord, 'last' | 'first' | 'organization'>): string {
+  return `${user.last}, ${user.first} (${user.organization}) already has an Active user record with no Official Email. Choose Use This Record and Start to give it this email and make it In Progress for this request.`;
 }

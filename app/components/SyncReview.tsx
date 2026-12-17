@@ -28,9 +28,12 @@ import {
 import {
   changedSinceRecordedLabel,
   committedNamesakeLabel,
-  initiallyApprovedCandidateIds
+  initiallyApprovedCandidateIds,
+  inProgressSaarCandidate,
+  inProgressSaarLabel
 } from '../application/sync-changed-evidence';
 import {preflightArchivedProposalFilenames} from '../application/sync-saar-account';
+import {isInProgressUser} from '../domain/user-account-status';
 import {
   reworkMarkedSaarReturns,
   syncSaarReturnDetail,
@@ -69,8 +72,9 @@ export function SyncReview({
 }) {
   const preflightArchivedProposals = preflightArchivedProposalFilenames(pending),
     reactivationCandidateIdSet = new Set(pending.reactivationCandidates.map(item => item.candidateId)),
+    inProgressUserIds = new Set(pending.users.filter(isInProgressUser).map(user => user.id)),
     [approved, setApproved] = useState<string[]>(() =>
-      initiallyApprovedCandidateIds(pending.candidates, reactivationCandidateIdSet)
+      initiallyApprovedCandidateIds(pending.candidates, reactivationCandidateIdSet, inProgressUserIds)
     ),
     [reactivationApproved, setReactivationApproved] = useState<string[]>([]);
   const [discovered, setDiscovered] = useState<ReviewedSyncNewUser[]>(
@@ -1062,6 +1066,9 @@ export function SyncReview({
                   <small className="sync-content-changed">
                     {committedNamesakeLabel(candidate.committedNamesake.recordedFilename)}
                   </small>
+                )}
+                {inProgressSaarCandidate(candidate, inProgressUserIds) && (
+                  <small className="sync-content-changed">{inProgressSaarLabel}</small>
                 )}
               </span>
               <Status kind={candidate.kind} value={candidate.status} />

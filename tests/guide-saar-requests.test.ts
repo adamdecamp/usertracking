@@ -20,7 +20,7 @@ test('the User Guide walks through SAAR Requests with the names the app uses', (
     'Add User and File SAAR',
     'Close Out',
     'User Record',
-    'New person (no user record)',
+    'New person (no user record yet)',
     'Account Creator Email',
     'Days at Stage',
     'Follow Up'
