@@ -1805,9 +1805,10 @@ export async function archiveFlattenedSaars(
   return result;
 }
 export async function storeComplianceReport(root: StorageRoot, filename: string, source: Uint8Array) {
-  await requireActiveLease(root);
   const bytes = new Uint8Array(source.byteLength);
   bytes.set(source);
+  // The launcher keeps the report in the local copy until Session Commit, checking only the Full Access lease it
+  // holds in memory, so a portable save renews no lease over the network.
   if (isPortableRoot(root)) {
     const response = await portableRequest(root, `report?filename=${encodeURIComponent(filename)}`, {
       method: 'POST',
@@ -1815,6 +1816,7 @@ export async function storeComplianceReport(root: StorageRoot, filename: string,
     });
     return decodeJsonResponse(response, 'Report storage', decodeComplianceReportReceipt);
   }
+  await requireActiveLease(root);
   const directory = await browserSupportDirectory(root, 'Reports'),
     file = await directory.getFileHandle(filename, {create: true}),
     writer = await file.createWritable();

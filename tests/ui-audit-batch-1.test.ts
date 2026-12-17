@@ -21,7 +21,7 @@ test('the header has one gold button: Map System Folder until a folder is mapped
 test('Commit Session fills in while changes are waiting for the shared folder', () => {
   assert.match(
     header,
-    /commitReady=Boolean\(props\.sessionChanges\.databaseChangePending\|\|props\.sessionChanges\.pendingEvidenceCount\)/
+    /commitReady=Boolean\(props\.sessionChanges\.databaseChangePending\|\|props\.sessionChanges\.pendingEvidenceCount\|\|props\.sessionChanges\.pendingFileCount\)/
   );
   assert.match(header, /className=\{commitReady\?'secondary commit-ready':'secondary'\}/);
   assert.match(

@@ -129,6 +129,8 @@ export type WorkspaceStatusResponse = {
   pendingEvidenceCount: number;
   interruptedRecovery: boolean;
   evidenceWorkPending: boolean;
+  /** Reports and error reports in the local copy that the next Session Commit copies to the system folder. */
+  pendingFileCount?: number | undefined;
   saved: string;
   backup: string;
   dirty?: boolean | undefined;
@@ -142,13 +144,24 @@ export const decodeWorkspaceStatusResponse: RuntimeDecoder<WorkspaceStatusRespon
     databaseChangePending = booleanValue(record.databaseChangePending, context, '$.databaseChangePending'),
     pendingEvidenceCount = numberValue(record.pendingEvidenceCount, context, '$.pendingEvidenceCount', 0, 100000),
     interruptedRecovery = booleanValue(record.interruptedRecovery, context, '$.interruptedRecovery'),
-    evidenceWorkPending = booleanValue(record.evidenceWorkPending, context, '$.evidenceWorkPending');
+    evidenceWorkPending = booleanValue(record.evidenceWorkPending, context, '$.evidenceWorkPending'),
+    pendingFileCount =
+      record.pendingFileCount === undefined
+        ? 0
+        : numberValue(record.pendingFileCount, context, '$.pendingFileCount', 0, 100000);
   if (!sha256(stateHash)) throw new Error(`${context} returned an invalid state hash.`);
   if ((pendingEvidenceCount > 0 || interruptedRecovery) && !evidenceWorkPending)
     throw new Error(`${context} returned contradictory evidence work state.`);
-  if (noChanges && (databaseChangePending || evidenceWorkPending || pendingEvidenceCount > 0 || interruptedRecovery))
+  if (
+    noChanges &&
+    (databaseChangePending ||
+      evidenceWorkPending ||
+      pendingEvidenceCount > 0 ||
+      interruptedRecovery ||
+      pendingFileCount)
+  )
     throw new Error(`${context} returned a contradictory no changes result.`);
-  if (!noChanges && !databaseChangePending && !evidenceWorkPending)
+  if (!noChanges && !databaseChangePending && !evidenceWorkPending && !pendingFileCount)
     throw new Error(`${context} returned no reason for a pending change.`);
   return {
     noChanges,
@@ -157,6 +170,7 @@ export const decodeWorkspaceStatusResponse: RuntimeDecoder<WorkspaceStatusRespon
     pendingEvidenceCount,
     interruptedRecovery,
     evidenceWorkPending,
+    ...(record.pendingFileCount === undefined ? {} : {pendingFileCount}),
     saved: stringValue(record.saved, context, '$.saved', 50),
     backup: stringValue(record.backup, context, '$.backup', 50),
     ...(record.dirty === undefined ? {} : {dirty: booleanValue(record.dirty, context, '$.dirty')}),
@@ -555,6 +569,9 @@ export type PublishResponse = {
   stateHash?: string | undefined;
   publishedFiles?: number | undefined;
   completedFiles?: number | undefined;
+  /** Reports and error-report files the Commit copied from the local copy to the system folder. */
+  publishedReports?: number | undefined;
+  publishedErrorReports?: number | undefined;
   completionErrors?: string[] | undefined;
   manifestSha256?: string | undefined;
   manifest?: unknown;
@@ -581,6 +598,8 @@ export const decodePublishResponse: RuntimeDecoder<PublishResponse> = value => {
     stateHash,
     publishedFiles: optionalNumber(record, 'publishedFiles', context),
     completedFiles: optionalNumber(record, 'completedFiles', context),
+    publishedReports: optionalNumber(record, 'publishedReports', context),
+    publishedErrorReports: optionalNumber(record, 'publishedErrorReports', context),
     completionErrors,
     manifestSha256: optionalString(record, 'manifestSha256', context, 64),
     manifest: record.manifest,

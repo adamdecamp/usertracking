@@ -1792,11 +1792,12 @@ export default function Home() {
                       : committedStateHashes.current.get(effectiveSelected) !== stateHash ||
                         status.dirty ||
                         !status.metadataCurrent,
-                  clean = !databaseChangePending && !status.evidenceWorkPending;
+                  clean = !databaseChangePending && !status.evidenceWorkPending && !status.pendingFileCount;
                 setSessionChangeSummary({
                   state: clean ? 'clean' : status.interruptedRecovery ? 'attention' : 'pending',
                   databaseChangePending,
                   pendingEvidenceCount: status.pendingEvidenceCount,
+                  pendingFileCount: status.pendingFileCount,
                   interruptedRecovery: status.interruptedRecovery,
                   lastCommittedAt: status.saved,
                   message: status.interruptedRecovery
@@ -2159,7 +2160,8 @@ export default function Home() {
           : committedStateHashes.current.get(systemId) === stateHash &&
             !status.dirty &&
             status.metadataCurrent &&
-            !status.evidenceWorkPending;
+            !status.evidenceWorkPending &&
+            !status.pendingFileCount;
       if (nothingToPublish) {
         committedStateHashes.current.set(systemId, stateHash);
         updateHealth(systemId, {
@@ -2188,7 +2190,9 @@ export default function Home() {
         'Preparing Evidence',
         status.evidenceWorkPending
           ? `${status.pendingEvidenceCount} indexed evidence file${status.pendingEvidenceCount === 1 ? ' is' : 's are'} pending or recovery work is required.`
-          : 'Only records changed; evidence files are not processed.'
+          : status.pendingFileCount
+            ? `${status.pendingFileCount} report${status.pendingFileCount === 1 ? ' is' : 's are'} waiting in the local copy; evidence files are not processed.`
+            : 'Only records changed; evidence files are not processed.'
       );
       const {database, csv} = await systemCommitPayload(nextSystems, nextUsers, systemId);
       throwIfSyncCancelled(signal);
@@ -2247,7 +2251,9 @@ export default function Home() {
       const message = result.noChanges
         ? 'No changes to commit. Records and evidence files were not changed.'
         : result.evidenceFastPath
-          ? 'Record changes were committed. No evidence files needed processing.'
+          ? result.unchanged && (result.publishedReports ?? 0) + (result.publishedErrorReports ?? 0)
+            ? 'Waiting reports were copied to the system folder. No record or evidence changes needed committing.'
+            : 'Record changes were committed. No evidence files needed processing.'
           : `Session committed to the system folder. ${result.publishedFiles ?? 0} verified evidence file${result.publishedFiles === 1 ? '' : 's'} copied to the system folder; ${result.completedFiles ?? 0} local cop${result.completedFiles === 1 ? 'y was' : 'ies were'} moved to Complete.${compressionSummary}${result.reusedFiles ? ` ${result.reusedFiles} existing shared ZIP${result.reusedFiles === 1 ? ' was' : 's were'} reused.` : ''}${result.archivedConflicts ? ` ${result.archivedConflicts} routed or conflicting file cop${result.archivedConflicts === 1 ? 'y was' : 'ies were'} preserved with a review filename.` : ''}${completionWarning}${deferredWarning}`;
       updateHealth(systemId, {
         status: 'healthy',
@@ -6941,11 +6947,15 @@ export default function Home() {
               unit ?? (phase === 'Checking Local Changes' ? 'checks' : 'files')
             )
         ),
-        details = [...queued.warnings, ...(result.completionErrors ?? [])].slice(0, 3).join(' | ');
+        details = [...queued.warnings, ...(result.completionErrors ?? [])].slice(0, 3).join(' | '),
+        reportFiles = (result.publishedReports ?? 0) + (result.publishedErrorReports ?? 0),
+        reportNote = reportFiles
+          ? ` ${reportFiles} waiting report file${reportFiles === 1 ? ' was' : 's were'} copied to the system folder.`
+          : '';
       if (!result.noChanges)
         warnAuditFailure(
           await appendAudit(
-            `COMMIT LOCAL WORKSPACE: ${result.evidenceFastPath ? 'database-only change; no evidence processing required' : `published ${result.publishedFiles ?? 0} verified evidence files; moved ${result.completedFiles ?? 0} local copies to the organization Complete folder`}; ${result.completionErrors?.length ?? 0} publication warnings${details ? `; ${details}` : ''}`,
+            `COMMIT LOCAL WORKSPACE: ${result.evidenceFastPath ? 'database-only change; no evidence processing required' : `published ${result.publishedFiles ?? 0} verified evidence files; moved ${result.completedFiles ?? 0} local copies to the organization Complete folder`}; published ${result.publishedReports ?? 0} reports and ${result.publishedErrorReports ?? 0} error-report files; ${result.completionErrors?.length ?? 0} publication warnings${details ? `; ${details}` : ''}`,
             systemId
           )
         );
@@ -6980,8 +6990,8 @@ export default function Home() {
         result.evidenceFastPath ? 1 : (result.publishedFiles ?? 0),
         result.evidenceFastPath ? 1 : (result.publishedFiles ?? 0),
         result.evidenceFastPath
-          ? `The records were updated in the system folder. No evidence files had changed.${warning}`
-          : `The records and evidence in the system folder are up to date.${warning}`,
+          ? `${result.unchanged && reportFiles ? 'The records in the system folder were already up to date.' : 'The records were updated in the system folder.'} No evidence files had changed.${reportNote}${warning}`
+          : `The records and evidence in the system folder are up to date.${reportNote}${warning}`,
         result.evidenceFastPath ? 'changes' : 'files'
       );
     } catch (error) {

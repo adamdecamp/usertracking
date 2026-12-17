@@ -1385,6 +1385,15 @@ internal sealed partial class PortableStorage : IDisposable
 
     public string SaveManifest(string systemId, string text)
     {
+        Dictionary<string, object> saved;
+        return SaveManifest(systemId, text, true, out saved);
+    }
+
+    // Session Commit passes deferBackup false and writes the snapshot and CSV itself (WriteCommitBackup); saved is the
+    // database as written, or null when the records were unchanged.
+    private string SaveManifest(string systemId, string text, bool deferBackup, out Dictionary<string, object> saved)
+    {
+        saved = null;
         Dictionary<string, object> database = ValidateDatabase(text);
         string requestedStateHash = StateHash(database),
             now = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
@@ -1459,16 +1468,17 @@ internal sealed partial class PortableStorage : IDisposable
                     CompleteTransaction(transaction);
                 throw;
             }
-            string backupDirectory = SupportDirectory(root, "backup");
-            QueueBackup(systemId, database, null);
+            saved = database;
+            if (deferBackup)
+                QueueBackup(systemId, database, null);
             return json.Serialize(
                 new Dictionary<string, object>
                 {
                     { "saved", now },
-                    { "backup", LatestCreated(backupDirectory) ?? "" },
+                    { "backup", deferBackup ? LatestCreated(SupportDirectory(root, "backup")) ?? "" : "" },
                     { "backupQueuedAt", now },
                     { "snapshotCreated", false },
-                    { "backupPending", true },
+                    { "backupPending", deferBackup },
                     { "unchanged", false },
                     { "stateHash", requestedStateHash },
                     { "manifestSha256", destinationHash },
@@ -1580,7 +1590,8 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
-    private string SaveSharedSystemState(string systemId, byte[] bytes)
+    // Session Commit only. The snapshot and CSV are written here, inside the Commit, instead of 30 seconds later.
+    private string SaveSharedSystemState(string systemId, byte[] bytes, List<string> warnings)
     {
         if (bytes == null || bytes.LongLength <= 0 || bytes.LongLength > ManifestLimit * 2)
             throw new InvalidDataException("The combined records save is empty or exceeds the 100 MB safety limit.");
@@ -1601,26 +1612,30 @@ internal sealed partial class PortableStorage : IDisposable
         if (csvBytes.LongLength > ManifestLimit)
             throw new InvalidDataException("The CSV backup exceeds the 50 MB safety limit.");
         var timer = Stopwatch.StartNew();
+        Dictionary<string, object> savedDatabase;
         Dictionary<string, object> result = ObjectDictionary(
-            json.DeserializeObject(SaveManifest(systemId, json.Serialize(database)))
+            json.DeserializeObject(SaveManifest(systemId, json.Serialize(database), false, out savedDatabase))
         );
         bool unchanged =
             result.ContainsKey("unchanged") && Convert.ToBoolean(result["unchanged"], CultureInfo.InvariantCulture);
-        string csvPath = Path.Combine(
-            SupportDirectory(Root(systemId), "backup"),
-            "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv"
-        );
-        bool csvUnchanged = unchanged && File.Exists(csvPath) && new FileInfo(csvPath).Length == csvBytes.LongLength;
-        if (!csvUnchanged)
-            QueueBackup(systemId, null, csvBytes);
-        string queuedAt = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
-        result["csvSaved"] = csvUnchanged
-            ? File.GetLastWriteTimeUtc(csvPath).ToString("o", CultureInfo.InvariantCulture)
-            : queuedAt;
-        result["csvUnchanged"] = csvUnchanged;
-        result["backupPending"] = !unchanged || !csvUnchanged;
-        result["backupQueuedAt"] = queuedAt;
-        result["unchanged"] = unchanged && csvUnchanged;
+        bool csvWritten;
+        string created = WriteCommitBackup(
+                systemId,
+                Root(systemId),
+                savedDatabase,
+                csvBytes,
+                !unchanged,
+                warnings,
+                out csvWritten
+            ),
+            now = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+        if (!String.IsNullOrEmpty(created))
+            result["backup"] = created;
+        result["snapshotCreated"] = !String.IsNullOrEmpty(created);
+        result["csvSaved"] = now;
+        result["csvUnchanged"] = created != null && !csvWritten;
+        result["backupPending"] = created == null;
+        result["unchanged"] = unchanged && created != null && !csvWritten;
         timer.Stop();
         result["commitDurationMs"] = timer.ElapsedMilliseconds;
         return json.Serialize(result);
@@ -1718,7 +1733,8 @@ internal sealed partial class PortableStorage : IDisposable
             && !interruptedFileOperation
             && !unindexedAssociatedEvidence
             && !ChangedRecordedEvidencePending(initialWorkspaceRoot);
-        if (!databaseChangePending && evidenceFastPath)
+        // Reports and error reports waiting in the local copy are copied at Commit even when nothing else changed.
+        if (!databaseChangePending && evidenceFastPath && PendingCommitFileCount(initialWorkspaceRoot) == 0)
         {
             CompleteLocalWorkspaceReview(workspaceReview);
             string unchangedAt =
@@ -1738,6 +1754,8 @@ internal sealed partial class PortableStorage : IDisposable
                     { "sharedPublished", false },
                     { "publishedFiles", 0 },
                     { "completedFiles", 0 },
+                    { "publishedReports", 0 },
+                    { "publishedErrorReports", 0 },
                     { "compressedForPublication", 0 },
                     { "deferredLocalPdfs", 0 },
                     { "reusedFiles", 0 },
@@ -2038,6 +2056,7 @@ internal sealed partial class PortableStorage : IDisposable
                 staged,
                 copied
             );
+            var commitFileWarnings = new List<string>();
             string resultText = manifestAlreadyCommitted
                 ? json.Serialize(
                     new Dictionary<string, object>
@@ -2047,7 +2066,23 @@ internal sealed partial class PortableStorage : IDisposable
                         { "stateHash", requestedStateHash },
                     }
                 )
-                : SaveSharedSystemState(systemId, bytes);
+                : SaveSharedSystemState(systemId, bytes, commitFileWarnings);
+            if (manifestAlreadyCommitted)
+            {
+                // An interrupted Commit already wrote these records; their backup may not have been written yet.
+                bool csvWritten;
+                WriteCommitBackup(
+                    systemId,
+                    sharedRoot,
+                    requestedDatabase,
+                    Encoding.UTF8.GetBytes(
+                        Convert.ToString(requestEnvelope["csv"], CultureInfo.InvariantCulture) ?? ""
+                    ),
+                    false,
+                    commitFileWarnings,
+                    out csvWritten
+                );
+            }
             string publishedHash = ReadManifestChecksumHash(sharedManifest, false),
                 now = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
             WritePublicationJournal(
@@ -2059,6 +2094,7 @@ internal sealed partial class PortableStorage : IDisposable
                 copied
             );
             FailAfter("publication-manifest-committed");
+            CommitFilesResult commitFiles = PublishCommitFiles(sharedRoot, workspaceRoot, commitFileWarnings);
             WriteLocalWorkspaceState(
                 workspaceRoot,
                 new LocalWorkspaceState
@@ -2081,6 +2117,7 @@ internal sealed partial class PortableStorage : IDisposable
             // Changed-file warnings come first so they are never cut from a shortened list.
             var completionErrors = new List<string>(skips.Warnings);
             completionErrors.AddRange(preparationWarnings);
+            completionErrors.AddRange(commitFileWarnings);
             completionErrors.AddRange(AuditChangedRecordedEvidence(systemId, skips));
             int completedFiles = 0,
                 finalizationProcessed = 0;
@@ -2249,6 +2286,8 @@ internal sealed partial class PortableStorage : IDisposable
             result["compressedForPublication"] = compressedForPublication;
             result["manifest"] = requestedDatabase;
             result["completedFiles"] = completedFiles;
+            result["publishedReports"] = commitFiles.Reports;
+            result["publishedErrorReports"] = commitFiles.ErrorReports;
             result["completionErrors"] = completionErrors.ToArray();
             result["workspacePath"] = workspaceRoot;
             result["manifestSha256"] = publishedHash;
@@ -6636,42 +6675,6 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
-    public string StoreReport(string systemId, string filename, byte[] bytes)
-    {
-        if (bytes == null || bytes.Length == 0 || bytes.Length > 25L * 1024 * 1024)
-            throw new InvalidDataException("The compliance report is empty or exceeds the 25 MB limit.");
-        string safeName = SafePart(filename, 180);
-        if (!safeName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Compliance reports must use the PDF format.");
-        using (var memory = new MemoryStream(bytes, false))
-            ValidatePdfStream(memory, safeName, bytes.Length);
-        lock (RootLock(systemId))
-        {
-            string directory = SupportDirectory(Root(systemId), "Reports"),
-                path = Path.Combine(directory, safeName),
-                hash = Sha256Bytes(bytes),
-                saved = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
-            AtomicWrite(path, bytes);
-            try
-            {
-                AtomicWrite(path + ".sha256", Encoding.ASCII.GetBytes(hash + "  " + safeName + "\n"));
-            }
-            catch
-            {
-                TryDelete(path);
-                throw;
-            }
-            return json.Serialize(
-                new Dictionary<string, object>
-                {
-                    { "filename", safeName },
-                    { "saved", saved },
-                    { "sha256", hash },
-                }
-            );
-        }
-    }
-
     public string StoreErrorReport(string systemId, string filename, string text)
     {
         string safeName = SafePart(filename, 180);
@@ -6685,6 +6688,9 @@ internal sealed partial class PortableStorage : IDisposable
         {
             string dailyName =
                 "error-report-" + DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".txt";
+            // Full Access keeps the entry in the local copy until Session Commit; Read-Only writes the system folder.
+            if (HoldsFullAccess(systemId))
+                return StoreLocalErrorReport(systemId, dailyName, bytes);
             string sharedRoot = null,
                 sharedPath = null;
             long sharedWrittenAt = -1;
@@ -6754,6 +6760,7 @@ internal sealed partial class PortableStorage : IDisposable
     // writtenAt is the offset the entry (with its separator, as payload) was appended at, or -1 before any write.
     private static void AppendErrorReportBytes(string path, byte[] entry, ref long writtenAt, ref byte[] payload)
     {
+        ShareTouchProbe.Record("append", path);
         for (int attempt = 0; ; attempt++)
         {
             try
@@ -7839,7 +7846,7 @@ internal sealed partial class PortableStorage : IDisposable
         Directory.CreateDirectory(directory);
         string stateHash = StateHash(database),
             today = DateTime.UtcNow.ToString("yyyy-MM-dd"),
-            latest = SnapshotPaths(directory).FirstOrDefault();
+            latest = force ? null : SnapshotPaths(directory).FirstOrDefault();
         if (!force && latest != null && Path.GetFileName(latest).Contains(today))
         {
             try
@@ -7985,6 +7992,7 @@ internal sealed partial class PortableStorage : IDisposable
 
     private IEnumerable<string> SnapshotPaths(string directory)
     {
+        ShareTouchProbe.Record("list", directory);
         if (!Directory.Exists(directory))
             return Enumerable.Empty<string>();
         return Directory
@@ -12275,6 +12283,7 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static byte[] ReadAllBytesWithRetry(string path, long limit)
     {
+        ShareTouchProbe.Record("read", path);
         for (int attempt = 0; attempt < NetworkReadAttempts; attempt++)
         {
             try
@@ -12299,6 +12308,7 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static string FileHashWithRetry(string path, long limit)
     {
+        ShareTouchProbe.Record("hash", path);
         for (int attempt = 0; attempt < NetworkReadAttempts; attempt++)
         {
             try
@@ -12429,6 +12439,7 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static void AtomicWrite(string path, byte[] bytes)
     {
+        ShareTouchProbe.Record("write", path);
         string expectedHash = Sha256Bytes(bytes);
         for (int attempt = 0; ; attempt++)
         {

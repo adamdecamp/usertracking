@@ -106,8 +106,8 @@ internal static class LauncherPolicy
     }
 
     // Each of these handlers reads and writes only the per-user local copy (records, Commit preflight, Sync
-    // checkpoint, saved results, organization folders, the Document Renamer queue). Add an action here only after
-    // checking the same.
+    // checkpoint, saved results, organization folders, the Document Renamer queue, reports waiting for Commit). Add an
+    // action here only after checking the same.
     internal static bool StorageActionWritesOnlyLocalCopy(string action, string method)
     {
         action = action ?? "";
@@ -119,7 +119,8 @@ internal static class LauncherPolicy
                 || String.Equals(action, "sync-job", StringComparison.Ordinal)
                 || String.Equals(action, "last-results", StringComparison.Ordinal)
                 || String.Equals(action, "organizations", StringComparison.Ordinal)
-                || String.Equals(action, "renamer-queue", StringComparison.Ordinal);
+                || String.Equals(action, "renamer-queue", StringComparison.Ordinal)
+                || String.Equals(action, "report", StringComparison.Ordinal);
         if (delete)
             return String.Equals(action, "sync-job", StringComparison.Ordinal)
                 || String.Equals(action, "last-results", StringComparison.Ordinal)

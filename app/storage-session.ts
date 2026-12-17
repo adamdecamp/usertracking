@@ -509,7 +509,7 @@ function errorReportNote(delivery: ErrorReportDelivery, reportId: string, mapped
   if (delivery.state === 'pending')
     return `\n\nThe text error report was still being written after ${timeoutMs / 1000} seconds. It is queued only if that write fails. Report ID: ${reportId}`;
   if (delivery.state === 'unconfirmed')
-    return `\n\nThe launcher did not confirm the text error report in time. It may already be in today's file in System/Error Reports, so it was not queued again. Report ID: ${reportId}`;
+    return `\n\nThe launcher did not confirm the text error report in time. It may already be in today's error report file, so it was not queued again. Report ID: ${reportId}`;
   return `\n\nThe error was queued because the text error report could not be written. It is written with the same Report ID when the system folder is mapped or restored. Report ID: ${reportId}`;
 }
 export async function reportOperationalError(
