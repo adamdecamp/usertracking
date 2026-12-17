@@ -241,4 +241,5 @@ tests/full-access-watch.test.ts
 tests/new-saars-folder.test.ts
 tests/new-saars-routes.test.ts
 tests/outlook-saar-new-saars.test.ts
+tests/sync-saar-move.test.ts
 tests/new-saar-folder.test.ts

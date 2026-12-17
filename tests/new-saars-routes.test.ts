@@ -28,7 +28,14 @@ const between = (text: string, start: string, end: string) => {
   return text.slice(from, to);
 };
 const sha = (character: string) => character.repeat(64);
-const actions = ['new-saar-list', 'new-saar-file', 'new-saar-open', 'new-saar-handle', 'new-saar-restore'];
+const actions = [
+  'new-saar-list',
+  'new-saar-file',
+  'new-saar-open',
+  'new-saar-handle',
+  'new-saar-restore',
+  'new-saar-move'
+];
 
 const listing = {
   files: [
@@ -175,7 +182,7 @@ test('every New SAARs route is Full Access only, refused in Read-Only, local onl
   for (const action of actions) assert.match(localOnly, new RegExp(`"${action}"`), `${action} reads no fence`);
   assert.match(
     policy,
-    /if \(action == "new-saar-open" \|\| action == "new-saar-handle" \|\| action == "new-saar-restore"\) return 4L \* KiB;/
+    /if \( ?action == "new-saar-open" \|\| action == "new-saar-handle" \|\| action == "new-saar-restore" \|\| action == "new-saar-move" ?\) return 4L \* KiB;/
   );
   assert.match(
     launcher,
