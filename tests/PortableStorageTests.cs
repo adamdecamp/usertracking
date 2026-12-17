@@ -3387,6 +3387,320 @@ internal static class PortableStorageTests
     }
 
     // R.A.P.T.O.R. keeps one information system. A workstation from before that may list several mapped folders.
+    // Writes one valid audit entry after previous, the way the launcher would, straight into its daily file.
+    private static Dictionary<string, object> WriteSyntheticAuditEntry(
+        string auditDirectory,
+        Dictionary<string, object> previous,
+        DateTime instantUtc,
+        string action
+    )
+    {
+        MethodInfo entryHash = typeof(PortableStorage).GetMethod(
+            "AuditEntryHash",
+            BindingFlags.NonPublic | BindingFlags.Static
+        );
+        long sequence = previous == null ? 1 : Convert.ToInt64(previous["sequence"]) + 1;
+        string previousHash = previous == null ? new string('0', 64) : Convert.ToString(previous["entryHash"]),
+            timestamp = instantUtc.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
+        var entry = new Dictionary<string, object>
+        {
+            { "version", 1 },
+            { "sequence", sequence },
+            { "timestampUtc", timestamp },
+            { "actor", "DOMAIN\\audit-tester" },
+            { "action", action },
+            { "previousHash", previousHash },
+            {
+                "entryHash",
+                (string)
+                    entryHash.Invoke(
+                        null,
+                        new object[] { 1, sequence, timestamp, "DOMAIN\\audit-tester", action, previousHash }
+                    )
+            },
+        };
+        File.AppendAllText(
+            Path.Combine(
+                auditDirectory,
+                "audit-" + instantUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".jsonl"
+            ),
+            Json.Serialize(entry) + "\n",
+            new UTF8Encoding(false)
+        );
+        return entry;
+    }
+
+    private static Dictionary<string, object> LastAuditEntry(string auditDirectory)
+    {
+        string newest = Directory
+            .EnumerateFiles(auditDirectory, "audit-*.jsonl")
+            .OrderBy(Path.GetFileName, StringComparer.Ordinal)
+            .Last();
+        return (Dictionary<string, object>)Json.DeserializeObject(File.ReadAllLines(newest, Encoding.UTF8).Last());
+    }
+
+    // An append lists the audit folder once and reads only the newest daily file; older days' files are remembered in
+    // the local checkpoint. A change to an older file is still caught by complete verification (Verify, the viewer, and
+    // automatically once the last complete check is 7 days old). Reads never write the shared anchor log.
+    private static void RunAuditNewestFileCheckpoint(string parent)
+    {
+        string folder = Path.Combine(parent, "audit-newest-file"),
+            cache = Path.Combine(parent, "audit-newest-file-cache", "mappings.json"),
+            auditDirectory = Path.Combine(folder, "System", "Audit Logs"),
+            anchorPath = Path.Combine(auditDirectory, "head-anchors.jsonl");
+        Directory.CreateDirectory(auditDirectory);
+        Directory.CreateDirectory(Path.GetDirectoryName(cache));
+        Dictionary<string, object> previous = null;
+        for (int day = 1; day <= 3; day++)
+        {
+            for (int index = 1; index <= 2; index++)
+            {
+                string action = String.Format(CultureInfo.InvariantCulture, "OLD ACTION {0}{1}", day, index);
+                previous = WriteSyntheticAuditEntry(
+                    auditDirectory,
+                    previous,
+                    new DateTime(2020, 1, day, 9, index, 0, DateTimeKind.Utc),
+                    action
+                );
+            }
+        }
+        string olderFile = Path.Combine(auditDirectory, "audit-2020-01-02.jsonl");
+        using (var storage = new PortableStorage("DOMAIN\\audit-tester", cache))
+        {
+            storage.Map("audit-newest", folder);
+            Assert(
+                storage.ReadAuditLogs("audit-newest").Contains("\"entries\":6") && !File.Exists(anchorPath),
+                "Viewing the audit log verifies the chain but never creates the shared anchor log."
+            );
+            storage.AppendAudit("audit-newest", "FIRST TODAY");
+            Assert(File.Exists(anchorPath), "The first append writes the shared anchor log.");
+            string todayName = Path.GetFileName(
+                Directory
+                    .EnumerateFiles(auditDirectory, "audit-*.jsonl")
+                    .OrderBy(Path.GetFileName, StringComparer.Ordinal)
+                    .Last()
+            );
+            var probes = new List<string>();
+            PortableStorage.AuditShareProbeForTests = delegate(string probe)
+            {
+                lock (probes)
+                    probes.Add(probe);
+            };
+            try
+            {
+                storage.AppendAudit("audit-newest", "SECOND TODAY");
+            }
+            finally
+            {
+                PortableStorage.AuditShareProbeForTests = null;
+            }
+            string[] listings = probes.Where(probe => probe.StartsWith("list:", StringComparison.Ordinal)).ToArray(),
+                statted = probes
+                    .Where(probe => probe.StartsWith("stat:", StringComparison.Ordinal))
+                    .Select(probe => probe.Substring(5))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+            Assert(
+                listings.Length == 1 && statted.Length == 1 && statted[0] == todayName,
+                "An append lists the audit folder once and reads only today's file from the share. Share reads: "
+                    + String.Join(", ", probes.ToArray())
+            );
+
+            // Entries written without an anchor (a session that stopped before its anchor) leave the anchor log behind.
+            // Every read path still verifies, but only the next append writes the catching-up anchor.
+            WriteSyntheticAuditEntry(
+                auditDirectory,
+                LastAuditEntry(auditDirectory),
+                DateTimeOffset
+                    .Parse(
+                        Convert.ToString(LastAuditEntry(auditDirectory)["timestampUtc"]),
+                        CultureInfo.InvariantCulture
+                    )
+                    .UtcDateTime.AddTicks(1),
+                "WRITTEN WITHOUT ANCHOR"
+            );
+            byte[] anchorsBefore = File.ReadAllBytes(anchorPath);
+            Assert(
+                storage.ReadAuditLogs("audit-newest").Contains("\"healthy\":true")
+                    && storage.ReadOperators("audit-newest").Contains("\"auditEntries\":9")
+                    && storage.VerifyAuditLogs("audit-newest").Contains("\"entries\":9")
+                    && storage.ReadLastLogon("audit-newest").Length > 0
+                    && File.ReadAllBytes(anchorPath).SequenceEqual(anchorsBefore),
+                "Verify, the audit viewer, the operator list, and last logon must not write the shared anchor log."
+            );
+            // The anchored head is among the newest entries the complete verification just read, so confirming it needs
+            // no second listing and scan of the whole history.
+            probes.Clear();
+            PortableStorage.AuditShareProbeForTests = delegate(string probe)
+            {
+                lock (probes)
+                    probes.Add(probe);
+            };
+            try
+            {
+                storage.VerifyAuditLogs("audit-newest");
+            }
+            finally
+            {
+                PortableStorage.AuditShareProbeForTests = null;
+            }
+            Assert(
+                probes.Count(probe => probe.StartsWith("list:", StringComparison.Ordinal)) == 1,
+                "Verify with a lagging anchor log lists the audit folder once. Share reads: "
+                    + String.Join(", ", probes.ToArray())
+            );
+            storage.AppendAudit("audit-newest", "THIRD TODAY");
+            Assert(
+                File.ReadAllBytes(anchorPath).Length > anchorsBefore.Length
+                    && storage.VerifyAuditLogs("audit-newest").Contains("\"anchoredEntries\":10"),
+                "The next append brings the anchor log up to date."
+            );
+
+            // An older day's file changed without changing its length or time is never re-read by an append, but every
+            // complete verification refuses it.
+            byte[] intactOlder = File.ReadAllBytes(olderFile);
+            DateTime olderTime = File.GetLastWriteTimeUtc(olderFile);
+            File.WriteAllText(
+                olderFile,
+                Encoding.UTF8.GetString(intactOlder).Replace("OLD ACTION 21", "OLD ACTION 29"),
+                new UTF8Encoding(false)
+            );
+            File.SetLastWriteTimeUtc(olderFile, olderTime);
+            Assert(
+                File.ReadAllBytes(olderFile).Length == intactOlder.Length
+                    && !File.ReadAllBytes(olderFile).SequenceEqual(intactOlder),
+                "The tampered older file keeps its length."
+            );
+            foreach (string check in new[] { "verify", "view" })
+            {
+                bool refused = false;
+                try
+                {
+                    if (check == "verify")
+                        storage.VerifyAuditLogs("audit-newest");
+                    else
+                        storage.ReadAuditLogs("audit-newest");
+                }
+                catch (InvalidDataException)
+                {
+                    refused = true;
+                }
+                Assert(refused, "A complete verification (" + check + ") must refuse a changed older audit file.");
+            }
+
+            // Positive control for the 7-day gate: while the last complete verification is recent, an append with the
+            // tampered older file in place still reuses the checkpoint and reads only today's file.
+            probes.Clear();
+            PortableStorage.AuditShareProbeForTests = delegate(string probe)
+            {
+                lock (probes)
+                    probes.Add(probe);
+            };
+            try
+            {
+                storage.AppendAudit("audit-newest", "WITHIN THE WEEK");
+            }
+            finally
+            {
+                PortableStorage.AuditShareProbeForTests = null;
+            }
+            string[] recentStats = probes
+                .Where(probe => probe.StartsWith("stat:", StringComparison.Ordinal))
+                .Select(probe => probe.Substring(5))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            Assert(
+                probes.Count(probe => probe.StartsWith("list:", StringComparison.Ordinal)) == 1
+                    && recentStats.Length == 1
+                    && recentStats[0] == todayName,
+                "Within 7 days of a complete verification an append reuses the checkpoint. Share reads: "
+                    + String.Join(", ", probes.ToArray())
+            );
+
+            // Once the last complete verification is 7 days old, the next append verifies the whole chain first.
+            string checkpointPath = Directory
+                .EnumerateFiles(Path.GetDirectoryName(cache), "verified-audit-head.cache", SearchOption.AllDirectories)
+                .Single();
+            byte[] entropy = (byte[])
+                typeof(PortableStorage)
+                    .GetMethod("AuditCheckpointEntropy", BindingFlags.NonPublic | BindingFlags.Static)
+                    .Invoke(null, null);
+            var envelope =
+                (Dictionary<string, object>)
+                    Json.DeserializeObject(
+                        Encoding.UTF8.GetString(
+                            ProtectedData.Unprotect(
+                                File.ReadAllBytes(checkpointPath),
+                                entropy,
+                                DataProtectionScope.CurrentUser
+                            )
+                        )
+                    );
+            envelope["fullVerifiedAtUtc"] = DateTime.UtcNow.AddDays(-8).ToString("o", CultureInfo.InvariantCulture);
+            File.WriteAllBytes(
+                checkpointPath,
+                ProtectedData.Protect(
+                    Encoding.UTF8.GetBytes(Json.Serialize(envelope)),
+                    entropy,
+                    DataProtectionScope.CurrentUser
+                )
+            );
+            bool weeklyRefused = false;
+            try
+            {
+                storage.AppendAudit("audit-newest", "AFTER A WEEK");
+            }
+            catch (InvalidDataException)
+            {
+                weeklyRefused = true;
+            }
+            Assert(
+                weeklyRefused,
+                "When the last complete verification is 7 days old, an append verifies the whole chain and refuses a changed older file."
+            );
+            File.WriteAllBytes(olderFile, intactOlder);
+            File.SetLastWriteTimeUtc(olderFile, olderTime);
+            storage.AppendAudit("audit-newest", "AFTER RESTORE");
+            Assert(
+                storage.VerifyAuditLogs("audit-newest").Contains("\"entries\":12"),
+                "With the older file restored, appends continue and a complete verification passes."
+            );
+
+            // Reading today's file length and time after the entries are written can fail on a flaky share. The entries
+            // are already on disk, so the append still succeeds and writes its anchor; failing it would invite a retry
+            // that writes the same action twice.
+            int todayStats = 0;
+            PortableStorage.AuditShareProbeForTests = delegate(string probe)
+            {
+                if (probe == "stat:" + todayName && ++todayStats == 2)
+                    throw new IOException("Simulated share error reading the audit file after the append.");
+            };
+            try
+            {
+                storage.AppendAudit("audit-newest", "STAT FAILS AFTER WRITE");
+            }
+            finally
+            {
+                PortableStorage.AuditShareProbeForTests = null;
+            }
+            string verifiedAfterStatFailure = storage.VerifyAuditLogs("audit-newest");
+            Assert(
+                todayStats == 2
+                    && File.ReadAllLines(Path.Combine(auditDirectory, todayName), Encoding.UTF8)
+                        .Count(line => line.Contains("STAT FAILS AFTER WRITE")) == 1
+                    && verifiedAfterStatFailure.Contains("\"entries\":13")
+                    && verifiedAfterStatFailure.Contains("\"anchoredEntries\":13"),
+                "A failed read of the audit file after a successful append must not fail the append. Result: "
+                    + verifiedAfterStatFailure
+            );
+            storage.AppendAudit("audit-newest", "AFTER STAT FAILURE");
+            Assert(
+                storage.VerifyAuditLogs("audit-newest").Contains("\"entries\":14"),
+                "Appends continue after a failed read of the audit file."
+            );
+        }
+    }
+
     private static void RunSingleSystemMappingCache(string parent)
     {
         string first = Path.Combine(parent, "single-system-first"),
@@ -6939,6 +7253,7 @@ internal static class PortableStorageTests
         RunOutlookIntakeSameName(Path.GetDirectoryName(root));
         RunPublicationRecovery(Path.GetDirectoryName(root));
         RunSingleSystemMappingCache(Path.GetDirectoryName(root));
+        RunAuditNewestFileCheckpoint(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
         string compatibilityRoot = Path.Combine(root, "write-compatibility"),
             compatibilityCache = Path.Combine(root, "write-compatibility-mappings.json");
