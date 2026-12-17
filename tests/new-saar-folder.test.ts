@@ -584,8 +584,15 @@ test('a disabled user record with the email: no Add User, and no claim that no r
   assert.equal(fresh.class, '5');
   assert.equal(
     fresh.text,
-    'New request. Signed by: Requester. Next: Security Manager. The user record for Rivera, Ana is disabled.'
+    'New request. Signed by: Requester. Next: Security Manager. The user record for Rivera, Ana is disabled. Re-enable the user first.'
   );
+  // Starting refuses a disabled record with this email, so Start Request is not offered or counted.
+  assert.deepEqual(fresh.primary, {id: 'open-pdf', label: 'Open PDF'});
+  assert.deepEqual(
+    fresh.secondary.map(item => item.id),
+    ['clear-from-folder']
+  );
+  assert.equal(startNewSaarRequestsLabel([fresh, fresh]), 'Start Request');
   const twoDisabled = await classifyNewSaar(
     file(await makeSaar(names, ana)),
     context({users: [...users, {...user('u-2', 'Rivera', 'Ana', ana.email), disabled: true}]})
@@ -612,9 +619,11 @@ test('an In Progress user record with the email is not an account holder: nothin
   assert.equal(fresh.class, '5');
   assert.equal(
     fresh.text,
-    'New request. Signed by: Requester. Next: Security Manager. The user record for Rivera, Ana is In Progress.'
+    'New request. Signed by: Requester. Next: Security Manager. The user record for Rivera, Ana is In Progress. Continue the open request for that record instead.'
   );
-  assert.ok(!fresh.secondary.some(item => item.id === 'file-on-user-record'));
+  // Starting refuses an In Progress record with this email, so Start Request is not offered.
+  assert.deepEqual(fresh.primary, {id: 'open-pdf', label: 'Open PDF'});
+  assert.ok(!fresh.secondary.some(item => item.id === 'file-on-user-record' || item.id === 'start-request'));
   assert.equal(fresh.userId, undefined);
   // An Active user with the same email is still the account holder.
   const withActive = await classifyNewSaar(

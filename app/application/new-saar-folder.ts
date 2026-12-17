@@ -432,25 +432,35 @@ export async function classifyNewSaar(file: NewSaarFile, context: NewSaarContext
     };
   }
   // 5. A new request. The account type is always asked when it starts; it cannot be read from the form.
+  const signed = signedText(received.signedStages, received.next);
+  // Starting refuses a Disabled or In Progress record with this email, so Start Request is not offered then.
+  if (notHolderText && !user && !several)
+    return {
+      ...known,
+      class: '5',
+      text: `New request. ${signed} ${notHolderText.replace(/^./, letter => letter.toUpperCase())}. ${
+        inProgressRecords ? 'Continue the open request for that record instead.' : 'Re-enable the user first.'
+      }`,
+      primary: openPdf,
+      secondary: [clear]
+    };
   const note = user
     ? ' This person already has an account; if this is a modification, file it on the user record.'
     : several
       ? ' More than one active user has this email; if this is a modification, file it on the right user record.'
-      : notHolderText
-        ? ` ${notHolderText.replace(/^./, letter => letter.toUpperCase())}.`
-        : '';
+      : '';
   return {
     ...known,
     ...userFields,
     class: '5',
-    text: `New request. ${signedText(received.signedStages, received.next)}${note}`,
+    text: `New request. ${signed}${note}`,
     primary: {id: 'start-request', label: 'Start Request'},
     secondary: user || several ? [fileOnUser, openPdf, clear] : [openPdf, clear]
   };
 }
 
-/** The label for starting every class 5 file at once: "Start Request" for one, "Start 3 Requests" for several. */
+/** The label for starting every startable class 5 file at once: "Start Request" for one, "Start 3 Requests" for several. */
 export function startNewSaarRequestsLabel(classified: readonly NewSaarClassification[]): string {
-  const count = classified.filter(item => item.class === '5').length;
+  const count = classified.filter(item => item.primary.id === 'start-request').length;
   return count > 1 ? `Start ${count} Requests` : 'Start Request';
 }
