@@ -9,6 +9,7 @@ import {
 } from '../compliance-time-zone.ts';
 import {evidenceDateFor, requiredKinds} from '../user-status-utils.ts';
 import {userIsCompliant} from './user-compliance.ts';
+import {isInProgressUser} from '../domain/user-account-status.ts';
 
 const dayMs = 86_400_000;
 const dateOfDay = (day: number) => new Date(day * dayMs).toISOString().slice(0, 10);
@@ -41,7 +42,8 @@ function lapseDay(user: UserRecord, today: number): number | undefined {
 /**
  * Adds an entry to each active user's compliance history when their state has changed since the last
  * entry (or when they have no history yet). Returns the same array when nothing changed, so it is safe
- * to call after every change to the records. Disabled users and users outside `systemIds` are left alone.
+ * to call after every change to the records. Disabled users, In Progress users (whose history starts when their
+ * account exists) and users outside `systemIds` are left alone.
  */
 export function recordComplianceHistory(
   users: readonly UserRecord[],
@@ -50,7 +52,7 @@ export function recordComplianceHistory(
 ): readonly UserRecord[] {
   let changed = false;
   const next = users.map(user => {
-    if (user.disabled || !systemIds.has(user.systemId)) return user;
+    if (user.disabled || isInProgressUser(user) || !systemIds.has(user.systemId)) return user;
     const today = calendarDateIn(now, complianceTimeZoneFor(user.systemId)),
       todayNumber = dayNumberOfCalendarDate(today)!,
       compliant = userIsCompliant(user, now),
@@ -118,7 +120,7 @@ export function complianceTrend(users: readonly UserRecord[], months: number, no
   // Each user's log is sorted by day and the weeks run forward, so one pointer per user walks the log once
   // across all weeks: the same state complianceOn gives for each day, without rescanning the log every week.
   const prepared = users
-    .filter(user => !user.disabled)
+    .filter(user => !user.disabled && !isInProgressUser(user))
     .map(user => ({
       user,
       documents: currentDocuments(user),

@@ -5,6 +5,7 @@ import type {SyncNewUser} from '../tracker-workflow-types';
 import {normalizePrivilegedTypes} from '../privileged-type-utils';
 import {syncNewUserReviewText} from '../sync-review-utils';
 import {needsElevatedRole} from '../user-status-utils';
+import {accountStateLabel} from '../domain/user-account-status';
 
 export type ReviewedSyncNewUser = SyncNewUser & {included: boolean};
 
@@ -188,7 +189,7 @@ export function SyncIdentityReview({
             {matchedUser && (
               <small className="renamer-message">
                 Matched User Record: {matchedUser.last}, {matchedUser.first} · {matchedUser.organization} ·{' '}
-                {matchedUser.email || 'Official Email Missing'} · {matchedUser.disabled ? 'Disabled' : 'Active'}
+                {matchedUser.email || 'Official Email Missing'} · {accountStateLabel(matchedUser)}
               </small>
             )}
             {duplicateEmail && (

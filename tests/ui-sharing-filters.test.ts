@@ -43,8 +43,8 @@ test('quick views start from the default filters and the less-used filters sit u
   );
   assert.match(
     header,
-    /aria-pressed=\{activeCount===1&&view\.matches\(props\)\}/,
-    'a view is shown as selected only while it is the only filter'
+    /aria-pressed=\{activeCount===\(view\.activeOnly\?2:1\)&&view\.matches\(props\)\}/,
+    'a view is shown as selected only while it is the only filter (with Active Users Only for the status views)'
   );
   const visible = header.slice(header.indexOf('<div className="filters">'), header.indexOf('{showMore&&')),
     more = header.slice(header.indexOf('{showMore&&'), header.indexOf('<div className="directory-subbar">'));

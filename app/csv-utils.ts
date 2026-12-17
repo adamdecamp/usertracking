@@ -10,8 +10,10 @@ import {
   requiredKinds,
   statusFor
 } from './user-status-utils.ts';
-import {requirementStatusLabel} from './user-requirements.ts';
+import {saarDisplayStatus} from './user-requirements.ts';
+import {accountStateLabel, isInProgressUser} from './domain/user-account-status.ts';
 import {complianceLabels, userComplianceLabel, userIsOnlyUnderException} from './application/user-compliance.ts';
+import {saarInProgressFor} from './application/in-progress-users.ts';
 
 function safeCsv(value: string) {
   // One line per cell, like oneLineText, but whole: that helper caps text at 500 characters for messages, and an
@@ -76,7 +78,7 @@ export function csvRows(
           user.affiliatedOrganizations.join('; '),
           system?.name || '',
           system?.archived ? 'Archived' : 'Active',
-          user.disabled ? 'Disabled' : 'Active',
+          accountStateLabel(user),
           user.roles.join('; '),
           user.privilegedUsernames.join('; '),
           user.privilegedTypes.join('; '),
@@ -85,7 +87,7 @@ export function csvRows(
           source(user, 'officialEmail'),
           source(user, 'accountType'),
           kind,
-          requirementStatusLabel(kind, rawStatus),
+          saarDisplayStatus(user, kind, rawStatus),
           isDateRecordedKind(kind)
             ? (() => {
                 const completion = newestTrainingCompletion(user.trainingCompletions, kind, asOf);
@@ -106,6 +108,12 @@ export {complianceLabels as csvCompliance} from './application/user-compliance.t
 
 /** One requirement's plain-language status for the directory export, and whether it counts as met. */
 function requirementCell(user: UserRecord, kind: string, asOf: Date) {
+  // An In Progress user's SAAR reads as in the directory row: In Progress (still needed) until a Current SAAR is
+  // filed, then Present (awaiting Close Out), whether or not that SAAR is due soon.
+  if (kind === 'SAAR' && isInProgressUser(user)) {
+    const inProgress = saarInProgressFor(user, asOf);
+    return {met: !inProgress, text: saarDisplayStatus(user, kind, inProgress ? 'Missing' : 'Current')};
+  }
   const status = directoryStatusFor(user, kind, asOf),
     exception = user.disabled ? undefined : gapExceptionFor(user, kind, asOf);
   const overdueDays = status === 'Overdue' ? daysOverdueFor(user, kind, asOf) : 0,
@@ -117,7 +125,7 @@ function requirementCell(user: UserRecord, kind: string, asOf: Date) {
         ? dueDays === 0
           ? 'Due Today'
           : `Due in ${dueDays} Day${dueDays === 1 ? '' : 's'}`
-        : requirementStatusLabel(kind, status);
+        : saarDisplayStatus(user, kind, status);
   // Matches the dashboard: a requirement is met while its evidence is current. An exception is shown but does not make it met.
   const met = status === 'Current' || status === 'Due Within 30 Days';
   return {
@@ -178,7 +186,7 @@ export function filteredDirectoryCsvRows(users: UserRecord[], system: SystemReco
       user.organization,
       user.affiliatedOrganizations.join('; '),
       system.name,
-      user.disabled ? 'Disabled' : 'Active',
+      accountStateLabel(user),
       user.roles.join('; '),
       user.privilegedTypes.join('; '),
       String(unmet.length),
@@ -189,7 +197,7 @@ export function filteredDirectoryCsvRows(users: UserRecord[], system: SystemReco
       source(user, 'organization'),
       source(user, 'officialEmail'),
       source(user, 'accountType'),
-      user.disabled ? '' : exceptedOnly ? 'Yes' : 'No'
+      user.disabled || isInProgressUser(user) ? '' : exceptedOnly ? 'Yes' : 'No'
     ]);
   }
   // The byte-order mark lets Excel open names with accents correctly.

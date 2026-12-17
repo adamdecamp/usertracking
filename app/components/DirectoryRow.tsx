@@ -1,7 +1,9 @@
 import {memo} from 'react';
 import type {UserRecord} from '../domain/tracker-models';
 import {daysOverdueFor, daysUntilDueFor, gapExceptionFor, statusFor} from '../user-status-utils';
-import {requirementAppliesToUser} from '../user-requirements';
+import {requirementAppliesToUser, saarDisplayStatus} from '../user-requirements';
+import {inProgressAccountTitle, isInProgressUser} from '../domain/user-account-status';
+import {inProgressSaarText} from '../application/in-progress-users';
 import {calendarDateLabel} from '../compliance-time-zone';
 import {ComplianceBadge} from './ComplianceBadge';
 import {Status} from './TrackerViewParts';
@@ -12,22 +14,27 @@ export type DirectoryColumn = readonly [label: string, kind: string];
  * One User Directory row. It is memoized so a page update (processing progress, a modal, a busy flag) does not
  * recompute every shown user's statuses: a row re-renders only when its user record, the shown columns, the
  * privileged-type column or the minute it is evaluated at changes. The minute is passed as a number so the
- * comparison is by value; statuses only change by calendar day, so a minute is never stale for long.
+ * comparison is by value; statuses only change by calendar day, so a minute is never stale for long. For an In
+ * Progress user, `saarWaitingOn` is who the open SAAR request waits on, passed as text so the memo still compares by
+ * value.
  */
 export const DirectoryRow = memo(function DirectoryRow({
   user: u,
   columns,
   showPrivilegedTypes,
   asOfMinute,
+  saarWaitingOn,
   onOpen
 }: {
   user: UserRecord;
   columns: readonly DirectoryColumn[];
   showPrivilegedTypes: boolean;
   asOfMinute: number;
+  saarWaitingOn?: string | undefined;
   onOpen: (user: UserRecord) => void;
 }) {
-  const asOf = new Date(asOfMinute * 60_000);
+  const asOf = new Date(asOfMinute * 60_000),
+    inProgress = isInProgressUser(u);
   return (
     <tr>
       {/* The user's cell heads the row, so a screen reader names the user with each status in it. */}
@@ -40,6 +47,11 @@ export const DirectoryRow = memo(function DirectoryRow({
         </small>
         {/* Only a disabled account is marked; an account state is not a compliance problem, so it is grey. */}
         {u.disabled && <span className="status not-applicable account-disabled">Disabled</span>}
+        {inProgress && (
+          <span className="status in-progress account-in-progress" title={inProgressAccountTitle}>
+            In Progress
+          </span>
+        )}
       </th>
       <td>
         <ComplianceBadge user={u} asOf={asOf} />
@@ -74,6 +86,19 @@ export const DirectoryRow = memo(function DirectoryRow({
           );
         const status = statusFor(u, kind, asOf),
           exception = u.disabled ? undefined : gapExceptionFor(u, kind, asOf);
+        // An In Progress user's SAAR is the open request: never "Missing", and "Present (awaiting Close Out)" once filed.
+        if (inProgress && kind === 'SAAR')
+          return (
+            <td key={kind}>
+              {status === 'Current' ? (
+                <span className="status present">{saarDisplayStatus(u, kind, status)}</span>
+              ) : (
+                <span className="status in-progress" title={inProgressAccountTitle}>
+                  {inProgressSaarText(saarWaitingOn)}
+                </span>
+              )}
+            </td>
+          );
         return (
           <td key={kind}>
             <Status
