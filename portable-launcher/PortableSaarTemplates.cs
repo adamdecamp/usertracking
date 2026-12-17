@@ -79,7 +79,7 @@ internal sealed partial class PortableStorage
     /// <summary>The id DD2875_Templates.json names, or null when it is missing, unreadable or names no valid id.</summary>
     private string ReadSaarTemplateIndex(string systemId)
     {
-        string path = SaarFormPath(systemId, SaarTemplateIndexFilename);
+        string path = SaarFormReadPath(systemId, SaarTemplateIndexFilename);
         if (!File.Exists(path))
             return null;
         try
@@ -103,15 +103,15 @@ internal sealed partial class PortableStorage
 
     /// <summary>
     /// The default form: the one DD2875_Templates.json names when it is usable, else "blank" when usable, else the
-    /// lowest usable revN; null when no form is usable.
+    /// lowest usable revN; null when no form is usable. indexed is what ReadSaarTemplateIndex returned.
     /// </summary>
     private string SaarDefaultTemplateId(
         string systemId,
         List<string> ids,
+        string indexed,
         Dictionary<string, Dictionary<string, object>> cache
     )
     {
-        string indexed = ReadSaarTemplateIndex(systemId);
         if (indexed != null && ids.Contains(indexed) && SaarTemplateUsable(systemId, indexed, cache))
             return indexed;
         return ids.FirstOrDefault(id => SaarTemplateUsable(systemId, id, cache));
@@ -119,14 +119,15 @@ internal sealed partial class PortableStorage
 
     /// <summary>
     /// The GET reply: the default form's status at the top level, exactly as the single-form release reported it,
-    /// then "default" and one row per stored form. Every GET hashes every stored form, which is fine for a few forms.
+    /// then "default" and one row per stored form. A form is read and hashed again only when it or its map changed
+    /// (PortableSaarTemplateCache.cs).
     /// </summary>
     private Dictionary<string, object> SaarTemplatesStatus(string systemId)
     {
         var cache = new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
         List<string> ids = SaarTemplateIds(systemId);
-        string defaultId = SaarDefaultTemplateId(systemId, ids, cache),
-            indexed = ReadSaarTemplateIndex(systemId);
+        string indexed = ReadSaarTemplateIndex(systemId),
+            defaultId = SaarDefaultTemplateId(systemId, ids, indexed, cache);
         List<string> listed = ids;
         if (indexed != null && !ids.Contains(indexed))
             listed = ids.Concat(new[] { indexed }).OrderBy(SaarTemplateOrder).ToList();
@@ -158,7 +159,7 @@ internal sealed partial class PortableStorage
             string problem = status.ContainsKey("problem")
                 ? Convert.ToString(status["problem"], CultureInfo.InvariantCulture)
                 : "Template\\"
-                    + (File.Exists(SaarFormPath(systemId, pdfName)) ? SaarTemplateMapName(id) : pdfName)
+                    + (File.Exists(SaarFormReadPath(systemId, pdfName)) ? SaarTemplateMapName(id) : pdfName)
                     + " is missing. Set up the form again.";
             if (String.Equals(id, indexed, StringComparison.Ordinal))
             {
@@ -303,6 +304,7 @@ internal sealed partial class PortableStorage
                 SaarFormPath(systemId, SaarTemplateMapName(id)),
                 Encoding.UTF8.GetBytes(json.Serialize(stored))
             );
+            ClearSaarTemplateCache(systemId);
             AppendAudit(
                 systemId,
                 "DD 2875 TEMPLATE "
@@ -360,6 +362,7 @@ internal sealed partial class PortableStorage
                 json.Serialize(new Dictionary<string, object> { { "version", 1 }, { "default", id } })
             )
         );
+        ClearSaarTemplateCache(systemId);
         AppendAudit(
             systemId,
             "DD 2875 DEFAULT TEMPLATE: Template\\"
@@ -370,7 +373,8 @@ internal sealed partial class PortableStorage
 
     /// <summary>
     /// The bytes of one stored form (null id = the default), after checking they still match the SHA-256 recorded when
-    /// the form was set up. The id is checked before any path is built from it.
+    /// the form was set up. The id is checked before any path is built from it. The bytes come from the form cache when
+    /// the form is unchanged, and are hashed against the recorded SHA-256 every time either way.
     /// </summary>
     private byte[] ReadSaarTemplateBytes(string systemId, string id, out string filename)
     {
@@ -378,9 +382,13 @@ internal sealed partial class PortableStorage
             throw new InvalidDataException("The DD 2875 form id is invalid.");
         lock (RootLock(systemId))
         {
-            Dictionary<string, object> status =
-                id == null ? SaarFormStatus(systemId)
-                : SaarTemplateIds(systemId).Contains(id) ? ReadSaarTemplateStatus(systemId, id)
+            var cache = new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
+            List<string> ids = SaarTemplateIds(systemId);
+            string chosen =
+                id ?? SaarDefaultTemplateId(systemId, ids, ReadSaarTemplateIndex(systemId), cache) ?? "blank";
+            byte[] blank = null;
+            Dictionary<string, object> status = ids.Contains(chosen)
+                ? ReadSaarTemplate(systemId, chosen, true, out blank)
                 : new Dictionary<string, object> { { "configured", false } };
             if (!Equals(status["configured"], true))
                 throw new InvalidDataException(
@@ -389,9 +397,9 @@ internal sealed partial class PortableStorage
                     : "That DD 2875 form is not stored on this system."
                 );
             filename = Convert.ToString(status["filename"], CultureInfo.InvariantCulture);
-            byte[] blank = File.ReadAllBytes(SaarFormPath(systemId, filename));
             if (
-                !String.Equals(
+                blank == null
+                || !String.Equals(
                     Sha256Bytes(blank),
                     Convert.ToString(status["sha256"], CultureInfo.InvariantCulture),
                     StringComparison.OrdinalIgnoreCase

@@ -41,6 +41,6 @@ test('the status decoder keeps dirty and metadataCurrent when present, and accep
 test('the indicator is clean once the page state is saved and nothing awaits publication', () => {
   assert.match(
     readPageSource(),
-    /const databaseChangePending=status\.dirty===undefined\|\|status\.metadataCurrent===undefined\?status\.databaseChangePending:committedStateHashes\.current\.get\(effectiveSelected\)!==stateHash\|\|status\.dirty\|\|!status\.metadataCurrent,clean=!databaseChangePending&&!status\.evidenceWorkPending;/
+    /const databaseChangePending=status\.dirty===undefined\|\|status\.metadataCurrent===undefined\?status\.databaseChangePending:committedStateHashes\.current\.get\(effectiveSelected\)!==stateHash\|\|status\.dirty\|\|!status\.metadataCurrent,clean=!databaseChangePending&&!status\.evidenceWorkPending&&!status\.pendingFileCount;/
   );
 });

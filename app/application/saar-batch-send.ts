@@ -134,7 +134,7 @@ function groupedBatches(
 /** The latest copy of each request under a distinct attachment name, so two people with the same name never replace each other. */
 export function accountCreationAttachments(
   requests: readonly SaarRequest[]
-): {request: string; file: string; name: string}[] {
+): {request: string; file: string; name: string; sha256: string}[] {
   const used = new Set<string>();
   return requests.map(request => {
     const latest = request.copies.at(-1);
@@ -143,7 +143,7 @@ export function accountCreationAttachments(
     let name = base;
     for (let index = 2; used.has(name.toLowerCase()); index++) name = base.replace(/\.pdf$/i, `_${index}.pdf`);
     used.add(name.toLowerCase());
-    return {request: request.id, file: latest.filename, name};
+    return {request: request.id, file: latest.filename, name, sha256: latest.sha256};
   });
 }
 

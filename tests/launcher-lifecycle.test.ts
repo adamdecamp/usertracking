@@ -94,7 +94,11 @@ test('operator logoff arms launcher shutdown before final network publication', 
   const logoff = page.slice(page.indexOf('async function logOff()'), page.indexOf('async function reconnect'));
   assert.ok(logoff.indexOf("'/api/logoff'") < logoff.indexOf('publishForShutdown'));
   assert.match(logoff, /syncAbort\.current\?\.abort\(\)/);
-  assert.match(logoff, /You may close this window; R\.A\.P\.T\.O\.R\. will finish the Commit in the system tray/);
+  assert.match(
+    logoff,
+    /Keep this window open until it says Log Off is complete\. If you close it sooner, anything not yet published stays in the local copy on this computer for the next Full Access session\./
+  );
+  assert.doesNotMatch(logoff, /will finish the Commit in the system tray/);
   assert.match(launcher, /\/api\/logoff[\s\S]*?SetLongOperation\(true\);RequestShutdown\("operator-logoff"\)/);
   assert.match(logoff, /finally\{[\s\S]*?shutdown-ready/);
 });
@@ -224,7 +228,7 @@ test('Session Commit cannot be disconnected by its independent lease heartbeat',
   );
   assert.doesNotMatch(
     renew,
-    /RefreshLease|WriteLeaseMetadata|LeaseFenceMatches/,
+    /RefreshLease|WriteLeaseMetadata|LeaseFenceCurrent|ReadLeaseFence/,
     'Periodic lease heartbeat renewal must not perform a blocking shared-drive write.'
   );
   assert.match(

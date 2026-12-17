@@ -3,6 +3,7 @@
 import {useState, type Ref} from 'react';
 import type {ReceivedSaarRow} from '../application/saar-batch-intake';
 import type {OrganizationContact} from '../domain/organization-contacts';
+import type {OrganizationNoticePolicy} from '../domain/organization-notice-policy';
 import {
   delegationEmailFor,
   newSaarRequestProblems,
@@ -10,6 +11,7 @@ import {
   type SaarDesignationCode
 } from '../domain/saar-requests';
 import {saarStageLabels} from '../domain/saar-stages';
+import {OrganizationRecipientPicker} from './OrganizationRecipientPicker';
 
 const designations: SaarDesignationCode[] = ['MIL', 'CIV', 'CTR'];
 
@@ -17,6 +19,8 @@ export type SaarBatchIntakeProps = {
   rows: readonly ReceivedSaarRow[];
   organizations: readonly string[];
   contacts: readonly OrganizationContact[];
+  /** Group emails from Direct User Email, offered with a delegated organization's contacts. */
+  noticePolicies?: readonly OrganizationNoticePolicy[] | undefined;
   busy: boolean;
   onStart: (rows: ReceivedSaarRow[]) => void;
   onCancel: () => void;
@@ -32,6 +36,7 @@ export function SaarBatchIntake({
   rows: initial,
   organizations,
   contacts,
+  noticePolicies = [],
   busy,
   onStart,
   onCancel,
@@ -75,17 +80,14 @@ export function SaarBatchIntake({
     <form
       ref={formRef}
       className="saar-batch-intake"
-      aria-label="Start from Received SAARs"
+      aria-label="Start from Signed SAARs"
       onSubmit={event => {
         event.preventDefault();
         onStart(prepared);
       }}
     >
-      <h3>Start from Received SAARs</h3>
-      <p className="hint">
-        Check what RAPTOR read from each SAAR, set who creates each account, and start the requests. Files that cannot
-        start are listed with the reason and left out.
-      </p>
+      <h3>Start from Signed SAARs</h3>
+      <p className="hint">Check each row, then start. Files that cannot start are left out with the reason.</p>
       <div className="directory-actions">
         <label>
           <span>Account Created By (every row)</span>
@@ -262,8 +264,8 @@ export function SaarBatchIntake({
                       {input.delegatedTo && (
                         <input
                           type="email"
-                          aria-label={`Return Email for ${label}`}
-                          placeholder="Return email"
+                          aria-label={`Account Creator Email for ${label}`}
+                          placeholder="Account creator email"
                           value={input.delegatedTo.email}
                           maxLength={254}
                           disabled={busy}
@@ -274,6 +276,22 @@ export function SaarBatchIntake({
                               delegatedTo: {organization: value.delegatedTo?.organization ?? '', email}
                             }));
                           }}
+                        />
+                      )}
+                      {input.delegatedTo && (
+                        <OrganizationRecipientPicker
+                          contacts={contacts}
+                          noticePolicies={noticePolicies}
+                          organization={input.delegatedTo.organization}
+                          purpose={`the Account Creator Email for ${label}`}
+                          disabled={busy}
+                          compact
+                          onPick={email =>
+                            update(index, value => ({
+                              ...value,
+                              delegatedTo: {organization: value.delegatedTo?.organization ?? '', email}
+                            }))
+                          }
                         />
                       )}
                     </>

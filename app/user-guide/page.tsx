@@ -96,6 +96,17 @@ export default function Guide() {
           </li>
           <li>Multiple Read-Only operators may connect; only one Full Access operator may edit at a time.</li>
           <li>
+            Saves go to the local copy on your computer without checking the system folder. Every two minutes,
+            R.A.P.T.O.R. checks in the background that you still hold Full Access. If it was lost (for example, another
+            session took Full Access), a red <b>Full Access Lost</b> notice shows when and why, usually within about
+            three minutes; while Sync or Commit Session runs, it shows after they finish. Your saves keep going to the
+            local copy, but <b>Commit Session</b> and other changes to the system folder are refused. Choose{' '}
+            <b>Log Off</b>; your changes stay in the local copy. When Full Access is free, open the information system
+            with Full Access again on the same computer: R.A.P.T.O.R. brings your saved changes forward before editing
+            opens and stops for review if the same record was changed in both places. A network hiccup during the check
+            does not count as a loss.
+          </li>
+          <li>
             If Full Access is in use by another operator, R.A.P.T.O.R. identifies the current editor by full name,
             Windows ID, workstation, and session start time.
           </li>
@@ -238,9 +249,15 @@ export default function Guide() {
             bottom of <b>Manage Organizations</b>.
           </li>
           <li>
-            Choose a position: <b>Program Manager</b>, <b>CPSO/FSO/GSSO</b>, <b>ISSM</b>, <b>ISSO</b>, or{' '}
-            <b>System Administrator</b>. Choose <b>Other</b> to enter a position of your own; it is then offered for
-            every organization in this system.
+            Choose a position: <b>Program Manager</b>, <b>CPSO/FSO/GSSO</b>, <b>ISSM</b>, <b>ISSO</b>,{' '}
+            <b>System Administrator</b>, <b>Distro List</b>, or <b>GRP Email</b>. Choose <b>Other</b> to enter a
+            position of your own; it is then offered for every organization in this system.
+          </li>
+          <li>
+            Record an organization&apos;s distribution list or group mailbox as a contact with the position{' '}
+            <b>Distro List</b> or <b>GRP Email</b>, so SAAR drafts can be addressed to it. These contacts, and those
+            with a custom position that names a shared mailbox (such as Distribution List or Group Mailbox), are not
+            offered for <b>CC</b> on an email about one user.
           </li>
           <li>
             Enter the contact&apos;s name, then choose <b>Email</b> or <b>Phone</b> and enter the address or number. Use{' '}
@@ -296,10 +313,11 @@ export default function Guide() {
             are left out, and the notice says so.
           </li>
           <li>
-            Either one stores an <b>Organization Notice</b> PDF in the system&apos;s Reports folder, records its SHA-256
-            in the audit log, and opens one Outlook draft to the group email with the PDF, a compliance spreadsheet of
-            the same users, and any applicable templates attached. Each listed user&apos;s history records the notice as
-            sent through the organization&apos;s group email. Nothing is sent until you send the draft.
+            Either one stores an <b>Organization Notice</b> PDF, copied to the system&apos;s Reports folder at the next
+            Commit, records its SHA-256 in the audit log, and opens one Outlook draft to the group email with the PDF, a
+            compliance spreadsheet of the same users, and any applicable templates attached. Each listed user&apos;s
+            history records the notice as sent through the organization&apos;s group email. Nothing is sent until you
+            send the draft.
           </li>
           <li>
             <b>Share with Organizations</b> emails the organization&apos;s Compliance Snapshot, spreadsheet, and status
@@ -383,7 +401,16 @@ export default function Guide() {
         <p>
           User Administration &gt; <b>SAAR Requests</b> tracks each DD 2875 from the first signature until it is filed.
           Full Access starts, sends and closes requests; Read-Only Access sees the list. Signers sign in their own PDF
-          reader with their CAC; R.A.P.T.O.R. never signs.
+          reader with their CAC; R.A.P.T.O.R. never signs. Each request shows the signature it waits on and its{' '}
+          <b>Days at Stage</b>. <b>Follow Up</b> appears once an email for that signature has had no reply for three
+          days. When another organization creates the account, the request waits for that organization to return the
+          completed SAAR.
+        </p>
+        <p>
+          Beside each SAAR <b>To</b> or <b>Account Creator Email</b> field, <b>Organization contacts</b> lists that
+          organization&apos;s group emails, distribution lists and other contacts with an email address; choosing one
+          fills in the field, which you can still edit. The list is not shown for an organization with no contact email
+          addresses or group emails.
         </p>
         <ol>
           <li>
@@ -393,37 +420,69 @@ export default function Guide() {
             add each blank, give it a label, and use <b>Make Default</b> on the one new requests should attach.
             Returned, received and filed SAARs on any stored form are recognized and read with that form&apos;s fields,
             so keep the old form stored while old-format requests are still coming in. <b>Replace</b> on a form fixes
-            its file or fields; copies already added keep the stages recorded for them.
+            its file or fields; copies already added keep the stages recorded for them. Until a form is set up, SAAR
+            Requests can start requests but cannot read signed SAARs or draft any SAAR email.
           </li>
           <li>
-            <b>Start requests from received SAARs.</b> Choose <b>Start from Received SAAR</b> and pick one or more
-            signed PDFs. With several, a review table shows one row per SAAR: check the organization, MIL/CIV/CTR,
-            access, and who creates the account (set it for every row at once if they match), then start them. Repeats,
-            people who already have an open request, and unreadable files are left out with the reason.
+            <b>Start a request.</b> Choose <b>Start SAAR Request</b>, pick the person&apos;s <b>User Record</b> (or{' '}
+            <b>New person (no user record)</b>), and say who creates the account. For a delegated organization, the{' '}
+            <b>Account Creator Email</b> is where its Part IV email goes. A new request waits on the requester&apos;s
+            signature.
           </li>
           <li>
-            <b>Send for account creation.</b> Once every approval is signed, <b>Send for Account Creation</b> groups the
-            requests by who creates the account: your System Administrator contact, or the delegated organization&apos;s
-            return address. Each group is one Outlook draft with its SAARs attached, up to 25 SAARs or about 20 MB per
-            draft so the message stays sendable; a larger group gets more than one draft. Review and send it from
-            Outlook.
+            <b>Start requests from signed SAARs.</b> For SAARs that reached you signed with no request in R.A.P.T.O.R.,
+            choose <b>Start from Signed SAARs</b> and pick one or more PDFs. With several, a review table shows one row
+            per SAAR: check the organization, MIL/CIV/CTR, access, and who creates the account (set it for every row at
+            once if they match), then start them. Repeats, people who already have an open request, and unreadable files
+            are left out with the reason.
           </li>
           <li>
-            <b>Follow up.</b> When no completed SAAR has come back for three days, the same panel offers one follow-up
-            draft per address, listing when each SAAR was first sent.
+            <b>Email each signer.</b> Each open request has a <b>Draft Email</b> button named for the signature it asks
+            for, such as <b>Draft Email for Supervisor / Sponsor signature</b>. It queues an Outlook draft with the form
+            attached; review and send it from Outlook. A second email for the same signature is a <b>Draft Follow-up</b>
+            .
           </li>
           <li>
-            <b>Add the returned SAARs.</b> Choose <b>Add Returned SAARs</b> and pick every completed PDF that came back,
-            up to 50 at a time. Each goes to the open request with the same official email on the form; any that cannot
-            be matched are listed. SAARs that Sync files for the person, including copies from Outlook, are linked
-            automatically, or with <b>Check Filed SAARs</b>.
+            <b>Send for account creation.</b> Once every approval is signed, <b>Ready for Account Creation</b> groups
+            the requests by who creates the account: your System Administrator contact, or the delegated
+            organization&apos;s <b>Account Creator Email</b>. Each group is one Outlook draft with its SAARs attached,
+            up to 25 SAARs or about 20 MB per draft so the message stays sendable; a larger group gets more than one
+            draft. Choose <b>Draft Email</b> beside the group, then review and send it from Outlook.
           </li>
           <li>
-            <b>File and close.</b> When a request shows <b>Ready to close out</b>, choose <b>File Completed SAAR</b>. It
-            opens the user (or Add User for a new person) with the SAAR already chosen; saving returns to SAAR Requests
-            and closes the request. <b>Close Out</b> closes a request whose SAAR was filed another way. Once a request
-            is closed or cancelled, the copies RAPTOR kept while it was in progress are removed from{' '}
-            <code>System\SAAR In Progress</code>; the filed SAAR is the record.
+            <b>Follow up.</b> When no completed SAAR has come back for three days since the last email,{' '}
+            <b>Account Creation Follow-ups</b> offers one follow-up draft per address, listing when each SAAR was first
+            sent.
+          </li>
+          <li>
+            <b>Add the signed copies.</b> Choose <b>Add Signed Copies</b> and pick every signed PDF that came back for
+            an open request, up to 50 at a time. Each goes to the open request with the same official email on the form;
+            the result lists each file under <b>Each file</b>, with the reason for any that could not be matched. To add
+            one copy to a particular request, use <b>Add Signed Copy</b> on that request. SAARs that Sync files for the
+            person, including copies from Outlook, are linked automatically, or with <b>Check Filed SAARs</b>.
+          </li>
+          <li>
+            <b>File and close.</b> When a request shows <b>Ready to close out</b>, choose <b>File on User Record</b>, or{' '}
+            <b>Add User and File SAAR</b> for a new person. It opens the user (or Add User) with the SAAR already
+            chosen; saving returns to SAAR Requests and closes the request. <b>Close Out</b> closes a request whose SAAR
+            was filed another way. Once a request is closed or cancelled, the copies RAPTOR kept while it was in
+            progress are removed from <code>System\SAAR In Progress</code> by the next Commit after it ends (copies
+            added in the last hour wait for a later Commit); the filed SAAR is the record. A cancelled request cannot be
+            reopened.
+          </li>
+          <li>
+            <b>Where copies wait.</b> Each copy you add or start a request from is kept in your local copy, so adding
+            it, reading it and attaching it to a draft do not use the system folder. The next Commit copies the copies
+            of open requests to <code>System\SAAR In Progress</code>; until then Read-Only users and other computers see
+            the copies from the last Commit. Copies of a request that starts and ends before you commit are never copied
+            there. If the system folder already holds a different copy under the same name that the committed records
+            name, the Commit stops before saving the records and the copy is listed in the Recovery Center; cancelling
+            the request and starting it again lets the other changes commit. A copy the records name that is in neither
+            your local copy nor the system folder, such as one set aside because it changed after it was added, stops
+            the Commit the same way until the original file is put back or the request is cancelled. After you reopen
+            the system, a local copy that differs from the copy another computer committed under the same name is set
+            aside in the local copy&apos;s <code>System\SAAR In Progress Quarantine</code>, listed in the Recovery
+            Center and never used.
           </li>
         </ol>
         <h3>Privileged Accounts</h3>
@@ -889,7 +948,11 @@ export default function Guide() {
           </li>
           <li>Viewing, searching, filtering, and theme changes are not audited.</li>
           <li>
-            Operational failures append to one daily text report under <code>System/Error Reports</code>.
+            Operational failures append to one daily text report under <code>System/Error Reports</code>. In Full Access
+            the entry is kept in the local copy first and copied there at the next Commit (to a numbered overflow file
+            if the daily file is full); Read-Only writes it straight away. If Read-Only cannot reach the system folder,
+            the entry is kept in the local copy&apos;s <code>System/Error Reports/Fallback</code>, which Commit never
+            copies.
           </li>
           <li>
             Use <b>View Audit Log</b> to verify the chain and review entries.
@@ -934,7 +997,8 @@ export default function Guide() {
           <li>Missing requirements remain in normal reporting and are not Reconciliation issues.</li>
           <li>Reconciliation is read-only and never moves files or changes records.</li>
           <li>
-            Choose <b>Generate PDF Report</b> for a correction reference stored under <code>System/Reports</code>.
+            Choose <b>Generate PDF Report</b> for a correction reference copied to <code>System/Reports</code> at the
+            next Commit.
           </li>
         </ul>
         <h3>Temporary Exceptions</h3>
@@ -1009,7 +1073,15 @@ export default function Guide() {
             <b>Not Compliant Only Under Exception</b>.
           </li>
           <li>
-            A copy is stored under <code>System/Reports</code>.
+            A copy is kept in the local copy and copied to <code>System/Reports</code> at the next Commit. Until then
+            Read-Only users and other computers do not see it; an Outlook draft attaches the local copy. A report whose
+            local copy no longer matches its SHA-256, or lost its SHA-256 file in an interrupted save, is moved to the
+            local copy&apos;s <code>System/Reports/Rejected</code> for review and shown once as a Commit warning.
+          </li>
+          <li>
+            A report for a system other than the one you are working in is written to that system&apos;s{' '}
+            <code>System/Reports</code> straight away, while R.A.P.T.O.R. holds its Full Access for a moment, because
+            that system has no Commit on this computer.
           </li>
         </ul>
         <h3>Email Each Organization Its Compliance Snapshot</h3>
@@ -1019,8 +1091,8 @@ export default function Guide() {
             the contact positions to address, such as <b>ISSM</b> and <b>ISSO</b>.
           </li>
           <li>
-            Each selected organization gets its own PDF covering only its active users. Every PDF is stored and audited
-            under <code>System/Reports</code> like any other Compliance Snapshot.
+            Each selected organization gets its own PDF covering only its active users. Every PDF is audited and copied
+            to <code>System/Reports</code> at the next Commit like any other Compliance Snapshot.
           </li>
           <li>
             Each organization&apos;s PDF is attached to its own Outlook draft, addressed to its{' '}
