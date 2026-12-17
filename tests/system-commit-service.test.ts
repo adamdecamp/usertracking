@@ -138,7 +138,7 @@ test('shutdown Commit audit lines carry the Commit warnings', () => {
   const page = readFileSync(new URL('../app/page.tsx', import.meta.url), 'utf8');
   const shutdown = page.slice(page.indexOf('async function publishForShutdown'));
   assert.match(shutdown, /commitWarningsAuditSuffix\(queued\.warnings, result\.completionErrors\)/);
-  // Log Off (foreground, and the closing line after a background Commit), idle disconnect (both attempts share one
-  // audit line) and application shutdown.
-  assert.equal(page.match(/\$\{publication\.auditSuffix\}/g)?.length, 7);
+  // Log Off in the foreground, idle disconnect (both attempts share one audit line) and application shutdown. After a
+  // background Commit the job's own COMMIT line carries the publication warnings, so Log Off adds no closing line.
+  assert.equal(page.match(/\$\{publication\.auditSuffix\}/g)?.length, 6);
 });

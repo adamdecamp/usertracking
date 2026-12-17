@@ -7,9 +7,9 @@ using System.Threading;
 using System.Threading.Tasks;
 
 // Background Commit, BG-2: the worker that runs a saved Commit job (PortableCommitJob.cs) through S1 (the lease,
-// PortableCommitJobLease.cs), S3 (publish) and S5 (finish). There is no S2 or S4 yet: the page still runs the queued
-// moves, and the audit line comes in BG-4. The launcher drives RunCommitJobOnce through CommitJobRunner
-// (PortableCommitJobRunner.cs), and only while BackgroundCommitEnabled is on.
+// PortableCommitJobLease.cs), S3 (publish), S4 (the COMMIT audit line, BG-4, PortableCommitJobAudit.cs) and S5
+// (finish). There is no S2 yet: the page still runs the queued moves. The launcher drives RunCommitJobOnce through
+// CommitJobRunner (PortableCommitJobRunner.cs), and only while BackgroundCommitEnabled is on.
 //
 // One run loads the job, does what is due and saves the job after every step, so a run stopped at any point resumes
 // from the job file and the publication journal. PublishWorkspace is reused as it is: a re-run after the records file
@@ -164,6 +164,8 @@ internal sealed partial class PortableStorage
                         return PauseCommitJob(job, options, reason, false);
                     PublishCommitJob(job, options);
                 }
+                if (!job.AuditRecorded)
+                    AuditCommitJob(job);
                 FinishCommitJob(job, options);
                 return CommitJobRun(CommitJobRunOutcome.Completed, job, "");
             }
@@ -197,7 +199,9 @@ internal sealed partial class PortableStorage
         SetActiveStorageOperation(systemId, "background commit");
         try
         {
+            bool resumed = job.PublishStarted;
             job.Phase = "publish";
+            job.PublishStarted = true;
             SaveCommitJob(job);
             if (BeforeCommitJobPublishForTests != null)
                 BeforeCommitJobPublishForTests(systemId);
@@ -223,16 +227,23 @@ internal sealed partial class PortableStorage
                     ? ReadManifestChecksumHash(sharedManifest, false)
                     : AbsentSharedManifestHash;
             }
+            object[] warnings = result.ContainsKey("completionErrors")
+                ? ObjectArray(result["completionErrors"])
+                : new object[0];
             job.S3Result = new CommitJobS3Result
             {
                 PublishedFiles = CommitJobCount(result, "publishedFiles"),
                 CompletedFiles = CommitJobCount(result, "completedFiles"),
                 Warnings = BoundCommitJobWarnings(
-                    (
-                        result.ContainsKey("completionErrors") ? ObjectArray(result["completionErrors"]) : new object[0]
-                    ).Select(item => Convert.ToString(item, CultureInfo.InvariantCulture))
+                    warnings.Select(item => Convert.ToString(item, CultureInfo.InvariantCulture))
                 ),
                 FinalManifestSha256 = manifestHash.ToLowerInvariant(),
+                NoChanges = CommitJobFlag(result, "noChanges"),
+                EvidenceFastPath = CommitJobFlag(result, "evidenceFastPath"),
+                PublishedReports = CommitJobCount(result, "publishedReports"),
+                PublishedErrorReports = CommitJobCount(result, "publishedErrorReports"),
+                WarningCount = warnings.Length,
+                Resumed = resumed,
             };
             job.ManifestCommitted = true;
             job.Attempt = 0;

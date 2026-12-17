@@ -183,3 +183,53 @@ test('the new launcher partials are compiled into the release and the test build
     assert.ok(launcherTests.includes(name + ';'), name);
   }
 });
+
+test('BG-4: the job writes its COMMIT line once, inside the audit locks, from the stored result', () => {
+  const audit = readSource(new URL('../portable-launcher/PortableCommitJobAudit.cs', import.meta.url), 'utf8');
+  const auditTests = readSource(new URL('./PortableCommitJobAuditTests.cs', import.meta.url), 'utf8');
+  // S4 runs after S3 saved the result and before S5, and is skipped once the job recorded it.
+  assert.match(
+    worker,
+    /PublishCommitJob\(job, options\); \}\s*if \(!job\.AuditRecorded\) AuditCommitJob\(job\);\s*FinishCommitJob\(job, options\);/
+  );
+  assert.match(worker, /bool resumed = job\.PublishStarted;\s*job\.Phase = "publish";\s*job\.PublishStarted = true;/);
+  // The line is built from the stored result only, and the step is recorded after the append.
+  const step = audit.slice(
+    audit.indexOf('private void AuditCommitJob'),
+    audit.indexOf('internal static string CommitJobAuditLine')
+  );
+  assert.match(step, /CommitJobAuditLine\(job\)/);
+  assert.doesNotMatch(step, /PublishWorkspace|PublishResponse/);
+  assert.match(step, /AppendAuditBatchIfAbsent\([^]*?job\.AuditRecorded = true;[^]*?SaveCommitJob\(job\);/);
+  assert.match(audit, /CommitJobS3Result s3 = job\.S3Result;/);
+  // The check runs inside AppendAuditBatch's RootLock and audit file lock, after the chain is verified.
+  assert.match(
+    audit,
+    /return AppendAuditBatch\(\s*systemId,\s*new\[\] \{ action \},\s*directory => CommitJobAuditLinePresent\(directory, jobId, since\)\s*\);/
+  );
+  assert.match(
+    storage,
+    /lock \(RootLock\(systemId\)\) \{[^]*?AcquireAuditFileLock\(directory\)[^]*?VerifyAuditChainIncrementalWithRetry\(directory\);\s*EnsureAuditAnchor\(directory, state, true\);\s*if \(present != null && present\(directory\)\) return false;/
+  );
+  assert.match(
+    storage,
+    /public void AppendAuditBatch\(string systemId, string\[\] actions\) \{ AppendAuditBatch\(systemId, actions, null\); \}/
+  );
+  // It reads the daily files on disk, not the checkpoint.
+  assert.match(audit, /foreach \(string path in ListAuditFiles\(directory\)\)/);
+  assert.doesNotMatch(audit, /ReadAuditCheckpoint|state\.Recent/);
+  assert.ok(build.includes('PortableCommitJobAudit.cs'));
+  assert.ok(
+    storageTests.includes('PortableCommitJobAudit.cs') && storageTests.includes('PortableCommitJobAuditTests.cs')
+  );
+  for (const name of [
+    'RunCommitJobAuditLineFormat()',
+    'RunCommitJobAuditIfAbsent(Path.GetDirectoryName(root))',
+    'RunCommitJobAuditAfterManifestCrash(Path.GetDirectoryName(root))',
+    'RunCommitJobAuditCrashPoints(Path.GetDirectoryName(root))',
+    'RunCommitJobAuditNoChanges(Path.GetDirectoryName(root))'
+  ]) {
+    assert.ok(launcherTests.includes(name + ';'), name);
+    assert.ok(auditTests.includes('private static void ' + name.slice(0, name.indexOf('(')) + '('), name);
+  }
+});

@@ -225,11 +225,17 @@ test('the page hands off only when asked and offered, and reloads the local copy
   assert.doesNotMatch(commitInBackground, /throw new SessionLeaseLostError/);
 });
 
-test('Commit Session and Log Off ask for the background path; the COMMIT line is written once, after completion', () => {
+test('Commit Session and Log Off ask for the background path; the page writes COMMIT only in the foreground', () => {
   const commitSession = between(page, 'async function commitSession', 'async function logOff');
-  assert.match(commitSession, /\{keepSession:\s*true\}/);
-  // One COMMIT line, after publishSystemWorkspace returns, so on the background path after the job completed.
+  // BG-4: the job writes the COMMIT line (S4, PortableCommitJobAudit.cs), so the page writes its own only when no job
+  // took the Commit: switch off, or the launcher did not offer it.
+  assert.match(commitSession, /const handOff=\{started:false\}/);
+  assert.match(commitSession, /\{keepSession:true,onHandedOff:\(\)=>\{handOff\.started=true;?\}\}/);
   assert.equal(commitSession.match(/COMMIT LOCAL WORKSPACE:/g)?.length, 1);
+  assert.match(
+    commitSession,
+    /if\(!result\.noChanges&&!handOff\.started\)warnAuditFailure\(await appendAudit\(`COMMIT LOCAL WORKSPACE:/
+  );
   assert.ok(commitSession.indexOf('publishSystemWorkspace(') < commitSession.indexOf('COMMIT LOCAL WORKSPACE:'));
   const logOff = page.slice(page.indexOf('async function logOff'));
   assert.match(logOff, /publishForShutdown\(root,\s*systemId,\s*\{\s*keepSession:\s*false/);
@@ -246,7 +252,7 @@ test('Commit Session and Log Off ask for the background path; the COMMIT line is
   // Foreground, or commit-start refused: the usual LOG OFF line and lease release.
   assert.match(
     logOff,
-    /\}else\{warnAuditFailure\(await appendAudit\(publication\.performed[^]*?await releaseLeaseForShutdown\(root\)\}/
+    /if\(!handOff\.started\)\{warnAuditFailure\(await appendAudit\(publication\.performed[^]*?await releaseLeaseForShutdown\(root\)\}/
   );
   // commit-start failed: a follow-up line, the failure report and the "not confirmed" message, never "keeps publishing".
   assert.match(
@@ -258,12 +264,12 @@ test('Commit Session and Log Off ask for the background path; the COMMIT line is
     logOff,
     /handOff\.started&&!handOff\.failed\?'Log Off is complete in this window\. R\.A\.P\.T\.O\.R\. keeps publishing/
   );
-  // The job completed: its warnings go in a closing line, and the summary claims them only if it was written.
-  assert.match(
-    logOff,
-    /if\(handOff\.started\)\{[^}]*warningsRecorded=await appendAudit\(`FULL ACCESS OPERATOR LOG OFF: background Commit completed[^`]*\$\{publication\.auditSuffix\}`/
-  );
-  assert.match(logOff, /\$\{logOffWarnings&&warningsRecorded\?/);
+  // The job completed: it wrote the COMMIT line with the publication warnings, so Log Off writes no closing line; one
+  // LOG OFF line (before commit-start) and one COMMIT line (the job's) each.
+  assert.doesNotMatch(logOff, /background Commit completed|warningsRecorded/);
+  assert.equal(logOff.match(/FULL ACCESS OPERATOR LOG OFF: starting a background Commit/g)?.length, 1);
+  assert.doesNotMatch(logOff, /COMMIT LOCAL WORKSPACE/);
+  assert.match(logOff, /\$\{logOffWarnings\?/);
   // The launcher went quiet after taking the Commit: neither a failure nor "keeps publishing".
   assert.match(logOff, /handOff\.unreachable=handOff\.started&&error instanceof CommitJobUnreachableError/);
   assert.match(logOff, /if\(!handOff\.unreachable\)\{void reportOperationalError\('The Commit at Log Off failed/);
