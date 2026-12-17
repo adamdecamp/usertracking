@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 
 import test from 'node:test';
 import {
-  endedSaarRequestIds,
   closeSaarRequest,
   completedSaarCopy,
   completedSaarHandoffName,
@@ -326,13 +325,15 @@ test('the SAAR request table fits the SAAR Requests window instead of the direct
   );
 });
 
-test('the requests that ended between two saves are the ones open before and not open after', () => {
-  const open = (id: string) => ({id, status: 'open'}) as never,
-    ended = (id: string) => ({id, status: 'closed'}) as never;
-  assert.deepEqual(
-    endedSaarRequestIds([open('a'), open('b'), open('c'), ended('d')], [ended('a'), open('c'), open('e')]),
-    ['a', 'b'],
-    'closed, cancelled or dropped requests count; new and already-ended ones do not'
+test("SAAR Requests never removes copies itself; the launcher removes ended requests' copies after Commit", () => {
+  const component = readSource(new URL('../app/components/SaarRequests.tsx', import.meta.url), 'utf8'),
+    program = readSource(new URL('../portable-launcher/Program.cs', import.meta.url), 'utf8'),
+    storage = readSource(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8');
+  assert.doesNotMatch(component, /saar-copy-cleanup|removeEndedSaarCopies/, 'opening the window removes nothing');
+  assert.doesNotMatch(program, /saar-copy-cleanup/, 'no route removes copies outside Commit');
+  assert.match(
+    storage,
+    /completionErrors\.AddRange\(AuditChangedRecordedEvidence\(systemId, skips\)\);completionErrors\.AddRange\(RemoveEndedSaarCopiesAfterCommit\(systemId, requestedDatabase\)\);/,
+    'cleanup runs after the records file is published, from the database that Commit published'
   );
-  assert.deepEqual(endedSaarRequestIds([open('a')], [open('a')]), []);
 });

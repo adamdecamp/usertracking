@@ -26,10 +26,14 @@ internal sealed partial class PortableStorage
         return requestId;
     }
 
+    /// <summary>A request's copy folder. Only a store creates it; a read never creates folders in the system folder.</summary>
     private string SaarRequestDirectory(string systemId, string requestId, bool create)
     {
+        // Reading a copy never creates folders on the system folder.
         string directory = Path.Combine(
-            SupportDirectory(Root(systemId), SaarInProgressDirectoryName),
+            create
+                ? SupportDirectory(Root(systemId), SaarInProgressDirectoryName)
+                : SupportDirectoryPath(Root(systemId), SaarInProgressDirectoryName),
             ValidSaarRequestId(requestId)
         );
         if (create)
@@ -212,43 +216,37 @@ internal sealed partial class PortableStorage
         }
     }
 
-    /// <summary>How long a copy folder with no open request is kept, so a copy stored just before its request is saved is never removed.</summary>
+    /// <summary>How long a copy folder is kept after its last write, so a copy stored moments ago is never removed.</summary>
     internal static readonly TimeSpan SaarCopyCleanupGrace = TimeSpan.FromHours(1);
 
     /// <summary>
-    /// Removes the copies of requests that are no longer open in the system's saved record: closed (the completed SAAR is
-    /// filed as evidence), cancelled, or dropped from the list. Reads the open requests from the saved database itself,
-    /// and removes nothing when the system is not found there.
+    /// Runs only after a Commit has published the records file: removes the copies of requests that the database just
+    /// published records as closed (the completed SAAR is filed as evidence) or cancelled. A folder whose request is
+    /// open, or is not in the published record at all (for example a request another computer has not committed yet),
+    /// is kept. Best effort: a failure is returned as a Commit warning and the folders are tried again at the next Commit.
     /// </summary>
-    public string RemoveEndedSaarCopies(string systemId)
+    internal List<string> RemoveEndedSaarCopiesAfterCommit(string systemId, Dictionary<string, object> database)
     {
-        lock (RootLock(systemId))
+        try
         {
-            string text = ReadWorkingManifest(systemId) ?? ReadManifest(systemId);
-            Dictionary<string, object> system =
-                text == null
-                    ? null
-                    : ObjectArray(ObjectDictionary(json.DeserializeObject(text))["systems"])
-                        .Select(value => value as Dictionary<string, object>)
-                        .FirstOrDefault(value =>
-                            value != null
-                            && String.Equals(
-                                Convert.ToString(value["id"], CultureInfo.InvariantCulture),
-                                systemId,
-                                StringComparison.Ordinal
-                            )
-                        );
-            if (system == null)
-                return json.Serialize(new Dictionary<string, object> { { "removed", 0 } });
-            object[] requests = system.ContainsKey("saarRequests")
-                ? ObjectArray(system["saarRequests"])
-                : new object[0];
-            var open = new HashSet<string>(
-                requests
+            Dictionary<string, object> system = ObjectArray(database["systems"])
+                .Select(value => value as Dictionary<string, object>)
+                .FirstOrDefault(value =>
+                    value != null
+                    && String.Equals(
+                        Convert.ToString(value["id"], CultureInfo.InvariantCulture),
+                        systemId,
+                        StringComparison.Ordinal
+                    )
+                );
+            if (system == null || !system.ContainsKey("saarRequests"))
+                return new List<string>();
+            var ended = new HashSet<string>(
+                ObjectArray(system["saarRequests"])
                     .Select(value => value as Dictionary<string, object>)
                     .Where(value =>
                         value != null
-                        && String.Equals(
+                        && !String.Equals(
                             Convert.ToString(value["status"], CultureInfo.InvariantCulture),
                             "open",
                             StringComparison.Ordinal
@@ -257,17 +255,38 @@ internal sealed partial class PortableStorage
                     .Select(value => Convert.ToString(value["id"], CultureInfo.InvariantCulture)),
                 StringComparer.Ordinal
             );
-            return json.Serialize(
-                new Dictionary<string, object>
-                {
-                    { "removed", RemoveSaarCopiesExcept(systemId, open, DateTime.UtcNow - SaarCopyCleanupGrace) },
-                }
-            );
+            var failures = new List<string>();
+            if (ended.Count > 0)
+                RemoveEndedSaarCopyFolders(systemId, ended, DateTime.UtcNow - SaarCopyCleanupGrace, failures);
+            if (failures.Count == 0)
+                return new List<string>();
+            return new List<string>
+            {
+                "Some copies of ended SAAR requests could not be removed from System\\"
+                    + SaarInProgressDirectoryName
+                    + "; RAPTOR tries again at a later Commit. "
+                    + CleanLine(String.Join("; ", failures.Take(5)), 300),
+            };
+        }
+        catch (Exception error)
+        {
+            return new List<string>
+            {
+                "The copies of ended SAAR requests could not be removed from System\\"
+                    + SaarInProgressDirectoryName
+                    + "; RAPTOR tries again at a later Commit. "
+                    + CleanLine(error.Message, 300),
+            };
         }
     }
 
-    /// <summary>Removes each request folder not in open whose files were all written before the cutoff; returns how many went.</summary>
-    internal int RemoveSaarCopiesExcept(string systemId, ISet<string> open, DateTime cutoffUtc)
+    /// <summary>
+    /// Removes each request folder named in ended whose files were all written before the cutoff; returns how many went.
+    /// Each folder is removed on its own: one that cannot be removed (for example a copy open on another computer) is
+    /// added to failures and the rest are still tried. Every folder removed, wholly or in part, is audited, also when a
+    /// later folder fails. PDFs go before their .sha256 sidecars, so a partial removal never leaves a PDF unverifiable.
+    /// </summary>
+    internal int RemoveEndedSaarCopyFolders(string systemId, ISet<string> ended, DateTime cutoffUtc, List<string> failures)
     {
         lock (RootLock(systemId))
         {
@@ -275,53 +294,94 @@ internal sealed partial class PortableStorage
             if (!Directory.Exists(parent))
                 return 0;
             var removed = new List<string>();
-            foreach (string directory in Directory.EnumerateDirectories(parent).ToArray())
+            var partly = new List<string>();
+            try
             {
-                string id = Path.GetFileName(directory);
-                if (
-                    !Regex.IsMatch(id, "^[A-Za-z0-9][A-Za-z0-9-]{0,99}$", RegexOptions.CultureInvariant)
-                    || open.Contains(id)
-                )
-                    continue;
-                string[] files = Directory.GetFiles(directory);
-                if (
-                    Directory.GetDirectories(directory).Length > 0
-                    || files.Any(file =>
-                        !SaarCopyName(Path.GetFileName(file))
-                        && !(
-                            Path.GetFileName(file).EndsWith(".pdf.sha256", StringComparison.Ordinal)
-                            && SaarCopyName(Path.GetFileName(file).Substring(0, Path.GetFileName(file).Length - 7))
-                        )
+                foreach (string directory in Directory.EnumerateDirectories(parent).ToArray())
+                {
+                    string id = Path.GetFileName(directory);
+                    if (
+                        !Regex.IsMatch(id, "^[A-Za-z0-9][A-Za-z0-9-]{0,99}$", RegexOptions.CultureInvariant)
+                        || !ended.Contains(id)
                     )
-                )
-                    continue;
-                if (
-                    new DirectoryInfo(directory).LastWriteTimeUtc >= cutoffUtc
-                    || files.Any(file => File.GetLastWriteTimeUtc(file) >= cutoffUtc)
-                )
-                    continue;
-                foreach (string file in files)
-                    File.Delete(file);
-                Directory.Delete(directory, false);
-                removed.Add(id);
-            }
-            if (removed.Count > 0)
-                AppendAudit(
-                    systemId,
-                    "SAAR COPIES REMOVED: "
-                        + removed.Count.ToString(CultureInfo.InvariantCulture)
-                        + " ended request"
-                        + (removed.Count == 1 ? "" : "s")
-                        + " no longer open; "
-                        + String.Join(", ", removed.Take(10))
-                        + (
-                            removed.Count > 10
-                                ? " and " + (removed.Count - 10).ToString(CultureInfo.InvariantCulture) + " more"
-                                : ""
+                        continue;
+                    int deleted = 0;
+                    try
+                    {
+                        string[] files = Directory.GetFiles(directory);
+                        if (!RemovableSaarCopyFolder(directory, files, cutoffUtc))
+                            continue;
+                        foreach (
+                            string file in files.OrderBy(file =>
+                                file.EndsWith(".sha256", StringComparison.Ordinal) ? 1 : 0
+                            )
                         )
-                );
+                        {
+                            File.Delete(file);
+                            deleted++;
+                        }
+                        Directory.Delete(directory, false);
+                        removed.Add(id);
+                    }
+                    catch (Exception error)
+                    {
+                        if (deleted > 0)
+                            partly.Add(id);
+                        failures.Add(id + ": " + CleanLine(error.Message, 200));
+                    }
+                }
+            }
+            finally
+            {
+                if (removed.Count > 0 || partly.Count > 0)
+                    AppendAudit(systemId, SaarCopiesRemovedAudit(removed, partly));
+            }
             return removed.Count;
         }
+    }
+
+    /// <summary>True when the folder holds only stored copies and their sidecars, all written before the cutoff.</summary>
+    private static bool RemovableSaarCopyFolder(string directory, string[] files, DateTime cutoffUtc)
+    {
+        if (
+            Directory.GetDirectories(directory).Length > 0
+            || files.Any(file =>
+                !SaarCopyName(Path.GetFileName(file))
+                && !(
+                    Path.GetFileName(file).EndsWith(".pdf.sha256", StringComparison.Ordinal)
+                    && SaarCopyName(Path.GetFileName(file).Substring(0, Path.GetFileName(file).Length - 7))
+                )
+            )
+        )
+            return false;
+        return new DirectoryInfo(directory).LastWriteTimeUtc < cutoffUtc
+            && files.All(file => File.GetLastWriteTimeUtc(file) < cutoffUtc);
+    }
+
+    private static string SaarCopiesRemovedAudit(List<string> removed, List<string> partly)
+    {
+        string line =
+            "SAAR COPIES REMOVED: "
+            + removed.Count.ToString(CultureInfo.InvariantCulture)
+            + " ended request"
+            + (removed.Count == 1 ? "" : "s")
+            + " no longer open"
+            + (removed.Count > 0 ? "; " + String.Join(", ", removed.Take(10)) : "")
+            + (
+                removed.Count > 10
+                    ? " and " + (removed.Count - 10).ToString(CultureInfo.InvariantCulture) + " more"
+                    : ""
+            );
+        if (partly.Count > 0)
+            line +=
+                "; partly removed, rest kept for a later Commit: "
+                + String.Join(", ", partly.Take(10))
+                + (
+                    partly.Count > 10
+                        ? " and " + (partly.Count - 10).ToString(CultureInfo.InvariantCulture) + " more"
+                        : ""
+                );
+        return line;
     }
 
     /// <summary>

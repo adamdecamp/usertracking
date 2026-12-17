@@ -230,6 +230,7 @@ internal sealed partial class PortableStorage : IDisposable
         public FileStream Stream;
         public DateTime LastRenewedUtc;
         public long Generation;
+        public readonly FullAccessWatch Watch = new FullAccessWatch();
     }
 
     private sealed class AuditState
@@ -247,6 +248,7 @@ internal sealed partial class PortableStorage : IDisposable
             Dictionary<string, object>
         >(StringComparer.OrdinalIgnoreCase);
         public bool Incremental;
+        public List<AuditFileStamp> FileStamps;
         public string FullVerifiedAtUtc;
         public string AnchorHash = AuditGenesisHash;
         public long AnchoredEntries;
@@ -501,6 +503,7 @@ internal sealed partial class PortableStorage : IDisposable
                 "The selected system folder is unavailable after network-aware retries."
             );
         ProbeMappedFolder(full);
+        ForgetEnsuredDirectories(full);
         MigrateSupportDirectories(full);
         Directory.CreateDirectory(Path.Combine(full, "Organizations"));
         Directory.CreateDirectory(Path.Combine(full, TemplateDirectoryName));
@@ -1534,8 +1537,7 @@ internal sealed partial class PortableStorage : IDisposable
             LocalWorkspaceState state = ReadLocalWorkspaceState(workspaceRoot);
             if (state == null)
             {
-                string sharedManifest = SystemFile(Root(systemId), ManifestFilename);
-                if (File.Exists(sharedManifest))
+                if (File.Exists(SystemFilePath(Root(systemId), ManifestFilename)))
                     throw new InvalidDataException(
                         "The local copy has not been initialized from the verified records in the system folder. Reopen the mapped system before saving changes."
                     );
@@ -2100,6 +2102,7 @@ internal sealed partial class PortableStorage : IDisposable
             var completionErrors = new List<string>(skips.Warnings);
             completionErrors.AddRange(preparationWarnings);
             completionErrors.AddRange(AuditChangedRecordedEvidence(systemId, skips));
+            completionErrors.AddRange(RemoveEndedSaarCopiesAfterCommit(systemId, requestedDatabase));
             int completedFiles = 0,
                 finalizationProcessed = 0;
             foreach (PublicationEvidence item in staged)
@@ -2164,6 +2167,7 @@ internal sealed partial class PortableStorage : IDisposable
                             { "publicationSourceDestination", item.OriginalRelative },
                             { "pending", false },
                         };
+                        RecordCommittedCopyReceipt(committedEntry, completed, item.Destination, item.SourceSha256);
                         localEvidence[item.Relative] = committedEntry;
                         WriteLocalEvidenceMap(systemId, localEvidence);
                         FailAfter("commit-completion-map-written");
@@ -4425,7 +4429,7 @@ internal sealed partial class PortableStorage : IDisposable
     public byte[] ReadRelativeFile(string systemId, string relative)
     {
         string root,
-            path = ResolveEvidencePath(systemId, relative, out root);
+            path = ResolveEvidenceReadPath(systemId, relative, out root);
         var file = new FileInfo(path);
         if (!file.Exists)
             throw new FileNotFoundException("The selected evidence file no longer exists.");
@@ -6287,12 +6291,11 @@ internal sealed partial class PortableStorage : IDisposable
                 if (committed != null)
                     return committed;
             }
+            // Refuse system-folder evidence before recovery, so the refusal touches nothing on the share.
+            if (!IsLocalWorkspaceRoot(systemId, root))
+                throw new InvalidOperationException(CompressSharedRefusal);
             RecoverTransactions(root);
             string normalized = Relative(root, source);
-            if (!IsLocalWorkspaceRoot(systemId, root))
-                throw new InvalidOperationException(
-                    "Loose PDFs are compressed only in the protected local copy. Evidence in the system folder is never modified by the compression workflow."
-                );
             if (ContainsManagedStorageDirectory(normalized))
                 throw new InvalidDataException("Only active evidence files can be compressed.");
             string previous = File.Exists(source)
@@ -6726,7 +6729,7 @@ internal sealed partial class PortableStorage : IDisposable
                     safeName
                 )
                 .Replace(Path.DirectorySeparatorChar, '/'),
-            path = ResolveEvidencePath(systemId, relative, out root),
+            path = ResolveEvidenceReadPath(systemId, relative, out root),
             actual = TryFileHash(path);
         bool stored = String.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
         return json.Serialize(
@@ -6766,7 +6769,7 @@ internal sealed partial class PortableStorage : IDisposable
                     safeName
                 )
                 .Replace(Path.DirectorySeparatorChar, '/'),
-            path = ResolveEvidencePath(systemId, relative, out root),
+            path = ResolveEvidenceReadPath(systemId, relative, out root),
             containerSha256 = TryFileHash(path),
             pdfSha256 = "";
         if (IsSha256(containerSha256))
@@ -7089,9 +7092,7 @@ internal sealed partial class PortableStorage : IDisposable
         lock (RootLock(systemId))
         {
             string directory = SupportDirectory(Root(systemId), "Audit Logs");
-            AuditState state = VerifyAuditChainWithRetry(directory);
-            EnsureAuditAnchor(directory, state);
-            SaveAuditCheckpoint(directory, state);
+            AuditState state = WithSharedDirectory(directory, () => VerifyAuditAndAnchor(directory, true));
             return json.Serialize(
                 new Dictionary<string, object>
                 {
@@ -7115,9 +7116,7 @@ internal sealed partial class PortableStorage : IDisposable
         lock (RootLock(systemId))
         {
             string directory = SupportDirectory(Root(systemId), "Audit Logs");
-            AuditState state = VerifyAuditChain(directory);
-            EnsureAuditAnchor(directory, state);
-            SaveAuditCheckpoint(directory, state);
+            AuditState state = WithSharedDirectory(directory, () => VerifyAuditAndAnchor(directory, false));
             if (state.Recent.Count > 500)
                 state.Recent.RemoveRange(0, state.Recent.Count - 500);
             state.Recent.Reverse();
@@ -7175,10 +7174,10 @@ internal sealed partial class PortableStorage : IDisposable
         lock (RootLock(systemId))
         {
             string directory = SupportDirectory(Root(systemId), "Audit Logs");
-            using (FileStream auditLock = AcquireAuditFileLock(directory))
+            using (FileStream auditLock = WithSharedDirectory(directory, () => AcquireAuditFileLock(directory)))
             {
                 AuditState state = VerifyAuditChainIncrementalWithRetry(directory);
-                EnsureAuditAnchor(directory, state);
+                EnsureAuditAnchor(directory, state, true);
                 DateTimeOffset now = DateTimeOffset.UtcNow;
                 if (state.LastInstant.HasValue && now < state.LastInstant.Value.Subtract(TimeSpan.FromSeconds(1)))
                     throw new InvalidDataException("The system clock is earlier than the most recent audit entry.");
@@ -7217,10 +7216,10 @@ internal sealed partial class PortableStorage : IDisposable
                     );
                     if (currentPath != null && !String.Equals(currentPath, path, StringComparison.Ordinal))
                     {
-                        AppendAuditBytes(currentPath, Encoding.UTF8.GetBytes(buffer.ToString()));
+                        AppendAuditEntries(state, currentPath, Encoding.UTF8.GetBytes(buffer.ToString()));
                         buffer.Clear();
                     }
-                    if (!String.Equals(currentPath, path, StringComparison.Ordinal) && !File.Exists(path))
+                    if (!String.Equals(currentPath, path, StringComparison.Ordinal) && !AuditFileKnown(state, path))
                         state.Files++;
                     currentPath = path;
                     buffer.Append(json.Serialize(entry)).Append('\n');
@@ -7232,7 +7231,7 @@ internal sealed partial class PortableStorage : IDisposable
                     TrackLogonActivity(state, actor, timestamp, cleanAction);
                 }
                 if (currentPath != null)
-                    AppendAuditBytes(currentPath, Encoding.UTF8.GetBytes(buffer.ToString()));
+                    AppendAuditEntries(state, currentPath, Encoding.UTF8.GetBytes(buffer.ToString()));
                 AppendAuditAnchor(directory, state);
                 SaveAuditCheckpoint(directory, state);
             }
@@ -7254,6 +7253,10 @@ internal sealed partial class PortableStorage : IDisposable
                     4096
                 );
             }
+            catch (DirectoryNotFoundException)
+            {
+                throw;
+            }
             catch (IOException)
             {
                 if (attempt >= 100)
@@ -7267,11 +7270,20 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static void AppendAuditBytes(string path, byte[] bytes)
     {
+        AppendAuditBytes(path, bytes, -1);
+    }
+
+    // knownLength is the file's length as read under the audit lock, or -1 to read it now. A retry always reads it again.
+    private static void AppendAuditBytes(string path, byte[] bytes, long knownLength)
+    {
         for (int attempt = 0; ; attempt++)
         {
             try
             {
-                long existingLength = File.Exists(path) ? new FileInfo(path).Length : 0L;
+                long existingLength =
+                    attempt == 0 && knownLength >= 0 ? knownLength
+                    : File.Exists(path) ? new FileInfo(path).Length
+                    : 0L;
                 if (existingLength + bytes.Length > AuditFileLimit)
                     throw new InvalidDataException(Path.GetFileName(path) + " exceeds the audit-log size limit.");
                 using (
@@ -7289,211 +7301,6 @@ internal sealed partial class PortableStorage : IDisposable
                     throw;
                 Thread.Sleep(75 * (attempt + 1));
             }
-        }
-    }
-
-    private static byte[] AuditCheckpointEntropy()
-    {
-        return Encoding.UTF8.GetBytes("RAPTOR verified audit checkpoint v1");
-    }
-
-    private AuditState VerifyAuditChainIncrementalWithRetry(string directory)
-    {
-        for (int attempt = 0; ; attempt++)
-        {
-            try
-            {
-                AuditState cached = ReadAuditCheckpoint(directory);
-                if (cached != null)
-                {
-                    cached.Incremental = true;
-                    return cached;
-                }
-                return VerifyAuditChain(directory);
-            }
-            catch (IOException)
-            {
-                if (attempt >= 2)
-                    throw;
-                Thread.Sleep(75 * (attempt + 1));
-            }
-        }
-    }
-
-    private void SaveAuditCheckpoint(string directory, AuditState state)
-    {
-        try
-        {
-            string root = Path.GetDirectoryName(Path.GetDirectoryName(directory));
-            if (String.IsNullOrWhiteSpace(root))
-                return;
-            string[] paths = Directory.Exists(directory)
-                ? Directory
-                    .EnumerateFiles(directory, "audit-*.jsonl", SearchOption.TopDirectoryOnly)
-                    .OrderBy(Path.GetFileName, StringComparer.Ordinal)
-                    .ToArray()
-                : new string[0];
-            var files = new List<object>();
-            foreach (string path in paths)
-            {
-                var info = new FileInfo(path);
-                files.Add(
-                    new Dictionary<string, object>
-                    {
-                        { "name", info.Name },
-                        { "length", info.Length },
-                        { "modifiedUnixMs", new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds() },
-                    }
-                );
-            }
-            var envelope = new Dictionary<string, object>
-            {
-                { "version", AuditCheckpointVersion },
-                { "verifiedAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
-                {
-                    "fullVerifiedAtUtc",
-                    state.Incremental
-                        ? state.FullVerifiedAtUtc ?? ""
-                        : DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture)
-                },
-                { "entries", state.Entries },
-                { "filesCount", state.Files },
-                { "legacyFiles", state.LegacyFiles },
-                { "headHash", state.HeadHash },
-                { "anchorHash", state.AnchorHash ?? AuditGenesisHash },
-                { "anchoredEntries", state.AnchoredEntries },
-                { "firstTimestamp", state.FirstTimestamp ?? "" },
-                { "lastTimestamp", state.LastTimestamp ?? "" },
-                { "lastLogonActor", state.LastLogonActor ?? "" },
-                { "lastLogonTimestamp", state.LastLogonTimestamp ?? "" },
-                { "lastLogonAccessMode", state.LastLogonAccessMode ?? "" },
-                { "lastLogonActionCount", state.LastLogonActionCount },
-                { "lastLogonSyncActions", state.LastLogonSyncActions },
-                { "lastLogonUserChanges", state.LastLogonUserChanges },
-                { "lastLogonEvidenceActions", state.LastLogonEvidenceActions },
-                { "lastLogonReportActions", state.LastLogonReportActions },
-                { "lastLogonAdministrativeActions", state.LastLogonAdministrativeActions },
-                { "files", files.ToArray() },
-            };
-            byte[] clear = Encoding.UTF8.GetBytes(json.Serialize(envelope)),
-                encrypted = ProtectedData.Protect(clear, AuditCheckpointEntropy(), DataProtectionScope.CurrentUser);
-            AtomicWrite(
-                Path.Combine(LocalPerformanceCacheDirectory(root, "Audit"), LocalAuditCheckpointFilename),
-                encrypted
-            );
-        }
-        catch { }
-    }
-
-    private AuditState ReadAuditCheckpoint(string directory)
-    {
-        string path = null;
-        try
-        {
-            string root = Path.GetDirectoryName(Path.GetDirectoryName(directory));
-            if (String.IsNullOrWhiteSpace(root))
-                return null;
-            path = Path.Combine(LocalPerformanceCacheDirectory(root, "Audit"), LocalAuditCheckpointFilename);
-            if (!File.Exists(path) || new FileInfo(path).Length <= 0 || new FileInfo(path).Length > 10L * 1024 * 1024)
-                return null;
-            byte[] clear = UnprotectAuditCheckpoint(path, File.ReadAllBytes(path));
-            Dictionary<string, object> envelope = ObjectDictionary(
-                json.DeserializeObject(new UTF8Encoding(false, true).GetString(clear))
-            );
-            if (Convert.ToInt32(envelope["version"], CultureInfo.InvariantCulture) != AuditCheckpointVersion)
-                return null;
-            object[] cachedFiles = ObjectArray(envelope["files"]);
-            string[] current = Directory.Exists(directory)
-                ? Directory
-                    .EnumerateFiles(directory, "audit-*.jsonl", SearchOption.TopDirectoryOnly)
-                    .OrderBy(Path.GetFileName, StringComparer.Ordinal)
-                    .ToArray()
-                : new string[0];
-            if (cachedFiles.Length != current.Length)
-                return null;
-            for (int index = 0; index < current.Length; index++)
-            {
-                Dictionary<string, object> cached = ObjectDictionary(cachedFiles[index]);
-                var info = new FileInfo(current[index]);
-                if (
-                    !String.Equals(
-                        Convert.ToString(cached["name"], CultureInfo.InvariantCulture),
-                        info.Name,
-                        StringComparison.Ordinal
-                    )
-                    || Convert.ToInt64(cached["length"], CultureInfo.InvariantCulture) != info.Length
-                    || Convert.ToInt64(cached["modifiedUnixMs"], CultureInfo.InvariantCulture)
-                        != new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds()
-                )
-                    return null;
-            }
-            string headHash = Convert.ToString(envelope["headHash"], CultureInfo.InvariantCulture),
-                firstTimestamp = Convert.ToString(envelope["firstTimestamp"], CultureInfo.InvariantCulture),
-                lastTimestamp = Convert.ToString(envelope["lastTimestamp"], CultureInfo.InvariantCulture);
-            if (!IsSha256(headHash))
-                return null;
-            DateTimeOffset instant;
-            DateTimeOffset? parsedInstant =
-                String.IsNullOrWhiteSpace(lastTimestamp) ? (DateTimeOffset?)null
-                : DateTimeOffset.TryParse(
-                    lastTimestamp,
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                    out instant
-                )
-                    ? instant
-                : (DateTimeOffset?)null;
-            if (!String.IsNullOrWhiteSpace(lastTimestamp) && !parsedInstant.HasValue)
-                return null;
-            string anchorHash = Convert.ToString(envelope["anchorHash"], CultureInfo.InvariantCulture);
-            if (!IsSha256(anchorHash))
-                return null;
-            return new AuditState
-            {
-                Entries = Convert.ToInt64(envelope["entries"], CultureInfo.InvariantCulture),
-                Files = Convert.ToInt32(envelope["filesCount"], CultureInfo.InvariantCulture),
-                LegacyFiles = Convert.ToInt32(envelope["legacyFiles"], CultureInfo.InvariantCulture),
-                HeadHash = headHash.ToLowerInvariant(),
-                AnchorHash = anchorHash.ToLowerInvariant(),
-                AnchoredEntries = Convert.ToInt64(envelope["anchoredEntries"], CultureInfo.InvariantCulture),
-                FirstTimestamp = String.IsNullOrWhiteSpace(firstTimestamp) ? null : firstTimestamp,
-                LastTimestamp = String.IsNullOrWhiteSpace(lastTimestamp) ? null : lastTimestamp,
-                LastInstant = parsedInstant,
-                Incremental = true,
-                FullVerifiedAtUtc = envelope.ContainsKey("fullVerifiedAtUtc")
-                    ? EmptyToNull(Convert.ToString(envelope["fullVerifiedAtUtc"], CultureInfo.InvariantCulture))
-                    : null,
-                LastLogonActor = EmptyToNull(
-                    Convert.ToString(envelope["lastLogonActor"], CultureInfo.InvariantCulture)
-                ),
-                LastLogonTimestamp = EmptyToNull(
-                    Convert.ToString(envelope["lastLogonTimestamp"], CultureInfo.InvariantCulture)
-                ),
-                LastLogonAccessMode = EmptyToNull(
-                    Convert.ToString(envelope["lastLogonAccessMode"], CultureInfo.InvariantCulture)
-                ),
-                LastLogonActionCount = Convert.ToInt32(envelope["lastLogonActionCount"], CultureInfo.InvariantCulture),
-                LastLogonSyncActions = Convert.ToInt32(envelope["lastLogonSyncActions"], CultureInfo.InvariantCulture),
-                LastLogonUserChanges = Convert.ToInt32(envelope["lastLogonUserChanges"], CultureInfo.InvariantCulture),
-                LastLogonEvidenceActions = Convert.ToInt32(
-                    envelope["lastLogonEvidenceActions"],
-                    CultureInfo.InvariantCulture
-                ),
-                LastLogonReportActions = Convert.ToInt32(
-                    envelope["lastLogonReportActions"],
-                    CultureInfo.InvariantCulture
-                ),
-                LastLogonAdministrativeActions = Convert.ToInt32(
-                    envelope["lastLogonAdministrativeActions"],
-                    CultureInfo.InvariantCulture
-                ),
-            };
-        }
-        catch
-        {
-            if (!String.IsNullOrWhiteSpace(path))
-                TryDelete(path);
-            return null;
         }
     }
 
@@ -7654,11 +7461,7 @@ internal sealed partial class PortableStorage : IDisposable
     {
         if (target == 0)
             return AuditGenesisHash;
-        foreach (
-            string path in Directory
-                .EnumerateFiles(directory, "audit-*.jsonl", SearchOption.TopDirectoryOnly)
-                .OrderBy(item => Path.GetFileName(item), StringComparer.Ordinal)
-        )
+        foreach (string path in ListAuditFiles(directory))
             using (var reader = new StreamReader(path, new UTF8Encoding(false, true)))
             {
                 string line;
@@ -7696,14 +7499,11 @@ internal sealed partial class PortableStorage : IDisposable
     {
         // A full verification of the chain also verifies the whole anchor log again on the next audited action.
         ForgetAuditAnchorCheckpoint(directory);
-        var state = new AuditState();
+        var state = new AuditState { FileStamps = new List<AuditFileStamp>() };
         if (!Directory.Exists(directory))
             return state;
         state.LegacyFiles = Directory.EnumerateFiles(directory, "audit-*.txt", SearchOption.TopDirectoryOnly).Count();
-        string[] paths = Directory
-            .EnumerateFiles(directory, "audit-*.jsonl", SearchOption.TopDirectoryOnly)
-            .OrderBy(path => Path.GetFileName(path), StringComparer.Ordinal)
-            .ToArray();
+        string[] paths = ListAuditFiles(directory);
         if (paths.Length > 10000)
             throw new InvalidDataException("The audit-log file count exceeds the verification limit.");
         foreach (string path in paths)
@@ -7724,8 +7524,9 @@ internal sealed partial class PortableStorage : IDisposable
                 )
             )
                 throw new InvalidDataException("An audit-log filename is invalid.");
-            var info = new FileInfo(path);
-            if (info.Length <= 0 || info.Length > AuditFileLimit)
+            // Stat before reading: a line appended meanwhile leaves the remembered length short, forcing a full check.
+            AuditFileStamp stamp = StampAuditFile(path);
+            if (stamp.Length <= 0 || stamp.Length > AuditFileLimit)
                 throw new InvalidDataException(filename + " is empty or exceeds the audit-log size limit.");
             int fileEntries = 0;
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -7828,6 +7629,7 @@ internal sealed partial class PortableStorage : IDisposable
             if (fileEntries == 0)
                 throw new InvalidDataException(filename + " contains no audit entries.");
             state.Files++;
+            state.FileStamps.Add(stamp);
         }
         return state;
     }
@@ -7910,6 +7712,7 @@ internal sealed partial class PortableStorage : IDisposable
                 WriteLeaseMetadata(held, false);
                 lock (mapGate)
                     heldLeases[systemId] = held;
+                StartFullAccessWatch();
                 RememberLastSystem(systemId);
                 return true;
             }
@@ -7927,8 +7730,8 @@ internal sealed partial class PortableStorage : IDisposable
         // The open FileStream is the authoritative Windows/SMB exclusive lock.
         // A periodic browser heartbeat must never turn into a second synchronous
         // network write while a long Session Commit is already using the share.
-        // Actual storage mutations still call OwnsLease before they start (and
-        // again after queueing), which validates the shared fencing metadata.
+        // Requests that write the system folder call OwnsLease after queueing,
+        // which validates the shared fencing metadata; see PortableLeaseFencing.cs.
         lock (mapGate)
         {
             HeldLease held;
@@ -7942,6 +7745,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
+    // Reads the shared fence every time. Requests that write only the local copy check HoldsLease instead.
     public bool OwnsLease(string systemId, string sessionId)
     {
         if (String.IsNullOrWhiteSpace(sessionId))
@@ -7962,7 +7766,7 @@ internal sealed partial class PortableStorage : IDisposable
             bool owns =
                 held != null
                 && String.Equals(held.SessionId, sessionId, StringComparison.Ordinal)
-                && LeaseFenceMatches(systemId, held);
+                && LeaseFenceCurrent(systemId, held);
             if (owns)
                 lock (mapGate)
                     held.LastRenewedUtc = DateTime.UtcNow;
@@ -8013,6 +7817,7 @@ internal sealed partial class PortableStorage : IDisposable
             backupTimer.Dispose();
         }
         catch { }
+        StopFullAccessWatch();
         DisposeWorkspaceStatusWatchers();
         // The launcher normally finalizes backups before disposal. Forced shutdown
         // deliberately skips a second network flush so a stalled share cannot hold
@@ -8678,7 +8483,7 @@ internal sealed partial class PortableStorage : IDisposable
         {
             try
             {
-                if (!LeaseFenceMatches(systemId, held))
+                if (!LeaseFenceCurrent(systemId, held))
                     throw new InvalidDataException(
                         "The exclusive editor lease was superseded by a newer fenced session."
                     );
@@ -8746,7 +8551,10 @@ internal sealed partial class PortableStorage : IDisposable
         {
             string root;
             if (roots.TryGetValue(systemId, out root))
+            {
+                RegisterSharedRoot(root);
                 return root;
+            }
         }
         throw new InvalidOperationException("Map the selected information system folder first.");
     }
@@ -10075,17 +9883,15 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static string SupportDirectory(string root, string name)
     {
-        string system = Path.Combine(root, SystemDirectoryName),
-            directory = Path.Combine(system, name);
-        Directory.CreateDirectory(directory);
+        string directory = SupportDirectoryPath(root, name);
+        EnsureDirectory(directory);
         return directory;
     }
 
     private static string SystemFile(string root, string name)
     {
-        string system = Path.Combine(root, SystemDirectoryName);
-        Directory.CreateDirectory(system);
-        return Path.Combine(system, name);
+        EnsureDirectory(Path.Combine(root, SystemDirectoryName));
+        return SystemFilePath(root, name);
     }
 
     private static void MigrateSupportDirectories(string root)
@@ -10244,12 +10050,17 @@ internal sealed partial class PortableStorage : IDisposable
 
     private void RecoverTransactions(string root)
     {
+        ShareTouchProbe.Record("recover-transactions", root);
         string directory = SupportDirectory(root, "Storage Transactions");
-        string[] paths = Directory
-            .EnumerateFiles(directory, "transaction-*.json", SearchOption.TopDirectoryOnly)
-            .OrderBy(path => path, StringComparer.Ordinal)
-            .Take(1001)
-            .ToArray();
+        string[] paths = WithSharedDirectory(
+            directory,
+            () =>
+                Directory
+                    .EnumerateFiles(directory, "transaction-*.json", SearchOption.TopDirectoryOnly)
+                    .OrderBy(path => path, StringComparer.Ordinal)
+                    .Take(1001)
+                    .ToArray()
+        );
         if (paths.Length > 1000)
             throw new InvalidDataException("The recoverable storage transaction count exceeds the safety limit.");
         foreach (string path in paths)
@@ -10655,6 +10466,7 @@ internal sealed partial class PortableStorage : IDisposable
         string full = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
         if (!full.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
             throw new UnauthorizedAccessException("The requested file is outside the mapped system folder.");
+        ShareTouchProbe.Record("path", full);
         EnsureReparseSafePath(fullRoot.TrimEnd(Path.DirectorySeparatorChar), full);
         return full;
     }
@@ -10739,11 +10551,40 @@ internal sealed partial class PortableStorage : IDisposable
 
     private string ResolveEvidencePath(string systemId, string relative, out string evidenceRoot)
     {
-        string localRoot = LocalEvidenceRoot(systemId),
-            localPath = null,
+        return ResolveEvidencePathFromMap(systemId, relative, ReadLocalEvidenceMap(systemId), out evidenceRoot);
+    }
+
+    private string ResolveEvidencePathFromMap(
+        string systemId,
+        string relative,
+        Dictionary<string, Dictionary<string, object>> records,
+        out string evidenceRoot
+    )
+    {
+        string local = ResolveLocalEvidencePathFromMap(systemId, relative, records, out evidenceRoot);
+        if (local != null)
+            return local;
+        evidenceRoot = Root(systemId);
+        return SafeRelativePath(evidenceRoot, relative);
+    }
+
+    // The local-copy file for relative, or null when only the system folder can hold it. localRoot is always set.
+    private string ResolveLocalEvidencePath(string systemId, string relative, out string localRoot)
+    {
+        return ResolveLocalEvidencePathFromMap(systemId, relative, ReadLocalEvidenceMap(systemId), out localRoot);
+    }
+
+    private string ResolveLocalEvidencePathFromMap(
+        string systemId,
+        string relative,
+        Dictionary<string, Dictionary<string, object>> records,
+        out string localRoot
+    )
+    {
+        localRoot = LocalEvidenceRoot(systemId);
+        string localPath = null,
             normalizedRelative = relative.Replace('\\', '/');
         Dictionary<string, object> staged;
-        var records = ReadLocalEvidenceMap(systemId);
         if (
             records.TryGetValue(normalizedRelative, out staged)
             && Convert.ToBoolean(staged["pending"], CultureInfo.InvariantCulture)
@@ -10754,10 +10595,7 @@ internal sealed partial class PortableStorage : IDisposable
                 Convert.ToString(staged["localPath"], CultureInfo.InvariantCulture)
             );
             if (File.Exists(localPath))
-            {
-                evidenceRoot = localRoot;
                 return localPath;
-            }
             if (Convert.ToBoolean(staged["pending"], CultureInfo.InvariantCulture))
                 throw new FileNotFoundException("The pending local evidence file no longer exists.");
         }
@@ -10767,10 +10605,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         catch (PathTooLongException) { }
         if (!String.IsNullOrEmpty(localPath) && (File.Exists(localPath) || Directory.Exists(localPath)))
-        {
-            evidenceRoot = localRoot;
             return localPath;
-        }
         foreach (Dictionary<string, object> record in records.Values)
         {
             if (
@@ -10790,14 +10625,9 @@ internal sealed partial class PortableStorage : IDisposable
                 Convert.ToString(record["localPath"], CultureInfo.InvariantCulture)
             );
             if (File.Exists(localPath))
-            {
-                evidenceRoot = localRoot;
                 return localPath;
-            }
         }
-        string sharedRoot = Root(systemId);
-        evidenceRoot = sharedRoot;
-        return SafeRelativePath(sharedRoot, relative);
+        return null;
     }
 
     private static bool IsArchiveEvidencePath(string relative)
