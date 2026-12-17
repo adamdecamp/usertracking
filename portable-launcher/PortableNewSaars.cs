@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -129,6 +130,102 @@ internal sealed partial class PortableStorage
             EnsureReparseSafePath(workspace, directory);
             return directory;
         }
+    }
+
+    // Sync review's "Move to New SAARs folder": moves one PDF that belongs to an open SAAR request from directly in its
+    // organization folder in the local copy into that organization's New SAARs folder. REWORK markers are dropped,
+    // because the file is not REWORK. The move is checked against the file's SHA-256 (and the one Sync listed, when
+    // given). It never overwrites or deletes: a different file with the same name gets the next free " (N)" name, and
+    // the same bytes already waiting leave this file where it is. A file that is not in the local copy, or that is
+    // recorded for the next Session Commit, is refused. Nothing here touches the system folder or writes an audit line.
+    public string MoveSyncFileToNewSaars(string systemId, byte[] body)
+    {
+        Dictionary<string, object> request = NewSaarRequestBody(body);
+        string relative = (NewSaarText(request, "path") ?? "").Replace('\\', '/'),
+            listed = NewSaarText(request, "sha256");
+        if (listed != null && !IsSha256(listed = listed.ToLowerInvariant()))
+            throw new InvalidDataException("The New SAARs request has an invalid SHA-256.");
+        string[] parts = relative.Split('/');
+        if (parts.Length != 3 || !String.Equals(parts[0], "Organizations", StringComparison.Ordinal))
+            throw new InvalidDataException(
+                "Only a file directly in an organization folder can be moved to its New SAARs folder."
+            );
+        lock (RootLock(systemId))
+        {
+            string clean = ValidOrganizationName(parts[1]),
+                name = ValidNewSaarName(parts[2]),
+                workspace = LocalWorkspaceRoot(systemId),
+                source = Path.Combine(workspace, "Organizations", clean, name);
+            if (!String.Equals(clean, parts[1], StringComparison.Ordinal) || !name.EndsWith(".pdf", Ignore))
+                throw new InvalidDataException("Only a PDF in an organization folder can be moved to New SAARs.");
+            if (source.Length >= NewSaarPathLimit || !File.Exists(source))
+                throw new FileNotFoundException(
+                    "That file is not in the organization folder on this computer, so it was not moved. Run Sync again."
+                );
+            EnsureNewSaarPlainPath(workspace, source);
+            if (
+                ReadLocalEvidenceMap(systemId)
+                    .Any(pair =>
+                        String.Equals(pair.Key, relative, Ignore)
+                        || String.Equals(
+                            Convert.ToString(pair.Value["localPath"], CultureInfo.InvariantCulture),
+                            relative,
+                            Ignore
+                        )
+                    )
+            )
+                throw new InvalidDataException(
+                    "RAPTOR has recorded that file for the next Session Commit, so it was not moved."
+                );
+            if (new FileInfo(source).Length > NewSaarHashLimit)
+                throw new InvalidDataException("The file is larger than 100 MB, so it was not moved.");
+            string sha256 = StreamedFileSha256(source);
+            if (listed != null && !String.Equals(listed, sha256, Ignore))
+                throw new InvalidDataException(
+                    "The file changed after Sync listed it, so it was not moved. Run Sync again."
+                );
+            string target = FreeNewSaarTarget(LocalNewSaarsDirectory(systemId, clean), name, sha256);
+            MoveNewSaarChecked(source, target, sha256, null);
+            return json.Serialize(
+                new Dictionary<string, object>
+                {
+                    { "moved", true },
+                    { "organization", clean },
+                    { "name", Path.GetFileName(target) },
+                    { "sha256", sha256 },
+                }
+            );
+        }
+    }
+
+    private const StringComparison Ignore = StringComparison.OrdinalIgnoreCase;
+
+    // The file's name in the New SAARs folder: without its REWORK markers, and with " (2)" to " (20)" before ".pdf"
+    // when a different file already has that name.
+    private static string FreeNewSaarTarget(string directory, string name, string sha256)
+    {
+        while (HasReworkMarker(name))
+            name = name.TrimStart().Substring(ReworkMarker.Length).TrimStart();
+        name = ValidNewSaarName(name);
+        string stem = name.Substring(0, name.Length - 4);
+        for (int number = 1; number <= 20; number++)
+        {
+            string target = Path.Combine(
+                directory,
+                number == 1 ? name : stem + " (" + number.ToString(CultureInfo.InvariantCulture) + ").pdf"
+            );
+            if (target.Length >= NewSaarPathLimit)
+                throw new InvalidDataException(
+                    "The file name is too long for the New SAARs folder, so it was not moved."
+                );
+            if (!File.Exists(target))
+                return target;
+            if (String.Equals(StreamedFileSha256(target), sha256, Ignore))
+                throw new InvalidDataException(
+                    "The same file is already waiting in the New SAARs folder, so this copy was left where it is."
+                );
+        }
+        throw new InvalidDataException("Too many files with that name are waiting in the New SAARs folder.");
     }
 
     // Where processed New SAARs files are kept until they are purged: local System\New SAARs Handled\<ORG>. It is

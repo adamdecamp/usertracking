@@ -235,3 +235,4 @@ tests/new-saars-routes.test.ts
 tests/outlook-saar-new-saars.test.ts
 tests/saar-request-returns.test.ts
 tests/sync-saar-returns.test.ts
+tests/sync-saar-move.test.ts

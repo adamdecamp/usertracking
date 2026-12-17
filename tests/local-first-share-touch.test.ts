@@ -61,6 +61,7 @@ test('requests that write nothing but the local copy make no fence check at all'
     'new-saar-open',
     'new-saar-handle',
     'new-saar-restore',
+    'new-saar-move',
     'new-saar-list',
     'new-saar-file',
     'sync-job',

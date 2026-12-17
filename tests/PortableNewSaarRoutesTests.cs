@@ -124,6 +124,7 @@ internal static partial class PortableStorageTests
         RunNewSaarPurgeRules(parent);
         RunNewSaarJunctions(parent);
         RunNewSaarRoutesOverHttp(parent);
+        RunNewSaarSyncMove(parent);
     }
 
     // List, read, handle and put back against the local folder: traversal, links, size, SHA-256 and organization

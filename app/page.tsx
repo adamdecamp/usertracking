@@ -165,7 +165,8 @@ import {saarEmailAdmission} from './saar-ingest-utils';
 import {type SaarReadResult} from './application/saar-reader';
 import {saarReadFromFields} from './application/saar-read-result';
 import {createSyncDigests, digestOfCheckedBytes, type FileDigest} from './application/sync-file-digests';
-import {syncSaarReturns} from './application/sync-saar-returns';
+import {syncSaarReturns, type SyncSaarReturn} from './application/sync-saar-returns';
+import {moveSyncSaarReturns, syncSaarMoveMessage} from './application/sync-saar-move';
 import {heldSaarTemplateNames, isHeldSaarTemplateName} from './application/saar-template-names';
 import {
   addSaarCandidate,
@@ -884,6 +885,24 @@ export default function Home() {
         setLastResults(current => current && {...current, sync: saved, syncCurrent: true});
       })().catch(() => undefined);
   };
+  // Sync review's Move to New SAARs folder: local moves only; the moved rows leave the review and its saved copy.
+  async function moveSaarReturnsToNewSaars(review: PendingSync, items: SyncSaarReturn[]) {
+    const request = outlookRequest(review.systemId);
+    if (!request) return;
+    try {
+      const result = await moveSyncSaarReturns(request, items),
+        moved = new Set(result.movedIds);
+      if (moved.size) {
+        const next = {...review, saarRequestReturns: review.saarRequestReturns?.filter(item => !moved.has(item.id))};
+        pendingSyncBySystem.current.set(review.systemId, next);
+        setPendingSync(current => (current?.systemId === review.systemId ? next : current));
+        rememberSyncReview(review.systemId, next, systems, users);
+      }
+      notify(syncSaarMoveMessage(result), result.failures.length ? 'warning' : 'success', 'Move to New SAARs Folder');
+    } catch (error) {
+      await showOperationalError('Move to New SAARs folder failed.', error, review.systemId, {audit: false});
+    }
+  }
   async function discardLastResult(kind: LastResultKind) {
     const request = outlookRequest(effectiveSelected);
     if (request) await clearLastResult(request, kind).catch(() => undefined);
@@ -8096,6 +8115,11 @@ export default function Home() {
                 key={`${pendingSync.systemId}:${pendingSync.candidates.length}:${pendingSync.newUsers.length}:${pendingCleanupCount}`}
                 pending={pendingSync}
                 busy={processing?.state === 'running'}
+                onMoveToNewSaars={
+                  fullAccessActive && isPortableRoot(pendingSync.handle)
+                    ? items => moveSaarReturnsToNewSaars(pendingSync, items)
+                    : undefined
+                }
                 onApply={(
                   candidateIds,
                   reactivationUserIds,

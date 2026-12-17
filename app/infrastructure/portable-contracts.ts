@@ -743,6 +743,21 @@ export const decodeNewSaarHandleResponse: RuntimeDecoder<NewSaarHandleResponse> 
   };
 };
 
+export type NewSaarMoveResponse = {moved: true; organization: string; name: string; sha256: string};
+export const decodeNewSaarMoveResponse: RuntimeDecoder<NewSaarMoveResponse> = value => {
+  const context = 'Move to New SAARs folder',
+    record = objectValue(value, context),
+    hash = stringValue(record.sha256, context, '$.sha256', 64);
+  if (record.moved !== true) throw new RuntimeDecodeError(context, '$.moved', 'true');
+  if (!sha256(hash)) throw new RuntimeDecodeError(context, '$.sha256', 'a SHA-256');
+  return {
+    moved: true,
+    organization: stringValue(record.organization, context, '$.organization', 80),
+    name: stringValue(record.name, context, '$.name', 260),
+    sha256: hash
+  };
+};
+
 export type NewSaarRestoreResponse = {restored: true; organization: string; name: string; sha256: string};
 export const decodeNewSaarRestoreResponse: RuntimeDecoder<NewSaarRestoreResponse> = value => {
   const context = 'New SAARs put back',
