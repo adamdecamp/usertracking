@@ -6,6 +6,9 @@ using System.Linq;
 
 internal sealed partial class PortableStorage
 {
+    private const string CompressSharedRefusal =
+        "Loose PDFs are compressed only in the protected local copy. Evidence in the system folder is never modified by the compression workflow.";
+
     // Picks the file CompressEvidence works on when the canonical local path is not there. Returns
     // the "already done" reply when only a committed receipt is left; otherwise null, with root and
     // source set.
@@ -29,7 +32,7 @@ internal sealed partial class PortableStorage
             receipt = null;
         try
         {
-            live = ResolveEvidencePath(systemId, relative, out liveRoot);
+            live = ResolveLocalEvidencePath(systemId, relative, out liveRoot);
         }
         catch (FileNotFoundException) { }
         catch (PathTooLongException) { }
@@ -69,7 +72,13 @@ internal sealed partial class PortableStorage
             return CommittedCompressionResult(relative);
         }
         else
-            source = ResolveEvidencePath(systemId, relative, out root);
+        {
+            // Only the local copy is compressed, so a file found only in the system folder is refused here,
+            // without reading the share or recovering its transactions.
+            source = ResolveLocalEvidencePath(systemId, relative, out root);
+            if (source == null)
+                throw new InvalidOperationException(CompressSharedRefusal);
+        }
         return null;
     }
 

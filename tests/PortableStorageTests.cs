@@ -363,6 +363,348 @@ internal static class PortableStorageTests
         );
     }
 
+    // The background Full Access check finds a synthetic takeover within one short interval, reports a failed read or a
+    // missing fence as unknown rather than lost, and never turns an earlier loss back into unknown.
+    private static void RunFullAccessWatch(
+        PortableStorage storage,
+        string fencePath,
+        string goodFence,
+        string staleFence,
+        Func<string> renew
+    )
+    {
+        Func<string, string, bool> waitFor = (expected, reason) =>
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 5000)
+            {
+                string answer = renew();
+                if (answer.Contains("\"state\":\"" + expected + "\"") && answer.Contains("\"reason\":" + reason))
+                    return true;
+                Thread.Sleep(10);
+            }
+            return false;
+        };
+        File.WriteAllText(fencePath, goodFence);
+        Assert(storage.OwnsLease("e2e-system", "e2e-session"), "Restoring the fence should pass a fresh check.");
+        Assert(renew().Contains("\"state\":\"current\""), "A good fresh check clears the reported loss.");
+        storage.FullAccessWatchInterval = TimeSpan.FromMilliseconds(50);
+        try
+        {
+            File.WriteAllText(fencePath, staleFence);
+            var detection = System.Diagnostics.Stopwatch.StartNew();
+            Assert(waitFor("lost", "\"taken-over\""), "The background check must report a takeover as lost.");
+            // One 50 ms interval plus scheduling slack on a busy test machine.
+            Assert(
+                detection.ElapsedMilliseconds < 2000,
+                "The background check should report a takeover within about one interval, took "
+                    + detection.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture)
+                    + " ms."
+            );
+
+            File.WriteAllText(fencePath, goodFence);
+            Assert(waitFor("current", "null"), "The background check reports current once the fence names the lease.");
+            File.Move(fencePath, fencePath + ".away");
+            try
+            {
+                Assert(
+                    waitFor("unknown", "\"fence-missing\""),
+                    "A missing fence is unknown, not lost: File.Exists is also false after a transient share error."
+                );
+                Assert(
+                    !storage.OwnsLease("e2e-system", "e2e-session"),
+                    "A missing fence still fails the fresh check before a shared write."
+                );
+                Assert(
+                    renew().Contains("\"state\":\"unknown\""),
+                    "The refused fresh check does not report a missing fence as lost."
+                );
+            }
+            finally
+            {
+                File.Move(fencePath + ".away", fencePath);
+            }
+            using (new FileStream(fencePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                Assert(
+                    waitFor("unknown", "\"unreadable\""),
+                    "A fence that cannot be read (here, locked by another process) is unknown, not lost."
+                );
+
+            File.WriteAllText(fencePath, staleFence);
+            Assert(waitFor("lost", "\"taken-over\""), "The background check reports the second takeover.");
+            using (new FileStream(fencePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Thread.Sleep(300);
+                string answer = renew();
+                Assert(
+                    answer.Contains("\"state\":\"lost\"") && answer.Contains("\"lostAtUtc\":\"2"),
+                    "A failed read after a loss keeps the loss reported. Response: " + answer
+                );
+            }
+        }
+        finally
+        {
+            storage.FullAccessWatchInterval = PortableStorage.DefaultFullAccessWatchInterval;
+            File.WriteAllText(fencePath, goodFence);
+        }
+        Assert(storage.OwnsLease("e2e-system", "e2e-session"), "The fence is restored after the background check test.");
+    }
+
+    // Local-first: a request that writes only the local copy makes no system-folder operation at any time, even after
+    // a takeover; a changed fence still stops every request that writes the system folder, Session Commit included;
+    // and compressing a file that is only in the system folder is refused without touching the share.
+    private static void RunLocalFirstShareTouches(string parent)
+    {
+        string root = Path.Combine(parent, "share-touch-e2e"),
+            mapped = Path.Combine(root, "mapped");
+        Directory.CreateDirectory(root);
+        var context = new TrackerContext(root);
+        try
+        {
+            var storage = (PortableStorage)
+                typeof(TrackerContext)
+                    .GetField("storage", BindingFlags.NonPublic | BindingFlags.Instance)
+                    .GetValue(context);
+            Func<string, byte[]> recordsSave = email =>
+                Encoding.UTF8.GetBytes("{\"database\":" + Database(email) + ",\"csv\":\"share touch\"}");
+            Func<string, byte[], string> post = (action, body) =>
+                RawLauncherRequest(context, "POST", "/api/storage/e2e-system/" + action, body, true, true);
+            string first = post("state-commit", recordsSave("first@example.mil"));
+            Assert(
+                first.StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
+                "The first local records save should succeed. Response: " + first
+            );
+            // Every request that writes only the local copy, with no time limit since any fence check.
+            Func<string[]> localOnlyRequests = () =>
+            {
+                string syncJob =
+                    "{\"version\":1,\"systemId\":\"e2e-system\",\"runId\":\"11111111-1111-4111-8111-111111111111\",\"mode\":\"Daily Sync\",\"scope\":\"Entire System\",\"stage\":\"Discovery\",\"startedAtUtc\":\"2026-12-16T12:00:00.000Z\",\"updatedAtUtc\":\"2026-12-16T12:01:00.000Z\",\"processed\":1,\"total\":2,\"message\":\"Synthetic.\",\"recoverable\":true}";
+                return new[]
+                {
+                    post("state-commit", recordsSave("local-" + Guid.NewGuid().ToString("N") + "@example.mil")),
+                    post(
+                        "workspace-status",
+                        Encoding.UTF8.GetBytes("{\"stateHash\":\"" + new string('a', 64) + "\"}")
+                    ),
+                    post("sync-job", Encoding.UTF8.GetBytes(syncJob)),
+                    RawLauncherRequest(context, "DELETE", "/api/storage/e2e-system/sync-job", null, true, true),
+                    post(
+                        "last-results",
+                        Encoding.UTF8.GetBytes(
+                            "{\"version\":1,\"kind\":\"reconciliation\",\"systemId\":\"logical-id\",\"savedAtUtc\":\"2026-12-16T12:00:00.000Z\",\"savedBy\":\"E2E\",\"scanned\":1,\"issues\":[]}"
+                        )
+                    ),
+                    RawLauncherRequest(
+                        context,
+                        "DELETE",
+                        "/api/storage/e2e-system/last-results?kind=reconciliation",
+                        null,
+                        true,
+                        true
+                    ),
+                    post("organizations?name=GOV", null),
+                };
+            };
+            ShareTouchProbe.Start();
+            string[] localAnswers = localOnlyRequests();
+            string[] touches = ShareTouchProbe.Stop(mapped);
+            Assert(
+                localAnswers.All(answer => answer.StartsWith("HTTP/1.1 200", StringComparison.Ordinal)),
+                "Every local-only request should succeed. Responses: " + String.Join(" / ", localAnswers)
+            );
+            Assert(
+                touches.Length == 0,
+                "A request that writes only the local copy must make no system-folder operation, not even a fence read: "
+                    + String.Join("; ", touches)
+            );
+            Assert(
+                new[]
+                {
+                    "state-commit|POST",
+                    "workspace-status|POST",
+                    "sync-job|POST",
+                    "sync-job|DELETE",
+                    "last-results|POST",
+                    "last-results|DELETE",
+                    "organizations|POST",
+                }.All(item => !LauncherPolicy.LeaseCheckReadsFence(item.Split('|')[0], item.Split('|')[1]))
+                    && new[] { "workspace-publish", "saar-copy", "restore", "saar-form", "archive", "evidence" }.All(
+                        action => LauncherPolicy.LeaseCheckReadsFence(action, "POST")
+                    )
+                    && LauncherPolicy.LeaseCheckReadsFence("state-commit", "GET"),
+                "Only requests that write nothing but the local copy skip the fence read."
+            );
+
+            // Another session takes the fence (a synthetic newer generation) while this one still holds its lock.
+            string fencePath = Path.Combine(mapped, "System", "exclusive-editor-fence.json"),
+                goodFence = File.ReadAllText(fencePath),
+                staleFence =
+                    "{\"version\":1,\"generation\":999,\"sessionId\":\"other-session\",\"actor\":\"RAPTOR\\\\Other\",\"computer\":\"SYNTHETIC\",\"createdAtUtc\":\"2026-12-16T00:00:00.0000000Z\"}";
+            Action takeOverAfterGoodCheck = () =>
+            {
+                File.WriteAllText(fencePath, goodFence);
+                Assert(storage.OwnsLease("e2e-system", "e2e-session"), "Restoring the fence should pass a fresh check.");
+                File.WriteAllText(fencePath, staleFence);
+            };
+            // Each request that writes the system folder reads the fence again, end to end, even right after a good check.
+            foreach (string action in new[] { "archive", "saar-copy", "restore", "saar-form" })
+            {
+                takeOverAfterGoodCheck();
+                ShareTouchProbe.Start();
+                // Archive and restore take their arguments in the query and accept no body.
+                bool takesBody = LauncherPolicy.RequestBodyLimit("/api/storage/e2e-system/" + action, "POST") > 0;
+                string refused = post(action, takesBody ? Encoding.UTF8.GetBytes("{}") : null);
+                touches = ShareTouchProbe.Stop(mapped);
+                Assert(
+                    refused.StartsWith("HTTP/1.1 403", StringComparison.Ordinal)
+                        && refused.Contains("Full Access lease")
+                        && touches.Any(item => item.StartsWith("fence-read ", StringComparison.Ordinal)),
+                    action + " must read the fence again and refuse a stale one. Response: " + refused
+                );
+            }
+            takeOverAfterGoodCheck();
+            ShareTouchProbe.Start();
+            localAnswers = localOnlyRequests();
+            touches = ShareTouchProbe.Stop(mapped);
+            Assert(
+                localAnswers.All(answer => answer.StartsWith("HTTP/1.1 200", StringComparison.Ordinal))
+                    && touches.Length == 0,
+                "After a takeover, local-only requests still go to the local copy without a fence read. Responses: "
+                    + String.Join(" / ", localAnswers)
+                    + " Touches: "
+                    + String.Join("; ", touches)
+            );
+            ShareTouchProbe.Start();
+            string publish = post("workspace-publish", Encoding.UTF8.GetBytes("{}"));
+            touches = ShareTouchProbe.Stop(mapped);
+            Assert(
+                publish.StartsWith("HTTP/1.1 403", StringComparison.Ordinal)
+                    && publish.Contains("Full Access lease")
+                    && touches.Any(item => item.StartsWith("fence-read ", StringComparison.Ordinal)),
+                "Session Commit must read the fence again and refuse a stale one. Response: "
+                    + publish
+                    + " Touches: "
+                    + String.Join("; ", touches)
+            );
+            Assert(
+                post("state-commit", recordsSave("fourth@example.mil")).StartsWith("HTTP/1.1 200", StringComparison.Ordinal),
+                "A refused Commit does not stop local saves; they only touch the local copy."
+            );
+            Func<string> renew = () =>
+                RawLauncherRequest(
+                    context,
+                    "POST",
+                    "/api/storage/e2e-system/lease-renew?session=e2e-session",
+                    null,
+                    true,
+                    true
+                );
+            string lostAnswer = renew();
+            Assert(
+                lostAnswer.Contains("\"renewed\":true")
+                    && lostAnswer.Contains("\"state\":\"lost\"")
+                    && lostAnswer.Contains("\"reason\":\"taken-over\""),
+                "The refused Commit's fresh check reports the loss on the lease heartbeat. Response: " + lostAnswer
+            );
+
+            RunFullAccessWatch(storage, fencePath, goodFence, staleFence, renew);
+        }
+        finally
+        {
+            context.StopE2E();
+        }
+
+        string shared = Path.Combine(parent, "share-touch-compress"),
+            cache = Path.Combine(parent, "share-touch-compress-cache", "mappings.json");
+        Directory.CreateDirectory(Path.Combine(shared, "Organizations", "GOV"));
+        File.WriteAllText(Path.Combine(shared, "Organizations", "GOV", "Shared_Only_SAAR.pdf"), "%PDF-1.4 synthetic");
+        using (var storage = new PortableStorage("DOMAIN\\share-touch", cache))
+        {
+            storage.Map("share-touch", shared);
+            storage.LocalWorkspacePath("share-touch");
+            bool refused = false;
+            ShareTouchProbe.Start();
+            try
+            {
+                storage.CompressEvidence("share-touch", "Organizations/GOV/Shared_Only_SAAR.pdf");
+            }
+            catch (InvalidOperationException error)
+            {
+                refused = error.Message.Contains("compressed only in the protected local copy");
+            }
+            string[] touches = ShareTouchProbe.Stop(shared);
+            Assert(refused, "Compression must refuse a PDF that exists only in the system folder.");
+            Assert(
+                touches.Length == 0,
+                "Refusing to compress a system-folder PDF must not touch the share: " + String.Join("; ", touches)
+            );
+        }
+
+        // A records save into a local copy that was never initialized only checks whether the system folder has
+        // records; it creates no folder there.
+        string fresh = Path.Combine(parent, "share-touch-uninitialized");
+        Directory.CreateDirectory(fresh);
+        using (
+            var storage = new PortableStorage(
+                "DOMAIN\\share-touch",
+                Path.Combine(parent, "share-touch-uninitialized-cache", "mappings.json")
+            )
+        )
+        {
+            storage.Map("share-fresh", fresh);
+            ShareTouchProbe.Start();
+            storage.SaveSystemState(
+                "share-fresh",
+                Encoding.UTF8.GetBytes("{\"database\":" + Database("fresh@example.mil") + ",\"csv\":\"fresh\"}")
+            );
+            string[] created = ShareTouchProbe
+                .Stop(fresh)
+                .Where(item => item.StartsWith("create-directory ", StringComparison.Ordinal))
+                .ToArray();
+            Assert(
+                created.Length == 0,
+                "A first local records save must not create folders in the system folder: " + String.Join("; ", created)
+            );
+
+            // A remembered support folder that disappears inside the 60-second window is created again.
+            MethodInfo recover = typeof(PortableStorage).GetMethod(
+                "RecoverTransactions",
+                BindingFlags.NonPublic | BindingFlags.Instance
+            );
+            string transactions = Path.Combine(fresh, "System", "Storage Transactions");
+            recover.Invoke(storage, new object[] { fresh });
+            Directory.Delete(transactions, true);
+            try
+            {
+                recover.Invoke(storage, new object[] { fresh });
+            }
+            catch (TargetInvocationException error)
+            {
+                throw new InvalidOperationException(
+                    "Transaction recovery must recreate a support folder deleted inside the 60-second window: "
+                        + error.InnerException.Message
+                );
+            }
+            Assert(Directory.Exists(transactions), "Transaction recovery should recreate its folder.");
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            bool missingReported = false;
+            try
+            {
+                typeof(PortableStorage)
+                    .GetMethod("AcquireAuditFileLock", BindingFlags.NonPublic | BindingFlags.Static)
+                    .Invoke(null, new object[] { Path.Combine(fresh, "System", "Missing Audit Logs") });
+            }
+            catch (TargetInvocationException error)
+            {
+                missingReported = error.InnerException is DirectoryNotFoundException;
+            }
+            Assert(
+                missingReported && stopwatch.Elapsed < TimeSpan.FromSeconds(5),
+                "A missing audit folder must be reported at once, so it can be recreated, not as a busy audit chain."
+            );
+        }
+    }
+
     private static void RunLauncherE2E(string parent)
     {
         string root = Path.Combine(parent, "launcher-e2e");
@@ -11007,6 +11349,7 @@ internal static class PortableStorageTests
         storage.Dispose();
         competingStorage.Dispose();
         RunLauncherE2E(Path.GetDirectoryName(root));
+        RunLocalFirstShareTouches(Path.GetDirectoryName(root));
 
         Console.WriteLine("Portable storage integration tests passed.");
         return 0;

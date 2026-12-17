@@ -29,10 +29,11 @@ internal sealed partial class PortableStorage
     /// <summary>A request's copy folder. Only a store creates it; a read never creates folders in the system folder.</summary>
     private string SaarRequestDirectory(string systemId, string requestId, bool create)
     {
+        // Reading a copy never creates folders on the system folder.
         string directory = Path.Combine(
             create
                 ? SupportDirectory(Root(systemId), SaarInProgressDirectoryName)
-                : Path.Combine(Root(systemId), SystemDirectoryName, SaarInProgressDirectoryName),
+                : SupportDirectoryPath(Root(systemId), SaarInProgressDirectoryName),
             ValidSaarRequestId(requestId)
         );
         if (create)

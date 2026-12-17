@@ -9,6 +9,15 @@ using System.Text;
 // incremental check, which verifies only the anchors added since this run last verified the log.
 internal sealed partial class PortableStorage
 {
+    // Verifies the audit chain and its anchor and saves the checkpoint, for the audit check and the audit listing.
+    private AuditState VerifyAuditAndAnchor(string directory, bool retry)
+    {
+        AuditState state = retry ? VerifyAuditChainWithRetry(directory) : VerifyAuditChain(directory);
+        EnsureAuditAnchor(directory, state, false);
+        SaveAuditCheckpoint(directory, state);
+        return state;
+    }
+
     // repair is true only for an append, which holds audit-chain.lock: it writes the first anchor, or one that catches
     // up with entries written without one. Reads (Verify, the viewer, operators, last logon) check the log and never write.
     private void EnsureAuditAnchor(string directory, AuditState audit, bool repair)
