@@ -264,9 +264,15 @@ test('Commit Session and Log Off ask for the background path; the page writes CO
     logOff,
     /handOff\.started&&!handOff\.failed\?'Log Off is complete in this window\. R\.A\.P\.T\.O\.R\. keeps publishing/
   );
-  // The job completed: it wrote the COMMIT line with the publication warnings, so Log Off writes no closing line; one
-  // LOG OFF line (before commit-start) and one COMMIT line (the job's) each.
+  // The job completed: when it published it wrote the COMMIT line with the publication warnings, so Log Off writes no
+  // closing line; one LOG OFF line (before commit-start) and one COMMIT line (the job's) each. When its publish
+  // answered noChanges the job wrote no such line, so Log Off writes the one closing line.
   assert.doesNotMatch(logOff, /background Commit completed|warningsRecorded/);
+  assert.match(
+    logOff,
+    /if\(handOff\.started&&publication\.result\.noChanges===true\)warnAuditFailure\(await appendAudit\(`FULL ACCESS OPERATOR LOG OFF: background Commit found no changes to publish; shared-folder lock released\$\{publication\.auditSuffix\}`/
+  );
+  assert.equal(logOff.match(/background Commit found no changes to publish/g)?.length, 1);
   assert.equal(logOff.match(/FULL ACCESS OPERATOR LOG OFF: starting a background Commit/g)?.length, 1);
   assert.doesNotMatch(logOff, /COMMIT LOCAL WORKSPACE/);
   assert.match(logOff, /\$\{logOffWarnings\?/);

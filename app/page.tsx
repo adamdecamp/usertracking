@@ -7296,9 +7296,18 @@ export default function Home() {
             }
           });
           logOffWarnings = publication.warningCount;
-          // Background: the LOG OFF line went in before commit-start, and the job wrote the COMMIT line (with the
-          // publication warnings, "job <id>") before it released the lock, so this window writes no closing line; the
-          // queued moves' warnings are in their SESSION COMMIT FILE MOVES lines.
+          // Background: the LOG OFF line went in before commit-start. When the job published something it wrote the
+          // COMMIT line (with the publication warnings, "job <id>") before it released the lock, so this window writes
+          // no closing line; the queued moves' warnings are in their SESSION COMMIT FILE MOVES lines. When its publish
+          // answered noChanges the job wrote no COMMIT line (or, after an interrupted earlier attempt, only one with
+          // unknown counts), so this window writes the line that says the Commit finished and the lock was released.
+          if (handOff.started && publication.result.noChanges === true)
+            warnAuditFailure(
+              await appendAudit(
+                `FULL ACCESS OPERATOR LOG OFF: background Commit found no changes to publish; shared-folder lock released${publication.auditSuffix}`,
+                systemId
+              )
+            );
           if (!handOff.started) {
             warnAuditFailure(
               await appendAudit(
