@@ -45,6 +45,8 @@ internal sealed partial class TrackerContext
             return storage.HandleNewSaar(systemId, body);
         if (post && action == "new-saar-restore")
             return storage.RestoreNewSaar(systemId, body);
+        if (post && action == "new-saar-move")
+            return storage.MoveSyncFileToNewSaars(systemId, body);
         await Respond(stream, 404, "text/plain", Encoding.UTF8.GetBytes("Not Found"), false, "no-store");
         return null;
     }

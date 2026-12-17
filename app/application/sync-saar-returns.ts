@@ -1,6 +1,6 @@
 import {insideArchiveTree, organizationFromFolderPath} from '../document-renamer-utils.ts';
 import {filenameMatchesKind, identityFromFilename, pdfFilenameNeedsRework} from '../filename-utils.ts';
-import {withoutReworkMarker} from '../rework-marker.ts';
+import {hasReworkMarker, withoutReworkMarker} from '../rework-marker.ts';
 import {
   saarRequestReturnMatch,
   type SaarReturnForm,
@@ -20,6 +20,8 @@ export type SyncSaarReturn = {
   requests: string[];
   how: SaarReturnHow;
   form: SaarReturnForm;
+  /** The SHA-256 of the file as this Sync read it, when it did; Move to New SAARs folder refuses a file that changed. */
+  sha256?: string | undefined;
 };
 
 type ScannedFile = {
@@ -58,7 +60,7 @@ export function syncSaarReturns(input: {
   const found = new Map<string, SyncSaarReturn>();
   if (!input.requests.some(request => request.status === 'open')) return found;
   const byId = new Map(input.requests.map(request => [request.id, request]));
-  const consider = (path: string, filename: string, evidence: SaarReturnEvidence) => {
+  const consider = (path: string, filename: string, evidence: SaarReturnEvidence, sha256?: string) => {
     if (!path || found.has(pathKey(path)) || insideArchiveTree(path) || input.inSaarArchive(path)) return;
     const match = saarRequestReturnMatch(filename, input.requests, input.templateNames, evidence);
     if (!match) return;
@@ -72,7 +74,8 @@ export function syncSaarReturns(input: {
         return request ? [saarRequestLabel(request)] : [];
       }),
       how: match.how,
-      form: match.form
+      form: match.form,
+      ...(sha256 ? {sha256} : {})
     });
   };
   for (const item of input.evidence) {
@@ -81,20 +84,26 @@ export function syncSaarReturns(input: {
     if (!/\.pdf$/i.test(name) || !pdfFilenameNeedsRework(name, organization)) continue;
     const digest = input.digest(item),
       encrypted = !!item.encryptedPdf || !!digest?.encryptedPdf;
-    consider(item.path, item.filename, {
-      pdfSha256: digest?.pdfSha256,
-      // A flattened (not fillable) form has no fields to read: it counts as not read, never as having no email.
-      formRead: !!digest?.saarFields?.fillable && !encrypted,
-      email: digest?.saarFields?.email,
-      // Where the content check reads every SAAR-named file's form, a SAAR digest without fields means the read failed.
-      unreadable:
-        encrypted || (input.formsChecked && !!digest && !digest.saarFields && filenameMatchesKind(name, 'SAAR'))
-    });
+    consider(
+      item.path,
+      item.filename,
+      {
+        pdfSha256: digest?.pdfSha256,
+        // A flattened (not fillable) form has no fields to read: it counts as not read, never as having no email.
+        formRead: !!digest?.saarFields?.fillable && !encrypted,
+        email: digest?.saarFields?.email,
+        // Where the content check reads every SAAR-named file's form, a SAAR digest without fields means the read failed.
+        unreadable:
+          encrypted || (input.formsChecked && !!digest && !digest.saarFields && filenameMatchesKind(name, 'SAAR'))
+      },
+      digest?.containerSha256
+    );
   }
   for (const item of input.hashOnly ?? []) {
-    const sha = input.digest(item)?.pdfSha256;
+    const digest = input.digest(item),
+      sha = digest?.pdfSha256;
     // No file name and no form are passed: only identical bytes can match, never a copy name or a blank-form name.
-    if (sha && /\.pdf$/i.test(item.filename)) consider(item.path, '', {pdfSha256: sha});
+    if (sha && /\.pdf$/i.test(item.filename)) consider(item.path, '', {pdfSha256: sha}, digest.containerSha256);
   }
   for (const item of input.rejected)
     if (item.path && /\.pdf$/i.test(item.filename)) consider(item.path, item.filename, {unreadable: true});
@@ -115,4 +124,23 @@ export function syncSaarReturnDetail(item: Pick<SyncSaarReturn, 'requests' | 'ho
         : ' RAPTOR copy name.';
   const form = item.form === 'unreadable' ? ' Could not read the form.' : '';
   return `${who}${how}${form}`;
+}
+
+/**
+ * True when Move to New SAARs folder can move the file: a PDF directly in an organization folder of the local copy
+ * (`Organizations/<ORG>/<file>.pdf`). Files in subfolders, which a Full Rescan or Legacy Import can list, stay put.
+ */
+export function syncSaarReturnMovable(item: Pick<SyncSaarReturn, 'path'>): boolean {
+  return /^Organizations\/[^/]+\/[^/]+\.pdf$/i.test(item.path.replaceAll('\\', '/'));
+}
+
+/** Files here that an earlier Sync marked REWORK before Sync knew they belong to an open SAAR request. */
+export function reworkMarkedSaarReturns<T extends Pick<SyncSaarReturn, 'filename' | 'path'>>(items: readonly T[]): T[] {
+  return items.filter(item => hasReworkMarker(item.filename) && syncSaarReturnMovable(item));
+}
+
+/** The hint above the group while files an earlier Sync marked REWORK are still in it. */
+export function syncSaarReworkHint(count: number): string {
+  const one = count === 1;
+  return `${one ? 'One file here was' : `${count} files here were`} marked REWORK by an earlier Sync. ${one ? 'It belongs' : 'They belong'} to an open SAAR request, so ${one ? 'it is' : 'they are'} not REWORK. Move ${one ? 'it' : 'them'} to the New SAARs folder; the REWORK_ prefix is dropped.`;
 }

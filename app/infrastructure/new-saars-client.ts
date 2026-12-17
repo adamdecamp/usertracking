@@ -1,12 +1,14 @@
 import {
   decodeNewSaarHandleResponse,
   decodeNewSaarListResponse,
+  decodeNewSaarMoveResponse,
   decodeNewSaarOpenResponse,
   decodeNewSaarRestoreResponse,
   type NewSaarAction,
   type NewSaarClearReason,
   type NewSaarHandleResponse,
   type NewSaarListResponse,
+  type NewSaarMoveResponse,
   type NewSaarRestoreResponse
 } from './portable-contracts.ts';
 import {decodeJsonResponse, type RuntimeDecoder} from './runtime-decoders.ts';
@@ -104,4 +106,23 @@ export async function restoreNewSaar(
   if (restored.sha256 !== input.sha256.toLowerCase())
     throw new Error('The launcher did not confirm the file that was put back.');
   return restored;
+}
+
+/**
+ * Sync review's Move to New SAARs folder: moves one file that belongs to an open SAAR request from directly in its
+ * organization folder (`Organizations/<ORG>/<file>`) into that organization's New SAARs folder on this computer. When
+ * Sync knew the file's SHA-256, a file that changed since is refused.
+ */
+export async function moveSyncFileToNewSaars(
+  send: NewSaarsRequest,
+  input: {path: string; sha256?: string | undefined}
+): Promise<NewSaarMoveResponse> {
+  const moved = await reply(
+    await send('new-saar-move', jsonPost(input.sha256 ? input : {path: input.path})),
+    'Move to New SAARs folder',
+    decodeNewSaarMoveResponse
+  );
+  if (input.sha256 && moved.sha256 !== input.sha256.toLowerCase())
+    throw new Error('The launcher did not confirm the file that was moved.');
+  return moved;
 }

@@ -167,7 +167,8 @@ import {waitingFilesText} from './application/commit-waiting';
 import {type SaarReadResult} from './application/saar-reader';
 import {saarReadFromFields} from './application/saar-read-result';
 import {createSyncDigests, digestOfCheckedBytes, type FileDigest} from './application/sync-file-digests';
-import {syncSaarReturns} from './application/sync-saar-returns';
+import {syncSaarReturns, type SyncSaarReturn} from './application/sync-saar-returns';
+import {moveSyncSaarReturns, syncSaarMoveMessage} from './application/sync-saar-move';
 import {heldSaarTemplateNames, isHeldSaarTemplateName} from './application/saar-template-names';
 import {
   addSaarCandidate,
@@ -717,7 +718,8 @@ export default function Home() {
     committedStateHashes = useRef(new Map<string, string>()),
     systemPayloadCache = useRef(new SystemCommitPayloadCache()).current,
     saveGenerations = useRef(new SaveGenerations()).current,
-    publicationBySystem = useRef(new Map<string, {stateHash: string; promise: Promise<PublishResponse>}>());
+    publicationBySystem = useRef(new Map<string, {stateHash: string; promise: Promise<PublishResponse>}>()),
+    syncReviewBases = useRef(new Map<string, Promise<string>>()).current;
   useEffect(
     () =>
       installGlobalErrorReporting(async (context, error) => {
@@ -853,6 +855,7 @@ export default function Home() {
             saved.sync.baseStateHash);
     if (saved.sync && syncCurrent && !inMemory) {
       const review = restoredSyncReview(saved.sync, root, saveGenerations.current(systemId));
+      syncReviewBases.set(systemId, Promise.resolve(saved.sync.baseStateHash));
       pendingSyncBySystem.current.set(systemId, review);
       setPendingSync(review);
     }
@@ -864,28 +867,61 @@ export default function Home() {
       notify(message, 'info', 'Saved Results Available');
     }
   }
+  // keepBase: save the open review again with the records fingerprint it was first saved with (a move to New SAARs
+  // changes no records), never one of the current records, which may have changed since the review was built.
   const rememberSyncReview = (
     systemId: string,
     review: PendingSync | null,
     baseSystems: SystemRecord[] = [],
-    baseUsers: UserRecord[] = []
+    baseUsers: UserRecord[] = [],
+    keepBase = false
   ) => {
-    const request = outlookRequest(systemId);
+    const request = outlookRequest(systemId),
+      base =
+        request && review
+          ? (keepBase && syncReviewBases.get(systemId)) ||
+            recordsFingerprint(baseSystems, baseUsers, recognitionAliases, systemId, sha256Hex)
+          : undefined;
+    if (base) syncReviewBases.set(systemId, base);
+    else syncReviewBases.delete(systemId);
     if (request)
       void (async () => {
-        if (!review) {
+        if (!review || !base) {
           await clearLastResult(request, 'sync');
           return;
         }
-        const saved = savedSyncReview(
-          review,
-          await recordsFingerprint(baseSystems, baseUsers, recognitionAliases, systemId, sha256Hex),
-          currentActor()
-        );
+        const saved = savedSyncReview(review, await base, currentActor());
         await saveLastResult(request, saved);
         setLastResults(current => current && {...current, sync: saved, syncCurrent: true});
       })().catch(() => undefined);
   };
+  // Sync review's Move to New SAARs folder: local moves only; the moved rows leave the review and its saved copy.
+  async function moveSaarReturnsToNewSaars(review: PendingSync, items: SyncSaarReturn[]) {
+    const request = outlookRequest(review.systemId);
+    if (!request) return;
+    try {
+      const result = await moveSyncSaarReturns(request, items),
+        moved = new Set(result.movedIds);
+      if (result.leaseLost && !moved.size && !result.failures.length) throw result.leaseLost.error;
+      if (moved.size) {
+        const next = {...review, saarRequestReturns: review.saarRequestReturns?.filter(item => !moved.has(item.id))};
+        pendingSyncBySystem.current.set(review.systemId, next);
+        setPendingSync(current => (current?.systemId === review.systemId ? next : current));
+        rememberSyncReview(review.systemId, next, review.systems, review.users, true);
+      }
+      notify(
+        syncSaarMoveMessage(result),
+        result.failures.length || result.leaseLost ? 'warning' : 'success',
+        'Move to New SAARs Folder'
+      );
+      if (result.leaseLost)
+        void reportOperationalError('Move to New SAARs folder stopped.', result.leaseLost.error, review.systemId, {
+          audit: false
+        }).catch(() => undefined);
+    } catch (error) {
+      await showOperationalError('Move to New SAARs folder failed.', error, review.systemId, {audit: false});
+    }
+  }
   async function discardLastResult(kind: LastResultKind) {
     const request = outlookRequest(effectiveSelected);
     if (request) await clearLastResult(request, kind).catch(() => undefined);
@@ -8123,6 +8159,11 @@ export default function Home() {
                 key={`${pendingSync.systemId}:${pendingSync.candidates.length}:${pendingSync.newUsers.length}:${pendingCleanupCount}`}
                 pending={pendingSync}
                 busy={processing?.state === 'running'}
+                onMoveToNewSaars={
+                  fullAccessActive && isPortableRoot(pendingSync.handle)
+                    ? items => moveSaarReturnsToNewSaars(pendingSync, items)
+                    : undefined
+                }
                 onApply={(
                   candidateIds,
                   reactivationUserIds,
