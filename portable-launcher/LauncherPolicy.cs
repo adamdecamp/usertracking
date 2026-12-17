@@ -106,7 +106,8 @@ internal static class LauncherPolicy
     }
 
     // Each of these handlers reads and writes only the per-user local copy (records, Commit preflight, Sync
-    // checkpoint, saved results, organization folders). Add an action here only after checking the same.
+    // checkpoint, saved results, organization folders, the Document Renamer queue). Add an action here only after
+    // checking the same.
     internal static bool StorageActionWritesOnlyLocalCopy(string action, string method)
     {
         action = action ?? "";
@@ -117,12 +118,15 @@ internal static class LauncherPolicy
                 || String.Equals(action, "workspace-status", StringComparison.Ordinal)
                 || String.Equals(action, "sync-job", StringComparison.Ordinal)
                 || String.Equals(action, "last-results", StringComparison.Ordinal)
-                || String.Equals(action, "organizations", StringComparison.Ordinal);
-        return delete
-            && (
-                String.Equals(action, "sync-job", StringComparison.Ordinal)
+                || String.Equals(action, "organizations", StringComparison.Ordinal)
+                || String.Equals(action, "renamer-queue", StringComparison.Ordinal);
+        if (delete)
+            return String.Equals(action, "sync-job", StringComparison.Ordinal)
                 || String.Equals(action, "last-results", StringComparison.Ordinal)
-            );
+                || String.Equals(action, "renamer-queue", StringComparison.Ordinal);
+        // Reading the Document Renamer queue still needs Full Access, but it reads only the local copy.
+        return String.Equals(method, "GET", StringComparison.Ordinal)
+            && String.Equals(action, "renamer-queue", StringComparison.Ordinal);
     }
 
     internal static bool StorageActionUsesOperationReceipt(string action)

@@ -450,6 +450,109 @@ internal static partial class PortableStorageTests
         Assert(storage.OwnsLease("e2e-system", "e2e-session"), "The fence is restored after the background check test.");
     }
 
+    // Local first: a Full Rescan reads the system folder but keeps no Sync Index and no retention marker, on the share
+    // or locally. Three Full Rescans under a new rule set, snapshotted before the first, leave every System file byte for byte
+    // as it was. Only the Sync journal and Storage Transactions folders are excluded; they belong to a later PR.
+    private static void RunFullRescanScratchLocal(PortableStorage storage, string root, string performanceCacheRoot)
+    {
+        string system = Path.Combine(root, "System");
+        string[] outOfScope =
+        {
+            Path.Combine(system, "Sync Journals") + Path.DirectorySeparatorChar,
+            Path.Combine(system, "Storage Transactions") + Path.DirectorySeparatorChar,
+        };
+        Func<Dictionary<string, string>> systemState = () =>
+            Directory
+                .EnumerateFiles(system, "*", SearchOption.AllDirectories)
+                .Where(path => !outOfScope.Any(prefix => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+                .ToDictionary(
+                    path => path,
+                    path =>
+                        File.GetLastWriteTimeUtc(path).Ticks.ToString(CultureInfo.InvariantCulture)
+                        + ":"
+                        + Sha256(File.ReadAllBytes(path)),
+                    StringComparer.OrdinalIgnoreCase
+                );
+        Func<string[]> localScratch = () =>
+            !Directory.Exists(performanceCacheRoot)
+                ? new string[0]
+                : Directory
+                    .EnumerateDirectories(performanceCacheRoot, "*", SearchOption.AllDirectories)
+                    .Where(directory =>
+                        Path.GetFileName(directory).StartsWith("Full Rescan", StringComparison.OrdinalIgnoreCase)
+                    )
+                    .ToArray();
+        Dictionary<string, string> before = systemState();
+        string[] scratchBefore = localScratch();
+        storage.RunSyncPipeline("mapping-key", "full-rescan-local", true, null, false);
+        storage.RunSyncPipeline("mapping-key", "full-rescan-local", true, null, false);
+        storage.RunSyncPipeline("mapping-key", "full-rescan-local", true, "GOV", false);
+        Dictionary<string, string> after = systemState();
+        string[] changed = after
+            .Where(pair => !before.ContainsKey(pair.Key) || before[pair.Key] != pair.Value)
+            .Select(pair => pair.Key)
+            .Concat(before.Keys.Where(key => !after.ContainsKey(key)))
+            .ToArray();
+        Assert(
+            changed.Length == 0,
+            "A Full Rescan that finds nothing changed must write nothing in the system folder's System folder: "
+                + String.Join("; ", changed)
+        );
+        Assert(
+            !Directory.Exists(Path.Combine(system, "Sync Index"))
+                && !File.Exists(Path.Combine(system, "retention-preflight-date.txt"))
+                && !Directory.EnumerateFiles(system, ".retention-sweep-*", SearchOption.TopDirectoryOnly).Any(),
+            "A Full Rescan keeps no Sync Index or retention marker in the system folder."
+        );
+        string[] scratchAfter = localScratch();
+        Assert(
+            scratchBefore.Length == 0 && scratchAfter.Length == 0,
+            "A Full Rescan keeps no Sync Index or retention marker in the local performance cache either: "
+                + String.Join("; ", scratchAfter)
+        );
+    }
+
+    // Local first: the Document Renamer queue is saved, read and cleared in the protected local copy only. The system
+    // folder's copy left by an older version is never read, rewritten or deleted.
+    private static void RunRenamerQueueLocal(PortableStorage storage, string root)
+    {
+        string sharedQueue = Path.Combine(root, "System", "tracker-document-renamer-queue.json"),
+            sharedBefore = File.Exists(sharedQueue) ? File.ReadAllText(sharedQueue) : null,
+            localQueue = Path.Combine(
+                storage.LocalWorkspacePath("mapping-key"),
+                "System",
+                "document-renamer-queue.json.dpapi"
+            ),
+            queueText = "{\"version\":1,\"items\":[],\"marker\":\"synthetic-local-queue\"}";
+        ShareTouchProbe.Start();
+        storage.SaveRenamerQueue("mapping-key", Encoding.UTF8.GetBytes(queueText));
+        string read = storage.ReadRenamerQueue("mapping-key");
+        string[] touches = ShareTouchProbe.Stop(root);
+        Assert(
+            read.Contains("synthetic-local-queue")
+                && File.Exists(localQueue)
+                && !File.ReadAllText(localQueue).Contains("synthetic-local-queue")
+                && (sharedBefore == null ? !File.Exists(sharedQueue) : File.ReadAllText(sharedQueue) == sharedBefore)
+                && !storage.Scan("mapping-key", "legacy", true).Contains("renamer-queue"),
+            "The renamer queue should round-trip in the protected local copy, leave the system folder alone and stay out of evidence scans."
+        );
+        Assert(
+            touches.Length == 0,
+            "Saving and reading the renamer queue must make no system-folder operation: " + String.Join("; ", touches)
+        );
+        ShareTouchProbe.Start();
+        storage.ClearRenamerQueue("mapping-key");
+        storage.ClearRenamerQueue("mapping-key");
+        touches = ShareTouchProbe.Stop(root);
+        Assert(
+            storage.ReadRenamerQueue("mapping-key") == "null"
+                && !File.Exists(localQueue)
+                && touches.Length == 0
+                && (sharedBefore == null ? !File.Exists(sharedQueue) : File.ReadAllText(sharedQueue) == sharedBefore),
+            "Clearing the renamer queue is idempotent and local only. Touches: " + String.Join("; ", touches)
+        );
+    }
+
     // Local-first: a request that writes only the local copy makes no system-folder operation at any time, even after
     // a takeover; a changed fence still stops every request that writes the system folder, Session Commit included;
     // and compressing a file that is only in the system folder is refused without touching the share.
@@ -503,6 +606,9 @@ internal static partial class PortableStorageTests
                         true
                     ),
                     post("organizations?name=GOV", null),
+                    post("renamer-queue", Encoding.UTF8.GetBytes("{\"version\":1,\"items\":[]}")),
+                    RawLauncherRequest(context, "GET", "/api/storage/e2e-system/renamer-queue", null, true, true),
+                    RawLauncherRequest(context, "DELETE", "/api/storage/e2e-system/renamer-queue", null, true, true),
                 };
             };
             ShareTouchProbe.Start();
@@ -527,12 +633,22 @@ internal static partial class PortableStorageTests
                     "last-results|POST",
                     "last-results|DELETE",
                     "organizations|POST",
+                    "renamer-queue|POST",
+                    "renamer-queue|GET",
+                    "renamer-queue|DELETE",
                 }.All(item => !LauncherPolicy.LeaseCheckReadsFence(item.Split('|')[0], item.Split('|')[1]))
                     && new[] { "workspace-publish", "saar-copy", "restore", "saar-form", "archive", "evidence" }.All(
                         action => LauncherPolicy.LeaseCheckReadsFence(action, "POST")
                     )
                     && LauncherPolicy.LeaseCheckReadsFence("state-commit", "GET"),
                 "Only requests that write nothing but the local copy skip the fence read."
+            );
+            Assert(
+                new[] { "GET", "POST", "DELETE" }.All(method =>
+                    LauncherPolicy.StorageActionRequiresLease("renamer-queue", method)
+                    && !LauncherPolicy.ReadOnlyStorageActionAllowed("renamer-queue", method)
+                ),
+                "The Document Renamer queue stays a Full Access action; Read-Only gains nothing."
             );
 
             // Another session takes the fence (a synthetic newer generation) while this one still holds its lock.
@@ -8640,20 +8756,7 @@ internal static partial class PortableStorageTests
                 && storage.ReadManifest("mapping-key").Contains("first@example.mil"),
             "The restore drill should verify and reconstruct a snapshot without changing the live manifest."
         );
-        byte[] queueBytes = Encoding.UTF8.GetBytes("{\"version\":1,\"items\":[]}");
-        storage.SaveRenamerQueue("mapping-key", queueBytes);
-        Assert(
-            storage.ReadRenamerQueue("mapping-key").Contains("\"version\":1")
-                && File.Exists(Path.Combine(root, "System", "tracker-document-renamer-queue.json"))
-                && !File.Exists(Path.Combine(root, "tracker-document-renamer-queue.json"))
-                && !storage.Scan("mapping-key", "legacy", true).Contains("tracker-document-renamer-queue.json"),
-            "The resumable renamer queue should round-trip beneath System and remain excluded from evidence scans."
-        );
-        storage.ClearRenamerQueue("mapping-key");
-        Assert(
-            storage.ReadRenamerQueue("mapping-key") == "null",
-            "Clearing the resumable renamer queue should be idempotent."
-        );
+        RunRenamerQueueLocal(storage, root);
 
         storage.SaveManifest("mapping-key", Database("second@example.mil"));
         storage.FinalizeMappedBackups();
@@ -9094,18 +9197,20 @@ internal static partial class PortableStorageTests
         {
             PortableStorage.ForceNativeEnumerationForTests = false;
         }
-        string sharedSyncIndexDirectory = Path.Combine(root, "System", "Sync Index");
+        string sharedSyncIndexDirectory = Path.Combine(root, "System", "Sync Index"),
+            localSyncIndexDirectory = Path.Combine(localEvidenceRoot, "System", "Sync Index");
         Assert(
-            Directory.Exists(sharedSyncIndexDirectory)
+            Directory.Exists(localSyncIndexDirectory)
                 && Directory
-                    .EnumerateFiles(sharedSyncIndexDirectory, "index-*.json", SearchOption.TopDirectoryOnly)
+                    .EnumerateFiles(localSyncIndexDirectory, "index-*.json", SearchOption.TopDirectoryOnly)
                     .Any()
                 && Directory
-                    .EnumerateFiles(sharedSyncIndexDirectory, "index-*.json.sha256", SearchOption.TopDirectoryOnly)
+                    .EnumerateFiles(localSyncIndexDirectory, "index-*.json.sha256", SearchOption.TopDirectoryOnly)
                     .Any()
                 && !File.Exists(Path.Combine(root, "tracker-sync-index.json")),
-            "A successful scan should store checksum-protected organization-sharded Sync indexes beneath System."
+            "A successful scan should store checksum-protected organization-sharded Sync indexes beneath the local System folder."
         );
+        RunFullRescanScratchLocal(storage, root, performanceCacheRoot);
         Assert(
             Directory.EnumerateFiles(performanceCacheRoot, "index-*.json", SearchOption.AllDirectories).Any(),
             "A successful scan should mirror verified Sync-index shards into the per-Windows-user local performance cache."

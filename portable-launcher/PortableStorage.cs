@@ -121,16 +121,9 @@ internal sealed partial class PortableStorage : IDisposable
     private readonly Dictionary<string, PendingBackupState> pendingBackups = new Dictionary<string, PendingBackupState>(
         StringComparer.Ordinal
     );
-    private readonly Dictionary<string, FileSystemWatcher> changeWatchers = new Dictionary<string, FileSystemWatcher>(
-        StringComparer.Ordinal
-    );
-    private readonly Dictionary<string, ChangeHintState> changeHints = new Dictionary<string, ChangeHintState>(
-        StringComparer.Ordinal
-    );
     private readonly object mapGate = new object();
     private readonly object errorReportGate = new object();
     private readonly object backupGate = new object();
-    private readonly object changeHintGate = new object();
     private readonly object localWorkspaceAclGate = new object();
     private readonly HashSet<string> hardenedLocalWorkspaces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     private readonly Timer backupTimer;
@@ -154,8 +147,6 @@ internal sealed partial class PortableStorage : IDisposable
     [ThreadStatic]
     private static int threadEnumerationSnapshotMisses;
 
-    [ThreadStatic]
-    private static string threadPriorityOrganization;
     private JavaScriptSerializer json
     {
         get
@@ -292,14 +283,6 @@ internal sealed partial class PortableStorage : IDisposable
         public byte[] CsvBytes;
         public DateTime QueuedUtc;
         public bool FailureReported;
-    }
-
-    private sealed class ChangeHintState
-    {
-        public bool Baselined;
-        public bool Overflowed;
-        public readonly HashSet<string> Organizations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        public DateTime LastEventUtc;
     }
 
     private sealed class SyncJournalState
@@ -555,7 +538,6 @@ internal sealed partial class PortableStorage : IDisposable
             ResetLocalWorkspaceWatcher(systemId);
         SaveMappingCache();
         PruneEvidenceValidationCache(full, false);
-        StartChangeWatcher(systemId, full);
     }
 
     public bool MapForFullSession(string systemId, string path, string sessionId)
@@ -665,7 +647,6 @@ internal sealed partial class PortableStorage : IDisposable
         // The mapping cache is local to this Windows profile. Read-Only mapping never creates,
         // migrates, repairs, or reorganizes anything inside the selected shared folder.
         SaveMappingCache();
-        StartChangeWatcher(systemId, full);
     }
 
     public string CachedMappings(bool initializeSharedFolder = true, bool localOnly = false)
@@ -2947,11 +2928,11 @@ internal sealed partial class PortableStorage : IDisposable
             using (var journalWriter = new SyncJournalWriter(this, journal.Path))
             {
                 FailAfter("scan-start");
-                Dictionary<string, Dictionary<string, object>> allPrevious = LoadSyncIndex(
-                        root,
-                        cleanRuleSet,
-                        cleanOrganization
-                    ),
+                // A Full Rescan of the system folder neither reads nor keeps a Sync Index: it revalidates everything,
+                // and no other run would read an index it left behind.
+                Dictionary<string, Dictionary<string, object>> allPrevious = scanningSharedRoot
+                        ? new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase)
+                        : LoadSyncIndex(root, cleanRuleSet, cleanOrganization),
                     previous = fullRescan
                         ? new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase)
                         : allPrevious;
@@ -3154,7 +3135,7 @@ internal sealed partial class PortableStorage : IDisposable
                             }
                         );
                     }
-                    foreach (DirectoryScanEntry directoryEntry in PrioritizedDirectories(directoryEntries))
+                    foreach (DirectoryScanEntry directoryEntry in directoryEntries.Where(item => item.IsDirectory))
                     {
                         string directory = directoryEntry.Path;
                         string name = Path.GetFileName(directory);
@@ -3261,7 +3242,8 @@ internal sealed partial class PortableStorage : IDisposable
                 }
                 validationTimer.Stop();
                 journalWriter.Flush();
-                SaveSyncIndex(root, cleanRuleSet, next, cleanOrganization);
+                if (!scanningSharedRoot)
+                    SaveSyncIndex(root, cleanRuleSet, next, cleanOrganization);
                 journalWriter.Append(
                     new Dictionary<string, object>
                     {
@@ -3504,7 +3486,7 @@ internal sealed partial class PortableStorage : IDisposable
                     }
                 );
             }
-            foreach (DirectoryScanEntry directoryEntry in PrioritizedDirectories(directoryEntries))
+            foreach (DirectoryScanEntry directoryEntry in directoryEntries.Where(item => item.IsDirectory))
             {
                 string directory = directoryEntry.Path;
                 string name = Path.GetFileName(directory);
@@ -3800,163 +3782,6 @@ internal sealed partial class PortableStorage : IDisposable
             TryDelete(stale);
     }
 
-    private void StartChangeWatcher(string systemId, string root)
-    {
-        try
-        {
-            string organizations = Path.Combine(root, "Organizations");
-            if (!Directory.Exists(organizations))
-            {
-                lock (changeHintGate)
-                {
-                    ChangeHintState unavailable;
-                    if (!changeHints.TryGetValue(systemId, out unavailable))
-                        changeHints[systemId] = unavailable = new ChangeHintState();
-                    unavailable.Overflowed = true;
-                }
-                return;
-            }
-            var watcher = new FileSystemWatcher(organizations)
-            {
-                IncludeSubdirectories = true,
-                NotifyFilter =
-                    NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
-                InternalBufferSize = 64 * 1024,
-            };
-            FileSystemEventHandler changed = delegate(object sender, FileSystemEventArgs eventArgs)
-            {
-                RecordChangeHint(systemId, organizations, eventArgs.FullPath);
-            };
-            RenamedEventHandler renamed = delegate(object sender, RenamedEventArgs eventArgs)
-            {
-                RecordChangeHint(systemId, organizations, eventArgs.OldFullPath);
-                RecordChangeHint(systemId, organizations, eventArgs.FullPath);
-            };
-            ErrorEventHandler failed = delegate
-            {
-                lock (changeHintGate)
-                {
-                    ChangeHintState state;
-                    if (!changeHints.TryGetValue(systemId, out state))
-                        changeHints[systemId] = state = new ChangeHintState();
-                    state.Overflowed = true;
-                    state.LastEventUtc = DateTime.UtcNow;
-                }
-            };
-            watcher.Created += changed;
-            watcher.Changed += changed;
-            watcher.Deleted += changed;
-            watcher.Renamed += renamed;
-            watcher.Error += failed;
-            watcher.EnableRaisingEvents = true;
-            lock (mapGate)
-            {
-                FileSystemWatcher previous;
-                if (changeWatchers.TryGetValue(systemId, out previous))
-                    try
-                    {
-                        previous.Dispose();
-                    }
-                    catch { }
-                changeWatchers[systemId] = watcher;
-            }
-            lock (changeHintGate)
-                if (!changeHints.ContainsKey(systemId))
-                    changeHints[systemId] = new ChangeHintState();
-        }
-        catch
-        {
-            lock (changeHintGate)
-            {
-                ChangeHintState state;
-                if (!changeHints.TryGetValue(systemId, out state))
-                    changeHints[systemId] = state = new ChangeHintState();
-                state.Overflowed = true;
-            }
-        }
-    }
-
-    private void RecordChangeHint(string systemId, string organizationsRoot, string path)
-    {
-        try
-        {
-            string relative = Relative(organizationsRoot, path);
-            string[] parts = relative.Split(
-                new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
-                StringSplitOptions.RemoveEmptyEntries
-            );
-            if (parts.Length == 0 || ReservedOrganizationName(parts[0]) || HasNewSaarsSegment(parts))
-                return;
-            lock (changeHintGate)
-            {
-                ChangeHintState state;
-                if (!changeHints.TryGetValue(systemId, out state))
-                    changeHints[systemId] = state = new ChangeHintState();
-                state.Organizations.Add(parts[0]);
-                state.LastEventUtc = DateTime.UtcNow;
-            }
-        }
-        catch
-        {
-            lock (changeHintGate)
-            {
-                ChangeHintState state;
-                if (!changeHints.TryGetValue(systemId, out state))
-                    changeHints[systemId] = state = new ChangeHintState();
-                state.Overflowed = true;
-            }
-        }
-    }
-
-    private string SuggestedChangeHintOrganization(string systemId, out bool noChanges, out int dirtyCount)
-    {
-        lock (changeHintGate)
-        {
-            ChangeHintState state;
-            if (!changeHints.TryGetValue(systemId, out state) || !state.Baselined || state.Overflowed)
-            {
-                noChanges = false;
-                dirtyCount = state == null ? 0 : state.Organizations.Count;
-                return null;
-            }
-            dirtyCount = state.Organizations.Count;
-            noChanges = dirtyCount == 0;
-            return dirtyCount == 1 ? state.Organizations.First() : null;
-        }
-    }
-
-    private void CompleteChangeHintScan(string systemId, string organization, bool authoritativeSystemScan)
-    {
-        lock (changeHintGate)
-        {
-            ChangeHintState state;
-            if (!changeHints.TryGetValue(systemId, out state))
-                changeHints[systemId] = state = new ChangeHintState();
-            if (authoritativeSystemScan)
-            {
-                state.Baselined = true;
-                state.Overflowed = false;
-                state.Organizations.Clear();
-            }
-            else if (!String.IsNullOrWhiteSpace(organization))
-                state.Organizations.Remove(organization);
-        }
-    }
-
-    private static IEnumerable<DirectoryScanEntry> PrioritizedDirectories(DirectoryScanEntry[] entries)
-    {
-        IEnumerable<DirectoryScanEntry> directories = entries.Where(item => item.IsDirectory);
-        if (String.IsNullOrWhiteSpace(threadPriorityOrganization))
-            return directories;
-        // A watcher event only changes traversal order. Every in-scope directory is still
-        // enumerated, so a missed or delayed network notification cannot hide evidence.
-        return directories.OrderBy(item =>
-            String.Equals(Path.GetFileName(item.Path), threadPriorityOrganization, StringComparison.OrdinalIgnoreCase)
-                ? 1
-                : 0
-        );
-    }
-
     private string LocalPerformanceCacheDirectory(string root, string purpose)
     {
         string rootKey = Sha256(
@@ -4165,7 +3990,7 @@ internal sealed partial class PortableStorage : IDisposable
         var result = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            string directory = Path.Combine(root, SystemDirectoryName, SyncIndexDirectoryName);
+            string directory = SyncIndexDirectory(root);
             string[] paths = Directory.Exists(directory)
                 ? (
                     String.IsNullOrWhiteSpace(organization)
@@ -4177,6 +4002,7 @@ internal sealed partial class PortableStorage : IDisposable
                 : new string[0];
             foreach (string indexPath in paths)
                 LoadSyncIndexFile(root, indexPath, ruleSetVersion, SyncIndexVersion, result);
+            // The single-file index of older versions lived in the Sync root's System folder.
             if (result.Count > 0 || paths.Length > 0)
                 return result;
             string legacyPath = SystemFile(root, SyncIndexFilename);
@@ -4332,7 +4158,7 @@ internal sealed partial class PortableStorage : IDisposable
         string organization = null
     )
     {
-        string directory = Path.Combine(root, SystemDirectoryName, SyncIndexDirectoryName);
+        string directory = SyncIndexDirectory(root);
         Directory.CreateDirectory(directory);
         try
         {
@@ -4638,45 +4464,6 @@ internal sealed partial class PortableStorage : IDisposable
                 Directory.Delete(directory, false);
         }
         catch { }
-    }
-
-    public string ReadRenamerQueue(string systemId)
-    {
-        string path = SystemFile(Root(systemId), RenamerQueueFilename);
-        if (!File.Exists(path))
-            return "null";
-        string text = ReadText(path, RenamerQueueLimit);
-        object parsed = json.DeserializeObject(text);
-        if (!(parsed is Dictionary<string, object>))
-            throw new InvalidDataException("The saved Document Renamer queue is invalid.");
-        return text;
-    }
-
-    public string SaveRenamerQueue(string systemId, byte[] bytes)
-    {
-        if (bytes == null || bytes.LongLength == 0 || bytes.LongLength > RenamerQueueLimit)
-            throw new InvalidDataException("The Document Renamer queue is empty or exceeds the 20 MB limit.");
-        string text = new UTF8Encoding(false, true).GetString(bytes);
-        var value = json.DeserializeObject(text) as Dictionary<string, object>;
-        object rawVersion,
-            rawItems;
-        if (
-            value == null
-            || !value.TryGetValue("version", out rawVersion)
-            || Convert.ToInt32(rawVersion, CultureInfo.InvariantCulture) != 1
-            || !value.TryGetValue("items", out rawItems)
-            || !(rawItems is object[])
-            || ((object[])rawItems).Length > 10000
-        )
-            throw new InvalidDataException("The Document Renamer queue has an invalid structure.");
-        AtomicWrite(SystemFile(Root(systemId), RenamerQueueFilename), bytes);
-        return "{\"saved\":true}";
-    }
-
-    public string ClearRenamerQueue(string systemId)
-    {
-        TryDelete(SystemFile(Root(systemId), RenamerQueueFilename));
-        return "{\"cleared\":true}";
     }
 
     public string ArchiveEvidence(
@@ -5025,13 +4812,14 @@ internal sealed partial class PortableStorage : IDisposable
             if (String.IsNullOrWhiteSpace(cleanRuleSet))
                 cleanRuleSet = "legacy";
             string today = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                systemDirectory = Path.Combine(root, SystemDirectoryName),
+                markerDirectory = Path.Combine(root, SystemDirectoryName),
                 markerName = cleanOrganization == null
                     ? RetentionMarkerFilename
                     : ".retention-sweep-" + SafePart(cleanOrganization, 60) + ".txt",
-                markerPath = Path.Combine(systemDirectory, markerName);
+                markerPath = Path.Combine(markerDirectory, markerName);
+            // A Full Rescan on the system folder always sweeps in full, so it reads and writes no once-a-day marker.
             bool fastDaily = !forceFull && !legacyImport,
-                dailyFullSweep = forceFull;
+                dailyFullSweep = forceFull || !localWorkspace;
             try
             {
                 dailyFullSweep =
@@ -5378,7 +5166,7 @@ internal sealed partial class PortableStorage : IDisposable
                         errors.Add(RetentionError(root, effectiveSource, CleanLine(error.Message, 300)));
                     }
                 }
-                foreach (DirectoryScanEntry directoryEntry in PrioritizedDirectories(directoryEntries))
+                foreach (DirectoryScanEntry directoryEntry in directoryEntries.Where(item => item.IsDirectory))
                 {
                     string directory = directoryEntry.Path;
                     string name = Path.GetFileName(directory);
@@ -5417,9 +5205,9 @@ internal sealed partial class PortableStorage : IDisposable
                 }
             }
             AppendPreservedIncompleteAudits(systemId, root, preservedAudits, errors);
-            if (!fastDaily)
+            if (!fastDaily && localWorkspace)
             {
-                Directory.CreateDirectory(systemDirectory);
+                Directory.CreateDirectory(markerDirectory);
                 AtomicWrite(markerPath, Encoding.ASCII.GetBytes(today + Environment.NewLine));
             }
             return json.Serialize(
@@ -5452,21 +5240,7 @@ internal sealed partial class PortableStorage : IDisposable
         lock (RootLock(systemId))
         {
             string root = SyncOperationRoot(systemId, forceFull, legacyImport),
-                requestedOrganization = organization,
-                suggestedOrganization = null;
-            bool noHintChanges = false;
-            int dirtyHintCount = 0;
-            bool hintAvailable = false;
-            if (!forceFull && !legacyImport && String.IsNullOrWhiteSpace(organization))
-            {
-                suggestedOrganization = SuggestedChangeHintOrganization(
-                    systemId,
-                    out noHintChanges,
-                    out dirtyHintCount
-                );
-                hintAvailable = noHintChanges || !String.IsNullOrWhiteSpace(suggestedOrganization);
-            }
-            threadPriorityOrganization = suggestedOrganization;
+                requestedOrganization = organization;
             PruneEvidenceValidationCache(root, false);
             var total = Stopwatch.StartNew();
             BeginEnumerationSnapshot();
@@ -5520,10 +5294,6 @@ internal sealed partial class PortableStorage : IDisposable
                         : forceFull ? "full"
                         : "daily"
                     },
-                    { "changeHintAvailable", hintAvailable },
-                    { "changeHintNoChanges", noHintChanges },
-                    { "changeHintOrganization", suggestedOrganization ?? "" },
-                    { "dirtyHintCount", dirtyHintCount },
                 };
                 foreach (
                     string metric in new[]
@@ -5542,7 +5312,6 @@ internal sealed partial class PortableStorage : IDisposable
                 )
                     if (scanDiagnostics.ContainsKey(metric))
                         diagnostics[metric] = scanDiagnostics[metric];
-                CompleteChangeHintScan(systemId, organization, String.IsNullOrWhiteSpace(requestedOrganization));
                 return json.Serialize(
                     new Dictionary<string, object>
                     {
@@ -5554,7 +5323,6 @@ internal sealed partial class PortableStorage : IDisposable
             }
             finally
             {
-                threadPriorityOrganization = null;
                 EndEnumerationSnapshot();
             }
         }
@@ -7832,21 +7600,12 @@ internal sealed partial class PortableStorage : IDisposable
             catch { }
         HeldLease[] leases;
         string[] mappedRoots;
-        FileSystemWatcher[] watchers;
         lock (mapGate)
         {
             leases = heldLeases.Values.ToArray();
             heldLeases.Clear();
             mappedRoots = roots.Values.Concat(cachedRoots.Values).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            watchers = changeWatchers.Values.ToArray();
-            changeWatchers.Clear();
         }
-        foreach (FileSystemWatcher watcher in watchers)
-            try
-            {
-                watcher.Dispose();
-            }
-            catch { }
         foreach (HeldLease held in leases)
             DisposeLease(held, true);
         foreach (string root in mappedRoots)
