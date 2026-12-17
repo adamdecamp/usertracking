@@ -26,7 +26,7 @@ test('Add User points to Re-enable User when only a Disabled record has the same
   const message = addUserDuplicatePersonMessage(person('Doe', 'Jane', 'ORG-A'), [person('Doe', 'Jane', 'ORG-A', true)]);
   assert.equal(
     message,
-    'Doe, Jane (ORG-A) already has a Disabled user record in this system. To find it in the User Directory, choose More Filters and change Active Users to Disabled Users, then open that user record and choose Re-enable User under Account Changes instead of adding a second record.'
+    'Doe, Jane (ORG-A) already has a Disabled user record in this system. To find it in the User Directory, choose More Filters and change Active and In Progress to Disabled Users, then open that user record and choose Re-enable User under Account Changes instead of adding a second record.'
   );
 });
 

@@ -183,7 +183,10 @@ test('a document that had already expired counts as not compliant even where the
 test('the dashboard chart follows the directory filters and history is recorded only when the app may save', () => {
   const page = read('../app/page.tsx'),
     chart = read('../app/components/ComplianceTrendChart.tsx');
-  assert.match(page, /const trendUsers=useMemo\(\(\)=>visible\.filter\(u=>!u\.disabled\),\[visible\]\);/);
+  assert.match(
+    page,
+    /const trendUsers=useMemo\(\(\)=>visible\.filter\(u=>!u\.disabled&&!isInProgressUser\(u\)\),\[visible\]\);/
+  );
   assert.match(
     page,
     /<ComplianceTrendChart users=\{trendUsers\} filtered=\{trendUsers\.length!==stats\.activeUsers\} statusFile=\{Boolean\(snapshotView\)\}\/>/

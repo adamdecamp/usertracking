@@ -30,7 +30,7 @@ import {
   validPrivilegedUsername
 } from '../privileged-type-utils';
 import {readSaarFile} from '../application/saar-reader';
-import {addUserDuplicatePersonMessage} from '../application/user-identity-duplicate';
+import {addUserDuplicateEmailMessage, addUserDuplicatePersonMessage} from '../application/user-identity-duplicate';
 import {addUserBlockers, manualAddEvidenceGate} from '../user-update-utils';
 import {saarAccountMetadata} from '../workflow-utils';
 import type {Artifact, SystemRecord, UserRecord} from '../domain/tracker-models';
@@ -55,7 +55,8 @@ export function AddUser({
   system: SystemRecord;
   organizations?: string[] | undefined;
   /** The user records already in this system, Active and Disabled. */
-  existingUsers?: readonly Pick<UserRecord, 'email' | 'last' | 'first' | 'organization' | 'disabled'>[] | undefined;
+  existingUsers?:
+    readonly Pick<UserRecord, 'email' | 'last' | 'first' | 'organization' | 'disabled' | 'accountStatus'>[] | undefined;
   onAdd: (u: UserRecord) => void;
   /** A completed SAAR handed over from SAAR Requests > File Completed SAAR. */ initialSaar?: File | undefined;
   onInitialSaarUsed?: (() => void) | undefined;
@@ -303,10 +304,8 @@ export function AddUser({
         throw new InputError('A SAAR marked DISABLED is archive-only and cannot be attached to a new user record.');
       const duplicatePerson = addUserDuplicatePersonMessage(u, existingUsers);
       if (duplicatePerson) throw new InputError(duplicatePerson);
-      if (existingUsers.some(item => item.email.trim().toLowerCase() === u.email.trim().toLowerCase()))
-        throw new InputError(
-          'That Official Email is already assigned to another user record. Open that user to update it instead of adding a second record.'
-        );
+      const duplicateEmail = addUserDuplicateEmailMessage(u.email, existingUsers);
+      if (duplicateEmail) throw new InputError(duplicateEmail);
       const uploaded = fileKinds.flatMap(kind => {
         const file = uploads[kind];
         return file ? [{kind, file}] : [];

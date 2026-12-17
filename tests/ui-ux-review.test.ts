@@ -129,7 +129,13 @@ test('the User Record puts what to do first and reference material last', () => 
 });
 
 test('filters read the same way, sit together, and fill whole rows', () => {
-  for (const label of ['Active Users', 'All SAAR Statuses', 'All Email Statuses', 'Official Email Missing'])
+  for (const label of [
+    'Active and In Progress',
+    'In Progress Users',
+    'All SAAR Statuses',
+    'All Email Statuses',
+    'Official Email Missing'
+  ])
     assert.match(directory, new RegExp(`>${label}</option>`));
   assert.match(directory, /className="reset-filters"/);
   assert.match(css, /\.directory-head \.more-filters\{grid-template-columns:repeat\(auto-fit,minmax\(150px,1fr\)\)\}/);
@@ -137,7 +143,7 @@ test('filters read the same way, sit together, and fill whole rows', () => {
 
 test('the system name appears once on the dashboard', () => {
   assert.match(directory, /<h2>\{props\.title\?'User Directory':'No Information System Set Up'\}<\/h2>/);
-  assert.match(page, /\{system\?'Disabled Users Not Counted':'No System Selected'\}/);
+  assert.match(page, /\{system\?'Excludes Disabled and In Progress Users':'No System Selected'\}/);
 });
 
 test('the trend chart stays short until two weeks give it a line', () => {

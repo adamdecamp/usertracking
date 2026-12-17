@@ -10,6 +10,7 @@ import {
   type ArtifactFilter,
   accountFilters,
   artifactFilters,
+  defaultAccountFilter,
   type EmailFilter,
   emailFilters,
   isOneOf,
@@ -134,7 +135,7 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
     props.organizationFilter !== 'All organizations'
   ];
   const moreActive = [
-    props.accountFilter !== 'Active users',
+    props.accountFilter !== defaultAccountFilter,
     props.artifactFilter !== 'All artifacts',
     props.roleFilter !== 'All roles',
     props.privilegedTypeFilter !== 'All privileged user types',
@@ -261,11 +262,12 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
         <div className="filters more-filters" id="more-directory-filters">
           <select
             aria-label="User Status Filter"
-            className={on(props.accountFilter !== 'Active users')}
+            className={on(props.accountFilter !== defaultAccountFilter)}
             value={props.accountFilter}
             onChange={choose(accountFilters, props.setAccountFilter)}
           >
-            <option value="Active users">Active Users</option>
+            <option value="Active and In Progress">Active and In Progress</option>
+            <option value="In Progress users">In Progress Users</option>
             <option value="Disabled users">Disabled Users</option>
             <option value="All users">All Users</option>
           </select>
@@ -317,6 +319,7 @@ export function DirectoryHeader(props: DirectoryHeaderProps) {
             <option value="All SAAR statuses">All SAAR Statuses</option>
             <option value="SAAR missing">SAAR Missing</option>
             <option value="SAAR present">SAAR Present</option>
+            <option value="SAAR in progress">SAAR In Progress</option>
           </select>
           <select
             aria-label="Official Email Filter"

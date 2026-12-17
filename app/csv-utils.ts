@@ -10,7 +10,8 @@ import {
   requiredKinds,
   statusFor
 } from './user-status-utils.ts';
-import {requirementStatusLabel} from './user-requirements.ts';
+import {saarDisplayStatus} from './user-requirements.ts';
+import {accountStateLabel, isInProgressUser} from './domain/user-account-status.ts';
 import {complianceLabels, userComplianceLabel, userIsOnlyUnderException} from './application/user-compliance.ts';
 
 function safeCsv(value: string) {
@@ -76,7 +77,7 @@ export function csvRows(
           user.affiliatedOrganizations.join('; '),
           system?.name || '',
           system?.archived ? 'Archived' : 'Active',
-          user.disabled ? 'Disabled' : 'Active',
+          accountStateLabel(user),
           user.roles.join('; '),
           user.privilegedUsernames.join('; '),
           user.privilegedTypes.join('; '),
@@ -85,7 +86,7 @@ export function csvRows(
           source(user, 'officialEmail'),
           source(user, 'accountType'),
           kind,
-          requirementStatusLabel(kind, rawStatus),
+          saarDisplayStatus(user, kind, rawStatus),
           isDateRecordedKind(kind)
             ? (() => {
                 const completion = newestTrainingCompletion(user.trainingCompletions, kind, asOf);
@@ -117,7 +118,7 @@ function requirementCell(user: UserRecord, kind: string, asOf: Date) {
         ? dueDays === 0
           ? 'Due Today'
           : `Due in ${dueDays} Day${dueDays === 1 ? '' : 's'}`
-        : requirementStatusLabel(kind, status);
+        : saarDisplayStatus(user, kind, status);
   // Matches the dashboard: a requirement is met while its evidence is current. An exception is shown but does not make it met.
   const met = status === 'Current' || status === 'Due Within 30 Days';
   return {
@@ -178,7 +179,7 @@ export function filteredDirectoryCsvRows(users: UserRecord[], system: SystemReco
       user.organization,
       user.affiliatedOrganizations.join('; '),
       system.name,
-      user.disabled ? 'Disabled' : 'Active',
+      accountStateLabel(user),
       user.roles.join('; '),
       user.privilegedTypes.join('; '),
       String(unmet.length),
@@ -189,7 +190,7 @@ export function filteredDirectoryCsvRows(users: UserRecord[], system: SystemReco
       source(user, 'organization'),
       source(user, 'officialEmail'),
       source(user, 'accountType'),
-      user.disabled ? '' : exceptedOnly ? 'Yes' : 'No'
+      user.disabled || isInProgressUser(user) ? '' : exceptedOnly ? 'Yes' : 'No'
     ]);
   }
   // The byte-order mark lets Excel open names with accents correctly.

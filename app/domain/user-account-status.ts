@@ -6,7 +6,8 @@
 export type UserAccountStatus = 'inProgress';
 export const inProgressAccountStatus: UserAccountStatus = 'inProgress';
 
-type AccountStateFields = {disabled: boolean; accountStatus?: UserAccountStatus | undefined};
+/** Optional `disabled` so partial records (Reconciliation, Renamer) can ask too; a missing value means not disabled. */
+type AccountStateFields = {disabled?: boolean | undefined; accountStatus?: UserAccountStatus | undefined};
 
 /** The one test every consumer uses: the record is In Progress, and therefore not disabled. */
 export function isInProgressUser(user: AccountStateFields): boolean {
@@ -30,3 +31,14 @@ export function disableUserPatch<T extends AccountStateFields>(user: T): T {
   delete next.accountStatus;
   return next;
 }
+
+/** The account state words shown beside a record (directory, CSV exports, Sync and Reconciliation review). */
+export type AccountStateLabel = 'Active' | 'Disabled' | 'In Progress';
+
+/** "Disabled", "In Progress" or "Active" for a record. */
+export function accountStateLabel(user: AccountStateFields): AccountStateLabel {
+  return user.disabled ? 'Disabled' : isInProgressUser(user) ? 'In Progress' : 'Active';
+}
+
+/** The tooltip for an In Progress tag; "SAAR In Progress" already names the folder of request copies. */
+export const inProgressAccountTitle = 'Account in progress (open SAAR request)';
