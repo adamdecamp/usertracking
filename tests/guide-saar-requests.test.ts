@@ -43,5 +43,5 @@ test('the User Guide walks through SAAR Requests with the names the app uses', (
   assert.match(guide, /R\.A\.P\.T\.O\.R\. never signs/);
   // The window's own intro is gone; the guide keeps what it explained.
   assert.match(guide, /the request waits for that organization to return the\s*completed SAAR/);
-  assert.match(guide, /removed later from <code>System\\SAAR In Progress<\/code>/);
+  assert.match(guide, /removed from <code>System\\SAAR In Progress<\/code> by the next Commit after it ends/);
 });
