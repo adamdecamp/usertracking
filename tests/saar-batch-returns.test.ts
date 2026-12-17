@@ -228,7 +228,7 @@ test('Full Access adds returned SAARs from the SAAR Requests toolbar', () => {
   const list = readSource(new URL('../app/components/SaarRequests.tsx', import.meta.url), 'utf8');
   assert.match(
     list,
-    /\{canWrite&&send&&!draft&&<><input ref=\{returnedInput\} type="file" accept="application\/pdf,\.pdf" multiple aria-label="Add Signed Copies" disabled=\{busy\|\|!templates\} hidden onChange=\{event=>pickReturned\(event\.target\.files\)\}\/><button type="button"[^>]*onClick=\{\(\)=>returnedInput\.current\?\.click\(\)\}>Add Signed Copies…<\/button><\/>\}/
+    /\{canWrite&&send&&<><input ref=\{returnedInput\} type="file" accept="application\/pdf,\.pdf" multiple aria-label="Add Signed Copies" disabled=\{busy\|\|!templates\} hidden onChange=\{event=>pickReturned\(event\.target\.files\)\}\/><button type="button"[^>]*onClick=\{\(\)=>returnedInput\.current\?\.click\(\)\}>Add Signed Copies…<\/button><\/>\}/
   );
   assert.match(
     list,

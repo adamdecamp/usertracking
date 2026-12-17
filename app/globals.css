@@ -1806,17 +1806,79 @@ td small,
   margin: 4px 0 0;
   padding-left: 18px;
 }
-/* A request's routing row reads as part of its request: one rule under both rows, none between them. */
-.saar-request-table tr:has(+ .saar-request-route) > :is(th, td) {
-  border-bottom: 0;
-  padding-bottom: 6px;
+/* Full Access: the list on the left, the selected request (or the overview) on the right, divided by a rule. */
+.saar-panes {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 20px;
+  align-items: start;
 }
-.saar-request-route > td {
-  padding-top: 0;
-  border-bottom: 1px solid var(--rule);
+/* The panel stays in view beside a long list and scrolls on its own when it is taller than the window. */
+.saar-panel {
+  position: sticky;
+  top: 0;
+  max-height: calc(90vh - 56px);
+  overflow-y: auto;
+  padding: 2px 4px 2px 20px;
+  border-left: 1px solid var(--rule);
 }
-.saar-request-actions .directory-actions {
+.saar-panel h3 {
+  margin-top: 8px;
+}
+.saar-panel-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+}
+.saar-panel .directory-actions {
   margin-top: 6px;
+}
+/* A To field takes the panel's full width, so a whole address shows. */
+.saar-panel .directory-actions > label:has(> input[type='email']) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 100%;
+}
+.saar-panel .directory-actions > label > input[type='email'] {
+  flex: 1;
+  min-width: 0;
+}
+.saar-panel select {
+  max-width: 100%;
+}
+.saar-overview .saar-queue {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.saar-request-table .link-button {
+  white-space: normal;
+  text-align: left;
+}
+/* The Person cell is a row header: keep the name and its Organization · email line in normal case, not th styling. */
+.saar-request-table tbody th {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: inherit;
+  font-weight: normal;
+  color: inherit;
+  vertical-align: top;
+}
+.saar-request-table tbody th small {
+  color: var(--ink-muted);
+}
+/* The selected request's row carries a navy rule at its left edge. */
+.saar-request-table tr.selected > th {
+  box-shadow: inset 3px 0 0 var(--action);
+}
+.saar-history {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: var(--text-xs);
+}
+.saar-other-signature {
+  margin-top: 8px;
 }
 .artifact-card {
   border: 1px solid var(--tone-150);

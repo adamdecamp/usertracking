@@ -106,20 +106,28 @@ test('the picker is a labelled select with optgroups that fills the field and hi
 });
 
 test('every SAAR recipient field offers the right organization’s contacts', () => {
-  const actions = read('../app/components/SaarRequestActions.tsx');
+  const actions = read('../app/components/SaarRequestPanel.tsx');
   assert.match(
     actions,
-    /signerOrganization=stage==='accountCreated'\?\(request\.delegatedTo\?\.organization\?\?systemOrganization\):request\.person\.organization/,
+    /signerOrganizationFor=\(stage:SaarStageKey\)=>stage==='accountCreated'\?\(request\.delegatedTo\?\.organization\?\?systemOrganization\):request\.person\.organization/,
     'Part IV goes to the delegated or system owner organization; other stages to the person’s organization'
   );
   assert.match(
     actions,
-    /<OrganizationRecipientPicker contacts=\{contacts\} noticePolicies=\{noticePolicies\} organization=\{signerOrganization\} purpose=\{`the signer of \$\{label\}`\} disabled=\{!!busy\} onPick=\{setTo\}\/>/
+    /<OrganizationRecipientPicker contacts=\{contacts\} noticePolicies=\{noticePolicies\} organization=\{signerOrganizationFor\(stage\)\} purpose=\{purpose\} disabled=\{off\} onPick=\{change\}\/>/
+  );
+  // The next step and "Email a different signature…" each name whose signer the list is for.
+  assert.match(actions, /recipient\(to,setTo,stage,`Signer email for \$\{label\}`,`the signer of \$\{label\}`\)/);
+  assert.match(actions, /`the \$\{saarStageLabels\[otherStage\]\} signer of \$\{label\}`/);
+  // A request's Part IV step drafts its batch: the contacts are the batch's organization's, and the To is the batch's.
+  assert.match(
+    actions,
+    /<OrganizationRecipientPicker contacts=\{contacts\} noticePolicies=\{noticePolicies\} organization=\{batch\.organization\} purpose=\{`the \$\{followUp\?'follow-up':'account creation draft'\} for \$\{label\}`\} disabled=\{off\} onPick=\{email=>accountCreation\.setToFor\(batch,followUp,email\)\}\/>/
   );
   const drafts = read('../app/components/SaarAccountCreationDrafts.tsx');
   assert.match(
     drafts,
-    /<OrganizationRecipientPicker contacts=\{contacts\} noticePolicies=\{noticePolicies\} organization=\{batch\.organization\} purpose=\{`the \$\{followUp\?'follow-up':'account creation draft'\} to \$\{target\}`\}[^>]*onPick=\{email=>setTo\(current=>\(\{\.\.\.current,\[id\]:email\}\)\)\}\/>/,
+    /<OrganizationRecipientPicker contacts=\{contacts\} noticePolicies=\{noticePolicies\} organization=\{batch\.organization\} purpose=\{`the \$\{followUp\?'follow-up':'account creation draft'\} to \$\{target\}`\}[^>]*onPick=\{email=>setToFor\(batch,followUp,email\)\}\/>/,
     'each account-creation draft and follow-up offers its own organization'
   );
   assert.match(
@@ -136,7 +144,7 @@ test('every SAAR recipient field offers the right organization’s contacts', ()
   assert.equal(
     list.match(/noticePolicies=\{system\.organizationNoticePolicies\?\?\[\]\}/g)?.length,
     4,
-    'the request form, batch intake, account-creation drafts and each request’s routing all get the group emails'
+    'the request form, batch intake, account-creation drafts and the request panel all get the group emails'
   );
   const intake = read('../app/components/SaarBatchIntake.tsx');
   assert.match(

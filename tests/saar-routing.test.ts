@@ -287,7 +287,11 @@ test('routing is for Full Access with the launcher; the launcher attaches only a
   const component = readSource(new URL('../app/components/SaarRequests.tsx', import.meta.url), 'utf8'),
     program = readSource(new URL('../portable-launcher/Program.cs', import.meta.url), 'utf8'),
     storage = readSource(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8');
-  assert.match(component, /\{canWrite&&send&&request\.status==='open'&&<tr className="saar-request-route">/);
+  assert.match(component, /const panes=canWrite&&!!send,/);
+  assert.match(
+    component,
+    /\{panes&&send&&<div className="saar-panel" ref=\{panelArea\}>\{selected\?<SaarRequestPanel /
+  );
   assert.match(program, /!String\.Equals\(value, "saar-form", StringComparison\.Ordinal\)/);
   assert.match(
     program,
