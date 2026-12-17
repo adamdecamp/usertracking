@@ -247,13 +247,13 @@ test('class 2a: an older copy is offered for clearing and is never stored on any
 test('every add path checks for an older copy before it stores one, and withReturnedSaarCopy never throws for it', () => {
   // saar-received.ts checks a request it has just created, which has no copies yet, so it is covered by construction
   // and kept for symmetry. A received SAAR for a person with an open request is refused there and goes through Add
-  // Returned Copy (SaarRequestActions.tsx), which is checked here too.
+  // Signed Copy (SaarRequestPanel.tsx), which is checked here too.
   const read = (path: string) => readSource(new URL(path, import.meta.url), 'utf8');
   for (const path of [
     '../app/application/saar-batch-returns.ts',
     '../app/application/saar-ingest-link.ts',
     '../app/application/saar-received.ts',
-    '../app/components/SaarRequestActions.tsx'
+    '../app/components/SaarRequestPanel.tsx'
   ]) {
     const source = read(path),
       check = source.indexOf('assertNotOlderCopy(request,'),

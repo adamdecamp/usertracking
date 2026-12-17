@@ -80,9 +80,11 @@ test('the SAAR requester stage suggests the organization’s group email', () =>
   } as unknown as SaarRequest;
   assert.equal(suggestedSaarRecipient(request, 'requester', [], 'GOV', policies), 'lm-accounts@example.test');
   assert.equal(suggestedSaarRecipient(request, 'requester', [], 'GOV'), 'sofia.lindqvist@example.test');
-  const actions = readSource(new URL('../app/components/SaarRequestActions.tsx', import.meta.url), 'utf8'),
+  const actions = readSource(new URL('../app/components/SaarRequestPanel.tsx', import.meta.url), 'utf8'),
     list = readSource(new URL('../app/components/SaarRequests.tsx', import.meta.url), 'utf8');
-  assert.equal(actions.match(/systemOrganization,noticePolicies\)/g)?.length, 3);
+  // The panel's suggestions all go through one helper, so every stage it suggests for gets the group emails.
+  assert.match(actions, /suggestedSaarRecipient\(request,stage,contacts,systemOrganization,noticePolicies\)/);
+  assert.equal(actions.match(/suggestedSaarRecipient\(/g)?.length, 1, 'one helper makes every suggestion');
   assert.match(list, /noticePolicies=\{system\.organizationNoticePolicies\?\?\[\]\}/);
 });
 
