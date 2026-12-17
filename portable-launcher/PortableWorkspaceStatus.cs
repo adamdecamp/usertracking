@@ -84,15 +84,21 @@ internal sealed partial class PortableStorage
                 || localFolderChange
                 || legacyRecovery
                 || ChangedRecordedEvidencePending(workspaceRoot);
+            // Reports and error reports that the next Session Commit copies to the system folder.
+            int pendingFileCount = PendingCommitFileCount(workspaceRoot);
             return json.Serialize(
                 new Dictionary<string, object>
                 {
-                    { "noChanges", metadataCurrent && !databaseChangePending && !evidenceWorkPending },
+                    {
+                        "noChanges",
+                        metadataCurrent && !databaseChangePending && !evidenceWorkPending && pendingFileCount == 0
+                    },
                     { "stateHash", requestedStateHash.ToLowerInvariant() },
                     { "databaseChangePending", databaseChangePending },
                     { "pendingEvidenceCount", pendingEvidenceCount },
                     { "interruptedRecovery", interruptedRecovery },
                     { "evidenceWorkPending", evidenceWorkPending },
+                    { "pendingFileCount", pendingFileCount },
                     { "saved", state == null ? "" : state.SavedAtUtc ?? "" },
                     { "backup", state == null ? "" : state.PulledAtUtc ?? "" },
                     { "initialized", initialized },

@@ -1806,17 +1806,22 @@ export async function archiveFlattenedSaars(
   }
   return result;
 }
-export async function storeComplianceReport(root: StorageRoot, filename: string, source: Uint8Array) {
-  await requireActiveLease(root);
+export async function storeComplianceReport(root: StorageRoot, filename: string, source: Uint8Array, direct = false) {
   const bytes = new Uint8Array(source.byteLength);
   bytes.set(source);
+  // The launcher keeps the report in the local copy until Session Commit, checking only the Full Access lease it
+  // holds in memory, so a portable save renews no lease over the network. direct is for a system held only briefly
+  // (a Compliance Snapshot of another system): it has no Commit here, so the launcher checks the fence and writes its
+  // System/Reports straight away.
   if (isPortableRoot(root)) {
-    const response = await portableRequest(root, `report?filename=${encodeURIComponent(filename)}`, {
-      method: 'POST',
-      body: new Blob([bytes])
-    });
+    const action = direct ? 'report-direct' : 'report',
+      response = await portableRequest(root, `${action}?filename=${encodeURIComponent(filename)}`, {
+        method: 'POST',
+        body: new Blob([bytes])
+      });
     return decodeJsonResponse(response, 'Report storage', decodeComplianceReportReceipt);
   }
+  await requireActiveLease(root);
   const directory = await browserSupportDirectory(root, 'Reports'),
     file = await directory.getFileHandle(filename, {create: true}),
     writer = await file.createWritable();

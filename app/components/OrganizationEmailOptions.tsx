@@ -47,10 +47,10 @@ export function OrganizationEmailOptions({
       {enabled && (
         <>
           <p className="hint">
-            Each selected organization gets its own PDF of only its users. The PDF is stored and audited in the Reports
-            folder, then attached to an Outlook draft to the organization&apos;s contacts in the positions you check, or
-            to its group email if it turned off Direct User Email. Drafts open one at a time for review; nothing is sent
-            automatically.
+            Each selected organization gets its own PDF of only its users. The PDF is audited and kept in the local
+            copy, copied to the system&apos;s Reports folder at the next Commit, and attached to an Outlook draft to the
+            organization&apos;s contacts in the positions you check, or to its group email if it turned off Direct User
+            Email. Drafts open one at a time for review; nothing is sent automatically.
           </p>
           <div className="check-grid" role="group" aria-label="Contact Positions to Email">
             {choices.map(position => (
