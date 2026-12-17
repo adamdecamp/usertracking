@@ -1354,13 +1354,22 @@ internal sealed partial class TrackerContext : ApplicationContext
                             QueryValue(target, "sha256"),
                             requestBody
                         );
+                    else if (action.StartsWith("new-saar-", StringComparison.Ordinal))
+                    {
+                        response = await NewSaarRoute(stream, systemId, action, parts[0], target, requestBody);
+                        if (response == null)
+                            return;
+                    }
                     else if (action == "report" && parts[0] == "POST")
                         response = storage.StoreReport(systemId, QueryValue(target, "filename"), requestBody);
+                    else if (action == "report-direct" && parts[0] == "POST")
+                        response = storage.StoreReportDirect(systemId, QueryValue(target, "filename"), requestBody);
                     else if (action == "error-report" && parts[0] == "POST")
                         response = storage.StoreErrorReport(
                             systemId,
                             QueryValue(target, "filename"),
-                            Encoding.UTF8.GetString(requestBody)
+                            Encoding.UTF8.GetString(requestBody),
+                            OptionalQueryValue(target, "direct") == "1"
                         );
                     else if (action == "audit" && parts[0] == "POST")
                     {
