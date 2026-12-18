@@ -97,6 +97,30 @@ internal sealed partial class PortableStorage
         return commitJobShareRoots.Remove(systemId);
     }
 
+    // Call under mapGate, from CachedMappings, which sets the system's root to its saved folder. True when the system is
+    // mapped to a job's UNC stand-in and the saved folder must not replace it: on the local-first list, which does not
+    // check that the saved folder answers (Z: may still be "Unavailable"), or when the saved folder is not the one that
+    // names the job's local copy (that would re-key it). Otherwise the saved folder, which answers again, replaces the
+    // stand-in and names the same local copy, and the stand-in is forgotten.
+    private bool KeepsUncStandIn(string systemId, string savedRoot, bool localOnly)
+    {
+        Tuple<string, string> share;
+        string current;
+        if (
+            !commitJobShareRoots.TryGetValue(systemId, out share)
+            || !roots.TryGetValue(systemId, out current)
+            || !String.Equals(share.Item1, current, StringComparison.OrdinalIgnoreCase)
+        )
+            return false;
+        if (
+            localOnly
+            || !String.Equals(share.Item2.TrimEnd('\\'), savedRoot.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
+        )
+            return true;
+        ForgetUncStandIn(systemId);
+        return false;
+    }
+
     // For MapForCommitJob when the stored folder does not answer: the UNC root to read and write through, or null.
     private string CommitJobShareRoot(string storedRoot, string storedUncPath)
     {

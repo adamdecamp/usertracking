@@ -19,8 +19,11 @@ using System.Threading;
 // made a pipe of this name first, the running launcher cannot listen, and a later launch, which talks only to a pipe
 // this user owns, falls back to the port message. A process of this same user could still answer in R.A.P.T.O.R.'s
 // place; it would learn nothing (the request is one word), and the launch would only close without opening the page.
-// When the running launcher does not answer, a launch waits up to 10 seconds for it to close and then starts on its
-// own; otherwise Main falls back to the port message.
+// When the running launcher does not answer, or refuses because it is closing for good, a launch waits up to 10
+// seconds for it to close and then starts on its own; otherwise Main goes on without the mutex. Listen then tries the
+// mutex once more (the old launcher may have closed just after the wait): when it is free, this launcher takes it and
+// answers later launches; when it is still held, Main falls back to the port message, or, when the port was free, this
+// launcher runs without answering, and a later launch waits, then gets the port message.
 internal sealed class LauncherInstance : IDisposable
 {
     // Starts the tray and resumes a pending background Commit without opening the browser (the startup entry).
@@ -28,6 +31,7 @@ internal sealed class LauncherInstance : IDisposable
     private const string OpenRequest = "open";
     private const string TrayRequest = "tray";
     private const string Accepted = "ok";
+    private const string Refused = "no";
     private const int RequestTimeoutMilliseconds = 3000;
     private readonly string pipeName;
     private readonly object gate = new object();
@@ -123,11 +127,23 @@ internal sealed class LauncherInstance : IDisposable
         return security;
     }
 
-    // Answers later launches on a background thread until StopListening. onLaunch gets true for a tray-only launch.
-    internal void Listen(Action<bool> onLaunch)
+    // Answers later launches on a background thread until StopListening. onLaunch gets true for a tray-only launch and
+    // returns false to refuse it (the later launch then waits for this one to close). Call it on the thread that called
+    // Claim: a launch that did not get the mutex in Claim tries it once more here, and a mutex belongs to its thread.
+    internal void Listen(Func<bool, bool> onLaunch)
     {
         lock (gate)
         {
+            if (!owned && mutex != null && !stopped)
+                try
+                {
+                    owned = mutex.WaitOne(0);
+                }
+                catch (AbandonedMutexException)
+                {
+                    owned = true;
+                }
+                catch { }
             if (!owned || stopped || listener != null)
                 return;
             listener = new Thread(() => Serve(onLaunch)) { IsBackground = true, Name = "R.A.P.T.O.R. later launches" };
@@ -195,7 +211,7 @@ internal sealed class LauncherInstance : IDisposable
         }
     }
 
-    private void Serve(Action<bool> onLaunch)
+    private void Serve(Func<bool, bool> onLaunch)
     {
         int failures = 0;
         while (true)
@@ -242,8 +258,8 @@ internal sealed class LauncherInstance : IDisposable
                 string request = ReadLine(server);
                 if (request == OpenRequest || request == TrayRequest)
                 {
-                    onLaunch(request == TrayRequest);
-                    byte[] answer = Encoding.ASCII.GetBytes(Accepted + "\n");
+                    bool accepted = onLaunch(request == TrayRequest);
+                    byte[] answer = Encoding.ASCII.GetBytes((accepted ? Accepted : Refused) + "\n");
                     server.Write(answer, 0, answer.Length);
                     server.WaitForPipeDrain();
                 }

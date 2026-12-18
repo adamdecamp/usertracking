@@ -711,7 +711,9 @@ internal sealed partial class PortableStorage : IDisposable
                 ValidateSystemId(logicalSystemId);
                 lock (mapGate)
                 {
-                    roots[mapping.Key] = mapping.Value;
+                    // A background Commit going through the UNC path behind an unavailable mapped drive keeps it.
+                    if (!KeepsUncStandIn(mapping.Key, mapping.Value, localOnly))
+                        roots[mapping.Key] = mapping.Value;
                     if (!rootLocks.ContainsKey(mapping.Key))
                         rootLocks[mapping.Key] = new object();
                 }

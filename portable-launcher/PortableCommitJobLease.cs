@@ -288,6 +288,31 @@ internal sealed partial class PortableStorage
             : CommitJobLeaseState.Unknown;
     }
 
+    // After a sleep (CommitJobRunner.RecheckAfterResume): the same fence read as OwnsLease, keeping Lost apart from
+    // Unknown. reason is "lock-lost" when the lock handle itself is closed, and "not-held" (Unknown) when this launcher
+    // holds no lease for the job. A fence that cannot be read (the network not back yet) is Unknown.
+    internal LeaseFenceState CommitJobLeaseFence(string systemId, string jobId, out string reason)
+    {
+        lock (LeaseLock(systemId))
+        {
+            HeldLease held;
+            lock (mapGate)
+                heldLeases.TryGetValue(systemId, out held);
+            if (held == null || !String.Equals(held.SessionId, jobId, StringComparison.Ordinal))
+            {
+                reason = "not-held";
+                return LeaseFenceState.Unknown;
+            }
+            long readStart = Stopwatch.GetTimestamp();
+            LeaseFenceState state = ReadLeaseFence(systemId, held, true, out reason);
+            RecordFullAccessWatch(held, state, reason, readStart);
+            if (state == LeaseFenceState.Current)
+                lock (mapGate)
+                    held.LastRenewedUtc = DateTime.UtcNow;
+            return state;
+        }
+    }
+
     private const string PublicationBaseMovedKey = "raptor-publication-base-moved";
 
     // The error PublishWorkspace throws when the records file in the system folder changed since the local copy was

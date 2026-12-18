@@ -256,7 +256,7 @@ internal sealed partial class TrackerContext
                     {
                         tray.Text = text;
                         // The sign-out block reason follows the job (BG-6, PortableCommitJobSession.cs).
-                        UpdateShutdownBlock(pending);
+                        UpdateShutdownBlock();
                         if (message != null)
                             tray.ShowBalloonTip(
                                 10000,

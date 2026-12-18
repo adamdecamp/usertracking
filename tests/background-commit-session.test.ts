@@ -56,8 +56,24 @@ test('the sign-out window is top-level, holds the block reason while a job is pe
   assert.match(session, /ShutdownBlockReasonCreate\(IntPtr window, string reason\)/);
   assert.match(session, /ShutdownBlockReasonDestroy\(IntPtr window\)/);
   assert.match(session, /SystemEvents\.SessionEnding \+= OnSessionEnding;/);
-  assert.match(session, /if \(e\.Mode != PowerModes\.Resume \|\| !CommitJobActive\) return;/);
-  assert.match(tray, /UpdateShutdownBlock\(pending\);/);
+  // The block follows the job's state when the UI thread runs, never a value a tray update read earlier.
+  assert.match(tray, /UpdateShutdownBlock\(\);/);
+  assert.match(
+    session,
+    /private void UpdateShutdownBlock\(\) \{ if \(commitJobWindow != null\) commitJobWindow\.Block\(CommitJobActive\); \}/
+  );
+  assert.match(session, /pending = pending && jobPending\(\);/);
+  // Every wake: the window hears PBT_APMRESUMEAUTOMATIC itself (PowerModeChanged reports only PBT_APMRESUMESUSPEND).
+  assert.match(session, /internal const int PowerBroadcast = 0x0218;/);
+  assert.match(session, /internal const int ResumeAutomatic = 0x0012;/);
+  assert.match(session, /m\.WParam == \(IntPtr\)ResumeAutomatic \|\| m\.WParam == \(IntPtr\)ResumeSuspend/);
+  assert.match(session, /if \(e\.Mode == PowerModes\.Resume\) QueueResumeRecheck\(\);/);
+  assert.match(session, /if \(!CommitJobActive \|\| !resumeGate\.TryEnter\(Stopwatch\.GetTimestamp\(\)\)\) return;/);
+  // After a wake only a lock handle that closed gives the lease up; a fence that cannot be read keeps it.
+  assert.match(startup, /if \(state == LeaseFenceState\.Lost && reason == "lock-lost"\)/);
+  // A launcher closing for good refuses a later launch, which then waits for it to close.
+  assert.match(session, /return !exiting && \(shutdownReason == null \|\| shutdownReason == "browser-closed"\);/);
+  assert.match(instance, /bool accepted = onLaunch\(request == TrayRequest\);/);
   // The pause for a sign-out writes only the local job file: no system-folder call.
   const pause = share.slice(share.indexOf('internal bool PauseCommitJobForSignOut'));
   assert.doesNotMatch(pause, /MapForCommitJob|OwnsLease|ReleaseLease|PendingPublication|Root\(systemId\)/);

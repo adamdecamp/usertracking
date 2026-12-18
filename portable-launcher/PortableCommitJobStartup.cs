@@ -165,12 +165,15 @@ internal sealed partial class CommitJobRunner
         );
     }
 
-    // After the computer wakes (PowerModeChanged Resume). The lock file handle may not have survived the sleep (an SMB
-    // session can drop), so the job's lease is checked with a real fence read (OwnsLease). When that fails, the lease
-    // is released, a run in progress stops at its next lease check, and the next run, due at once, takes the lease
-    // again, which checks that the fence still names the job and the Commit pending marker (AcquireLease), instead of
-    // going on with a handle that may be stale. A fence that names someone else then stops the job. True when the job
-    // still owns its lease, or no job is pending.
+    // After the computer wakes (PortableCommitJobSession.cs: the session window's WM_POWERBROADCAST, or
+    // PowerModeChanged Resume). The lock file handle may not have survived the sleep (an SMB session can drop), so the
+    // job's lease is checked with a real fence read. Only a lease that is certainly lost because its lock handle closed
+    // ("lock-lost") is released: a run in progress then stops at its next lease check, and the next run, due at once,
+    // takes the lease again, which checks that the fence still names the job and the Commit pending marker
+    // (AcquireLease), instead of going on with a handle that is dead. A fence that cannot be read (Wi-Fi or VPN not
+    // back yet) keeps the lease, which may have survived the sleep, and a fence that names someone else is left to the
+    // next run's lease check, which stops the job; both run again at once. True when the job still owns its lease, or
+    // no job is pending.
     internal bool RecheckAfterResume()
     {
         string system,
@@ -182,22 +185,25 @@ internal sealed partial class CommitJobRunner
             system = systemId;
             id = jobId;
         }
-        bool owns;
+        LeaseFenceState state;
+        string reason;
         try
         {
-            owns = storage.OwnsLease(system, id);
+            state = storage.CommitJobLeaseFence(system, id, out reason);
         }
         catch
         {
-            owns = false;
+            state = LeaseFenceState.Unknown;
+            reason = "unreadable";
         }
-        if (owns)
+        if (state == LeaseFenceState.Current)
             return true;
-        try
-        {
-            storage.ReleaseLease(system, id);
-        }
-        catch { }
+        if (state == LeaseFenceState.Lost && reason == "lock-lost")
+            try
+            {
+                storage.ReleaseLease(system, id);
+            }
+            catch { }
         RetryNow();
         return false;
     }

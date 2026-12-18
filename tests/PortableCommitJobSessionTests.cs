@@ -241,7 +241,9 @@ internal static partial class PortableStorageTests
     }
 
     // One launcher per Windows user: a later launch hands its request (open, or tray only) to the running launcher
-    // and closes; a launch that gets no answer waits for the running one to close, and starts once it has.
+    // and closes; a launch that gets no answer, or is refused by a launcher that is closing, waits for the running one
+    // to close (released or abandoned), and starts once it has; a launch that did not get the mutex takes it in Listen
+    // once it is free.
     private static void RunLauncherSingleInstance()
     {
         string name = "RAPTOR-Tests-" + Guid.NewGuid().ToString("N"),
@@ -263,6 +265,7 @@ internal static partial class PortableStorageTests
         Assert(!program.TrayOnly && program.Owned, "The program's own path is not read as the flag.");
         program.Dispose();
         var launches = new List<bool>();
+        bool closing = false;
         LauncherInstance first = LauncherInstance.Claim(new[] { "RAPTOR.exe" }, mutexName, name, TimeSpan.Zero);
         try
         {
@@ -270,7 +273,12 @@ internal static partial class PortableStorageTests
             first.Listen(trayOnly =>
             {
                 lock (launches)
+                {
+                    if (closing)
+                        return false;
                     launches.Add(trayOnly);
+                    return true;
+                }
             });
             LauncherInstance open = null;
             WaitUntil(
@@ -306,6 +314,14 @@ internal static partial class PortableStorageTests
                 !LauncherInstance.Forward(name, "bogus") && launches.Count == 2,
                 "Any other request is not accepted."
             );
+            lock (launches)
+                closing = true;
+            LauncherInstance refused = claimElsewhere(new[] { "RAPTOR.exe" }, TimeSpan.FromMilliseconds(300));
+            Assert(
+                !refused.Forwarded && !refused.Owned && launches.Count == 2,
+                "A launcher that is closing for good refuses a later launch, which then waits for the mutex."
+            );
+            refused.Dispose();
             first.StopListening();
             LauncherInstance unanswered = claimElsewhere(new[] { "RAPTOR.exe" }, TimeSpan.FromMilliseconds(300));
             Assert(
@@ -314,14 +330,83 @@ internal static partial class PortableStorageTests
             );
             open.Dispose();
             tray.Dispose();
+            // The first launcher closes (releases the mutex on its own thread) while a later launch waits for it.
+            LauncherInstance next = null;
+            var waiting = new Thread(() =>
+                next = LauncherInstance.Claim(new[] { "RAPTOR.exe" }, mutexName, name, TimeSpan.FromSeconds(15))
+            );
+            waiting.Start();
+            Thread.Sleep(4000);
+            Assert(waiting.IsAlive, "The later launch is still waiting while the first launcher runs.");
+            first.Dispose();
+            waiting.Join();
+            Assert(
+                next.Owned && !next.Forwarded,
+                "Once the first launcher closed, the waiting launch holds the mutex and starts."
+            );
+            next.Dispose();
             unanswered.Dispose();
         }
         finally
         {
             first.Dispose();
         }
-        LauncherInstance next = claimElsewhere(new[] { "RAPTOR.exe" }, TimeSpan.FromSeconds(1));
-        Assert(next.Owned && !next.Forwarded, "Once the first launcher closed, the next launch holds the mutex.");
+
+        // A launcher that ends without releasing the mutex (its thread ends): the waiting launch takes the abandoned one.
+        LauncherInstance ended = claimElsewhere(new[] { "RAPTOR.exe" }, TimeSpan.Zero);
+        Assert(ended.Owned, "The launch on a thread that then ends holds the mutex.");
+        LauncherInstance afterAbandon = claimElsewhere(new[] { "RAPTOR.exe" }, TimeSpan.FromSeconds(5));
+        Assert(
+            afterAbandon.Owned && !afterAbandon.Forwarded,
+            "A launcher that ended without releasing the mutex leaves it to the next launch."
+        );
+        afterAbandon.Dispose();
+        ended.Dispose();
+
+        // A launch that did not get the mutex in Claim (the old launcher closed just after the wait) takes it in Listen
+        // and answers later launches.
+        bool holderCreated;
+        var holder = new Mutex(true, mutexName, out holderCreated);
+        Assert(holderCreated, "Every earlier launcher closed its mutex.");
+        LauncherInstance late = null;
+        bool lateListening = false;
+        var lateClaimed = new ManualResetEvent(false);
+        var released = new ManualResetEvent(false);
+        var done = new ManualResetEvent(false);
+        var lateThread = new Thread(() =>
+        {
+            late = LauncherInstance.Claim(new[] { "RAPTOR.exe" }, mutexName, name, TimeSpan.FromMilliseconds(200));
+            lateClaimed.Set();
+            released.WaitOne();
+            late.Listen(trayOnly => true);
+            lateListening = late.Owned;
+            done.WaitOne();
+            late.Dispose();
+        });
+        lateThread.Start();
+        lateClaimed.WaitOne();
+        Assert(!late.Owned && !late.Forwarded, "The launch did not get the mutex in Claim.");
+        holder.ReleaseMutex();
+        holder.Dispose();
+        released.Set();
+        WaitUntil(() => lateListening, 10, "the launch takes the mutex in Listen");
+        LauncherInstance forwardedToLate = null;
+        WaitUntil(
+            () =>
+            {
+                forwardedToLate = claimElsewhere(new[] { "RAPTOR.exe" }, TimeSpan.Zero);
+                if (!forwardedToLate.Forwarded)
+                    forwardedToLate.Dispose();
+                return forwardedToLate.Forwarded;
+            },
+            20,
+            "the launcher that took the mutex in Listen answers on its pipe"
+        );
+        forwardedToLate.Dispose();
+        done.Set();
+        lateThread.Join();
+        LauncherInstance last = claimElsewhere(new[] { "RAPTOR.exe" }, TimeSpan.FromSeconds(1));
+        Assert(last.Owned && !last.Forwarded, "Once every launcher closed, the next launch holds the mutex.");
 
         // The pipe's access list: this user only, never over the network, nothing inherited.
         PipeSecurity security = LauncherInstance.CurrentUserPipeSecurity();
@@ -349,7 +434,7 @@ internal static partial class PortableStorageTests
                     ),
             "Only the current user, who owns the pipe, may open it, and not over the network."
         );
-        next.Dispose();
+        last.Dispose();
     }
 
     // The hidden top-level window: with a job pending it answers WM_QUERYENDSESSION with 0 and puts the block reason
@@ -357,9 +442,10 @@ internal static partial class PortableStorageTests
     private static void RunCommitJobSessionWindow()
     {
         bool pending = false;
-        int pauses = 0;
+        int pauses = 0,
+            wakes = 0;
         var block = new FakeShutdownBlock();
-        var window = new CommitJobSessionWindow(() => pending, () => pauses++, block);
+        var window = new CommitJobSessionWindow(() => pending, () => pauses++, block, () => wakes++);
         try
         {
             Message idle = SendToWindow(window, CommitJobSessionWindow.QueryEndSession, IntPtr.Zero);
@@ -384,8 +470,47 @@ internal static partial class PortableStorageTests
             pending = false;
             window.Block(false);
             Assert(!window.Blocked && block.Calls.Last() == "destroy", "The reason goes when the job ends.");
+            int calls = block.Calls.Count;
+            window.Block(true);
+            Assert(
+                !window.Blocked && block.Calls.Count == calls,
+                "A late tray update that read the job as pending does not put the reason back after it ended."
+            );
             SendToWindow(window, CommitJobSessionWindow.EndSession, new IntPtr(1));
             Assert(pauses == 1, "With no job pending, the end of the session pauses nothing.");
+            SendToWindow(
+                window,
+                CommitJobSessionWindow.PowerBroadcast,
+                new IntPtr(CommitJobSessionWindow.ResumeAutomatic)
+            );
+            SendToWindow(
+                window,
+                CommitJobSessionWindow.PowerBroadcast,
+                new IntPtr(CommitJobSessionWindow.ResumeSuspend)
+            );
+            SendToWindow(window, CommitJobSessionWindow.PowerBroadcast, new IntPtr(0x0004));
+            Assert(
+                wakes == 2,
+                "An unattended wake and a wake after input are both heard; going to sleep (PBT_APMSUSPEND) is not."
+            );
+            var gate = new CommitJobResumeGate();
+            long window30 = (long)(CommitJobResumeGate.Window.TotalSeconds * Stopwatch.Frequency);
+            Assert(
+                gate.TryEnter(1000)
+                    && !gate.TryEnter(1000 + window30 / 2)
+                    && gate.TryEnter(1000 + window30 + 1)
+                    && !gate.TryEnter(1000 + window30 + 2),
+                "The notices of one wake run the check once; a later wake runs it again."
+            );
+            Assert(
+                TrackerContext.AcceptsLaterLaunch(false, null)
+                    && TrackerContext.AcceptsLaterLaunch(false, "browser-closed")
+                    && !TrackerContext.AcceptsLaterLaunch(false, "operator-exit")
+                    && !TrackerContext.AcceptsLaterLaunch(false, "logoff")
+                    && !TrackerContext.AcceptsLaterLaunch(false, "idle")
+                    && !TrackerContext.AcceptsLaterLaunch(true, null),
+                "A launcher that is closing for good refuses later launches; a browser-closed close does not."
+            );
         }
         finally
         {
@@ -476,6 +601,29 @@ internal static partial class PortableStorageTests
                         && entry.Read() == entry.Command,
                     "A job that still owns its lease after the sleep goes on waiting."
                 );
+                string fencePath = Path.Combine(fixture.Shared, "System", "exclusive-editor-fence.json");
+                using (new FileStream(fencePath, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    Assert(
+                        !runner.RecheckAfterResume()
+                            && runner.Active
+                            && storage.HoldsLease(fixture.SystemId, job.JobId),
+                        "A fence that cannot be read yet after the sleep (the network not back) keeps the lease."
+                    );
+                    // The run made at once meets the same unreadable fence and pauses (Unknown), keeping the lease.
+                    WaitUntil(
+                        () =>
+                            Convert
+                                .ToString(RunnerStatus(runner, fixture.SystemId)["error"])
+                                .Contains("could not be checked"),
+                        30,
+                        "the run made at once pauses on the unreadable fence"
+                    );
+                }
+                Assert(
+                    runner.RecheckAfterResume() && storage.HoldsLease(fixture.SystemId, job.JobId),
+                    "Once the fence answers, the job still owns its lease."
+                );
                 MoveCommitJobFence(fixture);
                 Assert(!runner.RecheckAfterResume(), "A fence that moved during the sleep fails the check.");
                 WaitUntil(() => !runner.Active, 60, "the job is run again and stops");
@@ -485,7 +633,7 @@ internal static partial class PortableStorageTests
                         && CommitJobManifestHash(fixture) == before
                         && Convert.ToString(CommitJobFence(fixture)["sessionId"]) == "other-workstation-session"
                         && entry.Read() == null,
-                    "The job re-acquires instead of going on, stops before the records file, and its entry goes. "
+                    "The job's next run checks the lease instead of going on, stops before the records file, and its entry goes. "
                         + Json.Serialize(status)
                 );
             }
@@ -563,6 +711,24 @@ internal static partial class PortableStorageTests
                     Cache = fixture.Cache,
                     Filenames = fixture.Filenames,
                 };
+                MethodInfo rootOf = typeof(PortableStorage).GetMethod(
+                    "Root",
+                    BindingFlags.NonPublic | BindingFlags.Instance
+                );
+                string listed = restarted.CachedMappings(true, true);
+                string standIn = (string)rootOf.Invoke(restarted, new object[] { fixture.SystemId });
+                Assert(
+                    listed.Contains(fixture.SystemId)
+                        && String.Equals(standIn.TrimEnd('\\'), unc, StringComparison.OrdinalIgnoreCase),
+                    "The local-first mappings list does not put the unavailable drive back in place of the UNC path. "
+                        + standIn
+                );
+                restarted.CachedMappings(false, false);
+                standIn = (string)rootOf.Invoke(restarted, new object[] { fixture.SystemId });
+                Assert(
+                    String.Equals(standIn.TrimEnd('\\'), unc, StringComparison.OrdinalIgnoreCase),
+                    "Nor does the shared mappings list while the drive does not answer. " + standIn
+                );
                 Assert(
                     Convert.ToString(status["outcome"]) == "completed"
                         && ReadOnlySeesCommit(throughUnc)
