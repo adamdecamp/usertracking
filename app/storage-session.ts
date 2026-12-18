@@ -37,10 +37,13 @@ import {launcherHeaders, readLauncherControl} from './infrastructure/launcher-se
 import {
   decodeLeaseAcquireResponse,
   decodeLeaseRenewResponse,
+  decodePendingPublicationStatus,
   type FullAccessWatch,
   type LauncherControlResponse,
   type LeaseAcquireResponse
 } from './infrastructure/portable-contracts';
+import {pendingPublicationRefusal, staleTakeOverNotice} from './application/pending-publication';
+import {notify} from './components/NotificationCenter';
 import {auditEntryParts} from './application/audit-entry';
 import {leaseRenewedRecently} from './application/lease-renewal';
 import {
@@ -267,6 +270,14 @@ export async function writeLease(root: FileSystemDirectoryHandle, lease: Session
   await writer.write(JSON.stringify(lease, null, 2));
   await writer.close();
 }
+/**
+ * Background Commit, BG-5: the launcher reports a stale pending Commit's marker that this session's acquire cleared
+ * without asking (no activity for 7 days) once, with the next lease-acquire answer, even when the folder choice made
+ * the acquire. Every acquire answer passes here, so no caller can drop that one report.
+ */
+function reportStaleTakeOver(result: LeaseAcquireResponse) {
+  if (result.takenOver) notify(staleTakeOverNotice(result.takenOver), 'warning', 'Stale Pending Commit Taken Over');
+}
 export async function acquireLease(root: StorageRoot, sessionId: string): Promise<LeaseAcquireResponse> {
   if (isPortableRoot(root)) {
     const started = Date.now(),
@@ -275,6 +286,7 @@ export async function acquireLease(root: StorageRoot, sessionId: string): Promis
       }),
       result = await decodeJsonResponse(response, 'Lease acquisition', decodeLeaseAcquireResponse);
     if (result.acquired) leaseConfirmedAt.set(`${root.systemId}\u0000${sessionId}`, started);
+    reportStaleTakeOver(result);
     return result;
   }
   const current = await readLease(root),
@@ -288,7 +300,38 @@ export async function acquireLease(root: StorageRoot, sessionId: string): Promis
   const verified = await readLease(root);
   return {acquired: verified?.sessionId === sessionId && !verified.released};
 }
+/**
+ * Background Commit, BG-5: the audited take-over of a pending Commit's marker. The launcher takes the lease only when
+ * the marker still names jobId (the job the operator confirmed), records the reason in the audit log and leaves a
+ * notice for the original operator.
+ */
+export async function takeOverPendingPublication(
+  root: PortableRoot,
+  sessionId: string,
+  jobId: string,
+  reason: string
+): Promise<LeaseAcquireResponse> {
+  const started = Date.now(),
+    response = await portableRequest(
+      root,
+      `lease-acquire?session=${encodeURIComponent(sessionId)}&override=${encodeURIComponent(jobId)}`,
+      {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({reason})}
+    ),
+    result = await decodeJsonResponse(response, 'Lease acquisition', decodeLeaseAcquireResponse);
+  if (result.acquired) leaseConfirmedAt.set(`${root.systemId}\u0000${sessionId}`, started);
+  reportStaleTakeOver(result);
+  return result;
+}
+/** The Read-Only banner's read of the marker (GET pending-publication). */
+export async function readPendingPublication(root: PortableRoot) {
+  return decodeJsonResponse(
+    await portableRequest(root, 'pending-publication'),
+    'Commit pending status',
+    decodePendingPublicationStatus
+  );
+}
 export function leaseHolderMessage(result: LeaseAcquireResponse) {
+  if (result.pendingPublication) return pendingPublicationRefusal(result.pendingPublication);
   if (!result.holder) return 'Another operator currently holds Full Access for this information system.';
   const started = new Date(result.holder.startedAtUtc),
     time = Number.isNaN(started.getTime()) ? result.holder.startedAtUtc : started.toLocaleString();

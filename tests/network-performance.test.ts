@@ -150,7 +150,7 @@ test('VPN startup reads only the selected system and reuses its verified manifes
   assert.match(startup, /Read-Only status refreshed from the records in the system folder\./);
   assert.match(
     storage,
-    /SaveLocalManifestCache\(Root\(systemId\), json\.Serialize\(manifestDatabase\), manifestSha256\)/
+    /SaveLocalManifestCache\(Root\(systemId\), json\.Serialize\(manifestDatabase\), manifestSha256, storedMinimum\)/
   );
   assert.match(storage, /\{ "manifest", manifestDatabase \}/);
 });
@@ -314,7 +314,7 @@ test('authoritative database is organization-sharded while the launcher preserve
   assert.match(storage, /hash\.Substring\(0, 24\)/);
   assert.match(storage, /if \(File\.Exists\(path\)\)/);
   assert.match(storage, /A records section failed its SHA-256 integrity check/);
-  assert.match(storage, /SaveLocalManifestCache\(root, logical, actualHash\)/);
+  assert.match(storage, /SaveLocalManifestCache\(root, logical, actualHash, storedMinimum\)/);
 });
 
 test('portable backups are compressed locally and remain compatible with legacy JSON snapshots', () => {
