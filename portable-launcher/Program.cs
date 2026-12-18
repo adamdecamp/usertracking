@@ -169,7 +169,7 @@ internal sealed partial class TrackerContext : ApplicationContext
         [MarshalAs(UnmanagedType.Interface)] out IShellItem item
     );
 
-    public TrackerContext()
+    public TrackerContext(LauncherInstance instance)
     {
         indexHtml = LoadResource("Tracker.Index");
         assets = LoadAssets();
@@ -199,6 +199,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                 OpenTracker();
             }
         );
+        StartSessionHooks(instance);
         StartCommitJobs(menu);
         menu.Items.Add(
             "Exit",
@@ -220,7 +221,8 @@ internal sealed partial class TrackerContext : ApplicationContext
         };
         lifecycleTimer.Start();
         Task.Run((Func<Task>)ListenLoop);
-        OpenTracker();
+        if (!instance.TrayOnly)
+            OpenTracker();
     }
     // The build gate uses the real loopback listener and storage router without
     // opening a browser or installing a tray icon. This keeps the HTTP boundary,
@@ -3004,6 +3006,7 @@ internal sealed partial class TrackerContext : ApplicationContext
             lifecycleTimer.Dispose();
         }
         catch { }
+        StopSessionHooks();
         try
         {
             stop.Cancel();
@@ -3092,12 +3095,17 @@ internal static class Program
         ThreadPool.SetMinThreads(LauncherPolicy.MinimumThreads(workerThreads), LauncherPolicy.MinimumThreads(portThreads));
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        // One launcher per Windows user: a later launch hands its request to the running one and closes (LauncherInstance.cs).
+        LauncherInstance instance = LauncherInstance.Claim(Environment.GetCommandLineArgs());
+        if (instance.Forwarded)
+            return;
         try
         {
-            Application.Run(new TrackerContext());
+            Application.Run(new TrackerContext(instance));
         }
         catch (SocketException)
         {
+            // The port is machine-wide: another Windows user's R.A.P.T.O.R. on this computer still ends here (a known limit).
             MessageBox.Show(
                 "R.A.P.T.O.R. is already running.",
                 "R.A.P.T.O.R.",

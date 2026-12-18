@@ -9,7 +9,9 @@ using System.Web.Script.Serialization;
 
 // Background Commit, BG-3: drives the saved Commit job (PortableCommitJobWorker.cs) while the tray app runs. It runs
 // RunCommitJobOnce on a worker thread, waits out the retry schedule between runs (or until "Retry now"), resumes a job
-// found for the mapped system when the launcher starts, and stops at the next safe point when R.A.P.T.O.R. closes.
+// left in this user's local copies when the launcher starts, and stops at the next safe point when R.A.P.T.O.R. closes.
+// BG-6 (PortableCommitJobStartup.cs) adds the startup entry, keep awake, the check after a sleep, the sign-out pause and
+// the Offline Files check.
 // The routes, the request gate, the shutdown rules and the tray read it (PortableCommitJobTray.cs). Nothing starts
 // unless PortableStorage.BackgroundCommitEnabled is on, and it is off in this release.
 internal sealed partial class CommitJobRunner
@@ -94,16 +96,26 @@ internal sealed partial class CommitJobRunner
 
     // Starts driving the system's job. False when a job is already being driven. handBack is the page session that
     // takes the lease back when the job completes (Commit Session); null releases it (Log Off, or a resumed job).
-    internal bool Start(string system, string job, string path, bool resumedAtStartup, string handBack = null)
+    // unc is the job's stored UNC path, used while the stored folder does not answer (BG-6). Writes the startup entry.
+    internal bool Start(
+        string system,
+        string job,
+        string path,
+        bool resumedAtStartup,
+        string handBack = null,
+        string unc = null
+    )
     {
         lock (gate)
         {
             if (active)
                 return false;
             active = true;
+            startupPending = true;
             systemId = system;
             jobId = job ?? "";
             mappedPath = path ?? "";
+            uncPath = unc ?? "";
             handBackSession = resumedAtStartup ? null : handBack;
             resumed = resumedAtStartup;
             retryNow = resumedAtStartup;
@@ -120,45 +132,9 @@ internal sealed partial class CommitJobRunner
             CancellationToken token = cancel.Token;
             loop = Task.Run(() => Run(system, token));
         }
+        SyncStartupEntry();
         Raise(resumedAtStartup ? "Resuming Commit for " + SystemName(system) : null, false);
         return true;
-    }
-
-    // At launcher start: resumes a job left for the mapped system, read from the saved mapping list and this user's
-    // local copies. A job in a terminal phase is reported, not run; its Commit pending marker is cleared if it is still
-    // in the system folder (a clear that failed when the job ended), and retried on the marker timer while that fails.
-    // This runs on a worker thread (PortableCommitJobTray.cs), so the system folder is never touched on the UI thread.
-    internal bool ResumeAtStartup()
-    {
-        if (!PortableStorage.BackgroundCommitEnabled)
-            return false;
-        KeyValuePair<string, string>? mapping = storage.SavedCommitJobMapping();
-        if (!mapping.HasValue)
-            return false;
-        foreach (string root in storage.ScanCommitJobWorkspaces().Roots)
-        {
-            PortableStorage.CommitJobLoadResult load = storage.LoadCommitJobAt(root, mapping.Value.Key);
-            if (
-                load.Status != PortableStorage.CommitJobLoadStatus.Loaded
-                || !SamePath(load.Job.MappedPath, mapping.Value.Value)
-            )
-                continue;
-            PortableStorage.CommitJob job = load.Job;
-            if (!IsTerminal(job.Phase))
-                return Start(job.SystemId, job.JobId, job.MappedPath, true);
-            lock (gate)
-            {
-                systemId = job.SystemId;
-                jobId = job.JobId;
-                phase = job.Phase;
-                outcome = job.Phase;
-                error = job.LastError ?? "";
-            }
-            Raise("Commit needs attention: open R.A.P.T.O.R.", true);
-            storage.ClearEndedCommitJobMarker(job.SystemId, job.JobId, job.MappedPath);
-            return false;
-        }
-        return false;
     }
 
     // "Retry now": the next run starts at once and ignores the retry time.
@@ -220,7 +196,7 @@ internal sealed partial class CommitJobRunner
                 else
                 {
                     // Registers the folder only: no shared write happens before S1 holds the lease.
-                    storage.MapForCommitJob(system, mappedPath);
+                    storage.MapForCommitJob(system, mappedPath, uncPath);
                     PortableStorage.CommitJobWorkerOptions options = Options();
                     options.Cancellation = token;
                     string handBack;
@@ -234,7 +210,7 @@ internal sealed partial class CommitJobRunner
                         phase = s3 == null ? "publish" : "marker-clear-pending";
                     }
                     Raise(null, false);
-                    result = await storage.RunCommitJobOnceAsync(system, options).ConfigureAwait(false);
+                    result = await RunOnceAsync(system, options).ConfigureAwait(false);
                     if (options.KeepLease)
                         HandLeaseBack(system, result, handBack);
                 }
@@ -344,8 +320,13 @@ internal sealed partial class CommitJobRunner
             {
                 active = false;
                 finishedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+                // The startup entry goes with a job that completed or ended for good; a paused (stopped at its safe
+                // point) or unreadable job keeps it (BG-6, PortableCommitJobStartup.cs).
+                startupPending = outcome == "paused" || outcome == "unreadable";
             }
         }
+        if (!wait.HasValue)
+            SyncStartupEntry();
         Raise(message, warning || (message != null && wait.HasValue));
         return wait;
     }

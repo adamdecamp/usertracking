@@ -45,7 +45,8 @@ const markerClear = readSource(
   new URL('../portable-launcher/PortableCommitJobMarkerClear.cs', import.meta.url),
   'utf8'
 );
-const runner = readSource(new URL('../portable-launcher/PortableCommitJobRunner.cs', import.meta.url), 'utf8');
+// The startup resume (BG-6 moved it from PortableCommitJobRunner.cs).
+const startup = readSource(new URL('../portable-launcher/PortableCommitJobStartup.cs', import.meta.url), 'utf8');
 const worker = readSource(new URL('../portable-launcher/PortableCommitJobWorker.cs', import.meta.url), 'utf8');
 const status = readSource(new URL('../portable-launcher/PortableWorkspaceStatus.cs', import.meta.url), 'utf8');
 const tray = readSource(new URL('../portable-launcher/PortableCommitJobTray.cs', import.meta.url), 'utf8');
@@ -279,7 +280,11 @@ test('with the version gate closed, workspace-status does not offer background C
   });
   assert.equal(closed.backgroundCommit, false);
   assert.match(page, /if\(background&&status\.backgroundCommit===true\)return commitInBackground\(/);
-  assert.match(status, /\{ "backgroundCommit", BackgroundCommitOffered\(systemId\) \},/);
+  // Offline Files (BG-6) is read from its last answer only.
+  assert.match(
+    status,
+    /\{\s*"backgroundCommit", BackgroundCommitOffered\(systemId\) && OfflineFilesAllowBackgroundCommit\(systemId\) \},/
+  );
   assert.match(
     tray,
     /if \(!storage\.BackgroundCommitOffered\(systemId\)\) throw new InvalidOperationException\(LauncherPolicy\.BackgroundCommitNotOfferedMessage\);/
@@ -307,8 +312,8 @@ test('the marker is written after S1, kept by a heartbeat, and cleared at S5 and
     /ClearEndedCommitJobMarker\(job\.SystemId, job\.JobId, job\.MappedPath\);if \(phase != "stopped"\)/
   );
   assert.match(
-    runner,
-    /storage\.ClearEndedCommitJobMarker\(job\.SystemId, job\.JobId, job\.MappedPath\);return false;/
+    startup,
+    /storage\.ClearEndedCommitJobMarker\(ended\.SystemId, ended\.JobId, ended\.MappedPath\);return false;/
   );
   // The clear and the heartbeat exclude each other under the lease lock.
   assert.match(

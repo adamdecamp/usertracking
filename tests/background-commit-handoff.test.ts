@@ -27,6 +27,7 @@ const program = readSource(new URL('../portable-launcher/Program.cs', import.met
 const policy = readSource(new URL('../portable-launcher/LauncherPolicy.cs', import.meta.url), 'utf8');
 const tray = readSource(new URL('../portable-launcher/PortableCommitJobTray.cs', import.meta.url), 'utf8');
 const runner = readSource(new URL('../portable-launcher/PortableCommitJobRunner.cs', import.meta.url), 'utf8');
+const startup = readSource(new URL('../portable-launcher/PortableCommitJobStartup.cs', import.meta.url), 'utf8');
 const launcherTests = readSource(new URL('./PortableStorageTests.cs', import.meta.url), 'utf8');
 const raceTests = readSource(new URL('./PortableCommitJobRaceTests.cs', import.meta.url), 'utf8');
 const leaseSource = readSource(new URL('../portable-launcher/PortableCommitJobLease.cs', import.meta.url), 'utf8');
@@ -337,8 +338,9 @@ test('the launcher gate, routes and Exit are wired and tested', () => {
   assert.match(tray, /return activeStorageRequests > 0 \|\| longOperationActive \|\| commitJobActive;/);
   // The downgrade that lost the queue race keeps the job's lease; the resume makes no shared write before S1.
   assert.match(program, /storage\.ReleaseAllLeasesExcept\(CommitJobs\.ActiveJobId\);/);
-  assert.match(runner, /storage\.MapForCommitJob\(system, mappedPath\);/);
+  assert.match(runner, /storage\.MapForCommitJob\(system, mappedPath, uncPath\);/);
   assert.doesNotMatch(runner, /storage\.Map\(/);
+  assert.doesNotMatch(startup, /storage\.Map\(/);
   assert.match(
     leaseSource,
     /internal bool HandCommitJobLeaseBack\(string systemId, string jobId, string toSessionId\)/

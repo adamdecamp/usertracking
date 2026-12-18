@@ -8310,6 +8310,11 @@ internal static partial class PortableStorageTests
             Console.Error.WriteLine(error);
             return 1;
         }
+        finally
+        {
+            // The startup entry tests write only under this test key (PortableCommitJobSessionTests.cs).
+            DeleteStartupEntryTestKey();
+        }
     }
 
     private static int ErrorReportCopies(string text, string marker)
@@ -8687,6 +8692,13 @@ internal static partial class PortableStorageTests
         RunPendingPublicationShareDrop(Path.GetDirectoryName(root));
         RunPendingPublicationEndedClear(Path.GetDirectoryName(root));
         RunBackgroundCommitVersionGate(Path.GetDirectoryName(root));
+        RunCommitJobStartupEntry(Path.GetDirectoryName(root));
+        RunLauncherSingleInstance();
+        RunCommitJobSessionWindow();
+        RunCommitJobSignOutPause(Path.GetDirectoryName(root));
+        RunCommitJobResumeAfterSleep(Path.GetDirectoryName(root));
+        RunCommitJobUncResume(Path.GetDirectoryName(root));
+        RunCommitJobOfflineFiles(Path.GetDirectoryName(root));
         RunPendingPublicationClock(Path.GetDirectoryName(root));
         RunPendingPublicationUnreadableWhileHeld(Path.GetDirectoryName(root));
         RunExpireLeasesSkipsBusyLease(Path.GetDirectoryName(root));

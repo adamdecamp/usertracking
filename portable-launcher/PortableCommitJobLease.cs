@@ -41,7 +41,6 @@ internal sealed partial class PortableStorage
         {
             JobId = Guid.NewGuid().ToString("N"),
             SystemId = systemId,
-            MappedPath = Root(systemId),
             Actor = actor,
             Computer = Environment.MachineName,
             CreatedUtc = now,
@@ -50,6 +49,8 @@ internal sealed partial class PortableStorage
             BaseSharedSha256 = state != null && IsSha256(state.BaseSharedSha256) ? state.BaseSharedSha256 : "",
             Envelope = envelope,
         };
+        // The stored folder and, for a mapped drive, the UNC path behind it (BG-6, PortableCommitJobShare.cs).
+        SetCommitJobPaths(job, systemId);
         SaveCommitJob(job);
         return job;
     }
@@ -159,21 +160,26 @@ internal sealed partial class PortableStorage
     // For the background Commit runner: registers the job's system folder without writing to it, as MapReadOnly
     // does. Unlike Map it creates no folders and replays no storage transactions, because the job may not hold Full
     // Access yet (at startup another operator may). S1 takes the lease before anything is written, and the publish
-    // recovers the transaction journals itself, under the lease. A system already mapped is left as it is.
-    internal void MapForCommitJob(string systemId, string path)
+    // recovers the transaction journals itself, under the lease. A system already mapped is left as it is. When the
+    // stored folder does not answer (a mapped drive not reconnected yet), a UNC path behind it is mapped instead, and
+    // the local copy keeps the stored folder's name (BG-6, PortableCommitJobShare.cs).
+    internal void MapForCommitJob(string systemId, string path, string storedUncPath = null)
     {
         ValidateSystemId(systemId);
         lock (mapGate)
             if (roots.ContainsKey(systemId))
                 return;
-        string full = NormalizeRootPath(path);
-        if (!Directory.Exists(full))
+        string full = NormalizeRootPath(path),
+            share = Directory.Exists(full) ? full : CommitJobShareRoot(full, storedUncPath);
+        if (share == null)
             throw new DirectoryNotFoundException("The system folder is not available.");
         lock (mapGate)
         {
             if (roots.ContainsKey(systemId))
                 return;
-            roots[systemId] = full;
+            roots[systemId] = share;
+            if (!String.Equals(share, full, StringComparison.OrdinalIgnoreCase))
+                commitJobShareRoots[systemId] = Tuple.Create(share, full);
             if (!rootLocks.ContainsKey(systemId))
                 rootLocks[systemId] = new object();
             if (!leaseLocks.ContainsKey(systemId))
@@ -280,6 +286,31 @@ internal sealed partial class PortableStorage
         return state == LeaseFenceState.Current ? CommitJobLeaseState.Owned
             : state == LeaseFenceState.Lost ? CommitJobLeaseState.Lost
             : CommitJobLeaseState.Unknown;
+    }
+
+    // After a sleep (CommitJobRunner.RecheckAfterResume): the same fence read as OwnsLease, keeping Lost apart from
+    // Unknown. reason is "lock-lost" when the lock handle itself is closed, and "not-held" (Unknown) when this launcher
+    // holds no lease for the job. A fence that cannot be read (the network not back yet) is Unknown.
+    internal LeaseFenceState CommitJobLeaseFence(string systemId, string jobId, out string reason)
+    {
+        lock (LeaseLock(systemId))
+        {
+            HeldLease held;
+            lock (mapGate)
+                heldLeases.TryGetValue(systemId, out held);
+            if (held == null || !String.Equals(held.SessionId, jobId, StringComparison.Ordinal))
+            {
+                reason = "not-held";
+                return LeaseFenceState.Unknown;
+            }
+            long readStart = Stopwatch.GetTimestamp();
+            LeaseFenceState state = ReadLeaseFence(systemId, held, true, out reason);
+            RecordFullAccessWatch(held, state, reason, readStart);
+            if (state == LeaseFenceState.Current)
+                lock (mapGate)
+                    held.LastRenewedUtc = DateTime.UtcNow;
+            return state;
+        }
     }
 
     private const string PublicationBaseMovedKey = "raptor-publication-base-moved";

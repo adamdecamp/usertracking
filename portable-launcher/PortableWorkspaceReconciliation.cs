@@ -18,10 +18,11 @@ internal sealed partial class PortableStorage
             : parent;
     }
 
-    private string LocalWorkspaceRoot(string systemId)
+    // The local copy's folder for a system folder path, named from the path as it was mapped, so a mapped drive and
+    // its UNC path name different folders. Creates nothing.
+    internal string LocalWorkspaceFolder(string sharedRoot)
     {
-        string sharedRoot = Root(systemId),
-            parent = LocalWorkspaceParentDirectory();
+        string parent = LocalWorkspaceParentDirectory();
         string rootKey = Sha256(
                     Path.GetFullPath(sharedRoot)
                         .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
@@ -31,6 +32,12 @@ internal sealed partial class PortableStorage
             workspace = Path.Combine(parent, "Local Workspaces", rootKey);
         if (workspace.Length > 120)
             workspace = Path.Combine(parent, "W", rootKey.Substring(0, 16));
+        return workspace;
+    }
+
+    private string LocalWorkspaceRoot(string systemId)
+    {
+        string workspace = LocalWorkspaceFolder(LocalWorkspaceKeyRoot(systemId));
         Directory.CreateDirectory(workspace);
         bool harden;
         lock (localWorkspaceAclGate)

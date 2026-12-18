@@ -32,9 +32,10 @@ internal sealed partial class PortableStorage
     private readonly object commitJobRunGate = new object();
 
     // The switch for background Commit (BG-3). It stays off in this release: the shared "Commit pending" marker and
-    // its version gate (BG-5, PortableCommitJobMarker.cs) are in, but signing out of Windows mid-Commit is not handled
-    // yet (BG-6). While it is off, workspace-status reports backgroundCommit false, the page commits in the foreground
-    // as before, and commit-start and commit-status are refused. Only tests turn it on.
+    // its version gate (BG-5, PortableCommitJobMarker.cs) are in, and so is the handling of a Windows sign-out, a sleep
+    // and the next sign-in (BG-6, PortableCommitJobSession.cs and PortableCommitJobStartup.cs), but BG-6 is not yet
+    // checked on the target computers. While it is off, workspace-status reports backgroundCommit false, the page
+    // commits in the foreground as before, and commit-start and commit-status are refused. Only tests turn it on.
     private const bool BackgroundCommitReleased = false;
     internal static bool BackgroundCommitEnabledForTests { get; set; }
 
@@ -102,20 +103,9 @@ internal sealed partial class PortableStorage
         return CommitJobRetryDelays[Math.Max(0, Math.Min(attempt, CommitJobRetryDelays.Length) - 1)];
     }
 
-    // Runs RunCommitJobOnce on a dedicated worker thread.
-    internal Task<CommitJobRunResult> RunCommitJobOnceAsync(string systemId, CommitJobWorkerOptions options)
-    {
-        return Task.Factory.StartNew(
-            () => RunCommitJobOnce(systemId, options),
-            CancellationToken.None,
-            TaskCreationOptions.LongRunning,
-            TaskScheduler.Default
-        );
-    }
-
     // One pass over the system's job. Blocks for as long as the publish runs: call it from a worker thread, never the
-    // UI thread. A job that cannot be read is left untouched and reported. A stopped, needs-reconciliation or failed
-    // job is reported and not run again.
+    // UI thread (CommitJobRunner runs it on a dedicated thread, PortableCommitJobStartup.cs). A job that cannot be
+    // read is left untouched and reported. A stopped, needs-reconciliation or failed job is reported and not run again.
     internal CommitJobRunResult RunCommitJobOnce(string systemId, CommitJobWorkerOptions options)
     {
         options = options ?? new CommitJobWorkerOptions();
