@@ -15,7 +15,7 @@ internal sealed partial class PortableStorage
         PendingPublicationMarker marker = clearance.Marker;
         string who = marker.Readable ? marker.Actor + "/" + marker.Computer : "unknown operator/unknown computer",
             job = marker.Readable ? marker.JobId : "unknown (the marker could not be read)",
-            age = PendingPublicationAge(DateTime.UtcNow - marker.HeartbeatAtUtc);
+            age = PendingPublicationAge(DateTime.UtcNow - marker.ActivityAtUtc);
         if (clearance.Action == PendingPublicationAction.Override)
             return "PENDING PUBLICATION OVERRIDDEN: "
                 + who
@@ -193,7 +193,7 @@ internal sealed partial class PortableStorage
             + " on "
             + marker.Computer
             + " has a Commit in progress (last activity "
-            + PendingPublicationAge(DateTime.UtcNow - marker.HeartbeatAtUtc)
+            + PendingPublicationAge(DateTime.UtcNow - marker.ActivityAtUtc)
             + " ago). To view it now, log off and sign in again with Read-Only Access, or try again later.";
     }
 
@@ -235,7 +235,7 @@ internal sealed partial class PortableStorage
             { "startedUtc", marker.StartedUtc },
             { "heartbeatUtc", marker.HeartbeatUtc },
             { "phase", marker.Phase },
-            { "heartbeatAgeSeconds", (long)Math.Max(0, (utcNow - marker.HeartbeatAtUtc).TotalSeconds) },
+            { "heartbeatAgeSeconds", (long)Math.Max(0, (utcNow - marker.ActivityAtUtc).TotalSeconds) },
             { "stale", marker.Stale(utcNow) },
         };
     }

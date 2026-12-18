@@ -348,7 +348,8 @@ internal sealed partial class PortableStorage : IDisposable
         public long SharedLength;
         public long SharedModifiedUnixMs;
 
-        // The records file's minimumApplicationVersion as stored, before migration; empty when it has none.
+        // The records file's minimumApplicationVersion as the system folder stores it, recorded when the copy was saved
+        // (SaveLocalManifestCache), before migration; empty when it has none.
         public string MinimumApplicationVersion = "";
     }
 
@@ -1052,14 +1053,24 @@ internal sealed partial class PortableStorage : IDisposable
         {
             throw new InvalidDataException("The records file is not valid UTF-8 text.");
         }
-        Dictionary<string, object> logicalDatabase = ReadDatabaseManifest(root, text);
+        string storedMinimum;
+        Dictionary<string, object> logicalDatabase = ReadDatabaseManifest(root, text, out storedMinimum);
         string logical = json.Serialize(logicalDatabase);
-        SaveLocalManifestCache(root, logical, actualHash);
+        SaveLocalManifestCache(root, logical, actualHash, storedMinimum);
         return logical;
     }
 
     private Dictionary<string, object> ReadDatabaseManifest(string root, string text)
     {
+        string storedMinimum;
+        return ReadDatabaseManifest(root, text, out storedMinimum);
+    }
+
+    // storedMinimum is the minimumApplicationVersion as the system folder stores it, before migration fills one in;
+    // "" when it has none (records file version 4 or older, catalog version 2).
+    private Dictionary<string, object> ReadDatabaseManifest(string root, string text, out string storedMinimum)
+    {
+        storedMinimum = "";
         Dictionary<string, object> stored;
         try
         {
@@ -1073,7 +1084,14 @@ internal sealed partial class PortableStorage : IDisposable
             ? Convert.ToString(stored["storageFormat"], CultureInfo.InvariantCulture)
             : "";
         if (!String.Equals(storageFormat, ManifestStorageFormat, StringComparison.Ordinal))
+        {
+            // Migration sets the minimum of a records file version 4 or older, whatever it holds.
+            int storedVersion = stored.ContainsKey("version")
+                ? Convert.ToInt32(stored["version"], CultureInfo.InvariantCulture)
+                : 1;
+            storedMinimum = storedVersion >= 5 ? RecordsMinimumApplicationVersion(stored) : "";
             return MigrateDatabaseObject(stored);
+        }
         if (
             !stored.ContainsKey("version")
             || !stored.ContainsKey("systems")
@@ -1220,7 +1238,17 @@ internal sealed partial class PortableStorage : IDisposable
             )
         )
             throw new InvalidDataException("The records catalog content hash does not match its records.");
+        storedMinimum = RecordsMinimumApplicationVersion(storedLogical);
         return MigrateDatabaseObject(storedLogical);
+    }
+
+    // The minimumApplicationVersion a records object holds; "" when it has none.
+    private static string RecordsMinimumApplicationVersion(Dictionary<string, object> records)
+    {
+        object value;
+        return records.TryGetValue("minimumApplicationVersion", out value) && value != null
+            ? Convert.ToString(value, CultureInfo.InvariantCulture)
+            : "";
     }
 
     private byte[] BuildShardedManifest(
@@ -1372,6 +1400,19 @@ internal sealed partial class PortableStorage : IDisposable
         out string catalogHash
     )
     {
+        string storedMinimum;
+        return ReadManifestFullyVerified(root, manifestPath, allowMissingChecksum, out catalogHash, out storedMinimum);
+    }
+
+    // storedMinimum as ReadDatabaseManifest gives it.
+    private Dictionary<string, object> ReadManifestFullyVerified(
+        string root,
+        string manifestPath,
+        bool allowMissingChecksum,
+        out string catalogHash,
+        out string storedMinimum
+    )
+    {
         byte[] bytes = ReadAllBytesWithRetry(manifestPath, ManifestLimit);
         catalogHash = Sha256Bytes(bytes);
         string expectedHash = ReadManifestChecksumHash(manifestPath, allowMissingChecksum);
@@ -1388,7 +1429,7 @@ internal sealed partial class PortableStorage : IDisposable
         {
             throw new InvalidDataException("The records file is not valid UTF-8 text.");
         }
-        return ReadDatabaseManifest(root, text);
+        return ReadDatabaseManifest(root, text, out storedMinimum);
     }
 
     public string SaveManifest(string systemId, string text)
@@ -1464,7 +1505,7 @@ internal sealed partial class PortableStorage : IDisposable
                 AtomicWrite(manifest, manifestBytes);
                 FailAfter("manifest-write-before-checksum");
                 WriteManifestChecksum(manifest, destinationHash);
-                SaveLocalManifestCache(root, canonical, destinationHash);
+                SaveLocalManifestCache(root, canonical, destinationHash, RecordsMinimumApplicationVersion(database));
                 FailAfter("manifest-write");
                 CommitCatalogRecoveryHeads(root, manifestBytes, destinationHash, previousCatalog);
                 CompleteTransaction(transaction);
@@ -2635,7 +2676,12 @@ internal sealed partial class PortableStorage : IDisposable
                 AtomicWrite(manifestPath, restoredBytes);
                 FailAfter("manifest-write-before-checksum");
                 WriteManifestChecksum(manifestPath, destinationHash);
-                SaveLocalManifestCache(Root(systemId), restoredText, destinationHash);
+                SaveLocalManifestCache(
+                    Root(systemId),
+                    restoredText,
+                    destinationHash,
+                    RecordsMinimumApplicationVersion(restored)
+                );
                 CompleteTransaction(transaction);
                 PruneManifestShardFiles(Root(systemId), activeShardFiles);
             }
@@ -2707,12 +2753,14 @@ internal sealed partial class PortableStorage : IDisposable
             directory = SupportDirectory(Root(systemId), "backup");
         if (!File.Exists(manifestPath))
             throw new FileNotFoundException("The current records file is missing.");
-        string fullyVerifiedCatalogHash;
+        string fullyVerifiedCatalogHash,
+            storedMinimum;
         Dictionary<string, object> manifestDatabase = ReadManifestFullyVerified(
             Root(systemId),
             manifestPath,
             true,
-            out fullyVerifiedCatalogHash
+            out fullyVerifiedCatalogHash,
+            out storedMinimum
         );
         AuditState audit = startup
             ? VerifyAuditChainForStartup(SupportDirectory(Root(systemId), "Audit Logs"))
@@ -2763,7 +2811,7 @@ internal sealed partial class PortableStorage : IDisposable
         // Reuse this fully verified database in the browser instead of forcing a second
         // catalog-and-shard read across a slow SMB/VPN connection. Full Access also uses
         // a checksum-protected local working database so routine edits do not touch SMB.
-        SaveLocalManifestCache(Root(systemId), json.Serialize(manifestDatabase), manifestSha256);
+        SaveLocalManifestCache(Root(systemId), json.Serialize(manifestDatabase), manifestSha256, storedMinimum);
         string workspaceRoot = LocalWorkspaceRoot(systemId);
         LocalWorkspaceState workspaceState = ReadLocalWorkspaceState(workspaceRoot);
         bool workspaceResumed = false,
@@ -3937,7 +3985,9 @@ internal sealed partial class PortableStorage : IDisposable
         return Encoding.UTF8.GetBytes("RAPTOR verified local manifest cache v2");
     }
 
-    private void SaveLocalManifestCache(string root, string manifest, string sharedSha256)
+    // storedMinimum is the records file's minimumApplicationVersion as the system folder stores it, before migration
+    // ("" when it has none): manifest is the migrated records, which always hold one.
+    private void SaveLocalManifestCache(string root, string manifest, string sharedSha256, string storedMinimum)
     {
         try
         {
@@ -3970,6 +4020,7 @@ internal sealed partial class PortableStorage : IDisposable
                 { "contentSha256", contentHash },
                 { "sharedLength", sharedLength },
                 { "sharedModifiedUnixMs", sharedModifiedUnixMs },
+                { "storedMinimumApplicationVersion", storedMinimum ?? "" },
                 { "manifest", manifest },
             };
             byte[] clear = Encoding.UTF8.GetBytes(json.Serialize(envelope)),
@@ -4029,13 +4080,13 @@ internal sealed partial class PortableStorage : IDisposable
                 || !String.Equals(contentHash, Sha256(manifest), StringComparison.OrdinalIgnoreCase)
             )
                 return null;
-            // The minimum version as the records file states it, before migration (background Commit's gate, D9).
-            Dictionary<string, object> database = ParseDatabaseText(manifest);
+            ValidateDatabase(manifest);
+            // Background Commit's gate (D9). A copy saved before the field existed counts as having no minimum.
             object minimum;
-            string minimumVersion = database.TryGetValue("minimumApplicationVersion", out minimum)
-                ? Convert.ToString(minimum, CultureInfo.InvariantCulture) ?? ""
-                : "";
-            MigrateDatabaseObject(database);
+            string minimumVersion =
+                envelope.TryGetValue("storedMinimumApplicationVersion", out minimum) && minimum != null
+                    ? Convert.ToString(minimum, CultureInfo.InvariantCulture)
+                    : "";
             DateTime parsed,
                 verified;
             if (
@@ -7656,6 +7707,8 @@ internal sealed partial class PortableStorage : IDisposable
             PruneEvidenceValidationCache(root, true);
     }
 
+    // The lifecycle timer calls this on the UI thread, so it never waits for a lease lock: one held elsewhere (a
+    // marker clear or heartbeat waiting on the share) means the lease is in use, and it is skipped until a later tick.
     public void ExpireLeases(TimeSpan maximumAge)
     {
         string[] ids;
@@ -7663,7 +7716,10 @@ internal sealed partial class PortableStorage : IDisposable
             ids = heldLeases.Keys.ToArray();
         foreach (string id in ids)
         {
-            lock (LeaseLock(id))
+            object gate = LeaseLock(id);
+            if (!Monitor.TryEnter(gate))
+                continue;
+            try
             {
                 HeldLease expired = null;
                 lock (mapGate)
@@ -7677,6 +7733,10 @@ internal sealed partial class PortableStorage : IDisposable
                 }
                 if (expired != null)
                     DisposeLease(expired, true);
+            }
+            finally
+            {
+                Monitor.Exit(gate);
             }
         }
     }
@@ -7899,22 +7959,18 @@ internal sealed partial class PortableStorage : IDisposable
 
     private Dictionary<string, object> ValidateDatabase(string text)
     {
-        return MigrateDatabaseObject(ParseDatabaseText(text));
-    }
-
-    // The records file as written, before MigrateDatabaseObject.
-    private Dictionary<string, object> ParseDatabaseText(string text)
-    {
         if (Encoding.UTF8.GetByteCount(text) > ManifestLimit)
             throw new InvalidDataException("The records file exceeds the 50 MB safety limit.");
+        Dictionary<string, object> value;
         try
         {
-            return ObjectDictionary(json.DeserializeObject(text));
+            value = ObjectDictionary(json.DeserializeObject(text));
         }
         catch (Exception)
         {
             throw new InvalidDataException("The records file is invalid JSON.");
         }
+        return MigrateDatabaseObject(value);
     }
 
     private static Dictionary<string, object> MigrateDatabaseObject(Dictionary<string, object> value)
