@@ -147,10 +147,22 @@ test('a lease refused by the marker decodes and is explained with the pending Co
     ),
     'A Commit pending record in the system folder that could not be read had not changed for 9 days, so this Full Access sign-in took over. The take-over is recorded in the audit log.'
   );
+  // Every acquire answer is reported in storage-session, so the folder choice's take-over (the page's plain
+  // acquireLease right after select-confirm) and the take-over route cannot drop it, and the layer adds no second one.
   assert.match(
-    layer,
-    /if\(first\.takenOver\)notify\(staleTakeOverNotice\(first\.takenOver\),'warning','Stale Pending Commit Taken Over'\);return takeOverAfterRefusal\(/
+    session,
+    /function reportStaleTakeOver\(result:LeaseAcquireResponse\)\{if\(result\.takenOver\)notify\(staleTakeOverNotice\(result\.takenOver\),'warning','Stale Pending Commit Taken Over'\)\}/
   );
+  assert.equal(session.match(/reportStaleTakeOver\(result\);return result\}/g)?.length, 2);
+  assert.match(
+    session,
+    /export async function acquireLease\(root:StorageRoot,sessionId:string\):Promise<LeaseAcquireResponse>\{if\(isPortableRoot\(root\)\)\{[^]*?reportStaleTakeOver\(result\);return result\}const current=/
+  );
+  assert.match(
+    pageOnly,
+    /const mappedLease=readOnly\?\{acquired:true\}:await acquireLease\(h,sessionId\)/
+  );
+  assert.doesNotMatch(layer, /staleTakeOverNotice|notify\(/);
   assert.match(
     markerNotice,
     /\+ ",\\"takenOver\\":" \+ \(stale == null \? "null" : json\.Serialize\(PendingPublicationView\(stale\.Item3, stale\.Item2\)\)\)/
