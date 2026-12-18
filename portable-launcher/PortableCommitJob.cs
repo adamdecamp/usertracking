@@ -58,6 +58,14 @@ internal sealed partial class PortableStorage
         public int PublishedErrorReports;
         public int WarningCount;
         public bool Resumed;
+
+        // File moves applied by this Commit (PortableShareMovesRetire.cs ShareMoveResult): the COMMIT line's counts and
+        // the launcher's per-move lines, appended in the same audit batch as the COMMIT line.
+        public int MovesApplied;
+        public int MovesHealed;
+        public int MovesReviewed;
+        public int MovesOldCopies;
+        public string[] MoveAuditLines = new string[0];
     }
 
     internal sealed class CommitJob
@@ -182,6 +190,11 @@ internal sealed partial class PortableStorage
                         { "publishedErrorReports", job.S3Result.PublishedErrorReports },
                         { "warningCount", job.S3Result.WarningCount },
                         { "resumed", job.S3Result.Resumed },
+                        { "movesApplied", job.S3Result.MovesApplied },
+                        { "movesHealed", job.S3Result.MovesHealed },
+                        { "movesReviewed", job.S3Result.MovesReviewed },
+                        { "movesOldCopies", job.S3Result.MovesOldCopies },
+                        { "moveAuditLines", job.S3Result.MoveAuditLines },
                     }
             },
             { "manifestCommitted", job.ManifestCommitted },
@@ -266,6 +279,17 @@ internal sealed partial class PortableStorage
                 WarningCount = checked((int)CommitJobLong(s3, "warningCount")),
                 Resumed = CommitJobBool(s3, "resumed"),
             };
+            // Job records from before file moves have none.
+            if (s3.ContainsKey("moveAuditLines"))
+            {
+                job.S3Result.MovesApplied = checked((int)CommitJobLong(s3, "movesApplied"));
+                job.S3Result.MovesHealed = checked((int)CommitJobLong(s3, "movesHealed"));
+                job.S3Result.MovesReviewed = checked((int)CommitJobLong(s3, "movesReviewed"));
+                job.S3Result.MovesOldCopies = checked((int)CommitJobLong(s3, "movesOldCopies"));
+                job.S3Result.MoveAuditLines = ObjectArray(s3["moveAuditLines"])
+                    .Select(item => item as string)
+                    .ToArray();
+            }
         }
         return job;
     }
@@ -338,6 +362,10 @@ internal sealed partial class PortableStorage
                 || s3.CompletedFiles < 0
                 || s3.PublishedReports < 0
                 || s3.PublishedErrorReports < 0
+                || s3.MovesApplied < 0
+                || s3.MovesHealed < 0
+                || s3.MovesReviewed < 0
+                || s3.MovesOldCopies < 0
                 || s3.Warnings != null && s3.WarningCount < s3.Warnings.Length
             )
                 throw new InvalidDataException("The stored publication counts are negative or short.");
@@ -347,6 +375,12 @@ internal sealed partial class PortableStorage
                 || s3.Warnings.Any(warning => warning == null || warning.Length > CommitJobWarningLength)
             )
                 throw new InvalidDataException("The stored publication warnings are missing or too long.");
+            if (
+                s3.MoveAuditLines == null
+                || s3.MoveAuditLines.Length > CommitJobWarningLimit
+                || s3.MoveAuditLines.Any(line => line == null || line.Length > 500)
+            )
+                throw new InvalidDataException("The stored file move lines are missing or too long.");
             if (!String.IsNullOrEmpty(s3.FinalManifestSha256) && !IsSha256(s3.FinalManifestSha256))
                 throw new InvalidDataException("The stored final manifest hash is invalid.");
         }

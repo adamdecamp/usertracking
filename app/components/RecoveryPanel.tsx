@@ -1,4 +1,5 @@
 import {useState} from 'react';
+import type {MoveReviewItem} from '../application/move-review.ts';
 
 export type RestoreCandidate = {
   filename: string;
@@ -111,5 +112,86 @@ export function RestoreModal({
         </button>
       </div>
     </>
+  );
+}
+
+const moveActionLabels: Record<string, string> = {
+  archive: 'Archive',
+  relabel: 'Relabel',
+  organize: 'Organize',
+  rename: 'Rename',
+  'restore-saar': 'Restore SAAR',
+  'old-copy-left': 'Old Copy Left',
+  'retire-skipped': 'Old Copy Still Named',
+  retire: 'Old Copy Waiting'
+};
+
+/**
+ * The Recovery Center's file move items (portable-launcher/PortableShareMovesRetire.cs). A move not done at Commit can
+ * be tried again at the next Commit or kept where it is; an old copy left on the system folder can only be dismissed,
+ * because the records already name the new path; an old copy still waiting is removed at the next Commit.
+ */
+export function MoveReviewSection({
+  items,
+  canWrite,
+  onRetry,
+  onDismiss
+}: {
+  items: MoveReviewItem[];
+  canWrite: boolean;
+  onRetry: (item: MoveReviewItem) => void;
+  onDismiss: (item: MoveReviewItem) => void;
+}) {
+  const moves = items.filter(item => item.kind === 'move'),
+    oldCopies = items.filter(item => item.kind !== 'move');
+  return (
+    <div className="audit-list">
+      {moves.length > 0 && (
+        <article>
+          <div>
+            <strong>File Moves Not Done at Commit</strong>
+            <small>
+              {moves.length} File{moves.length === 1 ? '' : 's'} Left in Place
+            </small>
+          </div>
+          {moves.map(item => (
+            <p key={item.key}>
+              {moveActionLabels[item.action] ?? item.action}: {item.path} → {item.intended}. {item.reason}.{' '}
+              {canWrite && (
+                <>
+                  <button type="button" onClick={() => onRetry(item)}>
+                    Try Again at Next Commit
+                  </button>{' '}
+                  <button type="button" onClick={() => onDismiss(item)}>
+                    Keep Where It Is
+                  </button>
+                </>
+              )}
+            </p>
+          ))}
+        </article>
+      )}
+      {oldCopies.length > 0 && (
+        <article>
+          <div>
+            <strong>Old Copies Left on the System Folder</strong>
+            <small>
+              {oldCopies.length} Old Cop{oldCopies.length === 1 ? 'y' : 'ies'}
+            </small>
+          </div>
+          {oldCopies.map(item => (
+            <p key={`${item.kind}:${item.key}`}>
+              {moveActionLabels[item.action] ?? item.action}: {item.path} (records name {item.intended}). {item.reason}
+              {item.kind === 'retire-pending' ? ` (${item.attempts ?? 0} of 5 attempts).` : '.'}{' '}
+              {canWrite && item.kind === 'old-copy' && (
+                <button type="button" onClick={() => onDismiss(item)}>
+                  Dismiss
+                </button>
+              )}
+            </p>
+          ))}
+        </article>
+      )}
+    </div>
   );
 }

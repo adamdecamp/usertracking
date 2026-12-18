@@ -237,6 +237,7 @@ internal sealed partial class PortableStorage
                 WarningCount = warnings.Length,
                 Resumed = resumed,
             };
+            RecordShareMovesForAudit(job.S3Result, result);
             job.ManifestCommitted = true;
             job.Attempt = 0;
             job.NextRetryUtc = "";

@@ -1148,6 +1148,8 @@ internal sealed partial class TrackerContext : ApplicationContext
                         response = storage.ReadRecoveryCenter(systemId);
                     else if (action == "recovery-defer" && parts[0] == "POST")
                         response = storage.DeferRecoveryRetry(systemId, QueryValue(target, "key"));
+                    else if (action == "share-move-review" && (parts[0] == "GET" || parts[0] == "POST"))
+                        response = storage.ShareMoveReview(systemId, parts[0], requestBody);
                     else if (action == "catalog-recovery" && parts[0] == "GET")
                         response = storage.ReadCatalogRecoveryStatus(systemId);
                     else if (action == "catalog-restore-previous" && parts[0] == "POST")

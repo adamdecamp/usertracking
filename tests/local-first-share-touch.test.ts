@@ -69,12 +69,14 @@ test('requests that write nothing but the local copy make no fence check at all'
     'new-saar-handle',
     'new-saar-restore',
     'new-saar-move',
+    'share-move-review',
     'sync-job',
     'last-results',
     'renamer-queue',
     'renamer-queue',
     'new-saar-list',
-    'new-saar-file'
+    'new-saar-file',
+    'share-move-review'
   ]);
   assert.equal(storage.split('public bool OwnsLease(').length - 1, 1, 'one OwnsLease, and it always reads the fence');
   const owns = storage.slice(storage.indexOf('public bool OwnsLease('), storage.indexOf('public void ReleaseLease('));

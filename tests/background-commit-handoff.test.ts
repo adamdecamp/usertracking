@@ -235,7 +235,7 @@ test('Commit Session and Log Off ask for the background path; the page writes CO
   assert.equal(commitSession.match(/COMMIT LOCAL WORKSPACE:/g)?.length, 1);
   assert.match(
     commitSession,
-    /if\(!result\.noChanges&&!handOff\.started\)warnAuditFailure\(await appendAudit\(`COMMIT LOCAL WORKSPACE:/
+    /if\(!result\.noChanges&&!handOff\.started\)warnAuditFailure\(await appendAudits\(commitAuditBatch\(`COMMIT LOCAL WORKSPACE:/
   );
   assert.ok(commitSession.indexOf('publishSystemWorkspace(') < commitSession.indexOf('COMMIT LOCAL WORKSPACE:'));
   const logOff = page.slice(page.indexOf('async function logOff'));

@@ -1843,7 +1843,6 @@ internal sealed partial class PortableStorage : IDisposable
                 }
             );
         }
-        RefuseCommitWithShareLedger(systemId, initialState);
         var hashCache = new PublicationHashCache();
         var preparationWarnings = new List<string>();
         var isolatedEvidenceFilenames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -2033,6 +2032,31 @@ internal sealed partial class PortableStorage : IDisposable
             // well as this publication's plan. Local and shared ZIP hashes may
             // differ even when their validated PDF payloads are identical.
             var reconciledNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            // File moves waiting for Commit: plan them, copy each to its new name, and turn a move that cannot be done
+            // into a review item (records and map back at P) before the records hash below is final.
+            ShareMovePlan movePlan = PlanShareMoves(
+                sharedRoot,
+                workspaceRoot,
+                localEvidence,
+                requestedDatabase,
+                staged,
+                reconciledNames,
+                hashCache
+            );
+            StageShareMoves(
+                movePlan,
+                sharedRoot,
+                workspaceRoot,
+                state.BaseSharedSha256,
+                String.Equals(currentSharedHash, state.BaseSharedSha256, StringComparison.OrdinalIgnoreCase),
+                localEvidence,
+                requestedDatabase,
+                staged,
+                reconciledNames,
+                hashCache,
+                requireLease
+            );
+            ApplyShareMoveReviews(systemId, movePlan, localEvidence, requestedDatabase, reconciledNames);
             var references = localEvidence
                 .Values.Where(item =>
                     !Convert.ToBoolean(item["pending"], CultureInfo.InvariantCulture)
@@ -2090,7 +2114,8 @@ internal sealed partial class PortableStorage : IDisposable
                 requestedStateHash,
                 staged,
                 0,
-                saarJournal
+                saarJournal,
+                ShareMoveJournal(movePlan)
             );
             FailAfter("publication-prepared");
             int copied = 0;
@@ -2135,7 +2160,11 @@ internal sealed partial class PortableStorage : IDisposable
 
             requireLease();
             preparationWarnings.AddRange(
-                RecordPublishedEvidence(sharedRoot, successfulPublications, requestedDatabase)
+                RecordPublishedEvidence(
+                    sharedRoot,
+                    successfulPublications.Concat(ShareMoveReceipts(movePlan, sharedRoot)).ToList(),
+                    requestedDatabase
+                )
             );
             if (publicationFailures.Count > 0)
                 throw PublicationEvidenceFailed(
@@ -2201,10 +2230,12 @@ internal sealed partial class PortableStorage : IDisposable
                 requestedStateHash,
                 staged,
                 copied,
-                saarJournal
+                saarJournal,
+                ShareMoveJournal(movePlan)
             );
             FailAfter("publication-manifest-committed");
             CommitFilesResult commitFiles = PublishCommitFiles(sharedRoot, workspaceRoot, commitFileWarnings);
+            RetireShareMoves(movePlan, systemId, sharedRoot, localEvidence, requestedDatabase, requireLease);
             WriteLocalWorkspaceState(
                 workspaceRoot,
                 WithShareMoveCounts(
@@ -2411,6 +2442,8 @@ internal sealed partial class PortableStorage : IDisposable
             result["completionErrors"] = completionErrors.ToArray();
             result["workspacePath"] = workspaceRoot;
             result["manifestSha256"] = publishedHash;
+            if (ShareMoveResultNeeded(movePlan))
+                result["moves"] = ShareMoveResult(movePlan);
             return json.Serialize(result);
         }
     }
@@ -2855,6 +2888,7 @@ internal sealed partial class PortableStorage : IDisposable
                     json.DeserializeObject(json.Serialize(manifestDatabase))
                 );
                 manifestDatabase = MergeLocalWorkspaceDatabase(baseDatabase, localDatabase, latestSharedDatabase);
+                ReviewShareMovesAfterRebase(systemId, baseDatabase, latestSharedDatabase, manifestDatabase);
                 WriteLocalWorkspaceBaseDatabase(workspaceRoot, latestSharedDatabase, manifestSha256);
                 WriteLocalWorkspaceDatabase(workspaceRoot, manifestDatabase, manifestSha256, true);
                 workspaceRebased = true;

@@ -207,7 +207,7 @@ test('BG-4: the job writes its COMMIT line once, inside the audit locks, from th
   // The check runs inside AppendAuditBatch's RootLock and audit file lock, after the chain is verified.
   assert.match(
     audit,
-    /return AppendAuditBatch\(\s*systemId,\s*new\[\] \{ action \},\s*directory => CommitJobAuditLinePresent\(directory, jobId, first\)\s*\);/
+    /return AppendAuditBatch\(\s*systemId,\s*new\[\] \{ action \}\.Concat\(moreActions \?\? new string\[0\]\)\.ToArray\(\),\s*directory => CommitJobAuditLinePresent\(directory, jobId, first\)\s*\);/
   );
   assert.match(
     storage,

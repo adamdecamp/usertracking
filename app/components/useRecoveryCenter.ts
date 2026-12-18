@@ -11,6 +11,13 @@ import {
   stringValue,
   type RuntimeDecoder
 } from '../infrastructure/runtime-decoders.ts';
+import {
+  decodeMoveRetry,
+  decodeMoveReviewList,
+  moveReviewDismissAudit,
+  moveReviewRetryAudit,
+  type MoveReviewItem
+} from '../application/move-review.ts';
 import {requestConfirmation} from './ConfirmationCenter';
 
 export type RecoveryRetry = {
@@ -55,6 +62,8 @@ type Options = {
   applicationVersion: string;
   ruleSetVersion: string;
   onManifestRestored: (value: unknown) => Promise<unknown>;
+  /** After Try Again re-arms a file move: point the records at the intended path and save them locally. */
+  onMoveRetargeted?: ((from: string, to: string) => Promise<void>) | undefined;
   onAudit: (action: string) => Promise<void>;
   onError: (context: string, error: unknown, fallback: string) => Promise<string>;
 };
@@ -132,7 +141,8 @@ export function useRecoveryCenter(options: Options) {
     [status, setStatus] = useState<RecoveryStatus | null>(null),
     [catalog, setCatalog] = useState<CatalogRecoveryStatus | null>(null),
     [loading, setLoading] = useState(false),
-    [error, setError] = useState('');
+    [error, setError] = useState(''),
+    [moveReviews, setMoveReviews] = useState<MoveReviewItem[]>([]);
   async function refresh() {
     if (!options.request) return;
     setStatus(null);
@@ -147,6 +157,17 @@ export function useRecoveryCenter(options: Options) {
       ]);
       setStatus(await decodeJsonResponse(runResponse, 'Recovery Center', decodeRecoveryStatus, 2 * 1024 * 1024));
       setCatalog(await decodeJsonResponse(catalogResponse, 'Catalog recovery', decodeCatalogRecovery, 512 * 1024));
+      // File moves left for review are Full Access state in the local copy; Read-Only has none to show.
+      setMoveReviews(
+        options.canWrite
+          ? await decodeJsonResponse(
+              await options.request('share-move-review'),
+              'File move review',
+              decodeMoveReviewList,
+              4 * 1024 * 1024
+            )
+          : []
+      );
     } catch (cause) {
       setError(await options.onError('Recovery Center status failed.', cause, 'Recovery status could not be loaded.'));
     } finally {
@@ -162,6 +183,23 @@ export function useRecoveryCenter(options: Options) {
       setError(
         await options.onError('Recovery item deferral failed.', cause, 'The recovery item could not be deferred.')
       );
+    }
+  }
+  async function reviewMove(item: MoveReviewItem, operation: 'retry' | 'dismiss') {
+    if (!options.request || !options.canWrite) return;
+    try {
+      const response = await options.request('share-move-review', {
+        method: 'POST',
+        body: JSON.stringify({operation, key: item.key})
+      });
+      if (operation === 'retry') {
+        const moved = await decodeJsonResponse(response, 'File move retry', decodeMoveRetry, 64 * 1024);
+        await options.onMoveRetargeted?.(moved.from, moved.to);
+        await options.onAudit(moveReviewRetryAudit(item, moved.to));
+      } else await options.onAudit(moveReviewDismissAudit(item));
+      await refresh();
+    } catch (cause) {
+      setError(await options.onError('File move review failed.', cause, 'The file move review could not be updated.'));
     }
   }
   async function restorePrevious() {
@@ -235,6 +273,9 @@ export function useRecoveryCenter(options: Options) {
     show: refresh,
     close: () => setOpen(false),
     defer,
+    moveReviews,
+    retryMove: (item: MoveReviewItem) => reviewMove(item, 'retry'),
+    dismissMove: (item: MoveReviewItem) => reviewMove(item, 'dismiss'),
     restorePrevious,
     download
   };

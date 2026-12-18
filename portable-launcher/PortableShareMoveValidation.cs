@@ -114,11 +114,12 @@ internal sealed partial class PortableStorage
                     item.TryGetValue("retireAttempts", out attempts)
                     && (!(attempts is int) || (int)attempts < 0 || (int)attempts > 5)
                 )
+                || (item.ContainsKey("retireSha256") && !IsSha256(MapField(item, "retireSha256")))
             )
                 throw InvalidShareMove("old copy");
             item["retireSource"] = LedgerPath(root, retire);
         }
-        else if (item.ContainsKey("retireAttempts"))
+        else if (item.ContainsKey("retireAttempts") || item.ContainsKey("retireSha256"))
             throw InvalidShareMove("old copy");
         if (item.ContainsKey("shareMoveReview"))
         {
@@ -137,6 +138,9 @@ internal sealed partial class PortableStorage
             )
                 throw InvalidShareMove("file move review");
             review["intended"] = LedgerPath(root, MapField(review, "intended"));
+            // An old copy left on the system folder names that copy; the entry itself is keyed at the new name.
+            if (review.ContainsKey("source"))
+                review["source"] = LedgerPath(root, MapField(review, "source"));
             item["shareMoveReview"] = review;
         }
         if (
@@ -144,7 +148,7 @@ internal sealed partial class PortableStorage
             && (
                 pending
                 || item.ContainsKey("publishedSha256")
-                || (source == null && !item.ContainsKey("shareMoveReview"))
+                || (source == null && retire == null && !item.ContainsKey("shareMoveReview"))
             )
         )
             throw InvalidShareMove("move-only entry");
