@@ -529,6 +529,7 @@ internal sealed partial class PortableStorage : IDisposable
                             heldLeases.Remove(systemId);
                     }
                     roots[systemId] = full;
+                    NoteLeaseFreeMapping(systemId);
                     localWorkspaceRemapped |= ForgetUncStandIn(systemId);
                     // R.A.P.T.O.R. keeps exactly one information system: mapping a folder replaces any other saved mapping.
                     foreach (
@@ -637,6 +638,7 @@ internal sealed partial class PortableStorage : IDisposable
                 roots.TryGetValue(systemId, out previousRoot)
                 && !String.Equals(previousRoot, full, StringComparison.OrdinalIgnoreCase);
             roots[systemId] = full;
+            ForgetLeaseFreeMapping(systemId);
             localWorkspaceRemapped |= ForgetUncStandIn(systemId);
             if (!rootLocks.ContainsKey(systemId))
                 rootLocks[systemId] = new object();
@@ -1794,9 +1796,12 @@ internal sealed partial class PortableStorage : IDisposable
             !recoverUnindexedLocalEvidence
             && workspaceReview.Required
             && HasUnindexedAssociatedLocalEvidence(initialWorkspaceRoot, requestedDatabase);
+        // A file move waiting for Commit is evidence work, so it is never skipped by the fast path.
+        bool shareMovesPending = PendingShareMoveCount(systemId) > 0;
         bool evidenceFastPath =
             !recoverUnindexedLocalEvidence
             && !pendingEvidence
+            && !shareMovesPending
             && !interruptedPublication
             && !interruptedFileOperation
             && !unindexedAssociatedEvidence
@@ -1838,6 +1843,7 @@ internal sealed partial class PortableStorage : IDisposable
                 }
             );
         }
+        RefuseCommitWithShareLedger(systemId, initialState);
         var hashCache = new PublicationHashCache();
         var preparationWarnings = new List<string>();
         var isolatedEvidenceFilenames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -2031,6 +2037,7 @@ internal sealed partial class PortableStorage : IDisposable
                 .Values.Where(item =>
                     !Convert.ToBoolean(item["pending"], CultureInfo.InvariantCulture)
                     && item.ContainsKey("publishedSha256")
+                    && !IsMoveOnlyEntry(item)
                 )
                 .Select(item => new PublicationEvidence
                 {
@@ -2200,17 +2207,20 @@ internal sealed partial class PortableStorage : IDisposable
             CommitFilesResult commitFiles = PublishCommitFiles(sharedRoot, workspaceRoot, commitFileWarnings);
             WriteLocalWorkspaceState(
                 workspaceRoot,
-                new LocalWorkspaceState
-                {
-                    BaseSharedSha256 = publishedHash,
-                    DatabaseStateHash = requestedStateHash,
-                    PendingEvidenceCount = localEvidence.Values.Count(item =>
-                        Convert.ToBoolean(item["pending"], CultureInfo.InvariantCulture)
-                    ),
-                    Dirty = false,
-                    PulledAtUtc = now,
-                    SavedAtUtc = now,
-                }
+                WithShareMoveCounts(
+                    new LocalWorkspaceState
+                    {
+                        BaseSharedSha256 = publishedHash,
+                        DatabaseStateHash = requestedStateHash,
+                        PendingEvidenceCount = localEvidence.Values.Count(item =>
+                            Convert.ToBoolean(item["pending"], CultureInfo.InvariantCulture)
+                        ),
+                        Dirty = false,
+                        PulledAtUtc = now,
+                        SavedAtUtc = now,
+                    },
+                    localEvidence.Values
+                )
             );
             WriteLocalWorkspaceBaseDatabase(
                 workspaceRoot,
@@ -2358,15 +2368,18 @@ internal sealed partial class PortableStorage : IDisposable
             );
             WriteLocalWorkspaceState(
                 workspaceRoot,
-                new LocalWorkspaceState
-                {
-                    BaseSharedSha256 = publishedHash,
-                    DatabaseStateHash = requestedStateHash,
-                    PendingEvidenceCount = remainingPendingEvidence,
-                    Dirty = false,
-                    PulledAtUtc = now,
-                    SavedAtUtc = now,
-                }
+                WithShareMoveCounts(
+                    new LocalWorkspaceState
+                    {
+                        BaseSharedSha256 = publishedHash,
+                        DatabaseStateHash = requestedStateHash,
+                        PendingEvidenceCount = remainingPendingEvidence,
+                        Dirty = false,
+                        PulledAtUtc = now,
+                        SavedAtUtc = now,
+                    },
+                    localEvidence.Values
+                )
             );
             if (recoverUnindexedLocalEvidence)
                 AtomicWrite(
@@ -3049,6 +3062,8 @@ internal sealed partial class PortableStorage : IDisposable
         string cleanRuleSet = CleanLine(ruleSetVersion, 100);
         if (String.IsNullOrWhiteSpace(cleanRuleSet))
             throw new InvalidDataException("The Sync rule-set version is missing.");
+        if (fullRescan)
+            RefuseFullRescanWhileMovesWait(systemId);
         lock (RootLock(systemId))
         {
             string sharedRoot = Root(systemId),
@@ -4441,8 +4456,13 @@ internal sealed partial class PortableStorage : IDisposable
 
     public string EvidenceLocation(string systemId, string relative)
     {
+        // While a move waits for Commit, the file is still at its old place on the system folder.
         string root,
-            path = ResolveEvidencePath(systemId, relative, out root);
+            waiting = WaitingShareMoveSource(systemId, relative),
+            path =
+                waiting == null
+                    ? ResolveEvidencePath(systemId, relative, out root)
+                    : SafeRelativePath(root = Root(systemId), waiting);
         if (!File.Exists(path))
             throw new FileNotFoundException("The selected evidence file no longer exists.");
         EnsureReparseSafePath(root, path);
@@ -4635,6 +4655,9 @@ internal sealed partial class PortableStorage : IDisposable
     {
         lock (RootLock(systemId))
         {
+            string waitingMove = ArchiveWaitingShareMove(systemId, relative, requestedFilename);
+            if (waitingMove != null)
+                return waitingMove;
             string alreadyArchived,
                 root,
                 source;
@@ -4959,6 +4982,8 @@ internal sealed partial class PortableStorage : IDisposable
         bool legacyImport
     )
     {
+        if (forceFull)
+            RefuseFullRescanWhileMovesWait(systemId);
         lock (RootLock(systemId))
         {
             string root = SyncOperationRoot(systemId, forceFull, legacyImport),
@@ -5397,6 +5422,8 @@ internal sealed partial class PortableStorage : IDisposable
         bool legacyImport
     )
     {
+        if (forceFull)
+            RefuseFullRescanWhileMovesWait(systemId);
         lock (RootLock(systemId))
         {
             string root = SyncOperationRoot(systemId, forceFull, legacyImport),
@@ -5572,6 +5599,7 @@ internal sealed partial class PortableStorage : IDisposable
     {
         lock (RootLock(systemId))
         {
+            RefuseWaitingShareMove(systemId, relative);
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
             RecoverTransactions(root);
@@ -5860,6 +5888,9 @@ internal sealed partial class PortableStorage : IDisposable
     {
         lock (RootLock(systemId))
         {
+            string waitingMove = OrganizeWaitingShareMove(systemId, relative, folder);
+            if (waitingMove != null)
+                return waitingMove;
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
             RecoverTransactions(root);
@@ -5900,7 +5931,8 @@ internal sealed partial class PortableStorage : IDisposable
                     .Replace(Path.DirectorySeparatorChar, '/'),
                 previous = local ? LocalPublicEvidencePath(systemId, source) : relative;
             string destination = Path.Combine(directory, Path.GetFileName(source));
-            if (String.Equals(source, destination, StringComparison.OrdinalIgnoreCase))
+            bool ledgerHoldsName = LedgerHoldsLocalName(systemId, local, canonical);
+            if (String.Equals(source, destination, StringComparison.OrdinalIgnoreCase) && !ledgerHoldsName)
             {
                 if (local)
                     RegisterLocalEvidence(systemId, source, canonical, previous);
@@ -5915,7 +5947,7 @@ internal sealed partial class PortableStorage : IDisposable
                     }
                 );
             }
-            if (File.Exists(destination))
+            if (ledgerHoldsName || File.Exists(destination))
                 return json.Serialize(
                     new Dictionary<string, object>
                     {
@@ -5971,6 +6003,7 @@ internal sealed partial class PortableStorage : IDisposable
     {
         lock (RootLock(systemId))
         {
+            RefuseWaitingShareMove(systemId, relative);
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
             RecoverTransactions(root);
@@ -6009,7 +6042,7 @@ internal sealed partial class PortableStorage : IDisposable
                         { "alreadyCompleted", true },
                     }
                 );
-            if (File.Exists(destination))
+            if (File.Exists(destination) || LedgerHoldsLocalName(systemId, local, canonical))
                 return json.Serialize(
                     new Dictionary<string, object>
                     {
@@ -6086,6 +6119,7 @@ internal sealed partial class PortableStorage : IDisposable
     {
         lock (RootLock(systemId))
         {
+            RefuseWaitingShareMove(systemId, relative);
             string root,
                 source;
             try
@@ -6150,7 +6184,7 @@ internal sealed partial class PortableStorage : IDisposable
                         { "alreadyCompleted", true },
                     }
                 );
-            if (File.Exists(destination))
+            if (File.Exists(destination) || LedgerHoldsLocalName(systemId, local, destinationRelative))
                 return json.Serialize(
                     new Dictionary<string, object>
                     {
@@ -8914,6 +8948,9 @@ internal sealed partial class PortableStorage : IDisposable
                 BaseSharedSha256 = baseSharedSha256.ToLowerInvariant(),
                 DatabaseStateHash = StateHash(database),
                 PendingEvidenceCount = previous == null ? -1 : previous.PendingEvidenceCount,
+                PendingMoveCount = previous == null ? -1 : previous.PendingMoveCount,
+                MoveReviewCount = previous == null ? -1 : previous.MoveReviewCount,
+                RetirePendingCount = previous == null ? -1 : previous.RetirePendingCount,
                 Dirty = dirty,
                 PulledAtUtc =
                     previous == null || String.IsNullOrWhiteSpace(previous.PulledAtUtc) ? now : previous.PulledAtUtc,
@@ -9389,7 +9426,8 @@ internal sealed partial class PortableStorage : IDisposable
         Dictionary<string, object> envelope = ObjectDictionary(
             json.DeserializeObject(ReadProtectedLocalJson(path, "workspace-evidence", ManifestLimit))
         );
-        if (Convert.ToInt32(envelope["version"], CultureInfo.InvariantCulture) != 1)
+        int version = Convert.ToInt32(envelope["version"], CultureInfo.InvariantCulture);
+        if (version != 1 && version != 2)
             throw new InvalidDataException("The local evidence map version is unsupported.");
         foreach (object value in ObjectArray(envelope["items"]))
         {
@@ -9440,6 +9478,7 @@ internal sealed partial class PortableStorage : IDisposable
             item["destination"] = destination;
             item["localPath"] = localPath;
             item["pending"] = Convert.ToBoolean(item["pending"], CultureInfo.InvariantCulture);
+            ValidateShareMoveFields(root, item, (bool)item["pending"]);
             records.Add(destination, item);
         }
         return records;
@@ -9450,7 +9489,7 @@ internal sealed partial class PortableStorage : IDisposable
         string text = json.Serialize(
             new Dictionary<string, object>
             {
-                { "version", 1 },
+                { "version", LocalEvidenceMapVersion(records) },
                 {
                     "items",
                     records
@@ -9468,13 +9507,13 @@ internal sealed partial class PortableStorage : IDisposable
         string workspaceRoot = LocalWorkspaceRoot(systemId);
         LocalWorkspaceState state = ReadLocalWorkspaceState(workspaceRoot);
         int pending = records.Values.Count(item => Convert.ToBoolean(item["pending"], CultureInfo.InvariantCulture));
-        // The evidence map and its constant-time pending count are separate DPAPI
-        // records. Invalidate the count before replacing the map so a crash between
+        // The evidence map and its constant-time pending counts are separate DPAPI
+        // records. Invalidate the counts before replacing the map so a crash between
         // writes can only force conservative recovery; it can never report a false
         // clean Session Commit from stale metadata.
-        if (state != null && state.PendingEvidenceCount != -1)
+        if (state != null && (state.PendingEvidenceCount != -1 || state.PendingMoveCount != -1))
         {
-            state.PendingEvidenceCount = -1;
+            state.PendingEvidenceCount = state.PendingMoveCount = -1;
             WriteLocalWorkspaceState(workspaceRoot, state);
         }
         WriteProtectedLocalJson(SystemFile(workspaceRoot, LocalWorkspaceEvidenceFilename), "workspace-evidence", text);
@@ -9482,14 +9521,15 @@ internal sealed partial class PortableStorage : IDisposable
         if (state != null)
         {
             state.PendingEvidenceCount = pending;
-            WriteLocalWorkspaceState(workspaceRoot, state);
+            WriteLocalWorkspaceState(workspaceRoot, WithShareMoveCounts(state, records.Values));
         }
     }
 
     private Dictionary<string, Dictionary<string, object>> LocalEvidenceAliases(string systemId)
     {
         return ReadLocalEvidenceMap(systemId)
-            .Values.ToDictionary(
+            .Values.Where(item => !IsMoveOnlyEntry(item))
+            .ToDictionary(
                 item => Convert.ToString(item["localPath"], CultureInfo.InvariantCulture),
                 item => item,
                 StringComparer.OrdinalIgnoreCase
@@ -9537,6 +9577,7 @@ internal sealed partial class PortableStorage : IDisposable
         SafeRelativePath(root, destination);
         if (!IsSha256(hash))
             throw new IOException("The locally prepared evidence failed SHA-256 verification.");
+        RefuseLedgerOverwrite(records, relative, destination, previousDestination);
         var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!String.IsNullOrWhiteSpace(previousDestination))
         {
@@ -9550,7 +9591,8 @@ internal sealed partial class PortableStorage : IDisposable
         foreach (
             string key in records
                 .Where(pair =>
-                    String.Equals(
+                    !IsMoveOnlyEntry(pair.Value)
+                    && String.Equals(
                         Convert.ToString(pair.Value["localPath"], CultureInfo.InvariantCulture),
                         relative,
                         StringComparison.OrdinalIgnoreCase
@@ -9586,7 +9628,8 @@ internal sealed partial class PortableStorage : IDisposable
         foreach (
             string key in records
                 .Where(pair =>
-                    String.Equals(
+                    !IsMoveOnlyEntry(pair.Value)
+                    && String.Equals(
                         Convert.ToString(pair.Value["localPath"], CultureInfo.InvariantCulture),
                         relative,
                         StringComparison.OrdinalIgnoreCase
@@ -10489,10 +10532,13 @@ internal sealed partial class PortableStorage : IDisposable
         catch (PathTooLongException) { }
         if (!String.IsNullOrEmpty(localPath) && (File.Exists(localPath) || Directory.Exists(localPath)))
             return localPath;
+        // Pending entries only: a committed entry's local copy is never handed to a write route (reads of an old name
+        // go through CommittedEntryReadPath).
         foreach (Dictionary<string, object> record in records.Values)
         {
             if (
-                !record.ContainsKey("aliases")
+                !Convert.ToBoolean(record["pending"], CultureInfo.InvariantCulture)
+                || !record.ContainsKey("aliases")
                 || !ObjectArray(record["aliases"])
                     .Any(value =>
                         String.Equals(
@@ -10733,6 +10779,7 @@ internal sealed partial class PortableStorage : IDisposable
 
     public string RestoreActiveEvidence(string systemId, byte[] requestBytes)
     {
+        RefuseFullRescanWhileMovesWait(systemId);
         lock (RootLock(systemId))
         {
             string root = Root(systemId);

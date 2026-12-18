@@ -1,0 +1,378 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+
+// The move ledger (local-first PR 8a). Moving a committed Document from P to Q changes only the local evidence map: the
+// entry is rekeyed to Q, P stays in shareSource (and in aliases) until a Commit applies the move, and nothing on the
+// system folder changes. Read routes see the logical state: Q reads the verified local copy, or the system-folder file
+// still at P. This release has no producer and cannot apply moves at Commit, so PublishWorkspace refuses while ledger
+// entries exist (RefuseCommitWithShareLedger) and a Full Rescan is refused while moves wait.
+internal sealed partial class PortableStorage
+{
+    private static readonly string[] ShareMoveActions = { "archive", "relabel", "organize", "rename", "restore-saar" };
+    private static readonly string[] ShareMoveFields =
+    {
+        "shareSource",
+        "shareMoveId",
+        "shareMoveAction",
+        "shareMoveRequestedUtc",
+        "shareMoveBucket",
+        "shareMoveSha256",
+        "shareMoveRecordsNamedSource",
+    };
+
+    private static string MapField(Dictionary<string, object> item, string key)
+    {
+        object value;
+        return item.TryGetValue(key, out value) && value != null
+            ? Convert.ToString(value, CultureInfo.InvariantCulture)
+            : null;
+    }
+
+    private static bool MapFlag(Dictionary<string, object> item, string key)
+    {
+        object value;
+        return item.TryGetValue(key, out value)
+            && value != null
+            && Convert.ToBoolean(value, CultureInfo.InvariantCulture);
+    }
+
+    private static bool SamePath(string left, string right)
+    {
+        return String.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // A move-only entry stands for a committed Document this computer has no local copy of. Its localPath is a
+    // sentinel under '<Org> Complete/.moves/' that is never a file, so it is left out of every localPath lookup.
+    private static bool IsMoveOnlyEntry(Dictionary<string, object> item)
+    {
+        return MapFlag(item, "shareMoveOnly");
+    }
+
+    private static bool HasPendingShareMove(Dictionary<string, object> item)
+    {
+        return !String.IsNullOrEmpty(MapField(item, "shareSource"));
+    }
+
+    private static bool HasShareLedgerFields(Dictionary<string, object> item)
+    {
+        return HasPendingShareMove(item)
+            || !String.IsNullOrEmpty(MapField(item, "retireSource"))
+            || item.ContainsKey("shareMoveReview");
+    }
+
+    // Version 2 while any ledger field is present, so an older launcher refuses the map instead of publishing records
+    // that name Q without moving the file; version 1 otherwise.
+    private static int LocalEvidenceMapVersion(Dictionary<string, Dictionary<string, object>> records)
+    {
+        return records.Values.Any(HasShareLedgerFields) ? 2 : 1;
+    }
+
+    private static void CountShareMoves(
+        IEnumerable<Dictionary<string, object>> items,
+        out int pending,
+        out int review,
+        out int retire
+    )
+    {
+        pending = review = retire = 0;
+        foreach (Dictionary<string, object> item in items)
+        {
+            if (HasPendingShareMove(item))
+                pending++;
+            if (item.ContainsKey("shareMoveReview"))
+                review++;
+            if (!String.IsNullOrEmpty(MapField(item, "retireSource")))
+                retire++;
+        }
+    }
+
+    private static LocalWorkspaceState WithShareMoveCounts(
+        LocalWorkspaceState state,
+        IEnumerable<Dictionary<string, object>> items
+    )
+    {
+        int pending,
+            review,
+            retire;
+        CountShareMoves(items, out pending, out review, out retire);
+        state.PendingMoveCount = pending;
+        state.MoveReviewCount = review;
+        state.RetirePendingCount = retire;
+        return state;
+    }
+
+    // A count from the protected status record: -1 (not known) when absent, unreadable or out of range. A record
+    // without the count can come from an older release saving records next to a version-2 map, so absent is never 0.
+    private static int StateCount(Dictionary<string, object> value, string key)
+    {
+        if (!value.ContainsKey(key))
+            return -1;
+        try
+        {
+            int count = Convert.ToInt32(value[key], CultureInfo.InvariantCulture);
+            return count < -1 || count > 100000 ? -1 : count;
+        }
+        catch (Exception)
+        {
+            return -1;
+        }
+    }
+
+    private static bool HasAlias(Dictionary<string, object> item, string relative)
+    {
+        return item.ContainsKey("aliases")
+            && ObjectArray(item["aliases"])
+                .Any(value => SamePath(Convert.ToString(value, CultureInfo.InvariantCulture), relative));
+    }
+
+    // The entry whose move waits for Commit and that relative names: its key Q, its shareSource P or an alias.
+    private static Dictionary<string, object> FindShareMoveEntry(
+        Dictionary<string, Dictionary<string, object>> records,
+        string relative
+    )
+    {
+        string wanted = (relative ?? "").Replace('\\', '/');
+        Dictionary<string, object> entry;
+        // An entry keyed at relative owns that name: another entry's old name never shadows it.
+        if (records.TryGetValue(wanted, out entry))
+            return HasPendingShareMove(entry) ? entry : null;
+        return records.Values.FirstOrDefault(item =>
+            HasPendingShareMove(item) && (SamePath(MapField(item, "shareSource"), wanted) || HasAlias(item, wanted))
+        );
+    }
+
+    // Every move route calls this first. It uses the local evidence map only, never ResolveEvidencePath, so a moved
+    // file cannot take the local-intake branch for its '<Org> Complete' copy.
+    private Dictionary<string, object> TryLedgerEntry(string systemId, string relative)
+    {
+        return FindShareMoveEntry(ReadLocalEvidenceMap(systemId), relative);
+    }
+
+    // The one helper for every ledger change: queue, idempotent hit, chain (rekey) and cancel (move back to P). Local
+    // only: it reads and writes the local evidence map and never opens the system folder. Returns the file's logical
+    // path after the move. destination may be null only for an idempotent hit. sha256 is the expected hash H when the
+    // entry has no publishedSha256.
+    private string QueueShareMove(
+        string systemId,
+        string source,
+        string destination,
+        string action,
+        string bucket,
+        string sha256,
+        bool recordsNamedSource
+    )
+    {
+        if (!ShareMoveActions.Contains(action ?? "", StringComparer.Ordinal))
+            throw new InvalidDataException("The file move action is invalid.");
+        lock (RootLock(systemId))
+        {
+            string workspace = LocalWorkspaceRoot(systemId);
+            source = LedgerPath(workspace, source);
+            if (destination != null)
+                destination = LedgerPath(workspace, destination);
+            var records = ReadLocalEvidenceMap(systemId);
+            Dictionary<string, object> entry = FindShareMoveEntry(records, source);
+            if (entry != null)
+            {
+                string key = MapField(entry, "destination"),
+                    shareSource = MapField(entry, "shareSource");
+                bool sameAction = String.Equals(MapField(entry, "shareMoveAction"), action, StringComparison.Ordinal);
+                if ((sameAction && !SamePath(source, key)) || destination == null || SamePath(destination, key))
+                {
+                    if (destination == null && !sameAction)
+                        throw new InvalidDataException("The file move has no destination.");
+                    return key;
+                }
+                records.Remove(key);
+                if (SamePath(destination, shareSource))
+                {
+                    if (!IsMoveOnlyEntry(entry))
+                    {
+                        foreach (string field in ShareMoveFields)
+                            entry.Remove(field);
+                        SetAliases(entry, Aliases(entry).Where(alias => !SamePath(alias, shareSource)));
+                        entry["destination"] = shareSource;
+                        RequireFreeLedgerKey(records, shareSource);
+                        records[shareSource] = entry;
+                    }
+                    WriteLocalEvidenceMap(systemId, records);
+                    return shareSource;
+                }
+                RequireFreeLedgerKey(records, destination);
+                SetAliases(entry, Aliases(entry).Concat(new[] { key }).Where(alias => !SamePath(alias, destination)));
+                SetShareMoveAction(entry, action, bucket);
+                entry["destination"] = destination;
+                records[destination] = entry;
+                WriteLocalEvidenceMap(systemId, records);
+                return destination;
+            }
+            if (destination == null || SamePath(source, destination))
+                throw new InvalidDataException("The file move has no destination.");
+            string moveId = Guid.NewGuid().ToString("D");
+            Dictionary<string, object> committed;
+            if (records.TryGetValue(source, out committed))
+            {
+                if (Convert.ToBoolean(committed["pending"], CultureInfo.InvariantCulture))
+                    throw new InvalidDataException("A file waiting in the local copy moves locally, not at Commit.");
+                records.Remove(source);
+            }
+            else
+            {
+                string organization = source.Split('/')[1];
+                committed = new Dictionary<string, object>
+                {
+                    { "destination", source },
+                    {
+                        "localPath",
+                        "Organizations/"
+                            + organization
+                            + "/"
+                            + SafePart(organization, 80)
+                            + " Complete/.moves/"
+                            + moveId
+                    },
+                    { "pending", false },
+                    { "shareMoveOnly", true },
+                };
+                LedgerPath(workspace, Convert.ToString(committed["localPath"], CultureInfo.InvariantCulture));
+            }
+            string expected = MapField(committed, "publishedSha256");
+            if (!IsSha256(expected))
+                expected = sha256;
+            if (!IsSha256(expected))
+                throw new InvalidDataException("A file move needs the file's expected SHA-256.");
+            RequireFreeLedgerKey(records, destination);
+            if (IsMoveOnlyEntry(committed))
+                committed["sha256"] = expected.ToLowerInvariant();
+            committed["shareSource"] = source;
+            committed["shareMoveId"] = moveId;
+            committed["shareMoveSha256"] = expected.ToLowerInvariant();
+            committed["shareMoveRecordsNamedSource"] = recordsNamedSource;
+            SetShareMoveAction(committed, action, bucket);
+            SetAliases(
+                committed,
+                Aliases(committed).Concat(new[] { source }).Where(alias => !SamePath(alias, destination))
+            );
+            committed["destination"] = destination;
+            records[destination] = committed;
+            WriteLocalEvidenceMap(systemId, records);
+            return destination;
+        }
+    }
+
+    private static void SetShareMoveAction(Dictionary<string, object> entry, string action, string bucket)
+    {
+        entry["shareMoveAction"] = action;
+        entry["shareMoveRequestedUtc"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+        if (action == "archive" && !String.IsNullOrWhiteSpace(bucket))
+            entry["shareMoveBucket"] = bucket;
+        else
+            entry.Remove("shareMoveBucket");
+    }
+
+    private static IEnumerable<string> Aliases(Dictionary<string, object> entry)
+    {
+        return entry.ContainsKey("aliases")
+            ? ObjectArray(entry["aliases"]).Select(value => Convert.ToString(value, CultureInfo.InvariantCulture))
+            : new string[0];
+    }
+
+    private static void SetAliases(Dictionary<string, object> entry, IEnumerable<string> aliases)
+    {
+        object[] values = aliases
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(alias => alias, StringComparer.OrdinalIgnoreCase)
+            .Cast<object>()
+            .ToArray();
+        if (values.Length == 0)
+            entry.Remove("aliases");
+        else
+            entry["aliases"] = values;
+    }
+
+    private static void RequireFreeLedgerKey(Dictionary<string, Dictionary<string, object>> records, string key)
+    {
+        if (records.ContainsKey(key) || IsLedgerOccupied(records, key))
+            throw new InvalidDataException("Another file already has the name this move needs.");
+    }
+
+    // True when the ledger holds this name: the key of an entry with ledger fields (a waiting move's Q, a review entry),
+    // a waiting move's source P, or an old copy not yet removed.
+    private static bool IsLedgerOccupied(Dictionary<string, Dictionary<string, object>> records, string relative)
+    {
+        return records.Values.Any(item =>
+            (HasShareLedgerFields(item) && SamePath(MapField(item, "destination"), relative))
+            || (HasPendingShareMove(item) && SamePath(MapField(item, "shareSource"), relative))
+            || SamePath(MapField(item, "retireSource"), relative)
+        );
+    }
+
+    // Local count of waiting moves: the protected status record, or the map when the record does not know it.
+    private int PendingShareMoveCount(string systemId)
+    {
+        LocalWorkspaceState state = ReadLocalWorkspaceState(LocalWorkspaceRoot(systemId));
+        if (state != null && state.PendingEvidenceCount >= 0 && state.PendingMoveCount >= 0)
+            return state.PendingMoveCount;
+        return ReadLocalEvidenceMap(systemId).Values.Count(HasPendingShareMove);
+    }
+
+    // A Full Rescan reads the system folder, which still shows P, so it is refused when a run starts while moves wait.
+    // Old copies not yet removed and review entries never block it.
+    private void RefuseFullRescanWhileMovesWait(string systemId)
+    {
+        int waiting = PendingShareMoveCount(systemId);
+        if (waiting > 0)
+            throw new InvalidDataException(
+                "Commit the "
+                    + waiting.ToString(CultureInfo.InvariantCulture)
+                    + " waiting file move"
+                    + (waiting == 1 ? "" : "s")
+                    + " before a Full Rescan."
+            );
+    }
+
+    // Until a release applies the ledger at Commit (PR 8b), Commit refuses while any ledger entry exists.
+    private void RefuseCommitWithShareLedger(string systemId, LocalWorkspaceState state)
+    {
+        if (
+            state != null
+            && state.PendingEvidenceCount >= 0
+            && state.PendingMoveCount == 0
+            && state.MoveReviewCount == 0
+            && state.RetirePendingCount == 0
+        )
+            return;
+        var items = ReadLocalEvidenceMap(systemId).Values;
+        if (items.Any(HasPendingShareMove))
+            throw new InvalidDataException(
+                "File moves are waiting for Commit, but this release cannot apply them yet. Nothing was published."
+            );
+        // Review entries and old copies are not waiting moves, but only a newer release can handle them.
+        if (items.Any(HasShareLedgerFields))
+            throw new InvalidDataException(
+                "File moves left for review or old copies on the system folder need a newer release. Nothing was published."
+            );
+    }
+
+    // The waiting-move and review counts from the map itself, for a status record that does not know them (an older
+    // release wrote it). They stay as they are when the map cannot be read.
+    private void ResolveShareMoveCounts(string systemId, ref int pending, ref int review)
+    {
+        int waiting,
+            reviews,
+            retire;
+        try
+        {
+            CountShareMoves(ReadLocalEvidenceMap(systemId).Values, out waiting, out reviews, out retire);
+        }
+        catch (Exception)
+        {
+            return;
+        }
+        pending = waiting;
+        review = reviews;
+    }
+}

@@ -1229,7 +1229,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                                 UseShellExecute = true,
                             }
                         );
-                        response = "{\"opened\":true}";
+                        response = storage.EvidenceLocationResult(systemId, QueryValue(target, "path"));
                     }
                     else if (action == "archive" && parts[0] == "POST")
                         response = storage.ArchiveEvidence(
