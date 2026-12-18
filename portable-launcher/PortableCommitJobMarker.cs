@@ -55,12 +55,13 @@ internal sealed partial class PortableStorage
         public string HeartbeatUtc = "";
         public string Phase = "";
 
-        // The heartbeat time, or for an unreadable marker the file's last write time (now when that is not known).
-        public DateTime HeartbeatAtUtc;
+        // When the job last showed activity, from the heartbeat and the file's last write time; now when not known
+        // (PendingPublicationActivity in PortableCommitJobMarkerLease.cs). The stale rule and every age use it.
+        public DateTime ActivityAtUtc;
 
         public bool Stale(DateTime utcNow)
         {
-            return utcNow - HeartbeatAtUtc >= PendingPublicationStaleAfter;
+            return utcNow - ActivityAtUtc >= PendingPublicationStaleAfter;
         }
 
         public PendingPublicationMarker Copy()
@@ -107,7 +108,13 @@ internal sealed partial class PortableStorage
         {
             try
             {
-                return ParsePendingPublicationMarker(ReadPendingPublicationText(path));
+                PendingPublicationMarker marker = ParsePendingPublicationMarker(ReadPendingPublicationText(path));
+                marker.ActivityAtUtc = PendingPublicationActivity(
+                    CommitJobAuditTime(marker.HeartbeatUtc),
+                    path,
+                    DateTime.UtcNow
+                );
+                return marker;
             }
             catch (FileNotFoundException)
             {
@@ -127,17 +134,13 @@ internal sealed partial class PortableStorage
             if (attempt < 2)
                 Thread.Sleep(100);
         }
-        DateTime written = DateTime.UtcNow;
-        if (!unreachable)
-            try
-            {
-                // 1601 means the file is gone now or its folder did not answer: unknown and fresh, never stale.
-                DateTime lastWrite = File.GetLastWriteTimeUtc(path);
-                if (lastWrite.Year > 1601)
-                    written = lastWrite;
-            }
-            catch { }
-        return new PendingPublicationMarker { Readable = false, HeartbeatAtUtc = written };
+        // An unreadable marker's activity is its file time alone; a folder that did not answer is unknown and fresh.
+        DateTime utcNow = DateTime.UtcNow;
+        return new PendingPublicationMarker
+        {
+            Readable = false,
+            ActivityAtUtc = unreachable ? utcNow : PendingPublicationActivity(null, path, utcNow),
+        };
     }
 
     private static string ReadPendingPublicationText(string path)
@@ -191,7 +194,6 @@ internal sealed partial class PortableStorage
             throw new InvalidDataException("The pending-publication marker is invalid.");
         RequireCommitJobTime(marker.StartedUtc, "marker start time", true);
         RequireCommitJobTime(marker.HeartbeatUtc, "marker heartbeat", true);
-        marker.HeartbeatAtUtc = CommitJobAuditTime(marker.HeartbeatUtc);
         return marker;
     }
 
@@ -331,8 +333,9 @@ internal sealed partial class PortableStorage
 
     // One heartbeat, under the lease lock (never RootLock). It writes only while the marker is still registered for the
     // job (a clear that ran first unregistered it), this launcher holds the job's lease, the fence in the system folder
-    // still names it, and the marker on the share still names the job. False when the marker is no longer this
-    // launcher's to keep: the lease was released (tray Exit), or the marker is gone or names another job.
+    // still names it, and the marker on the share still names the job. A marker that cannot be read is written again:
+    // with the lease and the fence checked it can only be the job's own (MarkerCanOnlyBeJobs). False when the marker is
+    // no longer this launcher's to keep: the lease was released (tray Exit), or the marker is gone or names another job.
     private bool HeartbeatPendingPublication(string systemId, string jobId)
     {
         lock (LeaseLock(systemId))
@@ -351,8 +354,6 @@ internal sealed partial class PortableStorage
             PendingPublicationMarker current = ReadPendingPublicationMarker(systemId);
             if (current == null || current.Readable && current.JobId != jobId)
                 return false;
-            if (!current.Readable)
-                return true;
             if (BeforePendingPublicationHeartbeatWriteForTests != null)
                 BeforePendingPublicationHeartbeatWriteForTests(systemId);
             PendingPublicationMarker next;
@@ -412,10 +413,11 @@ internal sealed partial class PortableStorage
     }
 
     // Whether this launcher offers background Commit for the system (workspace-status and commit-start): the switch,
-    // and the version gate (D9) on the records file's minimumApplicationVersion. That is read from the protected local
-    // copy of the last records file this launcher read from or wrote to the system folder, as recorded when that copy
-    // was first read and checked (ReadLocalManifestCacheRecord), so the check makes no system-folder operation and does
-    // not parse the records again. Anything that cannot be read answers false: Commit then runs in the foreground.
+    // and the version gate (D9) on the records file's minimumApplicationVersion as the system folder stores it, before
+    // migration fills one in (a records file version 4 or older has none). That is recorded with the protected local
+    // copy of the last records file this launcher read from or wrote to the system folder (SaveLocalManifestCache), so
+    // the check makes no system-folder operation and does not parse the records again. Anything that cannot be read,
+    // and a copy saved without it, answers false: Commit then runs in the foreground.
     internal bool BackgroundCommitOffered(string systemId)
     {
         if (!BackgroundCommitEnabled)

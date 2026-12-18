@@ -8699,6 +8699,10 @@ internal static partial class PortableStorageTests
         RunCommitJobResumeAfterSleep(Path.GetDirectoryName(root));
         RunCommitJobUncResume(Path.GetDirectoryName(root));
         RunCommitJobOfflineFiles(Path.GetDirectoryName(root));
+        RunPendingPublicationClock(Path.GetDirectoryName(root));
+        RunPendingPublicationUnreadableWhileHeld(Path.GetDirectoryName(root));
+        RunExpireLeasesSkipsBusyLease(Path.GetDirectoryName(root));
+        RunPendingPublicationStaleAtFolderChoice(Path.GetDirectoryName(root));
         RunAuditNewestFileCheckpoint(Path.GetDirectoryName(root));
         RunPublicationCollisions(Path.GetDirectoryName(root));
         RunNewSaarsFolder(Path.GetDirectoryName(root));

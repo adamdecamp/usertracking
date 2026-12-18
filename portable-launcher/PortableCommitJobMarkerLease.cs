@@ -19,6 +19,7 @@ using System.Threading;
 //   entry when the job next runs and stops on the moved fence.
 // - stale (no activity for 7 days): does not block (D5: the stale rule frees the system). It is cleared, audited and
 //   noticed the same way, and the page is told whose pending Commit the operator took over (LeaseAcquireJson).
+//   Activity is not the job computer's clock alone (PendingPublicationActivity).
 // - the same operator on the same computer, with no pending local job for it: an orphan this operator left (its
 //   clear failed, or the job file is gone). It is cleared and audited.
 // A marker that cannot be read refuses as "try again"; a take-over (job "unreadable") clears it, and after 7 days by
@@ -308,6 +309,40 @@ internal sealed partial class PortableStorage
         )
             return PendingPublicationAction.SelfClear;
         return PendingPublicationAction.Refuse;
+    }
+
+    // A time this far ahead of this computer's clock is not used: a job computer or file server whose clock runs
+    // ahead, or a damaged time, must not keep a marker fresh.
+    internal static readonly TimeSpan PendingPublicationClockTolerance = TimeSpan.FromMinutes(10);
+
+    // When a marker's job last showed activity (D5's stale rule): the later of the heartbeat the job wrote (null for a
+    // marker that cannot be read) and the marker file's last write time, which the system folder's file server stamps
+    // on each rewrite. A job computer whose clock runs days behind therefore cannot make a fresh marker look stale, and
+    // a marker counts as stale only when both are 7 days old. A time ahead of this computer's clock is not used, so
+    // neither can keep a marker fresh for good. A file time that is not known (the file is gone now, 1601, or the read
+    // failed) makes the marker fresh: unknown never counts as stale.
+    private static DateTime PendingPublicationActivity(DateTime? heartbeatUtc, string path, DateTime utcNow)
+    {
+        DateTime written;
+        try
+        {
+            written = File.GetLastWriteTimeUtc(path);
+        }
+        catch
+        {
+            return utcNow;
+        }
+        if (written.Year <= 1601)
+            return utcNow;
+        DateTime latest = utcNow + PendingPublicationClockTolerance;
+        DateTime? activity = written <= latest ? written : (DateTime?)null;
+        if (
+            heartbeatUtc.HasValue
+            && heartbeatUtc.Value <= latest
+            && (!activity.HasValue || heartbeatUtc.Value > activity.Value)
+        )
+            activity = heartbeatUtc.Value;
+        return activity ?? utcNow;
     }
 
     // True when this computer's job file names the job and the job has not ended, or when the job file cannot be read

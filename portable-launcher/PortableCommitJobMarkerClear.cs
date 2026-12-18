@@ -9,21 +9,28 @@ using System.Threading;
 // ever deleted: after a take-over the marker on the share may be another operator's.
 internal sealed partial class PortableStorage
 {
-    // Clears the job's marker, under the lease lock so no heartbeat runs in between: only a readable marker that names
-    // the job is deleted, and a marker of another job is left alone. Throws, so S5 pauses and runs again until the
-    // marker is certainly gone, when the delete fails and when the marker cannot be read or the system folder does not
-    // answer (it may be the job's); the heartbeat then keeps the marker fresh until a clear succeeds. Once the marker
-    // is gone, or names another job, the heartbeat stops. True when it deleted a marker.
+    // Clears the job's marker, under the lease lock so no heartbeat runs in between: a readable marker that names the
+    // job is deleted, and a marker of another job is left alone. A marker that cannot be read is deleted only while
+    // this launcher holds the job's lease and the fence still names it (MarkerCanOnlyBeJobs); otherwise it may be
+    // another job's, so this throws and S5 pauses and runs again, as it does when the delete fails or the system
+    // folder does not answer; the heartbeat keeps the marker fresh meanwhile. Once the marker is gone, or names another
+    // job, the heartbeat stops. True when it deleted a marker.
     internal bool ClearPendingPublicationMarker(string systemId, string jobId)
     {
         lock (LeaseLock(systemId))
         {
             PendingPublicationMarker marker = ReadPendingPublicationMarker(systemId);
-            if (marker != null && !marker.Readable)
+            bool ours =
+                marker != null
+                && (
+                    marker.Readable
+                        ? String.Equals(marker.JobId, jobId, StringComparison.Ordinal)
+                        : MarkerCanOnlyBeJobs(systemId, jobId)
+                );
+            if (marker != null && !marker.Readable && !ours)
                 throw new IOException(
                     "The Commit pending marker in the system folder could not be read; clearing it is retried."
                 );
-            bool ours = marker != null && String.Equals(marker.JobId, jobId, StringComparison.Ordinal);
             if (ours)
             {
                 string path = PendingPublicationPath(systemId);
@@ -33,6 +40,20 @@ internal sealed partial class PortableStorage
             StopPendingPublicationHeartbeat(systemId, jobId);
             return ours;
         }
+    }
+
+    // Call under the lease lock. True while this launcher holds the job's lease (the lock file is open with
+    // FileShare.None) and the fence in the system folder still names it. No launcher that honours the marker can then
+    // have written one since the job took its lease, and the job's acquire found no marker of another job, so any
+    // marker on the share, even one that cannot be read (a write cut off by a network drop), is the job's own.
+    private bool MarkerCanOnlyBeJobs(string systemId, string jobId)
+    {
+        HeldLease held;
+        lock (mapGate)
+            heldLeases.TryGetValue(systemId, out held);
+        return held != null
+            && String.Equals(held.SessionId, jobId, StringComparison.Ordinal)
+            && LeaseFenceCurrent(systemId, held);
     }
 
     // S5: the job's marker is cleared (throws while that fails), and any take-over notice left for it is removed.

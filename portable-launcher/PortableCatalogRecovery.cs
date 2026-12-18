@@ -270,12 +270,17 @@ internal sealed partial class PortableStorage
             byte[] bytes = ReadAllBytesWithRetry(source, ManifestLimit);
             if (!String.Equals(Sha256Bytes(bytes), previous.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The previous catalog failed its SHA-256 integrity check.");
-            Dictionary<string, object> logical = ReadDatabaseManifest(root, Encoding.UTF8.GetString(bytes));
+            string storedMinimum;
+            Dictionary<string, object> logical = ReadDatabaseManifest(
+                root,
+                Encoding.UTF8.GetString(bytes),
+                out storedMinimum
+            );
             string manifest = SystemFile(root, ManifestFilename);
             AtomicWrite(manifest, bytes);
             WriteManifestChecksum(manifest, previous.Sha256);
             CommitCatalogRecoveryHeads(root, bytes, previous.Sha256, current);
-            SaveLocalManifestCache(root, json.Serialize(logical), previous.Sha256);
+            SaveLocalManifestCache(root, json.Serialize(logical), previous.Sha256, storedMinimum);
             return json.Serialize(
                 new Dictionary<string, object>
                 {

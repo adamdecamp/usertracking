@@ -42,7 +42,8 @@ import {
   type LauncherControlResponse,
   type LeaseAcquireResponse
 } from './infrastructure/portable-contracts';
-import {pendingPublicationRefusal} from './application/pending-publication';
+import {pendingPublicationRefusal, staleTakeOverNotice} from './application/pending-publication';
+import {notify} from './components/NotificationCenter';
 import {auditEntryParts} from './application/audit-entry';
 import {leaseRenewedRecently} from './application/lease-renewal';
 import {
@@ -269,6 +270,14 @@ export async function writeLease(root: FileSystemDirectoryHandle, lease: Session
   await writer.write(JSON.stringify(lease, null, 2));
   await writer.close();
 }
+/**
+ * Background Commit, BG-5: the launcher reports a stale pending Commit's marker that this session's acquire cleared
+ * without asking (no activity for 7 days) once, with the next lease-acquire answer, even when the folder choice made
+ * the acquire. Every acquire answer passes here, so no caller can drop that one report.
+ */
+function reportStaleTakeOver(result: LeaseAcquireResponse) {
+  if (result.takenOver) notify(staleTakeOverNotice(result.takenOver), 'warning', 'Stale Pending Commit Taken Over');
+}
 export async function acquireLease(root: StorageRoot, sessionId: string): Promise<LeaseAcquireResponse> {
   if (isPortableRoot(root)) {
     const started = Date.now(),
@@ -277,6 +286,7 @@ export async function acquireLease(root: StorageRoot, sessionId: string): Promis
       }),
       result = await decodeJsonResponse(response, 'Lease acquisition', decodeLeaseAcquireResponse);
     if (result.acquired) leaseConfirmedAt.set(`${root.systemId}\u0000${sessionId}`, started);
+    reportStaleTakeOver(result);
     return result;
   }
   const current = await readLease(root),
@@ -309,6 +319,7 @@ export async function takeOverPendingPublication(
     ),
     result = await decodeJsonResponse(response, 'Lease acquisition', decodeLeaseAcquireResponse);
   if (result.acquired) leaseConfirmedAt.set(`${root.systemId}\u0000${sessionId}`, started);
+  reportStaleTakeOver(result);
   return result;
 }
 /** The Read-Only banner's read of the marker (GET pending-publication). */
