@@ -93,6 +93,43 @@ internal static partial class PortableStorageTests
         return map.Values.Count(item => item.ContainsKey("shareSource"));
     }
 
+    // Writes the map with one entry changed, reads it back and restores it. Returns the read's refusal, or null.
+    private static string MapEntryRejection(
+        PortableStorage storage,
+        string systemId,
+        string key,
+        Action<Dictionary<string, object>> change
+    )
+    {
+        string mapPath = EvidenceMapPath(storage, systemId),
+            mapText =
+                (string)InvokePrivate(
+                    storage,
+                    "ReadProtectedLocalJson",
+                    mapPath,
+                    "workspace-evidence",
+                    100L * 1024 * 1024
+                );
+        var map = MoveLedgerMap(storage, systemId);
+        change(map[key]);
+        InvokePrivate(storage, "WriteLocalEvidenceMap", systemId, map);
+        string failure = RefusalMessage(() => MoveLedgerMap(storage, systemId));
+        InvokePrivate(storage, "WriteProtectedLocalJson", mapPath, "workspace-evidence", mapText);
+        InvokePrivate(storage, "WriteLocalEvidenceMap", systemId, MoveLedgerMap(storage, systemId));
+        return failure;
+    }
+
+    private static Dictionary<string, object> MoveReview(string intended, string action, string reason, string atUtc)
+    {
+        return new Dictionary<string, object>
+        {
+            { "intended", intended },
+            { "action", action },
+            { "reason", reason },
+            { "atUtc", atUtc },
+        };
+    }
+
     private static int WaitingMoveStatus(PortableStorage storage, string systemId, out bool evidenceWorkPending)
     {
         Dictionary<string, object> status = Decode(
@@ -227,6 +264,30 @@ internal static partial class PortableStorageTests
                 "The local status reports the waiting move as evidence work."
             );
 
+            // Routes that cannot queue a move yet refuse a file whose move waits, on Q and on P, and change nothing.
+            const string waitingRefusal =
+                "InvalidDataException: This file moves at the next Commit. Commit first, then change it again.";
+            string otherName = "Sample_Pat_Other_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf.zip",
+                entryBefore = Json.Serialize(MoveLedgerMap(storage, systemId)[archived]);
+            string[] waitingRefusals = new[] { archived, source }
+                .SelectMany(target =>
+                    new[]
+                    {
+                        RefusalMessage(() => storage.NormalizeEvidenceFilename(systemId, target, otherName)),
+                        RefusalMessage(() => storage.MoveEvidenceToRework(systemId, target)),
+                        RefusalMessage(() =>
+                            storage.RelabelUserEvidence(systemId, target, "GOV", "DoD Cyber Cert", otherName)
+                        ),
+                    }
+                )
+                .ToArray();
+            Assert(
+                waitingRefusals.All(message => message == waitingRefusal)
+                    && File.ReadAllBytes(sharedSource).SequenceEqual(committed)
+                    && Json.Serialize(MoveLedgerMap(storage, systemId)[archived]) == entryBefore,
+                "Normalize, Rework and Relabel refuse a file whose move waits: " + String.Join(" | ", waitingRefusals)
+            );
+
             // A Full Rescan is refused when a run starts; locations?full=1 inside a run is not.
             const string refusal = "InvalidDataException: Commit the 1 waiting file move before a Full Rescan.";
             string[] refusals =
@@ -242,6 +303,136 @@ internal static partial class PortableStorageTests
             );
             failure = RefusalMessage(() => storage.ListEvidenceLocations(systemId, null, true));
             Assert(failure == null, "Listing the system folder inside a Full Rescan run is not refused: " + failure);
+
+            // A status record without the move counts (an older release saved records next to this map) does not
+            // hide the waiting move: the count is read from the map.
+            string statePath = (string)InvokePrivate(
+                storage,
+                "LocalWorkspaceStatePath",
+                storage.LocalWorkspacePath(systemId)
+            );
+            Dictionary<string, object> stateRecord = Decode(
+                (string)InvokePrivate(storage, "ReadProtectedLocalJson", statePath, "workspace-state", 1024L * 1024)
+            );
+            foreach (string field in new[] { "pendingMoveCount", "moveReviewCount", "retirePendingCount" })
+                stateRecord.Remove(field);
+            InvokePrivate(
+                storage,
+                "WriteProtectedLocalJson",
+                statePath,
+                "workspace-state",
+                Json.Serialize(stateRecord)
+            );
+            int countFromMap = WaitingMoveStatus(storage, systemId, out workPending);
+            Assert(
+                countFromMap == 1
+                    && workPending
+                    && (int)InvokePrivate(storage, "PendingShareMoveCount", systemId) == 1
+                    && RefusalMessage(() => storage.ProcessReworkRetention(systemId, "ledger-rules", true)) == refusal,
+                "A status record without move counts still reports the move and refuses a Full Rescan."
+            );
+            InvokePrivate(storage, "WriteLocalEvidenceMap", systemId, MoveLedgerMap(storage, systemId));
+
+            // Map validation: every malformed ledger field is an invalid map, never a FormatException.
+            string now = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+            var rejections = new Dictionary<string, string>
+            {
+                {
+                    "bucket on a relabel",
+                    MapEntryRejection(storage, systemId, archived, e => e["shareMoveAction"] = "relabel")
+                },
+                {
+                    "unknown bucket",
+                    MapEntryRejection(storage, systemId, archived, e => e["shareMoveBucket"] = "Elsewhere")
+                },
+                {
+                    "bad request time",
+                    MapEntryRejection(storage, systemId, archived, e => e["shareMoveRequestedUtc"] = "soon")
+                },
+                {
+                    "fields without source",
+                    MapEntryRejection(storage, systemId, archived, e => e.Remove("shareSource"))
+                },
+                {
+                    "source equals key",
+                    MapEntryRejection(storage, systemId, archived, e => e["shareSource"] = archived)
+                },
+                {
+                    "text flag",
+                    MapEntryRejection(storage, systemId, archived, e => e["shareMoveRecordsNamedSource"] = "yes")
+                },
+                {
+                    "text move-only flag",
+                    MapEntryRejection(storage, systemId, archived, e => e["shareMoveOnly"] = "maybe")
+                },
+                {
+                    "text attempts",
+                    MapEntryRejection(
+                        storage,
+                        systemId,
+                        archived,
+                        e =>
+                        {
+                            e["retireSource"] = source + ".old.zip";
+                            e["retireAttempts"] = "two";
+                        }
+                    )
+                },
+                {
+                    "attempts without old copy",
+                    MapEntryRejection(storage, systemId, archived, e => e["retireAttempts"] = 1)
+                },
+                {
+                    "review action",
+                    MapEntryRejection(
+                        storage,
+                        systemId,
+                        archived,
+                        e => e["shareMoveReview"] = MoveReview(source, "delete", "missing on the system folder", now)
+                    )
+                },
+                {
+                    "review reason length",
+                    MapEntryRejection(
+                        storage,
+                        systemId,
+                        archived,
+                        e => e["shareMoveReview"] = MoveReview(source, "archive", new string('r', 501), now)
+                    )
+                },
+                {
+                    "review time",
+                    MapEntryRejection(
+                        storage,
+                        systemId,
+                        archived,
+                        e =>
+                            e["shareMoveReview"] = MoveReview(
+                                source,
+                                "archive",
+                                "missing on the system folder",
+                                "later"
+                            )
+                    )
+                },
+            };
+            string[] accepted = rejections
+                .Where(pair =>
+                    pair.Value == null || !pair.Value.StartsWith("InvalidDataException: A local evidence-map")
+                )
+                .Select(pair => pair.Key + ": " + (pair.Value ?? "accepted"))
+                .ToArray();
+            Assert(
+                accepted.Length == 0,
+                "Malformed ledger fields are refused as an invalid map: " + String.Join(" | ", accepted)
+            );
+            failure = MapEntryRejection(
+                storage,
+                systemId,
+                archived,
+                e => e["shareMoveReview"] = MoveReview(source, "old-copy-left", "old copy left in place", now)
+            );
+            Assert(failure == null, "A well-formed review entry is accepted: " + failure);
 
             // Commit: this release cannot apply moves, so it refuses before anything is saved or published.
             failure = RefusalMessage(() => storage.PublishWorkspace(systemId, ChangedEvidenceRequest(artifact)));
@@ -285,6 +476,55 @@ internal static partial class PortableStorageTests
             failure = lockedRead(source);
             Assert(failure == null, "After the cancel, P reads its committed local copy again: " + failure);
 
+            // A write route on an old name of a committed Document never gets its local copy: archived is still an
+            // alias of the entry at P, and the Complete copy exists.
+            failure = RefusalMessage(() => storage.EvidenceLocation(systemId, archived));
+            Assert(
+                Strings(MoveLedgerMap(storage, systemId)[source]["aliases"]).Contains(archived)
+                    && File.Exists(completeZip)
+                    && failure != null
+                    && failure.StartsWith("FileNotFoundException"),
+                "Write resolution of a committed alias does not return the local copy: " + (failure ?? "resolved")
+            );
+
+            // With every other kind of evidence work clear, one waiting move alone is evidence work.
+            object review = InvokePrivate(
+                storage,
+                "BeginLocalWorkspaceReview",
+                systemId,
+                storage.LocalWorkspacePath(systemId)
+            );
+            InvokePrivate(storage, "CompleteLocalWorkspaceReview", review);
+            int noMove = WaitingMoveStatus(storage, systemId, out workPending);
+            bool pendingWithoutMove = workPending;
+            QueueMove(storage, systemId, source, archived, "archive", today, null, true);
+            int oneMove = WaitingMoveStatus(storage, systemId, out workPending);
+            bool pendingWithMove = workPending;
+            QueueMove(storage, systemId, archived, source, "archive", null, null, true);
+            int cancelled = WaitingMoveStatus(storage, systemId, out workPending);
+            Assert(
+                noMove == 0 && !pendingWithoutMove && oneMove == 1 && pendingWithMove && cancelled == 0 && !workPending,
+                "A waiting move alone makes evidence work pending, and its cancel clears it."
+            );
+
+            // The Organize route moves a file back to P's folder: the move is cancelled, not a clash with itself.
+            string organizedAway = "Organizations/GOV/GOV User Agreement/" + name + ".zip";
+            QueueMove(storage, systemId, source, organizedAway, "organize", null, null, true);
+            Dictionary<string, object> organizedBack = Decode(
+                storage.OrganizeEvidence(systemId, organizedAway, "DoD Cyber Cert")
+            );
+            map = MoveLedgerMap(storage, systemId);
+            Assert(
+                (string)organizedBack["organized"] == source
+                    && Equals(organizedBack["cancelled"], true)
+                    && !organizedBack.ContainsKey("collision")
+                    && LedgerCount(map) == 0
+                    && map.ContainsKey(source)
+                    && !map.ContainsKey(organizedAway)
+                    && !map[source].ContainsKey("shareSource"),
+                "Organize back to P's folder cancels the move: " + Json.Serialize(organizedBack)
+            );
+
             // A newer map version is refused, as an older launcher refuses version 2.
             string mapPath = EvidenceMapPath(storage, systemId),
                 mapText =
@@ -320,6 +560,12 @@ internal static partial class PortableStorageTests
                     && EvidenceMapVersion(storage, systemId) == 2
                     && RefusalMessage(() => storage.ProcessReworkRetention(systemId, "ledger-rules", true)) == null,
                 "An old copy waiting to be removed is not counted as a waiting move and does not block a Full Rescan."
+            );
+            failure = RefusalMessage(() => storage.PublishWorkspace(systemId, ChangedEvidenceRequest()));
+            Assert(
+                failure
+                    == "InvalidDataException: File moves left for review or old copies on the system folder need a newer release. Nothing was published.",
+                "A Commit refused only for an old copy does not report waiting moves: " + failure
             );
             map = MoveLedgerMap(storage, systemId);
             map[source].Remove("retireSource");
@@ -387,9 +633,8 @@ internal static partial class PortableStorageTests
             string looseName = "Sample_Lee_(GOV)_DoD_Cyber_Cert_04JAN2026.pdf.zip",
                 loose = "Organizations/GOV/" + looseName,
                 organized = "Organizations/GOV/GOV DoD Cyber Cert/" + looseName,
-                archiveName = "Organizations/GOV/GOV Archive/" + today + "/" + looseName,
-                nextArchiveName =
-                    "Organizations/GOV/GOV Archive/" + today + "/Sample_Lee_(GOV)_DoD_Cyber_Cert_04JAN2026_1.pdf.zip";
+                day = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                archiveName = "Organizations/GOV/GOV Archive/" + day + "/" + looseName;
             QueueMove(storage, systemId, loose, organized, "organize", null, new string('c', 64), true);
             QueueMove(
                 storage,
@@ -410,6 +655,14 @@ internal static partial class PortableStorageTests
                 archiveOld = Decode(storage.ArchiveEvidence(systemId, loose));
             touches = ShareTouchProbe.Stop(shared);
             map = MoveLedgerMap(storage, systemId);
+            // The route works out its own date bucket. Past midnight UTC the held name is a day behind, so no _N.
+            string routeArchived = (string)archiveKey["archived"],
+                bucketDay = map.ContainsKey(routeArchived) ? (string)map[routeArchived]["shareMoveBucket"] : day,
+                nextArchiveName =
+                    "Organizations/GOV/GOV Archive/"
+                    + bucketDay
+                    + "/"
+                    + (bucketDay == day ? "Sample_Lee_(GOV)_DoD_Cyber_Cert_04JAN2026_1.pdf.zip" : looseName);
             Assert(
                 (string)organizeKey["organized"] == organized
                     && Equals(organizeKey["alreadyCompleted"], true)
@@ -467,6 +720,72 @@ internal static partial class PortableStorageTests
                 "A pending local file reads with the lease held in memory, never the fence: "
                     + String.Join(", ", touches)
             );
+
+            // A waiting move's destination Q is taken too: a local Organize or Normalize to Q reports a collision, the
+            // ledger entry stays, and a local registration at a ledger name is refused.
+            string waitingName = "Sample_Joe_(GOV)_DoD_Cyber_Cert_08JAN2026.pdf",
+                waitingSource = "Organizations/GOV/GOV SAAR/" + waitingName,
+                waitingKey = "Organizations/GOV/GOV DoD Cyber Cert/" + waitingName;
+            QueueMove(storage, systemId, waitingSource, waitingKey, "organize", null, new string('f', 64), true);
+            string ledgerBefore = Json.Serialize(MoveLedgerMap(storage, systemId)[waitingKey]);
+            File.WriteAllBytes(Path.Combine(organizationRoot, waitingName), TaggedPdf("waiting destination"));
+            Dictionary<string, object> organizeToQ = Decode(
+                    storage.OrganizeEvidence(systemId, "Organizations/GOV/" + waitingName, "DoD Cyber Cert")
+                ),
+                normalizeToQ = Decode(storage.NormalizeEvidenceFilename(systemId, pendingPath, waitingName));
+            failure = RefusalMessage(() =>
+                InvokePrivate(
+                    storage,
+                    "RegisterLocalEvidenceInMap",
+                    MoveLedgerMap(storage, systemId),
+                    storage.LocalWorkspacePath(systemId),
+                    Path.Combine(organizationRoot, waitingName),
+                    waitingSource,
+                    null,
+                    new string('a', 64)
+                )
+            );
+            map = MoveLedgerMap(storage, systemId);
+            Assert(
+                Equals(organizeToQ["collision"], true)
+                    && (string)organizeToQ["existing"] == waitingKey
+                    && Equals(normalizeToQ["collision"], true)
+                    && (string)normalizeToQ["existing"] == waitingKey
+                    && failure == "InvalidDataException: Another file already has the name this file needs."
+                    && Json.Serialize(map[waitingKey]) == ledgerBefore
+                    && File.Exists(Path.Combine(organizationRoot, waitingName))
+                    && storage.ReadRelativeFile(systemId, pendingPath).SequenceEqual(pendingBytes),
+                "A waiting move's Q is occupied for local files: "
+                    + Json.Serialize(organizeToQ)
+                    + " "
+                    + Json.Serialize(normalizeToQ)
+                    + " "
+                    + failure
+            );
+
+            // An entry keyed at a name owns it: a pending file at a waiting move's old name P is not routed to the move.
+            byte[] shadowBytes = TaggedPdf("pending file at P");
+            File.WriteAllBytes(Path.Combine(organizationRoot, "Sample_Shadow.pdf"), shadowBytes);
+            map[waitingSource] = new Dictionary<string, object>
+            {
+                { "destination", waitingSource },
+                { "localPath", "Organizations/GOV/Sample_Shadow.pdf" },
+                { "sha256", Sha256(shadowBytes) },
+                { "pending", true },
+            };
+            InvokePrivate(storage, "WriteLocalEvidenceMap", systemId, map);
+            byte[] shadowRead = null;
+            failure = RefusalMessage(() => shadowRead = storage.ReadRelativeFile(systemId, waitingSource));
+            bool shadowMoves = Decode(storage.EvidenceLocationResult(systemId, waitingSource))
+                .ContainsKey("movesAtCommit");
+            map = MoveLedgerMap(storage, systemId);
+            map.Remove(waitingSource);
+            InvokePrivate(storage, "WriteLocalEvidenceMap", systemId, map);
+            Assert(
+                failure == null && shadowRead.SequenceEqual(shadowBytes) && !shadowMoves,
+                "A pending entry at P reads its own file, not the moved Document: " + failure
+            );
+            QueueMove(storage, systemId, waitingKey, waitingSource, "organize", null, null, true);
 
             // Read-Only (no lease held here): never the local copy.
             QueueMove(storage, systemId, source, archived, "archive", today, null, true);

@@ -104,11 +104,12 @@ internal sealed partial class PortableStorage
         return state;
     }
 
-    // A count from the protected status record: 0 when absent, -1 when unreadable or out of range.
+    // A count from the protected status record: -1 (not known) when absent, unreadable or out of range. A record
+    // without the count can come from an older release saving records next to a version-2 map, so absent is never 0.
     private static int StateCount(Dictionary<string, object> value, string key)
     {
         if (!value.ContainsKey(key))
-            return 0;
+            return -1;
         try
         {
             int count = Convert.ToInt32(value[key], CultureInfo.InvariantCulture);
@@ -118,60 +119,6 @@ internal sealed partial class PortableStorage
         {
             return -1;
         }
-    }
-
-    private static string LedgerPath(string root, string value)
-    {
-        string path = (value ?? "").Replace('\\', '/');
-        if (!path.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("A local evidence-map move path is invalid.");
-        SafeRelativePath(root, path);
-        return path;
-    }
-
-    // Checks and normalizes the ledger fields of one entry as ReadLocalEvidenceMap reads it. root is the local copy.
-    private static void ValidateShareMoveFields(string root, Dictionary<string, object> item, bool pending)
-    {
-        string source = MapField(item, "shareSource"),
-            retire = MapField(item, "retireSource");
-        Guid moveId;
-        if (source != null)
-        {
-            if (
-                pending
-                || !IsSha256(MapField(item, "shareMoveSha256"))
-                || !ShareMoveActions.Contains(MapField(item, "shareMoveAction"), StringComparer.Ordinal)
-                || !Guid.TryParse(MapField(item, "shareMoveId"), out moveId)
-            )
-                throw new InvalidDataException("A local evidence-map file move is invalid.");
-            item["shareSource"] = LedgerPath(root, source);
-        }
-        if (retire != null)
-        {
-            int attempts = item.ContainsKey("retireAttempts")
-                ? Convert.ToInt32(item["retireAttempts"], CultureInfo.InvariantCulture)
-                : 0;
-            if (pending || attempts < 0 || attempts > 5)
-                throw new InvalidDataException("A local evidence-map old copy is invalid.");
-            item["retireSource"] = LedgerPath(root, retire);
-        }
-        if (item.ContainsKey("shareMoveReview"))
-        {
-            Dictionary<string, object> review = ObjectDictionary(item["shareMoveReview"]);
-            if (pending || String.IsNullOrWhiteSpace(MapField(review, "reason")))
-                throw new InvalidDataException("A local evidence-map file move review is invalid.");
-            review["intended"] = LedgerPath(root, MapField(review, "intended"));
-            item["shareMoveReview"] = review;
-        }
-        if (
-            IsMoveOnlyEntry(item)
-            && (
-                pending
-                || item.ContainsKey("publishedSha256")
-                || (source == null && !item.ContainsKey("shareMoveReview"))
-            )
-        )
-            throw new InvalidDataException("A local evidence-map move-only entry is invalid.");
     }
 
     private static bool HasAlias(Dictionary<string, object> item, string relative)
@@ -189,8 +136,9 @@ internal sealed partial class PortableStorage
     {
         string wanted = (relative ?? "").Replace('\\', '/');
         Dictionary<string, object> entry;
-        if (records.TryGetValue(wanted, out entry) && HasPendingShareMove(entry))
-            return entry;
+        // An entry keyed at relative owns that name: another entry's old name never shadows it.
+        if (records.TryGetValue(wanted, out entry))
+            return HasPendingShareMove(entry) ? entry : null;
         return records.Values.FirstOrDefault(item =>
             HasPendingShareMove(item) && (SamePath(MapField(item, "shareSource"), wanted) || HasAlias(item, wanted))
         );
@@ -351,11 +299,13 @@ internal sealed partial class PortableStorage
             throw new InvalidDataException("Another file already has the name this move needs.");
     }
 
-    // True when a waiting move, or an old copy not yet removed, holds this name on the system folder.
+    // True when the ledger holds this name: the key of an entry with ledger fields (a waiting move's Q, a review entry),
+    // a waiting move's source P, or an old copy not yet removed.
     private static bool IsLedgerOccupied(Dictionary<string, Dictionary<string, object>> records, string relative)
     {
         return records.Values.Any(item =>
-            (HasPendingShareMove(item) && SamePath(MapField(item, "shareSource"), relative))
+            (HasShareLedgerFields(item) && SamePath(MapField(item, "destination"), relative))
+            || (HasPendingShareMove(item) && SamePath(MapField(item, "shareSource"), relative))
             || SamePath(MapField(item, "retireSource"), relative)
         );
     }
@@ -395,9 +345,34 @@ internal sealed partial class PortableStorage
             && state.RetirePendingCount == 0
         )
             return;
-        if (ReadLocalEvidenceMap(systemId).Values.Any(HasShareLedgerFields))
+        var items = ReadLocalEvidenceMap(systemId).Values;
+        if (items.Any(HasPendingShareMove))
             throw new InvalidDataException(
                 "File moves are waiting for Commit, but this release cannot apply them yet. Nothing was published."
             );
+        // Review entries and old copies are not waiting moves, but only a newer release can handle them.
+        if (items.Any(HasShareLedgerFields))
+            throw new InvalidDataException(
+                "File moves left for review or old copies on the system folder need a newer release. Nothing was published."
+            );
+    }
+
+    // The waiting-move and review counts from the map itself, for a status record that does not know them (an older
+    // release wrote it). They stay as they are when the map cannot be read.
+    private void ResolveShareMoveCounts(string systemId, ref int pending, ref int review)
+    {
+        int waiting,
+            reviews,
+            retire;
+        try
+        {
+            CountShareMoves(ReadLocalEvidenceMap(systemId).Values, out waiting, out reviews, out retire);
+        }
+        catch (Exception)
+        {
+            return;
+        }
+        pending = waiting;
+        review = reviews;
     }
 }

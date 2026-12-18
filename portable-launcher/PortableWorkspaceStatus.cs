@@ -40,8 +40,8 @@ internal sealed partial class PortableStorage
 
         // Move-ledger counts (PortableShareMoves.cs), written with the evidence map. -1: not known.
         public int PendingMoveCount = -1;
-        public int MoveReviewCount;
-        public int RetirePendingCount;
+        public int MoveReviewCount = -1;
+        public int RetirePendingCount = -1;
         public bool Dirty;
         public string PulledAtUtc;
         public string SavedAtUtc;
@@ -82,7 +82,11 @@ internal sealed partial class PortableStorage
                     || state.Dirty
                     || !String.Equals(state.DatabaseStateHash, requestedStateHash, StringComparison.OrdinalIgnoreCase);
             int pendingEvidenceCount = metadataCurrent ? state.PendingEvidenceCount : 0,
-                pendingMoveCount = metadataCurrent ? state.PendingMoveCount : 0;
+                pendingMoveCount = metadataCurrent ? state.PendingMoveCount : 0,
+                moveReviewCount = metadataCurrent ? state.MoveReviewCount : 0;
+            // A status record that does not know the move counts (an older release saved it): count the map.
+            if (pendingMoveCount < 0 || moveReviewCount < 0)
+                ResolveShareMoveCounts(systemId, ref pendingMoveCount, ref moveReviewCount);
             bool evidenceWorkPending =
                 !metadataCurrent
                 || pendingEvidenceCount > 0
@@ -105,7 +109,7 @@ internal sealed partial class PortableStorage
                     { "pendingEvidenceCount", pendingEvidenceCount },
                     // File moves waiting for Commit (-1: not known) and moves left for review at a Commit.
                     { "pendingMoveCount", pendingMoveCount },
-                    { "moveReviewCount", metadataCurrent ? state.MoveReviewCount : 0 },
+                    { "moveReviewCount", moveReviewCount },
                     { "interruptedRecovery", interruptedRecovery },
                     { "evidenceWorkPending", evidenceWorkPending },
                     { "pendingFileCount", pendingFileCount },
@@ -197,10 +201,10 @@ internal sealed partial class PortableStorage
                 BaseSharedSha256 = baseHash.ToLowerInvariant(),
                 DatabaseStateHash = databaseStateHash.ToLowerInvariant(),
                 PendingEvidenceCount = pendingEvidenceCount,
-                // A record without counts comes from a release before the move ledger, which cannot queue moves.
+                // Not known (-1) when absent: an older release can save records next to a map with waiting moves.
                 PendingMoveCount = StateCount(value, "pendingMoveCount"),
-                MoveReviewCount = Math.Max(0, StateCount(value, "moveReviewCount")),
-                RetirePendingCount = Math.Max(0, StateCount(value, "retirePendingCount")),
+                MoveReviewCount = StateCount(value, "moveReviewCount"),
+                RetirePendingCount = StateCount(value, "retirePendingCount"),
                 Dirty = value.ContainsKey("dirty") && Convert.ToBoolean(value["dirty"], CultureInfo.InvariantCulture),
                 PulledAtUtc = value.ContainsKey("pulledAtUtc")
                     ? Convert.ToString(value["pulledAtUtc"], CultureInfo.InvariantCulture)

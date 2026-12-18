@@ -9,17 +9,29 @@ using System.Linq;
 // waits for Commit. Queueing and the name checks never open the system folder.
 internal sealed partial class PortableStorage
 {
-    // Systems mapped with Map alone, with no lease (only MapForFullSession calls Map, after its lease is taken, so in
-    // the launcher this set stays empty; tests use it). Guarded by mapGate.
+#if RAPTOR_E2E
+    // Tests only: systems mapped with Map alone, with no lease. Only MapForFullSession calls Map in the launcher, after
+    // its lease is taken, and release builds keep no such set. Guarded by mapGate.
     private readonly HashSet<string> leaseFreeMappings = new HashSet<string>(StringComparer.Ordinal);
+#endif
 
-    // Called by Map under mapGate.
+    // Called by Map under mapGate. Does nothing in a release build.
     private void NoteLeaseFreeMapping(string systemId)
     {
+#if RAPTOR_E2E
         if (heldLeases.ContainsKey(systemId))
             leaseFreeMappings.Remove(systemId);
         else
             leaseFreeMappings.Add(systemId);
+#endif
+    }
+
+    // Called by MapReadOnly under mapGate. Does nothing in a release build.
+    private void ForgetLeaseFreeMapping(string systemId)
+    {
+#if RAPTOR_E2E
+        leaseFreeMappings.Remove(systemId);
+#endif
     }
 
     // Read routes use the local copy only while this launcher holds a lease for the system in memory: the page's Full
@@ -28,7 +40,13 @@ internal sealed partial class PortableStorage
     private bool HoldsAnyLeaseLocally(string systemId)
     {
         lock (mapGate)
-            return heldLeases.ContainsKey(systemId) || leaseFreeMappings.Contains(systemId);
+        {
+#if RAPTOR_E2E
+            if (leaseFreeMappings.Contains(systemId))
+                return true;
+#endif
+            return heldLeases.ContainsKey(systemId);
+        }
     }
 
     // Names no new file may take, from local knowledge only: map destinations, ledger sources, old copies not yet
@@ -56,6 +74,37 @@ internal sealed partial class PortableStorage
             // Without readable working records, a clash with a recorded name is found at Commit instead.
         }
         return occupied;
+    }
+
+    // A local file never takes a name the move ledger holds on the system folder, even with no local file there.
+    private bool LedgerHoldsLocalName(string systemId, bool local, string relative)
+    {
+        return local && IsLedgerOccupied(ReadLocalEvidenceMap(systemId), relative);
+    }
+
+    // The backstop for every local registration (RegisterLocalEvidenceInMap): a local file never takes a name the
+    // ledger holds and never replaces a ledger entry, so no local branch can overwrite or shadow a waiting move, a
+    // review entry or an old copy.
+    private static void RefuseLedgerOverwrite(
+        Dictionary<string, Dictionary<string, object>> records,
+        string localPath,
+        string destination,
+        string previousDestination
+    )
+    {
+        Dictionary<string, object> previous;
+        if (
+            IsLedgerOccupied(records, destination)
+            || (
+                !String.IsNullOrWhiteSpace(previousDestination)
+                && records.TryGetValue(previousDestination.Replace('\\', '/'), out previous)
+                && HasShareLedgerFields(previous)
+            )
+            || records.Values.Any(item =>
+                HasShareLedgerFields(item) && !IsMoveOnlyEntry(item) && SamePath(MapField(item, "localPath"), localPath)
+            )
+        )
+            throw new InvalidDataException("Another file already has the name this file needs.");
     }
 
     private bool IsOccupiedLocally(string systemId, string relative, HashSet<string> occupied)
@@ -236,6 +285,12 @@ internal sealed partial class PortableStorage
         bool idempotent = MapField(entry, "shareMoveAction") == "organize" && !SamePath(relative, key);
         if (SamePath(canonical, key))
             result["alreadyCompleted"] = true;
+        else if (!idempotent && SamePath(canonical, MapField(entry, "shareSource")))
+        {
+            // Back to where the file still is on the system folder: the move is cancelled, not a clash with itself.
+            key = QueueShareMove(systemId, relative, canonical, "organize", null, null, true);
+            result["cancelled"] = true;
+        }
         else if (!idempotent && IsOccupiedLocally(systemId, canonical, LocallyOccupiedPaths(systemId, records)))
         {
             result["collision"] = true;

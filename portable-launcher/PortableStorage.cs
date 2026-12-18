@@ -638,7 +638,7 @@ internal sealed partial class PortableStorage : IDisposable
                 roots.TryGetValue(systemId, out previousRoot)
                 && !String.Equals(previousRoot, full, StringComparison.OrdinalIgnoreCase);
             roots[systemId] = full;
-            leaseFreeMappings.Remove(systemId);
+            ForgetLeaseFreeMapping(systemId);
             localWorkspaceRemapped |= ForgetUncStandIn(systemId);
             if (!rootLocks.ContainsKey(systemId))
                 rootLocks[systemId] = new object();
@@ -5931,8 +5931,7 @@ internal sealed partial class PortableStorage : IDisposable
                     .Replace(Path.DirectorySeparatorChar, '/'),
                 previous = local ? LocalPublicEvidencePath(systemId, source) : relative;
             string destination = Path.Combine(directory, Path.GetFileName(source));
-            // A name a waiting file move still holds on the system folder is taken, even with no local file there.
-            bool ledgerHoldsName = local && IsLedgerOccupied(ReadLocalEvidenceMap(systemId), canonical);
+            bool ledgerHoldsName = LedgerHoldsLocalName(systemId, local, canonical);
             if (String.Equals(source, destination, StringComparison.OrdinalIgnoreCase) && !ledgerHoldsName)
             {
                 if (local)
@@ -6043,7 +6042,7 @@ internal sealed partial class PortableStorage : IDisposable
                         { "alreadyCompleted", true },
                     }
                 );
-            if (File.Exists(destination))
+            if (File.Exists(destination) || LedgerHoldsLocalName(systemId, local, canonical))
                 return json.Serialize(
                     new Dictionary<string, object>
                     {
@@ -6185,7 +6184,7 @@ internal sealed partial class PortableStorage : IDisposable
                         { "alreadyCompleted", true },
                     }
                 );
-            if (File.Exists(destination))
+            if (File.Exists(destination) || LedgerHoldsLocalName(systemId, local, destinationRelative))
                 return json.Serialize(
                     new Dictionary<string, object>
                     {
@@ -8950,8 +8949,8 @@ internal sealed partial class PortableStorage : IDisposable
                 DatabaseStateHash = StateHash(database),
                 PendingEvidenceCount = previous == null ? -1 : previous.PendingEvidenceCount,
                 PendingMoveCount = previous == null ? -1 : previous.PendingMoveCount,
-                MoveReviewCount = previous == null ? 0 : previous.MoveReviewCount,
-                RetirePendingCount = previous == null ? 0 : previous.RetirePendingCount,
+                MoveReviewCount = previous == null ? -1 : previous.MoveReviewCount,
+                RetirePendingCount = previous == null ? -1 : previous.RetirePendingCount,
                 Dirty = dirty,
                 PulledAtUtc =
                     previous == null || String.IsNullOrWhiteSpace(previous.PulledAtUtc) ? now : previous.PulledAtUtc,
@@ -9578,6 +9577,7 @@ internal sealed partial class PortableStorage : IDisposable
         SafeRelativePath(root, destination);
         if (!IsSha256(hash))
             throw new IOException("The locally prepared evidence failed SHA-256 verification.");
+        RefuseLedgerOverwrite(records, relative, destination, previousDestination);
         var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!String.IsNullOrWhiteSpace(previousDestination))
         {
