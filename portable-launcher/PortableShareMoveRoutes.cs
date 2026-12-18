@@ -1,0 +1,260 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+
+// What the move ledger (PortableShareMoves.cs) changes for routes: names a waiting move holds, which sessions may read
+// the local copy, reads of a moved file, Open File Location, and the Archive and Organize routes for a file whose move
+// waits for Commit. Queueing and the name checks never open the system folder.
+internal sealed partial class PortableStorage
+{
+    // Systems mapped with Map alone, with no lease (only MapForFullSession calls Map, after its lease is taken, so in
+    // the launcher this set stays empty; tests use it). Guarded by mapGate.
+    private readonly HashSet<string> leaseFreeMappings = new HashSet<string>(StringComparer.Ordinal);
+
+    // Called by Map under mapGate.
+    private void NoteLeaseFreeMapping(string systemId)
+    {
+        if (heldLeases.ContainsKey(systemId))
+            leaseFreeMappings.Remove(systemId);
+        else
+            leaseFreeMappings.Add(systemId);
+    }
+
+    // Read routes use the local copy only while this launcher holds a lease for the system in memory: the page's Full
+    // Access session or a running Commit job. Read-Only, a downgraded session and a leftover local copy read the
+    // system folder. The check never reads the shared fence, so it holds through a network drop.
+    private bool HoldsAnyLeaseLocally(string systemId)
+    {
+        lock (mapGate)
+            return heldLeases.ContainsKey(systemId) || leaseFreeMappings.Contains(systemId);
+    }
+
+    // Names no new file may take, from local knowledge only: map destinations, ledger sources, old copies not yet
+    // removed and artifact paths in the working records. A ledger source counts until a Commit removes it.
+    private HashSet<string> LocallyOccupiedPaths(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> records
+    )
+    {
+        var occupied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Dictionary<string, object> item in records.Values)
+        foreach (string key in new[] { "destination", "shareSource", "retireSource" })
+            if (!String.IsNullOrEmpty(MapField(item, key)))
+                occupied.Add(MapField(item, key));
+        try
+        {
+            Dictionary<string, object> database = ReadLocalWorkspaceDatabase(LocalWorkspaceRoot(systemId));
+            foreach (object user in ObjectArray(database["users"]))
+            foreach (object artifact in ObjectArray(ObjectDictionary(user)["artifacts"]))
+                if (!String.IsNullOrEmpty(MapField(ObjectDictionary(artifact), "path")))
+                    occupied.Add(MapField(ObjectDictionary(artifact), "path").Replace('\\', '/'));
+        }
+        catch (Exception)
+        {
+            // Without readable working records, a clash with a recorded name is found at Commit instead.
+        }
+        return occupied;
+    }
+
+    private bool IsOccupiedLocally(string systemId, string relative, HashSet<string> occupied)
+    {
+        if (occupied.Contains(relative))
+            return true;
+        try
+        {
+            string local = SafeRelativePath(LocalWorkspaceRoot(systemId), relative);
+            return File.Exists(local) || Directory.Exists(local);
+        }
+        catch (PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    // Read resolution for a committed entry reached by its key, an alias or a waiting move's source: the verified
+    // local copy, else the system-folder file where it is now (P while a move waits, else the entry's destination).
+    private string CommittedEntryReadPath(
+        string systemId,
+        Dictionary<string, object> entry,
+        Dictionary<string, Dictionary<string, object>> records,
+        out string evidenceRoot
+    )
+    {
+        string key = MapField(entry, "destination"),
+            local = CommittedLocalEvidenceCopy(systemId, key, records);
+        if (local != null)
+        {
+            evidenceRoot = LocalWorkspaceRoot(systemId);
+            return local;
+        }
+        evidenceRoot = Root(systemId);
+        return SafeRelativePath(evidenceRoot, MapField(entry, "shareSource") ?? key);
+    }
+
+    // A read of an old name of a committed Document (an alias kept by publication recovery) reads that Document.
+    // Otherwise returns path, the system-folder file the map resolution chose.
+    private string CommittedAliasReadPath(
+        string systemId,
+        string relative,
+        Dictionary<string, Dictionary<string, object>> records,
+        string path,
+        out string evidenceRoot
+    )
+    {
+        string wanted = (relative ?? "").Replace('\\', '/');
+        Dictionary<string, object> entry = records.ContainsKey(wanted)
+            ? null
+            : records.Values.FirstOrDefault(item =>
+                !Convert.ToBoolean(item["pending"], CultureInfo.InvariantCulture) && HasAlias(item, wanted)
+            );
+        if (entry != null)
+            return CommittedEntryReadPath(systemId, entry, records, out evidenceRoot);
+        evidenceRoot = Root(systemId);
+        return path;
+    }
+
+    // Open File Location: while a move waits, the file is still at P on the system folder.
+    private string WaitingShareMoveSource(string systemId, string relative)
+    {
+        Dictionary<string, object> entry = TryLedgerEntry(systemId, relative);
+        return entry == null ? null : MapField(entry, "shareSource");
+    }
+
+    public string EvidenceLocationResult(string systemId, string relative)
+    {
+        var result = new Dictionary<string, object> { { "opened", true } };
+        Dictionary<string, object> entry = TryLedgerEntry(systemId, relative);
+        if (entry != null)
+            result["movesAtCommit"] = MapField(entry, "destination");
+        return json.Serialize(result);
+    }
+
+    // Archive of a file whose move waits for Commit: an idempotent hit for an archive, else a chain to the archive
+    // name worked out from local knowledge. Null when relative names no waiting move.
+    private string ArchiveWaitingShareMove(string systemId, string relative, string requestedFilename)
+    {
+        var records = ReadLocalEvidenceMap(systemId);
+        Dictionary<string, object> entry = FindShareMoveEntry(records, relative);
+        if (entry == null)
+            return null;
+        string destination = null,
+            bucket = null;
+        if (MapField(entry, "shareMoveAction") != "archive")
+            destination = LocalArchiveDestination(
+                systemId,
+                records,
+                MapField(entry, "destination"),
+                requestedFilename,
+                out bucket
+            );
+        return json.Serialize(
+            new Dictionary<string, object>
+            {
+                { "archived", QueueShareMove(systemId, relative, destination, "archive", bucket, null, true) },
+                { "queued", true },
+            }
+        );
+    }
+
+    private string LocalArchiveDestination(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> records,
+        string sourceRelative,
+        string requestedFilename,
+        out string bucket
+    )
+    {
+        if (ContainsManagedStorageDirectory(sourceRelative))
+            throw new InvalidDataException(
+                "Only active evidence files can be moved to an organization Archive folder."
+            );
+        string root = Root(systemId);
+        Tuple<string, string> organization = OrganizationStorageLocation(
+            root,
+            Path.Combine(root, sourceRelative.Replace('/', Path.DirectorySeparatorChar))
+        );
+        string filename = SafePart(Path.GetFileName(sourceRelative), 180),
+            extension = filename.EndsWith(".pdf.zip", StringComparison.OrdinalIgnoreCase)
+                ? ".pdf.zip"
+                : Path.GetExtension(filename),
+            archiveFilename = String.IsNullOrWhiteSpace(requestedFilename)
+                ? filename
+                : SafePart(requestedFilename, 180);
+        if (
+            String.IsNullOrWhiteSpace(extension)
+            || !archiveFilename.EndsWith(extension, StringComparison.OrdinalIgnoreCase)
+        )
+            throw new InvalidDataException("The archive filename must preserve the PDF or ZIP evidence extension.");
+        bool permanentSaar = IsSaarFilename(filename);
+        bucket =
+            permanentSaar ? "Permanent SAAR"
+            : EvidenceOlderThanYears(filename, 5) ? "Superseded"
+            : DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string directory = permanentSaar
+            ? Path.Combine(organization.Item1, SafePart(organization.Item2, 60) + " SAAR Archive")
+            : Path.Combine(organization.Item1, SafePart(organization.Item2, 60) + " Archive", bucket);
+        archiveFilename = FitFilenameForDirectory(directory, archiveFilename, extension);
+        string relativeDirectory = Relative(root, directory).Replace(Path.DirectorySeparatorChar, '/'),
+            stem = archiveFilename.Substring(0, archiveFilename.Length - extension.Length),
+            destination = relativeDirectory + "/" + archiveFilename;
+        HashSet<string> occupied = LocallyOccupiedPaths(systemId, records);
+        for (int index = 1; IsOccupiedLocally(systemId, destination, occupied); index++)
+            destination =
+                relativeDirectory + "/" + stem + "_" + index.ToString(CultureInfo.InvariantCulture) + extension;
+        return destination;
+    }
+
+    // Organize of a file whose move waits for Commit. Null when relative names no waiting move.
+    private string OrganizeWaitingShareMove(string systemId, string relative, string folder)
+    {
+        var records = ReadLocalEvidenceMap(systemId);
+        Dictionary<string, object> entry = FindShareMoveEntry(records, relative);
+        if (entry == null)
+            return null;
+        string safeFolder = SafePart(folder, 60),
+            key = MapField(entry, "destination");
+        if (
+            !ArtifactDirectoryNames.Any(item => String.Equals(item, safeFolder, StringComparison.OrdinalIgnoreCase))
+            || !String.Equals(safeFolder, folder, StringComparison.Ordinal)
+        )
+            throw new InvalidDataException("The evidence document-type folder is invalid.");
+        if (ContainsManagedStorageDirectory(key) && !IsOrganizationReworkEvidencePath(key))
+            throw new InvalidDataException(
+                "Only active evidence or corrected REWORK-marked evidence can be organized by document type."
+            );
+        string organization = key.Split('/')[1],
+            canonical =
+                "Organizations/"
+                + organization
+                + "/"
+                + OrganizationArtifactStorageFolder(safeFolder, organization)
+                + "/"
+                + Path.GetFileName(key);
+        var result = new Dictionary<string, object>();
+        bool idempotent = MapField(entry, "shareMoveAction") == "organize" && !SamePath(relative, key);
+        if (SamePath(canonical, key))
+            result["alreadyCompleted"] = true;
+        else if (!idempotent && IsOccupiedLocally(systemId, canonical, LocallyOccupiedPaths(systemId, records)))
+        {
+            result["collision"] = true;
+            result["existing"] = canonical;
+        }
+        else
+        {
+            key = QueueShareMove(systemId, relative, canonical, "organize", null, null, true);
+            result["queued"] = true;
+        }
+        result["organized"] = key;
+        return json.Serialize(result);
+    }
+
+    // Routes that cannot yet queue a move refuse a file whose move waits, so it is never moved on the system folder
+    // ahead of the ledger.
+    private void RefuseWaitingShareMove(string systemId, string relative)
+    {
+        if (TryLedgerEntry(systemId, relative) != null)
+            throw new InvalidDataException("This file moves at the next Commit. Commit first, then change it again.");
+    }
+}

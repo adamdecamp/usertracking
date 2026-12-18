@@ -58,14 +58,25 @@ internal sealed partial class PortableStorage
     // Open file location keeps showing the system-folder file.
     private string ResolveEvidenceReadPath(string systemId, string relative, out string evidenceRoot)
     {
+        // Read-Only: without a lease held in this launcher's memory, the local copy is never used, because it can hold
+        // files nobody committed.
+        if (!HoldsAnyLeaseLocally(systemId))
+        {
+            evidenceRoot = Root(systemId);
+            return SafeRelativePath(evidenceRoot, relative);
+        }
         // One read of the local evidence map serves both the path lookup and the committed-copy check.
         var records = ReadLocalEvidenceMap(systemId);
+        // A file whose move waits for Commit: Q, P and its other old names read the same bytes.
+        Dictionary<string, object> moving = FindShareMoveEntry(records, relative);
+        if (moving != null)
+            return CommittedEntryReadPath(systemId, moving, records, out evidenceRoot);
         string path = ResolveEvidencePathFromMap(systemId, relative, records, out evidenceRoot);
         if (!String.Equals(evidenceRoot, Root(systemId), StringComparison.OrdinalIgnoreCase))
             return path;
         string local = CommittedLocalEvidenceCopy(systemId, relative, records);
         if (local == null)
-            return path;
+            return CommittedAliasReadPath(systemId, relative, records, path, out evidenceRoot);
         evidenceRoot = LocalWorkspaceRoot(systemId);
         return local;
     }
@@ -120,8 +131,12 @@ internal sealed partial class PortableStorage
             var local = new FileInfo(localPath);
             if (!local.Exists || local.Length != sharedLength || local.Length > EvidenceLimit)
                 return null;
+            // While a move waits for Commit, the receipt describes the system-folder file still at shareSource.
             var shared = new FileInfo(
-                SafeRelativePath(Root(systemId), Convert.ToString(entry["destination"], CultureInfo.InvariantCulture))
+                SafeRelativePath(
+                    Root(systemId),
+                    MapField(entry, "shareSource") ?? Convert.ToString(entry["destination"], CultureInfo.InvariantCulture)
+                )
             );
             if (!shared.Exists || shared.Length != sharedLength || shared.LastWriteTimeUtc.Ticks != sharedTicks)
                 return null;

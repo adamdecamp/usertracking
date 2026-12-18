@@ -37,6 +37,11 @@ internal sealed partial class PortableStorage
         public string BaseSharedSha256;
         public string DatabaseStateHash;
         public int PendingEvidenceCount = -1;
+
+        // Move-ledger counts (PortableShareMoves.cs), written with the evidence map. -1: not known.
+        public int PendingMoveCount = -1;
+        public int MoveReviewCount;
+        public int RetirePendingCount;
         public bool Dirty;
         public string PulledAtUtc;
         public string SavedAtUtc;
@@ -76,10 +81,12 @@ internal sealed partial class PortableStorage
                     !metadataCurrent
                     || state.Dirty
                     || !String.Equals(state.DatabaseStateHash, requestedStateHash, StringComparison.OrdinalIgnoreCase);
-            int pendingEvidenceCount = metadataCurrent ? state.PendingEvidenceCount : 0;
+            int pendingEvidenceCount = metadataCurrent ? state.PendingEvidenceCount : 0,
+                pendingMoveCount = metadataCurrent ? state.PendingMoveCount : 0;
             bool evidenceWorkPending =
                 !metadataCurrent
                 || pendingEvidenceCount > 0
+                || pendingMoveCount != 0
                 || interruptedRecovery
                 || localFolderChange
                 || legacyRecovery
@@ -96,6 +103,9 @@ internal sealed partial class PortableStorage
                     { "stateHash", requestedStateHash.ToLowerInvariant() },
                     { "databaseChangePending", databaseChangePending },
                     { "pendingEvidenceCount", pendingEvidenceCount },
+                    // File moves waiting for Commit (-1: not known) and moves left for review at a Commit.
+                    { "pendingMoveCount", pendingMoveCount },
+                    { "moveReviewCount", metadataCurrent ? state.MoveReviewCount : 0 },
                     { "interruptedRecovery", interruptedRecovery },
                     { "evidenceWorkPending", evidenceWorkPending },
                     { "pendingFileCount", pendingFileCount },
@@ -187,6 +197,10 @@ internal sealed partial class PortableStorage
                 BaseSharedSha256 = baseHash.ToLowerInvariant(),
                 DatabaseStateHash = databaseStateHash.ToLowerInvariant(),
                 PendingEvidenceCount = pendingEvidenceCount,
+                // A record without counts comes from a release before the move ledger, which cannot queue moves.
+                PendingMoveCount = StateCount(value, "pendingMoveCount"),
+                MoveReviewCount = Math.Max(0, StateCount(value, "moveReviewCount")),
+                RetirePendingCount = Math.Max(0, StateCount(value, "retirePendingCount")),
                 Dirty = value.ContainsKey("dirty") && Convert.ToBoolean(value["dirty"], CultureInfo.InvariantCulture),
                 PulledAtUtc = value.ContainsKey("pulledAtUtc")
                     ? Convert.ToString(value["pulledAtUtc"], CultureInfo.InvariantCulture)
@@ -213,6 +227,9 @@ internal sealed partial class PortableStorage
                 IsSha256(state.DatabaseStateHash) ? state.DatabaseStateHash.ToLowerInvariant() : ""
             },
             { "pendingEvidenceCount", state.PendingEvidenceCount },
+            { "pendingMoveCount", state.PendingMoveCount },
+            { "moveReviewCount", state.MoveReviewCount },
+            { "retirePendingCount", state.RetirePendingCount },
             { "dirty", state.Dirty },
             { "pulledAtUtc", state.PulledAtUtc ?? "" },
             { "savedAtUtc", state.SavedAtUtc ?? "" },

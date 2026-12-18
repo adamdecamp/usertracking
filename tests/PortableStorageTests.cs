@@ -8651,6 +8651,7 @@ internal static partial class PortableStorageTests
         RunCommitCompletionReceiptTwoItems(Path.GetDirectoryName(root));
         RunCommittedEvidenceLocalRead(Path.GetDirectoryName(root));
         RunCommittedEvidenceReceiptChecksLocalBytes(Path.GetDirectoryName(root));
+        RunShareMoveLedger(Path.GetDirectoryName(root));
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));
         RunOutlookIntakeSameName(Path.GetDirectoryName(root));
