@@ -103,8 +103,12 @@ internal sealed partial class PortableStorage
                     { "saved", state == null ? "" : state.SavedAtUtc ?? "" },
                     { "backup", state == null ? "" : state.PulledAtUtc ?? "" },
                     // Whether this launcher offers background Commit (commit-start): the switch and the version gate
-                    // (D9, PortableCommitJobMarker.cs), read from the local copy only.
-                    { "backgroundCommit", BackgroundCommitOffered(systemId) },
+                    // (D9, PortableCommitJobMarker.cs), read from the local copy only, and Offline Files from its last
+                    // answer (BG-6, PortableCommitJobOfflineFiles.cs).
+                    {
+                        "backgroundCommit",
+                        BackgroundCommitOffered(systemId) && OfflineFilesAllowBackgroundCommit(systemId)
+                    },
                     { "initialized", initialized },
                     { "metadataCurrent", metadataCurrent },
                     { "dirty", state != null && state.Dirty },

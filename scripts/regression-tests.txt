@@ -253,3 +253,4 @@ tests/background-commit-job.test.ts
 tests/background-commit-worker.test.ts
 tests/background-commit-handoff.test.ts
 tests/pending-publication.test.ts
+tests/background-commit-session.test.ts

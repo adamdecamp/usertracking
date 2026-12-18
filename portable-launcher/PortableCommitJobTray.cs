@@ -97,6 +97,15 @@ internal sealed partial class TrackerContext
         // so this refuses only when the local copy of the records file changed or could not be read in between.
         if (!storage.BackgroundCommitOffered(systemId))
             throw new InvalidOperationException(LauncherPolicy.BackgroundCommitNotOfferedMessage);
+        // Offline Files (BG-6, PortableCommitJobOfflineFiles.cs): asked here with the folder opened, since workspace-status
+        // reads only the last answer. Once refused, workspace-status stops offering background Commit for 10 minutes.
+        string offline = storage.OfflineFilesRefusal(systemId, true);
+        if (offline != null)
+            throw new InvalidOperationException(
+                "Background Commit is not available for this system: "
+                    + offline
+                    + " Nothing was committed. Commit Session again to commit in the foreground."
+            );
         PortableStorage.CommitJobLoadResult existing = storage.LoadCommitJob(systemId);
         if (existing.Status == PortableStorage.CommitJobLoadStatus.Unreadable)
             throw new InvalidDataException(
@@ -246,6 +255,8 @@ internal sealed partial class TrackerContext
                     delegate
                     {
                         tray.Text = text;
+                        // The sign-out block reason follows the job (BG-6, PortableCommitJobSession.cs).
+                        UpdateShutdownBlock(pending);
                         if (message != null)
                             tray.ShowBalloonTip(
                                 10000,

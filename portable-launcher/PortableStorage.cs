@@ -528,6 +528,7 @@ internal sealed partial class PortableStorage : IDisposable
                             heldLeases.Remove(systemId);
                     }
                     roots[systemId] = full;
+                    localWorkspaceRemapped |= ForgetUncStandIn(systemId);
                     // R.A.P.T.O.R. keeps exactly one information system: mapping a folder replaces any other saved mapping.
                     foreach (
                         string other in cachedRoots
@@ -635,6 +636,7 @@ internal sealed partial class PortableStorage : IDisposable
                 roots.TryGetValue(systemId, out previousRoot)
                 && !String.Equals(previousRoot, full, StringComparison.OrdinalIgnoreCase);
             roots[systemId] = full;
+            localWorkspaceRemapped |= ForgetUncStandIn(systemId);
             if (!rootLocks.ContainsKey(systemId))
                 rootLocks[systemId] = new object();
             if (!leaseLocks.ContainsKey(systemId))
