@@ -50,15 +50,24 @@ export const decodeMoveReviewList: RuntimeDecoder<MoveReviewItem[]> = value => {
   });
 };
 
-export type MoveRetryResponse = {from: string; to: string};
+/**
+ * `from` lists every path the page points at `to`: the reviewed path, and the planned archive name a Commit gave up
+ * for a free _N (the launcher's alsoFrom), which a request built before that Commit may still name.
+ */
+const fromPaths = (record: Record<string, unknown>, context: string) => {
+  const also = optionalString(record, 'alsoFrom', context, 1000);
+  return [stringValue(record.from, context, '$.from', 1000), ...(also === undefined ? [] : [also])];
+};
+
+export type MoveRetryResponse = {from: string[]; to: string};
 export const decodeMoveRetry: RuntimeDecoder<MoveRetryResponse> = value => {
   const context = 'File move retry',
     record = objectValue(value, context);
-  return {from: stringValue(record.from, context, '$.from', 1000), to: stringValue(record.to, context, '$.to', 1000)};
+  return {from: fromPaths(record, context), to: stringValue(record.to, context, '$.to', 1000)};
 };
 
 /** Keep Where It Is: where this Document's records go back to; undefined when the launcher has nothing to change. */
-export type MoveDismissResponse = {from: string; to: string; hashes: string[]};
+export type MoveDismissResponse = {from: string[]; to: string; hashes: string[]};
 export const decodeMoveDismiss: RuntimeDecoder<MoveDismissResponse | undefined> = value => {
   const context = 'File move dismissal',
     record = objectValue(value, context);
@@ -66,7 +75,7 @@ export const decodeMoveDismiss: RuntimeDecoder<MoveDismissResponse | undefined> 
   if (!Array.isArray(record.sha256) || !record.sha256.length || record.sha256.length > 1000)
     throw new Error(`${context} returned an invalid list of hashes.`);
   return {
-    from: stringValue(record.from, context, '$.from', 1000),
+    from: fromPaths(record, context),
     to: stringValue(record.to, context, '$.to', 1000),
     hashes: record.sha256.map((hash, index) => stringValue(hash, context, `$.sha256[${index}]`, 64))
   };
@@ -76,19 +85,22 @@ const samePath = (left: string | undefined, right: string) =>
   (left ?? '').replaceAll('\\', '/').toLowerCase() === right.replaceAll('\\', '/').toLowerCase();
 
 /**
- * Points every artifact recorded at `from` at `to` (path and filename). With `hashes`, an artifact recorded with another
- * hash belongs to another Document and is left alone. Returns the same array when nothing matched.
+ * Points every artifact recorded at `from` (one path or several) at `to` (path and filename). With `hashes`, an
+ * artifact recorded with another hash belongs to another Document and is left alone. Returns the same array when
+ * nothing matched.
  */
 export function retargetArtifactPath<T extends {artifacts: Artifact[]}>(
   users: T[],
-  from: string,
+  from: string | readonly string[],
   to: string,
   hashes?: string[]
 ): T[] {
   const filename = to.split('/').pop() ?? to,
+    sources = typeof from === 'string' ? [from] : from,
     own = new Set(hashes?.map(hash => hash.toLowerCase())),
     matches = (artifact: Artifact) =>
-      samePath(artifact.path, from) && (!hashes || !artifact.sha256 || own.has(artifact.sha256.toLowerCase()));
+      sources.some(source => samePath(artifact.path, source)) &&
+      (!hashes || !artifact.sha256 || own.has(artifact.sha256.toLowerCase()));
   let changed = false;
   const next = users.map(user => {
     if (!user.artifacts.some(matches)) return user;

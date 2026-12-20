@@ -64,10 +64,10 @@ type Options = {
   ruleSetVersion: string;
   onManifestRestored: (value: unknown) => Promise<unknown>;
   /**
-   * After Try Again re-arms a file move, or Keep Where It Is leaves the file in place: point the records at `to` and
-   * save them locally. With `hashes`, only the records of the Document that has one of them.
+   * After Try Again re-arms a file move, or Keep Where It Is leaves the file in place: point the records that name any
+   * path in `from` at `to` and save them locally. With `hashes`, only the records of the Document that has one of them.
    */
-  onMoveRetargeted?: ((from: string, to: string, hashes?: string[]) => Promise<void>) | undefined;
+  onMoveRetargeted?: ((from: readonly string[], to: string, hashes?: string[]) => Promise<void>) | undefined;
   onAudit: (action: string) => Promise<void>;
   onError: (context: string, error: unknown, fallback: string) => Promise<string>;
 };

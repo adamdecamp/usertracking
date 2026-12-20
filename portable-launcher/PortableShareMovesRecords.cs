@@ -118,7 +118,8 @@ internal sealed partial class PortableStorage
     }
 
     // A move that is not done: the entry goes back to P, keeps its review, and its move fields are dropped. The review
-    // keeps whether the records named P and the archive bucket, so Try Again queues the same move. A cancel (reason
+    // keeps whether the records named P, the archive bucket and the planned name an archive gave up for a free _N
+    // (reservedFrom: a request built before may still name it), so Try Again queues the same move. A cancel (reason
     // null) leaves no review; a cancelled move-only entry is removed unless it still tracks an old copy or a review.
     private static void RevertLedgerEntry(
         Dictionary<string, Dictionary<string, object>> records,
@@ -129,7 +130,8 @@ internal sealed partial class PortableStorage
     {
         string source = MapField(entry, "shareSource"),
             key = MapField(entry, "destination"),
-            bucket = MapField(entry, "shareMoveBucket");
+            bucket = MapField(entry, "shareMoveBucket"),
+            reserved = MapField(entry, "shareMoveReservedFrom");
         bool recordsNamedSource = MapFlag(entry, "shareMoveRecordsNamedSource");
         records.Remove(key);
         foreach (string field in ShareMoveFields)
@@ -151,6 +153,8 @@ internal sealed partial class PortableStorage
             };
             if (bucket != null)
                 review["bucket"] = bucket;
+            if (reserved != null && !SamePath(reserved, key))
+                review["reservedFrom"] = reserved;
             entry["shareMoveReview"] = review;
         }
         records[source] = entry;

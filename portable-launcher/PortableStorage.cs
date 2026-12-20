@@ -1848,7 +1848,8 @@ internal sealed partial class PortableStorage : IDisposable
                 }
             );
         }
-        // Stops here, before the request is saved locally, when the names of earlier moves are damaged.
+        // Stops here, before the request is saved locally, when the names of earlier moves are damaged or were found
+        // damaged since the system was last opened (ReadShareMoveNames).
         ReadShareMoveNames(initialWorkspaceRoot);
         var hashCache = new PublicationHashCache();
         var preparationWarnings = new List<string>();
@@ -2890,6 +2891,7 @@ internal sealed partial class PortableStorage : IDisposable
         SaveLocalManifestCache(Root(systemId), json.Serialize(manifestDatabase), manifestSha256, storedMinimum);
         string workspaceRoot = LocalWorkspaceRoot(systemId);
         LocalWorkspaceState workspaceState = ReadLocalWorkspaceState(workspaceRoot);
+        ClearShareMoveNamesStop(workspaceRoot);
         bool workspaceResumed = false,
             workspaceRebased = false;
         if (workspaceState != null && workspaceState.Dirty)

@@ -140,9 +140,16 @@ internal sealed partial class PortableStorage
                 || !IsRoundTripUtc(MapField(review, "atUtc"))
                 || (review.ContainsKey("recordsNamedSource") && !(review["recordsNamedSource"] is bool))
                 || (review.ContainsKey("bucket") && !IsArchiveBucket(MapField(review, "bucket")))
+                || (
+                    review.ContainsKey("reservedFrom")
+                    && (kind != "archive" || SamePath(MapField(review, "reservedFrom"), MapField(review, "intended")))
+                )
             )
                 throw InvalidShareMove("file move review");
             review["intended"] = LedgerPath(root, MapField(review, "intended"));
+            // The planned archive name Commit gave up for a free _N (RevertLedgerEntry).
+            if (review.ContainsKey("reservedFrom"))
+                review["reservedFrom"] = LedgerPath(root, MapField(review, "reservedFrom"));
             // An old copy left on the system folder names that copy; the entry itself is keyed at the new name.
             if (review.ContainsKey("source"))
                 review["source"] = LedgerPath(root, MapField(review, "source"));

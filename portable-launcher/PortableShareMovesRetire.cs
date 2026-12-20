@@ -307,9 +307,9 @@ internal sealed partial class PortableStorage
 
     // share-move-review (Full Access, local copy only). GET lists the moves left for review, old copies left on the
     // system folder and old copies waiting to be removed. POST {"operation":"retry"|"dismiss","key":...,"path":...}:
-    // retry arms the move again for the next Commit (with the bucket and records flag the review kept) and returns the
-    // new path; dismiss keeps the file where it is and, for a move, returns where the records go back to. path, the
-    // listed item's path, picks an old copy parked in oldCopies.
+    // retry arms the move again for the next Commit (with the bucket, records flag and planned name the review kept) and
+    // returns the new path; dismiss keeps the file where it is and, for a move, returns where the records go back to.
+    // alsoFrom names a second path the page points the same way. path picks an old copy parked in oldCopies.
     public string ShareMoveReview(string systemId, string method, byte[] body)
     {
         lock (RootLock(systemId))
@@ -352,7 +352,7 @@ internal sealed partial class PortableStorage
             if (!retry)
                 dismissed =
                     holder == entry && ShareMoveActions.Contains(action, StringComparer.Ordinal)
-                        ? DismissShareMove(systemId, records, entry, key, intended)
+                        ? DismissShareMove(systemId, records, entry, key, fields)
                         : new Dictionary<string, object> { { "dismissed", true }, { "key", key } };
             holder.Remove("shareMoveReview");
             SetOldCopies(entry, OldCopyHolders(entry).Skip(1));
@@ -362,9 +362,10 @@ internal sealed partial class PortableStorage
             WriteLocalEvidenceMap(systemId, records);
             if (!retry)
                 return json.Serialize(dismissed);
+            string destination;
             try
             {
-                string destination = QueueShareMove(
+                destination = QueueShareMove(
                     systemId,
                     key,
                     intended,
@@ -372,14 +373,6 @@ internal sealed partial class PortableStorage
                     MapField(fields, "bucket"),
                     MapField(entry, "publishedSha256") ?? MapField(entry, "sha256"),
                     !fields.ContainsKey("recordsNamedSource") || MapFlag(fields, "recordsNamedSource")
-                );
-                return json.Serialize(
-                    new Dictionary<string, object>
-                    {
-                        { "retried", true },
-                        { "from", key },
-                        { "to", destination },
-                    }
                 );
             }
             catch
@@ -389,6 +382,14 @@ internal sealed partial class PortableStorage
                 WriteLocalEvidenceMap(systemId, records);
                 throw;
             }
+            var retried = new Dictionary<string, object>
+            {
+                { "retried", true },
+                { "from", key },
+                { "to", destination },
+            };
+            RestoreReservedName(systemId, destination, fields, retried);
+            return json.Serialize(retried);
         }
     }
 

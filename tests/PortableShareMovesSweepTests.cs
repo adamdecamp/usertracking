@@ -70,6 +70,9 @@ internal static partial class PortableStorageTests
 
         // A second operator can commit in between.
         public bool Others;
+
+        // The kind the shipped part runs, when only one kind shows what the scenario is for.
+        public string Shipped;
     }
 
     private static readonly SweepScenario[] SweepScenarios =
@@ -191,6 +194,26 @@ internal static partial class PortableStorageTests
             Name = "late-taken",
             Late = "taken",
             Reviews = true,
+        },
+        // The planned name is taken, so an archive reserves _1, and then P cannot be moved: a request that still names
+        // the planned name goes back to P as well.
+        new SweepScenario
+        {
+            Name = "taken-locked",
+            Taken = true,
+            Lock = "plan",
+            NewFile = true,
+            Reviews = true,
+            Shipped = "archive",
+        },
+        new SweepScenario
+        {
+            Name = "taken-missing",
+            Taken = true,
+            Missing = true,
+            NewFile = true,
+            Reviews = true,
+            Shipped = "archive",
         },
     };
 
@@ -638,11 +661,16 @@ internal static partial class PortableStorageTests
                 run.Dismissed.Add(path);
             if (!answer.ContainsKey("from"))
                 continue;
-            // The page points its records as the launcher says (retargetArtifactPath).
+            // The page points its records as the launcher says (retargetArtifactPath), from each path it names.
             string[] hashes = answer.ContainsKey("sha256") ? Strings(answer["sha256"]) : null;
+            string[] from =
+            {
+                (string)answer["from"],
+                answer.ContainsKey("alsoFrom") ? (string)answer["alsoFrom"] : null,
+            };
             foreach (KeyValuePair<string, Dictionary<string, object>> artifact in SweepArtifacts(run.Page).ToArray())
                 if (
-                    SweepSame((string)artifact.Value["path"], (string)answer["from"])
+                    from.Any(name => name != null && SweepSame((string)artifact.Value["path"], name))
                     && (hashes == null || hashes.Contains((string)artifact.Value["sha256"]))
                 )
                     PointArtifact(artifact.Value, (string)answer["to"]);
@@ -853,7 +881,8 @@ internal static partial class PortableStorageTests
             (scenario, index) =>
                 new KeyValuePair<SweepScenario, string>(
                     scenario,
-                    scenario.Main == "Released" ? SweepKinds[index % 2] : SweepKinds[index % SweepKinds.Length]
+                    scenario.Shipped
+                        ?? (scenario.Main == "Released" ? SweepKinds[index % 2] : SweepKinds[index % SweepKinds.Length])
                 )
         );
     }

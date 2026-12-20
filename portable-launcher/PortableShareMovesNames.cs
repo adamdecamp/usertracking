@@ -39,11 +39,18 @@ internal sealed partial class PortableStorage
         return LocalWorkspaceSystemPath(workspaceRoot, ShareMoveNamesFilename);
     }
 
-    // A damaged file is set aside and stops the Commit once, before the request is saved or published: without the
-    // file, a request older than a move cannot be told apart. A file that is only locked is an error as usual.
+    private const string ShareMoveNamesStopFilename = "workspace-move-names.stopped";
+
+    // A damaged file is set aside and a stop file takes its place: every Commit stops before its request is saved or
+    // published until the system is opened again (ClearShareMoveNamesStop), because without the names a request older
+    // than a move cannot be told apart. A background job ends as needs-reconciliation instead of trying again. A file
+    // that is only locked is an error as usual.
     private List<ShareMoveName> ReadShareMoveNames(string workspaceRoot)
     {
-        string path = ShareMoveNamesPath(workspaceRoot);
+        string path = ShareMoveNamesPath(workspaceRoot),
+            stop = LocalWorkspaceSystemPath(workspaceRoot, ShareMoveNamesStopFilename);
+        if (File.Exists(stop))
+            throw ShareMoveNamesStopped();
         if (!File.Exists(path))
             return new List<ShareMoveName>();
         try
@@ -67,6 +74,10 @@ internal sealed partial class PortableStorage
             throw;
         }
         catch (Exception) { }
+        File.WriteAllText(
+            stop,
+            "The saved file move names were damaged. Open the system again before the next Commit."
+        );
         File.Move(
             path,
             Path.Combine(
@@ -76,9 +87,24 @@ internal sealed partial class PortableStorage
                     + ".json"
             )
         );
-        throw new InvalidDataException(
-            "The names of files moved at an earlier Commit could not be read, and the file that holds them was set aside. Nothing was committed. Close and open the system again before the next Commit."
+        throw ShareMoveNamesStopped();
+    }
+
+    // Marked as a changed records file, so a background job ends as needs-reconciliation (CommitJobFailure).
+    private static InvalidDataException ShareMoveNamesStopped()
+    {
+        return PublicationBaseMoved(
+            "The names of files moved at an earlier Commit could not be read, and the file that holds them was set aside. Commit stays stopped until the system is opened again, because an earlier Commit may already have written records to the system folder. Close and open the system again, then Commit."
         );
+    }
+
+    // When the system is opened (VerifyLatest), once its records are verified and before they are written to the local
+    // copy and given to the page: from then on a request is built from them, so Commit may run again.
+    private static void ClearShareMoveNamesStop(string workspaceRoot)
+    {
+        string stop = LocalWorkspaceSystemPath(workspaceRoot, ShareMoveNamesStopFilename);
+        if (File.Exists(stop))
+            File.Delete(stop);
     }
 
     private static ShareMoveName ParseShareMoveName(string workspaceRoot, Dictionary<string, object> item)
@@ -141,7 +167,8 @@ internal sealed partial class PortableStorage
 
     // Points this Document's own artifacts in an older request at what was committed (or kept). A name that is this
     // Document's by now is left alone: an entry or a waiting move has it, or the committed records give it. When those
-    // cannot be read, the records follow only to a file that is on the system folder.
+    // cannot be read, the records follow only to a file that is on the system folder. A record whose file was moved to
+    // that name outside Commit is left alone as well (MovedToName).
     private static void FollowShareMoveNames(
         ShareMovePlan plan,
         string sharedRoot,
@@ -163,6 +190,7 @@ internal sealed partial class PortableStorage
                             ? !ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, name.To))
                             : NamesOwnFile(plan.Committed, name.From, identity)
                     )
+                    || MovedToName(sharedRoot, name.From, name.To, identity)
                 )
                     continue;
                 name.Used |= RetargetRecordPaths(database, name.From, name.To, renamed, identity);
@@ -181,6 +209,27 @@ internal sealed partial class PortableStorage
                 artifact["sha256"] = name.Sha256;
                 name.Used = true;
             }
+        }
+    }
+
+    // True when the Document's file is at name and not at the name a record would be pointed at instead (other): it was
+    // moved there outside Commit (the immediate archive, relabel, organize, rework and restore branches, which do not
+    // change the move ledger), so the record that names it is right. Hashes a file only when other is missing.
+    private static bool MovedToName(string sharedRoot, string name, string other, HashSet<string> identity)
+    {
+        string path = SafeRelativePath(sharedRoot, name);
+        if (ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, other)) || !ShareFileExists(sharedRoot, path))
+            return false;
+        if (identity.Contains(ShareHash(path)))
+            return true;
+        try
+        {
+            return path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                && identity.Contains(EvidencePdfSha256(path));
+        }
+        catch (InvalidDataException)
+        {
+            return false;
         }
     }
 
@@ -210,8 +259,9 @@ internal sealed partial class PortableStorage
     }
 
     // A move left for review keeps its records at P. A request built before the review (a resumed Commit, a background
-    // job's saved request) may still name the intended path; it goes back to P too, unless that name is the
-    // Document's by now (IsNameClaimed).
+    // job's saved request) may still name the intended path, or the planned archive name Commit gave up for it
+    // (reservedFrom); those go back to P too, unless that name is the Document's by now (IsNameClaimed) or its file was
+    // moved there outside Commit (MovedToName).
     // Records already committed at the intended path stay there (another operator did the move; SettleCommittedMoves).
     // When the committed records cannot be read, they go back only to a P that is on the system folder.
     private static void KeepReviewedRecordsAtSource(
@@ -227,20 +277,30 @@ internal sealed partial class PortableStorage
             if (!pair.Value.ContainsKey("shareMoveReview"))
                 continue;
             Dictionary<string, object> review = ObjectDictionary(pair.Value["shareMoveReview"]);
-            string intended = MapField(review, "intended");
             HashSet<string> identity = ShareMoveIdentity(pair.Value, committed, pair.Key);
-            if (
-                ShareMoveActions.Contains(MapField(review, "action"), StringComparer.Ordinal)
-                && !IsNameClaimed(records, database, intended, identity)
-                && ArtifactsAt(database, intended).Any(artifact => OwnArtifact(artifact, identity))
-                && (
-                    committed == null
-                        ? ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, pair.Key))
-                        : !NamesOwnFile(committed, intended, identity)
+            if (!ShareMoveActions.Contains(MapField(review, "action"), StringComparer.Ordinal))
+                continue;
+            foreach (string intended in ReviewedNames(review))
+                if (
+                    !IsNameClaimed(records, database, intended, identity)
+                    && NamesOwnFile(database, intended, identity)
+                    && (
+                        committed == null
+                            ? ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, pair.Key))
+                            : !NamesOwnFile(committed, intended, identity)
+                    )
+                    && !MovedToName(sharedRoot, intended, pair.Key, identity)
                 )
-            )
-                RetargetRecordPaths(database, intended, pair.Key, renamed, identity);
+                    RetargetRecordPaths(database, intended, pair.Key, renamed, identity);
         }
+    }
+
+    // The names a request may give a move left for review: the intended name, then the planned one it replaced.
+    private static string[] ReviewedNames(Dictionary<string, object> review)
+    {
+        return new[] { MapField(review, "intended"), MapField(review, "reservedFrom") }
+            .Where(name => name != null)
+            .ToArray();
     }
 
     // The records file is written and the ledger fields of this Commit's moves are about to go.
@@ -310,15 +370,15 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // Keep Where It Is on a move: after a Commit that failed, the page may still name the intended path. Returns what
-    // the page needs to point its records back (from, to and the Document's hashes); Commit does the same for a request
-    // that still names it.
+    // Keep Where It Is on a move: after a Commit that failed, the page may still name the intended path, or the planned
+    // archive name Commit gave up for it. Returns what the page needs to point its records back (from, alsoFrom for the
+    // second name, to and the Document's hashes); Commit does the same for a request that still names either.
     private Dictionary<string, object> DismissShareMove(
         string systemId,
         Dictionary<string, Dictionary<string, object>> records,
         Dictionary<string, object> entry,
         string key,
-        string intended
+        Dictionary<string, object> review
     )
     {
         string workspaceRoot = LocalWorkspaceRoot(systemId),
@@ -327,24 +387,54 @@ internal sealed partial class PortableStorage
         TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out committed, out committedHash);
         HashSet<string> identity = ShareMoveIdentity(entry, committed, key);
         List<ShareMoveName> names = ReadShareMoveNames(workspaceRoot);
-        names.RemoveAll(name => SamePath(name.From, intended) && name.Identity.Any(identity.Contains));
-        names.Add(
-            new ShareMoveName
-            {
-                From = intended,
-                To = key,
-                Identity = identity.ToArray(),
-            }
-        );
+        string[] intended = ReviewedNames(review);
+        foreach (string from in intended)
+        {
+            names.RemoveAll(name => SamePath(name.From, from) && name.Identity.Any(identity.Contains));
+            names.Add(
+                new ShareMoveName
+                {
+                    From = from,
+                    To = key,
+                    Identity = identity.ToArray(),
+                }
+            );
+        }
         WriteShareMoveNames(workspaceRoot, names);
         var result = new Dictionary<string, object> { { "dismissed", true }, { "key", key } };
         // The same rule as at Commit, from the local copy alone.
-        if (!records.ContainsKey(intended) && committed != null && !NamesOwnFile(committed, intended, identity))
+        string[] back = intended
+            .Where(from => !records.ContainsKey(from) && committed != null && !NamesOwnFile(committed, from, identity))
+            .ToArray();
+        if (back.Length > 0)
         {
-            result["from"] = intended;
+            result["from"] = back[0];
             result["to"] = key;
             result["sha256"] = identity.ToArray();
         }
+        if (back.Length > 1)
+            result["alsoFrom"] = back[1];
         return result;
+    }
+
+    // Try Again on an archive that had given up its planned name for a free _N: the armed move keeps that name, so a
+    // request that still names it follows the move (PlanShareMoves), and the page points such records at it as well.
+    private void RestoreReservedName(
+        string systemId,
+        string destination,
+        Dictionary<string, object> review,
+        Dictionary<string, object> response
+    )
+    {
+        string reserved = MapField(review, "reservedFrom");
+        if (reserved == null || SamePath(reserved, destination))
+            return;
+        var records = ReadLocalEvidenceMap(systemId);
+        Dictionary<string, object> entry;
+        if (!records.TryGetValue(destination, out entry) || !HasPendingShareMove(entry))
+            return;
+        entry["shareMoveReservedFrom"] = reserved;
+        WriteLocalEvidenceMap(systemId, records);
+        response["alsoFrom"] = reserved;
     }
 }

@@ -35,7 +35,7 @@ test('Keep Where It Is points only the dismissed Document back, by its hashes', 
     }),
     users = [at('u1', own.toUpperCase()), at('u2', other), at('u3')],
     kept = decodeMoveDismiss({dismissed: true, key: from, from: to, to: from, sha256: [own]});
-  assert.deepEqual(kept, {from: to, to: from, hashes: [own]});
+  assert.deepEqual(kept, {from: [to], to: from, hashes: [own]});
   const next = retargetArtifactPath(users, to, from, [own]);
   assert.deepEqual(
     next.map(user => user.artifacts[0]?.path),
@@ -44,6 +44,29 @@ test('Keep Where It Is points only the dismissed Document back, by its hashes', 
   // An old copy, or a name the records already have, changes nothing.
   assert.equal(decodeMoveDismiss({dismissed: true, key: from}), undefined);
   assert.throws(() => decodeMoveDismiss({from: to, to: from}), /invalid list of hashes/);
+});
+
+test('the planned archive name a Commit gave up for a free _N is pointed the same way as the reviewed path', () => {
+  const planned = to,
+    reserved = to.replace('.pdf.zip', '_1.pdf.zip'),
+    own = 'c'.repeat(64),
+    users = [
+      {id: 'u1', artifacts: [{kind: 'cyber', filename: 'Sample_Person.pdf.zip', path: planned, sha256: own}]},
+      {id: 'u2', artifacts: [{kind: 'cyber', filename: 'Sample_Person.pdf.zip', path: reserved, sha256: own}]}
+    ],
+    kept = decodeMoveDismiss({dismissed: true, key: from, from: reserved, alsoFrom: planned, to: from, sha256: [own]});
+  assert.deepEqual(kept, {from: [reserved, planned], to: from, hashes: [own]});
+  assert.deepEqual(
+    retargetArtifactPath(users, kept.from, kept.to, kept.hashes).map(user => user.artifacts[0]?.path),
+    [from, from]
+  );
+  const moved = decodeMoveRetry({retried: true, from, alsoFrom: planned, to: reserved});
+  assert.deepEqual(moved, {from: [from, planned], to: reserved});
+  assert.deepEqual(
+    retargetArtifactPath(users, moved.from, moved.to).map(user => user.artifacts[0]?.path),
+    [reserved, reserved]
+  );
+  assert.throws(() => decodeMoveRetry({retried: true, from, alsoFrom: 7, to}));
 });
 
 test('the launcher owns the file move audit lines, so no Commit caller in the page carries them', () => {
@@ -77,7 +100,7 @@ test('the Recovery Center decodes file move items and refuses unknown kinds', ()
   assert.equal(items[1]?.attempts, 2);
   assert.throws(() => decodeMoveReviewList({items: [{...items[0], kind: 'other'}]}));
   assert.throws(() => decodeMoveReviewList({}));
-  assert.deepEqual(decodeMoveRetry({retried: true, from, to}), {from, to});
+  assert.deepEqual(decodeMoveRetry({retried: true, from, to}), {from: [from], to});
   const item = items[0];
   assert.ok(item);
   assert.equal(
