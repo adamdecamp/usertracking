@@ -14,11 +14,11 @@ using System.Text;
 // AppendAuditBatchIfAbsent looks for the job's line inside the locks every append takes (RootLock, then the audit
 // file lock), so a run stopped after the append but before the job file recorded it never writes a second line.
 //
+// The file move lines that wait in the local copy (PortableShareMovesAudit.cs) follow the COMMIT line, each written
+// once; the step ends only when they are in the log too.
+//
 // S4 does not read the lease fence: the records file already holds the job's records, so a lost lease must not leave
 // that Commit out of the audit log. Appending takes no lease, as for any other audit line.
-//
-// The file move lines PublishWorkspace returned (PortableShareMovesAudit.cs) go in the same batch as the COMMIT line, so
-// they are written exactly once with it.
 internal sealed partial class PortableStorage
 {
     private const string CommitAuditPrefix = "COMMIT LOCAL WORKSPACE: ";
@@ -50,9 +50,9 @@ internal sealed partial class PortableStorage
                 job.JobId,
                 job.SystemId,
                 new[] { String.IsNullOrEmpty(job.StartedUtc) ? job.CreatedUtc : job.StartedUtc, job.AuditFromUtc },
-                line,
-                job.S3Result.MoveAuditLines ?? new string[0]
+                line
             );
+        AppendWaitingShareMoveAudit(job.SystemId);
         if (AfterCommitJobAuditForTests != null)
             AfterCommitJobAuditForTests(job.SystemId);
         job.AuditRecorded = true;
@@ -96,7 +96,6 @@ internal sealed partial class PortableStorage
             + " error-report files; "
             + AuditCount(s3.WarningCount)
             + " publication warnings"
-            + ShareMoveAuditSuffix(s3.MovesApplied, s3.MovesHealed, s3.MovesReviewed, s3.MovesOldCopies)
             + jobText
             + (details.Length > 0 ? "; " + details : "");
     }
@@ -106,19 +105,12 @@ internal sealed partial class PortableStorage
         return value.ToString(CultureInfo.InvariantCulture);
     }
 
-    // Appends action, and moreActions (the file move lines) in the same batch, unless the audit log already has this
-    // job's COMMIT line. Inside the same locks AppendAuditBatch takes (RootLock, then the audit file lock) and after
-    // the chain is verified, it reads the daily audit files on disk from CommitJobAuditFirstFile on, so a line another
-    // session appended meanwhile (a Read-Only operator on another computer, say) is read too and cannot hide the job's
-    // line. fromUtc holds the job's start and the earliest time a run reached S4 (empty ones are skipped). True when it
-    // appended.
-    internal bool AppendAuditBatchIfAbsent(
-        string jobId,
-        string systemId,
-        string[] fromUtc,
-        string action,
-        params string[] moreActions
-    )
+    // Appends action unless the audit log already has this job's COMMIT line. Inside the same locks AppendAuditBatch
+    // takes (RootLock, then the audit file lock) and after the chain is verified, it reads the daily audit files on
+    // disk from CommitJobAuditFirstFile on, so a line another session appended meanwhile (a Read-Only operator on
+    // another computer, say) is read too and cannot hide the job's line. fromUtc holds the job's start and the earliest
+    // time a run reached S4 (empty ones are skipped). True when it appended.
+    internal bool AppendAuditBatchIfAbsent(string jobId, string systemId, string[] fromUtc, string action)
     {
         if (String.IsNullOrEmpty(jobId) || !jobId.All(IsCommitJobIdCharacter))
             throw new InvalidDataException("The job identifier is invalid.");
@@ -127,7 +119,7 @@ internal sealed partial class PortableStorage
         string first = CommitJobAuditFirstFile(DateTime.UtcNow, fromUtc);
         return AppendAuditBatch(
             systemId,
-            new[] { action }.Concat(moreActions ?? new string[0]).ToArray(),
+            new[] { action },
             directory => CommitJobAuditLinePresent(directory, jobId, first)
         );
     }
@@ -156,8 +148,15 @@ internal sealed partial class PortableStorage
 
     private bool CommitJobAuditLinePresent(string directory, string jobId, string first)
     {
+        return AuditActionsFrom(directory, first, jobId, action => IsCommitJobAuditLineFor(action, jobId)).Any();
+    }
+
+    // The actions that wanted accepts, in the daily audit files on disk from first on. Only lines that contain text are
+    // parsed. The caller holds the audit file lock.
+    private IEnumerable<string> AuditActionsFrom(string directory, string first, string text, Func<string, bool> wanted)
+    {
         if (!Directory.Exists(directory))
-            return false;
+            yield break;
         foreach (string path in ListAuditFiles(directory))
         {
             if (String.CompareOrdinal(Path.GetFileName(path), first) < 0)
@@ -167,16 +166,19 @@ internal sealed partial class PortableStorage
             {
                 string line;
                 while ((line = reader.ReadLine()) != null)
-                    if (line.IndexOf(jobId, StringComparison.Ordinal) >= 0 && IsCommitJobAuditEntry(line, jobId))
-                        return true;
+                {
+                    string action =
+                        line.IndexOf(text, StringComparison.Ordinal) >= 0 ? VerifiedAuditAction(line, wanted) : null;
+                    if (action != null)
+                        yield return action;
+                }
             }
         }
-        return false;
     }
 
-    // An entry whose action is this job's COMMIT line and whose entry hash matches its fields. The chain itself was
-    // verified just before, under the same lock.
-    private bool IsCommitJobAuditEntry(string line, string jobId)
+    // The entry's action when wanted accepts it and the entry hash matches its fields; null when it is another action.
+    // The chain itself is verified by the append, under RootLock and the audit file lock.
+    private string VerifiedAuditAction(string line, Func<string, bool> wanted)
     {
         Dictionary<string, object> entry;
         try
@@ -191,8 +193,8 @@ internal sealed partial class PortableStorage
             entry.ContainsKey("action") ? entry["action"] : null,
             CultureInfo.InvariantCulture
         );
-        if (!IsCommitJobAuditLineFor(action, jobId))
-            return false;
+        if (!wanted(action ?? ""))
+            return null;
         string entryHash = Convert.ToString(entry["entryHash"], CultureInfo.InvariantCulture);
         string expected = AuditEntryHash(
             Convert.ToInt32(entry["version"], CultureInfo.InvariantCulture),
@@ -203,8 +205,8 @@ internal sealed partial class PortableStorage
             Convert.ToString(entry["previousHash"], CultureInfo.InvariantCulture)
         );
         if (!String.Equals(entryHash, expected, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("An audit entry naming the background Commit failed its integrity check.");
-        return true;
+            throw new InvalidDataException("An audit entry of a Commit failed its integrity check.");
+        return action;
     }
 
     // A COMMIT line that names the job: "; job <id>" at the end or followed by "; " and the warning details.
@@ -215,22 +217,6 @@ internal sealed partial class PortableStorage
         string marker = "; job " + jobId;
         return action.EndsWith(marker, StringComparison.Ordinal)
             || action.IndexOf(marker + "; ", StringComparison.Ordinal) >= 0;
-    }
-
-    // S3 keeps the file move counts and lines from PublishWorkspace's result for S4 (bounded like the warnings).
-    private static void RecordShareMovesForAudit(CommitJobS3Result s3, Dictionary<string, object> result)
-    {
-        if (!result.ContainsKey("moves") || result["moves"] == null)
-            return;
-        Dictionary<string, object> moves = ObjectDictionary(result["moves"]);
-        s3.MovesApplied = CommitJobCount(moves, "applied");
-        s3.MovesHealed = CommitJobCount(moves, "healed");
-        s3.MovesReviewed = CommitJobCount(moves, "reviewed");
-        s3.MovesOldCopies = CommitJobCount(moves, "oldCopies");
-        s3.MoveAuditLines = ObjectArray(moves.ContainsKey("auditLines") ? moves["auditLines"] : null)
-            .Select(line => CleanLine(Convert.ToString(line, CultureInfo.InvariantCulture), 500))
-            .Take(CommitJobWarningLimit)
-            .ToArray();
     }
 
     private static bool CommitJobFlag(Dictionary<string, object> result, string key)

@@ -230,21 +230,20 @@ internal sealed partial class PortableStorage
                     warnings.Select(item => Convert.ToString(item, CultureInfo.InvariantCulture))
                 ),
                 FinalManifestSha256 = manifestHash.ToLowerInvariant(),
-                NoChanges = CommitJobFlag(result, "noChanges"),
+                // A resumed run that published nothing must not report zeros for what an earlier run published.
+                NoChanges =
+                    CommitJobFlag(result, "noChanges") || (resumed && CommitJobFlag(result, "nothingPublished")),
                 EvidenceFastPath = CommitJobFlag(result, "evidenceFastPath"),
                 PublishedReports = CommitJobCount(result, "publishedReports"),
                 PublishedErrorReports = CommitJobCount(result, "publishedErrorReports"),
                 WarningCount = warnings.Length,
                 Resumed = resumed,
             };
-            RecordShareMovesForAudit(job.S3Result, result);
             job.ManifestCommitted = true;
             job.Attempt = 0;
             job.NextRetryUtc = "";
             job.LastError = "";
             SaveCommitJob(job);
-            // The saved S3 result now holds the file move lines, so the local copy no longer keeps them.
-            ClearShareMoveAudit(systemId, ShareMoveAuditKeys(result));
         }
         finally
         {

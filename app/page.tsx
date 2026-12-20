@@ -33,7 +33,7 @@ import {
 } from './application/lease-renewal';
 import {fullAccessLostWarning} from './application/full-access-watch';
 import {useRecoveryCenter} from './components/useRecoveryCenter';
-import {commitAuditBatch, retargetArtifactPath} from './application/move-review';
+import {retargetArtifactPath} from './application/move-review';
 import {AccessModeGate, OperatorIdentityGate, SessionLock} from './components/SessionPanels';
 import {LastLogonNotice} from './components/LastLogonNotice';
 import {useLastLogonNotice} from './components/useLastLogonNotice';
@@ -7182,12 +7182,8 @@ export default function Home() {
       // Foreground only: the background job wrote its own COMMIT line, with the same counts and "job <id>".
       if (!result.noChanges && !handOff.started)
         warnAuditFailure(
-          await appendAudits(
-            commitAuditBatch(
-              `COMMIT LOCAL WORKSPACE: ${result.evidenceFastPath ? 'database-only change; no evidence processing required' : `published ${result.publishedFiles ?? 0} verified evidence files; moved ${result.completedFiles ?? 0} local copies to the organization Complete folder`}; published ${result.publishedReports ?? 0} reports and ${result.publishedErrorReports ?? 0} error-report files; ${result.completionErrors?.length ?? 0} publication warnings`,
-              result.moves,
-              details
-            ),
+          await appendAudit(
+            `COMMIT LOCAL WORKSPACE: ${result.evidenceFastPath ? 'database-only change; no evidence processing required' : `published ${result.publishedFiles ?? 0} verified evidence files; moved ${result.completedFiles ?? 0} local copies to the organization Complete folder`}; published ${result.publishedReports ?? 0} reports and ${result.publishedErrorReports ?? 0} error-report files; ${result.completionErrors?.length ?? 0} publication warnings${details ? `; ${details}` : ''}`,
             systemId
           )
         );

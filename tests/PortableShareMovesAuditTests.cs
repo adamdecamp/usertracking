@@ -1,0 +1,328 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+// The audit lines of Commit's file moves: the launcher writes each one to the shared audit log itself, for every caller
+// of PublishWorkspace and for the background job, forgets it only once it is there, and never writes it twice. The
+// fixture is in PortableShareMovesCommitTests.cs; all names and files are synthetic.
+internal static partial class PortableStorageTests
+{
+    internal static void RunShareMoveAuditLines(string parent)
+    {
+        RunShareMoveAuditEveryCaller(parent);
+        RunShareMoveAuditFailedAppend(parent);
+        RunShareMoveAuditRetry(parent);
+        RunShareMoveAuditDamaged(parent);
+        RunShareMoveJobResumedCounts(parent);
+        RunShareMoveJobLinesOnce(parent);
+    }
+
+    // Every action in the shared audit log, oldest first.
+    private static string[] AuditActions(MoveFixture fixture)
+    {
+        string directory = Path.Combine(fixture.Shared, "System", "Audit Logs");
+        return Directory.Exists(directory)
+            ? Directory
+                .GetFiles(directory, "audit-*.jsonl")
+                .OrderBy(path => path, StringComparer.Ordinal)
+                .SelectMany(path => File.ReadAllLines(path))
+                .Where(line => line.Length > 0)
+                .Select(line => (string)Decode(line)["action"])
+                .ToArray()
+            : new string[0];
+    }
+
+    private static int Logged(MoveFixture fixture, string start)
+    {
+        return AuditActions(fixture).Count(action => action.StartsWith(start, StringComparison.Ordinal));
+    }
+
+    private static string LoggedMoves(MoveFixture fixture)
+    {
+        return String.Join(
+            " | ",
+            AuditActions(fixture).Where(action => action.StartsWith("COMMIT ", StringComparison.Ordinal))
+        );
+    }
+
+    private static string MoveAuditFile(MoveFixture fixture)
+    {
+        return (string)InvokePrivate(
+            fixture.Storage,
+            "ShareMoveAuditPath",
+            fixture.Storage.LocalWorkspacePath(fixture.SystemId)
+        );
+    }
+
+    private static void QueueArchive(MoveFixture fixture, Dictionary<string, object> artifact)
+    {
+        string archived = ArchivePath(fixture, artifact);
+        Queue(fixture, (string)artifact["path"], archived, "archive", null);
+        PointArtifact(artifact, archived);
+    }
+
+    // Log Off, the idle disconnect, shutdown, an access switch and a folder change all call PublishWorkspace and ignore
+    // its moves: the launcher writes the lines, so none depends on the caller.
+    private static void RunShareMoveAuditEveryCaller(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-every-caller");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> applied = CommitDocument(fixture, "CallerApplied"),
+                reviewed = CommitDocument(fixture, "CallerReviewed");
+            string source = (string)reviewed["path"];
+            QueueArchive(fixture, applied);
+            QueueArchive(fixture, reviewed);
+            using (Lock(fixture, source))
+                Publish(fixture);
+            Assert(
+                Logged(fixture, "COMMIT FILE MOVE REVIEW: " + source) == 1
+                    && Logged(fixture, "COMMIT FILE MOVES APPLIED: 1 (0 restored from the local copy)") == 1
+                    && !File.Exists(MoveAuditFile(fixture)),
+                "The launcher writes the lines of a foreground Commit itself: " + LoggedMoves(fixture)
+            );
+            Publish(fixture);
+            Assert(
+                AuditActions(fixture).Count(action => action.StartsWith("COMMIT FILE MOVE")) == 2,
+                "A later Commit does not repeat them: " + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // Lines that could not be written wait for the next Commit, which writes them even when nothing else changed; lines
+    // written just before a stop are not written again.
+    private static void RunShareMoveAuditFailedAppend(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-append-fails");
+        using (fixture.Storage)
+        {
+            foreach (bool written in new[] { false, true })
+            {
+                Dictionary<string, object> artifact = CommitDocument(fixture, written ? "AppendStop" : "AppendFail");
+                string source = (string)artifact["path"],
+                    review = "COMMIT FILE MOVE REVIEW: " + source;
+                QueueArchive(fixture, artifact);
+                Action<string> stop = id =>
+                {
+                    throw new IOException("The audit log is busy.");
+                };
+                if (written)
+                    PortableStorage.AfterShareMoveAuditAppendForTests = stop;
+                else
+                    PortableStorage.BeforeShareMoveAuditAppendForTests = stop;
+                Dictionary<string, object> result;
+                try
+                {
+                    using (Lock(fixture, source))
+                        result = Publish(fixture);
+                }
+                finally
+                {
+                    PortableStorage.BeforeShareMoveAuditAppendForTests = null;
+                    PortableStorage.AfterShareMoveAuditAppendForTests = null;
+                }
+                Assert(
+                    Logged(fixture, review) == (written ? 1 : 0)
+                        && File.Exists(MoveAuditFile(fixture))
+                        && Strings(result["completionErrors"]).Any(error => error.Contains("The audit log is busy.")),
+                    "A Commit whose lines were not confirmed succeeds, warns and keeps them: "
+                        + String.Join(" | ", Strings(result["completionErrors"]))
+                );
+                PointArtifact(artifact, source);
+                // The same records again, so the next Commit has nothing else to publish.
+                fixture.Revision--;
+                Dictionary<string, object> next = Publish(fixture);
+                Assert(
+                    Equals(next["noChanges"], true)
+                        && Logged(fixture, review) == 1
+                        && !File.Exists(MoveAuditFile(fixture)),
+                    "The next Commit writes each line once, also with nothing else to publish: "
+                        + next["noChanges"]
+                        + " "
+                        + LoggedMoves(fixture)
+                );
+            }
+        }
+    }
+
+    // A review line that was never written, then Try Again and a Commit that applies the move: the review did not last.
+    private static void RunShareMoveAuditRetry(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-audit-retry");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitDocument(fixture, "AuditRetry");
+            string source = (string)artifact["path"];
+            QueueArchive(fixture, artifact);
+            AddLocalDocument(fixture, "AuditRetryEvidence");
+            PortableStorage.FailAfterStageForTests = "publication-evidence-copy";
+            using (Lock(fixture, source))
+                CommitFailure(fixture);
+            PostReview(fixture, "retry", source, source);
+            Dictionary<string, object> result = Publish(fixture);
+            Assert(
+                MoveCount(result, "applied") == 1
+                    && MoveCount(result, "reviewed") == 0
+                    && Logged(fixture, "COMMIT FILE MOVE REVIEW: ") == 0
+                    && Logged(fixture, "COMMIT FILE MOVES APPLIED: 1 ") == 1,
+                "A move applied by Try Again is not reported as left for review: " + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // A damaged file of waiting lines, or one a later release wrote, never stops a Commit.
+    private static void RunShareMoveAuditDamaged(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-audit-damaged");
+        using (fixture.Storage)
+        {
+            int round = 0;
+            foreach (string damage in new[] { "Truncated", "Later" })
+            {
+                Dictionary<string, object> artifact = CommitDocument(fixture, damage);
+                string source = (string)artifact["path"],
+                    path = MoveAuditFile(fixture);
+                QueueArchive(fixture, artifact);
+                if (damage == "Truncated")
+                    File.WriteAllText(path, "{\"version\":1,\"pro");
+                else
+                    InvokePrivate(
+                        fixture.Storage,
+                        "WriteProtectedLocalJson",
+                        path,
+                        "workspace-move-audit",
+                        "{\"version\":99,\"entries\":[]}"
+                    );
+                using (Lock(fixture, source))
+                    Publish(fixture);
+                round++;
+                Assert(
+                    Logged(fixture, "COMMIT FILE MOVE REVIEW: " + source) == 1
+                        && Logged(fixture, "COMMIT FILE MOVE LINES: earlier file move lines") == round
+                        && Directory.GetFiles(Path.GetDirectoryName(path), "workspace-move-audit.corrupt-*.json").Length
+                            == round
+                        && !File.Exists(path),
+                    damage + ": the Commit sets the file aside, says so and goes on: " + LoggedMoves(fixture)
+                );
+                PointArtifact(artifact, source);
+            }
+        }
+    }
+
+    private static void HandToJob(MoveFixture fixture)
+    {
+        PortableStorage.CommitJob job = fixture.Storage.CreateCommitJob(fixture.SystemId, MoveRequest(fixture));
+        Assert(
+            fixture.Storage.HandOffLeaseToCommitJob(fixture.SystemId, fixture.SystemId + "-session", job),
+            "The page's lease is handed to the job."
+        );
+    }
+
+    // A job that published, then stopped before it saved its result: the next run finds no changes, so the COMMIT line
+    // says the counts are unknown instead of giving zeros, and the move lines are still written once.
+    private static void RunShareMoveJobResumedCounts(string parent)
+    {
+        bool enabled = PortableStorage.BackgroundCommitEnabledForTests;
+        PortableStorage.BackgroundCommitEnabledForTests = true;
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-job-counts");
+        try
+        {
+            using (fixture.Storage)
+            {
+                Dictionary<string, object> applied = CommitDocument(fixture, "CountApplied"),
+                    reviewed = CommitDocument(fixture, "CountReviewed");
+                string source = (string)reviewed["path"];
+                QueueArchive(fixture, applied);
+                QueueArchive(fixture, reviewed);
+                AddLocalDocument(fixture, "CountEvidence");
+                File.Delete(SharePath(fixture, source));
+                HandToJob(fixture);
+                PortableStorage.CommitJob job = fixture.Storage.LoadCommitJob(fixture.SystemId).Job;
+                job.PublishStarted = true;
+                InvokePrivate(fixture.Storage, "SaveCommitJob", job);
+                fixture.Storage.PublishWorkspace(fixture.SystemId, job.Envelope, () => true);
+                PortableStorage.CommitJobRunResult run = fixture.Storage.RunCommitJobOnce(
+                    fixture.SystemId,
+                    CommitJobOptions(CommitJobClock)
+                );
+                string[] commits = AuditActions(fixture)
+                    .Where(action => action.StartsWith("COMMIT LOCAL WORKSPACE: ", StringComparison.Ordinal))
+                    .ToArray();
+                Assert(
+                    run.Outcome == PortableStorage.CommitJobRunOutcome.Completed
+                        && commits.Length == 1
+                        && commits[0].Contains("counts are unknown")
+                        && Logged(fixture, "COMMIT FILE MOVE REVIEW: " + source) == 1
+                        && Logged(fixture, "COMMIT FILE MOVES APPLIED: 1 ") == 1,
+                    "The resumed job gives no false counts and writes the move lines: " + LoggedMoves(fixture)
+                );
+            }
+        }
+        finally
+        {
+            PortableStorage.BackgroundCommitEnabledForTests = enabled;
+        }
+    }
+
+    // The job stops after its lines are in the audit log and before it forgot them: neither its next run nor a later
+    // foreground Commit writes them again.
+    private static void RunShareMoveJobLinesOnce(string parent)
+    {
+        bool enabled = PortableStorage.BackgroundCommitEnabledForTests;
+        PortableStorage.BackgroundCommitEnabledForTests = true;
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-job-once");
+        try
+        {
+            using (fixture.Storage)
+            {
+                Dictionary<string, object> artifact = CommitDocument(fixture, "JobOnce");
+                string source = (string)artifact["path"];
+                QueueArchive(fixture, artifact);
+                File.Delete(SharePath(fixture, source));
+                HandToJob(fixture);
+                PortableStorage.CommitJobRunResult first,
+                    second;
+                PortableStorage.AfterShareMoveAuditAppendForTests = id =>
+                {
+                    throw new IOException("Stopped after the move lines.");
+                };
+                try
+                {
+                    first = fixture.Storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock));
+                }
+                finally
+                {
+                    PortableStorage.AfterShareMoveAuditAppendForTests = null;
+                }
+                bool waiting = File.Exists(MoveAuditFile(fixture));
+                second = fixture.Storage.RunCommitJobOnce(
+                    fixture.SystemId,
+                    CommitJobOptions(CommitJobClock.AddHours(1))
+                );
+                Assert(
+                    first.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                        && waiting
+                        && second.Outcome == PortableStorage.CommitJobRunOutcome.Completed
+                        && !File.Exists(MoveAuditFile(fixture)),
+                    "The job keeps its lines until they are confirmed: " + first.Outcome + " " + second.Outcome
+                );
+                Assert(
+                    fixture.Storage.MapForFullSession(fixture.SystemId, fixture.Shared, fixture.SystemId + "-session"),
+                    "The page takes Full Access after the job."
+                );
+                PointArtifact(artifact, source);
+                Publish(fixture);
+                Assert(
+                    Logged(fixture, "COMMIT LOCAL WORKSPACE: ") == 1
+                        && Logged(fixture, "COMMIT FILE MOVE REVIEW: " + source) == 1,
+                    "The job's lines are written exactly once: " + LoggedMoves(fixture)
+                );
+            }
+        }
+        finally
+        {
+            PortableStorage.BackgroundCommitEnabledForTests = enabled;
+        }
+    }
+}

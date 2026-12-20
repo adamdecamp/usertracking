@@ -47,13 +47,16 @@ internal sealed partial class PortableStorage
     }
 
     // One old copy: "retired" (removed or already gone), "retire-skipped" (something still names it), "old-copy-left"
-    // (it changed) or "failed" (it could not be removed now). Never throws for the file itself: the records file is
+    // (it changed, or the file at its new name does not hold the same Document) or "failed" (it could not be removed
+    // now). newName: the file that makes the old copy redundant, checked here before the delete; null when this Commit
+    // verified it already. Never throws for the file itself: the records file is
     // already written, so a problem here leaves the old copy for the next Commit instead of failing this one.
     private string RetireOldCopy(
         string sharedRoot,
         string relative,
         Dictionary<string, object> entry,
         string sha256,
+        string newName,
         bool useReceipt,
         HashSet<string> named,
         Dictionary<string, Dictionary<string, object>> records,
@@ -101,6 +104,22 @@ internal sealed partial class PortableStorage
                 reason = "changed on the system folder";
                 return "old-copy-left";
             }
+            bool redundant = newName == null;
+            try
+            {
+                string kept = redundant ? null : SafeRelativePath(sharedRoot, newName);
+                redundant =
+                    redundant || ShareFileExists(sharedRoot, kept) && MatchesExpected(kept, ShareHash(kept), sha256);
+            }
+            catch (InvalidDataException)
+            {
+                // Larger than any Document may be: it changed.
+            }
+            if (!redundant)
+            {
+                reason = "the file at its new name is missing or different";
+                return "old-copy-left";
+            }
             requireLease();
             File.Delete(path);
             if (!File.Exists(path))
@@ -144,6 +163,7 @@ internal sealed partial class PortableStorage
                         MapField(holder, "retireSha256")
                             ?? MapField(entry, "publishedSha256")
                             ?? MapField(entry, "sha256"),
+                        MapField(entry, "destination"),
                         false,
                         named,
                         records,
@@ -170,11 +190,8 @@ internal sealed partial class PortableStorage
                     reason =
                         "could not be removed after " + attempts.ToString(CultureInfo.InvariantCulture) + " attempts";
                 SetOldCopyReview(entry, holder, oldCopy, status == "failed" ? "old-copy-left" : status, reason);
-                plan.Audit(
-                    "old-copy:" + oldCopy,
-                    "old-copy",
-                    "COMMIT FILE MOVE RETIRE: " + oldCopy + " left in place: " + reason
-                );
+                plan.OldCopies++;
+                plan.Audit("old-copy:" + oldCopy, "COMMIT FILE MOVE RETIRE: " + oldCopy + " left in place: " + reason);
             }
             SetOldCopies(entry, OldCopyHolders(entry).Skip(1));
             if (IsMoveOnlyEntry(entry) && !HasShareLedgerFields(entry))
@@ -190,6 +207,7 @@ internal sealed partial class PortableStorage
                     item.Source,
                     item.Entry,
                     item.Sha256,
+                    null,
                     true,
                     named,
                     records,
@@ -198,11 +216,10 @@ internal sealed partial class PortableStorage
                 );
             if (item.LeftChangedSource)
                 reason = "changed on the system folder; left in place";
-            item.Retired = status == "retired";
             // A P that could not be removed waits for the next Commit even when the entry already waits to remove an
             // older copy: that one is parked (CompleteShareMove), so both are retried.
             item.RetireFailed = status == "failed";
-            if (item.Retired)
+            if (status == "retired")
             {
                 plan.Retired++;
                 plan.Settled.Add("old-copy:" + item.Source);
@@ -210,7 +227,6 @@ internal sealed partial class PortableStorage
             else if (item.RetireFailed)
                 plan.Audit(
                     "old-copy:" + item.Source,
-                    "retire-pending",
                     "COMMIT FILE MOVE RETIRE: "
                         + item.Source
                         + " left in place: "
@@ -220,9 +236,9 @@ internal sealed partial class PortableStorage
             else
             {
                 item.RetireReason = status;
+                plan.OldCopies++;
                 plan.Audit(
                     "old-copy:" + item.Source,
-                    "old-copy",
                     "COMMIT FILE MOVE RETIRE: " + item.Source + " left in place: " + reason
                 );
             }
@@ -237,6 +253,7 @@ internal sealed partial class PortableStorage
             FailAfter("move-retire");
             CompleteShareMove(item, sharedRoot, records, reason);
         }
+        AuditAppliedShareMoves(plan);
         RecordShareMoveAudit(LocalWorkspaceRoot(systemId), plan);
         if (changed)
             WriteLocalEvidenceMap(systemId, records);
@@ -275,8 +292,6 @@ internal sealed partial class PortableStorage
             return;
         entry["sharedLength"] = copy.Length;
         entry["sharedLastWriteUtcTicks"] = copy.LastWriteTimeUtc.Ticks;
-        if (item.Mode == "upload-local" && entry.ContainsKey("publishedSha256"))
-            entry["publishedSha256"] = item.Sha256;
     }
 
     // share-move-review (Full Access, local copy only). GET lists the moves left for review, old copies left on the

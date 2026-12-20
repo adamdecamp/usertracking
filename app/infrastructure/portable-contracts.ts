@@ -633,32 +633,6 @@ export const decodeLauncherControlResponse: RuntimeDecoder<LauncherControlRespon
   };
 };
 
-/** File moves a Commit applied (portable-launcher/PortableShareMovesAudit.cs ShareMoveResult), with its audit lines. */
-export type PublishMoves = {
-  applied: number;
-  healed: number;
-  reviewed: number;
-  retired: number;
-  retirePending: number;
-  oldCopies: number;
-  auditLines: string[];
-};
-const decodePublishMoves = (value: unknown): PublishMoves | undefined => {
-  if (value === undefined) return undefined;
-  const context = 'Workspace publication file moves',
-    record = objectValue(value, context, '$.moves'),
-    count = (key: string) => numberValue(record[key], context, `$.moves.${key}`, 0, 1_000_000);
-  return {
-    applied: count('applied'),
-    healed: count('healed'),
-    reviewed: count('reviewed'),
-    retired: count('retired'),
-    retirePending: count('retirePending'),
-    oldCopies: count('oldCopies'),
-    auditLines: stringArrayValue(record.auditLines, context, '$.moves.auditLines', 100_000, 500)
-  };
-};
-
 export type PublishResponse = {
   saved: string;
   backup?: string | undefined;
@@ -678,7 +652,6 @@ export type PublishResponse = {
   deferredLocalPdfs?: number | undefined;
   reusedFiles?: number | undefined;
   archivedConflicts?: number | undefined;
-  moves?: PublishMoves | undefined;
 };
 export const decodePublishResponse: RuntimeDecoder<PublishResponse> = value => {
   const context = 'Workspace publication',
@@ -706,8 +679,7 @@ export const decodePublishResponse: RuntimeDecoder<PublishResponse> = value => {
     compressedForPublication: optionalNumber(record, 'compressedForPublication', context),
     deferredLocalPdfs: optionalNumber(record, 'deferredLocalPdfs', context),
     reusedFiles: optionalNumber(record, 'reusedFiles', context),
-    archivedConflicts: optionalNumber(record, 'archivedConflicts', context),
-    moves: decodePublishMoves(record.moves)
+    archivedConflicts: optionalNumber(record, 'archivedConflicts', context)
   };
 };
 

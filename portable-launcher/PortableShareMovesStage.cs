@@ -17,7 +17,9 @@ internal sealed partial class PortableStorage
         return error is IOException && (code == 5 || code == 32 || code == 33);
     }
 
-    private static object[] ShareMoveJournal(ShareMovePlan plan)
+    // committed: the records file in the system folder already holds this Commit's records, so no later Commit may take
+    // these copies for leftovers.
+    private static object[] ShareMoveJournal(ShareMovePlan plan, bool committed)
     {
         if (plan == null || !plan.Active)
             return null;
@@ -31,10 +33,10 @@ internal sealed partial class PortableStorage
                         { "source", item.Source },
                         { "destination", item.Destination },
                         { "sha256", item.Sha256 },
-                        { "mode", item.Mode == "upload-local" ? "upload-local" : "server-copy" },
+                        { "mode", item.Uploaded ? "upload-local" : "server-copy" },
                         { "sourceLength", item.SourceLength },
                         { "sourceTicks", item.SourceTicks },
-                        { "finished", item.Retired },
+                        { "committed", committed },
                         { "orphanCandidate", false },
                     }
             )
@@ -64,6 +66,16 @@ internal sealed partial class PortableStorage
     {
         if (!plan.Active)
             return;
+        if (!baseCurrent)
+        {
+            // A re-run after the records file was written finds every copy in place and every review already made;
+            // anything else is a moved base. Nothing was changed yet: not the journal, the map or the local records.
+            if (plan.Reviews.Count > 0 || plan.AuditLines.Count > 0 || plan.Moves.Any(item => item.Mode != "copied"))
+                throw PublicationBaseMoved(
+                    "The records file in the system folder changed during this session. No local records were committed. Reopen the system and reconcile the newer records in the system folder before retrying."
+                );
+            return;
+        }
         // Written again before a copy goes to a name planned again during the copy, so every copy is journaled first.
         Action journal = () =>
             WritePublicationJournal(
@@ -74,37 +86,19 @@ internal sealed partial class PortableStorage
                 staged,
                 0,
                 null,
-                ShareMoveJournal(plan)
+                ShareMoveJournal(plan, false)
             );
         journal();
         FailAfter("moves-staging");
-        if (!baseCurrent)
-        {
-            // A re-run after the records file was written finds every copy in place; anything else is a moved base.
-            if (plan.Moves.Any(item => item.Mode != "copied"))
-                throw PublicationBaseMoved(
-                    "The records file in the system folder changed during this session. No local records were committed. Reopen the system and reconcile the newer records in the system folder before retrying."
-                );
-            return;
-        }
         HashSet<string> named = RecordPaths(database);
-        // An orphan is a copy an earlier run made for a move that no longer exists. It is removed only while it holds
-        // that run's bytes and nothing names it (records, ledger, receipt); otherwise it is someone's file and is left
-        // alone. One that could not be removed is carried forward to the next journal.
+        // An orphan is a copy an earlier run made for a move that no longer exists. One that could not be removed is
+        // carried forward to the next journal.
         foreach (Dictionary<string, object> orphan in plan.Orphans.ToArray())
         {
             requireLease();
-            string relative = MapField(orphan, "destination"),
-                path = SafeRelativePath(sharedRoot, relative);
-            if (
-                ShareFileExists(sharedRoot, path)
-                && String.Equals(ShareHash(path), MapField(orphan, "sha256"), StringComparison.OrdinalIgnoreCase)
-                && !named.Contains(relative)
-                && !records.ContainsKey(relative)
-                && !IsLedgerOccupied(records, relative)
-                && !LoadPublishedEvidence(sharedRoot, PublicationOrganization(relative)).ContainsKey(relative)
-            )
+            if (IsRedundantCopy(orphan, sharedRoot, named, records))
             {
+                string path = SafeRelativePath(sharedRoot, MapField(orphan, "destination"));
                 TryDelete(path);
                 if (File.Exists(path))
                     continue;
@@ -140,6 +134,50 @@ internal sealed partial class PortableStorage
             done++;
             WriteLiveProgress(workspaceRoot, "move-copy", "", done, total, Path.GetFileName(item.Destination));
             FailAfter("move-copy");
+        }
+    }
+
+    // True only when the copy is proven not needed: nothing names it (records, ledger, receipt), it holds the bytes the
+    // earlier run wrote, and the file it was copied from is still there with the same bytes. When any of this cannot be
+    // read, damaged receipts included, the copy is kept.
+    private bool IsRedundantCopy(
+        Dictionary<string, object> orphan,
+        string sharedRoot,
+        HashSet<string> named,
+        Dictionary<string, Dictionary<string, object>> records
+    )
+    {
+        string relative = MapField(orphan, "destination"),
+            sha256 = MapField(orphan, "sha256");
+        if (named.Contains(relative) || records.ContainsKey(relative) || IsLedgerOccupied(records, relative))
+            return false;
+        var damaged = new List<string>();
+        Dictionary<string, Dictionary<string, object>> references;
+        if (
+            !TryReadPublishedEvidenceCatalog(
+                Path.Combine(sharedRoot, SystemDirectoryName, PublicationDirectoryName, PublicationIndexFilename),
+                out references
+            )
+            || LoadPublishedEvidence(sharedRoot, PublicationOrganization(relative), damaged).ContainsKey(relative)
+            || damaged.Count > 0
+        )
+            return false;
+        try
+        {
+            return new[] { relative, MapField(orphan, "source") }
+                .Select(path => SafeRelativePath(sharedRoot, path))
+                .All(path => ShareFileExists(sharedRoot, path) && SamePath(ShareHash(path), sha256));
+        }
+        catch (InvalidDataException)
+        {
+            // Larger than any Document may be: it changed.
+            return false;
+        }
+        catch (Exception error)
+        {
+            if (!IsPerFileShareError(error))
+                throw;
+            return false;
         }
     }
 
@@ -236,19 +274,21 @@ internal sealed partial class PortableStorage
             );
             RevertLedgerEntry(records, item.Entry, item.Action, item.Reason);
             plan.Audit(
-                "move:" + item.MoveId,
-                "review",
+                "move:" + item.Source,
                 ShareMoveReviewLine(item.Source, item.Destination, item.Action, item.Reason)
             );
             plan.MapChanged = true;
         }
-        // An archived copy uploaded from the local copy holds the local bytes; its records say so.
-        foreach (ShareMoveItem item in plan.Moves.Where(item => item.Mode == "upload-local"))
+        // An archived copy uploaded from the local copy holds the local bytes; its records and its entry's receipt say
+        // so. The receipt's size and time described P; the retire step records those of Q.
+        foreach (ShareMoveItem item in plan.Moves.Where(item => item.Uploaded))
         {
-            string pdf = EvidencePdfSha256(item.LocalCopy);
+            if (item.Entry.ContainsKey("publishedSha256"))
+                item.Entry["publishedSha256"] = item.Sha256;
+            ForgetReceiptStamps(item.Entry);
             HashSet<string> identity = ShareMoveIdentity(item.Entry, plan.Committed, item.Source, item.Sha256);
             foreach (Dictionary<string, object> artifact in ArtifactsAt(database, item.Destination))
-                if (OwnArtifact(artifact, identity) && !SamePath(MapField(artifact, "sha256"), pdf))
+                if (OwnArtifact(artifact, identity) && !SamePath(MapField(artifact, "sha256"), item.UploadedPdf))
                     artifact["sha256"] = item.Sha256;
         }
         RecordShareMoveAudit(LocalWorkspaceRoot(systemId), plan);

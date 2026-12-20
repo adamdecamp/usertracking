@@ -18,6 +18,9 @@ internal static partial class PortableStorageTests
         public string Today;
         public readonly List<Dictionary<string, object>> Artifacts = new List<Dictionary<string, object>>();
         public int Revision;
+
+        // Audit log entries already returned with a Commit result (WithMoveLines).
+        public int LoggedActions;
     }
 
     private static MoveFixture NewMoveFixture(string parent, string systemId)
@@ -102,7 +105,25 @@ internal static partial class PortableStorageTests
 
     private static Dictionary<string, object> Publish(MoveFixture fixture)
     {
-        return Decode(fixture.Storage.PublishWorkspace(fixture.SystemId, MoveRequest(fixture)));
+        return WithMoveLines(fixture, Decode(fixture.Storage.PublishWorkspace(fixture.SystemId, MoveRequest(fixture))));
+    }
+
+    // Adds the file move lines written to the shared audit log since the last result, without their identifiers. The
+    // line for the number of moves applied is left out; the result's counts are asserted instead.
+    private static Dictionary<string, object> WithMoveLines(MoveFixture fixture, Dictionary<string, object> result)
+    {
+        string[] actions = AuditActions(fixture);
+        result["moveLines"] = actions
+            .Skip(fixture.LoggedActions)
+            .Where(action =>
+                action.StartsWith("COMMIT FILE MOVE", StringComparison.Ordinal)
+                && !action.StartsWith("COMMIT FILE MOVES APPLIED: ", StringComparison.Ordinal)
+            )
+            .Select(action => action.Substring(0, action.LastIndexOf("; line ", StringComparison.Ordinal)))
+            .Cast<object>()
+            .ToArray();
+        fixture.LoggedActions = actions.Length;
+        return result;
     }
 
     private static string Queue(MoveFixture fixture, string source, string destination, string action, string sha256)
@@ -164,10 +185,7 @@ internal static partial class PortableStorageTests
 
     private static string MoveLines(Dictionary<string, object> result)
     {
-        return String.Join(
-            " | ",
-            Strings(Moves(result).ContainsKey("auditLines") ? Moves(result)["auditLines"] : null)
-        );
+        return String.Join(" | ", Strings(result["moveLines"]));
     }
 
     private static Dictionary<string, object> ReviewOf(MoveFixture fixture, string key)
@@ -721,6 +739,7 @@ internal static partial class PortableStorageTests
                 againRelabel,
                 new Dictionary<string, object>(),
                 new string('0', 64),
+                null,
                 false,
                 new HashSet<string>(new[] { againRelabel }, StringComparer.OrdinalIgnoreCase),
                 MoveLedgerMap(fixture.Storage, fixture.SystemId),
@@ -736,7 +755,7 @@ internal static partial class PortableStorageTests
                     .Invoke(fixture.Storage, arguments);
             Assert(
                 status == "retire-skipped"
-                    && (string)arguments[8] == "still referenced"
+                    && (string)arguments[9] == "still referenced"
                     && File.Exists(SharePath(fixture, againRelabel)),
                 "Retire skips an old copy the written records still name."
             );
@@ -1013,8 +1032,8 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // The background job runs the same Commit: the move is applied and the COMMIT line and the move lines are written
-    // once, in one audit batch.
+    // The background job runs the same Commit: the move is applied, and the COMMIT line and the move lines after it are
+    // written once.
     private static void RunShareMoveCommitJob(string parent)
     {
         bool enabled = PortableStorage.BackgroundCommitEnabledForTests;
@@ -1063,11 +1082,8 @@ internal static partial class PortableStorageTests
                         && !File.Exists(SharePath(fixture, appliedSource))
                         && ReadOnlyPaths(fixture).Contains(reviewedSource)
                         && commits.Length == 1
-                        && commits[0]
-                            .Contains(
-                                "; file moves: 1 applied, 0 restored from the local copy, 1 left for review, 0 old copies left in place; job "
-                            )
                         && reviews.Length == 1
+                        && Logged(fixture, "COMMIT FILE MOVES APPLIED: 1 (0 restored from the local copy)") == 1
                         && Array.IndexOf(actions, reviews[0]) == Array.IndexOf(actions, commits[0]) - 1,
                     "The job pauses on a failed copy, then applies the move and writes the COMMIT and move lines once: "
                         + first.Outcome

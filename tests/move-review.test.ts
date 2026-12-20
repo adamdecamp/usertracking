@@ -2,15 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
-  commitAuditBatch,
-  commitMovesAuditSuffix,
   decodeMoveReviewList,
   decodeMoveRetry,
   moveReviewDismissAudit,
   moveReviewRetryAudit,
   retargetArtifactPath
 } from '../app/application/move-review.ts';
-import {decodePublishResponse} from '../app/infrastructure/portable-contracts.ts';
 import {readSource} from './support/read-source.ts';
 
 const from = 'Organizations/GOV/GOV DoD Cyber Cert/Sample_Person_(GOV)_DoD_Cyber_Cert_04JAN2026.pdf.zip',
@@ -28,37 +25,16 @@ test('Try Again points the records at the intended path, and leaves other record
   assert.equal(retargetArtifactPath(users, 'Organizations/GOV/None.pdf.zip', to), users);
 });
 
-test('the foreground COMMIT line carries the moves part before its details, then the per-move lines', () => {
-  const moves = {
-    applied: 2,
-    healed: 1,
-    reviewed: 1,
-    retired: 1,
-    retirePending: 0,
-    oldCopies: 1,
-    auditLines: ['COMMIT FILE MOVE REVIEW: a → b (archive) not moved: missing on the system folder; records keep a']
-  };
-  assert.equal(commitMovesAuditSuffix(undefined), '');
-  assert.equal(commitMovesAuditSuffix({...moves, applied: 0, healed: 0, reviewed: 0, oldCopies: 0}), '');
-  assert.deepEqual(commitAuditBatch('COMMIT LOCAL WORKSPACE: x; 0 publication warnings', moves, 'detail'), [
-    'COMMIT LOCAL WORKSPACE: x; 0 publication warnings; file moves: 2 applied, 1 restored from the local copy, 1 left for review, 1 old copies left in place; detail',
-    moves.auditLines[0]
-  ]);
-  assert.deepEqual(commitAuditBatch('COMMIT LOCAL WORKSPACE: x', undefined, ''), ['COMMIT LOCAL WORKSPACE: x']);
-  // The background job writes the same words (PortableShareMovesAudit.cs ShareMoveAuditSuffix).
-  const launcher = readFileSync(new URL('../portable-launcher/PortableShareMovesAudit.cs', import.meta.url), 'utf8');
-  for (const words of ['"; file moves: "', '" applied, "', '" restored from the local copy, "', '" left for review, "'])
-    assert.ok(launcher.includes(words), words);
-  assert.ok(launcher.includes('" old copies left in place"'));
-});
-
-test('a Commit result decodes its file moves and refuses a malformed moves part', () => {
-  const base = {saved: '2026-12-17T00:00:00Z'},
-    moves = {applied: 1, healed: 0, reviewed: 0, retired: 1, retirePending: 0, oldCopies: 0, auditLines: []};
-  assert.equal(decodePublishResponse(base).moves, undefined);
-  assert.deepEqual(decodePublishResponse({...base, moves}).moves, moves);
-  assert.throws(() => decodePublishResponse({...base, moves: {...moves, applied: -1}}));
-  assert.throws(() => decodePublishResponse({...base, moves: {...moves, auditLines: ['x'.repeat(501)]}}));
+test('the launcher owns the file move audit lines, so no Commit caller in the page carries them', () => {
+  const launcher = readFileSync(new URL('../portable-launcher/PortableShareMovesAudit.cs', import.meta.url), 'utf8'),
+    storage = readFileSync(new URL('../portable-launcher/PortableStorage.cs', import.meta.url), 'utf8'),
+    job = readFileSync(new URL('../portable-launcher/PortableCommitJobAudit.cs', import.meta.url), 'utf8');
+  // Both ends of PublishWorkspace (nothing to publish, and published) append them for every foreground caller.
+  assert.equal(storage.split('leaseHeld == null ? TryAppendWaitingShareMoveAudit(systemId) : null').length - 1, 2);
+  assert.match(job, /AppendWaitingShareMoveAudit\(job\.SystemId\);[^]*?job\.AuditRecorded = true;/);
+  // The file goes only after the append.
+  assert.match(launcher, /AppendAuditBatch\(systemId, [^]*?TryDelete\(ShareMoveAuditPath\(workspaceRoot\)\);/);
+  assert.doesNotMatch(readSource('app/page.tsx', 'utf8'), /(?<!SESSION )COMMIT FILE MOVE|result\.moves/);
 });
 
 test('the Recovery Center decodes file move items and refuses unknown kinds', () => {

@@ -6,12 +6,12 @@ import {
   stringValue,
   type RuntimeDecoder
 } from '../infrastructure/runtime-decoders.ts';
-import type {PublishMoves} from '../infrastructure/portable-contracts.ts';
 
 /**
  * File moves of committed Documents are applied at Commit (portable-launcher/PortableShareMovesCommit.cs). A move the
  * Commit could not do is left for review in the Recovery Center: Try Again arms it for the next Commit, and the page
- * then points the records at the intended path; Keep Where It Is drops the review.
+ * then points the records at the intended path; Keep Where It Is drops the review. The launcher writes the Commit's own
+ * file move audit lines (PortableShareMovesAudit.cs), so no caller of a Commit has to.
  */
 export type MoveReviewItem = {
   key: string;
@@ -74,17 +74,6 @@ export function retargetArtifactPath<T extends {artifacts: Artifact[]}>(users: T
     };
   });
   return changed ? next : users;
-}
-
-/** The COMMIT line's moves part; the launcher's background line uses the same words (ShareMoveAuditSuffix). */
-export function commitMovesAuditSuffix(moves: PublishMoves | undefined) {
-  if (!moves || !(moves.applied || moves.healed || moves.reviewed || moves.oldCopies)) return '';
-  return `; file moves: ${moves.applied} applied, ${moves.healed} restored from the local copy, ${moves.reviewed} left for review, ${moves.oldCopies} old copies left in place`;
-}
-
-/** The foreground Commit's audit batch: the COMMIT line with its moves part, then the launcher's per-move lines. */
-export function commitAuditBatch(line: string, moves: PublishMoves | undefined, details: string) {
-  return [`${line}${commitMovesAuditSuffix(moves)}${details ? `; ${details}` : ''}`, ...(moves?.auditLines ?? [])];
 }
 
 export const moveReviewRetryAudit = (item: MoveReviewItem, to: string) =>

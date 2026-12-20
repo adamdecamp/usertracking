@@ -25,8 +25,7 @@ internal static partial class PortableStorageTests
 
     private static int LineCount(Dictionary<string, object> result, string text)
     {
-        return Strings(Moves(result).ContainsKey("auditLines") ? Moves(result)["auditLines"] : null)
-            .Count(line => line.Contains(text));
+        return Strings(result["moveLines"]).Count(line => line.Contains(text));
     }
 
     private static string DocumentPath(string tag)
@@ -168,12 +167,11 @@ internal static partial class PortableStorageTests
             );
             Dictionary<string, object> result = Publish(fixture);
             Assert(
-                MoveCount(result, "reviewed") == 1
-                    && LineCount(result, "COMMIT FILE MOVE REVIEW: " + reviewedSource) == 1
+                LineCount(result, "COMMIT FILE MOVE REVIEW: " + reviewedSource) == 1
                     && LineCount(result, "COMMIT FILE MOVE CANCELLED: records still name " + cancelledSource) == 1,
-                "The next Commit returns the review and cancel lines of the stopped one: " + MoveLines(result)
+                "The next Commit writes the review and cancel lines of the stopped one: " + MoveLines(result)
             );
-            Assert(MoveLines(Publish(fixture)) == "", "Returned lines are not repeated by a later Commit.");
+            Assert(MoveLines(Publish(fixture)) == "", "Written lines are not repeated by a later Commit.");
             PointArtifact(reviewed, reviewedSource);
 
             // Stopped after the old copies were handled and the map was written.
@@ -185,9 +183,7 @@ internal static partial class PortableStorageTests
                 result = Publish(fixture);
             }
             Assert(
-                failure != null
-                    && LineCount(result, "COMMIT FILE MOVE RETIRE: " + pinnedSource) == 1
-                    && MoveCount(result, "retirePending") == 1,
+                failure != null && LineCount(result, "COMMIT FILE MOVE RETIRE: " + pinnedSource) == 1,
                 "The line of an old copy that could not be removed survives a stop: " + MoveLines(result)
             );
 
@@ -206,22 +202,21 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // Both Commits return at most 200 lines, the last of which says how many were left out.
+    // Any number of waiting lines is written, and none is dropped.
     private static void RunShareMoveAuditBound(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-bound");
         using (fixture.Storage)
         {
-            string workspace = fixture.Storage.LocalWorkspacePath(fixture.SystemId),
-                path = (string)InvokePrivate(fixture.Storage, "ShareMoveAuditPath", workspace);
             object[] lines = Enumerable
-                .Range(0, 250)
+                .Range(0, 5200)
                 .Select(index =>
                     (object)
                         new Dictionary<string, object>
                         {
                             { "key", "move:" + index },
-                            { "kind", "review" },
+                            { "id", Guid.NewGuid().ToString("N") },
+                            { "atUtc", DateTime.UtcNow.ToString("o") },
                             { "line", "COMMIT FILE MOVE REVIEW: line " + index },
                         }
                 )
@@ -229,18 +224,16 @@ internal static partial class PortableStorageTests
             InvokePrivate(
                 fixture.Storage,
                 "WriteProtectedLocalJson",
-                path,
+                MoveAuditFile(fixture),
                 "workspace-move-audit",
                 Json.Serialize(new Dictionary<string, object> { { "version", 1 }, { "lines", lines } })
             );
-            Dictionary<string, object> result = Publish(fixture);
-            string[] returned = Strings(Moves(result)["auditLines"]);
+            string[] written = Strings(Publish(fixture)["moveLines"]);
             Assert(
-                returned.Length == 200
-                    && returned[199] == "COMMIT FILE MOVE LINES: 51 more file move lines not shown"
-                    && MoveCount(result, "reviewed") == 250
-                    && !File.Exists(path),
-                "Lines past the bound are counted, not dropped silently: " + returned.Last()
+                written.Length == 5200
+                    && written[5199] == "COMMIT FILE MOVE REVIEW: line 5199"
+                    && !File.Exists(MoveAuditFile(fixture)),
+                "Every waiting line is written, in order: " + written.Length
             );
         }
     }
@@ -657,14 +650,16 @@ internal static partial class PortableStorageTests
                 "Opening the newer records leaves the overtaken move for review."
             );
             local["database"] = verified["manifest"];
-            Dictionary<string, object> result = Decode(
-                fixture.Storage.PublishWorkspace(fixture.SystemId, Encoding.UTF8.GetBytes(Json.Serialize(local)))
+            Dictionary<string, object> result = WithMoveLines(
+                fixture,
+                Decode(
+                    fixture.Storage.PublishWorkspace(fixture.SystemId, Encoding.UTF8.GetBytes(Json.Serialize(local)))
+                )
             );
             Assert(
                 ReadOnlyPaths(fixture).Length == 0
                     && File.Exists(SharePath(fixture, source))
                     && ArchiveFiles(fixture).Length == 0
-                    && MoveCount(result, "reviewed") == 1
                     && MoveLines(result)
                         == "COMMIT FILE MOVE REVIEW: "
                             + source
@@ -677,8 +672,8 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // The job stops after its publish result is saved and before the audit: the next run reads the counts and lines
-    // from the job file and writes each line once. Covers a cancelled, a healed and a retire-pending move.
+    // The job stops after its publish result is saved and before the audit: the next run writes the waiting lines, each
+    // once. Covers a cancelled, a healed and a retire-pending move.
     private static void RunShareMoveJobResult(string parent)
     {
         bool enabled = PortableStorage.BackgroundCommitEnabledForTests;
@@ -723,30 +718,9 @@ internal static partial class PortableStorageTests
                     first.Outcome == PortableStorage.CommitJobRunOutcome.Paused
                         && saved.ManifestCommitted
                         && !saved.AuditRecorded
-                        && saved.S3Result.MovesApplied == 2
-                        && saved.S3Result.MovesHealed == 1
-                        && saved.S3Result.MovesReviewed == 0
-                        && saved.S3Result.MovesOldCopies == 2
-                        && saved.S3Result.MoveAuditLines.Length == 3,
-                    "The job file keeps the move counts and lines between the publish and the audit: "
-                        + first.Message
-                        + " "
-                        + String.Join(" | ", saved.S3Result.MoveAuditLines)
-                );
-                // A job record from before file moves has none of these keys and still loads.
-                Dictionary<string, object> header = Decode(
-                    Encoding.UTF8.GetString((byte[])InvokePrivate(fixture.Storage, "CommitJobHeaderBytes", saved))
-                );
-                var s3 = (Dictionary<string, object>)header["s3Result"];
-                foreach (string key in s3.Keys.Where(key => key.StartsWith("move")).ToArray())
-                    s3.Remove(key);
-                byte[] record = Encoding.UTF8.GetBytes(Json.Serialize(header) + "\n").Concat(saved.Envelope).ToArray();
-                var earlier = (PortableStorage.CommitJob)InvokePrivate(fixture.Storage, "ParseCommitJob", record);
-                Assert(
-                    earlier.S3Result.MovesApplied == 0
-                        && earlier.S3Result.MoveAuditLines.Length == 0
-                        && earlier.S3Result.PublishedFiles == saved.S3Result.PublishedFiles,
-                    "A job record from before file moves loads with no moves."
+                        && Logged(fixture, "COMMIT ") == 0
+                        && File.Exists(MoveAuditFile(fixture)),
+                    "The move lines wait in the local copy between the publish and the audit: " + first.Message
                 );
 
                 PortableStorage.CommitJobRunResult second = fixture.Storage.RunCommitJobOnce(
@@ -760,16 +734,11 @@ internal static partial class PortableStorageTests
                 Assert(
                     second.Outcome == PortableStorage.CommitJobRunOutcome.Completed
                         && written("COMMIT LOCAL WORKSPACE: ") == 1
-                        && actions.Any(action =>
-                            action.Contains(
-                                "; file moves: 2 applied, 1 restored from the local copy, 0 left for review, "
-                                    + "2 old copies left in place; job "
-                            )
-                        )
+                        && written("COMMIT FILE MOVES APPLIED: 2 (1 restored from the local copy)") == 1
                         && written("COMMIT FILE MOVE CANCELLED: records still name " + cancelledSource) == 1
                         && written("COMMIT FILE MOVE RETIRE: " + healedSource) == 1
                         && written("COMMIT FILE MOVE RETIRE: " + pinnedSource) == 1,
-                    "The next run writes the COMMIT line and each move line once, from the saved job: "
+                    "The next run writes the COMMIT line and each move line once: "
                         + String.Join(" | ", actions.Take(6))
                 );
             }

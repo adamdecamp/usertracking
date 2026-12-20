@@ -26,8 +26,11 @@ internal sealed partial class PortableStorage
         public string RetireReason;
         public long SourceLength;
         public long SourceTicks;
+
+        // Q holds the local copy's bytes (uploaded by this run or by a stopped one), whose PDF has this hash.
+        public bool Uploaded;
+        public string UploadedPdf;
         public bool LeftChangedSource;
-        public bool Retired;
         public bool RetireFailed;
     }
 
@@ -46,20 +49,13 @@ internal sealed partial class PortableStorage
         public bool Active;
         public bool MapChanged;
         public int Retired;
+        public int OldCopies;
 
-        // key: the move ("move:" + moveId) or the old copy ("old-copy:" + path) the line describes
-        // (PortableShareMovesAudit.cs).
-        public void Audit(string key, string kind, string line)
+        // key: what the line describes (ShareMoveAuditLine.Key, PortableShareMovesAudit.cs).
+        public void Audit(string key, string line)
         {
             AuditLines.RemoveAll(item => item.Key == key);
-            AuditLines.Add(
-                new ShareMoveAuditLine
-                {
-                    Key = key,
-                    Kind = kind,
-                    Line = CleanLine(line, 500),
-                }
-            );
+            AuditLines.Add(NewShareMoveAuditLine(key, line));
         }
     }
 
@@ -141,10 +137,13 @@ internal sealed partial class PortableStorage
             : new List<Dictionary<string, object>>();
     }
 
-    // Step 3: plan every waiting move, local records check first, then the system folder (reads only).
+    // Step 3: plan every waiting move, local records check first, then the system folder (reads only). baseCurrent is
+    // false when the records file changed since the local copy's starting point: usually a Commit of this computer that
+    // stopped after it wrote that file.
     private ShareMovePlan PlanShareMoves(
         string sharedRoot,
         string workspaceRoot,
+        bool baseCurrent,
         Dictionary<string, Dictionary<string, object>> records,
         Dictionary<string, object> database,
         List<PublicationEvidence> staged,
@@ -159,7 +158,7 @@ internal sealed partial class PortableStorage
             && !TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out plan.Committed, out committedHash)
         )
             plan.Committed = null;
-        KeepReviewedRecordsAtSource(records, database, renamed, plan.Committed);
+        KeepReviewedRecordsAtSource(sharedRoot, records, database, renamed, plan.Committed);
         List<Dictionary<string, object>> previous = PreviousJournalMoves(workspaceRoot);
         List<Dictionary<string, object>> entries = records.Values.Where(HasPendingShareMove).ToList();
         if (entries.Count == 0 && previous.Count == 0)
@@ -168,7 +167,6 @@ internal sealed partial class PortableStorage
         if (entries.Count > 0)
             RecoverTransactions(sharedRoot);
         HashSet<string> named = RecordPaths(database);
-        var resumed = new HashSet<string>(previous.Select(move => MapField(move, "moveId") ?? ""));
         foreach (Dictionary<string, object> entry in entries)
         {
             var item = new ShareMoveItem
@@ -203,11 +201,7 @@ internal sealed partial class PortableStorage
             {
                 RevertLedgerEntry(records, entry, null, null);
                 plan.MapChanged = true;
-                plan.Audit(
-                    "move:" + item.MoveId,
-                    "cancel",
-                    "COMMIT FILE MOVE CANCELLED: records still name " + item.Source
-                );
+                plan.Audit("move:" + item.Source, "COMMIT FILE MOVE CANCELLED: records still name " + item.Source);
                 continue;
             }
             if (sourceNamed)
@@ -227,7 +221,7 @@ internal sealed partial class PortableStorage
                         staged,
                         renamed,
                         hashCache,
-                        resumed.Contains(item.MoveId)
+                        previous.Where(move => MapField(move, "moveId") == item.MoveId).ToList()
                     );
                 }
                 catch (PublicationLeaseLostException)
@@ -237,8 +231,9 @@ internal sealed partial class PortableStorage
                 catch (Exception error)
                 {
                     // A file that is locked, denied or too large is a review item, as at copy (step 5); an unreachable
-                    // system folder still stops the Commit.
-                    if (!IsPerFileShareError(error) && !(error is InvalidDataException))
+                    // system folder still stops the Commit. Once the records file is written the move is committed and
+                    // is never turned back: the error stops this Commit, and the same one can run again.
+                    if (!baseCurrent || (!IsPerFileShareError(error) && !(error is InvalidDataException)))
                         throw;
                     item.Reason = "could not be read on the system folder: " + CleanLine(error.Message, 200);
                 }
@@ -250,7 +245,8 @@ internal sealed partial class PortableStorage
         foreach (Dictionary<string, object> move in previous)
         {
             string marker = MapField(move, "moveId") + "\n" + (MapField(move, "destination") ?? "").ToUpperInvariant();
-            if (current.Contains(marker))
+            // The records of a committed move are in the system folder, so its copy is never a leftover.
+            if (current.Contains(marker) || MapFlag(move, "committed"))
                 continue;
             move["orphanCandidate"] = true;
             plan.Orphans.Add(move);
@@ -260,7 +256,10 @@ internal sealed partial class PortableStorage
 
     // A move left for review keeps its records at P. A request built before the review (a resumed Commit, a background
     // job's saved request) may still name the intended path; it goes back to P too, unless another entry owns that name.
+    // Records already committed at the intended path stay there (another operator did the move; SettleCommittedMoves).
+    // When the committed records cannot be read, they go back only to a P that is on the system folder.
     private static void KeepReviewedRecordsAtSource(
+        string sharedRoot,
         Dictionary<string, Dictionary<string, object>> records,
         Dictionary<string, object> database,
         Dictionary<string, string> renamed,
@@ -273,21 +272,23 @@ internal sealed partial class PortableStorage
                 continue;
             Dictionary<string, object> review = ObjectDictionary(pair.Value["shareMoveReview"]);
             string intended = MapField(review, "intended");
+            HashSet<string> identity = ShareMoveIdentity(pair.Value, committed, pair.Key);
             if (
                 ShareMoveActions.Contains(MapField(review, "action"), StringComparer.Ordinal)
                 && !records.ContainsKey(intended)
+                && ArtifactsAt(database, intended).Any(artifact => OwnArtifact(artifact, identity))
+                && (
+                    committed == null
+                        ? ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, pair.Key))
+                        : !NamesOwnFile(committed, intended, identity)
+                )
             )
-                RetargetRecordPaths(
-                    database,
-                    intended,
-                    pair.Key,
-                    renamed,
-                    ShareMoveIdentity(pair.Value, committed, pair.Key)
-                );
+                RetargetRecordPaths(database, intended, pair.Key, renamed, identity);
         }
     }
 
-    // 3c. What the system folder holds decides how the move is done, or whether it becomes a review item.
+    // 3c. What the system folder holds decides how the move is done, or whether it becomes a review item. earlier: what
+    // a stopped Commit's journal says about this move.
     private void ClassifyShareMove(
         ShareMovePlan plan,
         ShareMoveItem item,
@@ -298,7 +299,7 @@ internal sealed partial class PortableStorage
         List<PublicationEvidence> staged,
         Dictionary<string, string> renamed,
         PublicationHashCache hashCache,
-        bool resume
+        List<Dictionary<string, object>> earlier
     )
     {
         string source = SafeRelativePath(sharedRoot, item.Source),
@@ -306,10 +307,17 @@ internal sealed partial class PortableStorage
         if (ShareFileExists(sharedRoot, destination))
         {
             string hash = ShareHash(destination);
-            if (MatchesExpected(destination, hash, item.Expected))
+            // The stopped Commit's own copy: it may be the local ZIP, another container around the same PDF.
+            Dictionary<string, object> copy = earlier.FirstOrDefault(move =>
+                SamePath(MapField(move, "destination"), item.Destination) && SamePath(MapField(move, "sha256"), hash)
+            );
+            if (copy != null || MatchesExpected(destination, hash, item.Expected))
             {
                 item.Mode = "copied";
                 item.Sha256 = hash;
+                item.Uploaded = copy != null && MapField(copy, "mode") == "upload-local";
+                if (item.Uploaded)
+                    item.UploadedPdf = EvidencePdfSha256(destination);
                 return;
             }
             if (item.Action != "archive")
@@ -352,7 +360,7 @@ internal sealed partial class PortableStorage
         }
         else
         {
-            item.LocalCopy = resume ? MatchingLocalCopy(workspaceRoot, item, hashCache) : null;
+            item.LocalCopy = earlier.Count > 0 ? MatchingLocalCopy(workspaceRoot, item, hashCache) : null;
             if (item.LocalCopy == null)
             {
                 item.Reason = "missing on the system folder";
@@ -361,6 +369,8 @@ internal sealed partial class PortableStorage
         }
         item.Mode = "upload-local";
         item.Sha256 = hashCache.Container(item.LocalCopy).ToLowerInvariant();
+        item.Uploaded = true;
+        item.UploadedPdf = EvidencePdfSha256(item.LocalCopy);
     }
 
     // An archive name taken on the system folder by another file: the next free _N against the system folder, the

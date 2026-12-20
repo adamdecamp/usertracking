@@ -9,6 +9,7 @@ using System.Linq;
 //   Document that names the same path is never pointed elsewhere;
 // - a move that is not done goes back to its old name with a review that keeps what Try Again needs, also when a rebase
 //   finds that another Commit overtook it;
+// - a move the records in the system folder already hold is done and is never turned back, whoever committed it;
 // - old copies left on the system folder: the entry's retireSource (with retireAttempts and retireSha256) or its
 //   old-copy review describes one. When a later move of the same entry leaves another, the earlier one is parked in
 //   the entry's oldCopies list with the same fields, so it is still retried, listed and dismissed on its own.
@@ -81,6 +82,11 @@ internal sealed partial class PortableStorage
             .Where(artifact => SamePath((MapField(artifact, "path") ?? "").Replace('\\', '/'), path));
     }
 
+    private static bool NamesOwnFile(Dictionary<string, object> database, string path, HashSet<string> identity)
+    {
+        return ArtifactsAt(database, path).Any(artifact => OwnArtifact(artifact, identity));
+    }
+
     // True when an artifact of another Document (a different recorded hash) names path.
     private static bool NamedByOtherDocument(Dictionary<string, object> database, string path, HashSet<string> identity)
     {
@@ -150,6 +156,96 @@ internal sealed partial class PortableStorage
         records[source] = entry;
     }
 
+    // When the system is opened, before the local copy's starting point is replaced by shared (the records in the system
+    // folder): a move, waiting or left for review, whose new name those records already give this Document is done. A
+    // Commit of this computer that stopped after the records file did it, or another operator. Its records stay at the
+    // new name and so does its entry; a waiting move's old copy is left for the next Commit, which removes it only when
+    // the file at the new name holds the same Document.
+    private void SettleCommittedMoves(string systemId, LocalWorkspaceState state, Dictionary<string, object> shared)
+    {
+        if (state == null || (state.PendingMoveCount == 0 && state.MoveReviewCount == 0))
+            return;
+        Dictionary<string, Dictionary<string, object>> records;
+        try
+        {
+            records = ReadLocalEvidenceMap(systemId);
+        }
+        catch (InvalidDataException)
+        {
+            // A damaged map stops the Commit, which says so; it does not stop opening the system.
+            return;
+        }
+        Dictionary<string, object> before;
+        string beforeHash;
+        TryReadLocalWorkspaceBaseDatabase(LocalWorkspaceRoot(systemId), out before, out beforeHash);
+        var plan = new ShareMovePlan();
+        foreach (Dictionary<string, object> entry in records.Values.ToArray())
+        {
+            bool waiting = HasPendingShareMove(entry);
+            if (!waiting && (!entry.ContainsKey("shareMoveReview") || IsOldCopyReview(entry)))
+                continue;
+            Dictionary<string, object> review = waiting ? null : ObjectDictionary(entry["shareMoveReview"]);
+            string source = MapField(entry, waiting ? "shareSource" : "destination"),
+                destination = waiting ? MapField(entry, "destination") : MapField(review, "intended"),
+                action = waiting ? MapField(entry, "shareMoveAction") : MapField(review, "action");
+            string done = destination;
+            HashSet<string> identity = ShareMoveIdentity(entry, before, source);
+            if (!NamesOwnFile(shared, destination, identity) || NamesOwnFile(shared, source, identity))
+                continue;
+            if (waiting)
+            {
+                string expected = MapField(entry, "shareMoveSha256");
+                foreach (string field in ShareMoveFields)
+                    entry.Remove(field);
+                SetAliases(entry, Aliases(entry).Where(alias => !SamePath(alias, source)));
+                ParkOldCopy(entry, true, false);
+                entry["retireSource"] = source;
+                entry["retireAttempts"] = 0;
+                entry["retireSha256"] = expected;
+            }
+            else
+            {
+                entry.Remove("shareMoveReview");
+                records.Remove(source);
+                // Another entry may have the new name by now; this one then stays at the old name, which no record gives.
+                if (records.ContainsKey(destination) || IsLedgerOccupied(records, destination))
+                    destination = source;
+                entry["destination"] = destination;
+                if (!IsMoveOnlyEntry(entry) || HasShareLedgerFields(entry))
+                    records[destination] = entry;
+            }
+            // The receipt described the old name. The new name may hold the local ZIP (ApplyShareMoveReviews).
+            ForgetReceiptStamps(entry);
+            if (
+                entry.ContainsKey("publishedSha256")
+                && ArtifactsAt(shared, destination)
+                    .Any(artifact => SamePath(MapField(artifact, "sha256"), MapField(entry, "sha256")))
+            )
+                entry["publishedSha256"] = entry["sha256"];
+            plan.Audit(
+                "move:" + source,
+                "COMMIT FILE MOVE ALREADY DONE: "
+                    + source
+                    + " → "
+                    + done
+                    + " ("
+                    + action
+                    + "): the records in the system folder name the new path"
+            );
+        }
+        if (plan.AuditLines.Count == 0)
+            return;
+        RecordShareMoveAudit(LocalWorkspaceRoot(systemId), plan);
+        WriteLocalEvidenceMap(systemId, records);
+    }
+
+    // The size and time of the local and system-folder copies; without them a read checks the files themselves.
+    private static void ForgetReceiptStamps(Dictionary<string, object> entry)
+    {
+        entry.Remove("sharedLength");
+        entry.Remove("sharedLastWriteUtcTicks");
+    }
+
     // 3b. After a rebase: a move whose source the base records named but the newer records in the system folder do
     // not was overtaken by another Commit. It becomes a review item before anything is uploaded, and this Document's
     // merged records go back to P. Its audit line waits for the next Commit (PortableShareMovesAudit.cs).
@@ -169,17 +265,12 @@ internal sealed partial class PortableStorage
         {
             string source = MapField(entry, "shareSource"),
                 destination = MapField(entry, "destination"),
-                action = MapField(entry, "shareMoveAction"),
-                moveId = MapField(entry, "shareMoveId");
+                action = MapField(entry, "shareMoveAction");
             if (!before.Contains(source) || after.Contains(source))
                 continue;
             RetargetRecordPaths(merged, destination, source, renamed, ShareMoveIdentity(entry, baseDatabase, source));
             RevertLedgerEntry(records, entry, action, "changed by another Commit");
-            plan.Audit(
-                "move:" + moveId,
-                "review",
-                ShareMoveReviewLine(source, destination, action, "changed by another Commit")
-            );
+            plan.Audit("move:" + source, ShareMoveReviewLine(source, destination, action, "changed by another Commit"));
         }
         if (plan.AuditLines.Count == 0)
             return;
