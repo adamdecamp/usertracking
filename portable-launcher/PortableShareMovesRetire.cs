@@ -12,9 +12,24 @@ internal sealed partial class PortableStorage
 {
     private const int ShareMoveRetireAttempts = 5;
 
-    private static void SetOldCopyReview(Dictionary<string, object> entry, string oldCopy, string kind, string reason)
+    // holder: the entry or one of its parked old copies (PortableShareMovesRecords.cs). A review the entry already has
+    // is never replaced: the new one is parked in oldCopies instead.
+    private static void SetOldCopyReview(
+        Dictionary<string, object> entry,
+        Dictionary<string, object> holder,
+        string oldCopy,
+        string kind,
+        string reason
+    )
     {
-        entry["shareMoveReview"] = new Dictionary<string, object>
+        if (holder == entry && entry.ContainsKey("shareMoveReview"))
+        {
+            holder = new Dictionary<string, object>();
+            SetOldCopyReview(entry, holder, oldCopy, kind, reason);
+            SetOldCopies(entry, OldCopyHolders(entry).Skip(1).Concat(new[] { holder }));
+            return;
+        }
+        holder["shareMoveReview"] = new Dictionary<string, object>
         {
             { "intended", MapField(entry, "destination") },
             { "source", oldCopy },
@@ -72,7 +87,16 @@ internal sealed partial class PortableStorage
                 && entry.TryGetValue("sharedLastWriteUtcTicks", out ticks)
                 && Convert.ToInt64(length, CultureInfo.InvariantCulture) == info.Length
                 && Convert.ToInt64(ticks, CultureInfo.InvariantCulture) == info.LastWriteTimeUtc.Ticks;
-            if (!sameAsReceipt && !MatchesExpected(path, ShareHash(path), sha256))
+            bool same = sameAsReceipt;
+            try
+            {
+                same = same || MatchesExpected(path, ShareHash(path), sha256);
+            }
+            catch (InvalidDataException)
+            {
+                // Larger than any Document may be: it changed.
+            }
+            if (!same)
             {
                 reason = "changed on the system folder";
                 return "old-copy-left";
@@ -90,7 +114,8 @@ internal sealed partial class PortableStorage
     }
 
     // Step 10: removes the old copies (this Commit's moves and old copies earlier Commits could not remove), then
-    // step 11 finishes every moved entry: no move fields, the receipt describes Q, and P leaves the aliases.
+    // step 11 finishes every moved entry: no move fields, the receipt describes Q, and P leaves the aliases. Each line
+    // is kept before the map write (PortableShareMovesAudit.cs).
     private void RetireShareMoves(
         ShareMovePlan plan,
         string systemId,
@@ -103,42 +128,55 @@ internal sealed partial class PortableStorage
         HashSet<string> named = RecordPaths(database);
         bool changed = false;
         string reason = null;
-        foreach (
-            Dictionary<string, object> entry in records.Values.Where(item => item.ContainsKey("retireSource")).ToArray()
-        )
+        foreach (Dictionary<string, object> entry in records.Values.Where(item => OldCopySources(item).Any()).ToArray())
         {
-            string oldCopy = MapField(entry, "retireSource"),
-                status = RetireOldCopy(
-                    sharedRoot,
-                    oldCopy,
-                    entry,
-                    MapField(entry, "retireSha256") ?? MapField(entry, "publishedSha256") ?? MapField(entry, "sha256"),
-                    false,
-                    named,
-                    records,
-                    requireLease,
-                    out reason
+            foreach (
+                Dictionary<string, object> holder in OldCopyHolders(entry)
+                    .Where(item => item.ContainsKey("retireSource"))
+                    .ToArray()
+            )
+            {
+                string oldCopy = MapField(holder, "retireSource"),
+                    status = RetireOldCopy(
+                        sharedRoot,
+                        oldCopy,
+                        holder,
+                        MapField(holder, "retireSha256")
+                            ?? MapField(entry, "publishedSha256")
+                            ?? MapField(entry, "sha256"),
+                        false,
+                        named,
+                        records,
+                        requireLease,
+                        out reason
+                    );
+                int attempts = holder.ContainsKey("retireAttempts")
+                    ? Convert.ToInt32(holder["retireAttempts"], CultureInfo.InvariantCulture) + 1
+                    : 1;
+                changed = true;
+                if (status == "failed" && attempts < ShareMoveRetireAttempts)
+                {
+                    holder["retireAttempts"] = attempts;
+                    continue;
+                }
+                ClearRetire(holder);
+                if (status == "retired")
+                {
+                    plan.Retired++;
+                    plan.Settled.Add("old-copy:" + oldCopy);
+                    continue;
+                }
+                if (status == "failed")
+                    reason =
+                        "could not be removed after " + attempts.ToString(CultureInfo.InvariantCulture) + " attempts";
+                SetOldCopyReview(entry, holder, oldCopy, status == "failed" ? "old-copy-left" : status, reason);
+                plan.Audit(
+                    "old-copy:" + oldCopy,
+                    "old-copy",
+                    "COMMIT FILE MOVE RETIRE: " + oldCopy + " left in place: " + reason
                 );
-            int attempts = entry.ContainsKey("retireAttempts")
-                ? Convert.ToInt32(entry["retireAttempts"], CultureInfo.InvariantCulture) + 1
-                : 1;
-            changed = true;
-            if (status == "failed" && attempts < ShareMoveRetireAttempts)
-            {
-                entry["retireAttempts"] = attempts;
-                continue;
             }
-            ClearRetire(entry);
-            if (status == "retired")
-            {
-                plan.Retired++;
-                continue;
-            }
-            if (status == "failed")
-                reason = "could not be removed after " + attempts.ToString(CultureInfo.InvariantCulture) + " attempts";
-            SetOldCopyReview(entry, oldCopy, status == "failed" ? "old-copy-left" : status, reason);
-            plan.OldCopies++;
-            plan.AuditLines.Add("COMMIT FILE MOVE RETIRE: " + oldCopy + " left in place: " + reason);
+            SetOldCopies(entry, OldCopyHolders(entry).Skip(1));
         }
         foreach (ShareMoveItem item in plan.Moves)
         {
@@ -159,25 +197,32 @@ internal sealed partial class PortableStorage
             if (item.LeftChangedSource)
                 reason = "changed on the system folder; left in place";
             item.Retired = status == "retired";
-            item.RetireFailed = status == "failed" && !item.Entry.ContainsKey("retireSource");
+            // A P that could not be removed waits for the next Commit even when the entry already waits to remove an
+            // older copy: that one is parked (CompleteShareMove), so both are retried.
+            item.RetireFailed = status == "failed";
             if (item.Retired)
-                plan.Retired++;
-            else if (item.RetireFailed)
             {
-                plan.RetirePending++;
-                plan.AuditLines.Add(
+                plan.Retired++;
+                plan.Settled.Add("old-copy:" + item.Source);
+            }
+            else if (item.RetireFailed)
+                plan.Audit(
+                    "old-copy:" + item.Source,
+                    "retire-pending",
                     "COMMIT FILE MOVE RETIRE: "
                         + item.Source
                         + " left in place: "
                         + reason
                         + "; tried again at the next Commit"
                 );
-            }
             else
             {
-                item.RetireReason = status == "failed" ? "old-copy-left" : status;
-                plan.OldCopies++;
-                plan.AuditLines.Add("COMMIT FILE MOVE RETIRE: " + item.Source + " left in place: " + reason);
+                item.RetireReason = status;
+                plan.Audit(
+                    "old-copy:" + item.Source,
+                    "old-copy",
+                    "COMMIT FILE MOVE RETIRE: " + item.Source + " left in place: " + reason
+                );
             }
             WriteLiveProgress(
                 LocalWorkspaceRoot(systemId),
@@ -190,8 +235,10 @@ internal sealed partial class PortableStorage
             FailAfter("move-retire");
             CompleteShareMove(item, sharedRoot, records, reason);
         }
+        RecordShareMoveAudit(LocalWorkspaceRoot(systemId), plan);
         if (changed)
             WriteLocalEvidenceMap(systemId, records);
+        FailAfter("move-retire-map-written");
     }
 
     private static void CompleteShareMove(
@@ -207,12 +254,13 @@ internal sealed partial class PortableStorage
         SetAliases(entry, Aliases(entry).Where(alias => !SamePath(alias, item.Source)));
         if (item.RetireFailed)
         {
+            ParkOldCopy(entry, true, false);
             entry["retireSource"] = item.Source;
             entry["retireAttempts"] = 1;
             entry["retireSha256"] = item.Sha256;
         }
         else if (item.RetireReason != null)
-            SetOldCopyReview(entry, item.Source, item.RetireReason, reason);
+            SetOldCopyReview(entry, entry, item.Source, item.RetireReason, reason);
         if (IsMoveOnlyEntry(entry))
         {
             if (!HasShareLedgerFields(entry))
@@ -229,45 +277,9 @@ internal sealed partial class PortableStorage
             entry["publishedSha256"] = item.Sha256;
     }
 
-    // The result's moves summary; the launcher writes the audit lines, so both Commits word them the same way.
-    private static Dictionary<string, object> ShareMoveResult(ShareMovePlan plan)
-    {
-        return new Dictionary<string, object>
-        {
-            { "applied", plan.Moves.Count },
-            { "healed", plan.Moves.Count(item => item.Mode == "upload-local") },
-            { "reviewed", plan.Reviews.Count },
-            { "retired", plan.Retired },
-            { "retirePending", plan.RetirePending },
-            { "oldCopies", plan.OldCopies + plan.RetirePending },
-            { "auditLines", plan.AuditLines.Select(line => CleanLine(line, 500)).ToArray() },
-        };
-    }
-
-    private static bool ShareMoveResultNeeded(ShareMovePlan plan)
-    {
-        return plan != null && (plan.Active || plan.Retired > 0 || plan.AuditLines.Count > 0);
-    }
-
-    // The COMMIT line's moves part, the same text the page adds (app/application/move-review.ts).
-    internal static string ShareMoveAuditSuffix(int applied, int healed, int reviewed, int oldCopies)
-    {
-        if (applied == 0 && healed == 0 && reviewed == 0 && oldCopies == 0)
-            return "";
-        return "; file moves: "
-            + AuditCount(applied)
-            + " applied, "
-            + AuditCount(healed)
-            + " restored from the local copy, "
-            + AuditCount(reviewed)
-            + " left for review, "
-            + AuditCount(oldCopies)
-            + " old copies left in place";
-    }
-
     // 3b. After a rebase: a move whose source the base records named but the newer records in the system folder do
-    // not was overtaken by another Commit. It becomes a review item before anything is uploaded, and the merged records
-    // go back to P.
+    // not was overtaken by another Commit. It becomes a review item before anything is uploaded, and this Document's
+    // merged records go back to P. Its audit line waits for the next Commit (PortableShareMovesAudit.cs).
     private void ReviewShareMovesAfterRebase(
         string systemId,
         Dictionary<string, object> baseDatabase,
@@ -279,23 +291,33 @@ internal sealed partial class PortableStorage
         HashSet<string> before = RecordPaths(baseDatabase),
             after = RecordPaths(latestShared);
         var renamed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        bool changed = false;
+        var plan = new ShareMovePlan();
         foreach (Dictionary<string, object> entry in records.Values.Where(HasPendingShareMove).ToArray())
         {
-            string source = MapField(entry, "shareSource");
+            string source = MapField(entry, "shareSource"),
+                destination = MapField(entry, "destination"),
+                action = MapField(entry, "shareMoveAction"),
+                moveId = MapField(entry, "shareMoveId");
             if (!before.Contains(source) || after.Contains(source))
                 continue;
-            RetargetRecordPaths(merged, MapField(entry, "destination"), source, renamed);
-            RevertLedgerEntry(records, entry, MapField(entry, "shareMoveAction"), "changed by another Commit");
-            changed = true;
+            RetargetRecordPaths(merged, destination, source, renamed, ShareMoveIdentity(entry, baseDatabase, source));
+            RevertLedgerEntry(records, entry, action, "changed by another Commit");
+            plan.Audit(
+                "move:" + moveId,
+                "review",
+                ShareMoveReviewLine(source, destination, action, "changed by another Commit")
+            );
         }
-        if (changed)
-            WriteLocalEvidenceMap(systemId, records);
+        if (plan.AuditLines.Count == 0)
+            return;
+        RecordShareMoveAudit(LocalWorkspaceRoot(systemId), plan);
+        WriteLocalEvidenceMap(systemId, records);
     }
 
     // share-move-review (Full Access, local copy only). GET lists the moves left for review, old copies left on the
-    // system folder and old copies waiting to be removed. POST {"operation":"retry"|"dismiss","key":...}: retry arms
-    // the move again for the next Commit and returns the new path; dismiss keeps the file where it is.
+    // system folder and old copies waiting to be removed. POST {"operation":"retry"|"dismiss","key":...,"path":...}:
+    // retry arms the move again for the next Commit (with the bucket and records flag the review kept) and returns the
+    // new path; dismiss keeps the file where it is. path, the listed item's path, picks an old copy parked in oldCopies.
     public string ShareMoveReview(string systemId, string method, byte[] body)
     {
         lock (RootLock(systemId))
@@ -313,20 +335,31 @@ internal sealed partial class PortableStorage
                 throw new InvalidDataException("The file move review request is invalid.");
             }
             string operation = MapField(request, "operation"),
-                key = (MapField(request, "key") ?? "").Replace('\\', '/');
-            Dictionary<string, object> entry;
-            if (!records.TryGetValue(key, out entry) || !entry.ContainsKey("shareMoveReview"))
+                key = (MapField(request, "key") ?? "").Replace('\\', '/'),
+                path = MapField(request, "path");
+            Dictionary<string, object> entry,
+                holder = null;
+            if (records.TryGetValue(key, out entry))
+                holder = OldCopyHolders(entry)
+                    .FirstOrDefault(item =>
+                        item.ContainsKey("shareMoveReview")
+                        && (path == null ? item == entry : SamePath(ReviewedPath(item, key), path.Replace('\\', '/')))
+                    );
+            if (holder == null)
                 throw new InvalidDataException("This file move review no longer exists.");
-            object review = entry["shareMoveReview"];
-            string action = MapField(ObjectDictionary(review), "action"),
-                intended = MapField(ObjectDictionary(review), "intended");
+            object review = holder["shareMoveReview"];
+            Dictionary<string, object> fields = ObjectDictionary(review);
+            string action = MapField(fields, "action"),
+                intended = MapField(fields, "intended");
             bool retry = operation == "retry";
             if (!retry && operation != "dismiss")
                 throw new InvalidDataException("The file move review operation is invalid.");
-            if (retry && !ShareMoveActions.Contains(action, StringComparer.Ordinal))
+            if (retry && (holder != entry || !ShareMoveActions.Contains(action, StringComparer.Ordinal)))
                 throw new InvalidDataException("Only a file move left for review can be tried again.");
-            entry.Remove("shareMoveReview");
-            if (!retry && IsMoveOnlyEntry(entry) && !HasShareLedgerFields(entry))
+            holder.Remove("shareMoveReview");
+            SetOldCopies(entry, OldCopyHolders(entry).Skip(1));
+            // Try Again queues a move-only entry anew, so one that tracks nothing else goes either way.
+            if (IsMoveOnlyEntry(entry) && !HasShareLedgerFields(entry))
                 records.Remove(key);
             WriteLocalEvidenceMap(systemId, records);
             if (!retry)
@@ -338,9 +371,9 @@ internal sealed partial class PortableStorage
                     key,
                     intended,
                     action,
-                    null,
+                    MapField(fields, "bucket"),
                     MapField(entry, "publishedSha256") ?? MapField(entry, "sha256"),
-                    true
+                    !fields.ContainsKey("recordsNamedSource") || MapFlag(fields, "recordsNamedSource")
                 );
                 return json.Serialize(
                     new Dictionary<string, object>
@@ -354,27 +387,35 @@ internal sealed partial class PortableStorage
             catch
             {
                 entry["shareMoveReview"] = review;
+                records[key] = entry;
                 WriteLocalEvidenceMap(systemId, records);
                 throw;
             }
         }
     }
 
+    // The path a review item names: the old copy for an old-copy review, else the entry's own name.
+    private static string ReviewedPath(Dictionary<string, object> holder, string key)
+    {
+        return MapField(ObjectDictionary(holder["shareMoveReview"]), "source") ?? key;
+    }
+
     private static object[] ShareMoveReviewItems(Dictionary<string, Dictionary<string, object>> records)
     {
         var items = new List<object>();
         foreach (KeyValuePair<string, Dictionary<string, object>> pair in records)
+        foreach (Dictionary<string, object> holder in OldCopyHolders(pair.Value))
         {
-            if (pair.Value.ContainsKey("shareMoveReview"))
+            if (holder.ContainsKey("shareMoveReview"))
             {
-                Dictionary<string, object> review = ObjectDictionary(pair.Value["shareMoveReview"]);
-                bool oldCopy = ShareMoveReviewKinds.Contains(MapField(review, "action"), StringComparer.Ordinal);
+                Dictionary<string, object> review = ObjectDictionary(holder["shareMoveReview"]);
+                bool oldCopy = IsOldCopyReview(holder);
                 items.Add(
                     new Dictionary<string, object>
                     {
                         { "key", pair.Key },
                         { "kind", oldCopy ? "old-copy" : "move" },
-                        { "path", oldCopy ? MapField(review, "source") ?? pair.Key : pair.Key },
+                        { "path", oldCopy ? ReviewedPath(holder, pair.Key) : pair.Key },
                         { "intended", MapField(review, "intended") },
                         { "action", MapField(review, "action") },
                         { "reason", MapField(review, "reason") },
@@ -382,20 +423,20 @@ internal sealed partial class PortableStorage
                     }
                 );
             }
-            if (pair.Value.ContainsKey("retireSource"))
+            if (holder.ContainsKey("retireSource"))
                 items.Add(
                     new Dictionary<string, object>
                     {
                         { "key", pair.Key },
                         { "kind", "retire-pending" },
-                        { "path", MapField(pair.Value, "retireSource") },
+                        { "path", MapField(holder, "retireSource") },
                         { "intended", pair.Key },
                         { "action", "retire" },
                         { "reason", "waiting to be removed at the next Commit" },
                         {
                             "attempts",
-                            pair.Value.ContainsKey("retireAttempts")
-                                ? Convert.ToInt32(pair.Value["retireAttempts"], CultureInfo.InvariantCulture)
+                            holder.ContainsKey("retireAttempts")
+                                ? Convert.ToInt32(holder["retireAttempts"], CultureInfo.InvariantCulture)
                                 : 0
                         },
                     }

@@ -1,0 +1,236 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+
+// How Commit's file moves change the records and the move ledger's own state (PortableShareMovesCommit.cs):
+// - an entry's records are found by path and by the Document's identity (its hashes), so an artifact of another
+//   Document that names the same path is never pointed elsewhere;
+// - a move that is not done goes back to its old name with a review that keeps what Try Again needs;
+// - old copies left on the system folder: the entry's retireSource (with retireAttempts and retireSha256) or its
+//   old-copy review describes one. When a later move of the same entry leaves another, the earlier one is parked in
+//   the entry's oldCopies list with the same fields, so it is still retried, listed and dismissed on its own.
+internal sealed partial class PortableStorage
+{
+    private const int ShareMoveOldCopyLimit = 1000;
+    private static readonly string[] OldCopyFields =
+    {
+        "retireSource",
+        "retireAttempts",
+        "retireSha256",
+        "shareMoveReview",
+    };
+
+    private static HashSet<string> RecordPaths(Dictionary<string, object> database)
+    {
+        return new HashSet<string>(
+            ObjectArray(database["users"])
+                .SelectMany(user => ObjectArray(ObjectDictionary(user)["artifacts"]))
+                .Select(artifact => MapField(ObjectDictionary(artifact), "path"))
+                .Where(path => !String.IsNullOrEmpty(path))
+                .Select(path => path.Replace('\\', '/')),
+            StringComparer.OrdinalIgnoreCase
+        );
+    }
+
+    // The hashes that identify an entry's Document in the records: the expected hash H, the receipt's container and
+    // PDF hashes, the local copy's hash, the hash read at Commit, and the hash the last committed records (committed,
+    // null when they cannot be read) give the file at its old name source.
+    private static HashSet<string> ShareMoveIdentity(
+        Dictionary<string, object> entry,
+        Dictionary<string, object> committed,
+        string source,
+        string read = null
+    )
+    {
+        var hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (
+            string value in new[]
+            {
+                MapField(entry, "shareMoveSha256"),
+                MapField(entry, "publishedSha256"),
+                MapField(entry, "pdfSha256"),
+                MapField(entry, "sha256"),
+                read,
+            }
+        )
+            if (IsSha256(value))
+                hashes.Add(value);
+        if (committed != null)
+            hashes.UnionWith(
+                ArtifactsAt(committed, source).Select(artifact => MapField(artifact, "sha256")).Where(IsSha256)
+            );
+        return hashes;
+    }
+
+    // An artifact is the entry's own when its recorded hash is one of the entry's, or when it records none (such a
+    // record cannot be told apart, and it is the entry's file at that path).
+    private static bool OwnArtifact(Dictionary<string, object> artifact, HashSet<string> identity)
+    {
+        string hash = MapField(artifact, "sha256");
+        return String.IsNullOrEmpty(hash) || identity.Contains(hash);
+    }
+
+    private static IEnumerable<Dictionary<string, object>> ArtifactsAt(Dictionary<string, object> database, string path)
+    {
+        return ObjectArray(database["users"])
+            .SelectMany(user => ObjectArray(ObjectDictionary(user)["artifacts"]))
+            .Select(ObjectDictionary)
+            .Where(artifact => SamePath((MapField(artifact, "path") ?? "").Replace('\\', '/'), path));
+    }
+
+    // True when an artifact of another Document (a different recorded hash) names path.
+    private static bool NamedByOtherDocument(Dictionary<string, object> database, string path, HashSet<string> identity)
+    {
+        return ArtifactsAt(database, path).Any(artifact => !OwnArtifact(artifact, identity));
+    }
+
+    // Points the entry's own artifacts that name from at to (path and filename), and records the filename change for
+    // the CSV. Artifacts of another Document at from are left alone.
+    private static bool RetargetRecordPaths(
+        Dictionary<string, object> database,
+        string from,
+        string to,
+        Dictionary<string, string> renamed,
+        HashSet<string> identity
+    )
+    {
+        bool changed = false;
+        foreach (Dictionary<string, object> artifact in ArtifactsAt(database, from).ToArray())
+        {
+            if (!OwnArtifact(artifact, identity))
+                continue;
+            artifact["path"] = to;
+            artifact["filename"] = Path.GetFileName(to);
+            changed = true;
+        }
+        if (changed && !String.Equals(Path.GetFileName(from), Path.GetFileName(to), StringComparison.Ordinal))
+            renamed[Path.GetFileName(from)] = Path.GetFileName(to);
+        return changed;
+    }
+
+    // A move that is not done: the entry goes back to P, keeps its review, and its move fields are dropped. The review
+    // keeps whether the records named P and the archive bucket, so Try Again queues the same move. A cancel (reason
+    // null) leaves no review; a cancelled move-only entry is removed unless it still tracks an old copy or a review.
+    private static void RevertLedgerEntry(
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> entry,
+        string action,
+        string reason
+    )
+    {
+        string source = MapField(entry, "shareSource"),
+            key = MapField(entry, "destination"),
+            bucket = MapField(entry, "shareMoveBucket");
+        bool recordsNamedSource = MapFlag(entry, "shareMoveRecordsNamedSource");
+        records.Remove(key);
+        foreach (string field in ShareMoveFields)
+            entry.Remove(field);
+        SetAliases(entry, Aliases(entry).Where(alias => !SamePath(alias, source)));
+        entry["destination"] = source;
+        if (reason == null && IsMoveOnlyEntry(entry) && !HasShareLedgerFields(entry))
+            return;
+        if (reason != null)
+        {
+            ParkOldCopy(entry, false, true);
+            var review = new Dictionary<string, object>
+            {
+                { "intended", key },
+                { "action", action },
+                { "reason", CleanLine(reason, ShareMoveReviewReasonLimit) },
+                { "atUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
+                { "recordsNamedSource", recordsNamedSource },
+            };
+            if (bucket != null)
+                review["bucket"] = bucket;
+            entry["shareMoveReview"] = review;
+        }
+        records[source] = entry;
+    }
+
+    // The entry itself, then each parked old copy.
+    private static List<Dictionary<string, object>> OldCopyHolders(Dictionary<string, object> entry)
+    {
+        var holders = new List<Dictionary<string, object>> { entry };
+        if (entry.ContainsKey("oldCopies"))
+            holders.AddRange(ObjectArray(entry["oldCopies"]).Select(ObjectDictionary));
+        return holders;
+    }
+
+    private static IEnumerable<string> OldCopySources(Dictionary<string, object> entry)
+    {
+        return OldCopyHolders(entry)
+            .Select(holder => MapField(holder, "retireSource"))
+            .Where(source => !String.IsNullOrEmpty(source));
+    }
+
+    private static bool IsOldCopyReview(Dictionary<string, object> holder)
+    {
+        return holder.ContainsKey("shareMoveReview")
+            && ShareMoveReviewKinds.Contains(
+                MapField(ObjectDictionary(holder["shareMoveReview"]), "action"),
+                StringComparer.Ordinal
+            );
+    }
+
+    // Before the entry takes a new old copy (retire) or a new review (review): the one it tracks moves to oldCopies.
+    // Only old-copy reviews are parked: a move review describes a move of this entry that a newer one replaced.
+    private static void ParkOldCopy(Dictionary<string, object> entry, bool retire, bool review)
+    {
+        var parked = new List<Dictionary<string, object>>();
+        if (retire && entry.ContainsKey("retireSource"))
+        {
+            var holder = new Dictionary<string, object>();
+            foreach (string field in new[] { "retireSource", "retireAttempts", "retireSha256" })
+                if (entry.ContainsKey(field))
+                {
+                    holder[field] = entry[field];
+                    entry.Remove(field);
+                }
+            parked.Add(holder);
+        }
+        if (review && IsOldCopyReview(entry))
+        {
+            parked.Add(new Dictionary<string, object> { { "shareMoveReview", entry["shareMoveReview"] } });
+            entry.Remove("shareMoveReview");
+        }
+        if (parked.Count > 0)
+            SetOldCopies(entry, OldCopyHolders(entry).Skip(1).Concat(parked));
+    }
+
+    // Keeps the parked old copies that still track something.
+    private static void SetOldCopies(Dictionary<string, object> entry, IEnumerable<Dictionary<string, object>> holders)
+    {
+        object[] kept = holders
+            .Where(holder => holder.ContainsKey("retireSource") || holder.ContainsKey("shareMoveReview"))
+            .Cast<object>()
+            .ToArray();
+        if (kept.Length == 0)
+            entry.Remove("oldCopies");
+        else
+            entry["oldCopies"] = kept;
+    }
+
+    // Each parked old copy holds exactly one old copy waiting to be removed or one old-copy review.
+    private static void ValidateParkedOldCopies(string root, Dictionary<string, object> item, bool pending)
+    {
+        if (!item.ContainsKey("oldCopies"))
+            return;
+        object[] parked = ObjectArray(item["oldCopies"]);
+        if (pending || parked.Length == 0 || parked.Length > ShareMoveOldCopyLimit)
+            throw InvalidShareMove("old copy");
+        foreach (object value in parked)
+        {
+            Dictionary<string, object> holder = ObjectDictionary(value);
+            if (
+                holder.Keys.Any(key => !OldCopyFields.Contains(key, StringComparer.Ordinal))
+                || holder.ContainsKey("retireSource") == holder.ContainsKey("shareMoveReview")
+            )
+                throw InvalidShareMove("old copy");
+            ValidateShareMoveEntry(root, holder, false);
+            if (holder.ContainsKey("shareMoveReview") && !IsOldCopyReview(holder))
+                throw InvalidShareMove("old copy");
+        }
+    }
+}

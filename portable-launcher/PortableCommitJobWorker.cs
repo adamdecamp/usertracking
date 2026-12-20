@@ -243,6 +243,8 @@ internal sealed partial class PortableStorage
             job.NextRetryUtc = "";
             job.LastError = "";
             SaveCommitJob(job);
+            // The saved S3 result now holds the file move lines, so the local copy no longer keeps them.
+            ClearShareMoveAudit(systemId, ShareMoveAuditKeys(result));
         }
         finally
         {

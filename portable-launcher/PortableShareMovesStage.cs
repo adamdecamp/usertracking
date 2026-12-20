@@ -34,16 +34,19 @@ internal sealed partial class PortableStorage
     {
         if (!plan.Active)
             return;
-        WritePublicationJournal(
-            workspaceRoot,
-            "moves-staging",
-            baseSharedSha256,
-            "",
-            staged,
-            0,
-            null,
-            ShareMoveJournal(plan)
-        );
+        // Written again before a copy goes to a name planned again during the copy, so every copy is journaled first.
+        Action journal = () =>
+            WritePublicationJournal(
+                workspaceRoot,
+                "moves-staging",
+                baseSharedSha256,
+                "",
+                staged,
+                0,
+                null,
+                ShareMoveJournal(plan)
+            );
+        journal();
         FailAfter("moves-staging");
         if (!baseCurrent)
         {
@@ -87,7 +90,7 @@ internal sealed partial class PortableStorage
                 BeforeShareMoveCopyForTests(item.Destination);
             try
             {
-                CopyShareMove(plan, item, sharedRoot, records, database, staged, renamed, hashCache);
+                CopyShareMove(plan, item, sharedRoot, records, database, staged, renamed, hashCache, journal);
             }
             catch (PublicationLeaseLostException)
             {
@@ -118,7 +121,8 @@ internal sealed partial class PortableStorage
         Dictionary<string, object> database,
         List<PublicationEvidence> staged,
         Dictionary<string, string> renamed,
-        PublicationHashCache hashCache
+        PublicationHashCache hashCache,
+        Action journal
     )
     {
         string destination = SafeRelativePath(sharedRoot, item.Destination);
@@ -169,8 +173,10 @@ internal sealed partial class PortableStorage
                     item.Reason = "name taken on the system folder";
                     return;
                 }
-                ReserveArchiveName(plan, item, sharedRoot, records, database, staged, renamed);
+                if (!ReserveArchiveName(plan, item, sharedRoot, records, database, staged, renamed))
+                    return;
                 destination = SafeRelativePath(sharedRoot, item.Destination);
+                journal();
             }
         }
         finally
@@ -180,6 +186,7 @@ internal sealed partial class PortableStorage
     }
 
     // Step 6: review items go back to P in the records (path, filename, CSV) and in the map, which is written first.
+    // Their audit lines are kept before that map write (PortableShareMovesAudit.cs), so they survive a later stop.
     private void ApplyShareMoveReviews(
         string systemId,
         ShareMovePlan plan,
@@ -190,19 +197,18 @@ internal sealed partial class PortableStorage
     {
         foreach (ShareMoveItem item in plan.Reviews)
         {
-            RetargetRecordPaths(database, item.Destination, item.Source, renamed);
+            RetargetRecordPaths(
+                database,
+                item.Destination,
+                item.Source,
+                renamed,
+                ShareMoveIdentity(item.Entry, plan.Committed, item.Source, item.Sha256)
+            );
             RevertLedgerEntry(records, item.Entry, item.Action, item.Reason);
-            plan.AuditLines.Add(
-                "COMMIT FILE MOVE REVIEW: "
-                    + item.Source
-                    + " → "
-                    + item.Destination
-                    + " ("
-                    + item.Action
-                    + ") not moved: "
-                    + item.Reason
-                    + "; records keep "
-                    + item.Source
+            plan.Audit(
+                "move:" + item.MoveId,
+                "review",
+                ShareMoveReviewLine(item.Source, item.Destination, item.Action, item.Reason)
             );
             plan.MapChanged = true;
         }
@@ -210,17 +216,12 @@ internal sealed partial class PortableStorage
         foreach (ShareMoveItem item in plan.Moves.Where(item => item.Mode == "upload-local"))
         {
             string pdf = EvidencePdfSha256(item.LocalCopy);
-            foreach (object user in ObjectArray(database["users"]))
-            foreach (object value in ObjectArray(ObjectDictionary(user)["artifacts"]))
-            {
-                Dictionary<string, object> artifact = ObjectDictionary(value);
-                if (
-                    SamePath(MapField(artifact, "path"), item.Destination)
-                    && !SamePath(MapField(artifact, "sha256"), pdf)
-                )
+            HashSet<string> identity = ShareMoveIdentity(item.Entry, plan.Committed, item.Source, item.Sha256);
+            foreach (Dictionary<string, object> artifact in ArtifactsAt(database, item.Destination))
+                if (OwnArtifact(artifact, identity) && !SamePath(MapField(artifact, "sha256"), pdf))
                     artifact["sha256"] = item.Sha256;
-            }
         }
+        RecordShareMoveAudit(LocalWorkspaceRoot(systemId), plan);
         if (plan.MapChanged)
             WriteLocalEvidenceMap(systemId, records);
     }

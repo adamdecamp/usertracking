@@ -22,6 +22,7 @@ internal sealed partial class PortableStorage
         "shareMoveBucket",
         "shareMoveSha256",
         "shareMoveRecordsNamedSource",
+        "shareMoveReservedFrom",
     };
 
     private static string MapField(Dictionary<string, object> item, string key)
@@ -61,7 +62,8 @@ internal sealed partial class PortableStorage
     {
         return HasPendingShareMove(item)
             || !String.IsNullOrEmpty(MapField(item, "retireSource"))
-            || item.ContainsKey("shareMoveReview");
+            || item.ContainsKey("shareMoveReview")
+            || item.ContainsKey("oldCopies");
     }
 
     // Version 2 while any ledger field is present, so an older launcher refuses the map instead of publishing records
@@ -83,10 +85,14 @@ internal sealed partial class PortableStorage
         {
             if (HasPendingShareMove(item))
                 pending++;
-            if (item.ContainsKey("shareMoveReview"))
-                review++;
-            if (!String.IsNullOrEmpty(MapField(item, "retireSource")))
-                retire++;
+            // The entry's own old copy or review, and each one parked in oldCopies (PortableShareMovesRecords.cs).
+            foreach (Dictionary<string, object> holder in OldCopyHolders(item))
+            {
+                if (holder.ContainsKey("shareMoveReview"))
+                    review++;
+                if (!String.IsNullOrEmpty(MapField(holder, "retireSource")))
+                    retire++;
+            }
         }
     }
 
@@ -307,7 +313,7 @@ internal sealed partial class PortableStorage
         return records.Values.Any(item =>
             (HasShareLedgerFields(item) && SamePath(MapField(item, "destination"), relative))
             || (HasPendingShareMove(item) && SamePath(MapField(item, "shareSource"), relative))
-            || SamePath(MapField(item, "retireSource"), relative)
+            || OldCopySources(item).Any(source => SamePath(source, relative))
         );
     }
 

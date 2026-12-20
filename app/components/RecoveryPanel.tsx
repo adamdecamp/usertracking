@@ -180,7 +180,7 @@ export function MoveReviewSection({
             </small>
           </div>
           {oldCopies.map(item => (
-            <p key={`${item.kind}:${item.key}`}>
+            <p key={`${item.kind}:${item.key}:${item.path}`}>
               {moveActionLabels[item.action] ?? item.action}: {item.path} (records name {item.intended}). {item.reason}
               {item.kind === 'retire-pending' ? ` (${item.attempts ?? 0} of 5 attempts).` : '.'}{' '}
               {canWrite && item.kind === 'old-copy' && (

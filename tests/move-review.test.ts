@@ -45,8 +45,8 @@ test('the foreground COMMIT line carries the moves part before its details, then
     moves.auditLines[0]
   ]);
   assert.deepEqual(commitAuditBatch('COMMIT LOCAL WORKSPACE: x', undefined, ''), ['COMMIT LOCAL WORKSPACE: x']);
-  // The background job writes the same words (PortableShareMovesRetire.cs ShareMoveAuditSuffix).
-  const launcher = readFileSync(new URL('../portable-launcher/PortableShareMovesRetire.cs', import.meta.url), 'utf8');
+  // The background job writes the same words (PortableShareMovesAudit.cs ShareMoveAuditSuffix).
+  const launcher = readFileSync(new URL('../portable-launcher/PortableShareMovesAudit.cs', import.meta.url), 'utf8');
   for (const words of ['"; file moves: "', '" applied, "', '" restored from the local copy, "', '" left for review, "'])
     assert.ok(launcher.includes(words), words);
   assert.ok(launcher.includes('" old copies left in place"'));
@@ -99,6 +99,7 @@ test('the Recovery Center lists moves to try again and old copies to dismiss, fo
     modal = readSource('app/components/OperationalPanels.tsx', 'utf8'),
     page = readSource('app/page.tsx', 'utf8');
   assert.match(hook, /options\.canWrite\?await decodeJsonResponse\(await options\.request\('share-move-review'\)/);
+  assert.match(hook, /body:JSON\.stringify\(\{operation,key:item\.key,path:item\.path\}\)/);
   assert.match(hook, /await options\.onMoveRetargeted\?\.\(moved\.from,moved\.to\)/);
   assert.match(panel, /File Moves Not Done at Commit/);
   assert.match(panel, /Old Copies Left on the System Folder/);

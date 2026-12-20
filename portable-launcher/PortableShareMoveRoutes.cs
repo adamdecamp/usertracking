@@ -58,9 +58,12 @@ internal sealed partial class PortableStorage
     {
         var occupied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (Dictionary<string, object> item in records.Values)
-        foreach (string key in new[] { "destination", "shareSource", "retireSource" })
-            if (!String.IsNullOrEmpty(MapField(item, key)))
-                occupied.Add(MapField(item, key));
+        {
+            foreach (string key in new[] { "destination", "shareSource" })
+                if (!String.IsNullOrEmpty(MapField(item, key)))
+                    occupied.Add(MapField(item, key));
+            occupied.UnionWith(OldCopySources(item));
+        }
         try
         {
             Dictionary<string, object> database = ReadLocalWorkspaceDatabase(LocalWorkspaceRoot(systemId));

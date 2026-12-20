@@ -190,7 +190,8 @@ export function useRecoveryCenter(options: Options) {
     try {
       const response = await options.request('share-move-review', {
         method: 'POST',
-        body: JSON.stringify({operation, key: item.key})
+        // path picks one of several old copies of the same Document (all listed under its key).
+        body: JSON.stringify({operation, key: item.key, path: item.path})
       });
       if (operation === 'retry') {
         const moved = await decodeJsonResponse(response, 'File move retry', decodeMoveRetry, 64 * 1024);

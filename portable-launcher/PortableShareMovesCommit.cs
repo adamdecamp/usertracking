@@ -36,81 +36,35 @@ internal sealed partial class PortableStorage
         public readonly List<ShareMoveItem> Moves = new List<ShareMoveItem>();
         public readonly List<ShareMoveItem> Reviews = new List<ShareMoveItem>();
         public readonly List<Dictionary<string, object>> Orphans = new List<Dictionary<string, object>>();
-        public readonly List<string> AuditLines = new List<string>();
+        public readonly List<ShareMoveAuditLine> AuditLines = new List<ShareMoveAuditLine>();
+
+        // Waiting audit lines this run settled: an old copy an earlier line reported has been removed.
+        public readonly HashSet<string> Settled = new HashSet<string>(StringComparer.Ordinal);
+
+        // The last committed records, or null when they cannot be read (ShareMoveIdentity).
+        public Dictionary<string, object> Committed;
         public bool Active;
         public bool MapChanged;
         public int Retired;
-        public int OldCopies;
-        public int RetirePending;
+
+        // key: the move ("move:" + moveId) or the old copy ("old-copy:" + path) the line describes
+        // (PortableShareMovesAudit.cs).
+        public void Audit(string key, string kind, string line)
+        {
+            AuditLines.RemoveAll(item => item.Key == key);
+            AuditLines.Add(
+                new ShareMoveAuditLine
+                {
+                    Key = key,
+                    Kind = kind,
+                    Line = CleanLine(line, 500),
+                }
+            );
+        }
     }
 
     // Called by tests just before each move copy (with the destination relative path).
     internal static Action<string> BeforeShareMoveCopyForTests { get; set; }
-
-    private static HashSet<string> RecordPaths(Dictionary<string, object> database)
-    {
-        return new HashSet<string>(
-            ObjectArray(database["users"])
-                .SelectMany(user => ObjectArray(ObjectDictionary(user)["artifacts"]))
-                .Select(artifact => MapField(ObjectDictionary(artifact), "path"))
-                .Where(path => !String.IsNullOrEmpty(path))
-                .Select(path => path.Replace('\\', '/')),
-            StringComparer.OrdinalIgnoreCase
-        );
-    }
-
-    // Points every artifact that names from at to (path and filename), and records the filename change for the CSV.
-    private static bool RetargetRecordPaths(
-        Dictionary<string, object> database,
-        string from,
-        string to,
-        Dictionary<string, string> renamed
-    )
-    {
-        bool changed = false;
-        foreach (object user in ObjectArray(database["users"]))
-        foreach (object value in ObjectArray(ObjectDictionary(user)["artifacts"]))
-        {
-            Dictionary<string, object> artifact = ObjectDictionary(value);
-            if (!SamePath((MapField(artifact, "path") ?? "").Replace('\\', '/'), from))
-                continue;
-            artifact["path"] = to;
-            artifact["filename"] = Path.GetFileName(to);
-            changed = true;
-        }
-        if (changed && !String.Equals(Path.GetFileName(from), Path.GetFileName(to), StringComparison.Ordinal))
-            renamed[Path.GetFileName(from)] = Path.GetFileName(to);
-        return changed;
-    }
-
-    // A move that is not done: the entry goes back to P, keeps its review, and its move fields are dropped. A
-    // cancel (review null) leaves no review; a cancelled move-only entry is removed.
-    private static void RevertLedgerEntry(
-        Dictionary<string, Dictionary<string, object>> records,
-        Dictionary<string, object> entry,
-        string action,
-        string reason
-    )
-    {
-        string source = MapField(entry, "shareSource"),
-            key = MapField(entry, "destination");
-        records.Remove(key);
-        foreach (string field in ShareMoveFields)
-            entry.Remove(field);
-        SetAliases(entry, Aliases(entry).Where(alias => !SamePath(alias, source)));
-        entry["destination"] = source;
-        if (reason == null && IsMoveOnlyEntry(entry))
-            return;
-        if (reason != null)
-            entry["shareMoveReview"] = new Dictionary<string, object>
-            {
-                { "intended", key },
-                { "action", action },
-                { "reason", CleanLine(reason, ShareMoveReviewReasonLimit) },
-                { "atUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
-            };
-        records[source] = entry;
-    }
 
     private static bool ShareFileExists(string sharedRoot, string path)
     {
@@ -229,7 +183,13 @@ internal sealed partial class PortableStorage
     )
     {
         var plan = new ShareMovePlan();
-        KeepReviewedRecordsAtSource(records, database, renamed);
+        string committedHash;
+        if (
+            records.Values.Any(item => HasPendingShareMove(item) || item.ContainsKey("shareMoveReview"))
+            && !TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out plan.Committed, out committedHash)
+        )
+            plan.Committed = null;
+        KeepReviewedRecordsAtSource(records, database, renamed, plan.Committed);
         List<Dictionary<string, object>> previous = PreviousJournalMoves(workspaceRoot);
         List<Dictionary<string, object>> entries = records.Values.Where(HasPendingShareMove).ToList();
         if (entries.Count == 0 && previous.Count == 0)
@@ -251,16 +211,33 @@ internal sealed partial class PortableStorage
                 Expected = MapField(entry, "shareMoveSha256"),
             };
             // 3a. The records about to be published are the truth; the ledger never moves a file they do not name.
+            // A request built before the queue (or before an archive took a free _N) may name an old name of this
+            // Document; only this Document's own artifacts follow (PortableShareMovesRecords.cs).
             bool sourceNamed = named.Contains(item.Source),
                 destinationNamed = named.Contains(item.Destination);
             if (!sourceNamed && !destinationNamed)
-                foreach (string alias in Aliases(entry).Where(alias => named.Contains(alias)).ToArray())
-                    destinationNamed |= RetargetRecordPaths(database, alias, item.Destination, renamed);
+                foreach (
+                    string alias in Aliases(entry)
+                        .Concat(new[] { MapField(entry, "shareMoveReservedFrom") })
+                        .Where(alias => alias != null && named.Contains(alias))
+                        .ToArray()
+                )
+                    destinationNamed |= RetargetRecordPaths(
+                        database,
+                        alias,
+                        item.Destination,
+                        renamed,
+                        ShareMoveIdentity(entry, plan.Committed, item.Source)
+                    );
             if (sourceNamed && !destinationNamed)
             {
                 RevertLedgerEntry(records, entry, null, null);
                 plan.MapChanged = true;
-                plan.AuditLines.Add("COMMIT FILE MOVE CANCELLED: records still name " + item.Source);
+                plan.Audit(
+                    "move:" + item.MoveId,
+                    "cancel",
+                    "COMMIT FILE MOVE CANCELLED: records still name " + item.Source
+                );
                 continue;
             }
             if (sourceNamed)
@@ -268,18 +245,33 @@ internal sealed partial class PortableStorage
             else if (!destinationNamed && (item.Action != "archive" || MapFlag(entry, "shareMoveRecordsNamedSource")))
                 item.Reason = "records no longer name this file";
             if (item.Reason == null)
-                ClassifyShareMove(
-                    plan,
-                    item,
-                    sharedRoot,
-                    workspaceRoot,
-                    records,
-                    database,
-                    staged,
-                    renamed,
-                    hashCache,
-                    resumed.Contains(item.MoveId)
-                );
+                try
+                {
+                    ClassifyShareMove(
+                        plan,
+                        item,
+                        sharedRoot,
+                        workspaceRoot,
+                        records,
+                        database,
+                        staged,
+                        renamed,
+                        hashCache,
+                        resumed.Contains(item.MoveId)
+                    );
+                }
+                catch (PublicationLeaseLostException)
+                {
+                    throw;
+                }
+                catch (Exception error)
+                {
+                    // A file that is locked, denied or too large is a review item, as at copy (step 5); an unreachable
+                    // system folder still stops the Commit.
+                    if (!IsPerFileShareError(error) && !(error is InvalidDataException))
+                        throw;
+                    item.Reason = "could not be read on the system folder: " + CleanLine(error.Message, 200);
+                }
             (item.Reason == null ? plan.Moves : plan.Reviews).Add(item);
         }
         var current = new HashSet<string>(
@@ -301,7 +293,8 @@ internal sealed partial class PortableStorage
     private static void KeepReviewedRecordsAtSource(
         Dictionary<string, Dictionary<string, object>> records,
         Dictionary<string, object> database,
-        Dictionary<string, string> renamed
+        Dictionary<string, string> renamed,
+        Dictionary<string, object> committed
     )
     {
         foreach (KeyValuePair<string, Dictionary<string, object>> pair in records.ToArray())
@@ -314,7 +307,13 @@ internal sealed partial class PortableStorage
                 ShareMoveActions.Contains(MapField(review, "action"), StringComparer.Ordinal)
                 && !records.ContainsKey(intended)
             )
-                RetargetRecordPaths(database, intended, pair.Key, renamed);
+                RetargetRecordPaths(
+                    database,
+                    intended,
+                    pair.Key,
+                    renamed,
+                    ShareMoveIdentity(pair.Value, committed, pair.Key)
+                );
         }
     }
 
@@ -348,7 +347,8 @@ internal sealed partial class PortableStorage
                 item.Reason = "name taken on the system folder";
                 return;
             }
-            ReserveArchiveName(plan, item, sharedRoot, records, database, staged, renamed);
+            if (!ReserveArchiveName(plan, item, sharedRoot, records, database, staged, renamed))
+                return;
         }
         if (ShareFileExists(sharedRoot, source))
         {
@@ -394,8 +394,11 @@ internal sealed partial class PortableStorage
     }
 
     // An archive name taken on the system folder by another file: the next free _N against the system folder, the
-    // ledger, the records and every file this Commit stages. The records and the map follow the new name.
-    private void ReserveArchiveName(
+    // ledger, the records and every file this Commit stages. This Document's records and the map follow the new name.
+    // When the records give the name to another Document as well, that file is someone's: the move is left for review
+    // and those records are not touched. The planned name is kept in shareMoveReservedFrom (not as an alias, so a read
+    // of the other file never resolves to this one) for a request built before the reservation. False: review.
+    private bool ReserveArchiveName(
         ShareMovePlan plan,
         ShareMoveItem item,
         string sharedRoot,
@@ -405,11 +408,20 @@ internal sealed partial class PortableStorage
         Dictionary<string, string> renamed
     )
     {
+        HashSet<string> identity = ShareMoveIdentity(item.Entry, plan.Committed, item.Source, item.Sha256);
+        if (NamedByOtherDocument(database, item.Destination, identity))
+        {
+            item.Reason = "name taken on the system folder";
+            return false;
+        }
         var taken = new HashSet<string>(RecordPaths(database), StringComparer.OrdinalIgnoreCase);
         foreach (Dictionary<string, object> entry in records.Values)
-        foreach (string key in new[] { "destination", "shareSource", "retireSource" })
-            if (MapField(entry, key) != null)
-                taken.Add(MapField(entry, key));
+        {
+            foreach (string key in new[] { "destination", "shareSource" })
+                if (MapField(entry, key) != null)
+                    taken.Add(MapField(entry, key));
+            taken.UnionWith(OldCopySources(entry));
+        }
         taken.UnionWith(staged.Select(evidence => evidence.Relative));
         taken.UnionWith(plan.Moves.Select(move => move.Destination));
         string name = Path.GetFileName(item.Destination),
@@ -425,12 +437,14 @@ internal sealed partial class PortableStorage
             index++
         )
             candidate = folder + stem + "_" + index.ToString(CultureInfo.InvariantCulture) + extension;
-        RetargetRecordPaths(database, item.Destination, candidate, renamed);
+        RetargetRecordPaths(database, item.Destination, candidate, renamed, identity);
         records.Remove(item.Destination);
-        SetAliases(item.Entry, Aliases(item.Entry).Concat(new[] { item.Destination }));
+        if (!item.Entry.ContainsKey("shareMoveReservedFrom"))
+            item.Entry["shareMoveReservedFrom"] = item.Destination;
         item.Entry["destination"] = candidate;
         records[candidate] = item.Entry;
         item.Destination = candidate;
         plan.MapChanged = true;
+        return true;
     }
 }

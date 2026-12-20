@@ -1796,8 +1796,10 @@ internal sealed partial class PortableStorage : IDisposable
             !recoverUnindexedLocalEvidence
             && workspaceReview.Required
             && HasUnindexedAssociatedLocalEvidence(initialWorkspaceRoot, requestedDatabase);
-        // A file move waiting for Commit is evidence work, so it is never skipped by the fast path.
-        bool shareMovesPending = PendingShareMoveCount(systemId) > 0;
+        // A file move waiting for Commit is evidence work, so it is never skipped by the fast path; nor are file move
+        // audit lines an earlier Commit could not return (PortableShareMovesAudit.cs).
+        bool shareMovesPending =
+            PendingShareMoveCount(systemId) > 0 || ShareMoveAuditWaiting(initialWorkspaceRoot);
         bool evidenceFastPath =
             !recoverUnindexedLocalEvidence
             && !pendingEvidence
@@ -2137,7 +2139,9 @@ internal sealed partial class PortableStorage : IDisposable
                         state.BaseSharedSha256,
                         requestedStateHash,
                         staged,
-                        copied
+                        copied,
+                        saarJournal,
+                        ShareMoveJournal(movePlan)
                     );
                     FailAfter("publication-evidence-copy");
                 }
@@ -2187,7 +2191,9 @@ internal sealed partial class PortableStorage : IDisposable
                 state.BaseSharedSha256,
                 requestedStateHash,
                 staged,
-                copied
+                copied,
+                saarJournal,
+                ShareMoveJournal(movePlan)
             );
             FailAfter("publication-evidence-verified");
             // The last lease check before the records file; the write itself follows without another fence read.
@@ -2442,8 +2448,8 @@ internal sealed partial class PortableStorage : IDisposable
             result["completionErrors"] = completionErrors.ToArray();
             result["workspacePath"] = workspaceRoot;
             result["manifestSha256"] = publishedHash;
-            if (ShareMoveResultNeeded(movePlan))
-                result["moves"] = ShareMoveResult(movePlan);
+            if (ShareMoveResultNeeded(movePlan, workspaceRoot))
+                result["moves"] = ShareMoveResult(movePlan, systemId, leaseHeld == null);
             return json.Serialize(result);
         }
     }

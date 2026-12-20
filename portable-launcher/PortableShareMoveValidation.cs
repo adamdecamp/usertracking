@@ -102,6 +102,9 @@ internal sealed partial class PortableStorage
             if (SamePath(source, MapField(item, "destination")))
                 throw InvalidShareMove("file move");
             item["shareSource"] = source;
+            // The name an archive was planned under before Commit chose a free _N (PortableShareMovesCommit.cs).
+            if (item.ContainsKey("shareMoveReservedFrom"))
+                item["shareMoveReservedFrom"] = LedgerPath(root, MapField(item, "shareMoveReservedFrom"));
         }
         else if (ShareMoveFields.Any(item.ContainsKey))
             throw InvalidShareMove("file move");
@@ -135,6 +138,8 @@ internal sealed partial class PortableStorage
                     || ShareMoveReviewKinds.Contains(kind, StringComparer.Ordinal)
                 )
                 || !IsRoundTripUtc(MapField(review, "atUtc"))
+                || (review.ContainsKey("recordsNamedSource") && !(review["recordsNamedSource"] is bool))
+                || (review.ContainsKey("bucket") && !IsArchiveBucket(MapField(review, "bucket")))
             )
                 throw InvalidShareMove("file move review");
             review["intended"] = LedgerPath(root, MapField(review, "intended"));
@@ -143,12 +148,18 @@ internal sealed partial class PortableStorage
                 review["source"] = LedgerPath(root, MapField(review, "source"));
             item["shareMoveReview"] = review;
         }
+        ValidateParkedOldCopies(root, item, pending);
         if (
             IsMoveOnlyEntry(item)
             && (
                 pending
                 || item.ContainsKey("publishedSha256")
-                || (source == null && retire == null && !item.ContainsKey("shareMoveReview"))
+                || (
+                    source == null
+                    && retire == null
+                    && !item.ContainsKey("shareMoveReview")
+                    && !item.ContainsKey("oldCopies")
+                )
             )
         )
             throw InvalidShareMove("move-only entry");
