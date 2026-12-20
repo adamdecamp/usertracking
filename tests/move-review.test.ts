@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
+  decodeMoveDismiss,
   decodeMoveReviewList,
   decodeMoveRetry,
   moveReviewDismissAudit,
@@ -23,6 +24,26 @@ test('Try Again points the records at the intended path, and leaves other record
   assert.equal(next[0]?.artifacts[0]?.filename, 'Sample_Person_(GOV)_DoD_Cyber_Cert_04JAN2026.pdf.zip');
   assert.equal(next[1], users[1]);
   assert.equal(retargetArtifactPath(users, 'Organizations/GOV/None.pdf.zip', to), users);
+});
+
+test('Keep Where It Is points only the dismissed Document back, by its hashes', () => {
+  const own = 'a'.repeat(64),
+    other = 'b'.repeat(64),
+    at = (id: string, sha256?: string) => ({
+      id,
+      artifacts: [{kind: 'cyber', filename: 'Sample_Person.pdf.zip', path: to, ...(sha256 ? {sha256} : {})}]
+    }),
+    users = [at('u1', own.toUpperCase()), at('u2', other), at('u3')],
+    kept = decodeMoveDismiss({dismissed: true, key: from, from: to, to: from, sha256: [own]});
+  assert.deepEqual(kept, {from: to, to: from, hashes: [own]});
+  const next = retargetArtifactPath(users, to, from, [own]);
+  assert.deepEqual(
+    next.map(user => user.artifacts[0]?.path),
+    [from, to, from]
+  );
+  // An old copy, or a name the records already have, changes nothing.
+  assert.equal(decodeMoveDismiss({dismissed: true, key: from}), undefined);
+  assert.throws(() => decodeMoveDismiss({from: to, to: from}), /invalid list of hashes/);
 });
 
 test('the launcher owns the file move audit lines, so no Commit caller in the page carries them', () => {
@@ -77,9 +98,10 @@ test('the Recovery Center lists moves to try again and old copies to dismiss, fo
   assert.match(hook, /options\.canWrite\?await decodeJsonResponse\(await options\.request\('share-move-review'\)/);
   assert.match(hook, /body:JSON\.stringify\(\{operation,key:item\.key,path:item\.path\}\)/);
   assert.match(hook, /await options\.onMoveRetargeted\?\.\(moved\.from,moved\.to\)/);
+  assert.match(hook, /if\(kept\)await options\.onMoveRetargeted\?\.\(kept\.from,kept\.to,kept\.hashes\)/);
   assert.match(panel, /File Moves Not Done at Commit/);
   assert.match(panel, /Old Copies Left on the System Folder/);
   assert.match(panel, /canWrite&&item\.kind==='old-copy'&&/);
   assert.match(modal, /<MoveReviewSection items=\{moveReviews\} canWrite=\{canWrite\}/);
-  assert.match(page, /const next=retargetArtifactPath\(users,from,to\)/);
+  assert.match(page, /const next=retargetArtifactPath\(users,from,to,hashes\)/);
 });

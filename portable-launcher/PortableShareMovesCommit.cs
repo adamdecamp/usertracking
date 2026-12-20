@@ -44,6 +44,9 @@ internal sealed partial class PortableStorage
         // Waiting audit lines this run settled: an old copy an earlier line reported has been removed.
         public readonly HashSet<string> Settled = new HashSet<string>(StringComparer.Ordinal);
 
+        // Names and hashes that earlier moves changed (PortableShareMovesNames.cs).
+        public List<ShareMoveName> Names = new List<ShareMoveName>();
+
         // The last committed records, or null when they cannot be read (ShareMoveIdentity).
         public Dictionary<string, object> Committed;
         public bool Active;
@@ -151,13 +154,16 @@ internal sealed partial class PortableStorage
         PublicationHashCache hashCache
     )
     {
-        var plan = new ShareMovePlan();
+        var plan = new ShareMovePlan { Names = ReadShareMoveNames(workspaceRoot) };
         string committedHash;
         if (
-            records.Values.Any(item => HasPendingShareMove(item) || item.ContainsKey("shareMoveReview"))
-            && !TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out plan.Committed, out committedHash)
+            (
+                plan.Names.Count > 0
+                || records.Values.Any(item => HasPendingShareMove(item) || item.ContainsKey("shareMoveReview"))
+            ) && !TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out plan.Committed, out committedHash)
         )
             plan.Committed = null;
+        FollowShareMoveNames(plan, sharedRoot, records, database, renamed);
         KeepReviewedRecordsAtSource(sharedRoot, records, database, renamed, plan.Committed);
         List<Dictionary<string, object>> previous = PreviousJournalMoves(workspaceRoot);
         List<Dictionary<string, object>> entries = records.Values.Where(HasPendingShareMove).ToList();
@@ -254,39 +260,6 @@ internal sealed partial class PortableStorage
         return plan;
     }
 
-    // A move left for review keeps its records at P. A request built before the review (a resumed Commit, a background
-    // job's saved request) may still name the intended path; it goes back to P too, unless another entry owns that name.
-    // Records already committed at the intended path stay there (another operator did the move; SettleCommittedMoves).
-    // When the committed records cannot be read, they go back only to a P that is on the system folder.
-    private static void KeepReviewedRecordsAtSource(
-        string sharedRoot,
-        Dictionary<string, Dictionary<string, object>> records,
-        Dictionary<string, object> database,
-        Dictionary<string, string> renamed,
-        Dictionary<string, object> committed
-    )
-    {
-        foreach (KeyValuePair<string, Dictionary<string, object>> pair in records.ToArray())
-        {
-            if (!pair.Value.ContainsKey("shareMoveReview"))
-                continue;
-            Dictionary<string, object> review = ObjectDictionary(pair.Value["shareMoveReview"]);
-            string intended = MapField(review, "intended");
-            HashSet<string> identity = ShareMoveIdentity(pair.Value, committed, pair.Key);
-            if (
-                ShareMoveActions.Contains(MapField(review, "action"), StringComparer.Ordinal)
-                && !records.ContainsKey(intended)
-                && ArtifactsAt(database, intended).Any(artifact => OwnArtifact(artifact, identity))
-                && (
-                    committed == null
-                        ? ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, pair.Key))
-                        : !NamesOwnFile(committed, intended, identity)
-                )
-            )
-                RetargetRecordPaths(database, intended, pair.Key, renamed, identity);
-        }
-    }
-
     // 3c. What the system folder holds decides how the move is done, or whether it becomes a review item. earlier: what
     // a stopped Commit's journal says about this move.
     private void ClassifyShareMove(
@@ -325,8 +298,21 @@ internal sealed partial class PortableStorage
                 item.Reason = "name taken on the system folder";
                 return;
             }
-            if (!ReserveArchiveName(plan, item, sharedRoot, records, database, staged, renamed))
-                return;
+            // The name is free now, or it holds the copy a stopped Commit made under it: either way, look again.
+            if (ReserveArchiveName(plan, item, sharedRoot, records, database, staged, renamed, earlier))
+                ClassifyShareMove(
+                    plan,
+                    item,
+                    sharedRoot,
+                    workspaceRoot,
+                    records,
+                    database,
+                    staged,
+                    renamed,
+                    hashCache,
+                    earlier
+                );
+            return;
         }
         if (ShareFileExists(sharedRoot, source))
         {
@@ -377,7 +363,8 @@ internal sealed partial class PortableStorage
     // ledger, the records and every file this Commit stages. This Document's records and the map follow the new name.
     // When the records give the name to another Document as well, that file is someone's: the move is left for review
     // and those records are not touched. The planned name is kept in shareMoveReservedFrom (not as an alias, so a read
-    // of the other file never resolves to this one) for a request built before the reservation. False: review.
+    // of the other file never resolves to this one) for a request built before the reservation. A copy that a stopped
+    // Commit already made for this move under such a name (earlier, from its journal) is used again. False: review.
     private bool ReserveArchiveName(
         ShareMovePlan plan,
         ShareMoveItem item,
@@ -385,7 +372,8 @@ internal sealed partial class PortableStorage
         Dictionary<string, Dictionary<string, object>> records,
         Dictionary<string, object> database,
         List<PublicationEvidence> staged,
-        Dictionary<string, string> renamed
+        Dictionary<string, string> renamed,
+        List<Dictionary<string, object>> earlier
     )
     {
         HashSet<string> identity = ShareMoveIdentity(item.Entry, plan.Committed, item.Source, item.Sha256);
@@ -410,10 +398,12 @@ internal sealed partial class PortableStorage
                 ? ".pdf.zip"
                 : Path.GetExtension(name),
             stem = name.Substring(0, name.Length - extension.Length),
-            candidate = item.Destination;
+            copied = EarlierArchiveCopy(sharedRoot, earlier, folder + stem, extension, taken),
+            candidate = copied ?? item.Destination;
         for (
             int index = 1;
-            taken.Contains(candidate) || ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, candidate));
+            copied == null
+                && (taken.Contains(candidate) || ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, candidate)));
             index++
         )
             candidate = folder + stem + "_" + index.ToString(CultureInfo.InvariantCulture) + extension;

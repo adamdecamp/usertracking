@@ -197,6 +197,7 @@ internal sealed partial class PortableStorage
             if (IsMoveOnlyEntry(entry) && !HasShareLedgerFields(entry))
                 records.Remove(MapField(entry, "destination"));
         }
+        RecordShareMoveNames(LocalWorkspaceRoot(systemId), plan, database);
         foreach (ShareMoveItem item in plan.Moves)
         {
             changed = true;
@@ -297,7 +298,8 @@ internal sealed partial class PortableStorage
     // share-move-review (Full Access, local copy only). GET lists the moves left for review, old copies left on the
     // system folder and old copies waiting to be removed. POST {"operation":"retry"|"dismiss","key":...,"path":...}:
     // retry arms the move again for the next Commit (with the bucket and records flag the review kept) and returns the
-    // new path; dismiss keeps the file where it is. path, the listed item's path, picks an old copy parked in oldCopies.
+    // new path; dismiss keeps the file where it is and, for a move, returns where the records go back to. path, the
+    // listed item's path, picks an old copy parked in oldCopies.
     public string ShareMoveReview(string systemId, string method, byte[] body)
     {
         lock (RootLock(systemId))
@@ -336,6 +338,12 @@ internal sealed partial class PortableStorage
                 throw new InvalidDataException("The file move review operation is invalid.");
             if (retry && (holder != entry || !ShareMoveActions.Contains(action, StringComparer.Ordinal)))
                 throw new InvalidDataException("Only a file move left for review can be tried again.");
+            Dictionary<string, object> dismissed = null;
+            if (!retry)
+                dismissed =
+                    holder == entry && ShareMoveActions.Contains(action, StringComparer.Ordinal)
+                        ? DismissShareMove(systemId, records, entry, key, intended)
+                        : new Dictionary<string, object> { { "dismissed", true }, { "key", key } };
             holder.Remove("shareMoveReview");
             SetOldCopies(entry, OldCopyHolders(entry).Skip(1));
             // Try Again queues a move-only entry anew, so one that tracks nothing else goes either way.
@@ -343,7 +351,7 @@ internal sealed partial class PortableStorage
                 records.Remove(key);
             WriteLocalEvidenceMap(systemId, records);
             if (!retry)
-                return json.Serialize(new Dictionary<string, object> { { "dismissed", true }, { "key", key } });
+                return json.Serialize(dismissed);
             try
             {
                 string destination = QueueShareMove(

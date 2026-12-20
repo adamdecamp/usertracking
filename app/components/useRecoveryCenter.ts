@@ -12,6 +12,7 @@ import {
   type RuntimeDecoder
 } from '../infrastructure/runtime-decoders.ts';
 import {
+  decodeMoveDismiss,
   decodeMoveRetry,
   decodeMoveReviewList,
   moveReviewDismissAudit,
@@ -62,8 +63,11 @@ type Options = {
   applicationVersion: string;
   ruleSetVersion: string;
   onManifestRestored: (value: unknown) => Promise<unknown>;
-  /** After Try Again re-arms a file move: point the records at the intended path and save them locally. */
-  onMoveRetargeted?: ((from: string, to: string) => Promise<void>) | undefined;
+  /**
+   * After Try Again re-arms a file move, or Keep Where It Is leaves the file in place: point the records at `to` and
+   * save them locally. With `hashes`, only the records of the Document that has one of them.
+   */
+  onMoveRetargeted?: ((from: string, to: string, hashes?: string[]) => Promise<void>) | undefined;
   onAudit: (action: string) => Promise<void>;
   onError: (context: string, error: unknown, fallback: string) => Promise<string>;
 };
@@ -197,7 +201,11 @@ export function useRecoveryCenter(options: Options) {
         const moved = await decodeJsonResponse(response, 'File move retry', decodeMoveRetry, 64 * 1024);
         await options.onMoveRetargeted?.(moved.from, moved.to);
         await options.onAudit(moveReviewRetryAudit(item, moved.to));
-      } else await options.onAudit(moveReviewDismissAudit(item));
+      } else {
+        const kept = await decodeJsonResponse(response, 'File move dismissal', decodeMoveDismiss, 64 * 1024);
+        if (kept) await options.onMoveRetargeted?.(kept.from, kept.to, kept.hashes);
+        await options.onAudit(moveReviewDismissAudit(item));
+      }
       await refresh();
     } catch (cause) {
       setError(await options.onError('File move review failed.', cause, 'The file move review could not be updated.'));

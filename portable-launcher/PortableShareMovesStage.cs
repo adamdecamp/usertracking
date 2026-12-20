@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 // Commit's move copies (step 5) and review items (step 6), planned in PortableShareMovesCommit.cs: the journal with
 // every final name, each copy verified by hash before the records file, and a move that cannot be done turned back to
@@ -181,6 +182,32 @@ internal sealed partial class PortableStorage
         }
     }
 
+    // The copy a stopped Commit made for this move under a free archive name (start + _N) and did not record: it is still
+    // there with the bytes the journal lists, and nothing else has the name. Null when there is none.
+    private static string EarlierArchiveCopy(
+        string sharedRoot,
+        List<Dictionary<string, object>> earlier,
+        string start,
+        string extension,
+        HashSet<string> taken
+    )
+    {
+        var numbered = new Regex(
+            "^" + Regex.Escape(start) + "_[0-9]+" + Regex.Escape(extension) + "$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
+        );
+        foreach (Dictionary<string, object> move in earlier ?? new List<Dictionary<string, object>>())
+        {
+            string relative = MapField(move, "destination");
+            if (relative == null || !numbered.IsMatch(relative) || taken.Contains(relative))
+                continue;
+            string path = SafeRelativePath(sharedRoot, relative);
+            if (ShareFileExists(sharedRoot, path) && SamePath(ShareHash(path), MapField(move, "sha256")))
+                return relative;
+        }
+        return null;
+    }
+
     private void CopyShareMove(
         ShareMovePlan plan,
         ShareMoveItem item,
@@ -241,7 +268,7 @@ internal sealed partial class PortableStorage
                     item.Reason = "name taken on the system folder";
                     return;
                 }
-                if (!ReserveArchiveName(plan, item, sharedRoot, records, database, staged, renamed))
+                if (!ReserveArchiveName(plan, item, sharedRoot, records, database, staged, renamed, null))
                     return;
                 destination = SafeRelativePath(sharedRoot, item.Destination);
                 journal();

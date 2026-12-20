@@ -1845,6 +1845,8 @@ internal sealed partial class PortableStorage : IDisposable
                 }
             );
         }
+        // Stops here, before the request is saved locally, when the names of earlier moves are damaged.
+        ReadShareMoveNames(initialWorkspaceRoot);
         var hashCache = new PublicationHashCache();
         var preparationWarnings = new List<string>();
         var isolatedEvidenceFilenames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -2458,11 +2460,13 @@ internal sealed partial class PortableStorage : IDisposable
             if (moves != null)
                 result["moves"] = moves;
             // A re-run whose request still names paths an earlier run turned back is not caught by the check at the top.
+            // An old copy that an earlier Commit left, now removed or given up on, is not something this one published.
             result["nothingPublished"] =
                 !manifestAlreadyCommitted
                 && String.Equals(currentSharedHash, publishedHash, StringComparison.OrdinalIgnoreCase)
                 && staged.Count + commitFiles.Reports + commitFiles.ErrorReports + publishedSaarCopies == 0
-                && movePlan.Moves.Count + movePlan.Retired + movePlan.AuditLines.Count == 0;
+                && movePlan.Moves.Count == 0
+                && movePlan.AuditLines.All(line => line.Key.StartsWith("old-copy:", StringComparison.Ordinal));
             return json.Serialize(result);
         }
     }

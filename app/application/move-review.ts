@@ -10,8 +10,9 @@ import {
 /**
  * File moves of committed Documents are applied at Commit (portable-launcher/PortableShareMovesCommit.cs). A move the
  * Commit could not do is left for review in the Recovery Center: Try Again arms it for the next Commit, and the page
- * then points the records at the intended path; Keep Where It Is drops the review. The launcher writes the Commit's own
- * file move audit lines (PortableShareMovesAudit.cs), so no caller of a Commit has to.
+ * then points the records at the intended path; Keep Where It Is drops the review, and the page points records that a
+ * failed Commit left at the intended path back at the file. The launcher writes the Commit's own file move audit lines
+ * (PortableShareMovesAudit.cs), so no caller of a Commit has to.
  */
 export type MoveReviewItem = {
   key: string;
@@ -56,21 +57,45 @@ export const decodeMoveRetry: RuntimeDecoder<MoveRetryResponse> = value => {
   return {from: stringValue(record.from, context, '$.from', 1000), to: stringValue(record.to, context, '$.to', 1000)};
 };
 
+/** Keep Where It Is: where this Document's records go back to; undefined when the launcher has nothing to change. */
+export type MoveDismissResponse = {from: string; to: string; hashes: string[]};
+export const decodeMoveDismiss: RuntimeDecoder<MoveDismissResponse | undefined> = value => {
+  const context = 'File move dismissal',
+    record = objectValue(value, context);
+  if (record.from === undefined) return undefined;
+  if (!Array.isArray(record.sha256) || !record.sha256.length || record.sha256.length > 1000)
+    throw new Error(`${context} returned an invalid list of hashes.`);
+  return {
+    from: stringValue(record.from, context, '$.from', 1000),
+    to: stringValue(record.to, context, '$.to', 1000),
+    hashes: record.sha256.map((hash, index) => stringValue(hash, context, `$.sha256[${index}]`, 64))
+  };
+};
+
 const samePath = (left: string | undefined, right: string) =>
   (left ?? '').replaceAll('\\', '/').toLowerCase() === right.replaceAll('\\', '/').toLowerCase();
 
-/** Points every artifact recorded at `from` at `to` (path and filename). Returns the same array when nothing matched. */
-export function retargetArtifactPath<T extends {artifacts: Artifact[]}>(users: T[], from: string, to: string): T[] {
-  const filename = to.split('/').pop() ?? to;
+/**
+ * Points every artifact recorded at `from` at `to` (path and filename). With `hashes`, an artifact recorded with another
+ * hash belongs to another Document and is left alone. Returns the same array when nothing matched.
+ */
+export function retargetArtifactPath<T extends {artifacts: Artifact[]}>(
+  users: T[],
+  from: string,
+  to: string,
+  hashes?: string[]
+): T[] {
+  const filename = to.split('/').pop() ?? to,
+    own = new Set(hashes?.map(hash => hash.toLowerCase())),
+    matches = (artifact: Artifact) =>
+      samePath(artifact.path, from) && (!hashes || !artifact.sha256 || own.has(artifact.sha256.toLowerCase()));
   let changed = false;
   const next = users.map(user => {
-    if (!user.artifacts.some(artifact => samePath(artifact.path, from))) return user;
+    if (!user.artifacts.some(matches)) return user;
     changed = true;
     return {
       ...user,
-      artifacts: user.artifacts.map(artifact =>
-        samePath(artifact.path, from) ? {...artifact, path: to, filename} : artifact
-      )
+      artifacts: user.artifacts.map(artifact => (matches(artifact) ? {...artifact, path: to, filename} : artifact))
     };
   });
   return changed ? next : users;

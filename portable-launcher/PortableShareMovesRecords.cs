@@ -179,6 +179,7 @@ internal sealed partial class PortableStorage
         string beforeHash;
         TryReadLocalWorkspaceBaseDatabase(LocalWorkspaceRoot(systemId), out before, out beforeHash);
         var plan = new ShareMovePlan();
+        List<ShareMoveName> names = null;
         foreach (Dictionary<string, object> entry in records.Values.ToArray())
         {
             bool waiting = HasPendingShareMove(entry);
@@ -194,7 +195,25 @@ internal sealed partial class PortableStorage
                 continue;
             if (waiting)
             {
-                string expected = MapField(entry, "shareMoveSha256");
+                string expected = MapField(entry, "shareMoveSha256"),
+                    local = entry.ContainsKey("publishedSha256") ? MapField(entry, "sha256") : null;
+                // That Commit uploaded the local copy when the records give its hash instead of the expected one.
+                if (
+                    SamePath(local, expected)
+                    || !ArtifactsAt(shared, destination).Any(item => SamePath(MapField(item, "sha256"), local))
+                )
+                    local = null;
+                names = names ?? ReadShareMoveNames(LocalWorkspaceRoot(systemId));
+                AddShareMoveNames(
+                    names,
+                    entry,
+                    source,
+                    destination,
+                    identity,
+                    local,
+                    MapField(entry, "pdfSha256"),
+                    shared
+                );
                 foreach (string field in ShareMoveFields)
                     entry.Remove(field);
                 SetAliases(entry, Aliases(entry).Where(alias => !SamePath(alias, source)));
@@ -236,6 +255,8 @@ internal sealed partial class PortableStorage
         if (plan.AuditLines.Count == 0)
             return;
         RecordShareMoveAudit(LocalWorkspaceRoot(systemId), plan);
+        if (names != null)
+            WriteShareMoveNames(LocalWorkspaceRoot(systemId), names);
         WriteLocalEvidenceMap(systemId, records);
     }
 

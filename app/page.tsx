@@ -1494,8 +1494,8 @@ export default function Home() {
     applicationVersion,
     ruleSetVersion: complianceRuleSetVersion,
     onManifestRestored: value => applyVerifiedSystemManifest(effectiveSelected, value),
-    onMoveRetargeted: async (from, to) => {
-      const next = retargetArtifactPath(users, from, to);
+    onMoveRetargeted: async (from, to, hashes) => {
+      const next = retargetArtifactPath(users, from, to, hashes);
       if (next === users || !recoveryRoot) return;
       await writeSystemManifest(recoveryRoot, effectiveSelected, systems, next);
       setUsers(next);
@@ -1882,7 +1882,8 @@ export default function Home() {
                       : committedStateHashes.current.get(effectiveSelected) !== stateHash ||
                         status.dirty ||
                         !status.metadataCurrent,
-                  clean = !databaseChangePending && !status.evidenceWorkPending && !status.pendingFileCount;
+                  recordsClean = !databaseChangePending && !status.evidenceWorkPending && !status.pendingFileCount,
+                  clean = recordsClean && !status.moveAuditPending;
                 setSessionChangeSummary({
                   state: clean ? 'clean' : status.interruptedRecovery ? 'attention' : 'pending',
                   databaseChangePending,
@@ -1893,7 +1894,9 @@ export default function Home() {
                   lastCommittedAt: status.saved,
                   message: status.interruptedRecovery
                     ? 'An interrupted Commit or file transaction is kept for recovery.'
-                    : undefined
+                    : recordsClean && !clean
+                      ? 'Audit lines of earlier file moves wait for the next Commit.'
+                      : undefined
                 });
                 return;
               }
@@ -2235,7 +2238,7 @@ export default function Home() {
         status = await decodeJsonResponse(statusResponse, 'Workspace status', decodeWorkspaceStatusResponse, 64 * 1024);
       throwIfSyncCancelled(signal);
       backgroundCommitOffered.current = status.backgroundCommit === true;
-      // Skipped only when these exact records were already saved locally, the launcher has no unpublished saves and current metadata, and no evidence work waits. (The launcher's own noChanges compares hashes in different formats, so it is used only by an older launcher.)
+      // Skipped only when these exact records were already saved locally, the launcher has no unpublished saves and current metadata, and no evidence work or file move audit line waits. (The launcher's own noChanges compares hashes in different formats, so it is used only by an older launcher.)
       const nothingToPublish =
         status.dirty === undefined || status.metadataCurrent === undefined
           ? status.noChanges
@@ -2243,7 +2246,8 @@ export default function Home() {
             !status.dirty &&
             status.metadataCurrent &&
             !status.evidenceWorkPending &&
-            !status.pendingFileCount;
+            !status.pendingFileCount &&
+            !status.moveAuditPending;
       if (nothingToPublish) {
         committedStateHashes.current.set(systemId, stateHash);
         updateHealth(systemId, {
