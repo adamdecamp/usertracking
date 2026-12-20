@@ -177,6 +177,16 @@ internal sealed partial class PortableStorage
                 if (status == "failed" && attempts < ShareMoveRetireAttempts)
                 {
                     holder["retireAttempts"] = attempts;
+                    // A move that opening the system finished (SettleCommittedMoves) has no line for its old copy yet.
+                    if (attempts == 1)
+                        plan.Audit(
+                            "old-copy:" + oldCopy,
+                            "COMMIT FILE MOVE RETIRE: "
+                                + oldCopy
+                                + " left in place: "
+                                + reason
+                                + "; tried again at the next Commit"
+                        );
                     continue;
                 }
                 ClearRetire(holder);

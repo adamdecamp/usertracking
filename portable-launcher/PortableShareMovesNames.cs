@@ -260,6 +260,7 @@ internal sealed partial class PortableStorage
             );
         if (names.Count > 0 || plan.Names.Count > 0)
             WriteShareMoveNames(workspaceRoot, names);
+        FailAfter("move-names-kept");
     }
 
     // uploaded: the new recorded hash when Commit uploaded the local copy, else null.

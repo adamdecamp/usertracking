@@ -214,6 +214,8 @@ internal sealed partial class PortableStorage
                     MapField(entry, "pdfSha256"),
                     shared
                 );
+                // A Commit that stopped between its lines and the map kept a line for it already.
+                plan.Settled.Add(ShareMoveAppliedKey + MapField(entry, "shareMoveId"));
                 foreach (string field in ShareMoveFields)
                     entry.Remove(field);
                 SetAliases(entry, Aliases(entry).Where(alias => !SamePath(alias, source)));

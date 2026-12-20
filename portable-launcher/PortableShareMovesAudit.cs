@@ -4,8 +4,9 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 
-// The audit lines of Commit's file moves (design section 4): one line for the number of moves a Commit applied, and one
-// for each move cancelled, left for review or already done, and for each old copy left on the system folder.
+// The audit lines of Commit's file moves (design section 4): one line for the number of moves applied since the last
+// append, and one for each move cancelled, left for review or already done, and for each old copy left on the system
+// folder.
 //
 // The launcher owns these lines from start to end, so no caller of PublishWorkspace (Commit Session, Log Off, the idle
 // disconnect, shutdown, an access switch, a folder change, the background job) has to carry them:
@@ -21,6 +22,9 @@ internal sealed partial class PortableStorage
 {
     private const string ShareMoveAuditFilename = "workspace-move-audit.json";
     private const string ShareMoveAuditMarker = "; line ";
+    private const string ShareMoveAppliedKey = "applied:";
+    private const string ShareMoveAppliedLine = "COMMIT FILE MOVE APPLIED";
+    private const string ShareMoveRestoredLine = "COMMIT FILE MOVE APPLIED: restored from the local copy";
 
     // An audit line holds 500 characters; the marker and the 32-character identifier always fit after the text.
     private const int ShareMoveAuditTextLimit = 460;
@@ -32,8 +36,9 @@ internal sealed partial class PortableStorage
 
     private sealed class ShareMoveAuditLine
     {
-        // What the line describes: a move ("move:" + its old name), an old copy ("old-copy:" + its path) or the moves
-        // one Commit applied ("applied:" + a hash of them).
+        // What the line describes: a move ("move:" + its old name), an old copy ("old-copy:" + its path), a move that
+        // was applied ("applied:" + its move id), which is never appended itself, or their number ("moves-applied:" +
+        // an identifier of its own; CountAppliedShareMoves).
         public string Key;
         public string Id;
         public string AtUtc;
@@ -178,6 +183,7 @@ internal sealed partial class PortableStorage
             return;
         stored.AddRange(plan.AuditLines);
         WriteShareMoveAudit(workspaceRoot, stored);
+        FailAfter("move-lines-kept");
     }
 
     // Appends the waiting lines the shared audit log does not have yet, then forgets them. Throws when they could not be
@@ -190,6 +196,7 @@ internal sealed partial class PortableStorage
             List<ShareMoveAuditLine> waiting = ReadShareMoveAudit(workspaceRoot);
             if (waiting.Count == 0)
                 return;
+            CountAppliedShareMoves(workspaceRoot, waiting);
             if (BeforeShareMoveAuditAppendForTests != null)
                 BeforeShareMoveAuditAppendForTests(systemId);
             string directory = SupportDirectory(Root(systemId), "Audit Logs"),
@@ -257,22 +264,37 @@ internal sealed partial class PortableStorage
             + source;
     }
 
-    // One line for the moves this Commit applied. The key is the same when a stopped Commit applies them again.
+    // Kept for each move until the append: when the system is opened again first, or the next Commit applies only some of
+    // them again, each still counts once.
     private static void AuditAppliedShareMoves(ShareMovePlan plan)
     {
-        if (plan.Moves.Count == 0)
+        foreach (ShareMoveItem item in plan.Moves)
+            plan.AuditLines.Add(
+                NewShareMoveAuditLine(
+                    ShareMoveAppliedKey + item.MoveId,
+                    item.Uploaded ? ShareMoveRestoredLine : ShareMoveAppliedLine
+                )
+            );
+    }
+
+    // Replaces them by one line with their number. It is kept before it is appended, so its identifier stays the same.
+    private void CountAppliedShareMoves(string workspaceRoot, List<ShareMoveAuditLine> waiting)
+    {
+        int restored = waiting.Count(line => line.Line == ShareMoveRestoredLine),
+            applied = waiting.RemoveAll(line => line.Key.StartsWith(ShareMoveAppliedKey, StringComparison.Ordinal));
+        if (applied == 0)
             return;
-        plan.Audit(
-            "applied:"
-                + Sha256(
-                    String.Join("\n", plan.Moves.Select(item => item.MoveId).OrderBy(id => id, StringComparer.Ordinal))
-                ),
-            "COMMIT FILE MOVES APPLIED: "
-                + AuditCount(plan.Moves.Count)
-                + " ("
-                + AuditCount(plan.Moves.Count(item => item.Uploaded))
-                + " restored from the local copy)"
+        waiting.Add(
+            NewShareMoveAuditLine(
+                "moves-applied:" + Guid.NewGuid().ToString("N"),
+                "COMMIT FILE MOVES APPLIED: "
+                    + AuditCount(applied)
+                    + " ("
+                    + AuditCount(restored)
+                    + " restored from the local copy)"
+            )
         );
+        WriteShareMoveAudit(workspaceRoot, waiting);
     }
 
     // The result's counts of what this Commit did. Null when it had no file moves or old copies to handle.

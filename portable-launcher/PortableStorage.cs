@@ -165,6 +165,9 @@ internal sealed partial class PortableStorage : IDisposable
 
     // When set, FailAfter throws the error this returns for the stage instead of its IOException.
     internal static Func<string, Exception> FailAfterErrorForTests { get; set; }
+
+    // Called at every stage a test can stop at, before that check; a test may stop there by throwing.
+    internal static Action<string> StageReachedForTests { get; set; }
     internal static Action<string> AfterPublicationEvidenceCopyForTests { get; set; }
     internal static Func<string, uint?> ReparseTagOverrideForTests { get; set; }
     internal static byte[] AuditSigningKeyOverrideForTests { get; set; }
@@ -10301,6 +10304,8 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static void FailAfter(string stage)
     {
+        if (StageReachedForTests != null)
+            StageReachedForTests(stage);
         if (String.Equals(FailAfterStageForTests, stage, StringComparison.Ordinal))
         {
             FailAfterStageForTests = null;
