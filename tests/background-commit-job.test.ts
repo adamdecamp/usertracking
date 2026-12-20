@@ -38,7 +38,7 @@ test('an unreadable job is reported and never deleted or rewritten by a load', (
 });
 
 test('the record limits fit inside the header budget, and warnings are bounded before saving', () => {
-  assert.match(job, /CommitJobHeaderLimit = 512 \* 1024/);
+  assert.match(job, /CommitJobHeaderLimit = 1024 \* 1024/);
   assert.match(job, /CommitJobWarningLimit = 200/);
   assert.match(job, /CommitJobWarningLength = 300/);
   assert.match(jobFile, /BoundCommitJob\(job\);\s*ValidateCommitJob\(job, job\.SystemId\);/);

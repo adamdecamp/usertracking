@@ -17,6 +17,36 @@ internal sealed partial class PortableStorage
         return error is IOException && (code == 5 || code == 32 || code == 33);
     }
 
+    private static object[] ShareMoveJournal(ShareMovePlan plan)
+    {
+        if (plan == null || !plan.Active)
+            return null;
+        return plan
+            .Moves.Select(item =>
+                (object)
+                    new Dictionary<string, object>
+                    {
+                        { "operationKey", ShareMoveOperationKey(item) },
+                        { "moveId", item.MoveId },
+                        { "source", item.Source },
+                        { "destination", item.Destination },
+                        { "sha256", item.Sha256 },
+                        { "mode", item.Mode == "upload-local" ? "upload-local" : "server-copy" },
+                        { "sourceLength", item.SourceLength },
+                        { "sourceTicks", item.SourceTicks },
+                        { "finished", item.Retired },
+                        { "orphanCandidate", false },
+                    }
+            )
+            .Concat(plan.Orphans.Cast<object>())
+            .ToArray();
+    }
+
+    private static string ShareMoveOperationKey(ShareMoveItem item)
+    {
+        return Sha256("share-move-v1\n" + item.MoveId + "\n" + item.Destination.ToUpperInvariant());
+    }
+
     // Step 5: the journal with every final name first, then the copies. Copies run only on an unchanged base.
     private void StageShareMoves(
         ShareMovePlan plan,

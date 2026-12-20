@@ -196,10 +196,11 @@ internal sealed partial class PortableStorage
                 records.Remove(key);
                 if (SamePath(destination, shareSource))
                 {
-                    if (!IsMoveOnlyEntry(entry))
+                    foreach (string field in ShareMoveFields)
+                        entry.Remove(field);
+                    // A cancelled move-only entry goes, unless it still tracks an old copy.
+                    if (!IsMoveOnlyEntry(entry) || HasShareLedgerFields(entry))
                     {
-                        foreach (string field in ShareMoveFields)
-                            entry.Remove(field);
                         SetAliases(entry, Aliases(entry).Where(alias => !SamePath(alias, shareSource)));
                         entry["destination"] = shareSource;
                         RequireFreeLedgerKey(records, shareSource);

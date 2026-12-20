@@ -633,7 +633,7 @@ export const decodeLauncherControlResponse: RuntimeDecoder<LauncherControlRespon
   };
 };
 
-/** File moves a Commit applied (portable-launcher/PortableShareMovesRetire.cs ShareMoveResult), with its audit lines. */
+/** File moves a Commit applied (portable-launcher/PortableShareMovesAudit.cs ShareMoveResult), with its audit lines. */
 export type PublishMoves = {
   applied: number;
   healed: number;

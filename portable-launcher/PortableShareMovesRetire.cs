@@ -6,8 +6,8 @@ using System.Linq;
 using System.Text;
 
 // After Commit writes the records file (PortableShareMovesCommit.cs and PortableShareMovesStage.cs did the copies):
-// remove each old copy P, finish the map entries, and report the moves. Also the Recovery Center's list of moves left
-// for review (share-move-review), and the rebase check that turns a move another Commit overtook into a review item.
+// remove each old copy P and finish the map entries. Also the Recovery Center's list of moves left
+// for review (share-move-review).
 internal sealed partial class PortableStorage
 {
     private const int ShareMoveRetireAttempts = 5;
@@ -177,6 +177,8 @@ internal sealed partial class PortableStorage
                 );
             }
             SetOldCopies(entry, OldCopyHolders(entry).Skip(1));
+            if (IsMoveOnlyEntry(entry) && !HasShareLedgerFields(entry))
+                records.Remove(MapField(entry, "destination"));
         }
         foreach (ShareMoveItem item in plan.Moves)
         {
@@ -275,43 +277,6 @@ internal sealed partial class PortableStorage
         entry["sharedLastWriteUtcTicks"] = copy.LastWriteTimeUtc.Ticks;
         if (item.Mode == "upload-local" && entry.ContainsKey("publishedSha256"))
             entry["publishedSha256"] = item.Sha256;
-    }
-
-    // 3b. After a rebase: a move whose source the base records named but the newer records in the system folder do
-    // not was overtaken by another Commit. It becomes a review item before anything is uploaded, and this Document's
-    // merged records go back to P. Its audit line waits for the next Commit (PortableShareMovesAudit.cs).
-    private void ReviewShareMovesAfterRebase(
-        string systemId,
-        Dictionary<string, object> baseDatabase,
-        Dictionary<string, object> latestShared,
-        Dictionary<string, object> merged
-    )
-    {
-        var records = ReadLocalEvidenceMap(systemId);
-        HashSet<string> before = RecordPaths(baseDatabase),
-            after = RecordPaths(latestShared);
-        var renamed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var plan = new ShareMovePlan();
-        foreach (Dictionary<string, object> entry in records.Values.Where(HasPendingShareMove).ToArray())
-        {
-            string source = MapField(entry, "shareSource"),
-                destination = MapField(entry, "destination"),
-                action = MapField(entry, "shareMoveAction"),
-                moveId = MapField(entry, "shareMoveId");
-            if (!before.Contains(source) || after.Contains(source))
-                continue;
-            RetargetRecordPaths(merged, destination, source, renamed, ShareMoveIdentity(entry, baseDatabase, source));
-            RevertLedgerEntry(records, entry, action, "changed by another Commit");
-            plan.Audit(
-                "move:" + moveId,
-                "review",
-                ShareMoveReviewLine(source, destination, action, "changed by another Commit")
-            );
-        }
-        if (plan.AuditLines.Count == 0)
-            return;
-        RecordShareMoveAudit(LocalWorkspaceRoot(systemId), plan);
-        WriteLocalEvidenceMap(systemId, records);
     }
 
     // share-move-review (Full Access, local copy only). GET lists the moves left for review, old copies left on the

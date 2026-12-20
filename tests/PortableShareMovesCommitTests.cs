@@ -256,6 +256,8 @@ internal static partial class PortableStorageTests
             "publication-prepared",
             "publication-manifest-committed",
             "move-retire",
+            "move-retire-map-written",
+            "publication-local-finalize",
             "commit-completion-map-written",
         };
         MoveFixture fixture = NewMoveFixture(parent, "share-move-kill");
@@ -305,7 +307,8 @@ internal static partial class PortableStorageTests
                     }
                 );
                 PortableStorage.FailAfterStageForTests = stage;
-                string failure = CommitFailure(fixture);
+                Dictionary<string, object> stopped = null;
+                string failure = RefusalMessage(() => stopped = Publish(fixture));
                 PortableStorage.FailAfterStageForTests = null;
                 bool recordsWritten =
                     Array.IndexOf(stages, stage) >= Array.IndexOf(stages, "publication-manifest-committed");
@@ -316,6 +319,8 @@ internal static partial class PortableStorageTests
                     (
                         reported
                             ? failure == null
+                                && Strings(stopped["completionErrors"])
+                                    .Any(error => error.Contains("Injected interruption after " + stage))
                             : failure != null && failure.Contains("Injected interruption after " + stage)
                     )
                         && readOnly.Contains(recordsWritten ? archived : source)
@@ -878,7 +883,8 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // 3b: another Commit overtook the move (the newer records no longer name P): review before anything is uploaded.
+    // 3b: another Commit overtook the move (the newer records no longer name P): the rebase check on its own. The
+    // rebase through VerifyLatest is in PortableShareMovesRecoveryTests.cs.
     private static void RunShareMoveCommitRebase(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-rebase");
@@ -914,10 +920,14 @@ internal static partial class PortableStorageTests
                     && (string)ReviewOf(fixture, source)["reason"] == "changed by another Commit",
                 "A move another Commit overtook becomes review at rebase and the merged records go back to P."
             );
+            // The artifact still points at the archive name in a request built before the rebase.
+            PointArtifact(artifact, archived);
             Publish(fixture);
             Assert(
-                !File.Exists(SharePath(fixture, archived)) && File.Exists(SharePath(fixture, source)),
-                "Nothing is uploaded."
+                ReadOnlyPaths(fixture).SequenceEqual(new[] { source })
+                    && !File.Exists(SharePath(fixture, archived))
+                    && File.Exists(SharePath(fixture, source)),
+                "The published records name P and nothing is uploaded."
             );
         }
     }

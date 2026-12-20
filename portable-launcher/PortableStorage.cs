@@ -2139,9 +2139,7 @@ internal sealed partial class PortableStorage : IDisposable
                         state.BaseSharedSha256,
                         requestedStateHash,
                         staged,
-                        copied,
-                        saarJournal,
-                        ShareMoveJournal(movePlan)
+                        copied
                     );
                     FailAfter("publication-evidence-copy");
                 }
@@ -2191,9 +2189,7 @@ internal sealed partial class PortableStorage : IDisposable
                 state.BaseSharedSha256,
                 requestedStateHash,
                 staged,
-                copied,
-                saarJournal,
-                ShareMoveJournal(movePlan)
+                copied
             );
             FailAfter("publication-evidence-verified");
             // The last lease check before the records file; the write itself follows without another fence read.

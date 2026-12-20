@@ -5,10 +5,10 @@ using System.IO;
 using System.Linq;
 
 // Commit applies the move ledger (PortableShareMoves.cs) inside PublishWorkspace, for the foreground Commit and the
-// background job alike. This file plans the moves (records check, then what the system folder holds), writes the
-// moves-staging journal, copies each file to its new name before the records file is written, and turns a move that
-// cannot be done into a review item: the records and the map go back to the old name. PortableShareMovesRetire.cs
-// removes the old copies after the records file and finishes the map.
+// background job alike. This file plans the moves: the records check, then what the system folder holds, which
+// decides how each move is done or whether it is left for review. PortableShareMovesStage.cs writes the moves-staging
+// journal, copies each file to its new name before the records file is written, and turns a move that cannot be done
+// back to its old name. PortableShareMovesRetire.cs removes the old copies after the records file and finishes the map.
 internal sealed partial class PortableStorage
 {
     private sealed class ShareMoveItem
@@ -139,36 +139,6 @@ internal sealed partial class PortableStorage
         return journal.ContainsKey("moves")
             ? ObjectArray(journal["moves"]).Select(ObjectDictionary).ToList()
             : new List<Dictionary<string, object>>();
-    }
-
-    private static object[] ShareMoveJournal(ShareMovePlan plan)
-    {
-        if (plan == null || !plan.Active)
-            return null;
-        return plan
-            .Moves.Select(item =>
-                (object)
-                    new Dictionary<string, object>
-                    {
-                        { "operationKey", ShareMoveOperationKey(item) },
-                        { "moveId", item.MoveId },
-                        { "source", item.Source },
-                        { "destination", item.Destination },
-                        { "sha256", item.Sha256 },
-                        { "mode", item.Mode == "upload-local" ? "upload-local" : "server-copy" },
-                        { "sourceLength", item.SourceLength },
-                        { "sourceTicks", item.SourceTicks },
-                        { "finished", item.Retired },
-                        { "orphanCandidate", false },
-                    }
-            )
-            .Concat(plan.Orphans.Cast<object>())
-            .ToArray();
-    }
-
-    private static string ShareMoveOperationKey(ShareMoveItem item)
-    {
-        return Sha256("share-move-v1\n" + item.MoveId + "\n" + item.Destination.ToUpperInvariant());
     }
 
     // Step 3: plan every waiting move, local records check first, then the system folder (reads only).

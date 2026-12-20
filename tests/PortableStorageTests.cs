@@ -8653,6 +8653,7 @@ internal static partial class PortableStorageTests
         RunCommittedEvidenceReceiptChecksLocalBytes(Path.GetDirectoryName(root));
         RunShareMoveLedger(Path.GetDirectoryName(root));
         RunShareMoveCommit(Path.GetDirectoryName(root));
+        RunShareMoveRecovery(Path.GetDirectoryName(root));
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));
         RunOutlookIntakeSameName(Path.GetDirectoryName(root));
@@ -14135,6 +14136,8 @@ internal static partial class PortableStorageTests
             PublishedFiles = 260,
             CompletedFiles = 1,
             Warnings = warnings,
+            MovesApplied = 3,
+            MoveAuditLines = Enumerable.Repeat(new string('<', 500), 200).ToArray(),
             FinalManifestSha256 = new string('c', 64),
         };
         using (var storage = new PortableStorage("DOMAIN\\" + systemId, cache))
@@ -14161,7 +14164,9 @@ internal static partial class PortableStorageTests
                 loaded.Job.LastError == new string('<', 4000)
                     && loaded.Job.Actor == escaped
                     && loaded.Job.ManifestCommitted
-                    && loaded.Job.S3Result.PublishedFiles == 260,
+                    && loaded.Job.S3Result.PublishedFiles == 260
+                    && loaded.Job.S3Result.MovesApplied == 3
+                    && loaded.Job.S3Result.MoveAuditLines.SequenceEqual(job.S3Result.MoveAuditLines),
                 "The last error is shortened to its limit and the other fields are kept."
             );
         }

@@ -17,7 +17,7 @@ using System.Text;
 // S4 does not read the lease fence: the records file already holds the job's records, so a lost lease must not leave
 // that Commit out of the audit log. Appending takes no lease, as for any other audit line.
 //
-// The file move lines PublishWorkspace returned (PortableShareMovesRetire.cs) go in the same batch as the COMMIT line, so
+// The file move lines PublishWorkspace returned (PortableShareMovesAudit.cs) go in the same batch as the COMMIT line, so
 // they are written exactly once with it.
 internal sealed partial class PortableStorage
 {

@@ -7,7 +7,8 @@ using System.Linq;
 // How Commit's file moves change the records and the move ledger's own state (PortableShareMovesCommit.cs):
 // - an entry's records are found by path and by the Document's identity (its hashes), so an artifact of another
 //   Document that names the same path is never pointed elsewhere;
-// - a move that is not done goes back to its old name with a review that keeps what Try Again needs;
+// - a move that is not done goes back to its old name with a review that keeps what Try Again needs, also when a rebase
+//   finds that another Commit overtook it;
 // - old copies left on the system folder: the entry's retireSource (with retireAttempts and retireSha256) or its
 //   old-copy review describes one. When a later move of the same entry leaves another, the earlier one is parked in
 //   the entry's oldCopies list with the same fields, so it is still retried, listed and dismissed on its own.
@@ -147,6 +148,43 @@ internal sealed partial class PortableStorage
             entry["shareMoveReview"] = review;
         }
         records[source] = entry;
+    }
+
+    // 3b. After a rebase: a move whose source the base records named but the newer records in the system folder do
+    // not was overtaken by another Commit. It becomes a review item before anything is uploaded, and this Document's
+    // merged records go back to P. Its audit line waits for the next Commit (PortableShareMovesAudit.cs).
+    private void ReviewShareMovesAfterRebase(
+        string systemId,
+        Dictionary<string, object> baseDatabase,
+        Dictionary<string, object> latestShared,
+        Dictionary<string, object> merged
+    )
+    {
+        var records = ReadLocalEvidenceMap(systemId);
+        HashSet<string> before = RecordPaths(baseDatabase),
+            after = RecordPaths(latestShared);
+        var renamed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var plan = new ShareMovePlan();
+        foreach (Dictionary<string, object> entry in records.Values.Where(HasPendingShareMove).ToArray())
+        {
+            string source = MapField(entry, "shareSource"),
+                destination = MapField(entry, "destination"),
+                action = MapField(entry, "shareMoveAction"),
+                moveId = MapField(entry, "shareMoveId");
+            if (!before.Contains(source) || after.Contains(source))
+                continue;
+            RetargetRecordPaths(merged, destination, source, renamed, ShareMoveIdentity(entry, baseDatabase, source));
+            RevertLedgerEntry(records, entry, action, "changed by another Commit");
+            plan.Audit(
+                "move:" + moveId,
+                "review",
+                ShareMoveReviewLine(source, destination, action, "changed by another Commit")
+            );
+        }
+        if (plan.AuditLines.Count == 0)
+            return;
+        RecordShareMoveAudit(LocalWorkspaceRoot(systemId), plan);
+        WriteLocalEvidenceMap(systemId, records);
     }
 
     // The entry itself, then each parked old copy.

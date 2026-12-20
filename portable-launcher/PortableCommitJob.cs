@@ -20,8 +20,9 @@ internal sealed partial class PortableStorage
     private const int CommitJobVersion = 1;
 
     // The limits agree with each other: a JSON escape is at most 6 bytes a character, so the worst case header is
-    // 6 x (4 x 1024 text + 4000 last error + 200 x 300 warnings) plus a few hundred bytes of names, about 410 KB.
-    private const int CommitJobHeaderLimit = 512 * 1024;
+    // 6 x (4 x 1024 text + 4000 last error + 200 x 300 warnings + 200 x 500 file move lines)
+    // plus about a kilobyte of names, about 990 KB.
+    private const int CommitJobHeaderLimit = 1024 * 1024;
     private const int CommitJobTextLimit = 1024;
     private const int CommitJobErrorLimit = 4000;
     private const int CommitJobWarningLimit = 200;
@@ -59,7 +60,7 @@ internal sealed partial class PortableStorage
         public int WarningCount;
         public bool Resumed;
 
-        // File moves applied by this Commit (PortableShareMovesRetire.cs ShareMoveResult): the COMMIT line's counts and
+        // File moves applied by this Commit (PortableShareMovesAudit.cs ShareMoveResult): the COMMIT line's counts and
         // the launcher's per-move lines, appended in the same audit batch as the COMMIT line.
         public int MovesApplied;
         public int MovesHealed;
