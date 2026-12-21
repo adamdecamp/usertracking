@@ -53,11 +53,12 @@ test('only the launcher runner drives the worker, and only behind the background
     worker,
     /internal static bool BackgroundCommitEnabled \{ get \{ return BackgroundCommitReleased && !BackgroundCommitDisabledForTests; \} \}/
   );
-  // The page names the routes only in the Commit path that uses them, and the transport gives them their time limits.
+  // The app names the routes only in the Commit path that uses them (the page and background-commit-start.ts), and the
+  // transport gives them their time limits.
   const pageUses = appSources(fileURLToPath(new URL('../app', import.meta.url))).filter(source =>
     /'commit-start'|'commit-status'/.test(source)
   );
-  assert.equal(pageUses.length, 2);
+  assert.equal(pageUses.length, 3);
   assert.equal(pageUses.filter(source => source.includes('export const quickStepTimeouts')).length, 1);
 });
 

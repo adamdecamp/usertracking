@@ -57,16 +57,16 @@ import {OutlookIntakePanel} from './components/OutlookIntakePanel';
 import {createAuditAnchorReceipt} from './audit-anchor';
 import {publicationPhaseLabel, publicationPollDelay, waitForEvidenceReceipt} from './application/publication-progress';
 import {
-  BackgroundCommitFailedError,
   CommitJobUnreachableError,
   commitPanelDetail,
   commitPanelPhase,
   completedCommitResponse,
   decodeCommitJobStatus,
-  decodeCommitStartResponse,
   pollCommitJob,
   type BackgroundCommitRequest
 } from './application/background-commit';
+import {startCommit} from './application/background-commit-start';
+import {failLogOffCommit, finishLogOffCommit, logOffCommitRequest} from './application/log-off-commit';
 import {
   derivedAffiliatedOrganizations,
   formatAffiliatedOrganizations,
@@ -173,7 +173,6 @@ import {
 import {withOperationTimeout, withReadRetry} from './operation-timeout';
 import {defaultDirectoryPageSize, directoryPageSize, paginateItems} from './pagination-utils';
 import {
-  BackgroundCommitRefusedError,
   PortableStorageBusyError,
   SessionLeaseLostError,
   portableFetch,
@@ -2285,48 +2284,47 @@ export default function Home() {
       );
       const {database, csv} = await systemCommitPayload(nextSystems, nextUsers, systemId);
       throwIfSyncCancelled(signal);
-      // Only when the caller asked for it and the launcher offers it (the version gate and Offline Files allow it). When
-      // the launcher refuses commit-start (for example Offline Files, asked again with the folder open), no job took the
-      // Commit, so it runs in the foreground below; any other failure is the caller's.
-      if (background && status.backgroundCommit === true)
-        try {
-          return await commitInBackground(h, systemId, JSON.stringify({database, csv}), background, signal, onPhase);
-        } catch (error) {
-          if (!(error instanceof BackgroundCommitRefusedError)) throw error;
-          backgroundCommitOffered.current.delete(systemId);
-          await background.onRefused?.(error.message);
+      // Background only when the caller asked for it and the launcher offers it (the version gate and Offline Files
+      // allow it); only a commit-start refusal the launcher marked falls back to the foreground (startCommit).
+      const commit = await startCommit({
+        systemId,
+        body: JSON.stringify({database, csv}),
+        background: status.backgroundCommit === true ? background : undefined,
+        request: (stage, body) =>
+          portableRequest(h, stage, {method: 'POST', headers: {'Content-Type': 'application/json'}, body, signal}),
+        offered: backgroundCommitOffered.current,
+        handedOff: commitHandedOff.current,
+        foreground: async publish => {
+          onPhase?.(
+            'Committing to System Folder',
+            status.evidenceWorkPending
+              ? 'Copying and verifying pending evidence before committing the records.'
+              : 'Committing the changed records and backup without scanning evidence.'
+          );
+          updateHealth(systemId, {
+            status: 'saving',
+            message: status.evidenceWorkPending
+              ? 'Committing pending evidence and record changes to the system folder…'
+              : 'Committing record changes to the system folder…'
+          });
+          const progressController = new AbortController(),
+            stopProgress = () => progressController.abort();
+          signal?.addEventListener('abort', stopProgress, {once: true});
+          const progressMonitor = onPhase
+            ? monitorWorkspacePublication(h, progressController.signal, onPhase)
+            : Promise.resolve();
+          try {
+            return await publish();
+          } finally {
+            progressController.abort();
+            signal?.removeEventListener('abort', stopProgress);
+            await progressMonitor;
+          }
         }
-      onPhase?.(
-        'Committing to System Folder',
-        status.evidenceWorkPending
-          ? 'Copying and verifying pending evidence before committing the records.'
-          : 'Committing the changed records and backup without scanning evidence.'
-      );
-      updateHealth(systemId, {
-        status: 'saving',
-        message: status.evidenceWorkPending
-          ? 'Committing pending evidence and record changes to the system folder…'
-          : 'Committing record changes to the system folder…'
       });
-      const progressController = new AbortController(),
-        stopProgress = () => progressController.abort();
-      signal?.addEventListener('abort', stopProgress, {once: true});
-      const progressMonitor = onPhase
-        ? monitorWorkspacePublication(h, progressController.signal, onPhase)
-        : Promise.resolve();
-      let response: Response;
-      try {
-        response = await portableRequest(h, 'workspace-publish', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({database, csv}),
-          signal
-        });
-      } finally {
-        progressController.abort();
-        signal?.removeEventListener('abort', stopProgress);
-        await progressMonitor;
-      }
+      if (commit.mode === 'background')
+        return followBackgroundCommit(h, systemId, commit.jobId, commit.keepSession, signal, onPhase);
+      const response = commit.response;
       throwIfSyncCancelled(signal);
       onPhase?.('Verifying Commit', 'Confirming the system folder received the changes.');
       const result = await decodeJsonResponse(
@@ -2371,35 +2369,21 @@ export default function Home() {
     }
   }
   /**
-   * Background Commit (BG-3): hands the {database, csv} request to the launcher's job with commit-start (the job takes
-   * this session's lease), follows commit-status, then reloads the local copy from disk, never the copy sent, since
-   * the published records can differ. For Commit Session the launcher hands Full Access back to this session when the
-   * job completes; Log Off neither reloads nor takes it back, since its window closes.
+   * Background Commit (BG-3), once the launcher's job took the {database, csv} request and this session's lease
+   * (startCommit): follows commit-status, then reloads the local copy from disk, never the copy sent, since the
+   * published records can differ. For Commit Session the launcher hands Full Access back to this session when the job
+   * completes; Log Off neither reloads nor takes it back, since its window closes.
    */
-  async function commitInBackground(
+  async function followBackgroundCommit(
     h: PortableRoot,
     systemId: string,
-    body: string,
-    background: BackgroundCommitRequest,
+    jobId: string,
+    keepSession: boolean,
     signal?: AbortSignal,
     onPhase?: (phase: string, detail?: string, processed?: number, total?: number, unit?: string) => void
   ): Promise<PublishResponse> {
-    await background.beforeHandOff?.();
-    const started = await decodeJsonResponse(
-      await portableRequest(h, background.keepSession ? 'commit-start?keep=1' : 'commit-start', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body,
-        signal
-      }),
-      'Background Commit start',
-      decodeCommitStartResponse,
-      4096
-    );
-    commitHandedOff.current.add(systemId);
-    background.onHandedOff?.();
     const final = await pollCommitJob(
-      started.jobId,
+      jobId,
       async () =>
         decodeJsonResponse(
           await portableRequest(h, 'commit-status', {signal}),
@@ -2417,7 +2401,7 @@ export default function Home() {
     ).finally(() => commitHandedOff.current.delete(systemId));
     // The outcome first: a completed Commit is reported as completed whatever happens to Full Access afterwards.
     const result = completedCommitResponse(final);
-    if (!background.keepSession) return result;
+    if (!keepSession) return result;
     // The launcher handed the lease back on completion, so this confirms it. If another operator has Full Access by
     // now, the Commit still stands; this window only loses Full Access.
     const lease = await acquireLease(h, sessionId).catch(() => undefined);
@@ -7290,84 +7274,26 @@ export default function Home() {
     }
     let finalPublicationComplete = true,
       logOffWarnings = 0;
-    // Background Commit: attempted once the LOG OFF line for it was written, started once the launcher accepted
-    // commit-start, refused when the launcher answered commit-start with a refusal (the Commit then ran in the
-    // foreground), failed when the job ended without completing, unreachable when the launcher stopped answering
-    // after it took the Commit.
-    const handOff = {attempted: false, started: false, refused: false, failed: false, unreachable: false};
+    // Background Commit: the request Log Off passes and the audit lines around it (log-off-commit.ts).
+    const logOffAudit = async (line: string) => warnAuditFailure(await appendAudit(line, systemId)),
+      {handOff, request: logOffRequest} = logOffCommitRequest(logOffAudit, () =>
+        setSessionMessage(
+          'Log Off: R.A.P.T.O.R. is publishing your changes in the background. You may close this window; publishing continues from the system tray, and R.A.P.T.O.R. closes when it finishes.'
+        )
+      );
     try {
       if (root && systemId) {
         if (accessMode === 'read-only')
           warnAuditFailure(await appendAudit('READ-ONLY SESSION END: operator logoff', systemId));
         else {
-          const publication = await publishForShutdown(root, systemId, {
-            keepSession: false,
-            // The LOG OFF line goes in before commit-start: while the job publishes, the launcher refuses audit writes.
-            beforeHandOff: async () => {
-              handOff.attempted = true;
-              warnAuditFailure(
-                await appendAudit(
-                  'FULL ACCESS OPERATOR LOG OFF: starting a background Commit of the local workspace on this computer, which releases the shared-folder lock when it finishes',
-                  systemId
-                )
-              );
-            },
-            // commit-start refused: no job took the Commit, so this Log Off publishes in the foreground instead.
-            onRefused: async reason => {
-              handOff.refused = true;
-              warnAuditFailure(
-                await appendAudit(
-                  `FULL ACCESS OPERATOR LOG OFF: the background Commit did not start (${oneLine(reason).slice(0, 500)}); committing in the foreground`,
-                  systemId
-                )
-              );
-            },
-            onHandedOff: () => {
-              handOff.started = true;
-              setSessionMessage(
-                'Log Off: R.A.P.T.O.R. is publishing your changes in the background. You may close this window; publishing continues from the system tray, and R.A.P.T.O.R. closes when it finishes.'
-              );
-            }
-          });
+          const publication = await publishForShutdown(root, systemId, logOffRequest);
           logOffWarnings = publication.warningCount;
-          // Background: the LOG OFF line went in before commit-start. When the job published something it wrote the
-          // COMMIT line (with the publication warnings, "job <id>") before it released the lock, so this window writes
-          // no closing line; the queued moves' warnings are in their SESSION COMMIT FILE MOVES lines. When its publish
-          // answered noChanges the job wrote no COMMIT line (or, after an interrupted earlier attempt, only one with
-          // unknown counts), so this window writes the line that says the Commit finished and the lock was released.
-          if (handOff.started && publication.result.noChanges === true)
-            warnAuditFailure(
-              await appendAudit(
-                `FULL ACCESS OPERATOR LOG OFF: background Commit found no changes to publish; shared-folder lock released${publication.auditSuffix}`,
-                systemId
-              )
-            );
-          if (!handOff.started) {
-            warnAuditFailure(
-              await appendAudit(
-                publication.performed
-                  ? `FULL ACCESS OPERATOR LOG OFF: local workspace published, final shared backup completed, and shared-folder lock released${publication.auditSuffix}`
-                  : `FULL ACCESS OPERATOR LOG OFF: protected local status confirmed no pending database, evidence, or recovery changes; shared-folder lock released${publication.auditSuffix}`,
-                systemId
-              )
-            );
-            await releaseLeaseForShutdown(root);
-          }
+          await finishLogOffCommit(handOff, publication, logOffAudit, () => releaseLeaseForShutdown(root));
         }
       }
     } catch (error) {
       finalPublicationComplete = false;
-      handOff.failed = handOff.started && error instanceof BackgroundCommitFailedError;
-      handOff.unreachable = handOff.started && error instanceof CommitJobUnreachableError;
-      // commit-start failed without an answered refusal (no answer, a busy queue or a lost lease): no job holds the
-      // Commit, so this Log Off failed like a foreground one. After a refusal its own line is already written.
-      if (handOff.attempted && !handOff.started && !handOff.refused)
-        warnAuditFailure(
-          await appendAudit(
-            'FULL ACCESS OPERATOR LOG OFF: the background Commit did not start; local changes stay in the local copy',
-            systemId
-          )
-        );
+      await failLogOffCommit(handOff, error, logOffAudit);
       if (!handOff.unreachable) {
         void reportOperationalError(
           'The Commit at Log Off failed. Your changes are kept in the local copy.',

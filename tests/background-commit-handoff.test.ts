@@ -14,7 +14,7 @@ import {
   type CommitJobStatus
 } from '../app/application/background-commit.ts';
 import {decodeWorkspaceStatusResponse} from '../app/infrastructure/portable-contracts.ts';
-import {CommitInProgressError, SessionLeaseLostError} from '../app/portable-request-utils.ts';
+import {CommitInProgressError, SessionLeaseLostError, commitStartRefusedPrefix} from '../app/portable-request-utils.ts';
 import {readPageSource} from './page-source.ts';
 
 // Background Commit, BG-3: Commit Session and Log Off hand the Commit to the launcher's job (commit-start), follow it
@@ -33,6 +33,8 @@ const launcherTests = readSource(new URL('./PortableStorageTests.cs', import.met
 const raceTests = readSource(new URL('./PortableCommitJobRaceTests.cs', import.meta.url), 'utf8');
 const leaseSource = readSource(new URL('../portable-launcher/PortableCommitJobLease.cs', import.meta.url), 'utf8');
 const routeTests = readSource(new URL('./PortableCommitJobRoutesTests.cs', import.meta.url), 'utf8');
+const startSource = readSource(new URL('../app/application/background-commit-start.ts', import.meta.url), 'utf8');
+const logOffSource = readSource(new URL('../app/application/log-off-commit.ts', import.meta.url), 'utf8');
 const between = (source: string, start: string, end: string) => {
   const from = source.indexOf(start);
   assert.ok(from >= 0, start);
@@ -40,8 +42,12 @@ const between = (source: string, start: string, end: string) => {
   assert.ok(to > from, end);
   return source.slice(from, to);
 };
-const commitInBackground = between(page, 'async function commitInBackground', 'async function runQueuedEvidenceMoves');
-const publish = between(page, 'async function publishSystemWorkspace', 'async function commitInBackground');
+const followBackground = between(
+  page,
+  'async function followBackgroundCommit',
+  'async function runQueuedEvidenceMoves'
+);
+const publish = between(page, 'async function publishSystemWorkspace', 'async function followBackgroundCommit');
 
 const hash = 'a'.repeat(64);
 function status(overrides: Partial<CommitJobStatus> = {}): Record<string, unknown> {
@@ -196,35 +202,33 @@ test('a completed job gives the Commit summary its counts; any other end throws 
 
 test('the page hands off only when asked and offered, and reloads the local copy after completion', () => {
   assert.match(publish, /if\(status\.backgroundCommit===true\)backgroundCommitOffered\.current\.add\(systemId\)/);
+  // startCommit (background-commit-start.ts, tested in background-commit-start.test.ts) runs beforeHandOff, then
+  // commit-start, and marks the system handed off only once commit-start was accepted.
   assert.match(
     publish,
-    /if\(background&&status\.backgroundCommit===true\)try\{return await commitInBackground\(h,systemId,JSON\.stringify\(\{database,csv\}\)/
+    /const commit=await startCommit\(\{systemId,body:JSON\.stringify\(\{database,csv\}\),background:status\.backgroundCommit===true\?background:undefined,/
   );
-  // Hand-off: the hook (the LOG OFF audit line) runs before commit-start, then the session stops renewing the lease.
-  assert.ok(commitInBackground.indexOf('beforeHandOff') < commitInBackground.indexOf("'commit-start'"));
-  assert.ok(commitInBackground.indexOf("'commit-start'") < commitInBackground.indexOf('commitHandedOff.current.add'));
-  assert.match(commitInBackground, /'commit-status'/);
-  // Handed off only once commit-start was accepted.
-  assert.ok(
-    commitInBackground.indexOf('commitHandedOff.current.add') < commitInBackground.indexOf('background.onHandedOff?.()')
-  );
-  assert.match(commitInBackground, /background\.keepSession\?'commit-start\?keep=1':'commit-start'/);
-  // Completion: the copy on disk is reloaded, never the request that was sent; Log Off skips the reload.
-  assert.match(commitInBackground, /'local-manifest'[^]*applyVerifiedSystemManifest\(systemId,\s*manifest\)/);
-  assert.doesNotMatch(commitInBackground, /applyVerifiedSystemManifest\(systemId,\s*body/);
-  assert.match(commitInBackground, /\.finally\(\(\)\s*=>\s*commitHandedOff\.current\.delete\(systemId\)\)/);
-  // The outcome comes before Full Access: a completed Commit losing the lease afterwards is not reported as failed.
-  const outcome = commitInBackground.indexOf('const result=completedCommitResponse(final)');
-  assert.ok(outcome > 0 && outcome < commitInBackground.indexOf('acquireLease'));
-  assert.ok(
-    commitInBackground.indexOf('if(!background.keepSession)return result') < commitInBackground.indexOf('acquireLease')
-  );
-  assert.ok(commitInBackground.indexOf('acquireLease') < commitInBackground.indexOf("'local-manifest'"));
+  assert.match(publish, /offered:backgroundCommitOffered\.current,handedOff:commitHandedOff\.current,/);
   assert.match(
-    commitInBackground,
+    publish,
+    /if\(commit\.mode==='background'\)return followBackgroundCommit\(h,systemId,commit\.jobId,commit\.keepSession,signal,onPhase\)/
+  );
+  assert.match(startSource, /background\.keepSession\?'commit-start\?keep=1':'commit-start'/);
+  assert.match(followBackground, /'commit-status'/);
+  // Completion: the copy on disk is reloaded, never the request that was sent; Log Off skips the reload.
+  assert.match(followBackground, /'local-manifest'[^]*applyVerifiedSystemManifest\(systemId,\s*manifest\)/);
+  assert.doesNotMatch(followBackground, /applyVerifiedSystemManifest\(systemId,\s*body/);
+  assert.match(followBackground, /\.finally\(\(\)\s*=>\s*commitHandedOff\.current\.delete\(systemId\)\)/);
+  // The outcome comes before Full Access: a completed Commit losing the lease afterwards is not reported as failed.
+  const outcome = followBackground.indexOf('const result=completedCommitResponse(final)');
+  assert.ok(outcome > 0 && outcome < followBackground.indexOf('acquireLease'));
+  assert.ok(followBackground.indexOf('if(!keepSession)return result') < followBackground.indexOf('acquireLease'));
+  assert.ok(followBackground.indexOf('acquireLease') < followBackground.indexOf("'local-manifest'"));
+  assert.match(
+    followBackground,
     /if\(!lease\?\.acquired\)\{[^}]*The Commit finished, but Full Access passed to another operator/
   );
-  assert.doesNotMatch(commitInBackground, /throw new SessionLeaseLostError/);
+  assert.doesNotMatch(followBackground, /throw new SessionLeaseLostError/);
 });
 
 test('Commit Session and Log Off ask for the background path; the page writes COMMIT only in the foreground', () => {
@@ -239,48 +243,38 @@ test('Commit Session and Log Off ask for the background path; the page writes CO
     /if\(!result\.noChanges&&!handOff\.started\)warnAuditFailure\(await appendAudit\(`COMMIT LOCAL WORKSPACE:/
   );
   assert.ok(commitSession.indexOf('publishSystemWorkspace(') < commitSession.indexOf('COMMIT LOCAL WORKSPACE:'));
+  // Log Off: the request and its audit lines come from log-off-commit.ts (background-commit-start.test.ts runs them).
   const logOff = page.slice(page.indexOf('async function logOff'));
-  assert.match(logOff, /publishForShutdown\(root,\s*systemId,\s*\{\s*keepSession:\s*false/);
-  // The LOG OFF line before commit-start is worded as an attempt; started is set only once commit-start was accepted.
+  assert.match(logOff, /logOffAudit=async\(line:string\)=>warnAuditFailure\(await appendAudit\(line,systemId\)\)/);
   assert.match(
     logOff,
+    /logOffCommitRequest\(logOffAudit,\(\)=>setSessionMessage\('Log Off: R\.A\.P\.T\.O\.R\. is publishing/
+  );
+  assert.match(logOff, /publishForShutdown\(root,systemId,logOffRequest\)/);
+  assert.match(
+    logOff,
+    /await finishLogOffCommit\(handOff,publication,logOffAudit,\(\)=>releaseLeaseForShutdown\(root\)\)/
+  );
+  assert.match(logOff, /finalPublicationComplete=false;await failLogOffCommit\(handOff,error,logOffAudit\);/);
+  assert.match(logOffSource, /keepSession:false/);
+  // started is set only once commit-start was accepted; the attempt line is worded as an attempt.
+  assert.match(
+    logOffSource,
     /beforeHandOff:async\(\)=>\{handOff\.attempted=true;[^}]*FULL ACCESS OPERATOR LOG OFF: starting a background Commit/
   );
-  assert.match(
-    logOff,
-    /onHandedOff:\(\)=>\{handOff\.started=true;setSessionMessage\('Log Off: R\.A\.P\.T\.O\.R\. is publishing/
-  );
-  assert.doesNotMatch(between(logOff, 'beforeHandOff:', 'onHandedOff:'), /handOff\.started=true|setSessionMessage/);
-  // Foreground, or commit-start refused: the usual LOG OFF line and lease release.
-  assert.match(
-    logOff,
-    /if\(!handOff\.started\)\{warnAuditFailure\(await appendAudit\(publication\.performed[^]*?await releaseLeaseForShutdown\(root\)\}/
-  );
-  // commit-start failed without a refusal: a follow-up line, the failure report and the "not confirmed" message, never
-  // "keeps publishing". A refusal falls through to the foreground Commit instead (the test below).
-  assert.match(
-    logOff,
-    /if\(handOff\.attempted&&!handOff\.started&&!handOff\.refused\)warnAuditFailure\(await appendAudit\('FULL ACCESS OPERATOR LOG OFF: the background Commit did not start/
-  );
-  assert.match(logOff, /handOff\.failed=handOff\.started&&error instanceof BackgroundCommitFailedError/);
+  assert.match(logOffSource, /onHandedOff:\(\)=>\{handOff\.started=true;onHandedOff\(\);?\}/);
+  assert.match(logOffSource, /handOff\.failed=handOff\.started&&error instanceof BackgroundCommitFailedError/);
+  assert.match(logOffSource, /handOff\.unreachable=handOff\.started&&error instanceof CommitJobUnreachableError/);
   assert.match(
     logOff,
     /handOff\.started&&!handOff\.failed\?'Log Off is complete in this window\. R\.A\.P\.T\.O\.R\. keeps publishing/
   );
-  // The job completed: when it published it wrote the COMMIT line with the publication warnings, so Log Off writes no
-  // closing line; one LOG OFF line (before commit-start) and one COMMIT line (the job's) each. When its publish
-  // answered noChanges the job wrote no such line, so Log Off writes the one closing line.
-  assert.doesNotMatch(logOff, /background Commit completed|warningsRecorded/);
-  assert.match(
-    logOff,
-    /if\(handOff\.started&&publication\.result\.noChanges===true\)warnAuditFailure\(await appendAudit\(`FULL ACCESS OPERATOR LOG OFF: background Commit found no changes to publish; shared-folder lock released\$\{publication\.auditSuffix\}`/
-  );
-  assert.equal(logOff.match(/background Commit found no changes to publish/g)?.length, 1);
-  assert.equal(logOff.match(/FULL ACCESS OPERATOR LOG OFF: starting a background Commit/g)?.length, 1);
-  assert.doesNotMatch(logOff, /COMMIT LOCAL WORKSPACE/);
+  assert.doesNotMatch(logOff + logOffSource, /background Commit completed|warningsRecorded/);
+  assert.equal(logOffSource.match(/background Commit found no changes to publish/g)?.length, 1);
+  assert.equal(logOffSource.match(/FULL ACCESS OPERATOR LOG OFF: starting a background Commit/g)?.length, 1);
+  assert.doesNotMatch(logOff + logOffSource, /COMMIT LOCAL WORKSPACE/);
   assert.match(logOff, /\$\{logOffWarnings\?/);
   // The launcher went quiet after taking the Commit: neither a failure nor "keeps publishing".
-  assert.match(logOff, /handOff\.unreachable=handOff\.started&&error instanceof CommitJobUnreachableError/);
   assert.match(logOff, /if\(!handOff\.unreachable\)\{void reportOperationalError\('The Commit at Log Off failed/);
   assert.match(
     logOff,
@@ -293,13 +287,13 @@ test('every path that can start a background Commit runs the queued record moves
   // folder and the first map commit in the foreground. Both run the v9 queued moves (runQueuedEvidenceMoves) and hand
   // the records they return to the publish, so a job never starts from records whose queue was not run; a request the
   // runner kept (busy, or another error) stays in those records and is published with them for the next Commit.
-  assert.equal(page.match(/keepSession:/g)?.length, 2);
+  assert.equal(page.match(/keepSession:(?:true|false)/g)?.length, 1);
+  assert.equal(logOffSource.match(/keepSession:(?:true|false)/g)?.length, 1);
   assert.match(
     between(page, 'async function commitSession', 'async function logOff'),
     /const queued=await runQueuedEvidenceMoves\(root,systemId,[^]*?publishSystemWorkspace\(root,systemId,queued\.systems,queued\.users,undefined,[^]*?\{keepSession:true,/
   );
-  assert.equal(page.match(/publishForShutdown\(root,systemId,\{/g)?.length, 1);
-  assert.match(page, /publishForShutdown\(root,systemId,\{keepSession:false,/);
+  assert.equal(page.match(/publishForShutdown\(root,systemId,logOffRequest\)/g)?.length, 1);
   assert.match(
     page,
     /async function publishForShutdown\(root:StorageRoot,systemId:string,background\?:BackgroundCommitRequest\)\{const queued=await runQueuedEvidenceMoves\(root,systemId\),result=await withOperationTimeout\(signal=>publishSystemWorkspace\(root,systemId,queued\.systems,queued\.users,signal,undefined,background\)/
@@ -310,7 +304,7 @@ test('every path that can start a background Commit runs the queued record moves
 
 test('not offered: the foreground Commit and Log Off run unchanged', () => {
   // With backgroundCommit absent or false, publishSystemWorkspace falls through to workspace-publish as before.
-  assert.match(publish, /'workspace-publish'/);
+  assert.match(startSource, /request\('workspace-publish',body\)/);
   assert.equal(decodeWorkspaceStatusResponse(workspaceStatus()).backgroundCommit, undefined);
   assert.equal(decodeWorkspaceStatusResponse({...workspaceStatus(), backgroundCommit: false}).backgroundCommit, false);
   // Closing the window publishes as before unless background Commit is offered or already holds the lease.
@@ -320,7 +314,7 @@ test('not offered: the foreground Commit and Log Off run unchanged', () => {
   assert.match(runner + tray, /BackgroundCommitEnabled/);
   assert.match(
     policy,
-    /!enabled\s*&&\s*\(\s*String\.Equals\(action, "commit-start", StringComparison\.Ordinal\)\s*\|\|\s*String\.Equals\(action, "commit-status", StringComparison\.Ordinal\)\s*\)\s*\)\s*return BackgroundCommitOffMessage;/
+    /!enabled\s*&&\s*\(\s*String\.Equals\(action, "commit-start", StringComparison\.Ordinal\)\s*\|\|\s*String\.Equals\(action, "commit-status", StringComparison\.Ordinal\)\s*\)\s*\)\s*return String\.Equals\(action, "commit-start", StringComparison\.Ordinal\)\s*\?\s*CommitStartOffMessage\s*:\s*BackgroundCommitOffMessage;/
   );
 });
 
@@ -386,37 +380,42 @@ test('the launcher gate, routes and Exit are wired and tested', () => {
   assert.match(raceTests, /DowngradeSessionAndReleaseLeases/);
 });
 
-test('a refused commit-start falls through to the foreground Commit in the same call, and Log Off then publishes', () => {
-  // Refused before hand-off (no 202, onHandedOff not called): no job took the Commit, so publishSystemWorkspace runs
-  // workspace-publish itself. Any other failure (no answer, a running job, a lost lease, a failed job) still throws.
-  assert.match(
-    publish,
-    /if\(background&&status\.backgroundCommit===true\)try\{return await commitInBackground\(h,systemId,JSON\.stringify\(\{database,csv\}\),background,signal,onPhase\);?\}catch\(error\)\{if\(!\(error instanceof BackgroundCommitRefusedError\)\)throw error;backgroundCommitOffered\.current\.delete\(systemId\);await background\.onRefused\?\.\(error\.message\);?\}/
-  );
-  assert.ok(publish.indexOf('BackgroundCommitRefusedError') < publish.indexOf("'workspace-publish'"));
-  // The refusal is classified where the launcher's answer is read: only commit-start, only an answered refusal.
+test('only a commit-start refusal the launcher marked falls back to the foreground Commit', () => {
+  // The mark is the same on both sides, and only a 409 commit-start answer that starts with it is a refusal.
+  assert.equal(commitStartRefusedPrefix, 'Background Commit did not start: ');
+  assert.match(policy, /internal const string CommitStartRefusedPrefix = "Background Commit did not start: ";/);
   assert.match(
     request,
-    /throw new SessionLeaseLostError\(message\);(?:\/\/[^\n]*\n)?if\(stage==='commit-start'\)throw new BackgroundCommitRefusedError\(message\);throw new Error\(message\)/
+    /if\(stage==='commit-start'&&response\.status===409&&message\.startsWith\(commitStartRefusedPrefix\)\)throw new BackgroundCommitRefusedError\(message\.slice\(commitStartRefusedPrefix\.length\)\);throw new Error\(message\)/
   );
   assert.ok(
     request.indexOf('throw new SessionLeaseLostError(message)') < request.indexOf('new BackgroundCommitRefusedError')
   );
-  // Log Off: the refusal gets its own audit line, then the usual foreground LOG OFF line and lease release; the
-  // "did not start" failure line is kept for a commit-start that failed without a refusal.
-  const logOff = page.slice(page.indexOf('async function logOff'));
-  assert.match(logOff, /const handOff=\{attempted:false,started:false,refused:false,failed:false,unreachable:false\}/);
-  assert.match(
-    logOff,
-    /onRefused:async reason=>\{handOff\.refused=true;warnAuditFailure\(await appendAudit\(`FULL ACCESS OPERATOR LOG OFF: the background Commit did not start \(\$\{oneLine\(reason\)\.slice\(0,500\)\}\); committing in the foreground`/
-  );
-  assert.match(
-    logOff,
-    /if\(handOff\.attempted&&!handOff\.started&&!handOff\.refused\)warnAuditFailure\(await appendAudit\('FULL ACCESS OPERATOR LOG OFF: the background Commit did not start/
-  );
-  // The launcher's refusals no longer tell the operator to Commit again: the page commits in the foreground itself.
-  assert.match(tray + policy, /R\.A\.P\.T\.O\.R\. commits in the foreground instead\./);
+  // The storage catch-all answers CommitStartConflictException 409 with its text; everything else stays a plain 400.
+  assert.match(program, /bool conflict = ex is CommitStartConflictException;/);
+  assert.match(program, /\(conflict \? ex\.Message : StorageError\(ex, storageAction\)\)/);
+  assert.match(program, /conflict \? 409 : 400,/);
+  // StartCommitJob: the refusals before any job existed, and a saved job still pending (409 Commit in progress), are
+  // its only marked answers; the hand-off refusal comes only after the new job file was deleted.
+  const start = between(tray, 'private string StartCommitJob', 'private void RecordStorageSuccess');
+  assert.doesNotMatch(start, /throw new (?:InvalidOperationException|InvalidDataException)/);
+  assert.equal(start.match(/throw new CommitStartConflictException\(/g)?.length, 6);
+  assert.match(start, /throw new CommitStartConflictException\(LauncherPolicy\.CommitInProgressMessage\)/);
+  assert.ok(start.indexOf('storage.DeleteCommitJob(systemId);') < start.lastIndexOf('CommitStartConflictException('));
+  assert.ok(start.lastIndexOf('CommitStartConflictException(') < start.indexOf('CommitJobs.Start('));
+  // Every refusal says R.A.P.T.O.R. commits in the foreground; none says the changes stay in the local copy.
+  assert.equal(start.match(/R\.A\.P\.T\.O\.R\. commits in the foreground instead\./g)?.length, 3);
+  assert.doesNotMatch(start, /kept in the local copy/);
   assert.doesNotMatch(tray + policy, /Commit Session again/);
+  // After the lease moved to the job: a job file that cannot be saved still counts as handed off, and a receipt that
+  // cannot be written after commit-start is logged, not answered as a failure.
+  assert.match(
+    leaseSource,
+    /job\.Phase = "lease";\s*try\s*\{\s*SaveCommitJob\(job\);\s*\}\s*catch \(Exception error\)/
+  );
+  assert.match(program, /RecordStorageSuccess\(/);
+  assert.doesNotMatch(program, /storage\.SaveOperationReceipt\(|storage\.CompleteRecoveryOperation\(/);
+  assert.match(routeTests, /RunCommitStartAnswers\(context, storage, send, status\);/);
 });
 
 test('closing the window skips the Commit only when the last status for this system offered it', () => {

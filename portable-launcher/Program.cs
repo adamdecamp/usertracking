@@ -1415,10 +1415,14 @@ internal sealed partial class TrackerContext : ApplicationContext
                         );
                         return;
                     }
-                    if (operationReceiptEnabled && !String.IsNullOrWhiteSpace(operationId))
-                        storage.SaveOperationReceipt(systemId, operationId, action, requestSha256, response);
-                    if (!String.IsNullOrWhiteSpace(recoveryRunId))
-                        storage.CompleteRecoveryOperation(systemId, recoveryRunId, action);
+                    RecordStorageSuccess(
+                        systemId,
+                        action,
+                        operationReceiptEnabled ? operationId : null,
+                        requestSha256,
+                        response,
+                        recoveryRunId
+                    );
                     try
                     {
                         await Respond(
@@ -1451,8 +1455,10 @@ internal sealed partial class TrackerContext : ApplicationContext
                             );
                         }
                         catch { }
+                    // commit-start's answers given before any job state existed keep their text and answer 409.
+                    bool conflict = ex is CommitStartConflictException;
                     string message =
-                        StorageError(ex, storageAction)
+                        (conflict ? ex.Message : StorageError(ex, storageAction))
                         + (
                             String.IsNullOrWhiteSpace(operationId)
                                 ? ""
@@ -1489,7 +1495,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                     {
                         Respond(
                                 stream,
-                                400,
+                                conflict ? 409 : 400,
                                 "text/plain; charset=utf-8",
                                 Encoding.UTF8.GetBytes(CleanError(message)),
                                 false,

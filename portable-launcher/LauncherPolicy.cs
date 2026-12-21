@@ -316,12 +316,20 @@ internal static class LauncherPolicy
         "Commit in progress: R.A.P.T.O.R. is publishing this system's changes in the background. The system is view-only on this computer until the Commit finishes.";
     internal const string BackgroundCommitOffMessage =
         "Background Commit is not turned on in this version of R.A.P.T.O.R. Use Commit Session.";
+
+    // The mark on a commit-start refusal answered before any job existed (409, CommitStartConflictException in
+    // PortableCommitJobTray.cs). The page commits in the foreground only after an answer that starts with it.
+    internal const string CommitStartRefusedPrefix = "Background Commit did not start: ";
+    internal const string CommitStartOffMessage =
+        CommitStartRefusedPrefix
+        + "it is not turned on in this version of R.A.P.T.O.R. R.A.P.T.O.R. commits in the foreground instead.";
     internal const string BackgroundCommitNotOfferedMessage =
-        "Background Commit is not available for this system right now, so it did not start. R.A.P.T.O.R. commits in the foreground instead.";
+        CommitStartRefusedPrefix
+        + "it is not available for this system right now. R.A.P.T.O.R. commits in the foreground instead.";
 
     // The request gate in front of the per-system queue (background Commit, BG-3). activeSystemId is the system with
     // a pending background Commit, or null. Returns the 409 answer, or null to let the request through:
-    // - commit-start and commit-status are refused while background Commit is switched off;
+    // - commit-start (with the refusal mark) and commit-status are refused while background Commit is switched off;
     // - while a job is pending, every request that changes something on its system is refused at once instead of
     //   waiting hours behind the job, except commit-status and lease-renew; reads (GET and HEAD) still pass;
     // - choosing or mapping a folder (which drops the held lease) is refused for any system, and a session-level
@@ -343,7 +351,9 @@ internal static class LauncherPolicy
                 || String.Equals(action, "commit-status", StringComparison.Ordinal)
             )
         )
-            return BackgroundCommitOffMessage;
+            return String.Equals(action, "commit-start", StringComparison.Ordinal)
+                ? CommitStartOffMessage
+                : BackgroundCommitOffMessage;
         if (String.IsNullOrEmpty(activeSystemId))
             return null;
         if (

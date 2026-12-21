@@ -159,10 +159,7 @@ test('a lease refused by the marker decodes and is explained with the pending Co
     session,
     /export async function acquireLease\(root:StorageRoot,sessionId:string\):Promise<LeaseAcquireResponse>\{if\(isPortableRoot\(root\)\)\{[^]*?reportStaleTakeOver\(result\);return result\}const current=/
   );
-  assert.match(
-    pageOnly,
-    /const mappedLease=readOnly\?\{acquired:true\}:await acquireLease\(h,sessionId\)/
-  );
+  assert.match(pageOnly, /const mappedLease=readOnly\?\{acquired:true\}:await acquireLease\(h,sessionId\)/);
   assert.doesNotMatch(layer, /staleTakeOverNotice|notify\(/);
   assert.match(
     markerNotice,
@@ -279,7 +276,7 @@ test('with the version gate closed, workspace-status does not offer background C
     backgroundCommit: false
   });
   assert.equal(closed.backgroundCommit, false);
-  assert.match(page, /if\(background&&status\.backgroundCommit===true\)try\{return await commitInBackground\(/);
+  assert.match(page, /background:status\.backgroundCommit===true\?background:undefined,/);
   // Offline Files (BG-6) is read from its last answer only.
   assert.match(
     status,
@@ -287,7 +284,7 @@ test('with the version gate closed, workspace-status does not offer background C
   );
   assert.match(
     tray,
-    /if \(!storage\.BackgroundCommitOffered\(systemId\)\) throw new InvalidOperationException\(LauncherPolicy\.BackgroundCommitNotOfferedMessage\);/
+    /if \(!storage\.BackgroundCommitOffered\(systemId\)\) throw new CommitStartConflictException\(LauncherPolicy\.BackgroundCommitNotOfferedMessage\);/
   );
   // The marker-aware release is fixed (the first build with the marker check); the current version only has to be at
   // or after it, which PortableCommitJobMarkerTests.cs checks, so a version bump does not move the gate.

@@ -61,13 +61,20 @@ export class CommitInProgressError extends Error {
 }
 
 /**
- * The launcher answered commit-start with a refusal (background Commit not offered, Offline Files, a saved job it could
- * not read, or Full Access not handed over), so no job took the Commit and the page can commit in the foreground. A
- * busy queue, a running job and a lost lease keep their own errors.
+ * The mark the launcher puts on a commit-start refusal answered before any job existed (409, LauncherPolicy's
+ * CommitStartRefusedPrefix): background Commit switched off or not offered, Offline Files, a saved job it could not
+ * read, or Full Access not handed over after the new job file was deleted.
+ */
+export const commitStartRefusedPrefix = 'Background Commit did not start: ';
+
+/**
+ * commit-start answered with the launcher's refusal mark (commitStartRefusedPrefix), so no job took the Commit and the
+ * page can commit in the foreground. The message is the reason without the mark. Any other commit-start failure keeps
+ * its own error, since a job may hold the Commit.
  */
 export class BackgroundCommitRefusedError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(reason: string) {
+    super(reason);
     this.name = 'BackgroundCommitRefusedError';
   }
 }

@@ -4,6 +4,7 @@ import {portableStorageRequest} from '../app/infrastructure/portable-storage-req
 import {
   BackgroundCommitRefusedError,
   CommitInProgressError,
+  commitStartRefusedPrefix,
   PortableRequestUnconfirmedError,
   SessionLeaseLostError
 } from '../app/portable-request-utils.ts';
@@ -246,9 +247,11 @@ test('other lost changes keep their plain connection error whatever the status r
   );
 });
 
-// Background Commit: a commit-start the launcher answered with a refusal started no job, so the page may commit in the
-// foreground instead. A busy queue, a lost lease, a running job and any other action keep their own errors.
-test('a refused commit-start is a BackgroundCommitRefusedError; other refusals keep their own errors', async () => {
+// Background Commit: only a commit-start refusal the launcher marked (409 with commitStartRefusedPrefix, answered before
+// any job existed) is a BackgroundCommitRefusedError, so the page may commit in the foreground. Every other answer
+// keeps its own error: a running job (409 Commit in progress, also when a saved job is still pending), a lost lease, a
+// busy queue, the Full Access session ending in the queue, and a plain 400 after which the job state is unknown.
+test('only a marked commit-start refusal is a BackgroundCommitRefusedError; other answers keep their own errors', async () => {
   const original = globalThis.fetch;
   const ask = async (action: string, status: number, text: string) => {
     globalThis.fetch = async () => new Response(text, {status});
@@ -265,21 +268,50 @@ test('a refused commit-start is a BackgroundCommitRefusedError; other refusals k
       (error: unknown) => error
     );
   };
+  const refusedOnly = (error: unknown) => error instanceof BackgroundCommitRefusedError;
   try {
     const offline = await ask(
       'commit-start',
-      400,
-      'Background Commit is not available for this system: Offline Files.'
+      409,
+      `${commitStartRefusedPrefix}Offline Files keeps a copy of this folder. R.A.P.T.O.R. commits in the foreground instead. Operation ID: op-1.`
     );
     assert.ok(offline instanceof BackgroundCommitRefusedError);
-    assert.match(offline.message, /Offline Files/);
-    assert.ok((await ask('commit-start?keep=1', 400, 'Not offered.')) instanceof BackgroundCommitRefusedError);
+    // The reason without the mark, for the LOG OFF line.
+    assert.equal(
+      offline.message,
+      'Offline Files keeps a copy of this folder. R.A.P.T.O.R. commits in the foreground instead. Operation ID: op-1.'
+    );
+    assert.ok(refusedOnly(await ask('commit-start?keep=1', 409, `${commitStartRefusedPrefix}not offered.`)));
+    // The mark counts only on commit-start, and only with 409.
+    assert.ok(!refusedOnly(await ask('commit-start', 400, `${commitStartRefusedPrefix}not offered.`)));
+    assert.ok(!refusedOnly(await ask('workspace-publish', 409, `${commitStartRefusedPrefix}not offered.`)));
     const running = await ask('commit-start', 409, 'Commit in progress: publishing.');
-    assert.ok(running instanceof CommitInProgressError && !(running instanceof BackgroundCommitRefusedError));
+    assert.ok(running instanceof CommitInProgressError && !refusedOnly(running));
+    // A 400 whose text mentions a running job is not a refusal: the job state is unknown.
+    const pending = await ask(
+      'commit-start',
+      400,
+      'Storage operation commit start failed. InvalidOperationException: Commit in progress: R.A.P.T.O.R. is publishing.'
+    );
+    assert.ok(pending instanceof Error && !(pending instanceof CommitInProgressError) && !refusedOnly(pending));
     const lease = await ask('commit-start', 403, 'Another operator holds the exclusive Full Access lease.');
-    assert.ok(lease instanceof SessionLeaseLostError && !(lease instanceof BackgroundCommitRefusedError));
-    assert.ok(!((await ask('commit-start', 503, 'Busy.')) instanceof BackgroundCommitRefusedError));
-    assert.ok(!((await ask('workspace-publish', 400, 'Refused.')) instanceof BackgroundCommitRefusedError));
+    assert.ok(lease instanceof SessionLeaseLostError && !refusedOnly(lease));
+    const ended = await ask(
+      'commit-start',
+      403,
+      'The Full Access session ended while this operation was waiting to begin.'
+    );
+    assert.ok(ended instanceof Error && !(ended instanceof SessionLeaseLostError) && !refusedOnly(ended));
+    // Thrown after the job file or the lease hand-off existed: a plain error, never a refusal.
+    const afterJob = await ask(
+      'commit-start',
+      400,
+      'Storage operation commit start failed. IOException: The background Commit job could not be saved; the previous job file was kept.'
+    );
+    assert.ok(afterJob instanceof Error && !refusedOnly(afterJob));
+    assert.ok(!refusedOnly(await ask('commit-start', 409, 'That folder choice expired or was already used.')));
+    assert.ok(!refusedOnly(await ask('commit-start', 503, 'Busy.')));
+    assert.ok(!refusedOnly(await ask('workspace-publish', 400, 'Refused.')));
   } finally {
     globalThis.fetch = original;
   }
