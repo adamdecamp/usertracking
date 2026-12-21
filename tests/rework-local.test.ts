@@ -55,6 +55,8 @@ test('the launcher reworks locally only a committed ZIP, and never writes the sy
   assert.match(rework, /!source\.EndsWith\("\.zip", StringComparison\.OrdinalIgnoreCase\)\)\s+return null;/);
   // The extraction's destination is the local copy's organization folder; the system folder is only read.
   assert.match(rework, /OrganizationStorageLocation\(localRoot, SafeRelativePath\(localRoot, source\)\)\.Item1/);
-  assert.match(rework, /bytes = ReadAllBytesWithRetry\(sharedZip, EvidenceLimit\);/);
+  assert.match(rework, /bytes = ReadAllBytesWithRetry\(zip, EvidenceLimit\);/);
+  // The PDF is named after the Document's current name (the entry's destination), not the local copy's filename.
+  assert.match(rework, /ExtractReworkCopy\(localRoot, readPath, Path\.GetFileName\(source\), directory\);/);
   assert.doesNotMatch(rework, /QueueShareMove|ForgetLocalEvidence|File\.Move|File\.Delete|AtomicWrite/);
 });

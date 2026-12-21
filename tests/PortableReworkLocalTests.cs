@@ -16,6 +16,7 @@ internal static partial class PortableStorageTests
     {
         RunReworkLocalCommitted(parent);
         RunReworkLocalShareRead(parent);
+        RunReworkLocalCases(parent);
     }
 
     // A committed ZIP with a name Sync cannot use (no date): a Document published by a Commit, with its local copy.

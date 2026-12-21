@@ -69,11 +69,7 @@ internal sealed partial class PortableStorage
                 : CommittedEntryReadPath(systemId, entry, records, out readRoot);
         string directory = OrganizationStorageLocation(localRoot, SafeRelativePath(localRoot, source)).Item1;
         Directory.CreateDirectory(directory);
-        string extracted;
-        if (IsLocalWorkspaceRoot(systemId, readRoot))
-            extracted = ExtractEvidenceZip(localRoot, readPath, directory, "rework-extract", "Rework", ReworkMarker);
-        else
-            extracted = ExtractSharedReworkZip(localRoot, readPath, directory);
+        string extracted = ExtractReworkCopy(localRoot, readPath, Path.GetFileName(source), directory);
         return json.Serialize(
             new Dictionary<string, object>
             {
@@ -85,11 +81,13 @@ internal sealed partial class PortableStorage
         );
     }
 
-    // The ZIP on the system folder is read once into the local copy's System folder (same filename, so the PDF gets
-    // the same name), and the PDF is extracted from that copy. The copy is removed once the extraction finished; after
-    // a failure it stays, so the extraction's storage transaction can still be completed, and the next Rework of a
-    // committed file removes it after recovering transactions.
-    private string ExtractSharedReworkZip(string localRoot, string sharedZip, string directory)
+    // The ZIP (the verified local copy, or one read of the system folder, never a write) is copied into the local
+    // copy's System folder under filename, the Document's current name (the entry's destination, else the path asked
+    // for), and the PDF is extracted from that copy, so the REWORK PDF is named as the system folder names the
+    // Document, even when the local copy kept an older name. The copy is removed once the extraction finished; after a failure it
+    // stays, so the extraction's storage transaction can still be completed, and the next Rework of a committed file
+    // (every one comes through here) removes it after recovering transactions.
+    private string ExtractReworkCopy(string localRoot, string zip, string filename, string directory)
     {
         string scratch = SupportDirectoryPath(localRoot, "Rework Sources");
         if (Directory.Exists(scratch))
@@ -100,12 +98,12 @@ internal sealed partial class PortableStorage
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         string folder = Path.Combine(scratch, Guid.NewGuid().ToString("N")),
-            copy = Path.Combine(folder, Path.GetFileName(sharedZip));
+            copy = Path.Combine(folder, filename);
         Directory.CreateDirectory(folder);
         byte[] bytes;
         try
         {
-            bytes = ReadAllBytesWithRetry(sharedZip, EvidenceLimit);
+            bytes = ReadAllBytesWithRetry(zip, EvidenceLimit);
         }
         catch (FileNotFoundException)
         {
