@@ -2,7 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {portableNormalizeAction, portableOrganizeAction} from '../app/portable-request-utils.ts';
 import {decodePathMutationResponse} from '../app/infrastructure/portable-contracts.ts';
-import {atCommitSuffix, retargetArtifactPaths} from '../app/application/move-review.ts';
+import {
+  atCommitCheck,
+  atCommitSuffix,
+  retargetArtifactPaths,
+  retargetInSystem
+} from '../app/application/move-review.ts';
 import {readSource} from './support/read-source.ts';
 
 // Local-first PR 8e: organize and normalize (rename, clear the REWORK marker) of a committed file are queued by the
@@ -90,6 +95,34 @@ test('a queued organize or rename carries queued through to the audit line', () 
   );
 });
 
+test('a queued audit line claims no SHA-256 check before Commit makes it', () => {
+  assert.equal(atCommitCheck(false, 'SHA-256 verified'), 'SHA-256 verified');
+  assert.equal(atCommitCheck(undefined, 'SHA-256 verified'), 'SHA-256 verified');
+  assert.equal(atCommitCheck(true, 'SHA-256 verified'), 'SHA-256 checked at Commit');
+  assert.equal(
+    atCommitCheck(
+      true,
+      'strict filename gate and SHA-256 verification passed',
+      'strict filename gate passed; SHA-256 checked at Commit'
+    ),
+    'strict filename gate passed; SHA-256 checked at Commit'
+  );
+  const flatPage = page.replace(/\s+/g, ''),
+    flatRenamer = renamer.replace(/\s+/g, '');
+  assert.ok(
+    flatRenamer.includes("${atCommitSuffix(result.queued)};${atCommitCheck(result.queued,'SHA-256verified')}`")
+  );
+  assert.ok(flatPage.includes("daterulespassed;${atCommitCheck(result.queued,'SHA-256verified')}`"));
+  assert.ok(
+    flatPage.includes(
+      "documenttype${entry.kind};${atCommitCheck(result.queued,'strictfilenamegateandSHA-256verificationpassed','strictfilenamegatepassed;SHA-256checkedatCommit')}`"
+    )
+  );
+  // No line with the at-Commit suffix still claims a check outright.
+  for (const source of [flatPage, flatRenamer])
+    assert.doesNotMatch(source, /atCommitSuffix\(result\.queued\)\}[^`]*(SHA-256verified|verificationpassed)[^`']*`/);
+});
+
 test('the Document Renamer points the records at a recorded PDF whose rename waits for Commit', () => {
   const users = [
       {
@@ -115,6 +148,24 @@ test('the Document Renamer points the records at a recorded PDF whose rename wai
   assert.match(renamer, /if\(queuedMoves\.length\)try\{await onRenamesQueued\(queuedMoves\)\}/);
   assert.match(
     page,
-    /onRenamesQueued=\{async moves=>\{const next=retargetArtifactPaths\(latestUsers\.current,moves\);if\(next===latestUsers\.current\)return;await writeSystemManifest\(recoveryRoot,effectiveSelected,systems,next\);latestUsers\.current=next;setUsers\(next\)\}\}/
+    /onRenamesQueued=\{async moves=>\{const next=retargetInSystem\(latestUsers\.current,effectiveSelected,own=>retargetArtifactPaths\(own,moves\)\);if\(next===latestUsers\.current\)return;await writeSystemManifest\(recoveryRoot,effectiveSelected,systems,next\);latestUsers\.current=next;setUsers\(next\)\}\}/
   );
+});
+
+test("a queued rename in one system leaves another system's record at the same relative path untouched", () => {
+  const path = 'Organizations/GOV/GOV DoD Cyber Cert/Sample_Person_(GOV)_DoD_Cyber_Cert_04JAN2026.pdf.zip',
+    renamed = 'Organizations/GOV/GOV DoD Cyber Cert/Sample_Person_(GOV)_DoD_Cyber_Cert_05JAN2026.pdf.zip',
+    record = (id: string, systemId: string) => ({
+      id,
+      systemId,
+      artifacts: [{kind: 'cyber', path, filename: path.split('/').pop() ?? path}]
+    }),
+    users = [record('a1', 'system-a'), record('b1', 'system-b')],
+    rename = (own: typeof users) => retargetArtifactPaths(own, [{from: path, to: renamed}]),
+    next = retargetInSystem(users, 'system-a', rename);
+  assert.equal(next.length, 2);
+  assert.equal(next[0]?.artifacts[0]?.path, renamed);
+  assert.equal(next[1], users[1]);
+  // Nothing of the selected system matched: the same array comes back, so the page saves nothing.
+  assert.equal(retargetInSystem(users, 'system-c', rename), users);
 });

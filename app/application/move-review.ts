@@ -122,6 +122,29 @@ export const moveReviewDismissAudit = (item: MoveReviewItem) =>
  */
 export const atCommitSuffix = (queued: boolean | undefined) => (queued ? ' (system folder at Commit)' : '');
 
+/**
+ * The check an audit line names: `verified` for a move made now, `atCommit` for a queued one, whose SHA-256 is
+ * checked on the system folder only when Commit applies it.
+ */
+export const atCommitCheck = (queued: boolean | undefined, verified: string, atCommit = 'SHA-256 checked at Commit') =>
+  queued ? atCommit : verified;
+
+/**
+ * Applies `retarget` to the records of one system only. Artifact paths are relative to the system folder, so the same
+ * path in another system names another Document. Returns the same array when nothing changed.
+ */
+export function retargetInSystem<T extends {systemId: string}>(
+  users: T[],
+  systemId: string,
+  retarget: (own: T[]) => T[]
+): T[] {
+  const own = users.filter(user => user.systemId === systemId),
+    next = retarget(own);
+  if (next === own) return users;
+  const replaced = new Map(own.map((user, index) => [user, next[index] ?? user]));
+  return users.map(user => replaced.get(user) ?? user);
+}
+
 /** retargetArtifactPath for several moves in turn (the Document Renamer's queued renames). */
 export const retargetArtifactPaths = <T extends {artifacts: Artifact[]}>(
   users: T[],

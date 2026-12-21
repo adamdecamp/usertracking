@@ -36,7 +36,7 @@ import {
   withStorageMutationTimeout
 } from '../system-storage';
 import {normalizeEvidenceDate, readEvidencePayload} from '../evidence-storage';
-import {atCommitSuffix} from '../application/move-review';
+import {atCommitCheck, atCommitSuffix} from '../application/move-review';
 import {uid} from '../page-helpers';
 import {analyzeRenamerPdf, discoverRenamerPdfs} from '../renamer-analysis';
 
@@ -120,7 +120,7 @@ export function DocumentRenamerModal({
           completed.add(item.id);
           if (result.queued) queuedMoves.push({from: item.path, to: result.path});
           auditActions.push(
-            `RENAME PDF WITHOUT CONTENT CHANGE: ${item.path} renamed to ${result.path}${atCommitSuffix(result.queued)}; SHA-256 verified`
+            `RENAME PDF WITHOUT CONTENT CHANGE: ${item.path} renamed to ${result.path}${atCommitSuffix(result.queued)}; ${atCommitCheck(result.queued, 'SHA-256 verified')}`
           );
         }
       } catch (error) {

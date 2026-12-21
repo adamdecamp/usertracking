@@ -33,7 +33,13 @@ import {
 } from './application/lease-renewal';
 import {fullAccessLostWarning} from './application/full-access-watch';
 import {useRecoveryCenter} from './components/useRecoveryCenter';
-import {atCommitSuffix, retargetArtifactPath, retargetArtifactPaths} from './application/move-review';
+import {
+  atCommitCheck,
+  atCommitSuffix,
+  retargetArtifactPath,
+  retargetArtifactPaths,
+  retargetInSystem
+} from './application/move-review';
 import {AccessModeGate, OperatorIdentityGate, SessionLock} from './components/SessionPanels';
 import {LastLogonNotice} from './components/LastLogonNotice';
 import {useLastLogonNotice} from './components/useLastLogonNotice';
@@ -1498,7 +1504,7 @@ export default function Home() {
     ruleSetVersion: complianceRuleSetVersion,
     onManifestRestored: value => applyVerifiedSystemManifest(effectiveSelected, value),
     onMoveRetargeted: async (from, to, hashes) => {
-      const next = retargetArtifactPath(users, from, to, hashes);
+      const next = retargetInSystem(users, effectiveSelected, own => retargetArtifactPath(own, from, to, hashes));
       if (next === users || !recoveryRoot) return;
       await writeSystemManifest(recoveryRoot, effectiveSelected, systems, next);
       setUsers(next);
@@ -3945,11 +3951,11 @@ export default function Home() {
                 syncDigests.current.forget(result.path);
                 queueCollision('Filename Normalization', item, result.collisionPath, target);
               } else {
-                // The rename is SHA-256 verified, so the digest follows the file to its new name.
+                // The bytes do not change (SHA-256 checked now, or at Commit), so the digest follows the new name.
                 syncDigests.current.move(previousPath, result.path);
                 normalizedSourcePaths.add(scanPathKey(previousPath));
                 normalizationAudits.push(
-                  `SYNC DOCUMENT RENAMER: ${previousPath} renamed to ${result.path}${atCommitSuffix(result.queued)}; content-based document type, identity, authoritative organization, and date rules passed; SHA-256 verified`
+                  `SYNC DOCUMENT RENAMER: ${previousPath} renamed to ${result.path}${atCommitSuffix(result.queued)}; content-based document type, identity, authoritative organization, and date rules passed; ${atCommitCheck(result.queued, 'SHA-256 verified')}`
                 );
                 applyEvidenceRename(item, result);
                 const source = scanResult.evidence.find(
@@ -4260,7 +4266,7 @@ export default function Home() {
                 );
               } else if (result.path !== source) {
                 promotedSourcePaths.add(scanPathKey(source));
-                // The move is SHA-256 verified, so the file's digest from this Sync follows it to the new path.
+                // The bytes do not change (SHA-256 checked now, or at Commit), so the digest follows the new path.
                 syncDigests.current.move(source, result.path);
                 applyEvidenceRename(entry.item, result);
                 if (fromRework) {
@@ -4268,7 +4274,7 @@ export default function Home() {
                   promotedForVerification.push(entry.item);
                 }
                 organizationAudits.push(
-                  `${fromRework ? 'PROMOTE REWORK CORRECTION' : 'ORGANIZE EVIDENCE'}: ${source} moved to ${result.path}${atCommitSuffix(result.queued)}; document type ${entry.kind}; strict filename gate and SHA-256 verification passed`
+                  `${fromRework ? 'PROMOTE REWORK CORRECTION' : 'ORGANIZE EVIDENCE'}: ${source} moved to ${result.path}${atCommitSuffix(result.queued)}; document type ${entry.kind}; ${atCommitCheck(result.queued, 'strict filename gate and SHA-256 verification passed', 'strict filename gate passed; SHA-256 checked at Commit')}`
                 );
               }
             } catch (error) {
@@ -8288,7 +8294,9 @@ export default function Home() {
                 root={recoveryRoot}
                 onProcessing={setProcessing}
                 onRenamesQueued={async moves => {
-                  const next = retargetArtifactPaths(latestUsers.current, moves);
+                  const next = retargetInSystem(latestUsers.current, effectiveSelected, own =>
+                    retargetArtifactPaths(own, moves)
+                  );
                   if (next === latestUsers.current) return;
                   await writeSystemManifest(recoveryRoot, effectiveSelected, systems, next);
                   latestUsers.current = next;
