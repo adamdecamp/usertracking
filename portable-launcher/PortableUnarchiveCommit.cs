@@ -16,19 +16,18 @@ internal sealed partial class PortableStorage
     // (its key, a waiting move's old name, an alias, an archive name given up for _N, or the name of a move left for
     // review), preferring one with the ZIP's or the PDF's SHA-256; else, when the ZIP's move waited at Unarchive and was
     // cancelled, the entry back at its old name with those hashes; else, only when the system folder no longer holds the
-    // ZIP's bytes at its name (a resumed Commit that gave the name up for _N, after the move fields are gone), an entry
-    // with those hashes; else the same name. So a ZIP no record names, still where it was, is never taken for a
-    // Document that only has the same bytes.
+    // ZIP's bytes at its name (a resumed Commit gave it up for _N and the move fields are gone), the entry at that name
+    // plus _N with the ZIP's SHA-256; else the same name. So a ZIP no record names is never taken for another Document.
     private static string FinalUnarchiveZip(
         string sharedRoot,
         Dictionary<string, Dictionary<string, object>> records,
         UnarchivedPdf item
     )
     {
-        Func<Dictionary<string, object>, bool> sameHash = entry =>
+        Func<Dictionary<string, object>, bool, bool> sameHash = (entry, pdf) =>
             new[] { "sha256", "publishedSha256", "pdfSha256", "shareMoveSha256" }
                 .Select(field => MapField(entry, field))
-                .Any(hash => hash != null && (SamePath(hash, item.ZipSha256) || SamePath(hash, item.Sha256)));
+                .Any(hash => hash != null && (SamePath(hash, item.ZipSha256) || pdf && SamePath(hash, item.Sha256)));
         Func<Dictionary<string, object>, bool> named = entry =>
         {
             Dictionary<string, object> review = entry.ContainsKey("shareMoveReview")
@@ -44,22 +43,36 @@ internal sealed partial class PortableStorage
         Func<Dictionary<string, object>, bool> zip = entry =>
             (MapField(entry, "destination") ?? "").EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
         Dictionary<string, object> found =
-            records.Values.FirstOrDefault(entry => zip(entry) && named(entry) && sameHash(entry))
+            records.Values.FirstOrDefault(entry => zip(entry) && named(entry) && sameHash(entry, true))
             ?? records.Values.FirstOrDefault(entry => zip(entry) && named(entry))
             ?? (
                 item.From == null
                     ? null
                     : records.Values.FirstOrDefault(entry =>
-                        zip(entry) && SamePath(MapField(entry, "destination"), item.From) && sameHash(entry)
+                        zip(entry) && SamePath(MapField(entry, "destination"), item.From) && sameHash(entry, true)
                     )
             );
         if (found == null)
         {
             string path = SafeRelativePath(sharedRoot, item.Zip);
             if (!ShareFileExists(sharedRoot, path) || !SamePath(ShareHash(path), item.ZipSha256))
-                found = records.Values.FirstOrDefault(entry => zip(entry) && sameHash(entry));
+                found = records.Values.FirstOrDefault(entry =>
+                    IsGivenUpName(item.Zip, MapField(entry, "destination")) && sameHash(entry, false)
+                );
         }
         return found == null ? item.Zip : MapField(found, "destination");
+    }
+
+    // True when candidate is name with _N before its extension, in the same folder (ReserveArchiveName's free name).
+    private static bool IsGivenUpName(string name, string candidate)
+    {
+        string extension = name.EndsWith(".pdf.zip", StringComparison.OrdinalIgnoreCase) ? ".pdf.zip" : ".zip",
+            stem = name.Substring(0, name.Length - extension.Length) + "_";
+        return candidate != null
+            && candidate.Length > stem.Length + extension.Length
+            && candidate.StartsWith(stem, StringComparison.OrdinalIgnoreCase)
+            && candidate.EndsWith(extension, StringComparison.OrdinalIgnoreCase)
+            && candidate.Substring(stem.Length, candidate.Length - stem.Length - extension.Length).All(char.IsDigit);
     }
 
     // Commit, after the records file: copies each waiting PDF beside its ZIP, or lists it for review. The records are

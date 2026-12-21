@@ -5,7 +5,7 @@ using System.Linq;
 using System.Text;
 
 // Unarchive from the local copy (local-first PR 8g), the harder cases: a ZIP no record names that holds the same bytes as
-// a Document, a ZIP outside an Archive folder, a ZIP removed before Commit, a local PDF that cannot be moved or removed
+// a Document, a ZIP outside an Archive folder, a ZIP removed before Commit (tracked, or named by no record), a local PDF that cannot be moved or removed
 // at Commit, a sidecar that cannot be read, and a waiting archive whose old file is gone. The fixture is in
 // PortableShareMovesCommitTests.cs; all names and files are synthetic.
 internal static partial class PortableStorageTests
@@ -15,6 +15,8 @@ internal static partial class PortableStorageTests
         RunUnarchiveUntrackedDuplicate(parent);
         RunUnarchiveActiveZip(parent);
         RunUnarchiveZipGone(parent);
+        RunUnarchiveUntrackedGone(parent, false);
+        RunUnarchiveUntrackedGone(parent, true);
         RunUnarchiveLockedCopy(parent);
         RunUnarchiveLockedReview(parent);
         RunUnarchiveUnreadableSidecar(parent);
@@ -150,6 +152,46 @@ internal static partial class PortableStorageTests
                     && PendingUnarchives(fixture) == 0,
                 "A ZIP removed before Commit gets no PDF beside its old place and one review item: "
                     + Json.Serialize(reviews)
+                    + " "
+                    + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // A ZIP no record names, unarchived and then removed from the system folder before Commit, while a Document with
+    // the same bytes is tracked elsewhere (in an active folder, or archived in another Archive folder): the PDF goes
+    // to review with the true reason, and nothing is copied beside the other Document's ZIP.
+    private static void RunUnarchiveUntrackedGone(string parent, bool archived)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, archived ? "ua-ugoa" : "ua-ugo");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = archived
+                ? CommitArchivedDocument(fixture, "Twin")
+                : CommitDocument(fixture, "Twin");
+            string twin = (string)artifact["path"],
+                copy = "Organizations/GOV/GOV Archive/2025-01-01/Sample_Copy_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf.zip";
+            Directory.CreateDirectory(Path.GetDirectoryName(SharePath(fixture, copy)));
+            File.Copy(SharePath(fixture, twin), SharePath(fixture, copy));
+            UnarchiveRoute(fixture, copy);
+            File.Delete(SharePath(fixture, copy));
+            Dictionary<string, object> committed = Publish(fixture);
+            string[] review = UnarchiveLines(fixture, "COMMIT UNARCHIVE REVIEW: ");
+            Assert(
+                Equals(committed["publishedUnarchivedPdfs"], 0)
+                    && !File.Exists(SharePath(fixture, UnarchivedPdfPath(twin)))
+                    && !File.Exists(SharePath(fixture, UnarchivedPdfPath(copy)))
+                    && review.Length == 1
+                    && review[0].Contains("the ZIP is not at " + copy)
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE: ").Length == 0
+                    && UnarchiveReviews(fixture).Length == 1
+                    && Directory
+                        .GetFiles(Path.GetDirectoryName(SharePath(fixture, twin)))
+                        .All(file => file.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)),
+                "A removed ZIP no record names is never taken for a Document with the same bytes ("
+                    + (archived ? "archived" : "active")
+                    + "): "
+                    + Json.Serialize(UnarchiveReviews(fixture))
                     + " "
                     + LoggedMoves(fixture)
             );
