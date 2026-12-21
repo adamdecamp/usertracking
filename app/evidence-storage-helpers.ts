@@ -32,7 +32,8 @@ export function evidenceBatchPath(field: 'archived' | 'reworked' | 'compressed',
 
 /**
  * The launcher's archive result: the archive path, and queued when the file is a committed one whose move waits for
- * the next Commit (PortableShareMovesArchive.cs). Without queued the file was archived at once.
+ * the next Commit (PortableShareMovesArchive.cs). An archive asked for again (alreadyCompleted) that is still waiting
+ * for Commit also carries queued. Without queued the file was archived at once, or had been archived already.
  */
 export function decodeArchiveResult(value: unknown): {path: string; queued: boolean} {
   const context = 'Evidence archive',

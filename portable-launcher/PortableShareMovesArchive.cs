@@ -72,10 +72,9 @@ internal sealed partial class PortableStorage
             catch (FileNotFoundException)
             {
                 string alreadyArchived;
-                if (TryResolveCompletedArchive(systemId, source, requestedFilename, out alreadyArchived))
-                    return json.Serialize(
-                        new Dictionary<string, object> { { "archived", alreadyArchived }, { "alreadyCompleted", true } }
-                    );
+                bool waiting;
+                if (TryResolveCompletedArchive(systemId, source, requestedFilename, out alreadyArchived, out waiting))
+                    return CompletedArchiveResult(alreadyArchived, waiting);
                 throw new FileNotFoundException("The selected evidence file no longer exists.");
             }
         }
@@ -97,6 +96,16 @@ internal sealed partial class PortableStorage
             KeepLegacyHashLine(workspace, source);
             result["legacyHash"] = true;
         }
+        return json.Serialize(result);
+    }
+
+    // An archive asked for again: alreadyCompleted, plus queued when the archive found is still waiting for Commit (its
+    // file is still at the old name on the system folder), so the page's audit text says the move happens at Commit.
+    private string CompletedArchiveResult(string archived, bool waiting)
+    {
+        var result = new Dictionary<string, object> { { "archived", archived }, { "alreadyCompleted", true } };
+        if (waiting)
+            result["queued"] = true;
         return json.Serialize(result);
     }
 

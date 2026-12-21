@@ -196,12 +196,15 @@ internal static partial class PortableStorageTests
                     + String.Join(", ", quiet.Concat(counted))
             );
             // Asked again under another active name in the same organization, the waiting archive is found without
-            // looking on the system folder.
+            // looking on the system folder, and is reported as still waiting for Commit (queued).
             Dictionary<string, object> again = Decode(
                 other.ArchiveEvidence(fixture.SystemId, "Organizations/GOV/" + Path.GetFileName(stray))
             );
             Assert(
-                Equals(again["alreadyCompleted"], true) && (string)again["archived"] == strayTarget,
+                Equals(again["alreadyCompleted"], true)
+                    && again.ContainsKey("queued")
+                    && Equals(again["queued"], true)
+                    && (string)again["archived"] == strayTarget,
                 "A completed-archive lookup finds the same organization's waiting archive: " + Json.Serialize(again)
             );
             Dictionary<string, object> result = Publish(fixture);

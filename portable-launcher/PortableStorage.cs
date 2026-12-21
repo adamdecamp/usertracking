@@ -4741,16 +4741,15 @@ internal sealed partial class PortableStorage : IDisposable
             string alreadyArchived,
                 root,
                 source;
+            bool waiting;
             try
             {
                 source = ResolveEvidencePath(systemId, relative, out root);
             }
             catch (FileNotFoundException)
             {
-                if (TryResolveCompletedArchive(systemId, relative, requestedFilename, out alreadyArchived))
-                    return json.Serialize(
-                        new Dictionary<string, object> { { "archived", alreadyArchived }, { "alreadyCompleted", true } }
-                    );
+                if (TryResolveCompletedArchive(systemId, relative, requestedFilename, out alreadyArchived, out waiting))
+                    return CompletedArchiveResult(alreadyArchived, waiting);
                 throw;
             }
             RecoverTransactions(root);
@@ -4785,10 +4784,8 @@ internal sealed partial class PortableStorage : IDisposable
                 );
             if (!File.Exists(source))
             {
-                if (TryResolveCompletedArchive(systemId, relative, requestedFilename, out alreadyArchived))
-                    return json.Serialize(
-                        new Dictionary<string, object> { { "archived", alreadyArchived }, { "alreadyCompleted", true } }
-                    );
+                if (TryResolveCompletedArchive(systemId, relative, requestedFilename, out alreadyArchived, out waiting))
+                    return CompletedArchiveResult(alreadyArchived, waiting);
                 throw new FileNotFoundException("The selected evidence file no longer exists.");
             }
             string validationError;
@@ -4867,10 +4864,12 @@ internal sealed partial class PortableStorage : IDisposable
         string systemId,
         string relative,
         string requestedFilename,
-        out string archived
+        out string archived,
+        out bool waiting
     )
     {
         archived = null;
+        waiting = false;
         string normalized = (relative ?? "").Replace('\\', '/'),
             requested = String.IsNullOrWhiteSpace(requestedFilename)
                 ? Path.GetFileName(normalized)
@@ -4909,6 +4908,7 @@ internal sealed partial class PortableStorage : IDisposable
                 if (!alias && !SameOrganizationFolder(destination, normalized))
                     continue;
                 archived = destination;
+                waiting = true;
                 return true;
             }
             string physical;
