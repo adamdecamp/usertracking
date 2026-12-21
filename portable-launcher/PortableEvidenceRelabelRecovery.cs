@@ -110,6 +110,9 @@ internal sealed partial class PortableStorage
             requestedName,
             expected
         );
+        // Documents the local evidence map knows come before the published catalog, which is read from the system folder.
+        if (candidates.Count == 0)
+            candidates = RelabelMapCandidates(systemId, organization, requestedName, expected);
         if (candidates.Count == 0)
         {
             foreach (Dictionary<string, object> receipt in LoadPublishedEvidence(sharedRoot, organization).Values)

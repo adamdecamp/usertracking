@@ -1,0 +1,281 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+// Relabel of a committed Document (local-first PR 8d). Outside a Full Rescan run, the relabel route (v9 relabel-user
+// and restore-saar, a daily-Sync matched user, a user-panel identity edit) queues a move in the ledger
+// (PortableShareMoves.cs) for a file that only the system folder holds, and changes nothing there; Commit applies it
+// (PortableShareMovesCommit.cs). A name that is taken only on the system folder is found at Commit and left for review,
+// with the records put back to the old path and filename. A relabel of a file whose archive or relabel waits chains
+// the move. A Full Rescan run and files outside Organizations/ (older layouts the ledger does not hold) still move at
+// once until PR 9.
+internal sealed partial class PortableStorage
+{
+    // Waiting moves a relabel chains onto. A waiting organize or rename (PR 8e) is still refused.
+    private static readonly string[] RelabelChainActions = { "archive", "relabel" };
+
+    // Null when the local copy holds the file or the file is outside Organizations/: the route's own branch relabels it.
+    private string QueueCommittedRelabel(
+        string systemId,
+        string relative,
+        string organization,
+        string kind,
+        string filename,
+        string requestSha256
+    )
+    {
+        string source = (relative ?? "").Replace('\\', '/'),
+            root;
+        try
+        {
+            if (ResolveLocalEvidencePath(systemId, source, out root) != null)
+                return null;
+        }
+        catch (FileNotFoundException)
+        {
+            // A pending local file that is gone: the route's own branch reports it as before.
+            return null;
+        }
+        if (!source.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase))
+            return null;
+        var records = ReadLocalEvidenceMap(systemId);
+        Dictionary<string, object> entry = CommittedMapEntry(records, source);
+        // A file the map does not know (another computer, an older record) is looked for on the system folder: reads only.
+        // One not at its recorded path is found by its hash, in the map first and then in the published catalog.
+        if (entry == null && !File.Exists(SafeRelativePath(Root(systemId), source)))
+        {
+            string found;
+            try
+            {
+                found = ResolveRelabelEvidencePath(systemId, source, requestSha256, out root);
+            }
+            catch (FileNotFoundException)
+            {
+                return RelabelMissing(relative);
+            }
+            if (IsLocalWorkspaceRoot(systemId, root))
+                return null;
+            source = Relative(root, found).Replace(Path.DirectorySeparatorChar, '/');
+            if (!source.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase))
+                return null;
+            entry = CommittedMapEntry(records, source);
+        }
+        if (entry != null)
+            source = MapField(entry, "destination");
+        // A move left for review, including one of a file this computer has no local copy of, is answered first.
+        Dictionary<string, object> keyed;
+        RefuseMoveLeftForReview(records.TryGetValue(source, out keyed) ? keyed : null);
+        string workspace = LocalWorkspaceRoot(systemId);
+        bool named;
+        // The map, the working records, the last committed records, then the request: restore-saar sends no hash.
+        string expected = ArchiveExpectedSha256(workspace, entry, source, requestSha256, out named);
+        bool legacy = !IsSha256(expected);
+        if (legacy)
+            try
+            {
+                // Old records with no hash: one counted read of the system folder, never a write.
+                expected = FileHashWithRetry(SafeRelativePath(Root(systemId), source), EvidenceLimit);
+            }
+            catch (FileNotFoundException)
+            {
+                return RelabelMissing(relative);
+            }
+        Dictionary<string, object> result = RelabelInLedger(
+            systemId,
+            records,
+            source,
+            null,
+            organization,
+            kind,
+            filename,
+            expected,
+            named
+        );
+        if (legacy && result.ContainsKey("queued"))
+        {
+            KeepLegacyHashLine(workspace, source, "relabel");
+            result["legacyHash"] = true;
+        }
+        return json.Serialize(result);
+    }
+
+    // Relabel of a file whose archive or relabel waits for Commit (restore-saar after an archive, relabel-user after a
+    // failed publish, two identity edits in one session): the name is worked out from the waiting move's name Q (an
+    // archived file keeps its archive folder) and the move is chained in the ledger: P to the new name at Commit. Null
+    // when relative names no such waiting move.
+    private string RelabelWaitingShareMove(
+        string systemId,
+        string relative,
+        string organization,
+        string kind,
+        string filename
+    )
+    {
+        var records = ReadLocalEvidenceMap(systemId);
+        Dictionary<string, object> entry = FindShareMoveEntry(records, relative);
+        if (
+            entry == null
+            || !RelabelChainActions.Contains(MapField(entry, "shareMoveAction") ?? "", StringComparer.Ordinal)
+        )
+            return null;
+        return json.Serialize(
+            RelabelInLedger(
+                systemId,
+                records,
+                MapField(entry, "destination"),
+                MapField(entry, "shareSource"),
+                organization,
+                kind,
+                filename,
+                MapField(entry, "shareMoveSha256"),
+                true
+            )
+        );
+    }
+
+    // The relabel name of key, worked out locally (nothing is created on the system folder; Commit's copy makes the
+    // folders), then: already there, a move back to where the file still is (cancelled), a name the local copy, the
+    // records or the ledger hold (collision, as the route reports it), or a queued move. shareSource: P of a waiting move.
+    private Dictionary<string, object> RelabelInLedger(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> records,
+        string key,
+        string shareSource,
+        string organization,
+        string kind,
+        string filename,
+        string expected,
+        bool named
+    )
+    {
+        string safeName = SafePart(filename, 180),
+            extension = Path.GetExtension(key);
+        if (
+            !String.Equals(safeName, filename, StringComparison.Ordinal)
+            || !String.Equals(Path.GetFileName(filename), filename, StringComparison.Ordinal)
+        )
+            throw new InvalidDataException("The relabeled evidence filename is invalid or too long.");
+        if (
+            (
+                !extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase)
+                && !extension.Equals(".zip", StringComparison.OrdinalIgnoreCase)
+            ) || !extension.Equals(Path.GetExtension(safeName), StringComparison.OrdinalIgnoreCase)
+        )
+            throw new InvalidDataException("The relabeled evidence filename must preserve the PDF or ZIP extension.");
+        string publicDirectory;
+        RelabelEvidenceDestinationDirectory(
+            systemId,
+            Root(systemId),
+            key,
+            ValidOrganizationName(organization),
+            ArtifactStorageFolder(kind),
+            true,
+            out publicDirectory
+        );
+        string destination = publicDirectory + "/" + safeName;
+        var result = new Dictionary<string, object> { { "sha256", expected } };
+        if (SamePath(destination, key))
+            result["alreadyCompleted"] = true;
+        else if (shareSource != null && SamePath(destination, shareSource))
+        {
+            // Back to where the file still is on the system folder: the move is cancelled, not a clash with itself.
+            key = QueueShareMove(systemId, key, destination, "relabel", null, expected, named);
+            result["cancelled"] = true;
+        }
+        else if (IsOccupiedLocally(systemId, destination, LocallyOccupiedPaths(systemId, records)))
+        {
+            result["collision"] = true;
+            result["existing"] = destination;
+        }
+        else
+        {
+            key = QueueShareMove(systemId, key, destination, "relabel", null, expected, named);
+            result["queued"] = true;
+        }
+        result["path"] = key;
+        result["filename"] = Path.GetFileName(key);
+        return result;
+    }
+
+    private string RelabelMissing(string relative)
+    {
+        return json.Serialize(new Dictionary<string, object> { { "path", relative }, { "missing", true } });
+    }
+
+    // The committed entry relative names, by its key or an old name (alias). Null for a pending file, a move-only entry
+    // and a name the map does not know.
+    private static Dictionary<string, object> CommittedMapEntry(
+        Dictionary<string, Dictionary<string, object>> records,
+        string relative
+    )
+    {
+        Dictionary<string, object> entry;
+        if (records.TryGetValue(relative, out entry))
+            return MapFlag(entry, "pending") || IsMoveOnlyEntry(entry) ? null : entry;
+        return records.Values.FirstOrDefault(item =>
+            !MapFlag(item, "pending") && !IsMoveOnlyEntry(item) && HasAlias(item, relative)
+        );
+    }
+
+    // A move left for review is answered in the Recovery Center before the file is moved again.
+    private static void RefuseMoveLeftForReview(Dictionary<string, object> entry)
+    {
+        if (
+            entry != null
+            && entry.ContainsKey("shareMoveReview")
+            && ShareMoveActions.Contains(
+                MapField(ObjectDictionary(entry["shareMoveReview"]), "action") ?? "",
+                StringComparer.Ordinal
+            )
+        )
+            throw new InvalidDataException(
+                "This file has a move left for review. Choose Try Again or Keep Where It Is in the Recovery Center first."
+            );
+    }
+
+    // The relabel fallback for a stale record: committed Documents the local evidence map knows in the organization,
+    // matched by hash (or by name when there is no hash) as the published catalog is, so the catalog on the system
+    // folder is not read for them. Their place on the system folder is the map's; Commit's hash check covers it.
+    private List<Tuple<string, string>> RelabelMapCandidates(
+        string systemId,
+        string organization,
+        string requestedName,
+        string expected
+    )
+    {
+        string sharedRoot = Root(systemId);
+        var candidates = new List<Tuple<string, string>>();
+        foreach (Dictionary<string, object> item in ReadLocalEvidenceMap(systemId).Values)
+        {
+            string path = MapField(item, "destination") ?? "";
+            string[] parts = path.Split('/');
+            if (
+                MapFlag(item, "pending")
+                || IsMoveOnlyEntry(item)
+                || HasShareLedgerFields(item)
+                || parts.Length < 3
+                || !parts[0].Equals("Organizations", StringComparison.OrdinalIgnoreCase)
+                || !parts[1].Equals(organization ?? "", StringComparison.OrdinalIgnoreCase)
+                || ContainsManagedStorageDirectory(path)
+                || !(
+                    RelabelEvidenceIdentityMatches(
+                        requestedName,
+                        Path.GetFileName(path),
+                        expected,
+                        MapField(item, "publishedSha256")
+                    )
+                    || RelabelEvidenceIdentityMatches(
+                        requestedName,
+                        Path.GetFileName(path),
+                        expected,
+                        MapField(item, "pdfSha256")
+                    )
+                )
+            )
+                continue;
+            candidates.Add(Tuple.Create(sharedRoot, SafeRelativePath(sharedRoot, path)));
+        }
+        return candidates;
+    }
+}

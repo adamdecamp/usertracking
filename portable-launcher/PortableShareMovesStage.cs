@@ -221,6 +221,15 @@ internal sealed partial class PortableStorage
     )
     {
         string destination = SafeRelativePath(sharedRoot, item.Destination);
+        // A relabel into an organization gets its document-type folders, as the relabel route made them before PR 8d.
+        if (item.Action == "relabel")
+        {
+            string organization = item.Destination.Split('/')[1];
+            EnsureOrganizationDocumentFolders(
+                SafeRelativePath(sharedRoot, "Organizations/" + organization),
+                organization
+            );
+        }
         if (item.Mode == "upload-local")
         {
             TransferPublicationEvidence(

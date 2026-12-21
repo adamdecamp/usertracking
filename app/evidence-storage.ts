@@ -45,7 +45,12 @@ import {
 } from './filename-utils';
 import {validManifestArtifactPath} from './manifest-validation';
 import {OperationTimeoutError, withOperationTimeout, withReadRetry} from './operation-timeout';
-import {PortableRequestTimeoutError, SessionLeaseLostError, portableArchiveAction} from './portable-request-utils';
+import {
+  PortableRequestTimeoutError,
+  SessionLeaseLostError,
+  portableArchiveAction,
+  portableRelabelAction
+} from './portable-request-utils';
 import {readSaarFileCore, type SaarReadResult} from './application/saar-reader';
 import {syncIndexChecksumFilename, syncIndexFilename, throwIfSyncCancelled} from './sync-utils';
 import {evidenceValidationCacheVersion} from './version';
@@ -489,7 +494,14 @@ export async function relocateUserEvidenceFile(
   if (isPortableRoot(root)) {
     const response = await portableRequest(
         root,
-        `relabel-user-evidence?path=${encodeURIComponent(sourcePath)}&organization=${encodeURIComponent(targetUser.organization)}&kind=${encodeURIComponent(kind)}&filename=${encodeURIComponent(targetFilename)}&sha256=${encodeURIComponent(expectedSha256)}`,
+        portableRelabelAction(
+          sourcePath,
+          targetUser.organization,
+          kind,
+          targetFilename,
+          expectedSha256,
+          fullRescanRunOpen
+        ),
         {method: 'POST'}
       ),
       result = await decodeJsonResponse(

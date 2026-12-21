@@ -6207,15 +6207,22 @@ internal sealed partial class PortableStorage : IDisposable
         string organization,
         string kind,
         string filename,
-        string expectedSha256 = null
+        string expectedSha256 = null,
+        bool fullRescanRun = false
     )
     {
         lock (RootLock(systemId))
         {
-            string chained = RelabelWaitingArchive(systemId, relative, organization, kind, filename);
+            string chained = RelabelWaitingShareMove(systemId, relative, organization, kind, filename);
             if (chained != null)
                 return chained;
             RefuseWaitingShareMove(systemId, relative);
+            // Outside a Full Rescan run, a file on the system folder is relabeled at Commit (PortableShareMovesRelabel.cs).
+            chained = fullRescanRun
+                ? null
+                : QueueCommittedRelabel(systemId, relative, organization, kind, filename, expectedSha256);
+            if (chained != null)
+                return chained;
             string root,
                 source;
             try

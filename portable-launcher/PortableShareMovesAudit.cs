@@ -261,7 +261,12 @@ internal sealed partial class PortableStorage
             + ") not moved: "
             + reason
             + "; records keep "
-            + source;
+            + source
+            + (
+                action != "archive" && !SamePath(Path.GetFileName(source), Path.GetFileName(destination))
+                    ? " and its filename, so compliance status may change"
+                    : ""
+            );
     }
 
     // Kept for each move until the append: when the system is opened again first, or the next Commit applies only some of
