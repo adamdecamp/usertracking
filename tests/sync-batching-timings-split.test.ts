@@ -168,7 +168,8 @@ test('Clean Up, Unarchive, and Session Commit archive files in batches through o
     'compressEvidenceBatch(pendingSync.handle,batch,signal)',
     'archiveEvidenceBatch(pendingSync.handle,batch.map(cleanUpArchiveRequest),signal,false,queuedArchives)',
     'unarchiveEvidenceBatch(root,batch.map(item=>item.path))',
-    'archiveMany:(owner,artifacts)=>archiveArtifactsBatch(root,owner,artifacts)'
+    // The queued moves at Commit (commit-preparation.ts, part of the page source).
+    'archiveMany:(owner,artifacts)=>storage.archiveArtifactsBatch(root,owner,artifacts)'
   ])
     assert.ok(pageAll.includes(helper), helper);
   assert.doesNotMatch(pageAll, /portableRequest\(root,`unarchive\?path=/);

@@ -42,7 +42,7 @@ test('identity edits relabel available evidence without blocking the user correc
   assert.doesNotMatch(edit, /relabelUserArtifacts\(/, 'Files are not renamed while the operator waits on the edit.');
   assert.match(
     page,
-    /relabel:async user=>\{const relabeled=await relabelUserArtifacts\(root,user,user\)/,
+    /relabel:async user=>\{const relabeled=await storage\.relabelUserArtifacts\(root,user,user\)/,
     'Session Commit renames the files to match the saved record.'
   );
   assert.doesNotMatch(page, /rollbackRelabeledArtifacts/);
