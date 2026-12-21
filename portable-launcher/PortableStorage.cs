@@ -4716,7 +4716,8 @@ internal sealed partial class PortableStorage : IDisposable
         string requestedFilename = null,
         bool allowReworkSource = false,
         string sha256 = null,
-        bool fullRescanRun = false
+        bool fullRescanRun = false,
+        bool dropFromRecords = false
     )
     {
         lock (RootLock(systemId))
@@ -4727,7 +4728,14 @@ internal sealed partial class PortableStorage : IDisposable
             // Outside a Full Rescan run, a file on the system folder is archived at Commit (PortableShareMovesArchive.cs).
             waitingMove = fullRescanRun
                 ? null
-                : QueueCommittedArchive(systemId, relative, requestedFilename, allowReworkSource, sha256);
+                : QueueCommittedArchive(
+                    systemId,
+                    relative,
+                    requestedFilename,
+                    allowReworkSource,
+                    sha256,
+                    dropFromRecords
+                );
             if (waitingMove != null)
                 return waitingMove;
             string alreadyArchived,
@@ -4868,10 +4876,10 @@ internal sealed partial class PortableStorage : IDisposable
                 ? Path.GetFileName(normalized)
                 : Path.GetFileName(requestedFilename),
             workspace = LocalWorkspaceRoot(systemId);
-        // Waiting moves first: their file is still at the old name, so the archive name is not looked for.
+        // Old names (aliases) first, so a record that kept this very path wins over a record that only shares its name.
         foreach (
             Dictionary<string, object> record in ReadLocalEvidenceMap(systemId)
-                .Values.OrderByDescending(HasPendingShareMove)
+                .Values.OrderByDescending(item => HasAlias(item, normalized))
         )
         {
             string destination = Convert
@@ -4894,8 +4902,12 @@ internal sealed partial class PortableStorage : IDisposable
                 || (!alias && !String.Equals(candidate, requested, StringComparison.OrdinalIgnoreCase))
             )
                 continue;
+            // A waiting archive: its file is still at the old name, so the archive name is not looked for. A name match
+            // counts only in the same organization; another organization's file of the same name is another Document.
             if (HasPendingShareMove(record))
             {
+                if (!alias && !SameOrganizationFolder(destination, normalized))
+                    continue;
                 archived = destination;
                 return true;
             }
@@ -6200,6 +6212,9 @@ internal sealed partial class PortableStorage : IDisposable
     {
         lock (RootLock(systemId))
         {
+            string chained = RelabelWaitingArchive(systemId, relative, organization, kind, filename);
+            if (chained != null)
+                return chained;
             RefuseWaitingShareMove(systemId, relative);
             string root,
                 source;

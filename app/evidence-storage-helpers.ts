@@ -1,6 +1,7 @@
 // Small typed helpers for app/evidence-storage.ts: folder listing in the browser and the launcher's evidence batch
 // results. Kept apart so node tests can import them (evidence-storage.ts itself cannot be loaded by node tests).
-import {booleanValue, optionalBoolean, stringValue} from './infrastructure/runtime-decoders.ts';
+import {booleanValue, objectValue, optionalBoolean, stringValue} from './infrastructure/runtime-decoders.ts';
+import type {ArchiveCandidate} from './tracker-workflow-types.ts';
 
 /** A folder entry from the File System Access API: every entry is either a file or a folder. */
 export type DirectoryEntry = FileSystemDirectoryHandle | FileSystemFileHandle;
@@ -27,6 +28,36 @@ export function directoryEntries(
  */
 export function evidenceBatchPath(field: 'archived' | 'reworked' | 'compressed', context: string) {
   return (value: Record<string, unknown>) => stringValue(value[field], context, `$.${field}`);
+}
+
+/**
+ * The launcher's archive result: the archive path, and queued when the file is a committed one whose move waits for
+ * the next Commit (PortableShareMovesArchive.cs). Without queued the file was archived at once.
+ */
+export function decodeArchiveResult(value: unknown): {path: string; queued: boolean} {
+  const context = 'Evidence archive',
+    record = objectValue(value, context);
+  return {
+    path: stringValue(record.archived, context, '$.archived'),
+    queued: optionalBoolean(record, 'queued', context) === true
+  };
+}
+
+/** Reads an archive batch item's path; the path of each archive left waiting for Commit goes into queued. */
+export function archiveBatchPath(queued?: Set<string>) {
+  return (value: Record<string, unknown>) => {
+    const result = decodeArchiveResult(value);
+    if (result.queued) queued?.add(result.path);
+    return result.path;
+  };
+}
+
+/**
+ * Clean Up's archive request. Apply drops a superseded file (a candidate for a user whose recorded filename differs)
+ * from that user's artifacts and records no archive name, the same test as Apply's archivedForUser filter.
+ */
+export function cleanUpArchiveRequest(candidate: ArchiveCandidate): ArchiveCandidate {
+  return {...candidate, dropFromRecords: !!candidate.userId && candidate.filename !== candidate.currentFilename};
 }
 
 export type UnarchiveBatchResult = {unarchived: string; sourceRemoved: boolean; sourcePreserved?: boolean};

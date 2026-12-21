@@ -1240,7 +1240,8 @@ internal sealed partial class TrackerContext : ApplicationContext
                             OptionalQueryValue(target, "filename"),
                             String.Equals(OptionalQueryValue(target, "rework"), "1", StringComparison.Ordinal),
                             OptionalQueryValue(target, "sha256"),
-                            String.Equals(OptionalQueryValue(target, "fullRescan"), "1", StringComparison.Ordinal)
+                            String.Equals(OptionalQueryValue(target, "fullRescan"), "1", StringComparison.Ordinal),
+                            String.Equals(OptionalQueryValue(target, "dropFromRecords"), "1", StringComparison.Ordinal)
                         );
                     else if (action == "rework" && parts[0] == "POST")
                         response = storage.MoveEvidenceToRework(systemId, QueryValue(target, "path"));

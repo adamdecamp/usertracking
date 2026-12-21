@@ -10628,8 +10628,7 @@ internal static partial class PortableStorageTests
                 Json.DeserializeObject(
                     storage.ArchiveEvidence(
                         "mapping-key",
-                        Path.Combine("GDMS", "General", "Brown_Jacob", nestedArchiveName),
-                        fullRescanRun: true
+                        Path.Combine("GDMS", "General", "Brown_Jacob", nestedArchiveName)
                     )
                 );
         string nestedArchivedRelative = Convert.ToString(nestedArchiveResponse["archived"]);
@@ -10649,8 +10648,7 @@ internal static partial class PortableStorageTests
                 Json.DeserializeObject(
                     storage.ArchiveEvidence(
                         "mapping-key",
-                        Path.Combine("GDMS", "General", "Brown_Jacob", retainedEvidenceName),
-                        fullRescanRun: true
+                        Path.Combine("GDMS", "General", "Brown_Jacob", retainedEvidenceName)
                     )
                 );
         string retainedArchivedRelative = Convert.ToString(retainedArchiveResponse["archived"]);

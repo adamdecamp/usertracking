@@ -78,16 +78,18 @@ export function portableActionLabel(action: string) {
 
 /**
  * sha256 is the recorded hash, which lets the launcher queue the archive of a committed file without reading it from
- * the system folder. fullRescanRun asks for the immediate move a Full Rescan run still makes.
+ * the system folder. fullRescanRun asks for the immediate move a Full Rescan run still makes. dropFromRecords says the
+ * caller drops the file from the records (ArchiveCandidate.dropFromRecords).
  */
 export function portableArchiveAction(
   path: string,
   requestedFilename?: string,
   allowReworkSource = false,
   sha256?: string,
-  fullRescanRun = false
+  fullRescanRun = false,
+  dropFromRecords = false
 ) {
-  return `archive?path=${encodeURIComponent(path)}&filename=${encodeURIComponent(requestedFilename ?? '')}&rework=${allowReworkSource ? '1' : '0'}${sha256 ? `&sha256=${encodeURIComponent(sha256)}` : ''}${fullRescanRun ? '&fullRescan=1' : ''}`;
+  return `archive?path=${encodeURIComponent(path)}&filename=${encodeURIComponent(requestedFilename ?? '')}&rework=${allowReworkSource ? '1' : '0'}${sha256 ? `&sha256=${encodeURIComponent(sha256)}` : ''}${fullRescanRun ? '&fullRescan=1' : ''}${dropFromRecords ? '&dropFromRecords=1' : ''}`;
 }
 
 export function portableErrorMessage(serverMessage: string, operationId: string) {

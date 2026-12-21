@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readSource} from './support/read-source.ts';
-import {decodeUnarchiveBatchResult, directoryEntries, evidenceBatchPath} from '../app/evidence-storage-helpers.ts';
+import {
+  archiveBatchPath,
+  decodeUnarchiveBatchResult,
+  directoryEntries,
+  evidenceBatchPath
+} from '../app/evidence-storage-helpers.ts';
 import {evidenceMoveOutcomes} from '../app/application/evidence-move-batch.ts';
 import {RuntimeDecodeError} from '../app/infrastructure/runtime-decoders.ts';
 import {parseDate} from '../app/filename-utils.ts';
@@ -55,13 +60,16 @@ test('batch path converters return exactly what the old casts returned for launc
   const oldOutcomes = evidenceMoveOutcomes(JSON.parse(launcher), 3, (value: Record<string, unknown>) => value.archived),
     newOutcomes = evidenceMoveOutcomes(JSON.parse(launcher), 3, evidenceBatchPath('archived', 'Evidence archive'));
   assert.deepEqual(newOutcomes, oldOutcomes);
+  // The archive batch reads the path the same way and also notes the archives left for Commit (local-first PR 8c).
+  assert.deepEqual(evidenceMoveOutcomes(JSON.parse(launcher), 3, archiveBatchPath()), oldOutcomes);
+  assert.throws(() => archiveBatchPath()({}), RuntimeDecodeError);
   for (const field of ['reworked', 'compressed'] as const)
     assert.equal(
       evidenceBatchPath(field, 'Evidence')({[field]: 'Organizations/ORG/x.pdf.zip'}),
       'Organizations/ORG/x.pdf.zip'
     );
   assert.throws(() => evidenceBatchPath('archived', 'Evidence archive')({}), RuntimeDecodeError);
-  assert.match(source, /evidenceBatchPath\('archived','Evidence archive'\)/);
+  assert.match(source, /archiveBatchPath\(queued\)/);
   assert.match(source, /evidenceBatchPath\('reworked','Evidence rework'\)/);
   assert.match(source, /evidenceBatchPath\('compressed','Evidence compression'\)/);
 });

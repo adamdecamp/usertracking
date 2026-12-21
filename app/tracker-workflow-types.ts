@@ -75,6 +75,11 @@ export type ArchiveCandidate = {
   archiveFilename?: string | undefined;
   /** The recorded SHA-256, sent so the launcher can queue a committed file's archive without reading it. */
   sha256?: string | undefined;
+  /**
+   * The caller drops this file from the records and records no archive name (Clean Up's superseded archive, the
+   * losing copy of a collision kept-incoming), so a queued archive is applied at Commit with neither name recorded.
+   */
+  dropFromRecords?: boolean | undefined;
   ref: EvidenceHandle;
 };
 export type ZipCandidate = {id: string; filename: string; path: string; ref: EvidenceHandle};

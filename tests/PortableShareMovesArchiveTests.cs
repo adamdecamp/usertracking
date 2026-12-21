@@ -18,6 +18,7 @@ internal static partial class PortableStorageTests
         RunShareMoveArchiveEmptyMap(parent);
         RunShareMoveArchiveBuckets(parent);
         RunShareMoveArchiveFullRescan(parent);
+        RunShareMoveArchiveCases(parent);
     }
 
     private static string[] Touches(Action action, string shared)
@@ -194,13 +195,14 @@ internal static partial class PortableStorageTests
                 "Archives on a computer with an empty map queue moves; only an unrecorded file is read, once: "
                     + String.Join(", ", quiet.Concat(counted))
             );
-            // Asked again under another active name, the waiting archive is found without looking on the system folder.
+            // Asked again under another active name in the same organization, the waiting archive is found without
+            // looking on the system folder.
             Dictionary<string, object> again = Decode(
                 other.ArchiveEvidence(fixture.SystemId, "Organizations/GOV/" + Path.GetFileName(stray))
             );
             Assert(
                 Equals(again["alreadyCompleted"], true) && (string)again["archived"] == strayTarget,
-                "A completed-archive lookup consults waiting moves first: " + Json.Serialize(again)
+                "A completed-archive lookup finds the same organization's waiting archive: " + Json.Serialize(again)
             );
             Dictionary<string, object> result = Publish(fixture);
             Assert(
