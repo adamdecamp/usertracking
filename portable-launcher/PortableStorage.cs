@@ -5688,17 +5688,21 @@ internal sealed partial class PortableStorage : IDisposable
         return destination;
     }
 
-    public string MoveEvidenceToRework(string systemId, string relative)
+    public string MoveEvidenceToRework(string systemId, string relative, bool fullRescanRun = false)
     {
         lock (RootLock(systemId))
         {
             RefuseWaitingShareMove(systemId, relative);
+            // Outside a Full Rescan run, a committed ZIP is reworked in the local copy only (PortableReworkLocal.cs).
+            string reworkedLocally = fullRescanRun ? null : ReworkCommittedLocally(systemId, relative);
+            if (reworkedLocally != null)
+                return reworkedLocally;
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
             RecoverTransactions(root);
             string normalized = Relative(root, source);
             if (ContainsManagedStorageDirectory(normalized))
-                throw new InvalidDataException("Only active correction evidence can be marked REWORK.");
+                throw new InvalidDataException(ReworkManagedRefusal);
             bool sourceIsPdf = source.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase),
                 sourceIsZip = source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
             if (!sourceIsPdf && !sourceIsZip)
