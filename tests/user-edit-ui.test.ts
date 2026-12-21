@@ -46,8 +46,13 @@ test('identity edits relabel available evidence without blocking the user correc
     'Session Commit renames the files to match the saved record.'
   );
   assert.doesNotMatch(page, /rollbackRelabeledArtifacts/);
-  assert.match(page, /relabel-user-evidence\?path=/);
-  assert.match(page, /sha256=\$\{encodeURIComponent\(expectedSha256\)\}/);
+  const requests = readSource(new URL('../app/portable-request-utils.ts', import.meta.url), 'utf8');
+  assert.match(requests, /relabel-user-evidence\?path=/);
+  assert.match(requests, /sha256=\$\{encodeURIComponent\(sha256\)\}/);
+  assert.match(
+    page,
+    /portableRelabelAction\(sourcePath,targetUser\.organization,kind,targetFilename,expectedSha256,fullRescanRunOpen\)/
+  );
   assert.match(page, /Resolve that file collision before changing this user/);
   assert.match(editApplication, /User Updated — Evidence Needs Review/);
   assert.match(

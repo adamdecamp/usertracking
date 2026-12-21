@@ -83,6 +83,7 @@ internal sealed partial class PortableStorage
         string systemId,
         string relative,
         string expectedSha256,
+        bool queued,
         out string evidenceRoot
     )
     {
@@ -110,6 +111,10 @@ internal sealed partial class PortableStorage
             requestedName,
             expected
         );
+        // For a relabel queued for Commit, Documents the local evidence map knows come before the published catalog,
+        // which is read from the system folder. A Full Rescan run relabels at once and reads the catalog as before.
+        if (candidates.Count == 0 && queued)
+            candidates = RelabelMapCandidates(systemId, organization, requestedName, expected);
         if (candidates.Count == 0)
         {
             foreach (Dictionary<string, object> receipt in LoadPublishedEvidence(sharedRoot, organization).Values)

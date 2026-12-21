@@ -18,9 +18,10 @@ using System.Text.RegularExpressions;
 //
 // Test-PortableStorage.ps1 runs a fixed part of the cases that still covers every stop point (SweepShipped).
 // With RAPTOR_MOVE_SWEEP set, only the sweep runs: =shipped runs that part, =full:1/8 the first of eight equal parts of
-// all the cases, and =case:plain/archive/move-copy the cases whose name starts with that text (archive-user,
-// archive-panel, archive-file and archive-deleted are archives made through the launcher's routes). All names and files
-// are synthetic.
+// all the cases (=full:1/8:restore-saar the same of one kind of move only), and =case:plain/archive/move-copy the cases
+// whose name starts with that text (archive-user, archive-panel, archive-file and archive-deleted are archives, and
+// relabel-user, restore-saar, relabel-matched, relabel-collision and archive-relabel are relabels, made through the
+// launcher's routes). All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     private const string SweepStop = "Sweep stop";
@@ -54,6 +55,22 @@ internal static partial class PortableStorageTests
         "archive-deleted",
     };
     private static readonly string[] SweepReleasedArchives = { "archive", "archive-file", "archive-deleted" };
+
+    // A relabel is also made through the relabel route, as the page calls it (local-first PR 8d): relabel-user with the
+    // recorded hash; restore-saar with no hash; relabel-matched (a daily-Sync matched user) with the recorded hash into
+    // another organization; relabel-collision first asks for a name another record holds, which the route refuses
+    // locally, then for the free name; archive-relabel archives the file through the Archive route and then relabels the
+    // archived file (a restore-saar), which chains onto the waiting archive. "relabel" queues the move directly. A
+    // released file (no record) is only ever relabeled directly.
+    private static readonly string[] SweepRecordedRelabels =
+    {
+        "relabel",
+        "relabel-user",
+        "restore-saar",
+        "relabel-matched",
+        "relabel-collision",
+        "archive-relabel",
+    };
 
     // reopen-stopped: the reopen itself stops once. The last two apply only where a move can be left for review.
     private static readonly string[] SweepStyles = { "same", "reopen", "new", "reopen-stopped", "dismiss", "retry" };
@@ -446,6 +463,11 @@ internal static partial class PortableStorageTests
         MoveFixture fixture = run.Fixture;
         string kind = run.Case.Kind,
             sha256 = Sha256(File.ReadAllBytes(SharePath(fixture, document.Source)));
+        if (SweepRecordedRelabels.Contains(kind) && kind != "relabel")
+        {
+            SweepRelabel(run, document);
+            return;
+        }
         if (!kind.StartsWith("archive-", StringComparison.Ordinal))
         {
             QueueMove(
@@ -480,6 +502,55 @@ internal static partial class PortableStorageTests
         document.Target = (string)answer["archived"];
     }
 
+    // A relabel through the launcher's relabel route (SweepRecordedRelabels).
+    private static void SweepRelabel(SweepRun run, SweepDocument document)
+    {
+        MoveFixture fixture = run.Fixture;
+        string kind = run.Case.Kind,
+            recorded = (string)SweepArtifact(run.Page, document.Name)["sha256"],
+            source = document.Source,
+            organization = kind == "relabel-matched" ? "EXT" : "GOV",
+            filename = Path.GetFileName(SweepTarget(fixture, "relabel", source));
+        Func<string, string, string, Dictionary<string, object>> relabel = (path, name, sha256) =>
+            Decode(
+                fixture.Storage.RelabelUserEvidence(
+                    fixture.SystemId,
+                    path,
+                    organization,
+                    "DoD Cyber Cert",
+                    name,
+                    sha256
+                )
+            );
+        if (kind == "relabel-collision")
+        {
+            Dictionary<string, object> refused = relabel(source, Path.GetFileName(DocumentPath("Stays")), recorded);
+            if (!Equals(refused["collision"], true) || (string)refused["path"] != source)
+                throw run.Broken(
+                    "sweep",
+                    "the relabel onto a recorded name was not a collision: " + Json.Serialize(refused)
+                );
+        }
+        if (kind == "archive-relabel")
+        {
+            Dictionary<string, object> archived = Decode(
+                fixture.Storage.ArchiveEvidence(fixture.SystemId, source, "", false, recorded)
+            );
+            if (!Equals(archived["queued"], true))
+                throw run.Broken("sweep", "the archive was not queued: " + Json.Serialize(archived));
+            source = (string)archived["archived"];
+        }
+        Dictionary<string, object> answer = relabel(
+            source,
+            filename,
+            kind == "restore-saar" || kind == "archive-relabel" ? null : recorded
+        );
+        if (!Equals(answer["queued"], true))
+            throw run.Broken("sweep", "the relabel was not queued: " + Json.Serialize(answer));
+        // The route works out the relabel name itself.
+        document.Target = (string)answer["path"];
+    }
+
     private static string SweepArchiveBatch(MoveFixture fixture, string path, string sha256)
     {
         var item = new Dictionary<string, object>
@@ -491,15 +562,18 @@ internal static partial class PortableStorageTests
         };
         if (sha256 != null)
             item["sha256"] = sha256;
-        var outcome = (Dictionary<string, object>)
-            ((object[])
-                Json.DeserializeObject(
-                    fixture.Storage.EvidenceActionBatch(
-                        fixture.SystemId,
-                        Encoding.UTF8.GetBytes(Json.Serialize(new object[] { item })),
-                        () => true
-                    )
-                ))[0];
+        var outcome =
+            (Dictionary<string, object>)
+                (
+                    (object[])
+                        Json.DeserializeObject(
+                            fixture.Storage.EvidenceActionBatch(
+                                fixture.SystemId,
+                                Encoding.UTF8.GetBytes(Json.Serialize(new object[] { item })),
+                                () => true
+                            )
+                        )
+                )[0];
         if (!Equals(outcome["ok"], true))
             throw new Exception("the archive batch failed: " + Json.Serialize(outcome));
         return Json.Serialize(outcome["result"]);
@@ -970,10 +1044,25 @@ internal static partial class PortableStorageTests
         return SweepScenarios.SelectMany(scenario =>
             SweepKinds
                 .Where(kind => scenario.Main != "Released" || kind == "archive" || kind == "relabel")
-                .SelectMany(kind => kind == "archive" ? SweepArchiveKinds(scenario) : new[] { kind })
+                .SelectMany(kind =>
+                    kind == "archive" ? SweepArchiveKinds(scenario)
+                    : kind == "relabel" && scenario.Main != "Released" ? SweepRecordedRelabels
+                    : new[] { kind }
+                )
                 .Select(kind => new KeyValuePair<SweepScenario, string>(scenario, kind))
         );
     }
+
+    // The relabels made through the route, each once with a scenario that shows it: a name taken on the system folder
+    // only, a plain move, a changed file, a second waiting move, and new files waiting for the same Commit.
+    private static readonly string[][] SweepShippedRelabels =
+    {
+        new[] { "taken", "relabel-user" },
+        new[] { "plain", "restore-saar" },
+        new[] { "changed", "relabel-matched" },
+        new[] { "two", "relabel-collision" },
+        new[] { "new-file", "archive-relabel" },
+    };
 
     // Each scenario once, with the kinds of move in turn, and an archive's entry points in turn. The released file is
     // also archived by archive-deleted-user, whose hash is read once from the system folder.
@@ -997,6 +1086,11 @@ internal static partial class PortableStorageTests
             if (kind == "archive-file")
                 yield return new KeyValuePair<SweepScenario, string>(scenario, "archive-deleted");
         }
+        foreach (string[] pair in SweepShippedRelabels)
+            yield return new KeyValuePair<SweepScenario, string>(
+                SweepScenarios.Single(scenario => scenario.Name == pair[0]),
+                pair[1]
+            );
     }
 
     // The fixed part Test-PortableStorage.ps1 runs: cases taken in order, each one that covers the most of what no case
@@ -1031,7 +1125,7 @@ internal static partial class PortableStorageTests
     internal static bool RunShareMoveSweep(string parent, string sources)
     {
         string wanted = Environment.GetEnvironmentVariable("RAPTOR_MOVE_SWEEP") ?? "";
-        Match part = Regex.Match(wanted, "^full:([0-9]+)/([0-9]+)$");
+        Match part = Regex.Match(wanted, "^full:([0-9]+)/([0-9]+)(?::([a-z-]+))?$");
         string text = wanted.StartsWith("case:", StringComparison.Ordinal) ? wanted.Substring(5) : null;
         Func<int, int> delay = PortableStorage.NetworkRetryDelayForTests;
         var timer = Stopwatch.StartNew();
@@ -1046,7 +1140,10 @@ internal static partial class PortableStorageTests
             bool shipped = text == null && !part.Success;
             var cases = new List<SweepCase>();
             foreach (KeyValuePair<SweepScenario, string> pair in shipped ? SweepShippedPairs() : SweepPairs())
-                if (text == null || text.StartsWith(pair.Key.Name + "/" + pair.Value, StringComparison.Ordinal))
+                if (
+                    (text == null || text.StartsWith(pair.Key.Name + "/" + pair.Value, StringComparison.Ordinal))
+                    && (!part.Groups[3].Success || pair.Value == part.Groups[3].Value)
+                )
                     cases.AddRange(SweepCases(pair.Key, pair.Value, SweepStops(start, pair.Key, pair.Value)));
             total = cases.Count;
             foreach (
@@ -1067,7 +1164,7 @@ internal static partial class PortableStorageTests
                 failures.Add(failure);
                 Console.WriteLine(failure);
             }
-            if (text == null)
+            if (text == null && !part.Groups[3].Success)
                 foreach (
                     string stage in Directory
                         .GetFiles(sources, "*.cs")

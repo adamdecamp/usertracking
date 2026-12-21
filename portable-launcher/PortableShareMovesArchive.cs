@@ -9,7 +9,7 @@ using System.Linq;
 // here, so the Commit requests archive-user, archive-file and archive-deleted-user, Clean Up and Sync archives are
 // all queued, on any computer, with or without a local copy. A Full Rescan run still moves at once until PR 9,
 // because the run lists the system folder again and checks what it finds there. Files outside Organizations/ (older
-// layouts the ledger does not hold) also move at once. A relabel of a file whose archive waits is chained here too.
+// layouts the ledger does not hold) also move at once. Relabels are in PortableShareMovesRelabel.cs.
 internal sealed partial class PortableStorage
 {
     private const string LegacyHashAuditKey = "legacy-hash:";
@@ -48,16 +48,7 @@ internal sealed partial class PortableStorage
         Dictionary<string, object> entry;
         if (!records.TryGetValue(source, out entry))
             entry = null;
-        else if (
-            entry.ContainsKey("shareMoveReview")
-            && ShareMoveActions.Contains(
-                MapField(ObjectDictionary(entry["shareMoveReview"]), "action") ?? "",
-                StringComparer.Ordinal
-            )
-        )
-            throw new InvalidDataException(
-                "This file has a move left for review. Choose Try Again or Keep Where It Is in the Recovery Center first."
-            );
+        RefuseMoveLeftForReview(entry);
         string workspace = LocalWorkspaceRoot(systemId);
         bool named;
         string expected = ArchiveExpectedSha256(workspace, entry, source, requestSha256, out named);
@@ -93,7 +84,7 @@ internal sealed partial class PortableStorage
         };
         if (legacy)
         {
-            KeepLegacyHashLine(workspace, source);
+            KeepLegacyHashLine(workspace, source, "archive");
             result["legacyHash"] = true;
         }
         return json.Serialize(result);
@@ -196,77 +187,15 @@ internal sealed partial class PortableStorage
             );
     }
 
-    // Relabel of a file whose archive waits for Commit (restore-saar, or relabel-user after a failed publish): the
-    // route works out the name from the archive name Q, as it did when the archive had already moved the file (an
-    // archived file keeps its archive folder), and the move is chained in the ledger: P to the new name at Commit.
-    // Nothing is done on the system folder. Null when relative names no waiting archive; other waiting moves are
-    // refused as before.
-    private string RelabelWaitingArchive(
-        string systemId,
-        string relative,
-        string organization,
-        string kind,
-        string filename
-    )
-    {
-        var records = ReadLocalEvidenceMap(systemId);
-        Dictionary<string, object> entry = FindShareMoveEntry(records, relative);
-        if (entry == null || MapField(entry, "shareMoveAction") != "archive")
-            return null;
-        string key = MapField(entry, "destination"),
-            safeName = SafePart(filename, 180),
-            extension = Path.GetExtension(key);
-        if (
-            !String.Equals(safeName, filename, StringComparison.Ordinal)
-            || !String.Equals(Path.GetFileName(filename), filename, StringComparison.Ordinal)
-        )
-            throw new InvalidDataException("The relabeled evidence filename is invalid or too long.");
-        if (
-            (
-                !extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase)
-                && !extension.Equals(".zip", StringComparison.OrdinalIgnoreCase)
-            ) || !extension.Equals(Path.GetExtension(safeName), StringComparison.OrdinalIgnoreCase)
-        )
-            throw new InvalidDataException("The relabeled evidence filename must preserve the PDF or ZIP extension.");
-        string publicDirectory;
-        // local: true works out the folder name only; nothing is created on the system folder (Commit's copy does).
-        RelabelEvidenceDestinationDirectory(
-            systemId,
-            Root(systemId),
-            key,
-            ValidOrganizationName(organization),
-            ArtifactStorageFolder(kind),
-            true,
-            out publicDirectory
-        );
-        string destination = publicDirectory + "/" + safeName;
-        var result = new Dictionary<string, object> { { "sha256", MapField(entry, "shareMoveSha256") } };
-        if (SamePath(destination, key))
-            result["alreadyCompleted"] = true;
-        else if (IsOccupiedLocally(systemId, destination, LocallyOccupiedPaths(systemId, records)))
-        {
-            result["collision"] = true;
-            result["existing"] = destination;
-        }
-        else
-        {
-            key = QueueShareMove(systemId, key, destination, "relabel", null, null, true);
-            result["queued"] = true;
-        }
-        result["path"] = key;
-        result["filename"] = Path.GetFileName(key);
-        return json.Serialize(result);
-    }
-
     // Kept with the waiting file move lines (PortableShareMovesAudit.cs) and appended at the next Commit, once per file.
-    private void KeepLegacyHashLine(string workspace, string source)
+    private void KeepLegacyHashLine(string workspace, string source, string action)
     {
         List<ShareMoveAuditLine> stored = ReadShareMoveAudit(workspace);
         string key = LegacyHashAuditKey + source;
         if (stored.Any(line => SamePath(line.Key, key)))
             return;
         stored.Add(
-            NewShareMoveAuditLine(key, "LEGACY HASH: " + source + " hashed from the system folder to queue archive")
+            NewShareMoveAuditLine(key, "LEGACY HASH: " + source + " hashed from the system folder to queue " + action)
         );
         WriteShareMoveAudit(workspace, stored);
     }

@@ -25,6 +25,7 @@ internal sealed partial class PortableStorage
     private const string ShareMoveAppliedKey = "applied:";
     private const string ShareMoveAppliedLine = "COMMIT FILE MOVE APPLIED";
     private const string ShareMoveRestoredLine = "COMMIT FILE MOVE APPLIED: restored from the local copy";
+    private const string ShareMoveUnnamedReason = "records no longer name this file";
 
     // An audit line holds 500 characters; the marker and the 32-character identifier always fit after the text.
     private const int ShareMoveAuditTextLimit = 460;
@@ -261,7 +262,15 @@ internal sealed partial class PortableStorage
             + ") not moved: "
             + reason
             + "; records keep "
-            + source;
+            + source
+            // Only when a record is put back to the old filename: a file no record names keeps no compliance status.
+            + (
+                action != "archive"
+                && reason != ShareMoveUnnamedReason
+                && !SamePath(Path.GetFileName(source), Path.GetFileName(destination))
+                    ? " and its filename, so compliance status may change"
+                    : ""
+            );
     }
 
     // Kept for each move until the append: when the system is opened again first, or the next Commit applies only some of

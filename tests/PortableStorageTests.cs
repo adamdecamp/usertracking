@@ -8664,6 +8664,7 @@ internal static partial class PortableStorageTests
         RunShareMoveNames(Path.GetDirectoryName(root));
         RunShareMoveReviewNames(Path.GetDirectoryName(root));
         RunShareMoveArchive(Path.GetDirectoryName(root));
+        RunShareMoveRelabel(Path.GetDirectoryName(root));
         RunShareMoveSweep(Path.GetDirectoryName(root), args[1]);
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));
@@ -10017,6 +10018,8 @@ internal static partial class PortableStorageTests
             archivedEditPhysical,
             EvidenceZip(archivedEditName.Substring(0, archivedEditName.Length - 4), PdfBytes())
         );
+        // A Full Rescan run moves system-folder files at once (until PR 9); outside one the relabel is queued for Commit
+        // (PortableShareMovesRelabelTests.cs).
         var archivedEdit =
             (Dictionary<string, object>)
                 Json.DeserializeObject(
@@ -10025,7 +10028,9 @@ internal static partial class PortableStorageTests
                         archivedEditRelative,
                         "EDITORG",
                         "DoD Cyber Cert",
-                        archivedEditTargetName
+                        archivedEditTargetName,
+                        null,
+                        true
                     )
                 );
         Assert(
@@ -10054,7 +10059,9 @@ internal static partial class PortableStorageTests
                         reworkEditRelative,
                         "EDITORG",
                         "User Agreement",
-                        reworkEditTargetName
+                        reworkEditTargetName,
+                        null,
+                        true
                     )
                 );
         var missingRelabel =

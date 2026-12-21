@@ -111,6 +111,22 @@ export function portableArchiveAction(
   return `archive?path=${encodeURIComponent(path)}&filename=${encodeURIComponent(requestedFilename ?? '')}&rework=${allowReworkSource ? '1' : '0'}${sha256 ? `&sha256=${encodeURIComponent(sha256)}` : ''}${fullRescanRun ? '&fullRescan=1' : ''}${dropFromRecords ? '&dropFromRecords=1' : ''}`;
 }
 
+/**
+ * The relabel of a User Record's file (relabel-user, restore-saar, a matched user, an identity edit). Outside a Full
+ * Rescan run the launcher queues the move of a committed file for the next Commit; fullRescanRun asks for the
+ * immediate move a Full Rescan run still makes. sha256 is the recorded hash, sent empty when there is none.
+ */
+export function portableRelabelAction(
+  path: string,
+  organization: string,
+  kind: string,
+  filename: string,
+  sha256: string,
+  fullRescanRun = false
+) {
+  return `relabel-user-evidence?path=${encodeURIComponent(path)}&organization=${encodeURIComponent(organization)}&kind=${encodeURIComponent(kind)}&filename=${encodeURIComponent(filename)}&sha256=${encodeURIComponent(sha256)}${fullRescanRun ? '&fullRescan=1' : ''}`;
+}
+
 export function portableErrorMessage(serverMessage: string, operationId: string) {
   const message = serverMessage.trim() || 'The Windows storage service request failed.';
   return /(?:^|\s)Operation ID:/i.test(message) ? message : `${message} Operation ID: ${operationId}.`;
