@@ -168,6 +168,7 @@ tests/progress-and-pdf-worker.test.ts
 tests/sync-read-each-file-once.test.ts
 tests/sync-batching-timings-split.test.ts
 tests/unarchive-summary.test.ts
+tests/unarchive-local.test.ts
 tests/access-gate-interactive.test.ts
 tests/trailing-punctuation.test.ts
 tests/organization-share-email.test.ts

@@ -59,8 +59,15 @@ function nullableOptionalString(
 const unboundedItems = Number.MAX_SAFE_INTEGER;
 
 // unarchive-select-folder / unarchive-select-files: Program.cs sends {cancelled:true,items:[]} on cancel; otherwise
-// PortableStorage.ListUnarchiveCandidates sends {cancelled:false, items:[{path, filename, folder, size}]}.
-export type UnarchiveSelectionItem = {path: string; filename: string; folder: string; size: number};
+// PortableStorage.ListUnarchiveCandidates sends {cancelled:false, items:[{path, filename, folder, size, extracted?}]};
+// extracted marks a ZIP whose PDF already waits in the local copy for Commit.
+export type UnarchiveSelectionItem = {
+  path: string;
+  filename: string;
+  folder: string;
+  size: number;
+  extracted?: boolean | undefined;
+};
 export type UnarchiveSelectionResponse = {
   cancelled?: boolean | undefined;
   items?: UnarchiveSelectionItem[] | undefined;
@@ -79,7 +86,8 @@ export const decodeUnarchiveSelectionResponse: RuntimeDecoder<UnarchiveSelection
               path: stringValue(entry.path, context, `${path}.path`),
               filename: stringValue(entry.filename, context, `${path}.filename`, 500),
               folder: stringValue(entry.folder, context, `${path}.folder`),
-              size: numberValue(entry.size, context, `${path}.size`)
+              size: numberValue(entry.size, context, `${path}.size`),
+              ...(entry.extracted === true ? {extracted: true} : {})
             };
           })
   };

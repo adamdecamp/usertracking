@@ -2249,6 +2249,7 @@ internal sealed partial class PortableStorage : IDisposable
             );
             FailAfter("publication-manifest-committed");
             CommitFilesResult commitFiles = PublishCommitFiles(sharedRoot, workspaceRoot, commitFileWarnings);
+            int unarchived = PublishUnarchivedPdfs(sharedRoot, workspaceRoot, localEvidence, requireLease, commitFileWarnings);
             RetireShareMoves(movePlan, systemId, sharedRoot, localEvidence, requestedDatabase, requireLease);
             WriteLocalWorkspaceState(
                 workspaceRoot,
@@ -2457,6 +2458,7 @@ internal sealed partial class PortableStorage : IDisposable
             result["publishedReports"] = commitFiles.Reports;
             result["publishedErrorReports"] = commitFiles.ErrorReports;
             result["publishedSaarCopies"] = publishedSaarCopies;
+            result["publishedUnarchivedPdfs"] = unarchived;
             result["completionErrors"] = completionErrors.ToArray();
             result["workspacePath"] = workspaceRoot;
             result["manifestSha256"] = publishedHash;
@@ -2468,7 +2470,7 @@ internal sealed partial class PortableStorage : IDisposable
             result["nothingPublished"] =
                 !manifestAlreadyCommitted
                 && String.Equals(currentSharedHash, publishedHash, StringComparison.OrdinalIgnoreCase)
-                && staged.Count + commitFiles.Reports + commitFiles.ErrorReports + publishedSaarCopies == 0
+                && staged.Count + commitFiles.Reports + commitFiles.ErrorReports + publishedSaarCopies + unarchived == 0
                 && movePlan.Moves.Count == 0
                 && movePlan.AuditLines.All(line => line.Key.StartsWith("old-copy:", StringComparison.Ordinal));
             return json.Serialize(result);
@@ -5827,6 +5829,7 @@ internal sealed partial class PortableStorage : IDisposable
                             pending.Push(Tuple.Create(directory, current.Item2 + 1));
                 }
             }
+            MergeLocalUnarchiveCandidates(systemId, root, selectedPaths, recursive, candidates);
             object[] items = candidates
                 .Values.OrderBy(
                     item => Convert.ToString(item["path"], CultureInfo.InvariantCulture),
@@ -5838,10 +5841,14 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
-    public string UnarchiveEvidence(string systemId, string relative)
+    public string UnarchiveEvidence(string systemId, string relative, bool fullRescanRun = false)
     {
         lock (RootLock(systemId))
         {
+            // Outside a Full Rescan run the PDF goes to the local copy and Commit copies it (PortableUnarchiveLocal.cs).
+            string local = fullRescanRun ? null : UnarchiveCommittedLocally(systemId, relative);
+            if (local != null)
+                return local;
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
             RecoverTransactions(root);

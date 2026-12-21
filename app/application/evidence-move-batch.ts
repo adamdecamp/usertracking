@@ -50,13 +50,27 @@ export function evidenceMoveOutcomes<Raw, Value>(
   });
 }
 
-/** The Unarchive Evidence result. It asks for PDF edits only when a PDF was extracted to edit. */
-export function unarchiveSummary(extracted: number, failed: number) {
+/**
+ * The Unarchive Evidence result. It asks for PDF edits only when a PDF was extracted to edit. queued: how many of the
+ * extracted PDFs went to the local copy, which Commit copies beside their ZIPs in the system folder
+ * (portable-launcher/PortableUnarchiveLocal.cs); the rest were extracted beside their ZIPs at once.
+ */
+export function unarchiveSummary(extracted: number, failed: number, queued = 0) {
   const files = (count: number) => `${count} ZIP file${count === 1 ? '' : 's'}`;
   if (!extracted)
     return `No ZIP file was extracted. ${files(failed)} remained unchanged for review; each shows why below.`;
-  return `${files(extracted)} extracted in place${failed ? `; ${failed} remained unchanged for review` : ''}. Edit the loose PDFs, then run Sync.`;
+  const where = !queued ? ' in place' : queued === extracted ? ' to the local copy' : ` (${queued} to the local copy)`,
+    next = queued
+      ? ' Commit copies each PDF in the local copy beside its ZIP in the system folder; then edit the loose PDFs and run Sync.'
+      : ' Edit the loose PDFs, then run Sync.';
+  return `${files(extracted)} extracted${where}${failed ? `; ${failed} remained unchanged for review` : ''}.${next}`;
 }
+
+/** The audit line of one extracted ZIP, true of where its PDF went. */
+export const unarchiveAudit = (zip: string, result: {unarchived: string; queued?: boolean | undefined}) =>
+  result.queued
+    ? `UNARCHIVE EVIDENCE: ${zip} extracted to ${result.unarchived} in the local copy; copied to the system folder at Commit while the ZIP is in an Archive folder, else listed for review; source ZIP preserved after one-PDF validation and SHA-256 verification`
+    : `UNARCHIVE EVIDENCE: ${zip} extracted to ${result.unarchived}; source ZIP preserved after one-PDF validation and SHA-256 verification`;
 
 /**
  * Sends items in batches and hands every file's outcome to onOutcome in the original order,

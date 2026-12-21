@@ -2,7 +2,7 @@
 
 import {useState} from 'react';
 import type {ProcessingStatus} from './ProcessingPanel';
-import {runEvidenceMoveBatches, unarchiveSummary} from '../application/evidence-move-batch';
+import {runEvidenceMoveBatches, unarchiveAudit, unarchiveSummary} from '../application/evidence-move-batch';
 import {errorAuditAction, errorDetail} from '../error-utils';
 import {paginateItems} from '../pagination-utils';
 import type {SystemRecord} from '../domain/tracker-models';
@@ -78,6 +78,7 @@ export function EvidenceUnarchiveModal({
     setBusy(true);
     setMessage('');
     const completed = new Set<string>(),
+      queued = new Set<string>(),
       audits: string[] = [],
       failures: {item: UnarchiveCandidate; detail: string}[] = [];
     onProcessing({
@@ -100,9 +101,8 @@ export function EvidenceUnarchiveModal({
           if (!outcome.ok) throw outcome.error;
           const result = outcome.value;
           completed.add(item.path);
-          audits.push(
-            `UNARCHIVE EVIDENCE: ${item.path} extracted to ${result.unarchived}; source ZIP preserved after one-PDF validation and SHA-256 verification`
-          );
+          if (result.queued) queued.add(item.path);
+          audits.push(unarchiveAudit(item.path, result));
         } catch (error) {
           const detail = errorDetail(error, 'The ZIP could not be safely extracted.');
           failures.push({item, detail});
@@ -129,7 +129,7 @@ export function EvidenceUnarchiveModal({
           return failure ? {...item, selected: false, error: failure.detail} : item;
         })
     );
-    const detail = unarchiveSummary(completed.size, failures.length);
+    const detail = unarchiveSummary(completed.size, failures.length, queued.size);
     setMessage(detail);
     onProcessing({
       title: 'Unarchive Evidence',
@@ -148,8 +148,10 @@ export function EvidenceUnarchiveModal({
       <h2>Unarchive Evidence</h2>
       <p className="hint">
         Choose a folder in <b>{system.name}</b> to find every ZIP in it and its subfolders, or choose ZIP files one by
-        one. Each ZIP must hold exactly one readable PDF. The PDF is unzipped beside it and checked by SHA-256; the ZIP
-        is kept. Run Sync after making corrections.
+        one. Each ZIP must hold exactly one readable PDF. The PDF is unzipped into this computer&apos;s protected local
+        copy and checked by SHA-256; the ZIP is kept. Commit copies the PDF beside its ZIP in the system folder while
+        the ZIP is in an Archive folder, and lists it in the Recovery Center otherwise. Run Sync after making
+        corrections.
       </p>
       {!isPortableRoot(root) && (
         <p className="renamer-message">
@@ -198,6 +200,7 @@ export function EvidenceUnarchiveModal({
                   <strong>{item.filename}</strong>
                   <small>
                     {item.folder || 'System Folder'} · {Math.max(1, Math.ceil(item.size / 1024)).toLocaleString()} KB
+                    {item.extracted ? ' · PDF already waiting in the local copy for Commit' : ''}
                     {item.error ? (
                       <>
                         <br />

@@ -136,7 +136,7 @@ test('Commit publishes after the conflict check and before the records, and clea
   assert.match(local, /"saar-copy-publish"/);
   assert.match(
     commitFiles,
-    /return count \+ PendingSaarCopyCount\(workspaceRoot\);/,
+    /return count \+ PendingSaarCopyCount\(workspaceRoot\) \+ PendingUnarchiveCount\(workspaceRoot\);/,
     'the fast path and status count waiting copies'
   );
   assert.match(storage, /QuarantineMismatchedSaarCopies\(systemId, workspaceRoot, manifestDatabase\);/);

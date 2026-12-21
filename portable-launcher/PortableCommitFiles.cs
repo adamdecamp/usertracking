@@ -143,7 +143,7 @@ internal sealed partial class PortableStorage
         );
     }
 
-    /// <summary>Reports, error-report files and SAAR copies in the local copy that the next Session Commit copies to the system folder.</summary>
+    /// <summary>Reports, error-report files, SAAR copies and unarchived PDFs in the local copy that the next Session Commit copies to the system folder.</summary>
     private static int PendingCommitFileCount(string workspaceRoot)
     {
         int count = 0;
@@ -153,7 +153,7 @@ internal sealed partial class PortableStorage
             count += Directory.EnumerateFiles(reports, "*.pdf", SearchOption.TopDirectoryOnly).Count();
         if (Directory.Exists(errors))
             count += QueuedErrorReportNames(errors).Length;
-        return count + PendingSaarCopyCount(workspaceRoot);
+        return count + PendingSaarCopyCount(workspaceRoot) + PendingUnarchiveCount(workspaceRoot);
     }
 
     // Each daily name with a queued file, an interrupted one (.publishing) or both.
