@@ -60,6 +60,25 @@ export class CommitInProgressError extends Error {
   }
 }
 
+/**
+ * The mark the launcher puts on a commit-start refusal answered before any job existed (409, LauncherPolicy's
+ * CommitStartRefusedPrefix): background Commit switched off or not offered, Offline Files, a saved job it could not
+ * read, or Full Access not handed over after the new job file was deleted.
+ */
+export const commitStartRefusedPrefix = 'Background Commit did not start: ';
+
+/**
+ * commit-start answered with the launcher's refusal mark (commitStartRefusedPrefix), so no job took the Commit and the
+ * page can commit in the foreground. The message is the reason without the mark. Any other commit-start failure keeps
+ * its own error, since a job may hold the Commit.
+ */
+export class BackgroundCommitRefusedError extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = 'BackgroundCommitRefusedError';
+  }
+}
+
 export class SessionLeaseLostError extends Error {
   constructor(message = 'This tracker session is disconnected because another operator is active.') {
     super(message);

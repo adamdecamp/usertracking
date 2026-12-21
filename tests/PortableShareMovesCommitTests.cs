@@ -1036,67 +1036,58 @@ internal static partial class PortableStorageTests
     // written once.
     private static void RunShareMoveCommitJob(string parent)
     {
-        bool enabled = PortableStorage.BackgroundCommitEnabledForTests;
-        PortableStorage.BackgroundCommitEnabledForTests = true;
         MoveFixture fixture = NewMoveFixture(parent, "share-move-job");
-        try
+        using (fixture.Storage)
         {
-            using (fixture.Storage)
-            {
-                Dictionary<string, object> applied = CommitDocument(fixture, "JobApplied"),
-                    reviewed = CommitDocument(fixture, "JobReview");
-                string appliedSource = (string)applied["path"],
-                    appliedArchive = ArchivePath(fixture, applied),
-                    reviewedSource = (string)reviewed["path"],
-                    reviewedTarget =
-                        "Organizations/GOV/GOV DoD Cyber Cert/Sample_JobRenamed_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf.zip";
-                Queue(fixture, appliedSource, appliedArchive, "archive", null);
-                Queue(fixture, reviewedSource, reviewedTarget, "relabel", null);
-                File.Delete(SharePath(fixture, reviewedSource));
-                PointArtifact(applied, appliedArchive);
-                PointArtifact(reviewed, reviewedTarget);
-                PortableStorage.CommitJob job = fixture.Storage.CreateCommitJob(fixture.SystemId, MoveRequest(fixture));
-                Assert(
-                    fixture.Storage.HandOffLeaseToCommitJob(fixture.SystemId, fixture.SystemId + "-session", job),
-                    "The page's lease is handed to the job."
-                );
-                PortableStorage.FailAfterStageForTests = "move-copy";
-                PortableStorage.CommitJobRunResult first = fixture.Storage.RunCommitJobOnce(
-                    fixture.SystemId,
-                    CommitJobOptions(CommitJobClock)
-                );
-                PortableStorage.CommitJobRunResult second = fixture.Storage.RunCommitJobOnce(
-                    fixture.SystemId,
-                    CommitJobOptions(CommitJobClock.AddHours(1))
-                );
-                var log = Decode(fixture.Storage.ReadAuditLogs(fixture.SystemId));
-                string[] actions = ((object[])log["recent"])
-                    .Select(entry => (string)((Dictionary<string, object>)entry)["action"])
-                    .ToArray();
-                string[] commits = actions.Where(action => action.StartsWith("COMMIT LOCAL WORKSPACE: ")).ToArray(),
-                    reviews = actions.Where(action => action.StartsWith("COMMIT FILE MOVE REVIEW: ")).ToArray();
-                Assert(
-                    first.Outcome == PortableStorage.CommitJobRunOutcome.Paused
-                        && second.Outcome == PortableStorage.CommitJobRunOutcome.Completed
-                        && File.Exists(SharePath(fixture, appliedArchive))
-                        && !File.Exists(SharePath(fixture, appliedSource))
-                        && ReadOnlyPaths(fixture).Contains(reviewedSource)
-                        && commits.Length == 1
-                        && reviews.Length == 1
-                        && Logged(fixture, "COMMIT FILE MOVES APPLIED: 1 (0 restored from the local copy)") == 1
-                        && Array.IndexOf(actions, reviews[0]) == Array.IndexOf(actions, commits[0]) - 1,
-                    "The job pauses on a failed copy, then applies the move and writes the COMMIT and move lines once: "
-                        + first.Outcome
-                        + " "
-                        + second.Outcome
-                        + " "
-                        + String.Join(" | ", actions.Take(6))
-                );
-            }
-        }
-        finally
-        {
-            PortableStorage.BackgroundCommitEnabledForTests = enabled;
+            Dictionary<string, object> applied = CommitDocument(fixture, "JobApplied"),
+                reviewed = CommitDocument(fixture, "JobReview");
+            string appliedSource = (string)applied["path"],
+                appliedArchive = ArchivePath(fixture, applied),
+                reviewedSource = (string)reviewed["path"],
+                reviewedTarget =
+                    "Organizations/GOV/GOV DoD Cyber Cert/Sample_JobRenamed_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf.zip";
+            Queue(fixture, appliedSource, appliedArchive, "archive", null);
+            Queue(fixture, reviewedSource, reviewedTarget, "relabel", null);
+            File.Delete(SharePath(fixture, reviewedSource));
+            PointArtifact(applied, appliedArchive);
+            PointArtifact(reviewed, reviewedTarget);
+            PortableStorage.CommitJob job = fixture.Storage.CreateCommitJob(fixture.SystemId, MoveRequest(fixture));
+            Assert(
+                fixture.Storage.HandOffLeaseToCommitJob(fixture.SystemId, fixture.SystemId + "-session", job),
+                "The page's lease is handed to the job."
+            );
+            PortableStorage.FailAfterStageForTests = "move-copy";
+            PortableStorage.CommitJobRunResult first = fixture.Storage.RunCommitJobOnce(
+                fixture.SystemId,
+                CommitJobOptions(CommitJobClock)
+            );
+            PortableStorage.CommitJobRunResult second = fixture.Storage.RunCommitJobOnce(
+                fixture.SystemId,
+                CommitJobOptions(CommitJobClock.AddHours(1))
+            );
+            var log = Decode(fixture.Storage.ReadAuditLogs(fixture.SystemId));
+            string[] actions = ((object[])log["recent"])
+                .Select(entry => (string)((Dictionary<string, object>)entry)["action"])
+                .ToArray();
+            string[] commits = actions.Where(action => action.StartsWith("COMMIT LOCAL WORKSPACE: ")).ToArray(),
+                reviews = actions.Where(action => action.StartsWith("COMMIT FILE MOVE REVIEW: ")).ToArray();
+            Assert(
+                first.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                    && second.Outcome == PortableStorage.CommitJobRunOutcome.Completed
+                    && File.Exists(SharePath(fixture, appliedArchive))
+                    && !File.Exists(SharePath(fixture, appliedSource))
+                    && ReadOnlyPaths(fixture).Contains(reviewedSource)
+                    && commits.Length == 1
+                    && reviews.Length == 1
+                    && Logged(fixture, "COMMIT FILE MOVES APPLIED: 1 (0 restored from the local copy)") == 1
+                    && Array.IndexOf(actions, reviews[0]) == Array.IndexOf(actions, commits[0]) - 1,
+                "The job pauses on a failed copy, then applies the move and writes the COMMIT and move lines once: "
+                    + first.Outcome
+                    + " "
+                    + second.Outcome
+                    + " "
+                    + String.Join(" | ", actions.Take(6))
+            );
         }
     }
 }

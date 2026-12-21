@@ -19,13 +19,33 @@ internal static partial class PortableStorageTests
             LauncherPolicy.CommitJobRefusal(true, system, systemId, action, method);
         Assert(
             LauncherPolicy.CommitJobRefusal(false, null, system, "commit-start", "POST")
-                == LauncherPolicy.BackgroundCommitOffMessage
+                == LauncherPolicy.CommitStartOffMessage
                 && LauncherPolicy.CommitJobRefusal(false, null, system, "commit-status", "GET")
                     == LauncherPolicy.BackgroundCommitOffMessage
                 && LauncherPolicy.CommitJobRefusal(false, null, system, "workspace-publish", "POST") == null
                 && LauncherPolicy.CommitJobRefusal(true, null, system, "commit-start", "POST") == null
                 && LauncherPolicy.CommitJobRefusal(true, null, null, "session-downgrade", "POST") == null,
             "With the switch off only the new routes are refused; with no job pending nothing is."
+        );
+        // The page commits in the foreground only after a commit-start answer that carries the refusal mark.
+        Assert(
+            LauncherPolicy.CommitStartOffMessage.StartsWith(
+                LauncherPolicy.CommitStartRefusedPrefix,
+                StringComparison.Ordinal
+            )
+                && LauncherPolicy.BackgroundCommitNotOfferedMessage.StartsWith(
+                    LauncherPolicy.CommitStartRefusedPrefix,
+                    StringComparison.Ordinal
+                )
+                && !LauncherPolicy.CommitInProgressMessage.StartsWith(
+                    LauncherPolicy.CommitStartRefusedPrefix,
+                    StringComparison.Ordinal
+                )
+                && !LauncherPolicy.BackgroundCommitOffMessage.StartsWith(
+                    LauncherPolicy.CommitStartRefusedPrefix,
+                    StringComparison.Ordinal
+                ),
+            "Only commit-start refusals carry the refusal mark; Commit in progress and the commit-status answer do not."
         );
         foreach (
             string blocked in new[]
@@ -164,7 +184,7 @@ internal static partial class PortableStorageTests
             storage.PublishWorkspace("e2e-system", Encoding.UTF8.GetBytes(CommitJobBody("first@example.test")));
 
             // Switched off: the routes refuse and workspace-status offers no background Commit.
-            PortableStorage.BackgroundCommitEnabledForTests = false;
+            PortableStorage.BackgroundCommitDisabledForTests = true;
             string offStart = send(
                     "POST",
                     "commit-start?session=e2e-session",
@@ -178,7 +198,7 @@ internal static partial class PortableStorageTests
                 );
             Assert(
                 offStart.StartsWith("HTTP/1.1 409", StringComparison.Ordinal)
-                    && offStart.Contains(LauncherPolicy.BackgroundCommitOffMessage)
+                    && ResponseBody(offStart) == LauncherPolicy.CommitStartOffMessage
                     && offStatus.StartsWith("HTTP/1.1 409", StringComparison.Ordinal)
                     && offWorkspace.Contains("\"backgroundCommit\":false")
                     && storage.LoadCommitJob("e2e-system").Status == PortableStorage.CommitJobLoadStatus.None
@@ -187,7 +207,8 @@ internal static partial class PortableStorageTests
                     + offStart
             );
 
-            PortableStorage.BackgroundCommitEnabledForTests = true;
+            PortableStorage.BackgroundCommitDisabledForTests = false;
+            RunCommitStartAnswers(context, storage, send, status);
             PortableStorage.BeforeCommitJobPublishForTests = system =>
             {
                 reached.Set();
@@ -383,12 +404,157 @@ internal static partial class PortableStorageTests
         }
         finally
         {
-            PortableStorage.BackgroundCommitEnabledForTests = false;
+            PortableStorage.BackgroundCommitDisabledForTests = false;
             PortableStorage.BeforeCommitJobPublishForTests = null;
             release.Set();
             if (!contextStopped)
                 context.StopE2E();
         }
+    }
+
+    private static string ResponseBody(string response)
+    {
+        return response.Substring(response.IndexOf("\r\n\r\n", StringComparison.Ordinal) + 4);
+    }
+
+    // commit-start's answers by what exists when it fails. Before any job: a refusal with the mark (409), so the page
+    // commits in the foreground. A saved job still pending: 409 Commit in progress, never a refusal. After the lease
+    // moved to the job: started, even when the job file could not be saved then, and the job runs to completion. A
+    // receipt that cannot be written after the job started does not turn the 202 into a failure.
+    private static void RunCommitStartAnswers(
+        TrackerContext context,
+        PortableStorage storage,
+        Func<string, string, byte[], string> send,
+        Func<string> status
+    )
+    {
+        string jobPath = storage.CommitJobPath("e2e-system");
+        File.WriteAllBytes(jobPath, new byte[] { 1, 2, 3, 4 });
+        string unreadable = send(
+            "POST",
+            "commit-start?session=e2e-session",
+            Encoding.UTF8.GetBytes(CommitJobBody("refused@example.test"))
+        );
+        Assert(
+            unreadable.StartsWith("HTTP/1.1 409", StringComparison.Ordinal)
+                && ResponseBody(unreadable)
+                    .StartsWith(LauncherPolicy.CommitStartRefusedPrefix, StringComparison.Ordinal)
+                && ResponseBody(unreadable).Contains("could not be read")
+                && storage.HoldsLease("e2e-system", "e2e-session")
+                && !(bool)TrackerMember(context, "CommitJobActive"),
+            "A saved job that cannot be read is refused with the mark before any job exists, and the page keeps its lease. "
+                + unreadable
+        );
+        File.Delete(jobPath);
+
+        PortableStorage.CommitJob pending = storage.CreateCommitJob(
+            "e2e-system",
+            Encoding.UTF8.GetBytes(CommitJobBody("pending@example.test"))
+        );
+        string pendingStart = send(
+            "POST",
+            "commit-start?session=e2e-session",
+            Encoding.UTF8.GetBytes(CommitJobBody("second@example.test"))
+        );
+        Assert(
+            pendingStart.StartsWith("HTTP/1.1 409", StringComparison.Ordinal)
+                && ResponseBody(pendingStart).StartsWith("Commit in progress", StringComparison.Ordinal)
+                && storage.LoadCommitJob("e2e-system").Job.JobId == pending.JobId
+                && storage.HoldsLease("e2e-system", "e2e-session"),
+            "A saved job still pending answers 409 Commit in progress, not a refusal or a plain 400. " + pendingStart
+        );
+        storage.DeleteCommitJob("e2e-system");
+
+        // The job file is locked while the lease moves: the hand-off still answers true, and the job is started.
+        PortableStorage.CommitJob unsaved = storage.CreateCommitJob(
+            "e2e-system",
+            Encoding.UTF8.GetBytes(CommitJobBody("handoff@example.test"))
+        );
+        bool handedOff;
+        using (new FileStream(jobPath, FileMode.Open, FileAccess.Read, FileShare.None))
+            handedOff = storage.HandOffLeaseToCommitJob("e2e-system", "e2e-session", unsaved);
+        Assert(
+            handedOff
+                && storage.HoldsLease("e2e-system", unsaved.JobId)
+                && !storage.HoldsLease("e2e-system", "e2e-session")
+                && storage.LoadCommitJob("e2e-system").Job.Phase == "accepted",
+            "Once the fence names the job the hand-off answers true even though the job file was not saved."
+        );
+        var runner = (CommitJobRunner)TrackerMember(context, "CommitJobs");
+        Assert(
+            runner.Start("e2e-system", unsaved.JobId, unsaved.MappedPath, false, "e2e-session"),
+            "The job whose file kept phase accepted starts."
+        );
+        Dictionary<string, object> done = WaitForCommitJob(status, "completed");
+        Assert(
+            Convert.ToString(done["jobId"]) == unsaved.JobId
+                && storage.ReadManifest("e2e-system").Contains("handoff@example.test")
+                && storage.LoadCommitJob("e2e-system").Status == PortableStorage.CommitJobLoadStatus.None
+                && storage.HoldsLease("e2e-system", "e2e-session"),
+            "It moves to lease from the held lease, publishes and hands Full Access back. " + Json.Serialize(done)
+        );
+
+        // The fence is rewritten to name the job, then the lock-file write fails: no marked refusal (the page would
+        // commit in the foreground against a fence that no longer names it); the job keeps the lease and runs.
+        PortableStorage.HandOffAfterFenceForTest = () =>
+        {
+            throw new IOException("Synthetic lock-file write failure after the fence write.");
+        };
+        string afterFence;
+        try
+        {
+            afterFence = send(
+                "POST",
+                "commit-start?session=e2e-session&keep=1",
+                Encoding.UTF8.GetBytes(CommitJobBody("fence@example.test"))
+            );
+        }
+        finally
+        {
+            PortableStorage.HandOffAfterFenceForTest = null;
+        }
+        Assert(
+            afterFence.StartsWith("HTTP/1.1 202", StringComparison.Ordinal)
+                && !ResponseBody(afterFence).Contains(LauncherPolicy.CommitStartRefusedPrefix),
+            "A hand-off that failed after the fence named the job is not a marked refusal. " + afterFence
+        );
+        Dictionary<string, object> fenced = WaitForCommitJob(status, "completed");
+        Assert(
+            storage.ReadManifest("e2e-system").Contains("fence@example.test")
+                && storage.HoldsLease("e2e-system", "e2e-session"),
+            "The job the fence names publishes and hands Full Access back. " + Json.Serialize(fenced)
+        );
+
+        // After the job started: a receipt or recovery write that fails is logged, not thrown, for commit-start only.
+        TrackerMember(
+            context,
+            "RecordStorageSuccess",
+            "e2e-system",
+            "commit-start",
+            "op-receipt",
+            "not-a-hash",
+            "{}",
+            null
+        );
+        bool otherThrew = false;
+        try
+        {
+            TrackerMember(
+                context,
+                "RecordStorageSuccess",
+                "e2e-system",
+                "workspace-publish",
+                "op-receipt",
+                "not-a-hash",
+                "{}",
+                null
+            );
+        }
+        catch (TargetInvocationException)
+        {
+            otherThrew = true;
+        }
+        Assert(otherThrew, "Another action's receipt failure still fails the request.");
     }
 
     private static void RunCommitJobTrayText()

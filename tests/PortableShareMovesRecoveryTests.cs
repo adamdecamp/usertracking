@@ -676,76 +676,67 @@ internal static partial class PortableStorageTests
     // once. Covers a cancelled, a healed and a retire-pending move.
     private static void RunShareMoveJobResult(string parent)
     {
-        bool enabled = PortableStorage.BackgroundCommitEnabledForTests;
-        PortableStorage.BackgroundCommitEnabledForTests = true;
         MoveFixture fixture = NewMoveFixture(parent, "share-move-job-result");
-        try
+        using (fixture.Storage)
         {
-            using (fixture.Storage)
+            Dictionary<string, object> cancelled = CommitDocument(fixture, "JobCancelled"),
+                healed = CommitDocument(fixture, "JobHealed"),
+                pinned = CommitDocument(fixture, "JobPinned");
+            string cancelledSource = (string)cancelled["path"],
+                healedSource = (string)healed["path"],
+                pinnedSource = (string)pinned["path"];
+            foreach (Dictionary<string, object> artifact in new[] { cancelled, healed, pinned })
+                Queue(fixture, (string)artifact["path"], ArchivePath(fixture, artifact), "archive", null);
+            PointArtifact(healed, ArchivePath(fixture, healed));
+            PointArtifact(pinned, ArchivePath(fixture, pinned));
+            File.WriteAllBytes(SharePath(fixture, healedSource), TaggedPdf("changed before the job"));
+            PortableStorage.CommitJob job = fixture.Storage.CreateCommitJob(fixture.SystemId, MoveRequest(fixture));
+            Assert(
+                fixture.Storage.HandOffLeaseToCommitJob(fixture.SystemId, fixture.SystemId + "-session", job),
+                "The page's lease is handed to the job."
+            );
+            PortableStorage.CommitJobRunResult first;
+            PortableStorage.BeforeCommitJobAuditForTests = id =>
             {
-                Dictionary<string, object> cancelled = CommitDocument(fixture, "JobCancelled"),
-                    healed = CommitDocument(fixture, "JobHealed"),
-                    pinned = CommitDocument(fixture, "JobPinned");
-                string cancelledSource = (string)cancelled["path"],
-                    healedSource = (string)healed["path"],
-                    pinnedSource = (string)pinned["path"];
-                foreach (Dictionary<string, object> artifact in new[] { cancelled, healed, pinned })
-                    Queue(fixture, (string)artifact["path"], ArchivePath(fixture, artifact), "archive", null);
-                PointArtifact(healed, ArchivePath(fixture, healed));
-                PointArtifact(pinned, ArchivePath(fixture, pinned));
-                File.WriteAllBytes(SharePath(fixture, healedSource), TaggedPdf("changed before the job"));
-                PortableStorage.CommitJob job = fixture.Storage.CreateCommitJob(fixture.SystemId, MoveRequest(fixture));
-                Assert(
-                    fixture.Storage.HandOffLeaseToCommitJob(fixture.SystemId, fixture.SystemId + "-session", job),
-                    "The page's lease is handed to the job."
-                );
-                PortableStorage.CommitJobRunResult first;
-                PortableStorage.BeforeCommitJobAuditForTests = id =>
-                {
-                    throw new IOException("Stopped before the audit line.");
-                };
-                try
-                {
-                    using (Pin(fixture, pinnedSource))
-                        first = fixture.Storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock));
-                }
-                finally
-                {
-                    PortableStorage.BeforeCommitJobAuditForTests = null;
-                }
-                PortableStorage.CommitJob saved = fixture.Storage.LoadCommitJob(fixture.SystemId).Job;
-                Assert(
-                    first.Outcome == PortableStorage.CommitJobRunOutcome.Paused
-                        && saved.ManifestCommitted
-                        && !saved.AuditRecorded
-                        && Logged(fixture, "COMMIT ") == 0
-                        && File.Exists(MoveAuditFile(fixture)),
-                    "The move lines wait in the local copy between the publish and the audit: " + first.Message
-                );
-
-                PortableStorage.CommitJobRunResult second = fixture.Storage.RunCommitJobOnce(
-                    fixture.SystemId,
-                    CommitJobOptions(CommitJobClock.AddHours(1))
-                );
-                string[] actions = ((object[])Decode(fixture.Storage.ReadAuditLogs(fixture.SystemId))["recent"])
-                    .Select(entry => (string)((Dictionary<string, object>)entry)["action"])
-                    .ToArray();
-                Func<string, int> written = text => actions.Count(action => action.StartsWith(text));
-                Assert(
-                    second.Outcome == PortableStorage.CommitJobRunOutcome.Completed
-                        && written("COMMIT LOCAL WORKSPACE: ") == 1
-                        && written("COMMIT FILE MOVES APPLIED: 2 (1 restored from the local copy)") == 1
-                        && written("COMMIT FILE MOVE CANCELLED: records still name " + cancelledSource) == 1
-                        && written("COMMIT FILE MOVE RETIRE: " + healedSource) == 1
-                        && written("COMMIT FILE MOVE RETIRE: " + pinnedSource) == 1,
-                    "The next run writes the COMMIT line and each move line once: "
-                        + String.Join(" | ", actions.Take(6))
-                );
+                throw new IOException("Stopped before the audit line.");
+            };
+            try
+            {
+                using (Pin(fixture, pinnedSource))
+                    first = fixture.Storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock));
             }
-        }
-        finally
-        {
-            PortableStorage.BackgroundCommitEnabledForTests = enabled;
+            finally
+            {
+                PortableStorage.BeforeCommitJobAuditForTests = null;
+            }
+            PortableStorage.CommitJob saved = fixture.Storage.LoadCommitJob(fixture.SystemId).Job;
+            Assert(
+                first.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                    && saved.ManifestCommitted
+                    && !saved.AuditRecorded
+                    && Logged(fixture, "COMMIT ") == 0
+                    && File.Exists(MoveAuditFile(fixture)),
+                "The move lines wait in the local copy between the publish and the audit: " + first.Message
+            );
+
+            PortableStorage.CommitJobRunResult second = fixture.Storage.RunCommitJobOnce(
+                fixture.SystemId,
+                CommitJobOptions(CommitJobClock.AddHours(1))
+            );
+            string[] actions = ((object[])Decode(fixture.Storage.ReadAuditLogs(fixture.SystemId))["recent"])
+                .Select(entry => (string)((Dictionary<string, object>)entry)["action"])
+                .ToArray();
+            Func<string, int> written = text => actions.Count(action => action.StartsWith(text));
+            Assert(
+                second.Outcome == PortableStorage.CommitJobRunOutcome.Completed
+                    && written("COMMIT LOCAL WORKSPACE: ") == 1
+                    && written("COMMIT FILE MOVES APPLIED: 2 (1 restored from the local copy)") == 1
+                    && written("COMMIT FILE MOVE CANCELLED: records still name " + cancelledSource) == 1
+                    && written("COMMIT FILE MOVE RETIRE: " + healedSource) == 1
+                    && written("COMMIT FILE MOVE RETIRE: " + pinnedSource) == 1,
+                "The next run writes the COMMIT line and each move line once: "
+                    + String.Join(" | ", actions.Take(6))
+            );
         }
     }
 }

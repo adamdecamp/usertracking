@@ -17,7 +17,7 @@ test('publication is skipped only when the records are saved, nothing is unpubli
     /const nothingToPublish=status\.dirty===undefined\|\|status\.metadataCurrent===undefined\?status\.noChanges:committedStateHashes\.current\.get\(systemId\)===stateHash&&!status\.dirty&&status\.metadataCurrent&&!status\.evidenceWorkPending&&!status\.pendingFileCount&&!status\.moveAuditPending;/
   );
   assert.ok(
-    publish.indexOf('if(nothingToPublish){') < publish.indexOf("'workspace-publish'"),
+    publish.indexOf('if(nothingToPublish){') < publish.indexOf('startCommit('),
     'the check comes before any publication'
   );
 });

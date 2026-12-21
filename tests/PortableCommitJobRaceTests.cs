@@ -46,36 +46,28 @@ internal static partial class PortableStorageTests
             File.WriteAllBytes(journal, journalBytes);
             string organizations = Path.Combine(fixture.Shared, "Organizations");
             bool organizationsExisted = Directory.Exists(organizations);
-            PortableStorage.BackgroundCommitEnabledForTests = true;
             string[] touches;
-            try
+            using (var restarted = new PortableStorage("DOMAIN\\" + fixture.SystemId, fixture.Cache))
             {
-                using (var restarted = new PortableStorage("DOMAIN\\" + fixture.SystemId, fixture.Cache))
+                var runner = new CommitJobRunner(restarted);
+                ShareTouchProbe.Start();
+                try
                 {
-                    var runner = new CommitJobRunner(restarted);
-                    ShareTouchProbe.Start();
-                    try
-                    {
-                        Assert(runner.ResumeAtStartup(), "The launcher finds the paused job and resumes it.");
-                        DateTime deadline = DateTime.UtcNow.AddSeconds(60);
-                        while (runner.Active && DateTime.UtcNow < deadline)
-                            Thread.Sleep(50);
-                    }
-                    finally
-                    {
-                        touches = ShareTouchProbe.Stop(fixture.Shared);
-                    }
-                    var answer =
-                        (Dictionary<string, object>)Json.DeserializeObject(runner.StatusJson(fixture.SystemId));
-                    Assert(
-                        !runner.Active && Convert.ToString(answer["outcome"]) == "stopped",
-                        "A job whose fence names another operator stops. " + Json.Serialize(answer)
-                    );
+                    Assert(runner.ResumeAtStartup(), "The launcher finds the paused job and resumes it.");
+                    DateTime deadline = DateTime.UtcNow.AddSeconds(60);
+                    while (runner.Active && DateTime.UtcNow < deadline)
+                        Thread.Sleep(50);
                 }
-            }
-            finally
-            {
-                PortableStorage.BackgroundCommitEnabledForTests = false;
+                finally
+                {
+                    touches = ShareTouchProbe.Stop(fixture.Shared);
+                }
+                var answer =
+                    (Dictionary<string, object>)Json.DeserializeObject(runner.StatusJson(fixture.SystemId));
+                Assert(
+                    !runner.Active && Convert.ToString(answer["outcome"]) == "stopped",
+                    "A job whose fence names another operator stops. " + Json.Serialize(answer)
+                );
             }
             string[] writes = touches
                 .Where(item =>
@@ -132,7 +124,6 @@ internal static partial class PortableStorageTests
         {
             var storage = (PortableStorage)TrackerMember(context, "storage");
             storage.PublishWorkspace("e2e-system", Encoding.UTF8.GetBytes(CommitJobBody("first@example.test")));
-            PortableStorage.BackgroundCommitEnabledForTests = true;
             var runner = (CommitJobRunner)TrackerMember(context, "CommitJobs");
             // The runner waits before its first run, as if the downgrade took the queue slot first.
             runner.Options = () =>
@@ -209,7 +200,6 @@ internal static partial class PortableStorageTests
         }
         finally
         {
-            PortableStorage.BackgroundCommitEnabledForTests = false;
             hold.Set();
             context.StopE2E();
         }

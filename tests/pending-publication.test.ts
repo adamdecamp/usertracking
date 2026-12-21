@@ -159,10 +159,7 @@ test('a lease refused by the marker decodes and is explained with the pending Co
     session,
     /export async function acquireLease\(root:StorageRoot,sessionId:string\):Promise<LeaseAcquireResponse>\{if\(isPortableRoot\(root\)\)\{[^]*?reportStaleTakeOver\(result\);return result\}const current=/
   );
-  assert.match(
-    pageOnly,
-    /const mappedLease=readOnly\?\{acquired:true\}:await acquireLease\(h,sessionId\)/
-  );
+  assert.match(pageOnly, /const mappedLease=readOnly\?\{acquired:true\}:await acquireLease\(h,sessionId\)/);
   assert.doesNotMatch(layer, /staleTakeOverNotice|notify\(/);
   assert.match(
     markerNotice,
@@ -279,7 +276,7 @@ test('with the version gate closed, workspace-status does not offer background C
     backgroundCommit: false
   });
   assert.equal(closed.backgroundCommit, false);
-  assert.match(page, /if\(background&&status\.backgroundCommit===true\)return commitInBackground\(/);
+  assert.match(page, /background:status\.backgroundCommit===true\?background:undefined,/);
   // Offline Files (BG-6) is read from its last answer only.
   assert.match(
     status,
@@ -287,7 +284,7 @@ test('with the version gate closed, workspace-status does not offer background C
   );
   assert.match(
     tray,
-    /if \(!storage\.BackgroundCommitOffered\(systemId\)\) throw new InvalidOperationException\(LauncherPolicy\.BackgroundCommitNotOfferedMessage\);/
+    /if \(!storage\.BackgroundCommitOffered\(systemId\)\) throw new CommitStartConflictException\(LauncherPolicy\.BackgroundCommitNotOfferedMessage\);/
   );
   // The marker-aware release is fixed (the first build with the marker check); the current version only has to be at
   // or after it, which PortableCommitJobMarkerTests.cs checks, so a version bump does not move the gate.
@@ -326,7 +323,7 @@ test('the marker is written after S1, kept by a heartbeat, and cleared at S5 and
   );
   // Readers never block the owner's rewrite or delete.
   assert.match(marker, /FileMode\.Open, FileAccess\.Read, FileShare\.ReadWrite \| FileShare\.Delete,/);
-  assert.match(worker, /private const bool BackgroundCommitReleased = false;/);
+  assert.match(worker, /private const bool BackgroundCommitReleased = true;/);
   assert.match(marker, /PendingPublicationFilename = "tracker-pending-publication\.json"/);
   assert.match(marker, /PendingPublicationHeartbeat = TimeSpan\.FromMinutes\(5\)/);
   assert.match(marker, /PendingPublicationStaleAfter = TimeSpan\.FromDays\(7\)/);
