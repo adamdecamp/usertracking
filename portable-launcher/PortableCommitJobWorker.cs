@@ -33,10 +33,10 @@ internal sealed partial class PortableStorage
 
     // The switch for background Commit (BG-3). It is on. workspace-status offers background Commit only for a system
     // whose records file passes the version gate (D9, BackgroundCommitOffered in PortableCommitJobMarker.cs) and whose
-    // folder is not served from the Offline Files cache; Commit Session and Log Off then hand the Commit to the job, and
-    // everywhere else the page commits in the foreground as before. Set to false, it turns background Commit off again:
-    // workspace-status reports backgroundCommit false, commit-start and commit-status are refused, and a launcher start
-    // deletes the startup entry (PortableCommitJobStartup.cs).
+    // folder is not served from the Offline Files cache; Commit Session and Log Off then hand the Commit to the job,
+    // and everywhere else the page commits in the foreground as before. Set to false, it turns background Commit off
+    // again: workspace-status reports backgroundCommit false, commit-start and commit-status are refused, and a
+    // launcher start deletes the startup entry (PortableCommitJobStartup.cs).
     private const bool BackgroundCommitReleased = true;
 
     // Tests only: runs the switched-off paths with the switch on.

@@ -96,7 +96,9 @@ internal static partial class PortableStorageTests
                 string lockPath = Path.Combine(fixture.Shared, "tracker-exclusive-session.lock");
                 byte[] lockBefore = File.ReadAllBytes(lockPath);
                 long generation = Convert.ToInt64(CommitJobFence(fixture)["generation"]);
-                using (var mapping = new PortableStorage("DOMAIN\\mapper", Path.Combine(parent, "marker-mapper", "m.json")))
+                using (
+                    var mapping = new PortableStorage("DOMAIN\\mapper", Path.Combine(parent, "marker-mapper", "m.json"))
+                )
                 {
                     Assert(
                         !mapping.MapForFullSession(fixture.SystemId, fixture.Shared, "mapper-session")
@@ -138,7 +140,8 @@ internal static partial class PortableStorageTests
                         "A refused acquire writes neither the lock file nor the fence."
                     );
                     var status =
-                        (Dictionary<string, object>)Json.DeserializeObject(other.PendingPublicationJson(fixture.SystemId));
+                        (Dictionary<string, object>)
+                            Json.DeserializeObject(other.PendingPublicationJson(fixture.SystemId));
                     Assert(
                         Convert.ToString(status["state"]) == "present"
                             && Convert.ToString(((Dictionary<string, object>)status["pendingPublication"])["jobId"])
