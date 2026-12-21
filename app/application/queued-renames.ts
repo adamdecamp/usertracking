@@ -4,11 +4,12 @@ import {atCommitCheck, atCommitSuffix, retargetArtifactPaths, retargetInSystem} 
 
 /**
  * The Document Renamer's renames of committed PDFs that the launcher left for the next Commit (queued). The launcher
- * queues a rename only for a PDF the records name; a loose PDF no record names is renamed at once and never comes here.
- * Commit applies a queued rename only while a record names the new path, so it is kept only once the records follow
- * it. One whose records could not be saved, or one of a PDF the records no longer name (dropped since the last Commit,
- * whose records on the system folder still name it), is undone at once (renamed back on the launcher), so the PDF keeps
- * its name and no audit line or message says it was renamed.
+ * queues a rename for a PDF the records name, and also when this computer cannot read its records (the working records,
+ * or its copy of the last Commit's records), so it never moves a recorded file early; a loose PDF no record names is
+ * otherwise renamed at once and never comes here. Commit applies a queued rename only while a record names the new
+ * path, so it is kept only once the records follow it. One whose records could not be saved, or one the current records
+ * do not name (dropped since the last Commit, or queued while the records could not be read), is undone at once
+ * (renamed back on the launcher), so the PDF keeps its name and no audit line or message says it was renamed.
  */
 export type QueuedRename = {from: string; to: string; cancelled?: boolean | undefined};
 
@@ -71,7 +72,7 @@ export async function settleQueuedRenames<T extends QueuedRename>(
     }
     const reason =
       recordsError === undefined
-        ? 'the records no longer name this PDF, so Commit Session could not apply the rename'
+        ? 'the current records do not name this PDF, so Commit Session could not apply the rename'
         : `the records could not be pointed at the new name (${recordsError})`;
     try {
       await undo(move);

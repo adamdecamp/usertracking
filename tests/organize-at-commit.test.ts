@@ -293,7 +293,7 @@ test('the Document Renamer keeps only queued renames the records follow, and und
   assert.match(settled.dropped[0]!.audit, /^ERROR: Document Renamer did not rename G\/loose\.pdf\./);
   assert.match(
     settled.dropped[0]!.audit,
-    /the records no longer name this PDF, so Commit Session could not apply the rename; the PDF keeps its name/
+    /the current records do not name this PDF, so Commit Session could not apply the rename; the PDF keeps its name/
   );
   assert.doesNotMatch(settled.dropped[0]!.audit, /no record names/);
   assert.doesNotMatch(settled.dropped[0]!.audit, /renamed to/);
