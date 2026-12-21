@@ -49,6 +49,8 @@ import {
   PortableRequestTimeoutError,
   SessionLeaseLostError,
   portableArchiveAction,
+  portableNormalizeAction,
+  portableOrganizeAction,
   portableRelabelAction
 } from './portable-request-utils';
 import {readSaarFileCore, type SaarReadResult} from './application/saar-reader';
@@ -646,8 +648,8 @@ export async function browserPermanentSaarArchiveDirectory(root: FileSystemDirec
 let fullRescanRunOpen = false;
 /**
  * page.tsx opens a Full Rescan run for its scan and for the Clean Up and Apply that follow it. Inside a run the
- * launcher still archives a system-folder file at once, because the run lists the system folder again; outside a
- * run it queues the move for the next Commit.
+ * launcher still archives, relabels, organizes and renames a system-folder file at once, because the run lists the
+ * system folder again; outside a run it queues the move for the next Commit.
  */
 export function setFullRescanRun(open: boolean) {
   fullRescanRunOpen = open;
@@ -1447,11 +1449,9 @@ export async function organizeEvidence(
 ): Promise<EvidenceRenameResult> {
   await requireActiveLease(root);
   if (isPortableRoot(root)) {
-    const response = await portableRequest(
-        root,
-        `organize?path=${encodeURIComponent(candidate.path)}&folder=${encodeURIComponent(folder)}`,
-        {method: 'POST'}
-      ),
+    const response = await portableRequest(root, portableOrganizeAction(candidate.path, folder, fullRescanRunOpen), {
+        method: 'POST'
+      }),
       result = await decodeJsonResponse(
         response,
         'Evidence organization',
@@ -1523,11 +1523,9 @@ export async function normalizeEvidenceDate(
   const slash = candidate.path.lastIndexOf('/'),
     targetPath = `${slash >= 0 ? candidate.path.slice(0, slash + 1) : ''}${target}`;
   if (isPortableRoot(root)) {
-    const response = await portableRequest(
-        root,
-        `normalize-date?path=${encodeURIComponent(candidate.path)}&filename=${encodeURIComponent(target)}`,
-        {method: 'POST'}
-      ),
+    const response = await portableRequest(root, portableNormalizeAction(candidate.path, target, fullRescanRunOpen), {
+        method: 'POST'
+      }),
       result = await decodeJsonResponse(
         response,
         'Evidence filename normalization',
@@ -1608,7 +1606,13 @@ export async function organizeEvidenceBatch(
   const response = await portableRequest(root, 'organize-batch', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(moves.map(move => ({path: move.candidate.path, folder: move.folder}))),
+    body: JSON.stringify(
+      moves.map(move => ({
+        path: move.candidate.path,
+        folder: move.folder,
+        ...(fullRescanRunOpen ? {fullRescanRun: true} : {})
+      }))
+    ),
     signal
   });
   return evidenceMoveOutcomes(
@@ -1642,7 +1646,13 @@ export async function normalizeEvidenceDateBatch(
     const response = await portableRequest(root, 'normalize-batch', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(valid.map(item => ({path: item.rename.candidate.path, filename: item.target}))),
+      body: JSON.stringify(
+        valid.map(item => ({
+          path: item.rename.candidate.path,
+          filename: item.target,
+          ...(fullRescanRunOpen ? {fullRescanRun: true} : {})
+        }))
+      ),
       signal
     });
     sent = evidenceMoveOutcomes(

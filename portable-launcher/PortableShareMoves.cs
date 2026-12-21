@@ -4,12 +4,13 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 
-// The move ledger (local-first PR 8a). Moving a committed Document from P to Q changes only the local evidence map: the
-// entry is rekeyed to Q, P stays in shareSource (and in aliases) until a Commit applies the move, and nothing on the
-// system folder changes. Read routes see the logical state: Q reads the verified local copy, or the system-folder file
-// still at P. Commit applies the moves (PortableShareMovesCommit.cs, PortableShareMovesStage.cs and
-// PortableShareMovesRetire.cs). New moves are queued by the Archive route (PortableShareMovesArchive.cs), the relabel route
-// (PortableShareMovesRelabel.cs) and Try Again on a move left for review. A Full Rescan is refused while moves wait.
+// The move ledger (local-first PR 8a). Moving a committed Document from P to Q changes only the local evidence map:
+// the entry is rekeyed to Q, P stays in shareSource (and in aliases) until a Commit applies the move, and nothing on
+// the system folder changes. Read routes see the logical state: Q reads the verified local copy, or the system-folder
+// file still at P. Commit applies the moves (PortableShareMovesCommit.cs, PortableShareMovesStage.cs and
+// PortableShareMovesRetire.cs). New moves are queued by the Archive route (PortableShareMovesArchive.cs), the relabel
+// route (PortableShareMovesRelabel.cs), the organize and normalize routes (PortableShareMovesOrganize.cs) and Try
+// Again on a move left for review. A Full Rescan is refused while moves wait.
 internal sealed partial class PortableStorage
 {
     private static readonly string[] ShareMoveActions = { "archive", "relabel", "organize", "rename", "restore-saar" };

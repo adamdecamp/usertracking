@@ -5977,11 +5977,16 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
-    public string OrganizeEvidence(string systemId, string relative, string folder)
+    public string OrganizeEvidence(string systemId, string relative, string folder, bool fullRescanRun = false)
     {
         lock (RootLock(systemId))
         {
             string waitingMove = OrganizeWaitingShareMove(systemId, relative, folder);
+            if (waitingMove != null)
+                return waitingMove;
+            // Outside a Full Rescan run, a file on the system folder is organized at Commit
+            // (PortableShareMovesOrganize.cs).
+            waitingMove = fullRescanRun ? null : QueueCommittedOrganize(systemId, relative, folder);
             if (waitingMove != null)
                 return waitingMove;
             string root,
@@ -6024,7 +6029,7 @@ internal sealed partial class PortableStorage : IDisposable
                     .Replace(Path.DirectorySeparatorChar, '/'),
                 previous = local ? LocalPublicEvidencePath(systemId, source) : relative;
             string destination = Path.Combine(directory, Path.GetFileName(source));
-            bool ledgerHoldsName = LedgerHoldsLocalName(systemId, local, canonical);
+            bool ledgerHoldsName = LocalNameTaken(systemId, local, canonical, previous);
             if (String.Equals(source, destination, StringComparison.OrdinalIgnoreCase) && !ledgerHoldsName)
             {
                 if (local)
@@ -6092,11 +6097,23 @@ internal sealed partial class PortableStorage : IDisposable
         }
     }
 
-    public string NormalizeEvidenceFilename(string systemId, string relative, string filename)
+    public string NormalizeEvidenceFilename(
+        string systemId,
+        string relative,
+        string filename,
+        bool fullRescanRun = false
+    )
     {
         lock (RootLock(systemId))
         {
-            RefuseWaitingShareMove(systemId, relative);
+            string waitingMove = RenameWaitingShareMove(systemId, relative, filename);
+            if (waitingMove != null)
+                return waitingMove;
+            // Outside a Full Rescan run, a file on the system folder is renamed at Commit
+            // (PortableShareMovesOrganize.cs).
+            waitingMove = fullRescanRun ? null : QueueCommittedRename(systemId, relative, filename);
+            if (waitingMove != null)
+                return waitingMove;
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
             RecoverTransactions(root);
@@ -6135,7 +6152,7 @@ internal sealed partial class PortableStorage : IDisposable
                         { "alreadyCompleted", true },
                     }
                 );
-            if (File.Exists(destination) || LedgerHoldsLocalName(systemId, local, canonical))
+            if (File.Exists(destination) || LocalNameTaken(systemId, local, canonical, previous))
                 return json.Serialize(
                     new Dictionary<string, object>
                     {
@@ -6287,7 +6304,7 @@ internal sealed partial class PortableStorage : IDisposable
                         { "alreadyCompleted", true },
                     }
                 );
-            if (File.Exists(destination) || LedgerHoldsLocalName(systemId, local, destinationRelative))
+            if (File.Exists(destination) || LocalNameTaken(systemId, local, destinationRelative, sourceRelative))
                 return json.Serialize(
                     new Dictionary<string, object>
                     {

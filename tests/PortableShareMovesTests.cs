@@ -264,10 +264,13 @@ internal static partial class PortableStorageTests
                 "The local status reports the waiting move as evidence work."
             );
 
-            // Routes that cannot queue a move yet refuse a file whose move waits, on Q and on P, and change nothing. A
-            // relabel of a waiting archive is chained instead (PortableShareMovesArchiveCasesTests.cs).
+            // Rework cannot queue a move yet and refuses a file whose move waits, on Q and on P; Normalize refuses
+            // the archived name as it refuses any archived file. Neither changes anything. A relabel of a waiting
+            // archive is chained instead (PortableShareMovesArchiveCasesTests.cs).
             const string waitingRefusal =
-                "InvalidDataException: This file moves at the next Commit. Commit first, then change it again.";
+                    "InvalidDataException: This file moves at the next Commit. Commit first, then change it again.",
+                archivedRefusal =
+                    "InvalidDataException: Only active evidence or REWORK-marked evidence can be normalized.";
             string otherName = "Sample_Pat_Other_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf.zip",
                 entryBefore = Json.Serialize(MoveLedgerMap(storage, systemId)[archived]);
             string[] waitingRefusals = new[] { archived, source }
@@ -280,10 +283,13 @@ internal static partial class PortableStorageTests
                 )
                 .ToArray();
             Assert(
-                waitingRefusals.All(message => message == waitingRefusal)
+                waitingRefusals.Where((message, index) => index % 2 == 0).All(message => message == archivedRefusal)
+                    && waitingRefusals
+                        .Where((message, index) => index % 2 == 1)
+                        .All(message => message == waitingRefusal)
                     && File.ReadAllBytes(sharedSource).SequenceEqual(committed)
                     && Json.Serialize(MoveLedgerMap(storage, systemId)[archived]) == entryBefore,
-                "Normalize and Rework refuse a file whose move waits: " + String.Join(" | ", waitingRefusals)
+                "Normalize refuses the archived name and Rework refuses a file whose move waits: " + String.Join(" | ", waitingRefusals)
             );
 
             // A Full Rescan is refused when a run starts; locations?full=1 inside a run is not.

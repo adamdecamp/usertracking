@@ -127,6 +127,19 @@ export function portableRelabelAction(
   return `relabel-user-evidence?path=${encodeURIComponent(path)}&organization=${encodeURIComponent(organization)}&kind=${encodeURIComponent(kind)}&filename=${encodeURIComponent(filename)}&sha256=${encodeURIComponent(sha256)}${fullRescanRun ? '&fullRescan=1' : ''}`;
 }
 
+/**
+ * Organize (into a document-type folder) and Normalize (rename in place, also clearing a REWORK marker) of one file.
+ * Outside a Full Rescan run the launcher queues the move of a committed file for the next Commit; fullRescanRun asks for
+ * the immediate move a Full Rescan run still makes.
+ */
+export function portableOrganizeAction(path: string, folder: string, fullRescanRun = false) {
+  return `organize?path=${encodeURIComponent(path)}&folder=${encodeURIComponent(folder)}${fullRescanRun ? '&fullRescan=1' : ''}`;
+}
+
+export function portableNormalizeAction(path: string, filename: string, fullRescanRun = false) {
+  return `normalize-date?path=${encodeURIComponent(path)}&filename=${encodeURIComponent(filename)}${fullRescanRun ? '&fullRescan=1' : ''}`;
+}
+
 export function portableErrorMessage(serverMessage: string, operationId: string) {
   const message = serverMessage.trim() || 'The Windows storage service request failed.';
   return /(?:^|\s)Operation ID:/i.test(message) ? message : `${message} Operation ID: ${operationId}.`;

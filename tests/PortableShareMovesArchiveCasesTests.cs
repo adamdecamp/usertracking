@@ -210,15 +210,19 @@ internal static partial class PortableStorageTests
             string organizedSource = (string)organized["path"],
                 organizedTarget = "Organizations/GOV/GOV SAAR/" + Path.GetFileName(organizedSource);
             Queue(fixture, organizedSource, organizedTarget, "organize", null);
-            failure = RefusalMessage(() =>
+            // Since PR 8e a relabel of a file whose organize waits chains onto it (PortableShareMovesOrganizeTests.cs).
+            string chainedTarget = "Organizations/GOV/GOV DoD Cyber Cert/" + renamed;
+            relabeled = Decode(
                 fixture.Storage.RelabelUserEvidence(fixture.SystemId, organizedTarget, "GOV", "DoD Cyber Cert", renamed)
             );
+            map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
             Assert(
-                failure
-                    == "InvalidDataException: This file moves at the next Commit. Commit first, then change it again."
-                    && (string)MoveLedgerMap(fixture.Storage, fixture.SystemId)[organizedTarget]["shareMoveAction"]
-                        == "organize",
-                "A relabel of a file whose organize waits is refused: " + failure
+                Equals(relabeled["queued"], true)
+                    && (string)relabeled["path"] == chainedTarget
+                    && !map.ContainsKey(organizedTarget)
+                    && (string)map[chainedTarget]["shareSource"] == organizedSource
+                    && (string)map[chainedTarget]["shareMoveAction"] == "relabel",
+                "A relabel of a file whose organize waits is chained in the ledger: " + Json.Serialize(relabeled)
             );
         }
     }
