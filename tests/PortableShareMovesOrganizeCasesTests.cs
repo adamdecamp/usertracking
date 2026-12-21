@@ -192,10 +192,10 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // System-folder files no record names (the loose PDFs the Document Renamer lists) still move at once outside a Full
-    // Rescan run, as before PR 8e, until PR 9: Commit applies a move only while a record names it. A rename (single and
-    // batched, as Sync sends it), a REWORK marker cleared and an organize each move the file now, with nothing queued
-    // and nothing left for the next Commit.
+    // System-folder files no record names (such as most loose PDFs the Document Renamer lists) still move at once
+    // outside a Full Rescan run, as before PR 8e, until PR 9: Commit applies a move only while a record names it. A
+    // rename (single and batched, as Sync sends it), a REWORK marker cleared and an organize each move the file now,
+    // with nothing queued and nothing left for the next Commit.
     private static void RunShareMoveOrganizeUnrecorded(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-organize-unrecorded");
@@ -248,7 +248,9 @@ internal static partial class PortableStorageTests
     // A file the working records dropped since the last Commit is still named by the records on the system folder, so
     // its rename is queued (Read-Only never meets a recorded path with no file), on a computer with no local copy and
     // an empty map. There no local check finds a change of letter case only of such a file: the case-only guard alone
-    // keeps it out of the ledger, and the route's own branch answers it (a collision with the file itself).
+    // keeps it out of the ledger, and the route's own branch answers it (a collision with the file itself). A rename
+    // back cancels the move; with the local copy of the last committed records gone the move is queued all the same
+    // (fail closed); and Commit leaves the move for review with a line that is true of the published records.
     private static void RunShareMoveOrganizeLastCommitted(string parent)
     {
         MoveFixture fixture = NewMoveFixture(Path.Combine(parent, "share-move-organize-last-committed"), "system-1");
@@ -293,7 +295,7 @@ internal static partial class PortableStorageTests
                     && Equals(queued["queued"], true)
                     && (string)queued["renamed"] == target
                     && (string)map[target]["shareSource"] == source
-                    && Equals(map[target]["shareMoveRecordsNamedSource"], false)
+                    && Equals(map[target]["shareMoveRecordsNamedSource"], true)
                     && (string)map[target]["shareMoveSha256"] == (string)dropped["sha256"]
                     && File.Exists(SharePath(fixture, source))
                     && Equals(caseOnly["collision"], true)
@@ -305,6 +307,60 @@ internal static partial class PortableStorageTests
                     + String.Join(", ", touches)
                     + " "
                     + Json.Serialize(new object[] { queued, caseOnly })
+            );
+            // Renamed back, as the Document Renamer undoes a rename the records cannot follow: the move is cancelled.
+            Dictionary<string, object> back = Rename(fixture, target, Path.GetFileName(source));
+            Assert(
+                Equals(back["cancelled"], true)
+                    && (string)back["renamed"] == source
+                    && LedgerCount(MoveLedgerMap(other, fixture.SystemId)) == 0
+                    && File.Exists(SharePath(fixture, source))
+                    && !File.Exists(SharePath(fixture, target)),
+                "A rename back cancels the queued move: " + Json.Serialize(back)
+            );
+            // With no readable copy of the last committed records the launcher cannot tell whether they name the
+            // file, so it queues the move (fail closed) with the hash read from the file, and moves nothing now.
+            string basePath = Path.Combine(
+                other.LocalWorkspacePath(fixture.SystemId),
+                "System",
+                "information-system-user-tracker.base.json"
+            );
+            byte[] baseBytes = File.ReadAllBytes(basePath),
+                baseSum = File.ReadAllBytes(basePath + ".sha256");
+            File.Delete(basePath);
+            File.Delete(basePath + ".sha256");
+            Dictionary<string, object> blind = Rename(fixture, source, OrganizeName("Dropped2"));
+            map = MoveLedgerMap(other, fixture.SystemId);
+            Assert(
+                Equals(blind["queued"], true)
+                    && Equals(blind["legacyHash"], true)
+                    && (string)blind["renamed"] == target
+                    && (string)map[target]["shareSource"] == source
+                    && Equals(map[target]["shareMoveRecordsNamedSource"], false)
+                    && File.Exists(SharePath(fixture, source))
+                    && !File.Exists(SharePath(fixture, target)),
+                "Unreadable last committed records queue the move and leave the file in place: " + Json.Serialize(blind)
+            );
+            Rename(fixture, target, Path.GetFileName(source));
+            File.WriteAllBytes(basePath, baseBytes);
+            File.WriteAllBytes(basePath + ".sha256", baseSum);
+            // Queued again with the records readable, then Commit: the published records name neither path, so the
+            // move is left for review, and its line says the records no longer name the file and claims no path kept.
+            Assert(Equals(Rename(fixture, source, OrganizeName("Dropped2"))["queued"], true), "Queued again.");
+            Dictionary<string, object> result = Publish(fixture);
+            Assert(
+                File.Exists(SharePath(fixture, source))
+                    && !File.Exists(SharePath(fixture, target))
+                    && MoveCount(result, "reviewed") == 1
+                    && Strings(result["moveLines"])
+                        .Contains(
+                            "COMMIT FILE MOVE REVIEW: "
+                                + source
+                                + " → "
+                                + target
+                                + " (rename) not moved: records no longer name this file"
+                        ),
+                "A move of a file the published records dropped is left for review, truthfully: " + MoveLines(result)
             );
         }
     }

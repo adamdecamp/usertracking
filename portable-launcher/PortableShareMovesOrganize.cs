@@ -12,9 +12,10 @@ using System.IO;
 // filename. An organize or rename of a file whose move waits chains onto it (OrganizeWaitingShareMove,
 // RenameWaitingShareMove), so an organize and then a normalize in one Sync leave a single move P to R. A Full Rescan
 // run, files outside Organizations/ (older layouts the ledger does not hold) and system-folder files no record names
-// (the loose PDFs the Document Renamer lists) still move at once until PR 9, as Commit applies a move only while a
-// record names it. A rename that changes only letter case is not queued either: P and R name one file on the system
-// folder, which a ledger move (copy, then remove P) cannot apply, so the route's own branch answers it as before.
+// (such as most loose PDFs the Document Renamer lists) still move at once until PR 9, as Commit applies a move only
+// while a record names it; while the records cannot be read, the move is queued. A rename that changes only letter
+// case is not queued either: P and R name one file on the system folder, which a ledger move (copy, then remove P)
+// cannot apply, so the route's own branch answers it as before.
 internal sealed partial class PortableStorage
 {
     private const string OrganizeManagedRefusal =
@@ -96,10 +97,13 @@ internal sealed partial class PortableStorage
         Dictionary<string, object> keyed;
         RefuseMoveLeftForReview(records.TryGetValue(source, out keyed) ? keyed : null);
         string workspace = LocalWorkspaceRoot(systemId);
-        bool named;
-        string expected = ArchiveExpectedSha256(workspace, entry, source, null, out named);
-        // A file no record names moves at once (see the header): Commit would leave its move for review.
-        if (!named && !LastCommittedRecordsName(workspace, source))
+        bool named,
+            workingUnreadable,
+            baseNamed = false;
+        string expected = ArchiveExpectedSha256(workspace, entry, source, null, out named, out workingUnreadable);
+        // A file no record names moves at once (see the header): Commit would leave its move for review. Records that
+        // cannot be read may name it, so its move is queued then (fail closed), with the hash read from the file.
+        if (!named && !workingUnreadable && !LastCommittedRecordsMayName(workspace, source, out baseNamed))
             return null;
         bool legacy = !IsSha256(expected);
         if (legacy)
@@ -123,7 +127,7 @@ internal sealed partial class PortableStorage
             result["existing"] = canonical;
             return json.Serialize(result);
         }
-        result[resultKey] = QueueShareMove(systemId, source, canonical, action, null, expected, named);
+        result[resultKey] = QueueShareMove(systemId, source, canonical, action, null, expected, named || baseNamed);
         result["queued"] = true;
         if (legacy)
         {
@@ -134,14 +138,16 @@ internal sealed partial class PortableStorage
     }
 
     // The last committed records still name a file the working records dropped since: the published records point at
-    // it on the system folder, so its move is queued too and Read-Only never meets a recorded path with no file.
-    private bool LastCommittedRecordsName(string workspace, string source)
+    // it on the system folder, so its move is queued too and Read-Only never meets a recorded path with no file. A
+    // local copy of them that is missing or fails its checks may name it too: true, with named false (not known).
+    private bool LastCommittedRecordsMayName(string workspace, string source, out bool named)
     {
         Dictionary<string, object> database;
         string baseHash;
-        bool named = false;
-        if (TryReadLocalWorkspaceBaseDatabase(workspace, out database, out baseHash))
-            RecordedArtifactSha256(database, source, out named);
+        named = false;
+        if (!TryReadLocalWorkspaceBaseDatabase(workspace, out database, out baseHash))
+            return true;
+        RecordedArtifactSha256(database, source, out named);
         return named;
     }
 

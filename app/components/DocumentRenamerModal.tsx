@@ -511,7 +511,8 @@ export function DocumentRenamerModal({
       <p className="hint">
         Document Renamer reads only loose PDFs whose names do not yet follow the R.A.P.T.O.R. naming rules. Unique
         high-confidence results are renamed automatically. It then confirms where each file is without reading it again.
-        File contents are never changed; every rename is checked by SHA-256 and recorded in the audit log.
+        File contents are never changed; every rename that moves a file is checked by SHA-256 (now, or at Commit for a
+        committed file), and every rename is recorded in the audit log.
       </p>
       <RecognitionAliasPanel />
       <div className="renamer-summary">

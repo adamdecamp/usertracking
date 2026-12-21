@@ -27,8 +27,29 @@ const evidence = read('../app/evidence-storage.ts'),
 
 test('the launcher queues an organize or rename only for a file the records name', () => {
   const organize = read('../portable-launcher/PortableShareMovesOrganize.cs');
-  assert.match(organize, /if \(!named && !LastCommittedRecordsName\(workspace, source\)\)\s+return null;/);
-  assert.match(organize, /system-folder files no record names/);
+  assert.match(
+    organize,
+    /if \(!named && !workingUnreadable && !LastCommittedRecordsMayName\(workspace, source, out baseNamed\)\)\s+return null;/
+  );
+  // Fail closed: records that cannot be read may name the file, so its move is queued.
+  assert.match(
+    organize,
+    /if \(!TryReadLocalWorkspaceBaseDatabase\(workspace, out database, out baseHash\)\)\s+return true;/
+  );
+  assert.match(organize, /QueueShareMove\(systemId, source, canonical, action, null, expected, named \|\| baseNamed\)/);
+  assert.match(
+    organize,
+    /system-folder files no record names\s+\/\/ \(such as most loose PDFs the Document Renamer lists\)/
+  );
+});
+
+test("the Document Renamer's hint claims a SHA-256 check only for a rename that moves a file", () => {
+  const renamerSource = read('../app/components/DocumentRenamerModal.tsx').replace(/\s+/g, ' ');
+  assert.match(
+    renamerSource,
+    /every rename that moves a file is checked by SHA-256 \(now, or at Commit for a committed file\), and every rename is recorded in the audit log\./
+  );
+  assert.doesNotMatch(renamerSource, /every rename is checked by SHA-256/);
 });
 
 test('the organize and normalize requests mark a Full Rescan run only inside one', () => {
@@ -87,7 +108,7 @@ test('a queued organize or rename carries queued through to the audit line', () 
   const organize = decodePathMutationResponse('organized', 'Evidence organization');
   assert.equal(organize({organized: 'Organizations/GOV/GOV SAAR/x.pdf.zip', queued: true}).queued, true);
   assert.equal(organize({organized: 'Organizations/GOV/GOV SAAR/x.pdf.zip'}).queued, undefined);
-  assert.equal(atCommitSuffix({queued: true}), ' (system folder at Commit)');
+  assert.equal(atCommitSuffix({queued: true}), ' (queued for the system folder at Commit)');
   assert.equal(atCommitSuffix({queued: false}), '');
   assert.equal(atCommitSuffix({}), '');
   assert.equal((evidence.match(/queued:result\.queued,cancelled:result\.cancelled,/g) ?? []).length, 2);
@@ -223,27 +244,32 @@ test('a cancelled waiting move is decoded and its audit wording claims no move a
   assert.doesNotMatch(line, /verified|checked at Commit/);
   assert.equal(
     queuedRenameAudit({from: 'G/a.pdf', to: 'G/b.pdf'}),
-    'RENAME PDF WITHOUT CONTENT CHANGE: G/a.pdf renamed to G/b.pdf (system folder at Commit); SHA-256 checked at Commit'
+    'RENAME PDF WITHOUT CONTENT CHANGE: G/a.pdf renamed to G/b.pdf (queued for the system folder at Commit); SHA-256 checked at Commit'
   );
 });
 
 // The launcher queues a rename only for a PDF the records name (a loose PDF no record names is renamed at once), so a
-// queued rename the records cannot follow is one of a PDF the working records dropped since the last Commit.
+// queued rename the records cannot follow is one of a PDF the working records dropped since the last Commit (or one
+// queued while the records could not be read).
 test('the Document Renamer keeps only queued renames the records follow, and undoes the rest', async () => {
-  const users = [
-      {id: 'u1', systemId: 's1', artifacts: [{kind: 'cyber', path: 'G/rec.pdf', filename: 'rec.pdf'}]},
-      {id: 'u2', systemId: 's2', artifacts: [{kind: 'cyber', path: 'G/loose.pdf', filename: 'loose.pdf'}]}
-    ],
+  // The working records dropped G/loose.pdf: no artifact names it, though the last committed records still do.
+  const users = [{id: 'u1', systemId: 's1', artifacts: [{kind: 'cyber', path: 'G/rec.pdf', filename: 'rec.pdf'}]}],
     moves = [
       {from: 'G/rec.pdf', to: 'G/rec2.pdf'},
       {from: 'G/loose.pdf', to: 'G/loose2.pdf'}
     ],
     retargeted = retargetQueuedRenames(users, 's1', moves);
-  // A file only another system names is not recorded here.
   assert.deepEqual(retargeted.named, [moves[0]]);
   assert.equal(retargeted.users[0]?.artifacts[0]?.path, 'G/rec2.pdf');
-  assert.equal(retargeted.users[1], users[1]);
   assert.equal(retargetQueuedRenames(users, 's1', [moves[1]!]).users, users);
+  // Retargeting stays in the selected system: a file only another system names is not recorded here.
+  const withOther = [
+      ...users,
+      {id: 'u2', systemId: 's2', artifacts: [{kind: 'cyber', path: 'G/loose.pdf', filename: 'loose.pdf'}]}
+    ],
+    isolated = retargetQueuedRenames(withOther, 's1', moves);
+  assert.deepEqual(isolated.named, [moves[0]]);
+  assert.equal(isolated.users[1], withOther[1]);
   // Asked again while the rename waits (the listing still shows the old name): the records already follow it, so it is
   // kept, never undone, and nothing needs saving.
   const again = retargetQueuedRenames(users, 's1', [{from: 'G/old.pdf', to: 'G/rec.pdf'}]);

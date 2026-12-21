@@ -123,12 +123,15 @@ export const moveReviewDismissAudit = (item: MoveReviewItem) =>
  */
 export type AtCommitState = {queued?: boolean | undefined; cancelled?: boolean | undefined};
 
-/** The suffix an audit line for a committed file gets: its move happens on the system folder at Commit, or never. */
+/**
+ * The suffix an audit line for a committed file gets: its move is queued for the system folder, where Commit applies
+ * it or leaves it for review (Commit's own line says which), or it never happens.
+ */
 export const atCommitSuffix = (state: AtCommitState) =>
   state.cancelled
     ? ' (waiting move cancelled; the system folder still holds the file there)'
     : state.queued
-      ? ' (system folder at Commit)'
+      ? ' (queued for the system folder at Commit)'
       : '';
 
 /**
