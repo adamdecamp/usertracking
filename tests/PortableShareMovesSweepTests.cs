@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 
 // A sweep over Commit's file moves: each scenario and kind of move is stopped at every stop point a Commit passes
@@ -17,8 +18,9 @@ using System.Text.RegularExpressions;
 //
 // Test-PortableStorage.ps1 runs a fixed part of the cases that still covers every stop point (SweepShipped).
 // With RAPTOR_MOVE_SWEEP set, only the sweep runs: =shipped runs that part, =full:1/8 the first of eight equal parts of
-// all the cases, and =case:plain/archive/move-copy the cases whose name starts with that text. All names and files are
-// synthetic.
+// all the cases, and =case:plain/archive/move-copy the cases whose name starts with that text (archive-user,
+// archive-panel, archive-file and archive-deleted are archives made through the launcher's routes). All names and files
+// are synthetic.
 internal static partial class PortableStorageTests
 {
     private const string SweepStop = "Sweep stop";
@@ -39,6 +41,19 @@ internal static partial class PortableStorageTests
         "scan-start",
     };
     private static readonly string[] SweepKinds = { "archive", "relabel", "organize", "rename" };
+
+    // An archive is also made through the launcher's own entry points, as the page calls them (local-first PR 8c):
+    // archive-user sends the user's files in an evidence batch with their recorded hashes; a user-panel archive uses the
+    // Archive route with the recorded hash; archive-file uses it with the hash the release kept, for a file no record
+    // names any more; archive-deleted-user uses it with no hash. "archive" queues the move directly.
+    private static readonly string[] SweepRecordedArchives =
+    {
+        "archive",
+        "archive-user",
+        "archive-panel",
+        "archive-deleted",
+    };
+    private static readonly string[] SweepReleasedArchives = { "archive", "archive-file", "archive-deleted" };
 
     // reopen-stopped: the reopen itself stops once. The last two apply only where a move can be left for review.
     private static readonly string[] SweepStyles = { "same", "reopen", "new", "reopen-stopped", "dismiss", "retry" };
@@ -421,18 +436,73 @@ internal static partial class PortableStorageTests
         run.Fixture.Storage = null;
     }
 
+    private static string[] SweepArchiveKinds(SweepScenario scenario)
+    {
+        return scenario.Main == "Released" ? SweepReleasedArchives : SweepRecordedArchives;
+    }
+
     private static void SweepQueue(SweepRun run, SweepDocument document)
     {
-        QueueMove(
-            run.Fixture.Storage,
-            run.Fixture.SystemId,
-            document.Source,
-            document.Target,
-            run.Case.Kind,
-            run.Case.Kind == "archive" ? run.Fixture.Today : null,
-            Sha256(File.ReadAllBytes(SharePath(run.Fixture, document.Source))),
-            document.Recorded
+        MoveFixture fixture = run.Fixture;
+        string kind = run.Case.Kind,
+            sha256 = Sha256(File.ReadAllBytes(SharePath(fixture, document.Source)));
+        if (!kind.StartsWith("archive-", StringComparison.Ordinal))
+        {
+            QueueMove(
+                fixture.Storage,
+                fixture.SystemId,
+                document.Source,
+                document.Target,
+                kind,
+                kind == "archive" ? fixture.Today : null,
+                sha256,
+                document.Recorded
+            );
+            return;
+        }
+        string recorded = document.Recorded ? (string)SweepArtifact(run.Page, document.Name)["sha256"] : null;
+        Dictionary<string, object> answer = Decode(
+            kind == "archive-user"
+                ? SweepArchiveBatch(fixture, document.Source, recorded)
+                : fixture.Storage.ArchiveEvidence(
+                    fixture.SystemId,
+                    document.Source,
+                    "",
+                    false,
+                    kind == "archive-panel" ? recorded
+                        : kind == "archive-file" ? sha256
+                        : null
+                )
         );
+        if (!Equals(answer["queued"], true))
+            throw run.Broken("sweep", "the archive was not queued: " + Json.Serialize(answer));
+        // The route works out the archive name itself.
+        document.Target = (string)answer["archived"];
+    }
+
+    private static string SweepArchiveBatch(MoveFixture fixture, string path, string sha256)
+    {
+        var item = new Dictionary<string, object>
+        {
+            { "action", "archive" },
+            { "path", path },
+            { "filename", "" },
+            { "rework", false },
+        };
+        if (sha256 != null)
+            item["sha256"] = sha256;
+        var outcome = (Dictionary<string, object>)
+            ((object[])
+                Json.DeserializeObject(
+                    fixture.Storage.EvidenceActionBatch(
+                        fixture.SystemId,
+                        Encoding.UTF8.GetBytes(Json.Serialize(new object[] { item })),
+                        () => true
+                    )
+                ))[0];
+        if (!Equals(outcome["ok"], true))
+            throw new Exception("the archive batch failed: " + Json.Serialize(outcome));
+        return Json.Serialize(outcome["result"]);
     }
 
     private static void SweepForeign(SweepRun run, string path)
@@ -900,21 +970,33 @@ internal static partial class PortableStorageTests
         return SweepScenarios.SelectMany(scenario =>
             SweepKinds
                 .Where(kind => scenario.Main != "Released" || kind == "archive" || kind == "relabel")
+                .SelectMany(kind => kind == "archive" ? SweepArchiveKinds(scenario) : new[] { kind })
                 .Select(kind => new KeyValuePair<SweepScenario, string>(scenario, kind))
         );
     }
 
-    // Each scenario once, with the kinds of move in turn.
+    // Each scenario once, with the kinds of move in turn, and an archive's entry points in turn. The released file is
+    // also archived by archive-deleted-user, whose hash is read once from the system folder.
     private static IEnumerable<KeyValuePair<SweepScenario, string>> SweepShippedPairs()
     {
-        return SweepScenarios.Select(
-            (scenario, index) =>
-                new KeyValuePair<SweepScenario, string>(
-                    scenario,
-                    scenario.Shipped
-                        ?? (scenario.Main == "Released" ? SweepKinds[index % 2] : SweepKinds[index % SweepKinds.Length])
-                )
-        );
+        int recorded = 0,
+            released = 0;
+        for (int index = 0; index < SweepScenarios.Length; index++)
+        {
+            SweepScenario scenario = SweepScenarios[index];
+            string kind =
+                scenario.Shipped
+                ?? (scenario.Main == "Released" ? SweepKinds[index % 2] : SweepKinds[index % SweepKinds.Length]);
+            if (kind == "archive")
+            {
+                string[] kinds = SweepArchiveKinds(scenario);
+                int turn = scenario.Main == "Released" ? released++ : recorded++;
+                kind = kinds[(turn + 1) % kinds.Length];
+            }
+            yield return new KeyValuePair<SweepScenario, string>(scenario, kind);
+            if (kind == "archive-file")
+                yield return new KeyValuePair<SweepScenario, string>(scenario, "archive-deleted");
+        }
     }
 
     // The fixed part Test-PortableStorage.ps1 runs: cases taken in order, each one that covers the most of what no case
@@ -926,7 +1008,11 @@ internal static partial class PortableStorageTests
         {
             "stop " + item.Stop,
             "scenario " + item.Scenario.Name,
-            "kind " + item.Kind,
+            "kind "
+                + item.Kind
+                + (item.Kind.StartsWith("archive-", StringComparison.Ordinal) && item.Scenario.Main == "Released"
+                    ? " released"
+                    : ""),
             (item.Kill ? "kill " : "throw ") + item.Style,
             "other " + item.Other + " " + item.Style,
         };

@@ -75,6 +75,8 @@ import type {
   ZipCandidate
 } from './tracker-workflow-types';
 import {
+  archiveBatchPath,
+  decodeArchiveResult,
   decodeUnarchiveBatchResult,
   directoryEntries,
   evidenceBatchPath,
@@ -629,26 +631,46 @@ export async function browserPermanentSaarArchiveDirectory(root: FileSystemDirec
     path: [location.relativeDirectory, folder].filter(Boolean).join('/')
   };
 }
+let fullRescanRunOpen = false;
+/**
+ * page.tsx opens a Full Rescan run for its scan and for the Clean Up and Apply that follow it. Inside a run the
+ * launcher still archives a system-folder file at once, because the run lists the system folder again; outside a
+ * run it queues the move for the next Commit.
+ */
+export function setFullRescanRun(open: boolean) {
+  fullRescanRunOpen = open;
+}
 export async function archiveEvidence(
   root: StorageRoot,
   candidate: ArchiveCandidate,
   signal?: AbortSignal,
   allowReworkSource = false
 ) {
+  return (await archiveEvidenceResult(root, candidate, signal, allowReworkSource)).path;
+}
+/** As archiveEvidence, and queued says the launcher left the move of a committed file for the next Commit. */
+export async function archiveEvidenceResult(
+  root: StorageRoot,
+  candidate: ArchiveCandidate,
+  signal?: AbortSignal,
+  allowReworkSource = false
+): Promise<{path: string; queued: boolean}> {
   throwIfSyncCancelled(signal);
   await requireActiveLease(root);
   if (isPortableRoot(root)) {
     const response = await portableRequest(
-        root,
-        portableArchiveAction(candidate.path, candidate.archiveFilename, allowReworkSource),
-        {method: 'POST', signal}
+      root,
+      portableArchiveAction(
+        candidate.path,
+        candidate.archiveFilename,
+        allowReworkSource,
+        candidate.sha256,
+        fullRescanRunOpen,
+        candidate.dropFromRecords
       ),
-      result = await decodeJsonResponse(
-        response,
-        'Evidence archive',
-        decodePathMutationResponse('archived', 'Evidence archive')
-      );
-    return result.path;
+      {method: 'POST', signal}
+    );
+    return decodeJsonResponse(response, 'Evidence archive', decodeArchiveResult);
   }
   if (isPortableFile(candidate.ref))
     throw new Error('The selected archive file does not belong to this browser folder.');
@@ -699,7 +721,7 @@ export async function archiveEvidence(
     await destinationDirectory.removeEntry(target).catch(() => undefined);
     throw error;
   }
-  return `${archivePath}/${target}`;
+  return {path: `${archivePath}/${target}`, queued: false};
 }
 export async function artifactEvidenceReference(root: StorageRoot, user: UserRecord, artifact: Artifact) {
   const legacyFallback = `User Evidence/${safeFilePart(user.organization)}/${safeFilePart(user.last)}_${safeFilePart(user.first)}/${artifact.filename}`,
@@ -841,9 +863,12 @@ export async function archiveAllUserEvidence(
     errors.push(message);
     (isMissingEvidenceError(error) ? missingErrors : blockingErrors).push(message);
   };
+  // The recorded hashes go with the archive requests, so the launcher reads nothing from the system folder for them.
+  const recordedHashes = new Map<string, string>();
   for (const artifact of user.artifacts) {
     try {
       const located = await artifactEvidenceReference(root, user, artifact);
+      if (artifact.sha256) recordedHashes.set(scanPathKey(located.path), artifact.sha256);
       if (insideArchiveTree(located.path)) {
         if (loadPortableExistence)
           await verifyArchivedEvidenceExists(located.path, loadPortableExistence, portableExistenceChecks);
@@ -880,6 +905,7 @@ export async function archiveAllUserEvidence(
             filename: item.filename,
             path: item.path,
             currentFilename: item.filename,
+            sha256: recordedHashes.get(scanPathKey(item.path)),
             ref: item.ref
           },
           signal
@@ -1644,11 +1670,18 @@ export async function resolveEvidenceCollision(
       currentFilename: winner.filename,
       reason: `${candidate.classification}; operator kept the ${keep === 'existing' ? 'already organized' : 'incoming'} file.`,
       archiveFilename,
+      // Kept-incoming: Apply replaces the user's artifact with the winner, so the archived copy leaves the records.
+      dropFromRecords: keep === 'incoming',
       ref: loser.ref
     },
-    archived = await archiveEvidence(root, archiveCandidate, undefined, true);
+    {path: archived, queued: archivedAtCommit} = await archiveEvidenceResult(root, archiveCandidate, undefined, true);
   if (keep === 'existing')
-    return {archived, winnerPath: candidate.existing.path, winnerFilename: candidate.existing.filename};
+    return {
+      archived,
+      archivedAtCommit,
+      winnerPath: candidate.existing.path,
+      winnerFilename: candidate.existing.filename
+    };
   try {
     const targetFolder = candidate.targetFolder ?? artifactStorageFolder(candidate.kind),
       requireTargetFolder = () => {
@@ -1674,12 +1707,14 @@ export async function resolveEvidenceCollision(
     applyEvidenceRename(candidate.incoming, result);
     return {
       archived,
+      archivedAtCommit,
       winnerPath: result.path,
       winnerFilename: result.path.split('/').pop() ?? candidate.targetFilename
     };
   } catch (error) {
     return {
       archived,
+      archivedAtCommit,
       winnerPath: candidate.incoming.path,
       winnerFilename: candidate.incoming.filename,
       followUpError: errorDetail(
@@ -1963,6 +1998,9 @@ type EvidenceBatchAction = {
   path: string;
   filename?: string;
   rework?: boolean;
+  sha256?: string;
+  fullRescanRun?: boolean;
+  dropFromRecords?: boolean;
 };
 /** Sends several Clean Up, Unarchive, or archive actions in one launcher request; every file keeps its own result or error. */
 async function evidenceActionBatch<Value>(
@@ -1981,11 +2019,13 @@ async function evidenceActionBatch<Value>(
   });
   return evidenceMoveOutcomes(await response.json(), items.length, convert);
 }
+/** queued, when given, receives the path of each archive the launcher left for the next Commit. */
 export async function archiveEvidenceBatch(
   root: StorageRoot,
   candidates: ArchiveCandidate[],
   signal?: AbortSignal,
-  allowReworkSource = false
+  allowReworkSource = false,
+  queued?: Set<string>
 ): Promise<EvidenceMoveOutcome<string>[]> {
   if (!isPortableRoot(root))
     return settleEach(candidates, candidate => archiveEvidence(root, candidate, signal, allowReworkSource));
@@ -1995,9 +2035,12 @@ export async function archiveEvidenceBatch(
       action: 'archive',
       path: candidate.path,
       filename: candidate.archiveFilename ?? '',
-      rework: allowReworkSource
+      rework: allowReworkSource,
+      ...(candidate.sha256 ? {sha256: candidate.sha256} : {}),
+      ...(fullRescanRunOpen ? {fullRescanRun: true} : {}),
+      ...(candidate.dropFromRecords ? {dropFromRecords: true} : {})
     })),
-    evidenceBatchPath('archived', 'Evidence archive'),
+    archiveBatchPath(queued),
     signal
   );
 }
@@ -2062,6 +2105,7 @@ export async function archiveArtifactsBatch(
             filename: artifact.filename,
             path: item.value.path,
             currentFilename: artifact.filename,
+            sha256: artifact.sha256,
             ref: item.value.ref
           }
         }

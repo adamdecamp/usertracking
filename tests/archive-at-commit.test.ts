@@ -1,0 +1,127 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {portableArchiveAction} from '../app/portable-request-utils.ts';
+import {archiveBatchPath, cleanUpArchiveRequest, decodeArchiveResult} from '../app/evidence-storage-helpers.ts';
+import type {ArchiveCandidate} from '../app/tracker-workflow-types.ts';
+import {readSource} from './support/read-source.ts';
+
+// Local-first PR 8c: an archive of a committed file is queued by the launcher and applied at Commit. The page sends the
+// recorded hash so the launcher need not read the file from the system folder, and marks a Full Rescan run, inside
+// which archives still move at once.
+
+const read = (path: string) => readSource(new URL(path, import.meta.url), 'utf8');
+const page = read('../app/page.tsx'),
+  evidence = read('../app/evidence-storage.ts'),
+  launcher = read('../portable-launcher/Program.cs'),
+  batches = read('../portable-launcher/PortableBatchMoves.cs');
+
+test('the archive request carries the recorded hash and the Full Rescan run only when they apply', () => {
+  const plain = new URLSearchParams(portableArchiveAction('Organizations/GOV/a.pdf.zip').split('?')[1]);
+  assert.equal(plain.get('sha256'), null);
+  assert.equal(plain.get('fullRescan'), null);
+  const hash = 'a'.repeat(64),
+    queued = new URLSearchParams(
+      portableArchiveAction('Organizations/GOV/a.pdf.zip', undefined, false, hash).split('?')[1]
+    );
+  assert.equal(queued.get('sha256'), hash);
+  assert.equal(queued.get('fullRescan'), null);
+  const full = new URLSearchParams(
+    portableArchiveAction('Organizations/GOV/a.pdf.zip', 'b.pdf.zip', true, undefined, true).split('?')[1]
+  );
+  assert.equal(full.get('fullRescan'), '1');
+  assert.equal(full.get('rework'), '1');
+  assert.equal(full.get('filename'), 'b.pdf.zip');
+  assert.equal(full.get('sha256'), null);
+  assert.equal(full.get('dropFromRecords'), null);
+  const dropped = new URLSearchParams(
+    portableArchiveAction('Organizations/GOV/a.pdf.zip', undefined, false, hash, false, true).split('?')[1]
+  );
+  assert.equal(dropped.get('dropFromRecords'), '1');
+});
+
+test('every archive caller sends the recorded hash it has', () => {
+  // The single route, the batch, archive-user (archiveArtifactsBatch), the page's single archive and
+  // archive-deleted-user.
+  assert.match(
+    evidence,
+    /portableArchiveAction\(candidate\.path,candidate\.archiveFilename,allowReworkSource,candidate\.sha256,fullRescanRunOpen,candidate\.dropFromRecords\)/
+  );
+  assert.match(
+    evidence,
+    /\.\.\.\(candidate\.sha256\?\{sha256:candidate\.sha256\}:\{\}\),\.\.\.\(fullRescanRunOpen\?\{fullRescanRun:true\}:\{\}\),\.\.\.\(candidate\.dropFromRecords\?\{dropFromRecords:true\}:\{\}\)/
+  );
+  assert.match(evidence, /currentFilename:artifact\.filename,sha256:artifact\.sha256,ref:item\.value\.ref/);
+  assert.match(page, /currentFilename:artifact\.filename,sha256:artifact\.sha256,ref:located\.ref/);
+  assert.match(evidence, /if\(artifact\.sha256\)recordedHashes\.set\(scanPathKey\(located\.path\),artifact\.sha256\);/);
+  assert.match(evidence, /sha256:recordedHashes\.get\(scanPathKey\(item\.path\)\)/);
+  assert.match(
+    launcher,
+    /OptionalQueryValue\(target, "sha256"\), String\.Equals\(OptionalQueryValue\(target, "fullRescan"\), "1", StringComparison\.Ordinal\)/
+  );
+  assert.match(batches, /item\.TryGetValue\("sha256", out sha256\) \? sha256 as string : null/);
+  assert.match(
+    batches,
+    /item\.TryGetValue\("fullRescanRun", out fullRescan\) && fullRescan is bool && \(bool\)fullRescan/
+  );
+});
+
+test('a Full Rescan run is open for its scan and for its Clean Up and Apply, and closed afterwards', () => {
+  assert.match(
+    page,
+    /try\{setFullRescanRun\(forceFull\);finishLauncherOperation=await startLauncherProtectedOperation\(\);const prior=/
+  );
+  assert.match(
+    page,
+    /try\{setFullRescanRun\(pendingSync\.fullRescan\);finishLauncherOperation=await startLauncherProtectedOperation\(\);const matchedResult=/
+  );
+  assert.equal((page.match(/syncInProgress\.current=false;setFullRescanRun\(false\);/g) ?? []).length, 2);
+});
+
+test('the audit lines say which archives wait for Commit, from the launcher results', () => {
+  assert.deepEqual(decodeArchiveResult({archived: 'Organizations/GOV/GOV Archive/a.pdf.zip', queued: true}), {
+    path: 'Organizations/GOV/GOV Archive/a.pdf.zip',
+    queued: true
+  });
+  assert.equal(decodeArchiveResult({archived: 'GOV/GOV Archive/b.pdf.zip'}).queued, false);
+  const queued = new Set<string>(),
+    read = archiveBatchPath(queued);
+  assert.equal(
+    read({archived: 'Organizations/GOV/GOV Archive/a.pdf.zip', queued: true}),
+    'Organizations/GOV/GOV Archive/a.pdf.zip'
+  );
+  assert.equal(read({archived: 'GOV/GOV Archive/b.pdf.zip'}), 'GOV/GOV Archive/b.pdf.zip');
+  assert.deepEqual([...queued], ['Organizations/GOV/GOV Archive/a.pdf.zip']);
+  assert.match(
+    page,
+    /to organization Archive folders\$\{queuedArchives\.size\?` \(\$\{queuedArchives\.size\} committed file\$\{queuedArchives\.size===1\?'':'s'\} on the system folder at Commit\)`:''\};/
+  );
+  assert.match(
+    page,
+    /other copy archived to \$\{result\.archived\}\$\{result\.archivedAtCommit\?' \(system folder at Commit\)':''\};/
+  );
+  assert.match(
+    evidence,
+    /\{path:archived,queued:archivedAtCommit\}=await archiveEvidenceResult\(root,archiveCandidate,undefined,true\)/
+  );
+});
+
+test('archives whose file leaves the records say so, so Commit applies them', () => {
+  const base: ArchiveCandidate = {
+    id: 'a',
+    userId: 'user-1',
+    kind: 'SAAR',
+    filename: 'Sample_Old_(GOV)_SAAR_GEN_02JAN2025.pdf.zip',
+    path: 'Organizations/GOV/GOV SAAR/Sample_Old_(GOV)_SAAR_GEN_02JAN2025.pdf.zip',
+    currentFilename: 'Sample_New_(GOV)_SAAR_GEN_02JAN2026.pdf.zip',
+    ref: {kind: 'portable', systemId: 'system-1', path: 'x', name: 'x'}
+  };
+  assert.equal(cleanUpArchiveRequest(base).dropFromRecords, true, 'a superseded file Apply drops');
+  assert.equal(cleanUpArchiveRequest({...base, currentFilename: base.filename}).dropFromRecords, false);
+  assert.equal(cleanUpArchiveRequest({...base, userId: ''}).dropFromRecords, false, 'an unmatched file');
+  assert.match(evidence, /dropFromRecords:keep==='incoming',ref:loser\.ref/);
+  assert.match(
+    launcher,
+    /String\.Equals\(OptionalQueryValue\(target, "dropFromRecords"\), "1", StringComparison\.Ordinal\)/
+  );
+  assert.match(batches, /item\.TryGetValue\("dropFromRecords", out drop\) && drop is bool && \(bool\)drop/);
+});

@@ -264,7 +264,8 @@ internal static partial class PortableStorageTests
                 "The local status reports the waiting move as evidence work."
             );
 
-            // Routes that cannot queue a move yet refuse a file whose move waits, on Q and on P, and change nothing.
+            // Routes that cannot queue a move yet refuse a file whose move waits, on Q and on P, and change nothing. A
+            // relabel of a waiting archive is chained instead (PortableShareMovesArchiveCasesTests.cs).
             const string waitingRefusal =
                 "InvalidDataException: This file moves at the next Commit. Commit first, then change it again.";
             string otherName = "Sample_Pat_Other_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf.zip",
@@ -275,9 +276,6 @@ internal static partial class PortableStorageTests
                     {
                         RefusalMessage(() => storage.NormalizeEvidenceFilename(systemId, target, otherName)),
                         RefusalMessage(() => storage.MoveEvidenceToRework(systemId, target)),
-                        RefusalMessage(() =>
-                            storage.RelabelUserEvidence(systemId, target, "GOV", "DoD Cyber Cert", otherName)
-                        ),
                     }
                 )
                 .ToArray();
@@ -285,7 +283,7 @@ internal static partial class PortableStorageTests
                 waitingRefusals.All(message => message == waitingRefusal)
                     && File.ReadAllBytes(sharedSource).SequenceEqual(committed)
                     && Json.Serialize(MoveLedgerMap(storage, systemId)[archived]) == entryBefore,
-                "Normalize, Rework and Relabel refuse a file whose move waits: " + String.Join(" | ", waitingRefusals)
+                "Normalize and Rework refuse a file whose move waits: " + String.Join(" | ", waitingRefusals)
             );
 
             // A Full Rescan is refused when a run starts; locations?full=1 inside a run is not.

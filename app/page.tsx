@@ -500,6 +500,7 @@ import {
   reworkEvidenceBatch,
   archiveAllUserEvidence,
   archiveEvidence,
+  setFullRescanRun,
   archiveFlattenedSaars,
   artifactEvidenceReference,
   browserOrganizationScope,
@@ -528,6 +529,7 @@ import {
   storeComplianceReport,
   withStorageBatchTimeout
 } from './evidence-storage';
+import {cleanUpArchiveRequest} from './evidence-storage-helpers';
 import {outlookRequest, showOperationalError, uid, validEmail} from './page-helpers';
 import {analyzeRenamerPdf} from './renamer-analysis';
 import {type ReportPreset, organizationServices} from './report-presets';
@@ -2452,6 +2454,7 @@ export default function Home() {
               filename: artifact.filename,
               path: located.path,
               currentFilename: artifact.filename,
+              sha256: artifact.sha256,
               ref: located.ref
             },
             signal
@@ -3462,6 +3465,7 @@ export default function Home() {
       'files'
     );
     try {
+      setFullRescanRun(forceFull);
       finishLauncherOperation = await startLauncherProtectedOperation();
       const prior = pendingSyncBySystem.current.get(systemId);
       if (prior) await commitSyncRuns(h, prior.syncRunIds);
@@ -5467,6 +5471,7 @@ export default function Home() {
       if (isPortableRoot(h)) await portableRequest(h, 'sync-cache-clear', {method: 'POST'}).catch(() => undefined);
       finishLauncherOperation?.();
       syncInProgress.current = false;
+      setFullRescanRun(false);
       lastActivity.current = Date.now();
       if (syncAbort.current === controller) syncAbort.current = null;
       setSyncRunning(false);
@@ -5615,6 +5620,7 @@ export default function Home() {
     let finishLauncherOperation: (() => void) | undefined;
     startProcessing('Apply Sync', 'Preparing Selected Actions', actionTotal, 'actions');
     try {
+      setFullRescanRun(pendingSync.fullRescan);
       finishLauncherOperation = await startLauncherProtectedOperation();
       const matchedResult = await applyConfirmedUserMatches({
           items: matchedDiscoveries,
@@ -5675,7 +5681,7 @@ export default function Home() {
               incoming: keep === 'incoming'
             });
           collisionAudits.push(
-            `RESOLVE EVIDENCE COLLISION: ${candidate.classification}; ${candidate.incoming.path} and ${candidate.existing.path}; operator kept ${keep === 'incoming' ? 'incoming' : 'already organized'} file ${result.winnerPath}; other copy archived to ${result.archived}; incoming PDF SHA-256 ${candidate.incomingSha256 ?? 'unavailable'}; organized PDF SHA-256 ${candidate.existingSha256 ?? 'unavailable'}`
+            `RESOLVE EVIDENCE COLLISION: ${candidate.classification}; ${candidate.incoming.path} and ${candidate.existing.path}; operator kept ${keep === 'incoming' ? 'incoming' : 'already organized'} file ${result.winnerPath}; other copy archived to ${result.archived}${result.archivedAtCommit ? ' (system folder at Commit)' : ''}; incoming PDF SHA-256 ${candidate.incomingSha256 ?? 'unavailable'}; organized PDF SHA-256 ${candidate.existingSha256 ?? 'unavailable'}`
           );
           if (result.followUpError) collisionFailures.push(`${candidate.incoming.filename}: ${result.followUpError}`);
         } catch (error) {
@@ -5759,12 +5765,13 @@ export default function Home() {
       );
       const moved: string[] = [],
         archiveFailures: string[] = [],
-        archivedIds = new Set<string>();
+        archivedIds = new Set<string>(),
+        queuedArchives = new Set<string>();
       await runEvidenceMoveBatches(
         selectedArchives,
         batch =>
           withStorageBatchTimeout(`Archiving ${batch.length} file${batch.length === 1 ? '' : 's'}`, signal =>
-            archiveEvidenceBatch(pendingSync.handle, batch, signal)
+            archiveEvidenceBatch(pendingSync.handle, batch.map(cleanUpArchiveRequest), signal, false, queuedArchives)
           ),
         async (candidate, outcome) => {
           try {
@@ -6230,7 +6237,7 @@ export default function Home() {
       ).length;
       warnAuditFailure(
         await appendAudit(
-          `${syncModeLabel(pendingSync.mode).toUpperCase()} APPLY: applied ${appliedCandidateCount} independently verified artifact updates, ${appliedExistingMatchCount} operator-confirmed existing profile matches, and ${appliedNewUserCount} discovered users; ${missingEmailUsers} successfully committed discovered user${missingEmailUsers === 1 ? ' requires' : 's require'} manual Official Email entry; deferred ${remainingUpdateCount} update${remainingUpdateCount === 1 ? '' : 's'} after per-file verification failure; operator approved ${successfulReactivationIds.size} account reactivation${successfulReactivationIds.size === 1 ? '' : 's'} backed by a newer verified active SAAR; resolved ${collisionResolvedIds.size} evidence filename collisions; applied ${pendingSync.disabledStatusUpdates.length} disabled account status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'} from the newest dated SAAR; moved ${reworked.length} correction evidence file${reworked.length === 1 ? '' : 's'} to REWORK filenames in their organization folders, extracting invalid ZIPs to loose PDFs; compressed ${compressed.length} verified loose PDFs selected by the operator or required for database ingestion and removed their source PDFs after ZIP verification; moved ${moved.length} operator-selected duplicate or superseded files to organization Archive folders; automatically re-evaluated first-scan evidence after user ingestion; deferred ${remainingCount} cleanup actions; ${pendingSync.unmatched.length} unmatched and ${pendingSync.rejected.length} rejected evidence files; scanned ${pendingSync.scanned} files in ${pendingSync.scanDurationMs} milliseconds`,
+          `${syncModeLabel(pendingSync.mode).toUpperCase()} APPLY: applied ${appliedCandidateCount} independently verified artifact updates, ${appliedExistingMatchCount} operator-confirmed existing profile matches, and ${appliedNewUserCount} discovered users; ${missingEmailUsers} successfully committed discovered user${missingEmailUsers === 1 ? ' requires' : 's require'} manual Official Email entry; deferred ${remainingUpdateCount} update${remainingUpdateCount === 1 ? '' : 's'} after per-file verification failure; operator approved ${successfulReactivationIds.size} account reactivation${successfulReactivationIds.size === 1 ? '' : 's'} backed by a newer verified active SAAR; resolved ${collisionResolvedIds.size} evidence filename collisions; applied ${pendingSync.disabledStatusUpdates.length} disabled account status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'} from the newest dated SAAR; moved ${reworked.length} correction evidence file${reworked.length === 1 ? '' : 's'} to REWORK filenames in their organization folders, extracting invalid ZIPs to loose PDFs; compressed ${compressed.length} verified loose PDFs selected by the operator or required for database ingestion and removed their source PDFs after ZIP verification; moved ${moved.length} operator-selected duplicate or superseded files to organization Archive folders${queuedArchives.size ? ` (${queuedArchives.size} committed file${queuedArchives.size === 1 ? '' : 's'} on the system folder at Commit)` : ''}; automatically re-evaluated first-scan evidence after user ingestion; deferred ${remainingCount} cleanup actions; ${pendingSync.unmatched.length} unmatched and ${pendingSync.rejected.length} rejected evidence files; scanned ${pendingSync.scanned} files in ${pendingSync.scanDurationMs} milliseconds`,
           pendingSync.systemId
         )
       );
@@ -6323,6 +6330,7 @@ export default function Home() {
     } finally {
       finishLauncherOperation?.();
       syncInProgress.current = false;
+      setFullRescanRun(false);
       lastActivity.current = Date.now();
       setSyncRunning(false);
     }

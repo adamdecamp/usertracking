@@ -4714,7 +4714,10 @@ internal sealed partial class PortableStorage : IDisposable
         string systemId,
         string relative,
         string requestedFilename = null,
-        bool allowReworkSource = false
+        bool allowReworkSource = false,
+        string sha256 = null,
+        bool fullRescanRun = false,
+        bool dropFromRecords = false
     )
     {
         lock (RootLock(systemId))
@@ -4722,19 +4725,31 @@ internal sealed partial class PortableStorage : IDisposable
             string waitingMove = ArchiveWaitingShareMove(systemId, relative, requestedFilename);
             if (waitingMove != null)
                 return waitingMove;
+            // Outside a Full Rescan run, a file on the system folder is archived at Commit (PortableShareMovesArchive.cs).
+            waitingMove = fullRescanRun
+                ? null
+                : QueueCommittedArchive(
+                    systemId,
+                    relative,
+                    requestedFilename,
+                    allowReworkSource,
+                    sha256,
+                    dropFromRecords
+                );
+            if (waitingMove != null)
+                return waitingMove;
             string alreadyArchived,
                 root,
                 source;
+            bool waiting;
             try
             {
                 source = ResolveEvidencePath(systemId, relative, out root);
             }
             catch (FileNotFoundException)
             {
-                if (TryResolveCompletedArchive(systemId, relative, requestedFilename, out alreadyArchived))
-                    return json.Serialize(
-                        new Dictionary<string, object> { { "archived", alreadyArchived }, { "alreadyCompleted", true } }
-                    );
+                if (TryResolveCompletedArchive(systemId, relative, requestedFilename, out alreadyArchived, out waiting))
+                    return CompletedArchiveResult(alreadyArchived, waiting);
                 throw;
             }
             RecoverTransactions(root);
@@ -4769,10 +4784,8 @@ internal sealed partial class PortableStorage : IDisposable
                 );
             if (!File.Exists(source))
             {
-                if (TryResolveCompletedArchive(systemId, relative, requestedFilename, out alreadyArchived))
-                    return json.Serialize(
-                        new Dictionary<string, object> { { "archived", alreadyArchived }, { "alreadyCompleted", true } }
-                    );
+                if (TryResolveCompletedArchive(systemId, relative, requestedFilename, out alreadyArchived, out waiting))
+                    return CompletedArchiveResult(alreadyArchived, waiting);
                 throw new FileNotFoundException("The selected evidence file no longer exists.");
             }
             string validationError;
@@ -4851,16 +4864,22 @@ internal sealed partial class PortableStorage : IDisposable
         string systemId,
         string relative,
         string requestedFilename,
-        out string archived
+        out string archived,
+        out bool waiting
     )
     {
         archived = null;
+        waiting = false;
         string normalized = (relative ?? "").Replace('\\', '/'),
             requested = String.IsNullOrWhiteSpace(requestedFilename)
                 ? Path.GetFileName(normalized)
                 : Path.GetFileName(requestedFilename),
             workspace = LocalWorkspaceRoot(systemId);
-        foreach (Dictionary<string, object> record in ReadLocalEvidenceMap(systemId).Values)
+        // Old names (aliases) first, so a record that kept this very path wins over a record that only shares its name.
+        foreach (
+            Dictionary<string, object> record in ReadLocalEvidenceMap(systemId)
+                .Values.OrderByDescending(item => HasAlias(item, normalized))
+        )
         {
             string destination = Convert
                     .ToString(record["destination"], CultureInfo.InvariantCulture)
@@ -4882,6 +4901,16 @@ internal sealed partial class PortableStorage : IDisposable
                 || (!alias && !String.Equals(candidate, requested, StringComparison.OrdinalIgnoreCase))
             )
                 continue;
+            // A waiting archive: its file is still at the old name, so the archive name is not looked for. A name match
+            // counts only in the same organization; another organization's file of the same name is another Document.
+            if (HasPendingShareMove(record))
+            {
+                if (!alias && !SameOrganizationFolder(destination, normalized))
+                    continue;
+                archived = destination;
+                waiting = true;
+                return true;
+            }
             string physical;
             try
             {
@@ -6183,6 +6212,9 @@ internal sealed partial class PortableStorage : IDisposable
     {
         lock (RootLock(systemId))
         {
+            string chained = RelabelWaitingArchive(systemId, relative, organization, kind, filename);
+            if (chained != null)
+                return chained;
             RefuseWaitingShareMove(systemId, relative);
             string root,
                 source;

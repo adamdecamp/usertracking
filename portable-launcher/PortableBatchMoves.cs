@@ -46,10 +46,23 @@ internal sealed partial class PortableStorage
                 if (action == "archive")
                 {
                     object filename,
-                        rework;
+                        rework,
+                        sha256,
+                        fullRescan,
+                        drop;
                     string requested = item.TryGetValue("filename", out filename) ? filename as string : null;
                     bool allowRework = item.TryGetValue("rework", out rework) && rework is bool && (bool)rework;
-                    return ArchiveEvidence(systemId, path, requested ?? "", allowRework);
+                    // The recorded SHA-256, when the page knows it, whether a Full Rescan run is open, and whether the
+                    // page drops the file from the records.
+                    return ArchiveEvidence(
+                        systemId,
+                        path,
+                        requested ?? "",
+                        allowRework,
+                        item.TryGetValue("sha256", out sha256) ? sha256 as string : null,
+                        item.TryGetValue("fullRescanRun", out fullRescan) && fullRescan is bool && (bool)fullRescan,
+                        item.TryGetValue("dropFromRecords", out drop) && drop is bool && (bool)drop
+                    );
                 }
                 if (action == "rework")
                     return MoveEvidenceToRework(systemId, path);

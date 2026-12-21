@@ -8663,6 +8663,7 @@ internal static partial class PortableStorageTests
         RunShareMoveAuditLines(Path.GetDirectoryName(root));
         RunShareMoveNames(Path.GetDirectoryName(root));
         RunShareMoveReviewNames(Path.GetDirectoryName(root));
+        RunShareMoveArchive(Path.GetDirectoryName(root));
         RunShareMoveSweep(Path.GetDirectoryName(root), args[1]);
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));
@@ -10542,9 +10543,12 @@ internal static partial class PortableStorageTests
             ordinaryReworkArchiveRejected && File.Exists(reworkCollisionPath),
             "Ordinary archive requests must not archive a REWORK-marked file."
         );
+        // A file on the system folder moves at once only inside a Full Rescan run; outside one it waits for Commit.
         var reworkCollisionArchive =
             (Dictionary<string, object>)
-                Json.DeserializeObject(storage.ArchiveEvidence("mapping-key", reworkCollisionRelative, null, true));
+                Json.DeserializeObject(
+                    storage.ArchiveEvidence("mapping-key", reworkCollisionRelative, null, true, fullRescanRun: true)
+                );
         string reworkCollisionArchivedRelative = Convert.ToString(reworkCollisionArchive["archived"]);
         Assert(
             !File.Exists(reworkCollisionPath)

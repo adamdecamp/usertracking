@@ -255,3 +255,4 @@ tests/background-commit-handoff.test.ts
 tests/pending-publication.test.ts
 tests/background-commit-session.test.ts
 tests/move-review.test.ts
+tests/archive-at-commit.test.ts
