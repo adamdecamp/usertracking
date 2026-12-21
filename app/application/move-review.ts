@@ -14,8 +14,8 @@ import {
  * records of the Document that a failed Commit left at the intended path back at the file. Both answers give the
  * Document's hashes, so a record of another Document at the same path is left alone. The launcher writes the Commit's own file move audit lines
  * (PortableShareMovesAudit.cs), so no caller of a Commit has to. The same list carries unarchived PDFs a Commit did not
- * copy to the system folder (kind unarchive, PortableUnarchiveCommit.cs): Dismiss removes the PDF from the local copy,
- * and its ZIP still holds it.
+ * copy to the system folder (kind unarchive, PortableUnarchiveReview.cs): Dismiss removes the PDF from the local copy.
+ * One whose record cannot be read (action unarchive-unreadable) names no ZIP.
  */
 export type MoveReviewItem = {
   key: string;
@@ -115,10 +115,16 @@ export function retargetArtifactPath<T extends {artifacts: Artifact[]}>(
 
 export const moveReviewRetryAudit = (item: MoveReviewItem, to: string) =>
   `FILE MOVE REVIEW RETRY: ${item.path} → ${to} (${item.action}) armed again for the next Commit`;
+/**
+ * The dismiss line claims only what the review knows: Commit did not copy a listed PDF (the reason says why, and the
+ * ZIP may be gone), and of one whose record cannot be read nothing more than that.
+ */
 export const moveReviewDismissAudit = (item: MoveReviewItem) =>
-  item.kind === 'unarchive'
-    ? `UNARCHIVE REVIEW DISMISS: ${item.path} removed from the local copy, never copied to the system folder (${item.reason}); the ZIP ${item.intended} still holds it`
-    : `FILE MOVE REVIEW DISMISS: ${item.path} kept in place (${item.action}: ${item.reason})`;
+  item.kind !== 'unarchive'
+    ? `FILE MOVE REVIEW DISMISS: ${item.path} kept in place (${item.action}: ${item.reason})`
+    : item.action === 'unarchive-unreadable'
+      ? `UNARCHIVE REVIEW DISMISS: ${item.path} removed from the local copy (${item.reason})`
+      : `UNARCHIVE REVIEW DISMISS: ${item.path} removed from the local copy; Commit did not copy it to the system folder (${item.reason})`;
 
 /**
  * What the launcher said of a move of a committed file. queued: only the local records changed, and the move waits for

@@ -45,7 +45,7 @@ test('the picker marks a ZIP whose PDF already waits for Commit', () => {
 });
 
 test('the Recovery Center lists an unarchived PDF Commit did not copy, and Dismiss removes it locally', () => {
-  const [item] = decodeMoveReviewList({
+  const [moved, gone, unreadable] = decodeMoveReviewList({
     items: [
       {
         key: 'unarchive:x.unarchive',
@@ -54,14 +54,41 @@ test('the Recovery Center lists an unarchived PDF Commit did not copy, and Dismi
         intended: zip,
         action: 'unarchive',
         reason: `the ZIP ${zip} is no longer in an Archive folder`
+      },
+      {
+        key: 'unarchive:y.unarchive',
+        kind: 'unarchive',
+        path: pdf,
+        intended: zip,
+        action: 'unarchive',
+        reason: `the ZIP is not at ${zip} on the system folder`
+      },
+      {
+        key: 'unarchive:z.unarchive',
+        kind: 'unarchive',
+        path: 'Sample.pdf',
+        intended: 'an unknown ZIP',
+        action: 'unarchive-unreadable',
+        reason: 'the record of this unarchived PDF in the local copy cannot be read'
       }
     ]
   });
-  assert.ok(item);
+  assert.ok(moved && gone && unreadable);
   assert.equal(
-    moveReviewDismissAudit(item),
-    `UNARCHIVE REVIEW DISMISS: ${pdf} removed from the local copy, never copied to the system folder (the ZIP ${zip} is no longer in an Archive folder); the ZIP ${zip} still holds it`
+    moveReviewDismissAudit(moved),
+    `UNARCHIVE REVIEW DISMISS: ${pdf} removed from the local copy; Commit did not copy it to the system folder (the ZIP ${zip} is no longer in an Archive folder)`
   );
+  // A ZIP not on the system folder holds nothing there, and of an unreadable record nothing is known but that.
+  assert.equal(
+    moveReviewDismissAudit(gone),
+    `UNARCHIVE REVIEW DISMISS: ${pdf} removed from the local copy; Commit did not copy it to the system folder (the ZIP is not at ${zip} on the system folder)`
+  );
+  assert.equal(
+    moveReviewDismissAudit(unreadable),
+    'UNARCHIVE REVIEW DISMISS: Sample.pdf removed from the local copy (the record of this unarchived PDF in the local copy cannot be read)'
+  );
+  for (const item of [moved, gone, unreadable])
+    assert.doesNotMatch(moveReviewDismissAudit(item), /still holds|never copied/);
 });
 
 test('Unarchive outside a Full Rescan run goes to the local copy, and Commit copies the PDFs after the records and before the moves retire', () => {

@@ -5,9 +5,10 @@ using System.Linq;
 using System.Text;
 
 // Unarchive from the local copy (local-first PR 8g), the harder cases: a ZIP no record names that holds the same bytes as
-// a Document, a ZIP outside an Archive folder, a ZIP removed before Commit (tracked, or named by no record), a local PDF that cannot be moved or removed
-// at Commit, a sidecar that cannot be read, and a waiting archive whose old file is gone. The fixture is in
-// PortableShareMovesCommitTests.cs; all names and files are synthetic.
+// a Document, a ZIP outside an Archive folder, a ZIP removed before Commit (tracked, or named by no record), a local PDF
+// that cannot be moved or removed at Commit, a sidecar that cannot be read (with or without its PDF), a waiting archive
+// whose old file is gone, a ZIP no record names at a Document's old name, and a copy whose line could not be kept. The
+// fixture is in PortableShareMovesCommitTests.cs; all names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     internal static void RunUnarchiveCases(string parent)
@@ -20,7 +21,10 @@ internal static partial class PortableStorageTests
         RunUnarchiveLockedCopy(parent);
         RunUnarchiveLockedReview(parent);
         RunUnarchiveUnreadableSidecar(parent);
+        RunUnarchiveUnreadableGone(parent);
         RunUnarchiveWaitingSourceGone(parent);
+        RunUnarchiveAliasName(parent);
+        RunUnarchiveCopyNotRecorded(parent);
     }
 
     private static Dictionary<string, object>[] UnarchiveReviews(MoveFixture fixture)
@@ -279,13 +283,25 @@ internal static partial class PortableStorageTests
                 true
             );
             Dictionary<string, object> committed = Publish(fixture);
+            Publish(fixture);
             Dictionary<string, object>[] reviews = UnarchiveReviews(fixture);
+            string[] lines = UnarchiveLines(fixture, "COMMIT UNARCHIVE");
             Assert(
                 !File.Exists(SharePath(fixture, pdf))
                     && PendingUnarchives(fixture) == 0
                     && reviews.Length == 1
-                    && ((object[])committed["completionErrors"]).Length > 0,
-                "A PDF whose sidecar cannot be read is set aside and listed: " + Json.Serialize(reviews)
+                    && (string)reviews[0]["action"] == "unarchive-unreadable"
+                    && !((string)reviews[0]["intended"]).Contains("its ZIP")
+                    && lines.Length == 1
+                    && lines[0].StartsWith("COMMIT UNARCHIVE REVIEW: " + Path.GetFileName(pdf) + " not copied")
+                    && lines[0].Contains("cannot be read")
+                    && ((object[])committed["completionErrors"]).Any(error =>
+                        Convert.ToString(error).Contains("it is listed in the Recovery Center")
+                    ),
+                "A PDF whose sidecar cannot be read is set aside and listed, with one review line: "
+                    + Json.Serialize(reviews)
+                    + " "
+                    + String.Join(" | ", lines)
             );
             DismissUnarchive(fixture, reviews[0]);
             Assert(
@@ -322,6 +338,137 @@ internal static partial class PortableStorageTests
                     .Select(item => (string)item["path"])
                     .SequenceEqual(new[] { kept }),
                 "A waiting archive whose old file is gone is left out of the picker: " + Json.Serialize(listed)
+            );
+        }
+    }
+
+    // A ZIP no record names, at the old name (alias) of an archived Document that two relabels renamed: Commit copies
+    // its PDF beside that ZIP, never beside the Document's ZIP, and its one line says so.
+    private static void RunUnarchiveAliasName(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "ua-alias");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitArchivedDocument(fixture, "Alias");
+            string old =
+                    (string)
+                        Decode(
+                            fixture.Storage.RelabelUserEvidence(
+                                fixture.SystemId,
+                                (string)artifact["path"],
+                                "GOV",
+                                "DoD Cyber Cert",
+                                "Sample_AliasOld_(GOV)_DoD_Cyber_Cert_03JAN2026.pdf.zip",
+                                null
+                            )
+                        )["path"],
+                kept =
+                    (string)
+                        Decode(
+                            fixture.Storage.RelabelUserEvidence(
+                                fixture.SystemId,
+                                old,
+                                "GOV",
+                                "DoD Cyber Cert",
+                                "Sample_AliasKept_(GOV)_DoD_Cyber_Cert_04JAN2026.pdf.zip",
+                                null
+                            )
+                        )["path"];
+            PointArtifact(artifact, kept);
+            Publish(fixture);
+            Assert(
+                File.Exists(SharePath(fixture, kept))
+                    && !File.Exists(SharePath(fixture, old))
+                    && Strings(MoveLedgerMap(fixture.Storage, fixture.SystemId)[kept]["aliases"]).Contains(old),
+                "The archived Document is renamed twice and keeps its middle name as an alias: "
+                    + Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId))
+            );
+            AddSharedFile(fixture, old, "an unrelated archive at the old name");
+            UnarchiveRoute(fixture, old);
+            Dictionary<string, object> committed = Publish(fixture);
+            Assert(
+                Equals(committed["publishedUnarchivedPdfs"], 1)
+                    && File.Exists(SharePath(fixture, UnarchivedPdfPath(old)))
+                    && !File.Exists(SharePath(fixture, UnarchivedPdfPath(kept)))
+                    && UnarchiveLines(
+                        fixture,
+                        "COMMIT UNARCHIVE: " + UnarchivedPdfPath(old) + " copied beside " + old
+                    ).Length == 1
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 1
+                    && UnarchiveReviews(fixture).Length == 0,
+                "The PDF of a ZIP at a Document's old name goes beside that ZIP: " + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // The PDF is copied to the system folder but its audit line cannot be kept: the warning says where it was copied,
+    // and the next Commit writes that one line and removes the local file without looking for the ZIP again (here the
+    // ZIP is removed in between, which would otherwise set the PDF aside for review).
+    private static void RunUnarchiveCopyNotRecorded(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "ua-rec");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitArchivedDocument(fixture, "Rec");
+            string zip = (string)artifact["path"],
+                pdf = UnarchivedPdfPath(zip);
+            UnarchiveRoute(fixture, zip);
+            PortableStorage.FailAfterStageForTests = "unarchive-copy-saved";
+            Dictionary<string, object> first;
+            try
+            {
+                first = Publish(fixture);
+            }
+            finally
+            {
+                PortableStorage.FailAfterStageForTests = null;
+            }
+            object[] errors = (object[])first["completionErrors"];
+            bool waited =
+                File.Exists(SharePath(fixture, pdf))
+                && PendingUnarchives(fixture) == 1
+                && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 0
+                && errors.Any(error => Convert.ToString(error).Contains("was copied to " + pdf))
+                && !errors.Any(error => Convert.ToString(error).Contains("not copied"));
+            File.Delete(SharePath(fixture, zip));
+            Dictionary<string, object> second = Publish(fixture);
+            Assert(
+                waited
+                    && Equals(second["publishedUnarchivedPdfs"], 1)
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE: " + pdf + " copied beside " + zip).Length == 1
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 1
+                    && UnarchiveReviews(fixture).Length == 0
+                    && PendingUnarchives(fixture) == 0
+                    && LocalUnarchiveFiles(fixture, false).Length == 0,
+                "A copy whose line could not be kept is recorded by the next Commit with one line: "
+                    + Json.Serialize(errors)
+                    + " "
+                    + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // A sidecar that cannot be read, with no PDF beside it: the record is removed, nothing is listed, and the warning
+    // does not say it is listed.
+    private static void RunUnarchiveUnreadableGone(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "ua-badg");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitArchivedDocument(fixture, "BadG");
+            string zip = (string)artifact["path"];
+            UnarchiveRoute(fixture, zip);
+            string local = LocalUnarchivedFile(fixture, UnarchivedPdfPath(zip));
+            File.WriteAllText(local + ".unarchive", "damaged");
+            File.Delete(local);
+            object[] errors = (object[])Publish(fixture)["completionErrors"];
+            Assert(
+                LocalUnarchiveFiles(fixture, false).Length == 0
+                    && UnarchiveReviews(fixture).Length == 0
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 0
+                    && errors.Any(error => Convert.ToString(error).Contains("no longer in the local copy"))
+                    && !errors.Any(error => Convert.ToString(error).Contains("Recovery Center")),
+                "An unreadable record without its PDF is removed and not listed: " + Json.Serialize(errors)
             );
         }
     }

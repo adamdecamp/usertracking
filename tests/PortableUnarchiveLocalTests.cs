@@ -249,8 +249,8 @@ internal static partial class PortableStorageTests
     }
 
     // A Commit stopped after the PDF copy or after its line: the next Commit makes no second PDF and writes one line,
-    // which says the PDF was already there. A different file already at the PDF's name gives _1, and the other file is
-    // left alone.
+    // which says the PDF was already there (without guessing who put it there) or, once the copy is recorded, that it
+    // was copied. A different file already at the PDF's name gives _1, and the other file is left alone.
     private static void RunUnarchiveStoppedCommit(string parent)
     {
         foreach (string stage in new[] { "unarchive-pdf-copied", "unarchive-line-kept" })
@@ -268,7 +268,10 @@ internal static partial class PortableStorageTests
                 string inner = Sha256(File.ReadAllBytes(LocalUnarchivedFile(fixture, pdf)));
                 string failure = StopAfterRecords(fixture, stage);
                 Dictionary<string, object> committed = Publish(fixture);
-                string published = pdf.Substring(0, pdf.Length - ".pdf".Length) + "_1.pdf";
+                string published = pdf.Substring(0, pdf.Length - ".pdf".Length) + "_1.pdf",
+                    // Stopped before the copy was recorded, the next Commit finds it by its SHA-256; stopped after,
+                    // it writes the recorded copy's line.
+                    line = stage == "unarchive-pdf-copied" ? " already beside " : " copied beside ";
                 Assert(
                     failure != null
                         && failure.Contains(stage)
@@ -276,9 +279,9 @@ internal static partial class PortableStorageTests
                         && Sha256(File.ReadAllBytes(SharePath(fixture, published))) == inner
                         && !File.Exists(SharePath(fixture, pdf.Substring(0, pdf.Length - ".pdf".Length) + "_2.pdf"))
                         && PendingUnarchives(fixture) == 0
-                        && UnarchiveLines(fixture, "COMMIT UNARCHIVE: " + published + " already beside " + zip).Length
-                            == 1
-                        && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 1,
+                        && UnarchiveLines(fixture, "COMMIT UNARCHIVE: " + published + line + zip).Length == 1
+                        && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 1
+                        && !UnarchiveLines(fixture, "COMMIT UNARCHIVE")[0].Contains("another computer"),
                     "A Commit stopped at "
                         + stage
                         + " is finished with one PDF and one line: "

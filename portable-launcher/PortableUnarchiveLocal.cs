@@ -37,7 +37,13 @@ internal sealed partial class PortableStorage
         // The ZIP's old name when its move waited at Unarchive (the records name it again if that move is cancelled).
         public string From;
 
-        // Where a Commit copied the PDF; set before the local file is removed, so a later Commit only removes it.
+        // Where a Commit copied the PDF and beside which ZIP, kept as soon as the copy is made, with whether a file with
+        // the same SHA-256 was already there (CopiedReused): a later Commit then only writes its line and cleans up.
+        public string Copied;
+        public string CopiedBeside;
+        public bool CopiedReused;
+
+        // Set once the copy's line is kept, before the local file is removed, so a later Commit only removes it.
         public string Published;
     }
 
@@ -75,6 +81,9 @@ internal sealed partial class PortableStorage
             Reason = MapField(value, "reason"),
             AtUtc = MapField(value, "atUtc"),
             From = MapField(value, "from"),
+            Copied = MapField(value, "copied"),
+            CopiedBeside = MapField(value, "copiedBeside"),
+            CopiedReused = MapFlag(value, "copiedReused"),
             Published = MapField(value, "published"),
         };
         Guid id;
@@ -88,6 +97,7 @@ internal sealed partial class PortableStorage
                 StringComparison.Ordinal
             )
             || !IsSha256(item.Sha256)
+            || item.Copied != null && item.CopiedBeside == null
         )
             throw new InvalidDataException("An unarchived PDF's sidecar in the local copy is invalid.");
         return item;
@@ -108,6 +118,12 @@ internal sealed partial class PortableStorage
             value["reason"] = item.Reason;
         if (item.From != null)
             value["from"] = item.From;
+        if (item.Copied != null)
+        {
+            value["copied"] = item.Copied;
+            value["copiedBeside"] = item.CopiedBeside;
+            value["copiedReused"] = item.CopiedReused;
+        }
         if (item.Published != null)
             value["published"] = item.Published;
         WriteProtectedLocalJson(path, UnarchiveSidecarPurpose, json.Serialize(value));
@@ -207,11 +223,23 @@ internal sealed partial class PortableStorage
                 entry == null || SamePath(MapField(entry, "shareSource"), zip) ? null : MapField(entry, "shareSource"),
         };
         string sidecar = extracted + UnarchiveSidecarSuffix;
-        // Unarchive of the same ZIP again finds the same PDF: it keeps its identifier, so it has one Commit line.
+        // Unarchive of the same ZIP again finds the same PDF: it keeps its identifier, so it has one Commit line, and a
+        // copy of these bytes a Commit made but has not written a line for yet stays recorded.
         if (File.Exists(sidecar))
             try
             {
-                item.Id = ReadUnarchiveSidecar(sidecar).Id;
+                UnarchivedPdf previous = ReadUnarchiveSidecar(sidecar);
+                item.Id = previous.Id;
+                if (
+                    previous.Published == null
+                    && SamePath(previous.Sha256, item.Sha256)
+                    && SamePath(previous.ZipSha256, item.ZipSha256)
+                )
+                {
+                    item.Copied = previous.Copied;
+                    item.CopiedBeside = previous.CopiedBeside;
+                    item.CopiedReused = previous.CopiedReused;
+                }
             }
             catch (Exception) { }
         WriteUnarchiveSidecar(sidecar, item);
