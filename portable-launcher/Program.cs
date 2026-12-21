@@ -224,9 +224,8 @@ internal sealed partial class TrackerContext : ApplicationContext
         if (!instance.TrayOnly)
             OpenTracker();
     }
-    // The build gate uses the real loopback listener and storage router without
-    // opening a browser or installing a tray icon. This keeps the HTTP boundary,
-    // origin/session enforcement, and failure recovery in the executable test path.
+    // The build gate uses the real loopback listener and storage router without opening a browser or installing a tray
+    // icon. This keeps the HTTP boundary, origin/session enforcement, and failure recovery in the executable test path.
 #if RAPTOR_E2E
     internal TrackerContext(string e2eRoot)
     {
@@ -1259,7 +1258,8 @@ internal sealed partial class TrackerContext : ApplicationContext
                         response = storage.OrganizeEvidence(
                             systemId,
                             QueryValue(target, "path"),
-                            QueryValue(target, "folder")
+                            QueryValue(target, "folder"),
+                            String.Equals(OptionalQueryValue(target, "fullRescan"), "1", StringComparison.Ordinal)
                         );
                     else if (
                         (action == "organize-batch" || action == "normalize-batch" || action == "evidence-batch")
@@ -1280,7 +1280,8 @@ internal sealed partial class TrackerContext : ApplicationContext
                         response = storage.NormalizeEvidenceFilename(
                             systemId,
                             QueryValue(target, "path"),
-                            QueryValue(target, "filename")
+                            QueryValue(target, "filename"),
+                            String.Equals(OptionalQueryValue(target, "fullRescan"), "1", StringComparison.Ordinal)
                         );
                     else if (action == "relabel-user-evidence" && parts[0] == "POST")
                         response = storage.RelabelUserEvidence(
@@ -1666,9 +1667,8 @@ internal sealed partial class TrackerContext : ApplicationContext
 
     private async Task<bool> DowngradeSessionAndReleaseLeases()
     {
-        // Change the authorization state before waiting. New mutations are rejected,
-        // and the pre-dispatch mode check above rejects requests that passed their
-        // first authorization check just before this transition.
+        // Change the authorization state before waiting. New mutations are rejected, and the pre-dispatch mode check
+        // above rejects requests that passed their first authorization check just before this transition.
         DowngradeSession();
         KeyValuePair<string, SemaphoreSlim>[] queues = storage.StorageQueues();
         var acquired = new List<SemaphoreSlim>();

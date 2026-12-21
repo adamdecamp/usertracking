@@ -121,7 +121,22 @@ internal sealed partial class PortableStorage
         out bool named
     )
     {
+        bool workingUnreadable;
+        return ArchiveExpectedSha256(workspace, entry, source, requestSha256, out named, out workingUnreadable);
+    }
+
+    // workingUnreadable: the working records could not be read, so named says nothing.
+    private string ArchiveExpectedSha256(
+        string workspace,
+        Dictionary<string, object> entry,
+        string source,
+        string requestSha256,
+        out bool named,
+        out bool workingUnreadable
+    )
+    {
         named = false;
+        workingUnreadable = false;
         string expected = entry == null ? null : MapField(entry, "publishedSha256");
         Dictionary<string, object> database = null;
         try
@@ -131,6 +146,7 @@ internal sealed partial class PortableStorage
         catch (Exception)
         {
             // No readable working records: the next sources decide.
+            workingUnreadable = true;
         }
         string working = RecordedArtifactSha256(database, source, out named);
         if (!IsSha256(expected))

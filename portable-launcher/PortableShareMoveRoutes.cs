@@ -4,9 +4,10 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 
-// What the move ledger (PortableShareMoves.cs) changes for routes: names a waiting move holds, which sessions may read
-// the local copy, reads of a moved file, Open File Location, and the Archive and Organize routes for a file whose move
-// waits for Commit. Queueing and the name checks never open the system folder.
+// What the move ledger (PortableShareMoves.cs) changes for routes: names a waiting move holds, which sessions may
+// read the local copy, reads of a moved file, Open File Location, and the Archive and Organize routes for a file
+// whose move waits for Commit (Rename's is in PortableShareMovesOrganize.cs). Queueing and the name checks never open
+// the system folder.
 internal sealed partial class PortableStorage
 {
 #if RAPTOR_E2E
@@ -79,10 +80,14 @@ internal sealed partial class PortableStorage
         return occupied;
     }
 
-    // A local file never takes a name the move ledger holds on the system folder, even with no local file there.
-    private bool LedgerHoldsLocalName(string systemId, bool local, string relative)
+    // A local file never takes a name another Document holds (Fact 4): a committed or pending name in the evidence map,
+    // a name the move ledger holds on the system folder, or a path in the working records, even with no local file
+    // there. previous, the file's own name, is not a clash with itself.
+    private bool LocalNameTaken(string systemId, bool local, string relative, string previous)
     {
-        return local && IsLedgerOccupied(ReadLocalEvidenceMap(systemId), relative);
+        return local
+            && !SamePath(relative, previous)
+            && IsOccupiedLocally(systemId, relative, LocallyOccupiedPaths(systemId, ReadLocalEvidenceMap(systemId)));
     }
 
     // The backstop for every local registration (RegisterLocalEvidenceInMap): a local file never takes a name the
@@ -287,12 +292,12 @@ internal sealed partial class PortableStorage
         var result = new Dictionary<string, object>();
         bool idempotent = MapField(entry, "shareMoveAction") == "organize" && !SamePath(relative, key);
         if (SamePath(canonical, key))
-            result["alreadyCompleted"] = true;
+            WaitingMoveQueued(result, "alreadyCompleted");
         else if (!idempotent && SamePath(canonical, MapField(entry, "shareSource")))
         {
             // Back to where the file still is on the system folder: the move is cancelled, not a clash with itself.
             key = QueueShareMove(systemId, relative, canonical, "organize", null, null, true);
-            result["cancelled"] = true;
+            WaitingMoveQueued(result, "cancelled");
         }
         else if (!idempotent && IsOccupiedLocally(systemId, canonical, LocallyOccupiedPaths(systemId, records)))
         {
@@ -308,8 +313,8 @@ internal sealed partial class PortableStorage
         return json.Serialize(result);
     }
 
-    // Routes that cannot yet queue a move refuse a file whose move waits, so it is never moved on the system folder
-    // ahead of the ledger.
+    // Rework (until PR 8f), and a relabel of a file whose waiting move it cannot chain onto (a restore-saar), refuse a
+    // file whose move waits, so it is never moved on the system folder ahead of the ledger.
     private void RefuseWaitingShareMove(string systemId, string relative)
     {
         if (TryLedgerEntry(systemId, relative) != null)

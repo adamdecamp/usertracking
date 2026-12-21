@@ -155,5 +155,8 @@ test('the Recovery Center lists moves to try again and old copies to dismiss, fo
   assert.match(panel, /Old Copies Left on the System Folder/);
   assert.match(panel, /canWrite&&item\.kind==='old-copy'&&/);
   assert.match(modal, /<MoveReviewSection items=\{moveReviews\} canWrite=\{canWrite\}/);
-  assert.match(page, /const next=retargetArtifactPath\(users,from,to,hashes\)/);
+  assert.match(
+    page,
+    /const next=retargetInSystem\(users,effectiveSelected,own=>retargetArtifactPath\(own,from,to,hashes\)\)/
+  );
 });

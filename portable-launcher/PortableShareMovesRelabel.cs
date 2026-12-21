@@ -6,14 +6,14 @@ using System.Linq;
 // Relabel of a committed Document (local-first PR 8d). Outside a Full Rescan run, the relabel route (v9 relabel-user
 // and restore-saar, a daily-Sync matched user, a user-panel identity edit) queues a move in the ledger
 // (PortableShareMoves.cs) for a file that only the system folder holds, and changes nothing there; Commit applies it
-// (PortableShareMovesCommit.cs). A name that is taken only on the system folder is found at Commit and left for review,
-// with the records put back to the old path and filename. A relabel of a file whose archive or relabel waits chains
-// the move. A Full Rescan run and files outside Organizations/ (older layouts the ledger does not hold) still move at
-// once until PR 9.
+// (PortableShareMovesCommit.cs). A name that is taken only on the system folder is found at Commit and left for
+// review, with the records put back to the old path and filename. A relabel of a file whose archive, relabel,
+// organize or rename waits chains the move. A Full Rescan run and files outside Organizations/ (older layouts the
+// ledger does not hold) still move at once until PR 9.
 internal sealed partial class PortableStorage
 {
-    // Waiting moves a relabel chains onto. A waiting organize or rename (PR 8e) is still refused.
-    private static readonly string[] RelabelChainActions = { "archive", "relabel" };
+    // Waiting moves a relabel chains onto (organize and rename since PR 8e). Any other is refused.
+    private static readonly string[] RelabelChainActions = { "archive", "relabel", "organize", "rename" };
 
     // Null when the local copy holds the file or the file is outside Organizations/: the route's own branch relabels it.
     private string QueueCommittedRelabel(
@@ -64,7 +64,7 @@ internal sealed partial class PortableStorage
             source = Relative(root, found).Replace(Path.DirectorySeparatorChar, '/');
             if (!source.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase))
                 return null;
-            // A file whose archive or relabel waits is chained as a relabel of its waiting name is; others are refused.
+            // A file whose archive, relabel, organize or rename waits is chained as a relabel of its waiting name is.
             if (FindShareMoveEntry(records, source) != null)
             {
                 string chained = RelabelWaitingShareMove(systemId, source, organization, kind, filename);
@@ -113,10 +113,10 @@ internal sealed partial class PortableStorage
         return json.Serialize(result);
     }
 
-    // Relabel of a file whose archive or relabel waits for Commit (restore-saar after an archive, relabel-user after a
-    // failed publish, two identity edits in one session): the name is worked out from the waiting move's name Q (an
-    // archived file keeps its archive folder) and the move is chained in the ledger: P to the new name at Commit. Null
-    // when relative names no such waiting move.
+    // Relabel of a file whose move waits for Commit (restore-saar after an archive, relabel-user after a failed
+    // publish, two identity edits in one session, an identity edit after a Sync organized or renamed the file): the
+    // name is worked out from the waiting move's name Q (an archived file keeps its archive folder) and the move is
+    // chained in the ledger: P to the new name at Commit. Null when relative names no such waiting move.
     private string RelabelWaitingShareMove(
         string systemId,
         string relative,

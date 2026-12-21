@@ -115,3 +115,50 @@ export const moveReviewRetryAudit = (item: MoveReviewItem, to: string) =>
   `FILE MOVE REVIEW RETRY: ${item.path} → ${to} (${item.action}) armed again for the next Commit`;
 export const moveReviewDismissAudit = (item: MoveReviewItem) =>
   `FILE MOVE REVIEW DISMISS: ${item.path} kept in place (${item.action}: ${item.reason})`;
+
+/**
+ * What the launcher said of a move of a committed file. queued: only the local records changed, and the move waits for
+ * the next Commit (a repeat of a waiting move says so too). cancelled: a waiting move was undone, back to the path the
+ * file never left on the system folder, so nothing moves or is hashed.
+ */
+export type AtCommitState = {queued?: boolean | undefined; cancelled?: boolean | undefined};
+
+/**
+ * The suffix an audit line for a committed file gets: its move is queued for the system folder, where Commit applies
+ * it or leaves it for review (Commit's own line says which), or it never happens.
+ */
+export const atCommitSuffix = (state: AtCommitState) =>
+  state.cancelled
+    ? ' (waiting move cancelled; the system folder still holds the file there)'
+    : state.queued
+      ? ' (queued for the system folder at Commit)'
+      : '';
+
+/**
+ * The check an audit line names: `verified` for a move made now, `atCommit` for a queued one, whose SHA-256 is
+ * checked on the system folder only when Commit applies it, and none for a cancelled one.
+ */
+export const atCommitCheck = (state: AtCommitState, verified: string, atCommit = 'SHA-256 checked at Commit') =>
+  state.cancelled ? 'no SHA-256 check needed' : state.queued ? atCommit : verified;
+
+/**
+ * Applies `retarget` to the records of one system only. Artifact paths are relative to the system folder, so the same
+ * path in another system names another Document. Returns the same array when nothing changed.
+ */
+export function retargetInSystem<T extends {systemId: string}>(
+  users: T[],
+  systemId: string,
+  retarget: (own: T[]) => T[]
+): T[] {
+  const own = users.filter(user => user.systemId === systemId),
+    next = retarget(own);
+  if (next === own) return users;
+  const replaced = new Map(own.map((user, index) => [user, next[index] ?? user]));
+  return users.map(user => replaced.get(user) ?? user);
+}
+
+/** retargetArtifactPath for several moves in turn (the Document Renamer's queued renames). */
+export const retargetArtifactPaths = <T extends {artifacts: Artifact[]}>(
+  users: T[],
+  moves: readonly {from: string; to: string}[]
+): T[] => moves.reduce((current, move) => retargetArtifactPath(current, move.from, move.to), users);

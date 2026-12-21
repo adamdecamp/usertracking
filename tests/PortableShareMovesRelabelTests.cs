@@ -408,8 +408,7 @@ internal static partial class PortableStorageTests
                                 + stray
                                 + " → Organizations/GOV/GOV DoD Cyber Cert/"
                                 + RelabeledName("UnrecordedNew", "GOV")
-                                + " (relabel) not moved: records no longer name this file; records keep "
-                                + stray
+                                + " (relabel) not moved: no record names this file"
                         )
                     && Logged(fixture, "LEGACY HASH: " + stray + " hashed from the system folder to queue relabel")
                         == 1,

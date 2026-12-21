@@ -19,9 +19,10 @@ using System.Text.RegularExpressions;
 // Test-PortableStorage.ps1 runs a fixed part of the cases that still covers every stop point (SweepShipped).
 // With RAPTOR_MOVE_SWEEP set, only the sweep runs: =shipped runs that part, =full:1/8 the first of eight equal parts of
 // all the cases (=full:1/8:restore-saar the same of one kind of move only), and =case:plain/archive/move-copy the cases
-// whose name starts with that text (archive-user, archive-panel, archive-file and archive-deleted are archives, and
-// relabel-user, restore-saar, relabel-matched, relabel-collision and archive-relabel are relabels, made through the
-// launcher's routes). All names and files are synthetic.
+// whose name starts with that text (archive-user, archive-panel, archive-file and archive-deleted are archives;
+// relabel-user, restore-saar, relabel-matched, relabel-collision and archive-relabel are relabels; organize-sync,
+// organize-normalize and organize-relabel are organizes; rename-sync, relabel-rename and rename-archive are renames;
+// all made through the launcher's routes). All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     private const string SweepStop = "Sweep stop";
@@ -70,6 +71,27 @@ internal static partial class PortableStorageTests
         "relabel-matched",
         "relabel-collision",
         "archive-relabel",
+    };
+
+    // An organize or rename is also made through the organize and normalize routes, as the page calls them
+    // (local-first PR 8e): organize-sync and rename-sync send the batches a Sync sends; organize-normalize organizes
+    // the file and then normalizes its name, which chains into one move P to R; organize-relabel relabels the file
+    // whose organize waits; relabel-rename renames the file whose relabel waits; rename-archive archives the file
+    // whose rename waits. Each is queued with no hash in the request: the launcher finds the recorded one. "organize"
+    // and "rename" queue the move directly. A released file (no record) is never organized or renamed.
+    private static readonly string[] SweepRecordedOrganizes =
+    {
+        "organize",
+        "organize-sync",
+        "organize-normalize",
+        "organize-relabel",
+    };
+    private static readonly string[] SweepRecordedRenames =
+    {
+        "rename",
+        "rename-sync",
+        "relabel-rename",
+        "rename-archive",
     };
 
     // reopen-stopped: the reopen itself stops once. The last two apply only where a move can be left for review.
@@ -468,6 +490,14 @@ internal static partial class PortableStorageTests
             SweepRelabel(run, document);
             return;
         }
+        if (
+            (SweepRecordedOrganizes.Contains(kind) && kind != "organize")
+            || (SweepRecordedRenames.Contains(kind) && kind != "rename")
+        )
+        {
+            SweepOrganize(run, document);
+            return;
+        }
         if (!kind.StartsWith("archive-", StringComparison.Ordinal))
         {
             QueueMove(
@@ -549,6 +579,67 @@ internal static partial class PortableStorageTests
             throw run.Broken("sweep", "the relabel was not queued: " + Json.Serialize(answer));
         // The route works out the relabel name itself.
         document.Target = (string)answer["path"];
+    }
+
+    // An organize or rename through the launcher's organize and normalize routes (SweepRecordedOrganizes and
+    // SweepRecordedRenames), chained with a relabel or an archive where the kind says so.
+    private static void SweepOrganize(SweepRun run, SweepDocument document)
+    {
+        MoveFixture fixture = run.Fixture;
+        string kind = run.Case.Kind,
+            source = document.Source,
+            name = Path.GetFileName(source);
+        Func<string, Dictionary<string, object>> organize =
+                path => Decode(fixture.Storage.OrganizeEvidence(fixture.SystemId, path, "DTA Training")),
+            rename =
+                path => Decode(fixture.Storage.NormalizeEvidenceFilename(fixture.SystemId, path, "Renamed_" + name)),
+            relabel =
+                path =>
+                    Decode(
+                        fixture.Storage.RelabelUserEvidence(
+                            fixture.SystemId,
+                            path,
+                            "GOV",
+                            "DoD Cyber Cert",
+                            "Relabeled_" + name,
+                            null
+                        )
+                    );
+        Dictionary<string, object> first = null,
+            answer;
+        string field;
+        if (kind == "organize-sync")
+            answer = OrganizeBatchItem(fixture, source, "DTA Training");
+        else if (kind == "rename-sync")
+            answer = NormalizeBatchItem(fixture, source, "Renamed_" + name);
+        else if (kind == "organize-normalize" || kind == "organize-relabel")
+        {
+            first = organize(source);
+            answer =
+                kind == "organize-normalize" ? rename((string)first["organized"]) : relabel((string)first["organized"]);
+        }
+        else if (kind == "relabel-rename")
+        {
+            first = relabel(source);
+            answer = rename((string)first["path"]);
+        }
+        else
+        {
+            first = rename(source);
+            answer = Decode(fixture.Storage.ArchiveEvidence(fixture.SystemId, (string)first["renamed"]));
+        }
+        field =
+            answer.ContainsKey("organized") ? "organized"
+            : answer.ContainsKey("renamed") ? "renamed"
+            : answer.ContainsKey("archived") ? "archived"
+            : "path";
+        if ((first != null && !Equals(first["queued"], true)) || !Equals(answer["queued"], true))
+            throw run.Broken(
+                "sweep",
+                "the " + kind + " was not queued: " + Json.Serialize(new object[] { first, answer })
+            );
+        // The routes work out the name themselves.
+        document.Target = (string)answer[field];
     }
 
     private static string SweepArchiveBatch(MoveFixture fixture, string path, string sha256)
@@ -1047,6 +1138,8 @@ internal static partial class PortableStorageTests
                 .SelectMany(kind =>
                     kind == "archive" ? SweepArchiveKinds(scenario)
                     : kind == "relabel" && scenario.Main != "Released" ? SweepRecordedRelabels
+                    : kind == "organize" ? SweepRecordedOrganizes
+                    : kind == "rename" ? SweepRecordedRenames
                     : new[] { kind }
                 )
                 .Select(kind => new KeyValuePair<SweepScenario, string>(scenario, kind))
@@ -1062,6 +1155,19 @@ internal static partial class PortableStorageTests
         new[] { "changed", "relabel-matched" },
         new[] { "two", "relabel-collision" },
         new[] { "new-file", "archive-relabel" },
+    };
+
+    // The organizes and renames made through the routes, each once with a scenario that shows it: a name taken on the
+    // system folder only, a changed file, a second waiting move, new files waiting for the same Commit, a local ZIP
+    // that is another container than the published one, and a name taken after the Commit stopped.
+    private static readonly string[][] SweepShippedOrganizes =
+    {
+        new[] { "taken", "organize-normalize" },
+        new[] { "changed", "organize-relabel" },
+        new[] { "two", "relabel-rename" },
+        new[] { "new-file", "rename-archive" },
+        new[] { "container", "organize-sync" },
+        new[] { "late-taken", "rename-sync" },
     };
 
     // Each scenario once, with the kinds of move in turn, and an archive's entry points in turn. The released file is
@@ -1086,7 +1192,7 @@ internal static partial class PortableStorageTests
             if (kind == "archive-file")
                 yield return new KeyValuePair<SweepScenario, string>(scenario, "archive-deleted");
         }
-        foreach (string[] pair in SweepShippedRelabels)
+        foreach (string[] pair in SweepShippedRelabels.Concat(SweepShippedOrganizes))
             yield return new KeyValuePair<SweepScenario, string>(
                 SweepScenarios.Single(scenario => scenario.Name == pair[0]),
                 pair[1]
