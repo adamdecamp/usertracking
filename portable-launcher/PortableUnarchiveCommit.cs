@@ -8,8 +8,9 @@ using System.Linq;
 // is written and before old copies are removed, each PDF waiting in System/Commit Files/Unarchive is copied beside its
 // ZIP's final place when that place is in an Archive folder and the ZIP is there, else it is set aside in Unarchive
 // Review and listed in the Recovery Center (PortableUnarchiveReview.cs). A copy is recorded in the PDF's sidecar as soon
-// as it is made, so a later Commit only writes its line and cleans up. Each outcome has one audit line, appended with
-// the file move lines.
+// as it is made, so a later Commit only writes its line and cleans up; the place it is copied beside is saved before
+// the copy, so a copy whose record was lost is found there. Each outcome has one audit line, appended with the file
+// move lines.
 internal sealed partial class PortableStorage
 {
     // Where the ZIP is once this Commit's records file is written: the entry that holds it now, found first by the ZIP's
@@ -144,7 +145,8 @@ internal sealed partial class PortableStorage
     }
 
     // Copies the PDF beside the ZIP's final place and records the copy in its sidecar, or sets it aside for review with
-    // its line. True when the copy is recorded and only its line and the cleanup are left.
+    // its line. True when the copy is recorded, or found beside the place saved before a copy whose record was lost,
+    // and only its line and the cleanup are left.
     private bool CopyUnarchivedOrSetAside(
         string sharedRoot,
         string workspaceRoot,
@@ -159,6 +161,34 @@ internal sealed partial class PortableStorage
         string zip,
             published = null;
         bool reused = false;
+        try
+        {
+            published = item.CopyingBeside == null ? null : FindUnarchivedCopy(sharedRoot, item.CopyingBeside, item);
+        }
+        catch (Exception error)
+        {
+            if (error is OutOfMemoryException)
+                throw;
+            UnarchiveNotDone(
+                workspaceRoot,
+                item,
+                pdf,
+                error,
+                warnings,
+                ": the system folder could not be checked for a copy of the unarchived PDF beside "
+                    + item.CopyingBeside
+                    + ", where a Commit that stopped may have copied it. The local PDF stays, and the next Commit looks there again before it writes an audit line. "
+            );
+            return false;
+        }
+        if (published != null)
+        {
+            // Whether this copy was made by a Commit or was already there is not known, so its line says it was there.
+            item.Copied = published;
+            item.CopiedBeside = item.CopyingBeside;
+            item.CopiedReused = true;
+            return true;
+        }
         try
         {
             zip = FinalUnarchiveZip(sharedRoot, records, item);
@@ -176,6 +206,19 @@ internal sealed partial class PortableStorage
                 item.Reason = "the local PDF no longer matches the SHA-256 recorded at Unarchive";
             else
             {
+                // Saved before the copy, so a copy whose record is lost is found beside it; unsaved, nothing is copied.
+                string intended = item.CopyingBeside;
+                item.CopyingBeside = zip;
+                try
+                {
+                    FailInside("unarchive-intent-recording");
+                    WriteUnarchiveSidecar(sidecar, item);
+                }
+                catch (Exception)
+                {
+                    item.CopyingBeside = intended;
+                    throw;
+                }
                 requireLease();
                 published = CopyUnarchivedPdf(sharedRoot, zip, item, pdf, out reused);
             }
@@ -226,12 +269,23 @@ internal sealed partial class PortableStorage
         {
             if (error is OutOfMemoryException)
                 throw;
-            // The copy is on the system folder but its sidecar still says nothing was copied, so the next Commit looks
-            // for the ZIP again: the warning does not promise that Commit the copy's line.
+            // The copy is on the system folder but its sidecar only says where it was to be copied, so the next Commit
+            // looks there for it first.
             item.Copied = null;
             item.CopiedBeside = null;
             item.CopiedReused = false;
-            UnarchiveNotDone(workspaceRoot, item, pdf, error, warnings, published);
+            UnarchiveNotDone(
+                workspaceRoot,
+                item,
+                pdf,
+                error,
+                warnings,
+                ": the unarchived PDF was copied to "
+                    + published
+                    + " on the system folder, but this copy could not be recorded in the local copy. The local PDF stays, and the next Commit looks for this copy beside "
+                    + zip
+                    + " before it writes an audit line. "
+            );
             return false;
         }
         return true;
@@ -294,25 +348,22 @@ internal sealed partial class PortableStorage
     }
 
     // A PDF not finished at this Commit: its line, kept now or by a Commit that stopped, is dropped, so the Commit that
-    // finishes it writes the only one. The warning says whether the PDF is already on the system folder, and
-    // whether that copy is recorded (unrecordedCopy: copied, but its sidecar could not be saved).
+    // finishes it writes the only one. The warning says whether the PDF is already on the system folder, unless the
+    // caller says what is known (state).
     private void UnarchiveNotDone(
         string workspaceRoot,
         UnarchivedPdf item,
         string pdf,
         Exception error,
         List<string> warnings,
-        string unrecordedCopy = null
+        string state = null
     )
     {
         DropUnarchiveLine(workspaceRoot, UnarchiveReviewKeyPrefix + item.Id);
         warnings.Add(
             Path.GetFileName(pdf)
                 + (
-                    unrecordedCopy != null
-                        ? ": the unarchived PDF was copied to "
-                            + unrecordedCopy
-                            + " on the system folder, but this copy could not be recorded in the local copy. The local PDF stays, and the next Commit looks for its ZIP again before it writes an audit line. "
+                    state != null ? state
                     : item.Copied == null
                         ? ": the unarchived PDF was not copied to the system folder and stays in the local copy for the next Commit. "
                     : ": the unarchived PDF was copied to "
@@ -333,16 +384,10 @@ internal sealed partial class PortableStorage
         out bool reused
     )
     {
-        string folder = FolderOf(zip),
-            name = UnarchivedName(zip, item),
-            stem = Path.GetFileNameWithoutExtension(name),
-            extension = Path.GetExtension(name);
         reused = false;
         for (int index = 0; index < 1000; index++)
         {
-            string candidate =
-                    folder
-                    + (index == 0 ? name : stem + "_" + index.ToString(CultureInfo.InvariantCulture) + extension),
+            string candidate = UnarchivedCandidate(zip, item, index),
                 path = SafeRelativePath(sharedRoot, candidate);
             if (ShareFileExists(sharedRoot, path))
             {
@@ -371,34 +416,33 @@ internal sealed partial class PortableStorage
         throw new InvalidDataException("No free name was found beside " + zip + ".");
     }
 
-    // The line is kept before the local file is removed or set aside, and appended with the file move lines
-    // (PortableShareMovesAudit.cs). A Commit run again replaces it, so each PDF has one line.
-    private void KeepUnarchiveLine(string workspaceRoot, string key, string line)
+    // A file with the PDF's SHA-256 beside zip, at the PDF's name or an _N name before the first free one (where
+    // CopyUnarchivedPdf puts it), or null.
+    private static string FindUnarchivedCopy(string sharedRoot, string zip, UnarchivedPdf item)
     {
-        List<ShareMoveAuditLine> stored = ReadShareMoveAudit(workspaceRoot);
-        stored.RemoveAll(existing => existing.Key == key);
-        stored.Add(NewShareMoveAuditLine(key, line));
-        WriteShareMoveAudit(workspaceRoot, stored);
-    }
-
-    private void DropUnarchiveLine(string workspaceRoot, string key)
-    {
-        try
+        for (int index = 0; index < 1000; index++)
         {
-            List<ShareMoveAuditLine> stored = ReadShareMoveAudit(workspaceRoot);
-            if (stored.RemoveAll(existing => existing.Key == key) > 0)
-                WriteShareMoveAudit(workspaceRoot, stored);
+            string candidate = UnarchivedCandidate(zip, item, index),
+                path = SafeRelativePath(sharedRoot, candidate);
+            if (!ShareFileExists(sharedRoot, path))
+                return null;
+            if (SamePath(ShareHash(path), item.Sha256))
+                return candidate;
         }
-        catch (Exception) { }
+        return null;
     }
 
-    // A failure injected inside a step whose errors are caught here. Unlike FailAfter it is not reported to
-    // StageReachedForTests: the Commit does not stop there.
-    private static void FailInside(string stage)
+    private static string UnarchivedCandidate(string zip, UnarchivedPdf item, int index)
     {
-        if (!String.Equals(FailAfterStageForTests, stage, StringComparison.Ordinal))
-            return;
-        FailAfterStageForTests = null;
-        throw new IOException("Injected failure at " + stage + ".");
+        string name = UnarchivedName(zip, item);
+        return FolderOf(zip)
+            + (
+                index == 0
+                    ? name
+                    : Path.GetFileNameWithoutExtension(name)
+                        + "_"
+                        + index.ToString(CultureInfo.InvariantCulture)
+                        + Path.GetExtension(name)
+            );
     }
 }

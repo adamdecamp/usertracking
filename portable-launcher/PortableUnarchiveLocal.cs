@@ -43,6 +43,10 @@ internal sealed partial class PortableStorage
         public string CopiedBeside;
         public bool CopiedReused;
 
+        // The ZIP place a Commit copies beside, saved just before the copy, so a later Commit finds there by its
+        // SHA-256 a copy whose record was not saved.
+        public string CopyingBeside;
+
         // Set once the copy's line is kept, before the local file is removed, so a later Commit only removes it.
         public string Published;
     }
@@ -84,6 +88,7 @@ internal sealed partial class PortableStorage
             Copied = MapField(value, "copied"),
             CopiedBeside = MapField(value, "copiedBeside"),
             CopiedReused = MapFlag(value, "copiedReused"),
+            CopyingBeside = MapField(value, "copyingBeside"),
             Published = MapField(value, "published"),
         };
         Guid id;
@@ -124,6 +129,8 @@ internal sealed partial class PortableStorage
             value["copiedBeside"] = item.CopiedBeside;
             value["copiedReused"] = item.CopiedReused;
         }
+        if (item.CopyingBeside != null)
+            value["copyingBeside"] = item.CopyingBeside;
         if (item.Published != null)
             value["published"] = item.Published;
         WriteProtectedLocalJson(path, UnarchiveSidecarPurpose, json.Serialize(value));
@@ -239,6 +246,7 @@ internal sealed partial class PortableStorage
                     item.Copied = previous.Copied;
                     item.CopiedBeside = previous.CopiedBeside;
                     item.CopiedReused = previous.CopiedReused;
+                    item.CopyingBeside = previous.CopyingBeside;
                 }
             }
             catch (Exception) { }

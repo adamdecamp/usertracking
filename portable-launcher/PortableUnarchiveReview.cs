@@ -7,7 +7,8 @@ using System.Text;
 
 // Unarchived PDFs a Commit did not copy (local-first PR 8g, PortableUnarchiveCommit.cs): they wait in the local copy's
 // System/Commit Files/Unarchive Review, where nothing counts or copies them, and the Recovery Center lists them with the
-// file moves (share-move-review). Dismiss removes one from the local copy; nothing else is offered.
+// file moves (share-move-review). Dismiss removes one from the local copy; nothing else is offered. The audit line
+// helpers Commit uses for each PDF are here too.
 internal sealed partial class PortableStorage
 {
     // Moves the PDF and its sidecar, with the reason, to Unarchive Review.
@@ -201,5 +202,36 @@ internal sealed partial class PortableStorage
             TryDelete(sidecar);
             return json.Serialize(new Dictionary<string, object> { { "dismissed", true }, { "key", key } });
         }
+    }
+
+    // The line is kept before the local file is removed or set aside, and appended with the file move lines
+    // (PortableShareMovesAudit.cs). A Commit run again replaces it, so each PDF has one line.
+    private void KeepUnarchiveLine(string workspaceRoot, string key, string line)
+    {
+        List<ShareMoveAuditLine> stored = ReadShareMoveAudit(workspaceRoot);
+        stored.RemoveAll(existing => existing.Key == key);
+        stored.Add(NewShareMoveAuditLine(key, line));
+        WriteShareMoveAudit(workspaceRoot, stored);
+    }
+
+    private void DropUnarchiveLine(string workspaceRoot, string key)
+    {
+        try
+        {
+            List<ShareMoveAuditLine> stored = ReadShareMoveAudit(workspaceRoot);
+            if (stored.RemoveAll(existing => existing.Key == key) > 0)
+                WriteShareMoveAudit(workspaceRoot, stored);
+        }
+        catch (Exception) { }
+    }
+
+    // A failure injected inside a step whose caller catches its errors. Unlike FailAfter it is not reported to
+    // StageReachedForTests: the Commit does not stop there.
+    private static void FailInside(string stage)
+    {
+        if (!String.Equals(FailAfterStageForTests, stage, StringComparison.Ordinal))
+            return;
+        FailAfterStageForTests = null;
+        throw new IOException("Injected failure at " + stage + ".");
     }
 }

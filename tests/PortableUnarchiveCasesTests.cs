@@ -7,8 +7,9 @@ using System.Text;
 // Unarchive from the local copy (local-first PR 8g), the harder cases: a ZIP no record names that holds the same bytes as
 // a Document, a ZIP outside an Archive folder, a ZIP removed before Commit (tracked, or named by no record), a local PDF
 // that cannot be moved or removed at Commit, a sidecar that cannot be read (with or without its PDF), a waiting archive
-// whose old file is gone, a ZIP no record names at a Document's old name, and a copy whose line could not be kept. The
-// fixture is in PortableShareMovesCommitTests.cs; all names and files are synthetic.
+// whose old file is gone, a ZIP no record names at a Document's old name, a copy whose line or record could not be kept
+// (found again after its ZIP left), and a place to copy beside that could not be saved. The fixture is in
+// PortableShareMovesCommitTests.cs; all names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     internal static void RunUnarchiveCases(string parent)
@@ -26,6 +27,9 @@ internal static partial class PortableStorageTests
         RunUnarchiveAliasName(parent);
         RunUnarchiveCopyNotRecorded(parent);
         RunUnarchiveCopyRecordNotSaved(parent);
+        RunUnarchiveLostRecord(parent, "unarchive-pdf-copied", false);
+        RunUnarchiveLostRecord(parent, "unarchive-copy-recording", true);
+        RunUnarchiveIntentNotSaved(parent);
     }
 
     private static Dictionary<string, object>[] UnarchiveReviews(MoveFixture fixture)
@@ -404,7 +408,7 @@ internal static partial class PortableStorageTests
 
     // The PDF is copied to the system folder but the sidecar that records the copy cannot be saved: the warning says
     // where it was copied and that the copy was not recorded, without promising that the next Commit writes its line,
-    // and no line is kept. The next Commit looks for the ZIP again and finds the same PDF already beside it.
+    // and no line is kept. The next Commit finds the same PDF beside the place saved before the copy.
     private static void RunUnarchiveCopyRecordNotSaved(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "ua-rns");
@@ -489,6 +493,111 @@ internal static partial class PortableStorageTests
                     && PendingUnarchives(fixture) == 0
                     && LocalUnarchiveFiles(fixture, false).Length == 0,
                 "A copy whose line could not be kept is recorded by the next Commit with one line: "
+                    + Json.Serialize(errors)
+                    + " "
+                    + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // The PDF is copied but its copy is not recorded (a Commit stopped right after the copy, or the record could not be
+    // saved), then the ZIP leaves its Archive folder (moved, or deleted) before the next Commit. That Commit finds the
+    // copy beside the place saved before it was made: one true line, nothing for review, nothing left in the local copy.
+    private static void RunUnarchiveLostRecord(string parent, string stage, bool deleteZip)
+    {
+        MoveFixture fixture = NewMoveFixture(Path.Combine(parent, stage.Substring(10, 4)), "ua-lost");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitArchivedDocument(fixture, "Lost");
+            string zip = (string)artifact["path"],
+                pdf = UnarchivedPdfPath(zip),
+                share = SharePath(fixture, zip);
+            UnarchiveRoute(fixture, zip);
+            string inner = Sha256(File.ReadAllBytes(LocalUnarchivedFile(fixture, pdf))),
+                failure = null;
+            if (stage == "unarchive-pdf-copied")
+                failure = StopAfterRecords(fixture, stage);
+            else
+            {
+                PortableStorage.FailAfterStageForTests = stage;
+                try
+                {
+                    Publish(fixture);
+                }
+                finally
+                {
+                    PortableStorage.FailAfterStageForTests = null;
+                }
+            }
+            bool stopped =
+                (failure == null) == (stage != "unarchive-pdf-copied")
+                && Sha256(File.ReadAllBytes(SharePath(fixture, pdf))) == inner
+                && PendingUnarchives(fixture) == 1
+                && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 0;
+            if (deleteZip)
+                File.Delete(share);
+            else
+                File.Move(
+                    share,
+                    Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(share)), Path.GetFileName(share))
+                );
+            Dictionary<string, object> next = Publish(fixture);
+            Assert(
+                stopped
+                    && Equals(next["publishedUnarchivedPdfs"], 1)
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE: " + pdf + " already beside " + zip).Length == 1
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 1
+                    && UnarchiveReviews(fixture).Length == 0
+                    && LocalUnarchiveFiles(fixture, false).Length == 0
+                    && LocalUnarchiveFiles(fixture, true).Length == 0
+                    && !File.Exists(SharePath(fixture, pdf.Substring(0, pdf.Length - ".pdf".Length) + "_1.pdf")),
+                "A copy whose record was lost at "
+                    + stage
+                    + " is found beside its ZIP's saved place after the ZIP left: "
+                    + Json.Serialize(next["completionErrors"])
+                    + " "
+                    + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // The place to copy beside cannot be saved before the copy: nothing is copied to the system folder at this Commit,
+    // the warning says so, and the next Commit copies it with one line.
+    private static void RunUnarchiveIntentNotSaved(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "ua-int");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitArchivedDocument(fixture, "Int");
+            string zip = (string)artifact["path"],
+                pdf = UnarchivedPdfPath(zip);
+            UnarchiveRoute(fixture, zip);
+            PortableStorage.FailAfterStageForTests = "unarchive-intent-recording";
+            Dictionary<string, object> first;
+            try
+            {
+                first = Publish(fixture);
+            }
+            finally
+            {
+                PortableStorage.FailAfterStageForTests = null;
+            }
+            string[] errors = ((object[])first["completionErrors"]).Select(Convert.ToString).ToArray();
+            bool held =
+                !File.Exists(SharePath(fixture, pdf))
+                && !ReadOnlyFinds(fixture, pdf)
+                && Equals(first["publishedUnarchivedPdfs"], 0)
+                && PendingUnarchives(fixture) == 1
+                && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 0
+                && errors.Any(error => error.Contains("was not copied to the system folder"));
+            Dictionary<string, object> second = Publish(fixture);
+            Assert(
+                held
+                    && Equals(second["publishedUnarchivedPdfs"], 1)
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE: " + pdf + " copied beside " + zip).Length == 1
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 1
+                    && PendingUnarchives(fixture) == 0,
+                "A place to copy beside that cannot be saved copies nothing at that Commit: "
                     + Json.Serialize(errors)
                     + " "
                     + LoggedMoves(fixture)
