@@ -173,6 +173,7 @@ import {
 import {withOperationTimeout, withReadRetry} from './operation-timeout';
 import {defaultDirectoryPageSize, directoryPageSize, paginateItems} from './pagination-utils';
 import {
+  BackgroundCommitRefusedError,
   PortableStorageBusyError,
   SessionLeaseLostError,
   portableFetch,
@@ -754,8 +755,9 @@ export default function Home() {
     systemPayloadCache = useRef(new SystemCommitPayloadCache()).current,
     saveGenerations = useRef(new SaveGenerations()).current,
     publicationBySystem = useRef(new Map<string, {stateHash: string; promise: Promise<PublishResponse>}>()),
-    // Background Commit: whether the launcher offers it (workspace-status), and the systems whose lease a job holds.
-    backgroundCommitOffered = useRef(false),
+    // Background Commit: the systems whose last workspace-status offered it (until commit-start is refused), and the
+    // systems whose lease a job holds.
+    backgroundCommitOffered = useRef(new Set<string>()),
     commitHandedOff = useRef(new Set<string>()),
     syncReviewBases = useRef(new Map<string, Promise<string>>()).current;
   useEffect(
@@ -2237,7 +2239,8 @@ export default function Home() {
         }),
         status = await decodeJsonResponse(statusResponse, 'Workspace status', decodeWorkspaceStatusResponse, 64 * 1024);
       throwIfSyncCancelled(signal);
-      backgroundCommitOffered.current = status.backgroundCommit === true;
+      if (status.backgroundCommit === true) backgroundCommitOffered.current.add(systemId);
+      else backgroundCommitOffered.current.delete(systemId);
       // Skipped only when these exact records were already saved locally, the launcher has no unpublished saves and current metadata, and no evidence work or file move audit line waits. (The launcher's own noChanges compares hashes in different formats, so it is used only by an older launcher.)
       const nothingToPublish =
         status.dirty === undefined || status.metadataCurrent === undefined
@@ -2282,9 +2285,17 @@ export default function Home() {
       );
       const {database, csv} = await systemCommitPayload(nextSystems, nextUsers, systemId);
       throwIfSyncCancelled(signal);
-      // Only when the caller asked for it and the launcher offers it (the version gate and Offline Files allow it).
+      // Only when the caller asked for it and the launcher offers it (the version gate and Offline Files allow it). When
+      // the launcher refuses commit-start (for example Offline Files, asked again with the folder open), no job took the
+      // Commit, so it runs in the foreground below; any other failure is the caller's.
       if (background && status.backgroundCommit === true)
-        return commitInBackground(h, systemId, JSON.stringify({database, csv}), background, signal, onPhase);
+        try {
+          return await commitInBackground(h, systemId, JSON.stringify({database, csv}), background, signal, onPhase);
+        } catch (error) {
+          if (!(error instanceof BackgroundCommitRefusedError)) throw error;
+          backgroundCommitOffered.current.delete(systemId);
+          await background.onRefused?.(error.message);
+        }
       onPhase?.(
         'Committing to System Folder',
         status.evidenceWorkPending
@@ -2622,7 +2633,7 @@ export default function Home() {
           warnAuditFailure(await appendAudit(`READ-ONLY SESSION END: ${oneLine(reason)}`, systemId));
         else if (commitHandedOff.current.has(systemId)) {
           /* A background Commit already holds the lease and publishes; nothing is left for this window to do. */
-        } else if (backgroundCommitOffered.current) {
+        } else if (backgroundCommitOffered.current.has(systemId)) {
           // With background Commit offered, closing the window publishes nothing: the changes stay in the local copy.
           warnAuditFailure(
             await appendAudit(
@@ -7280,9 +7291,10 @@ export default function Home() {
     let finalPublicationComplete = true,
       logOffWarnings = 0;
     // Background Commit: attempted once the LOG OFF line for it was written, started once the launcher accepted
-    // commit-start, failed when the job then ended without completing, unreachable when the launcher stopped answering
+    // commit-start, refused when the launcher answered commit-start with a refusal (the Commit then ran in the
+    // foreground), failed when the job ended without completing, unreachable when the launcher stopped answering
     // after it took the Commit.
-    const handOff = {attempted: false, started: false, failed: false, unreachable: false};
+    const handOff = {attempted: false, started: false, refused: false, failed: false, unreachable: false};
     try {
       if (root && systemId) {
         if (accessMode === 'read-only')
@@ -7296,6 +7308,16 @@ export default function Home() {
               warnAuditFailure(
                 await appendAudit(
                   'FULL ACCESS OPERATOR LOG OFF: starting a background Commit of the local workspace on this computer, which releases the shared-folder lock when it finishes',
+                  systemId
+                )
+              );
+            },
+            // commit-start refused: no job took the Commit, so this Log Off publishes in the foreground instead.
+            onRefused: async reason => {
+              handOff.refused = true;
+              warnAuditFailure(
+                await appendAudit(
+                  `FULL ACCESS OPERATOR LOG OFF: the background Commit did not start (${oneLine(reason).slice(0, 500)}); committing in the foreground`,
                   systemId
                 )
               );
@@ -7337,8 +7359,9 @@ export default function Home() {
       finalPublicationComplete = false;
       handOff.failed = handOff.started && error instanceof BackgroundCommitFailedError;
       handOff.unreachable = handOff.started && error instanceof CommitJobUnreachableError;
-      // commit-start was refused or not answered: no job holds the Commit, so this Log Off failed like a foreground one.
-      if (handOff.attempted && !handOff.started)
+      // commit-start failed without an answered refusal (no answer, a busy queue or a lost lease): no job holds the
+      // Commit, so this Log Off failed like a foreground one. After a refusal its own line is already written.
+      if (handOff.attempted && !handOff.started && !handOff.refused)
         warnAuditFailure(
           await appendAudit(
             'FULL ACCESS OPERATOR LOG OFF: the background Commit did not start; local changes stay in the local copy',

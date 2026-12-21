@@ -279,7 +279,7 @@ test('with the version gate closed, workspace-status does not offer background C
     backgroundCommit: false
   });
   assert.equal(closed.backgroundCommit, false);
-  assert.match(page, /if\(background&&status\.backgroundCommit===true\)return commitInBackground\(/);
+  assert.match(page, /if\(background&&status\.backgroundCommit===true\)try\{return await commitInBackground\(/);
   // Offline Files (BG-6) is read from its last answer only.
   assert.match(
     status,

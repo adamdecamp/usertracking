@@ -195,10 +195,10 @@ test('a completed job gives the Commit summary its counts; any other end throws 
 });
 
 test('the page hands off only when asked and offered, and reloads the local copy after completion', () => {
-  assert.match(publish, /backgroundCommitOffered\.current\s*=\s*status\.backgroundCommit\s*===\s*true/);
+  assert.match(publish, /if\(status\.backgroundCommit===true\)backgroundCommitOffered\.current\.add\(systemId\)/);
   assert.match(
     publish,
-    /if\s*\(background\s*&&\s*status\.backgroundCommit\s*===\s*true\)\s*return commitInBackground\(h,\s*systemId,\s*JSON\.stringify\(\{database,\s*csv\}\)/
+    /if\(background&&status\.backgroundCommit===true\)try\{return await commitInBackground\(h,systemId,JSON\.stringify\(\{database,csv\}\)/
   );
   // Hand-off: the hook (the LOG OFF audit line) runs before commit-start, then the session stops renewing the lease.
   assert.ok(commitInBackground.indexOf('beforeHandOff') < commitInBackground.indexOf("'commit-start'"));
@@ -256,10 +256,11 @@ test('Commit Session and Log Off ask for the background path; the page writes CO
     logOff,
     /if\(!handOff\.started\)\{warnAuditFailure\(await appendAudit\(publication\.performed[^]*?await releaseLeaseForShutdown\(root\)\}/
   );
-  // commit-start failed: a follow-up line, the failure report and the "not confirmed" message, never "keeps publishing".
+  // commit-start failed without a refusal: a follow-up line, the failure report and the "not confirmed" message, never
+  // "keeps publishing". A refusal falls through to the foreground Commit instead (the test below).
   assert.match(
     logOff,
-    /if\(handOff\.attempted&&!handOff\.started\)warnAuditFailure\(await appendAudit\('FULL ACCESS OPERATOR LOG OFF: the background Commit did not start/
+    /if\(handOff\.attempted&&!handOff\.started&&!handOff\.refused\)warnAuditFailure\(await appendAudit\('FULL ACCESS OPERATOR LOG OFF: the background Commit did not start/
   );
   assert.match(logOff, /handOff\.failed=handOff\.started&&error instanceof BackgroundCommitFailedError/);
   assert.match(
@@ -315,7 +316,7 @@ test('not offered: the foreground Commit and Log Off run unchanged', () => {
   // Closing the window publishes as before unless background Commit is offered or already holds the lease.
   const shutdown = between(page, 'async function prepareShutdown', 'publishForShutdown(root,systemId);');
   assert.match(shutdown, /else if\s*\(commitHandedOff\.current\.has\(systemId\)\)/);
-  assert.match(shutdown, /else if\s*\(backgroundCommitOffered\.current\)/);
+  assert.match(shutdown, /else if\s*\(backgroundCommitOffered\.current\.has\(systemId\)\)/);
   assert.match(runner + tray, /BackgroundCommitEnabled/);
   assert.match(
     policy,
@@ -383,4 +384,50 @@ test('the launcher gate, routes and Exit are wired and tested', () => {
   assert.match(routeTests, /commit-start\?session=e2e-session&keep=1/);
   assert.match(raceTests, /"recover-transactions "/);
   assert.match(raceTests, /DowngradeSessionAndReleaseLeases/);
+});
+
+test('a refused commit-start falls through to the foreground Commit in the same call, and Log Off then publishes', () => {
+  // Refused before hand-off (no 202, onHandedOff not called): no job took the Commit, so publishSystemWorkspace runs
+  // workspace-publish itself. Any other failure (no answer, a running job, a lost lease, a failed job) still throws.
+  assert.match(
+    publish,
+    /if\(background&&status\.backgroundCommit===true\)try\{return await commitInBackground\(h,systemId,JSON\.stringify\(\{database,csv\}\),background,signal,onPhase\);?\}catch\(error\)\{if\(!\(error instanceof BackgroundCommitRefusedError\)\)throw error;backgroundCommitOffered\.current\.delete\(systemId\);await background\.onRefused\?\.\(error\.message\);?\}/
+  );
+  assert.ok(publish.indexOf('BackgroundCommitRefusedError') < publish.indexOf("'workspace-publish'"));
+  // The refusal is classified where the launcher's answer is read: only commit-start, only an answered refusal.
+  assert.match(
+    request,
+    /throw new SessionLeaseLostError\(message\);(?:\/\/[^\n]*\n)?if\(stage==='commit-start'\)throw new BackgroundCommitRefusedError\(message\);throw new Error\(message\)/
+  );
+  assert.ok(
+    request.indexOf('throw new SessionLeaseLostError(message)') < request.indexOf('new BackgroundCommitRefusedError')
+  );
+  // Log Off: the refusal gets its own audit line, then the usual foreground LOG OFF line and lease release; the
+  // "did not start" failure line is kept for a commit-start that failed without a refusal.
+  const logOff = page.slice(page.indexOf('async function logOff'));
+  assert.match(logOff, /const handOff=\{attempted:false,started:false,refused:false,failed:false,unreachable:false\}/);
+  assert.match(
+    logOff,
+    /onRefused:async reason=>\{handOff\.refused=true;warnAuditFailure\(await appendAudit\(`FULL ACCESS OPERATOR LOG OFF: the background Commit did not start \(\$\{oneLine\(reason\)\.slice\(0,500\)\}\); committing in the foreground`/
+  );
+  assert.match(
+    logOff,
+    /if\(handOff\.attempted&&!handOff\.started&&!handOff\.refused\)warnAuditFailure\(await appendAudit\('FULL ACCESS OPERATOR LOG OFF: the background Commit did not start/
+  );
+  // The launcher's refusals no longer tell the operator to Commit again: the page commits in the foreground itself.
+  assert.match(tray + policy, /R\.A\.P\.T\.O\.R\. commits in the foreground instead\./);
+  assert.doesNotMatch(tray + policy, /Commit Session again/);
+});
+
+test('closing the window skips the Commit only when the last status for this system offered it', () => {
+  // Per system, and cleared when commit-start is refused, so a refusal or another system's status cannot make a
+  // window close without publishing.
+  assert.match(page, /backgroundCommitOffered=useRef\(new Set<string>\(\)\)/);
+  assert.match(
+    publish,
+    /if\(status\.backgroundCommit===true\)backgroundCommitOffered\.current\.add\(systemId\);else backgroundCommitOffered\.current\.delete\(systemId\);/
+  );
+  const shutdown = between(page, 'async function prepareShutdown', 'publishForShutdown(root,systemId);');
+  assert.match(shutdown, /else if\(backgroundCommitOffered\.current\.has\(systemId\)\)/);
+  assert.doesNotMatch(page, /backgroundCommitOffered\.current(?:\s*=|\))/);
 });

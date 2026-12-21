@@ -104,7 +104,7 @@ internal sealed partial class TrackerContext
             throw new InvalidOperationException(
                 "Background Commit is not available for this system: "
                     + offline
-                    + " Nothing was committed. Commit Session again to commit in the foreground."
+                    + " It did not start. R.A.P.T.O.R. commits in the foreground instead."
             );
         PortableStorage.CommitJobLoadResult existing = storage.LoadCommitJob(systemId);
         if (existing.Status == PortableStorage.CommitJobLoadStatus.Unreadable)

@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {portableStorageRequest} from '../app/infrastructure/portable-storage-request.ts';
-import {PortableRequestUnconfirmedError, SessionLeaseLostError} from '../app/portable-request-utils.ts';
+import {
+  BackgroundCommitRefusedError,
+  CommitInProgressError,
+  PortableRequestUnconfirmedError,
+  SessionLeaseLostError
+} from '../app/portable-request-utils.ts';
 import {elementAt} from './support/defined.ts';
 
 const headers = (initial?: HeadersInit) => new Headers(initial);
@@ -239,4 +244,43 @@ test('other lost changes keep their plain connection error whatever the status r
     () => lostErrorReport(async () => new Response('unavailable', {status: 500}), 'state-commit'),
     plain('state commit')
   );
+});
+
+// Background Commit: a commit-start the launcher answered with a refusal started no job, so the page may commit in the
+// foreground instead. A busy queue, a lost lease, a running job and any other action keep their own errors.
+test('a refused commit-start is a BackgroundCommitRefusedError; other refusals keep their own errors', async () => {
+  const original = globalThis.fetch;
+  const ask = async (action: string, status: number, text: string) => {
+    globalThis.fetch = async () => new Response(text, {status});
+    return portableStorageRequest({
+      systemId: 'storage-1',
+      action,
+      init: {method: 'POST'},
+      networkWriteTimeoutMs: 1000,
+      launcherHeaders: headers,
+      onStart: () => undefined,
+      onFinish: () => undefined
+    }).then(
+      () => assert.fail('the refusal was not thrown'),
+      (error: unknown) => error
+    );
+  };
+  try {
+    const offline = await ask(
+      'commit-start',
+      400,
+      'Background Commit is not available for this system: Offline Files.'
+    );
+    assert.ok(offline instanceof BackgroundCommitRefusedError);
+    assert.match(offline.message, /Offline Files/);
+    assert.ok((await ask('commit-start?keep=1', 400, 'Not offered.')) instanceof BackgroundCommitRefusedError);
+    const running = await ask('commit-start', 409, 'Commit in progress: publishing.');
+    assert.ok(running instanceof CommitInProgressError && !(running instanceof BackgroundCommitRefusedError));
+    const lease = await ask('commit-start', 403, 'Another operator holds the exclusive Full Access lease.');
+    assert.ok(lease instanceof SessionLeaseLostError && !(lease instanceof BackgroundCommitRefusedError));
+    assert.ok(!((await ask('commit-start', 503, 'Busy.')) instanceof BackgroundCommitRefusedError));
+    assert.ok(!((await ask('workspace-publish', 400, 'Refused.')) instanceof BackgroundCommitRefusedError));
+  } finally {
+    globalThis.fetch = original;
+  }
 });

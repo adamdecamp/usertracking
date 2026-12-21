@@ -60,6 +60,18 @@ export class CommitInProgressError extends Error {
   }
 }
 
+/**
+ * The launcher answered commit-start with a refusal (background Commit not offered, Offline Files, a saved job it could
+ * not read, or Full Access not handed over), so no job took the Commit and the page can commit in the foreground. A
+ * busy queue, a running job and a lost lease keep their own errors.
+ */
+export class BackgroundCommitRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BackgroundCommitRefusedError';
+  }
+}
+
 export class SessionLeaseLostError extends Error {
   constructor(message = 'This tracker session is disconnected because another operator is active.') {
     super(message);
