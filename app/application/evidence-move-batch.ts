@@ -61,7 +61,7 @@ export function unarchiveSummary(extracted: number, failed: number, queued = 0) 
     return `No ZIP file was extracted. ${files(failed)} remained unchanged for review; each shows why below.`;
   const where = !queued ? ' in place' : queued === extracted ? ' to the local copy' : ` (${queued} to the local copy)`,
     next = queued
-      ? ' Commit copies each PDF in the local copy beside its ZIP in the system folder; then edit the loose PDFs and run Sync.'
+      ? ' Commit copies each PDF in the local copy beside its ZIP in the system folder while the ZIP is in an Archive folder, else lists it in the Recovery Center; then edit the loose PDFs and run Sync.'
       : ' Edit the loose PDFs, then run Sync.';
   return `${files(extracted)} extracted${where}${failed ? `; ${failed} remained unchanged for review` : ''}.${next}`;
 }

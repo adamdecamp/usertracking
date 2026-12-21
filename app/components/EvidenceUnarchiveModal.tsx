@@ -148,10 +148,10 @@ export function EvidenceUnarchiveModal({
       <h2>Unarchive Evidence</h2>
       <p className="hint">
         Choose a folder in <b>{system.name}</b> to find every ZIP in it and its subfolders, or choose ZIP files one by
-        one. Each ZIP must hold exactly one readable PDF. The PDF is unzipped into this computer&apos;s protected local
-        copy and checked by SHA-256; the ZIP is kept. Commit copies the PDF beside its ZIP in the system folder while
-        the ZIP is in an Archive folder, and lists it in the Recovery Center otherwise. Run Sync after making
-        corrections.
+        one. Each ZIP must hold exactly one readable PDF and, outside a Full Rescan, be in an Archive folder. The PDF is
+        unzipped into this computer&apos;s protected local copy (beside the ZIP during a Full Rescan) and checked by
+        SHA-256; the ZIP is kept. Commit copies the PDF beside its ZIP in the system folder while the ZIP is in an
+        Archive folder, and lists it in the Recovery Center otherwise. Run Sync after making corrections.
       </p>
       {!isPortableRoot(root) && (
         <p className="renamer-message">

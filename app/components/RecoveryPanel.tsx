@@ -131,7 +131,8 @@ const moveActionLabels: Record<string, string> = {
  * The Recovery Center's file move items (portable-launcher/PortableShareMovesRetire.cs). A move not done at Commit can
  * be tried again at the next Commit or kept where it is; an old copy left on the system folder can only be dismissed,
  * because the records already name the new path; an old copy still waiting is removed at the next Commit. An unarchived
- * PDF a Commit did not copy (its ZIP was no longer in an Archive folder) can be discarded from the local copy.
+ * PDF a Commit did not copy (its ZIP was no longer in an Archive folder or not on the system folder) can be discarded
+ * from the local copy.
  */
 export function MoveReviewSection({
   items,

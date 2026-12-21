@@ -15,7 +15,8 @@ using System.Text;
 // there; otherwise the PDF stays in the local copy (System/Commit Files/Unarchive Review) and is listed in the Recovery
 // Center, so no loose PDF lands in an active folder. A copy that is already there with the same SHA-256 is not made
 // again, a different file under the name gives _1, _2 and so on, and a Commit that stopped is finished by the next one.
-// A ZIP the local copy holds as a waiting local file, and every request made inside a Full Rescan run, are still
+// A ZIP whose final place is outside an Archive folder is refused here, since Commit would never publish its PDF. A ZIP
+// the local copy holds as a waiting local file, and every request made inside a Full Rescan run, are still
 // unarchived as before.
 internal sealed partial class PortableStorage
 {
@@ -32,6 +33,12 @@ internal sealed partial class PortableStorage
         public string ZipSha256;
         public string Reason;
         public string AtUtc;
+
+        // The ZIP's old name when its move waited at Unarchive (the records name it again if that move is cancelled).
+        public string From;
+
+        // Where a Commit copied the PDF; set before the local file is removed, so a later Commit only removes it.
+        public string Published;
     }
 
     private static string LocalUnarchiveDirectory(string workspaceRoot, bool review)
@@ -67,6 +74,8 @@ internal sealed partial class PortableStorage
             ZipSha256 = MapField(value, "zipSha256"),
             Reason = MapField(value, "reason"),
             AtUtc = MapField(value, "atUtc"),
+            From = MapField(value, "from"),
+            Published = MapField(value, "published"),
         };
         Guid id;
         if (
@@ -97,6 +106,10 @@ internal sealed partial class PortableStorage
         };
         if (item.Reason != null)
             value["reason"] = item.Reason;
+        if (item.From != null)
+            value["from"] = item.From;
+        if (item.Published != null)
+            value["published"] = item.Published;
         WriteProtectedLocalJson(path, UnarchiveSidecarPurpose, json.Serialize(value));
     }
 
@@ -147,6 +160,11 @@ internal sealed partial class PortableStorage
             readPath = entry == null
                 ? SafeRelativePath(Root(systemId), source)
                 : CommittedEntryReadPath(systemId, entry, records, out readRoot);
+        // A PDF beside a ZIP outside the archive tree would be new intake, so Commit never copies one there.
+        if (!IsArchiveEvidencePath(zip))
+            throw new InvalidDataException(
+                "This ZIP is not in an Archive folder. Outside a Full Rescan only a ZIP in an Archive folder is unarchived, so that Commit can copy its PDF beside it."
+            );
         string workspace = LocalEvidenceRoot(systemId),
             directory = LocalUnarchiveDirectory(workspace, false),
             folder = FolderOf(zip);
@@ -185,6 +203,8 @@ internal sealed partial class PortableStorage
             Sha256 = FileHashWithRetry(extracted, EvidenceLimit).ToLowerInvariant(),
             ZipSha256 = Sha256Bytes(bytes).ToLowerInvariant(),
             AtUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+            From =
+                entry == null || SamePath(MapField(entry, "shareSource"), zip) ? null : MapField(entry, "shareSource"),
         };
         string sidecar = extracted + UnarchiveSidecarSuffix;
         // Unarchive of the same ZIP again finds the same PDF: it keeps its identifier, so it has one Commit line.
@@ -270,15 +290,21 @@ internal sealed partial class PortableStorage
                 )
                     continue;
                 object length;
-                candidates[moved] = UnarchiveCandidate(
-                    moved,
-                    entry.TryGetValue("sharedLength", out length)
-                        ? Convert.ToInt64(length, CultureInfo.InvariantCulture)
-                        : new FileInfo(SafeRelativePath(root, MapField(entry, "shareSource"))).Length
-                );
+                // Without a verified local copy the old file is the only source; once it is gone there is nothing to
+                // extract, and Commit lists that move for review.
+                var old = new FileInfo(SafeRelativePath(root, MapField(entry, "shareSource")));
+                if (entry.TryGetValue("sharedLength", out length))
+                    candidates[moved] = UnarchiveCandidate(
+                        moved,
+                        Convert.ToInt64(length, CultureInfo.InvariantCulture)
+                    );
+                else if (old.Exists)
+                    candidates[moved] = UnarchiveCandidate(moved, old.Length);
             }
         var extracted = new HashSet<string>(
-            LocalUnarchivedPdfs(LocalWorkspaceRoot(systemId), false).Select(pair => pair.Value.Zip),
+            LocalUnarchivedPdfs(LocalWorkspaceRoot(systemId), false)
+                .Where(pair => pair.Value != null && pair.Value.Published == null)
+                .Select(pair => pair.Value.Zip),
             StringComparer.OrdinalIgnoreCase
         );
         foreach (KeyValuePair<string, Dictionary<string, object>> pair in candidates)
@@ -297,8 +323,9 @@ internal sealed partial class PortableStorage
         };
     }
 
-    // Each PDF with its sidecar, by the sidecar's path. A PDF whose sidecar was not written (a stopped Unarchive) is
-    // left out: Unarchive makes it again.
+    // Each PDF with its sidecar, by the sidecar's path; null for a sidecar that cannot be read, so one damaged file never
+    // stops a Commit, the picker or the Recovery list. A PDF whose sidecar was not written (a stopped Unarchive) is left
+    // out: Unarchive makes it again.
     private List<KeyValuePair<string, UnarchivedPdf>> LocalUnarchivedPdfs(string workspaceRoot, bool review)
     {
         var items = new List<KeyValuePair<string, UnarchivedPdf>>();
@@ -311,7 +338,19 @@ internal sealed partial class PortableStorage
                 .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
                 .ToArray()
         )
-            items.Add(new KeyValuePair<string, UnarchivedPdf>(sidecar, ReadUnarchiveSidecar(sidecar)));
+        {
+            UnarchivedPdf item = null;
+            try
+            {
+                item = ReadUnarchiveSidecar(sidecar);
+            }
+            catch (Exception error)
+            {
+                if (error is OutOfMemoryException)
+                    throw;
+            }
+            items.Add(new KeyValuePair<string, UnarchivedPdf>(sidecar, item));
+        }
         return items;
     }
 }

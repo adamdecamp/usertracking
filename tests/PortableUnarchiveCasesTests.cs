@@ -1,0 +1,286 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+// Unarchive from the local copy (local-first PR 8g), the harder cases: a ZIP no record names that holds the same bytes as
+// a Document, a ZIP outside an Archive folder, a ZIP removed before Commit, a local PDF that cannot be moved or removed
+// at Commit, a sidecar that cannot be read, and a waiting archive whose old file is gone. The fixture is in
+// PortableShareMovesCommitTests.cs; all names and files are synthetic.
+internal static partial class PortableStorageTests
+{
+    internal static void RunUnarchiveCases(string parent)
+    {
+        RunUnarchiveUntrackedDuplicate(parent);
+        RunUnarchiveActiveZip(parent);
+        RunUnarchiveZipGone(parent);
+        RunUnarchiveLockedCopy(parent);
+        RunUnarchiveLockedReview(parent);
+        RunUnarchiveUnreadableSidecar(parent);
+        RunUnarchiveWaitingSourceGone(parent);
+    }
+
+    private static Dictionary<string, object>[] UnarchiveReviews(MoveFixture fixture)
+    {
+        return ((object[])Decode(fixture.Storage.FileReviewRoute(fixture.SystemId, "GET", null))["items"])
+            .Cast<Dictionary<string, object>>()
+            .Where(item => (string)item["kind"] == "unarchive")
+            .ToArray();
+    }
+
+    private static string[] LocalUnarchiveFiles(MoveFixture fixture, bool review)
+    {
+        string directory = Path.Combine(
+            fixture.Storage.LocalWorkspacePath(fixture.SystemId),
+            "System",
+            "Commit Files",
+            review ? "Unarchive Review" : "Unarchive"
+        );
+        return Directory.Exists(directory)
+            ? Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
+            : new string[0];
+    }
+
+    private static string DismissUnarchive(MoveFixture fixture, Dictionary<string, object> item)
+    {
+        return fixture.Storage.FileReviewRoute(
+            fixture.SystemId,
+            "POST",
+            Encoding.UTF8.GetBytes(
+                Json.Serialize(new Dictionary<string, object> { { "operation", "dismiss" }, { "key", item["key"] } })
+            )
+        );
+    }
+
+    // A ZIP in an Archive folder that no record names, byte for byte the same as an active Document: Commit copies
+    // the PDF beside that ZIP, not beside the Document, and its line names that ZIP.
+    private static void RunUnarchiveUntrackedDuplicate(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "ua-dup");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitDocument(fixture, "Dup");
+            string active = (string)artifact["path"],
+                copy = "Organizations/GOV/GOV Archive/2026-01-01/Sample_Copy_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf.zip",
+                pdf = UnarchivedPdfPath(copy);
+            Directory.CreateDirectory(Path.GetDirectoryName(SharePath(fixture, copy)));
+            File.Copy(SharePath(fixture, active), SharePath(fixture, copy));
+            UnarchiveRoute(fixture, copy);
+            Dictionary<string, object> committed = Publish(fixture);
+            Assert(
+                Equals(committed["publishedUnarchivedPdfs"], 1)
+                    && File.Exists(SharePath(fixture, pdf))
+                    && !File.Exists(SharePath(fixture, UnarchivedPdfPath(active)))
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE: " + pdf + " copied beside " + copy).Length == 1
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 1
+                    && UnarchiveReviews(fixture).Length == 0,
+                "The PDF of a ZIP no record names goes beside that ZIP, not beside a Document with the same bytes: "
+                    + Json.Serialize(UnarchiveReviews(fixture))
+                    + " "
+                    + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // A ZIP in an active folder is not unarchived outside a Full Rescan: its PDF could never be published, so the item
+    // fails with the reason and nothing is extracted or written.
+    private static void RunUnarchiveActiveZip(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "ua-act");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitDocument(fixture, "Act");
+            string zip = (string)artifact["path"];
+            Dictionary<string, string> before = UnarchiveShareFiles(fixture);
+            var outcome =
+                (Dictionary<string, object>)
+                    (
+                        (object[])
+                            Json.DeserializeObject(
+                                fixture.Storage.EvidenceActionBatch(
+                                    fixture.SystemId,
+                                    Encoding.UTF8.GetBytes(
+                                        Json.Serialize(
+                                            new object[]
+                                            {
+                                                new Dictionary<string, object>
+                                                {
+                                                    { "action", "unarchive" },
+                                                    { "path", zip },
+                                                },
+                                            }
+                                        )
+                                    ),
+                                    () => true
+                                )
+                            )
+                    )[0];
+            Assert(
+                Equals(outcome["ok"], false)
+                    && Convert.ToString(outcome["error"]).Contains("not in an Archive folder")
+                    && LocalUnarchiveFiles(fixture, false).Length == 0
+                    && UnarchiveShareFiles(fixture).SequenceEqual(before),
+                "Unarchive of a ZIP in an active folder is refused with its reason: " + Json.Serialize(outcome)
+            );
+        }
+    }
+
+    // The ZIP is removed from the system folder after Unarchive and before Commit: no PDF is copied into the Archive
+    // folder, one review line and item say why.
+    private static void RunUnarchiveZipGone(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "ua-gone");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitArchivedDocument(fixture, "Gone");
+            string zip = (string)artifact["path"],
+                pdf = UnarchivedPdfPath(zip);
+            UnarchiveRoute(fixture, zip);
+            File.Delete(SharePath(fixture, zip));
+            Dictionary<string, object> committed = Publish(fixture);
+            Dictionary<string, object>[] reviews = UnarchiveReviews(fixture);
+            Assert(
+                !File.Exists(SharePath(fixture, pdf))
+                    && Equals(committed["publishedUnarchivedPdfs"], 0)
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE REVIEW: ").Length == 1
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE REVIEW: ")[0].Contains("the ZIP is not at " + zip)
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE: ").Length == 0
+                    && reviews.Length == 1
+                    && PendingUnarchives(fixture) == 0,
+                "A ZIP removed before Commit gets no PDF beside its old place and one review item: "
+                    + Json.Serialize(reviews)
+                    + " "
+                    + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // The local PDF cannot be removed after it is copied (a scanner holds it): the next Commit removes it and writes
+    // no second line.
+    private static void RunUnarchiveLockedCopy(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "ua-lockc");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitArchivedDocument(fixture, "LockC");
+            string zip = (string)artifact["path"],
+                pdf = UnarchivedPdfPath(zip);
+            UnarchiveRoute(fixture, zip);
+            Dictionary<string, object> first;
+            using (new FileStream(LocalUnarchivedFile(fixture, pdf), FileMode.Open, FileAccess.Read, FileShare.Read))
+                first = Publish(fixture);
+            Dictionary<string, object> second = Publish(fixture);
+            Assert(
+                Equals(first["publishedUnarchivedPdfs"], 1)
+                    && Equals(second["publishedUnarchivedPdfs"], 0)
+                    && File.Exists(SharePath(fixture, pdf))
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 1
+                    && LocalUnarchiveFiles(fixture, false).Length == 0,
+                "A local PDF that could not be removed is removed by the next Commit, with one line: "
+                    + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // The local PDF cannot be set aside for review (a scanner holds it): the Commit still completes with a warning
+    // and no line, and the next Commit sets it aside with one line.
+    private static void RunUnarchiveLockedReview(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "ua-lockr");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitArchivedDocument(fixture, "LockR");
+            string zip = (string)artifact["path"],
+                pdf = UnarchivedPdfPath(zip);
+            UnarchiveRoute(fixture, zip);
+            File.Delete(SharePath(fixture, zip));
+            Dictionary<string, object> first;
+            using (new FileStream(LocalUnarchivedFile(fixture, pdf), FileMode.Open, FileAccess.Read, FileShare.Read))
+                first = Publish(fixture);
+            bool waited =
+                PendingUnarchives(fixture) == 1
+                && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 0
+                && UnarchiveReviews(fixture).Length == 0
+                && ((object[])first["completionErrors"]).Any(error =>
+                    Convert.ToString(error).Contains("stays in the local copy for the next Commit")
+                );
+            Publish(fixture);
+            Assert(
+                waited
+                    && PendingUnarchives(fixture) == 0
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE REVIEW: ").Length == 1
+                    && UnarchiveReviews(fixture).Length == 1,
+                "A PDF that cannot be set aside leaves the Commit complete, and the next Commit lists it once: "
+                    + Json.Serialize(first["completionErrors"])
+                    + " "
+                    + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // A sidecar that cannot be read never fails a Commit, the picker or the Recovery list: Commit sets the PDF aside,
+    // the Recovery Center lists it, and Discard removes both files.
+    private static void RunUnarchiveUnreadableSidecar(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "ua-bad");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitArchivedDocument(fixture, "Bad");
+            string zip = (string)artifact["path"],
+                pdf = UnarchivedPdfPath(zip);
+            UnarchiveRoute(fixture, zip);
+            File.WriteAllText(LocalUnarchivedFile(fixture, pdf) + ".unarchive", "damaged");
+            fixture.Storage.ListUnarchiveCandidates(
+                fixture.SystemId,
+                new[] { Path.GetDirectoryName(SharePath(fixture, zip)) },
+                true
+            );
+            Dictionary<string, object> committed = Publish(fixture);
+            Dictionary<string, object>[] reviews = UnarchiveReviews(fixture);
+            Assert(
+                !File.Exists(SharePath(fixture, pdf))
+                    && PendingUnarchives(fixture) == 0
+                    && reviews.Length == 1
+                    && ((object[])committed["completionErrors"]).Length > 0,
+                "A PDF whose sidecar cannot be read is set aside and listed: " + Json.Serialize(reviews)
+            );
+            DismissUnarchive(fixture, reviews[0]);
+            Assert(
+                UnarchiveReviews(fixture).Length == 0 && LocalUnarchiveFiles(fixture, true).Length == 0,
+                "Discard removes the PDF and its sidecar from the local copy."
+            );
+        }
+    }
+
+    // A waiting archive of a file this computer has no copy of, whose old file is then removed on the system folder:
+    // the picker still lists the other ZIPs.
+    private static void RunUnarchiveWaitingSourceGone(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "ua-src");
+        using (fixture.Storage)
+        {
+            string source = "Organizations/GOV/GOV DoD Cyber Cert/Sample_Src_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf.zip",
+                kept = "Organizations/GOV/GOV Archive/2026-01-01/Sample_Kept_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf.zip";
+            byte[] bytes = AddSharedFile(fixture, source, "waiting source");
+            AddSharedFile(fixture, kept, "kept archive");
+            QueueReleased(fixture, source, Sha256(bytes));
+            File.Delete(SharePath(fixture, source));
+            object[] listed = (object[])
+                Decode(
+                    fixture.Storage.ListUnarchiveCandidates(
+                        fixture.SystemId,
+                        new[] { Path.Combine(fixture.Shared, "Organizations", "GOV") },
+                        true
+                    )
+                )["items"];
+            Assert(
+                listed
+                    .Cast<Dictionary<string, object>>()
+                    .Select(item => (string)item["path"])
+                    .SequenceEqual(new[] { kept }),
+                "A waiting archive whose old file is gone is left out of the picker: " + Json.Serialize(listed)
+            );
+        }
+    }
+}

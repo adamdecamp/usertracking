@@ -14,7 +14,9 @@ internal sealed partial class PortableStorage
 {
     // Where the ZIP is once this Commit's records file is written: the entry that holds it now, found by the ZIP's name
     // (its key, a waiting move's old name, an alias, an archive name given up for _N, or the name of a move left for
-    // review), preferring one with the ZIP's or the PDF's SHA-256, else any entry with those hashes, else the same name.
+    // review), preferring one with the ZIP's or the PDF's SHA-256; else, when the ZIP's move waited at Unarchive and was
+    // cancelled, the entry back at its old name with those hashes; else the same name. A Document that only has the same
+    // bytes is never taken for the ZIP: a ZIP no record names stays where it is.
     private static string FinalUnarchiveZip(Dictionary<string, Dictionary<string, object>> records, UnarchivedPdf item)
     {
         Func<Dictionary<string, object>, bool> sameHash = entry =>
@@ -33,16 +35,25 @@ internal sealed partial class PortableStorage
                 || SamePath(MapField(review, "intended"), item.Zip)
                 || SamePath(MapField(review, "reservedFrom"), item.Zip);
         };
+        Func<Dictionary<string, object>, bool> zip = entry =>
+            (MapField(entry, "destination") ?? "").EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
         Dictionary<string, object> found =
-            records.Values.FirstOrDefault(entry => named(entry) && sameHash(entry))
-            ?? records.Values.FirstOrDefault(named)
-            ?? records.Values.FirstOrDefault(sameHash);
+            records.Values.FirstOrDefault(entry => zip(entry) && named(entry) && sameHash(entry))
+            ?? records.Values.FirstOrDefault(entry => zip(entry) && named(entry))
+            ?? (
+                item.From == null
+                    ? null
+                    : records.Values.FirstOrDefault(entry =>
+                        zip(entry) && SamePath(MapField(entry, "destination"), item.From) && sameHash(entry)
+                    )
+            );
         return found == null ? item.Zip : MapField(found, "destination");
     }
 
-    // Commit, after the records file: copies each waiting PDF beside its ZIP, or lists it for review. A file that
-    // cannot be copied now stays for the next Commit with a warning; the records are already committed, so it never
-    // fails this one. Returns the number copied.
+    // Commit, after the records file: copies each waiting PDF beside its ZIP, or lists it for review. The records are
+    // already committed, so nothing here fails this Commit: a PDF that cannot be handled now stays for the next Commit
+    // with a warning, and a line kept for it is dropped again so that Commit writes the one line. Returns the number
+    // copied.
     private int PublishUnarchivedPdfs(
         string sharedRoot,
         string workspaceRoot,
@@ -52,27 +63,55 @@ internal sealed partial class PortableStorage
     )
     {
         int copied = 0;
-        foreach (KeyValuePair<string, UnarchivedPdf> pair in LocalUnarchivedPdfs(workspaceRoot, false))
+        List<KeyValuePair<string, UnarchivedPdf>> waiting;
+        try
+        {
+            waiting = LocalUnarchivedPdfs(workspaceRoot, false);
+        }
+        catch (Exception error)
+        {
+            if (error is OutOfMemoryException)
+                throw;
+            warnings.Add(
+                "The unarchived PDFs in the local copy were not read; the next Commit tries again. " + error.Message
+            );
+            return 0;
+        }
+        foreach (KeyValuePair<string, UnarchivedPdf> pair in waiting)
         {
             string sidecar = pair.Key,
                 pdf = sidecar.Substring(0, sidecar.Length - UnarchiveSidecarSuffix.Length),
-                published = null,
-                failure = null;
+                zip = null,
+                published = null;
             UnarchivedPdf item = pair.Value;
-            if (!File.Exists(pdf))
-            {
-                TryDelete(sidecar);
-                continue;
-            }
-            string zip = FinalUnarchiveZip(records, item);
-            if (!SamePath(zip, item.Zip))
-            {
-                // The ZIP's final name is kept, so a later Commit finds it after the move fields are gone.
-                item.Zip = zip;
-                WriteUnarchiveSidecar(sidecar, item);
-            }
+            bool kept = false,
+                reused = false;
             try
             {
+                if (item == null)
+                {
+                    SetAsideUnreadableUnarchive(workspaceRoot, sidecar, pdf);
+                    warnings.Add(
+                        Path.GetFileName(pdf)
+                            + ": the record of this unarchived PDF in the local copy cannot be read, so it was not copied to the system folder; it is listed in the Recovery Center."
+                    );
+                    continue;
+                }
+                if (!File.Exists(pdf) || item.Published != null)
+                {
+                    // Already copied by an earlier Commit, which wrote its line: only the local file is left to remove.
+                    TryDelete(pdf);
+                    if (!File.Exists(pdf))
+                        TryDelete(sidecar);
+                    continue;
+                }
+                zip = FinalUnarchiveZip(records, item);
+                if (!SamePath(zip, item.Zip))
+                {
+                    // The ZIP's final name is kept, so a later Commit finds it after the move fields are gone.
+                    item.Zip = zip;
+                    WriteUnarchiveSidecar(sidecar, item);
+                }
                 if (!IsArchiveEvidencePath(zip))
                     item.Reason = "the ZIP " + zip + " is no longer in an Archive folder";
                 else if (!ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, zip)))
@@ -82,45 +121,82 @@ internal sealed partial class PortableStorage
                 else
                 {
                     requireLease();
-                    published = CopyUnarchivedPdf(sharedRoot, zip, item, pdf);
+                    published = CopyUnarchivedPdf(sharedRoot, zip, item, pdf, out reused);
+                }
+                if (published == null)
+                {
+                    KeepUnarchiveLine(
+                        workspaceRoot,
+                        item,
+                        "COMMIT UNARCHIVE REVIEW: "
+                            + FolderOf(zip)
+                            + UnarchivedName(zip, item)
+                            + " not copied to the system folder: "
+                            + item.Reason
+                            + "; kept in the local copy and listed in the Recovery Center"
+                    );
+                    kept = true;
                 }
             }
             catch (Exception error)
             {
                 if (error is OutOfMemoryException)
                     throw;
-                failure = CleanLine(error.Message, 240);
-            }
-            if (failure != null)
-            {
-                warnings.Add(
-                    item.Filename
-                        + ": the unarchived PDF was not copied to the system folder and stays in the local copy for the next Commit. "
-                        + failure
-                );
+                UnarchiveNotDone(workspaceRoot, item, pdf, kept, error, warnings);
                 continue;
             }
             if (published == null)
             {
-                KeepUnarchiveLine(
-                    workspaceRoot,
-                    item,
-                    "COMMIT UNARCHIVE REVIEW: "
-                        + FolderOf(zip)
-                        + UnarchivedName(zip, item)
-                        + " not copied to the system folder: "
-                        + item.Reason
-                        + "; kept in the local copy and listed in the Recovery Center"
-                );
-                SetUnarchiveReview(workspaceRoot, sidecar, pdf, item);
+                FailAfter("unarchive-line-kept");
+                try
+                {
+                    SetUnarchiveReview(workspaceRoot, sidecar, pdf, item);
+                }
+                catch (Exception error)
+                {
+                    if (error is OutOfMemoryException)
+                        throw;
+                    UnarchiveNotDone(workspaceRoot, item, pdf, true, error, warnings);
+                }
                 continue;
             }
             FailAfter("unarchive-pdf-copied");
-            KeepUnarchiveLine(
-                workspaceRoot,
-                item,
-                "COMMIT UNARCHIVE: " + published + " copied beside " + zip + " from the local copy; SHA-256 verified"
-            );
+            try
+            {
+                KeepUnarchiveLine(
+                    workspaceRoot,
+                    item,
+                    "COMMIT UNARCHIVE: "
+                        + published
+                        + (
+                            reused
+                                ? " already beside "
+                                    + zip
+                                    + " with the same SHA-256 (copied by an earlier attempt or another computer), so not copied again"
+                                : " copied beside " + zip + " from the local copy; SHA-256 verified"
+                        )
+                );
+            }
+            catch (Exception error)
+            {
+                if (error is OutOfMemoryException)
+                    throw;
+                UnarchiveNotDone(workspaceRoot, item, pdf, false, error, warnings);
+                continue;
+            }
+            FailAfter("unarchive-line-kept");
+            try
+            {
+                item.Published = published;
+                WriteUnarchiveSidecar(sidecar, item);
+            }
+            catch (Exception error)
+            {
+                if (error is OutOfMemoryException)
+                    throw;
+                UnarchiveNotDone(workspaceRoot, item, pdf, true, error, warnings);
+                continue;
+            }
             TryDelete(pdf);
             if (!File.Exists(pdf))
                 TryDelete(sidecar);
@@ -129,14 +205,46 @@ internal sealed partial class PortableStorage
         return copied;
     }
 
+    // A PDF not finished at this Commit: its kept line is dropped, so the Commit that finishes it writes the only one.
+    private void UnarchiveNotDone(
+        string workspaceRoot,
+        UnarchivedPdf item,
+        string pdf,
+        bool kept,
+        Exception error,
+        List<string> warnings
+    )
+    {
+        if (kept)
+            try
+            {
+                List<ShareMoveAuditLine> stored = ReadShareMoveAudit(workspaceRoot);
+                stored.RemoveAll(existing => existing.Key == UnarchiveReviewKeyPrefix + item.Id);
+                WriteShareMoveAudit(workspaceRoot, stored);
+            }
+            catch (Exception) { }
+        warnings.Add(
+            Path.GetFileName(pdf)
+                + ": the unarchived PDF was not copied to the system folder and stays in the local copy for the next Commit. "
+                + CleanLine(error.Message, 240)
+        );
+    }
+
     // The PDF's name beside the ZIP, or the next free _N. A copy with the same SHA-256 already there (a stopped Commit
-    // made it) is used again. Written as a temporary file, checked, then moved into place without overwriting.
-    private static string CopyUnarchivedPdf(string sharedRoot, string zip, UnarchivedPdf item, string pdf)
+    // made it) is used again (reused). Written as a temporary file, checked, then moved into place without overwriting.
+    private static string CopyUnarchivedPdf(
+        string sharedRoot,
+        string zip,
+        UnarchivedPdf item,
+        string pdf,
+        out bool reused
+    )
     {
         string folder = FolderOf(zip),
             name = UnarchivedName(zip, item),
             stem = Path.GetFileNameWithoutExtension(name),
             extension = Path.GetExtension(name);
+        reused = false;
         for (int index = 0; index < 1000; index++)
         {
             string candidate =
@@ -145,7 +253,8 @@ internal sealed partial class PortableStorage
                 path = SafeRelativePath(sharedRoot, candidate);
             if (ShareFileExists(sharedRoot, path))
             {
-                if (SamePath(ShareHash(path), item.Sha256))
+                reused = SamePath(ShareHash(path), item.Sha256);
+                if (reused)
                     return candidate;
                 continue;
             }
@@ -178,45 +287,94 @@ internal sealed partial class PortableStorage
         stored.RemoveAll(existing => existing.Key == key);
         stored.Add(NewShareMoveAuditLine(key, line));
         WriteShareMoveAudit(workspaceRoot, stored);
-        FailAfter("unarchive-line-kept");
     }
 
     // Moves the PDF and its sidecar, with the reason, to Unarchive Review, where nothing counts or copies them.
     private void SetUnarchiveReview(string workspaceRoot, string sidecar, string pdf, UnarchivedPdf item)
     {
-        string relative = Relative(LocalUnarchiveDirectory(workspaceRoot, false), pdf),
-            target = Path.Combine(LocalUnarchiveDirectory(workspaceRoot, true), relative);
-        Directory.CreateDirectory(Path.GetDirectoryName(target));
-        target = UniqueDestination(Path.GetDirectoryName(target), Path.GetFileName(target));
+        string target = UnarchiveReviewTarget(workspaceRoot, pdf);
         item.Filename = Path.GetFileName(target);
         item.AtUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
         WriteUnarchiveSidecar(target + UnarchiveSidecarSuffix, item);
-        File.Move(pdf, target);
+        try
+        {
+            File.Move(pdf, target);
+        }
+        catch (Exception)
+        {
+            TryDelete(target + UnarchiveSidecarSuffix);
+            throw;
+        }
         TryDelete(sidecar);
+    }
+
+    private static string UnarchiveReviewTarget(string workspaceRoot, string pdf)
+    {
+        string target = Path.Combine(
+            LocalUnarchiveDirectory(workspaceRoot, true),
+            Relative(LocalUnarchiveDirectory(workspaceRoot, false), pdf)
+        );
+        Directory.CreateDirectory(Path.GetDirectoryName(target));
+        return UniqueDestination(Path.GetDirectoryName(target), Path.GetFileName(target));
+    }
+
+    // A sidecar that cannot be read: both files go to Unarchive Review as they are, where Discard removes them.
+    private static void SetAsideUnreadableUnarchive(string workspaceRoot, string sidecar, string pdf)
+    {
+        if (!File.Exists(pdf))
+        {
+            File.Delete(sidecar);
+            return;
+        }
+        string target = UnarchiveReviewTarget(workspaceRoot, pdf);
+        File.Move(pdf, target);
+        File.Move(sidecar, target + UnarchiveSidecarSuffix);
     }
 
     private object[] UnarchiveReviewItems(string workspaceRoot)
     {
         return LocalUnarchivedPdfs(workspaceRoot, true)
             .Select(pair =>
-                (object)
-                    new Dictionary<string, object>
-                    {
+                pair.Value == null
+                    ? UnreadableUnarchiveReviewItem(workspaceRoot, pair.Key)
+                    : (object)
+                        new Dictionary<string, object>
                         {
-                            "key",
-                            UnarchiveReviewKeyPrefix
-                                + Relative(LocalUnarchiveDirectory(workspaceRoot, true), pair.Key)
-                                    .Replace(Path.DirectorySeparatorChar, '/')
-                        },
-                        { "kind", "unarchive" },
-                        { "path", FolderOf(pair.Value.Zip) + UnarchivedName(pair.Value.Zip, pair.Value) },
-                        { "intended", pair.Value.Zip },
-                        { "action", "unarchive" },
-                        { "reason", pair.Value.Reason ?? "not copied at Commit" },
-                        { "atUtc", pair.Value.AtUtc },
-                    }
+                            {
+                                "key",
+                                UnarchiveReviewKeyPrefix
+                                    + Relative(LocalUnarchiveDirectory(workspaceRoot, true), pair.Key)
+                                        .Replace(Path.DirectorySeparatorChar, '/')
+                            },
+                            { "kind", "unarchive" },
+                            { "path", FolderOf(pair.Value.Zip) + UnarchivedName(pair.Value.Zip, pair.Value) },
+                            { "intended", pair.Value.Zip },
+                            { "action", "unarchive" },
+                            { "reason", pair.Value.Reason ?? "not copied at Commit" },
+                            { "atUtc", pair.Value.AtUtc },
+                        }
             )
             .ToArray();
+    }
+
+    private static object UnreadableUnarchiveReviewItem(string workspaceRoot, string sidecar)
+    {
+        string name = Path.GetFileName(sidecar.Substring(0, sidecar.Length - UnarchiveSidecarSuffix.Length));
+        return new Dictionary<string, object>
+        {
+            {
+                "key",
+                UnarchiveReviewKeyPrefix
+                    + Relative(LocalUnarchiveDirectory(workspaceRoot, true), sidecar)
+                        .Replace(Path.DirectorySeparatorChar, '/')
+            },
+            { "kind", "unarchive" },
+            { "path", name },
+            { "intended", "its ZIP (not known)" },
+            { "action", "unarchive" },
+            { "reason", "the record of this unarchived PDF in the local copy cannot be read" },
+            { "atUtc", File.GetLastWriteTimeUtc(sidecar).ToString("o", CultureInfo.InvariantCulture) },
+        };
     }
 
     // share-move-review with the unarchived PDFs left for review: GET lists them after the file moves; POST dismiss of

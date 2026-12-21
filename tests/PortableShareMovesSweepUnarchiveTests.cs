@@ -131,7 +131,11 @@ internal static partial class PortableStorageTests
             foreach (string line in own.Where(text => text.StartsWith("COMMIT UNARCHIVE: ", StringComparison.Ordinal)))
             {
                 string published = line.Substring("COMMIT UNARCHIVE: ".Length);
-                published = published.Substring(0, published.IndexOf(" copied beside ", StringComparison.Ordinal));
+                int copiedAt = published.IndexOf(" copied beside ", StringComparison.Ordinal);
+                published = published.Substring(
+                    0,
+                    copiedAt >= 0 ? copiedAt : published.IndexOf(" already beside ", StringComparison.Ordinal)
+                );
                 if (!beside.Contains(published, StringComparer.OrdinalIgnoreCase))
                     throw run.Broken("I5", "the line names " + published + ", which is not there" + state);
             }

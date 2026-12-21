@@ -13,11 +13,11 @@ const zip = 'Organizations/GOV/GOV Archive/2026-12-21/Sample_Person_(GOV)_DoD_Cy
 test('the summary and audit line say a queued PDF waits in the local copy for Commit', () => {
   assert.equal(
     unarchiveSummary(2, 0, 2),
-    '2 ZIP files extracted to the local copy. Commit copies each PDF in the local copy beside its ZIP in the system folder; then edit the loose PDFs and run Sync.'
+    '2 ZIP files extracted to the local copy. Commit copies each PDF in the local copy beside its ZIP in the system folder while the ZIP is in an Archive folder, else lists it in the Recovery Center; then edit the loose PDFs and run Sync.'
   );
   assert.equal(
     unarchiveSummary(3, 1, 1),
-    '3 ZIP files extracted (1 to the local copy); 1 remained unchanged for review. Commit copies each PDF in the local copy beside its ZIP in the system folder; then edit the loose PDFs and run Sync.'
+    '3 ZIP files extracted (1 to the local copy); 1 remained unchanged for review. Commit copies each PDF in the local copy beside its ZIP in the system folder while the ZIP is in an Archive folder, else lists it in the Recovery Center; then edit the loose PDFs and run Sync.'
   );
   assert.equal(unarchiveSummary(1, 0), '1 ZIP file extracted in place. Edit the loose PDFs, then run Sync.');
   assert.equal(

@@ -248,8 +248,9 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // A Commit stopped after the PDF copy or after its line: the next Commit makes no second PDF and writes one line. A
-    // different file already at the PDF's name gives _1, and the other file is left alone.
+    // A Commit stopped after the PDF copy or after its line: the next Commit makes no second PDF and writes one line,
+    // which says the PDF was already there. A different file already at the PDF's name gives _1, and the other file is
+    // left alone.
     private static void RunUnarchiveStoppedCommit(string parent)
     {
         foreach (string stage in new[] { "unarchive-pdf-copied", "unarchive-line-kept" })
@@ -275,7 +276,7 @@ internal static partial class PortableStorageTests
                         && Sha256(File.ReadAllBytes(SharePath(fixture, published))) == inner
                         && !File.Exists(SharePath(fixture, pdf.Substring(0, pdf.Length - ".pdf".Length) + "_2.pdf"))
                         && PendingUnarchives(fixture) == 0
-                        && UnarchiveLines(fixture, "COMMIT UNARCHIVE: " + published + " copied beside " + zip).Length
+                        && UnarchiveLines(fixture, "COMMIT UNARCHIVE: " + published + " already beside " + zip).Length
                             == 1
                         && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 1,
                     "A Commit stopped at "
@@ -397,6 +398,7 @@ internal static partial class PortableStorageTests
                     && (
                         (object[])Decode(fixture.Storage.FileReviewRoute(fixture.SystemId, "GET", null))["items"]
                     ).Length == 0
+                    && LocalUnarchiveFiles(fixture, true).Length == 0
                     && UnarchiveLines(fixture, "COMMIT UNARCHIVE REVIEW: ").Length == 1
                     && !UnarchiveShareFiles(fixture)
                         .Keys.Any(path => path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)),
