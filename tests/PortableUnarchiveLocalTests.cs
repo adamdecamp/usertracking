@@ -254,7 +254,8 @@ internal static partial class PortableStorageTests
     {
         foreach (string stage in new[] { "unarchive-pdf-copied", "unarchive-line-kept" })
         {
-            MoveFixture fixture = NewMoveFixture(Path.Combine(parent, "unarchive-" + stage), "unarchive-stopped");
+            // A short folder per stage: the local copy's paths are long already.
+            MoveFixture fixture = NewMoveFixture(Path.Combine(parent, stage.Substring(10, 4)), "unarchive-stopped");
             using (fixture.Storage)
             {
                 Dictionary<string, object> artifact = CommitArchivedDocument(fixture, "Stopped");

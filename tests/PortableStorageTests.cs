@@ -11087,9 +11087,10 @@ internal static partial class PortableStorageTests
             "Bulk Unarchive should discover ZIP evidence recursively beneath the selected mapped-system folder."
         );
         string bulkRelativeOne = Path.Combine("Bulk Unarchive", Path.GetFileName(bulkZipOne));
+        // Inside a Full Rescan run Unarchive still extracts in place (outside one: PortableUnarchiveLocalTests.cs).
         var unarchiveResponse =
             (Dictionary<string, object>)
-                Json.DeserializeObject(storage.UnarchiveEvidence("mapping-key", bulkRelativeOne));
+                Json.DeserializeObject(storage.UnarchiveEvidence("mapping-key", bulkRelativeOne, true));
         string unarchivedRelative = Convert.ToString(unarchiveResponse["unarchived"]),
             unarchivedPath = Path.Combine(root, unarchivedRelative.Replace('/', Path.DirectorySeparatorChar));
         Assert(
