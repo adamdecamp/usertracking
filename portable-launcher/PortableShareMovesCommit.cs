@@ -213,7 +213,7 @@ internal sealed partial class PortableStorage
             if (sourceNamed)
                 item.Reason = "records still name the old path";
             else if (!destinationNamed && (item.Action != "archive" || MapFlag(entry, "shareMoveRecordsNamedSource")))
-                item.Reason = "records no longer name this file";
+                item.Reason = ShareMoveUnnamedReason;
             if (item.Reason == null)
                 try
                 {

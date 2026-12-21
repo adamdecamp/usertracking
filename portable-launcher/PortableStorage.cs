@@ -6227,7 +6227,7 @@ internal sealed partial class PortableStorage : IDisposable
                 source;
             try
             {
-                source = ResolveRelabelEvidencePath(systemId, relative, expectedSha256, out root);
+                source = ResolveRelabelEvidencePath(systemId, relative, expectedSha256, false, out root);
             }
             catch (FileNotFoundException)
             {

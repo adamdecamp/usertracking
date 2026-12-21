@@ -42,13 +42,18 @@ internal sealed partial class PortableStorage
         var records = ReadLocalEvidenceMap(systemId);
         Dictionary<string, object> entry = CommittedMapEntry(records, source);
         // A file the map does not know (another computer, an older record) is looked for on the system folder: reads only.
-        // One not at its recorded path is found by its hash, in the map first and then in the published catalog.
-        if (entry == null && !File.Exists(SafeRelativePath(Root(systemId), source)))
+        // So is an old name (alias) of a known one: another computer may have moved the file back to that name, and
+        // then the file there is the one to move, not the map's.
+        if ((entry == null || !records.ContainsKey(source)) && File.Exists(SafeRelativePath(Root(systemId), source)))
+            entry = null;
+        // One not at its recorded path is found by its hash, in the map and the ledger first and then in the published
+        // catalog.
+        else if (entry == null)
         {
             string found;
             try
             {
-                found = ResolveRelabelEvidencePath(systemId, source, requestSha256, out root);
+                found = ResolveRelabelEvidencePath(systemId, source, requestSha256, true, out root);
             }
             catch (FileNotFoundException)
             {
@@ -59,6 +64,14 @@ internal sealed partial class PortableStorage
             source = Relative(root, found).Replace(Path.DirectorySeparatorChar, '/');
             if (!source.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase))
                 return null;
+            // A file whose archive or relabel waits is chained as a relabel of its waiting name is; others are refused.
+            if (FindShareMoveEntry(records, source) != null)
+            {
+                string chained = RelabelWaitingShareMove(systemId, source, organization, kind, filename);
+                if (chained != null)
+                    return chained;
+                RefuseWaitingShareMove(systemId, source);
+            }
             entry = CommittedMapEntry(records, source);
         }
         if (entry != null)
@@ -234,9 +247,11 @@ internal sealed partial class PortableStorage
             );
     }
 
-    // The relabel fallback for a stale record: committed Documents the local evidence map knows in the organization,
+    // The relabel fallback for a stale record, used only when the relabel is queued: committed Documents the local
+    // evidence map knows in the organization, and those whose move waits (by their waiting name and the move's hash),
     // matched by hash (or by name when there is no hash) as the published catalog is, so the catalog on the system
-    // folder is not read for them. Their place on the system folder is the map's; Commit's hash check covers it.
+    // folder is not read for them. Their place on the system folder is the map's; the queued move's hash check at
+    // Commit covers it.
     private List<Tuple<string, string>> RelabelMapCandidates(
         string systemId,
         string organization,
@@ -250,10 +265,10 @@ internal sealed partial class PortableStorage
         {
             string path = MapField(item, "destination") ?? "";
             string[] parts = path.Split('/');
+            bool waiting = HasPendingShareMove(item);
             if (
                 MapFlag(item, "pending")
-                || IsMoveOnlyEntry(item)
-                || HasShareLedgerFields(item)
+                || (!waiting && (IsMoveOnlyEntry(item) || HasShareLedgerFields(item)))
                 || parts.Length < 3
                 || !parts[0].Equals("Organizations", StringComparison.OrdinalIgnoreCase)
                 || !parts[1].Equals(organization ?? "", StringComparison.OrdinalIgnoreCase)
@@ -263,13 +278,16 @@ internal sealed partial class PortableStorage
                         requestedName,
                         Path.GetFileName(path),
                         expected,
-                        MapField(item, "publishedSha256")
+                        MapField(item, waiting ? "shareMoveSha256" : "publishedSha256")
                     )
-                    || RelabelEvidenceIdentityMatches(
-                        requestedName,
-                        Path.GetFileName(path),
-                        expected,
-                        MapField(item, "pdfSha256")
+                    || (
+                        !waiting
+                        && RelabelEvidenceIdentityMatches(
+                            requestedName,
+                            Path.GetFileName(path),
+                            expected,
+                            MapField(item, "pdfSha256")
+                        )
                     )
                 )
             )
