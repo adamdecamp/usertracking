@@ -397,6 +397,7 @@ import {
 import {
   drainQueuedEvidenceMoves,
   queuedMoveOperations,
+  publishWarnings,
   queuedMovesPhase,
   withMoveWarnings,
   type PreparedPublishResponse
@@ -1579,16 +1580,16 @@ export default function Home() {
     );
     if (accessMode === 'full')
       try {
-        await publishSystemWorkspace(root, systemId, systems, users);
+        const published = publishWarnings(await publishSystemWorkspace(root, systemId, systems, users));
         await downgradeLauncherSession();
         trackerWindow().__trackerAccessMode = 'read-only';
         setAccessMode('read-only');
         lastActivity.current = Date.now();
         setSessionState('active');
-        setSessionMessage('Read-Only Access is active. You can look up status; changes are off.');
+        setSessionMessage(`Read-Only Access is active. You can look up status; changes are off.${published.message}`);
         warnAuditFailure(
           await appendAudit(
-            'ACCESS MODE SWITCH: Full Access changed to Read-Only Access after verified publication and editor-lease release',
+            `ACCESS MODE SWITCH: Full Access changed to Read-Only Access after verified publication and editor-lease release${published.auditSuffix}`,
             systemId
           )
         );
@@ -2667,6 +2668,7 @@ export default function Home() {
       accepted = false,
       unconfirmedChange: [string, string] | undefined,
       mappedSystemId = targetSystemId,
+      firstMapNote = '',
       verifiedLastLogon: LastLogonRecord | undefined;
     const leaving = options.replace ? systems.find(s => s.id === targetSystemId) : undefined,
       leavingRoot = leaving ? rootFor(leaving.id) : undefined;
@@ -2687,13 +2689,22 @@ export default function Home() {
         return;
       if (leavingRoot && !readOnly && sessionState === 'active') {
         try {
-          await publishSystemWorkspace(leavingRoot, leaving.id, systems, users);
+          const published = publishWarnings(await publishSystemWorkspace(leavingRoot, leaving.id, systems, users));
           warnAuditFailure(
             await appendAudit(
-              `SYSTEM FOLDER CHANGE: pending changes to ${leaving.name} published before choosing another system folder`,
+              `SYSTEM FOLDER CHANGE: pending changes to ${leaving.name} published before choosing another system folder${published.auditSuffix}`,
               leaving.id
             )
           );
+          if (
+            published.count &&
+            !(await requestConfirmation({
+              title: 'Commit Finished with Warnings',
+              summary: `${leaving.name} was committed.${published.message} Any file move kept for later is made at the next Commit of ${leaving.name}.`,
+              confirmLabel: 'Choose Folder'
+            }))
+          )
+            return;
         } catch (error) {
           await showOperationalError(
             'Pending changes to the current system could not be committed before changing folders.',
@@ -2856,7 +2867,9 @@ export default function Home() {
         try {
           if (!existing) {
             await writeSystemManifest(h, mappedSystemId, nextSystems, nextUsers);
-            await publishSystemWorkspace(h, mappedSystemId, nextSystems, nextUsers);
+            firstMapNote = publishWarnings(
+              await publishSystemWorkspace(h, mappedSystemId, nextSystems, nextUsers)
+            ).message;
           }
           updateHealth(mappedSystemId, {
             status: 'checking',
@@ -2869,7 +2882,7 @@ export default function Home() {
             status: 'healthy',
             lastSaved: verification.saved,
             lastBackup: verification.backup,
-            message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked at start-up.${verification.checksumInitialized ? ' First check recorded for these older records.' : ''}${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
+            message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked at start-up.${firstMapNote}${verification.checksumInitialized ? ' First check recorded for these older records.' : ''}${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
           });
         } catch (error) {
           if (

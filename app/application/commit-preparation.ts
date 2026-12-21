@@ -7,6 +7,7 @@ import type {PublishResponse} from '../infrastructure/portable-contracts.ts';
 import {insideArchiveTree} from '../document-renamer-utils.ts';
 import {errorDetail, isMissingEvidenceError} from '../error-utils.ts';
 import {SessionLeaseLostError} from '../portable-request-utils.ts';
+import {commitWarningsAuditSuffix} from './system-commit-service.ts';
 import {runPendingEvidenceMoves, type PendingEvidenceOperations} from './pending-evidence-commit.ts';
 
 /**
@@ -100,7 +101,8 @@ export type QueuedMovesResult = {systems: SystemRecord[]; users: UserRecord[]; w
 /**
  * Runs the queued moves of systemId, saves the result in the local copy (save), then writes one audit batch (audit),
  * and returns the records to publish. With nothing queued it returns the records as given and saves nothing. A fatal
- * error (a lost lease) stops before anything is saved; any other problem keeps the request for the next Commit.
+ * error (a lost lease) stops before anything is saved; a file the route finds missing is reported and its request
+ * dropped; any other problem keeps the request for the next Commit.
  */
 export async function drainQueuedEvidenceMoves(input: {
   systemId: string;
@@ -124,3 +126,20 @@ export type PreparedPublishResponse = PublishResponse & {moveWarnings?: string[]
 
 export const withMoveWarnings = (result: PublishResponse, warnings: string[]): PreparedPublishResponse =>
   warnings.length ? {...result, moveWarnings: warnings} : result;
+
+/**
+ * What a publish that has no Commit line of its own (the switch to Read-Only, a system folder change, the first map)
+ * tells about its warnings: the queued moves' warnings and the Commit's local warnings. auditSuffix is added to the
+ * path's audit line in the form of the Commit line; message ends the text the user sees. Both are empty without any.
+ */
+export function publishWarnings(result: PreparedPublishResponse) {
+  const moves = result.moveWarnings ?? [],
+    errors = result.completionErrors ?? [],
+    count = moves.length + errors.length,
+    details = [...moves, ...errors].slice(0, 3).join(' | ');
+  return {
+    count,
+    auditSuffix: commitWarningsAuditSuffix(moves, errors),
+    message: count ? ` ${count} warning${count === 1 ? ' needs' : 's need'} review: ${details}` : ''
+  };
+}

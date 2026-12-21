@@ -509,7 +509,10 @@ internal static partial class PortableStorageTests
             "move-copy",
             "publication-prepared",
             "publication-manifest-committed",
+            // The names file is written before the old copies go; the APPLIED line is kept before the map write.
+            "move-names-kept",
             "move-retire",
+            "move-lines-kept",
             "move-retire-map-written",
             "publication-local-finalize",
         };

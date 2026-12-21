@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 
 import {
   drainQueuedEvidenceMoves,
+  publishWarnings,
   queuedMovesPhase,
   withMoveWarnings,
   type QueuedMovesResult
 } from '../app/application/commit-preparation.ts';
 import type {PendingEvidenceOperations} from '../app/application/pending-evidence-commit.ts';
+import {startCommit, type CommitStage} from '../app/application/background-commit-start.ts';
+import {SystemCommitPayloadCache} from '../app/application/system-commit-service.ts';
 import {movePhaseLabel, publicationPhaseLabel} from '../app/application/publication-progress.ts';
 import {newPendingEvidenceMove, type PendingEvidenceMove} from '../app/domain/pending-evidence-moves.ts';
 import type {Artifact, SystemRecord, UserRecord} from '../app/domain/tracker-models.ts';
@@ -15,10 +18,11 @@ import {elementAt} from './support/defined.ts';
 import {readSource} from './support/read-source.ts';
 
 // Local-first PR 8h (BG-7): every publish runs the queued file moves first, from one place, and the records it then
-// publishes are the same whether the Commit runs in the foreground or is handed to the background job. With the
-// launcher the move routes only record each move in the local copy; what happens on the system folder is decided
-// inside the Commit, for both kinds alike (tests/PortableShareMovesParityTests.cs runs the same rows there). Synthetic
-// records only.
+// sends to the launcher are the same whether the Commit runs in the foreground (workspace-publish) or is handed to the
+// background job (commit-start): each row below drains, builds the body and sends it through the real startCommit both
+// ways. With the launcher the move routes only record each move in the local copy; what happens on the system folder
+// is decided inside the Commit, and tests/PortableShareMovesParityTests.cs compares PublishWorkspace with the
+// background job there. Synthetic records only.
 
 const at = '2026-12-01T12:00:00.000Z';
 const user = (id: string, last: string, artifacts: Artifact[], extra: Partial<UserRecord> = {}): UserRecord => ({
@@ -128,7 +132,7 @@ function launcherRoutes(
   };
 }
 
-type Publish = {mode: 'foreground' | 'background'; systems: SystemRecord[]; users: UserRecord[]};
+type Publish = {stage: CommitStage; systems: SystemRecord[]; users: UserRecord[]};
 type Run = {
   calls: string[];
   saved: {systems: SystemRecord[]; users: UserRecord[]}[];
@@ -138,12 +142,16 @@ type Run = {
   error?: unknown;
 };
 
+const payloads = new SystemCommitPayloadCache();
+
 /**
- * publishSystemWorkspace as page.tsx runs it: the drain, then the publish of the records it returns, either in the
- * foreground (workspace-publish) or handed to the background job (commit-start). Both get the drained records.
+ * publishSystemWorkspace and publishRecords as page.tsx runs them: the drain, then the {database, csv} body built
+ * from the records it returns (the real SystemCommitPayloadCache), sent by the real startCommit either to commit-start
+ * (background, the launcher accepts the job) or to workspace-publish (foreground). A fake launcher records what each
+ * stage received. The page pins below check that publishRecords gets the drained records and builds one body for both.
  */
 async function publish(
-  mode: Publish['mode'],
+  mode: 'foreground' | 'background',
   systems: SystemRecord[],
   users: UserRecord[],
   overrides: Partial<PendingEvidenceOperations> = {}
@@ -162,14 +170,33 @@ async function publish(
         run.audits.push(lines);
       }
     });
-    run.published.push({mode, systems: run.result.systems, users: run.result.users});
+    const {database, csv} = await payloads.get(run.result.systems, run.result.users, 's1', {
+      hashState: async state => String(state.length),
+      buildCsv: rows => rows.map(item => item.email).join('\n'),
+      now: () => at
+    });
+    const outcome = await startCommit({
+      systemId: 's1',
+      body: JSON.stringify({database, csv}),
+      background: mode === 'background' ? {keepSession: false} : undefined,
+      request: async (stage, body) => {
+        const sent = JSON.parse(body) as {database: {systems: SystemRecord[]; users: UserRecord[]}};
+        run.published.push({stage, systems: sent.database.systems, users: sent.database.users});
+        return stage === 'workspace-publish'
+          ? Response.json({saved: at})
+          : Response.json({accepted: true, handedOff: true, jobId: 'job-1'}, {status: 202});
+      },
+      offered: new Set(['s1']),
+      handedOff: new Set()
+    });
+    assert.equal(outcome.mode, mode);
   } catch (error) {
     run.error = error;
   }
   return run;
 }
 
-/** Both kinds of Commit, which must agree on everything but the mode. */
+/** Both kinds of Commit, which must send the same drained records and differ only in the launcher stage. */
 async function bothCommits(systems: () => SystemRecord[], users: () => UserRecord[], overrides = {}) {
   // The same records (request ids included) for both.
   const records = {systems: systems(), users: users()};
@@ -185,6 +212,10 @@ async function bothCommits(systems: () => SystemRecord[], users: () => UserRecor
       structuredClone(records.users),
       overrides
     );
+  assert.deepEqual(
+    [foreground.published.map(item => item.stage), background.published.map(item => item.stage)],
+    foreground.error === undefined ? [['workspace-publish'], ['commit-start']] : [[], []]
+  );
   const strip = (run: Run) => ({
     calls: run.calls,
     saved: run.saved,
@@ -193,7 +224,13 @@ async function bothCommits(systems: () => SystemRecord[], users: () => UserRecor
     warnings: run.result?.warnings,
     error: run.error === undefined ? undefined : String(run.error)
   });
-  assert.deepEqual(strip(background), strip(foreground), 'the background Commit publishes what the foreground does');
+  assert.deepEqual(strip(background), strip(foreground), 'commit-start receives the records workspace-publish does');
+  // What reached the launcher is the drained records, scoped to this system.
+  if (foreground.result)
+    assert.deepEqual(
+      foreground.published[0]?.users,
+      JSON.parse(JSON.stringify(foreground.result.users.filter(item => item.systemId === 's1')))
+    );
   return foreground;
 }
 
@@ -259,7 +296,7 @@ test('the drain saves the moved records once, then writes one audit batch, and l
   assert.equal(queuedMovesPhase, 'Recording queued file moves');
 });
 
-// The parity table: one row per case, each run through both kinds of Commit.
+// The parity table: one row per case, each sent through both kinds of Commit.
 test('archive-user: one batch per user gives the same records and audit lines as one file at a time', async () => {
   const people = () => [
     user(
@@ -454,13 +491,13 @@ const publishPaths: [string, string, string, RegExp][] = [
     'switch to Read-Only',
     'async function switchAccessMode(',
     'await downgradeLauncherSession()',
-    /await publishSystemWorkspace\(root,systemId,systems,users\);/
+    /await publishSystemWorkspace\(root,systemId,systems,users\)/
   ],
   [
     'folder change',
     'async function mapFolder(',
     'SYSTEM FOLDER CHANGE: pending changes',
-    /await publishSystemWorkspace\(leavingRoot,leaving\.id,systems,users\);/
+    /await publishSystemWorkspace\(leavingRoot,leaving\.id,systems,users\)/
   ],
   [
     'first map',
@@ -498,4 +535,62 @@ test('the drain runs first in publishSystemWorkspace, the only caller of the pub
     between('async function publishRecords(', 'async function followBackgroundCommit('),
     /if\(!isPortableRoot\(h\)\)\{onPhase\?\.\('Committing to System Folder'/
   );
+});
+
+test('publishRecords gets the drained records and sends one body to commit-start and workspace-publish alike', () => {
+  assert.match(
+    between('async function publishSystemWorkspace(', 'async function publishRecords('),
+    /withMoveWarnings\(await publishRecords\(h,systemId,queued\.systems,queued\.users,signal,onPhase,background\),queued\.warnings\)/
+  );
+  const records = between('async function publishRecords(', 'async function followBackgroundCommit(');
+  assert.match(
+    records,
+    /const\{database,csv\}=await systemCommitPayload\(nextSystems,nextUsers,systemId\);throwIfSyncCancelled\(signal\);(?:\/\/[^\n]*\n)*const commit=await startCommit\(\{systemId,body:JSON\.stringify\(\{database,csv\}\),/
+  );
+  assert.equal(records.match(/systemCommitPayload\(/g)?.length, 1, 'one body for both stages');
+});
+
+test('a publish with warnings says so: the message and audit suffix, empty when there are none', () => {
+  assert.deepEqual(publishWarnings({saved: at}), {count: 0, auditSuffix: '', message: ''});
+  assert.deepEqual(publishWarnings({saved: at, moveWarnings: ['LOCAL-BUSY.pdf.zip: busy.']}), {
+    count: 1,
+    auditSuffix: '; 0 publication warnings; LOCAL-BUSY.pdf.zip: busy.',
+    message: ' 1 warning needs review: LOCAL-BUSY.pdf.zip: busy.'
+  });
+  assert.deepEqual(publishWarnings({saved: at, moveWarnings: ['a', 'b'], completionErrors: ['c', 'd']}), {
+    count: 4,
+    auditSuffix: '; 2 publication warnings; a | b | c',
+    message: ' 4 warnings need review: a | b | c'
+  });
+});
+
+// The publish paths that have no Commit line of their own still report the queued moves' warnings (Commit Session,
+// Log Off, idle and shutdown already do, in their COMMIT line or shutdown audit suffix).
+test('the switch to Read-Only, the folder change and the first map report the publish warnings', () => {
+  const toReadOnly = between('async function switchAccessMode(', '}catch(error)');
+  assert.match(
+    toReadOnly,
+    /const published=publishWarnings\(await publishSystemWorkspace\(root,systemId,systems,users\)\);/
+  );
+  assert.match(
+    toReadOnly,
+    /setSessionMessage\(`Read-Only Access is active\. You can look up status; changes are off\.\$\{published\.message\}`\)/
+  );
+  assert.match(toReadOnly, /editor-lease release\$\{published\.auditSuffix\}`/);
+  const leaving = between('async function mapFolder(', 'let existing:');
+  assert.match(
+    leaving,
+    /const published=publishWarnings\(await publishSystemWorkspace\(leavingRoot,leaving\.id,systems,users\)\);/
+  );
+  assert.match(leaving, /before choosing another system folder\$\{published\.auditSuffix\}`/);
+  assert.match(
+    leaving,
+    /if\(published\.count&&!\(await requestConfirmation\(\{title:'Commit Finished with Warnings',summary:`\$\{leaving\.name\} was committed\.\$\{published\.message\} Any file move kept for later is made at the next Commit of \$\{leaving\.name\}\.`,confirmLabel:'Choose Folder'\}\)\)\)return\}/
+  );
+  const firstMap = between('if(!existing){await writeSystemManifest(h,mappedSystemId', 'catch(error)');
+  assert.match(
+    firstMap,
+    /firstMapNote=publishWarnings\(await publishSystemWorkspace\(h,mappedSystemId,nextSystems,nextUsers\)\)\.message\}/
+  );
+  assert.match(firstMap, /checked at start-up\.\$\{firstMapNote\}/);
 });
