@@ -416,25 +416,4 @@ internal sealed partial class PortableStorage
             result["alsoFrom"] = back[1];
         return result;
     }
-
-    // Try Again on an archive that had given up its planned name for a free _N: the armed move keeps that name, so a
-    // request that still names it follows the move (PlanShareMoves), and the page points such records at it as well.
-    private void RestoreReservedName(
-        string systemId,
-        string destination,
-        Dictionary<string, object> review,
-        Dictionary<string, object> response
-    )
-    {
-        string reserved = MapField(review, "reservedFrom");
-        if (reserved == null || SamePath(reserved, destination))
-            return;
-        var records = ReadLocalEvidenceMap(systemId);
-        Dictionary<string, object> entry;
-        if (!records.TryGetValue(destination, out entry) || !HasPendingShareMove(entry))
-            return;
-        entry["shareMoveReservedFrom"] = reserved;
-        WriteLocalEvidenceMap(systemId, records);
-        response["alsoFrom"] = reserved;
-    }
 }

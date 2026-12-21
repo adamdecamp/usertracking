@@ -12,6 +12,7 @@ internal static partial class PortableStorageTests
     internal static void RunShareMoveReviewNames(string parent)
     {
         RunShareMoveReservedThenReviewed(parent);
+        RunShareMoveRetryNameOfOther(parent);
         RunShareMoveImmediateAfterReview(parent);
         RunShareMoveNamesDamagedStaysStopped(parent);
         RunShareMoveNamesDamagedJob(parent);
@@ -45,13 +46,11 @@ internal static partial class PortableStorageTests
                 using (missing ? null : Lock(fixture, source))
                     StopAfterRecords(fixture, stage);
                 Assert(ReviewOf(fixture, source) != null, where + "the move is left for review.");
+                string evidenceHash = (string)
+                    fixture.Artifacts.Single(item => (string)item["path"] == evidence)["sha256"];
                 if (then != "resend")
                 {
-                    Dictionary<string, object> answer = PostReview(fixture, then, source, source);
-                    // The page points its records from each path the launcher names (retargetArtifactPath).
-                    foreach (string from in new[] { "from", "alsoFrom" }.Where(answer.ContainsKey))
-                        if ((string)artifact["path"] == (string)answer[from])
-                            PointArtifact(artifact, (string)answer["to"]);
+                    FollowReviewAnswer(fixture, PostReview(fixture, then, source, source));
                     fixture.Revision++;
                 }
                 if (then == "retry" && missing)
@@ -59,15 +58,126 @@ internal static partial class PortableStorageTests
                 Publish(fixture);
                 string recorded = ReadOnlyPaths(fixture).Single(path => path != evidence),
                     expected = then == "retry" ? reserved : source;
+                // P stays missing unless Try Again put it back; in every other case the recorded file is there.
+                bool gone = missing && then != "retry";
                 Assert(
                     recorded == expected
                         && File.ReadAllBytes(SharePath(fixture, planned)).SequenceEqual(foreign)
                         && (
-                            !File.Exists(SharePath(fixture, recorded))
-                            || RecordedHash(fixture, recorded)
-                                == Sha256(File.ReadAllBytes(SharePath(fixture, recorded)))
+                            gone
+                                ? !File.Exists(SharePath(fixture, recorded))
+                                : File.Exists(SharePath(fixture, recorded))
+                                    && RecordedHash(fixture, recorded) == Sha256(own)
+                                    && Sha256(File.ReadAllBytes(SharePath(fixture, recorded))) == Sha256(own)
                         ),
                     where + "the record names " + expected + ", not the unrecorded file: " + recorded
+                );
+                Assert(
+                    ReadOnlyPaths(fixture).Count(path => path == evidence) == 1
+                        && RecordedHash(fixture, evidence) == evidenceHash
+                        && Sha256(File.ReadAllBytes(SharePath(fixture, evidence))) == evidenceHash,
+                    where + "the other Document keeps its record and file at " + evidence
+                );
+            }
+        }
+    }
+
+    // The page points every record at each path the launcher names (retargetArtifactPath): given the Document's hashes,
+    // a record with another hash is left alone.
+    private static void FollowReviewAnswer(MoveFixture fixture, Dictionary<string, object> answer)
+    {
+        if (!answer.ContainsKey("from"))
+            return;
+        string[] hashes = answer.ContainsKey("sha256") ? Strings(answer["sha256"]) : null,
+            from = new[] { "from", "alsoFrom" }.Where(answer.ContainsKey).Select(key => (string)answer[key]).ToArray();
+        foreach (Dictionary<string, object> artifact in fixture.Artifacts)
+            if (
+                from.Contains((string)artifact["path"], StringComparer.OrdinalIgnoreCase)
+                && (
+                    hashes == null
+                    || !artifact.ContainsKey("sha256")
+                    || hashes.Contains((string)artifact["sha256"], StringComparer.OrdinalIgnoreCase)
+                )
+            )
+                PointArtifact(artifact, (string)answer["to"]);
+    }
+
+    // Commit gave up the planned name R for _1 and left the move for review (P locked). Then another Document is
+    // recorded at R: queued there on this computer (R still holds the unrecorded file), or published there by another
+    // operator (who removed the unrecorded file) and merged when this computer opens the system again. Try Again points
+    // only this Document's records at the move; the other Document keeps its own record and file.
+    private static void RunShareMoveRetryNameOfOther(string parent)
+    {
+        foreach (bool merged in new[] { false, true })
+        {
+            MoveFixture fixture = NewMoveFixture(parent, "share-move-retry-other" + (merged ? "-merged" : ""));
+            using (fixture.Storage)
+            {
+                Dictionary<string, object> artifact = CommitDocument(fixture, "RetryOwn"),
+                    other = CommitDocument(fixture, "RetryOther");
+                string source = (string)artifact["path"],
+                    planned = ArchivePath(fixture, artifact),
+                    reserved = ArchivePath(fixture, artifact, "_1"),
+                    otherSource = (string)other["path"],
+                    otherHash = (string)other["sha256"],
+                    where = merged ? "Merged: " : "Queued here: ";
+                byte[] foreign = AddSharedFile(fixture, planned, "unrecorded file at the planned name"),
+                    own = File.ReadAllBytes(SharePath(fixture, source));
+                QueueArchive(fixture, artifact);
+                using (Lock(fixture, source))
+                    Publish(fixture);
+                Dictionary<string, object> review = ReviewOf(fixture, source);
+                Assert(
+                    review != null && (string)review["reservedFrom"] == planned,
+                    where + "the move is left for review with the planned name it gave up."
+                );
+                PointArtifact(artifact, source);
+                if (merged)
+                    OtherOperator(
+                        fixture,
+                        parent,
+                        second =>
+                        {
+                            File.Delete(SharePath(second, planned));
+                            Queue(second, otherSource, planned, "archive", otherHash);
+                            PointArtifact(other, planned);
+                            Publish(second);
+                        }
+                    );
+                else
+                {
+                    Queue(fixture, otherSource, planned, "archive", null);
+                    PointArtifact(other, planned);
+                }
+                Dictionary<string, object> answer = PostReview(fixture, "retry", source, source);
+                Assert(
+                    answer.ContainsKey("sha256")
+                        && Strings(answer["sha256"]).Length > 0
+                        && !Strings(answer["sha256"]).Contains(otherHash, StringComparer.OrdinalIgnoreCase)
+                        && !answer.ContainsKey("alsoFrom"),
+                    where
+                        + "Try Again gives this Document's hashes and not the other Document's name: "
+                        + Json.Serialize(answer)
+                );
+                FollowReviewAnswer(fixture, answer);
+                Assert(
+                    (string)other["path"] == planned && (string)artifact["path"] == reserved,
+                    where + "the page points only this Document at the move: " + (string)other["path"]
+                );
+                Publish(fixture);
+                string[] paths = ReadOnlyPaths(fixture);
+                string otherAt = paths.FirstOrDefault(path => path != reserved);
+                Assert(
+                    paths.Length == 2
+                        && paths.Count(path => path == reserved) == 1
+                        && Sha256(File.ReadAllBytes(SharePath(fixture, reserved))) == Sha256(own)
+                        && RecordedHash(fixture, reserved) == Sha256(own)
+                        && otherAt != null
+                        && File.Exists(SharePath(fixture, otherAt))
+                        && Sha256(File.ReadAllBytes(SharePath(fixture, otherAt))) == otherHash
+                        && RecordedHash(fixture, otherAt) == otherHash
+                        && (merged || File.ReadAllBytes(SharePath(fixture, planned)).SequenceEqual(foreign)),
+                    where + "each Document is recorded once at its own file: " + String.Join(", ", paths)
                 );
             }
         }

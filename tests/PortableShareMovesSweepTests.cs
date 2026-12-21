@@ -196,7 +196,8 @@ internal static partial class PortableStorageTests
             Reviews = true,
         },
         // The planned name is taken, so an archive reserves _1, and then P cannot be moved: a request that still names
-        // the planned name goes back to P as well.
+        // the planned name goes back to P as well. A second operator may record the file at the planned name as a
+        // Document of their own before Try Again here.
         new SweepScenario
         {
             Name = "taken-locked",
@@ -204,6 +205,7 @@ internal static partial class PortableStorageTests
             Lock = "plan",
             NewFile = true,
             Reviews = true,
+            Others = true,
             Shipped = "archive",
         },
         new SweepScenario
@@ -218,7 +220,7 @@ internal static partial class PortableStorageTests
     };
 
     // What a second operator commits in between: an unrelated record (edit), the same move (same), or a Document of
-    // their own at the planned name (take).
+    // their own at the planned name (take): a new file, or the unrecorded file already there.
     private static readonly string[] SweepOthers = { "edit", "same", "take" };
 
     private sealed class SweepCase
@@ -661,8 +663,11 @@ internal static partial class PortableStorageTests
                 run.Dismissed.Add(path);
             if (!answer.ContainsKey("from"))
                 continue;
-            // The page points its records as the launcher says (retargetArtifactPath), from each path it names.
-            string[] hashes = answer.ContainsKey("sha256") ? Strings(answer["sha256"]) : null;
+            // The page points its records as the launcher says (retargetArtifactPath), from each path it names: only the
+            // Document's own, the ones with no hash or one of its hashes. Both answers that name a path give them.
+            if (!answer.ContainsKey("sha256") || Strings(answer["sha256"]).Length == 0)
+                throw run.Broken("I3", "the review answer has no hashes of the Document");
+            string[] hashes = Strings(answer["sha256"]);
             string[] from =
             {
                 (string)answer["from"],
@@ -671,7 +676,10 @@ internal static partial class PortableStorageTests
             foreach (KeyValuePair<string, Dictionary<string, object>> artifact in SweepArtifacts(run.Page).ToArray())
                 if (
                     from.Any(name => name != null && SweepSame((string)artifact.Value["path"], name))
-                    && (hashes == null || hashes.Contains((string)artifact.Value["sha256"]))
+                    && (
+                        !artifact.Value.ContainsKey("sha256")
+                        || hashes.Contains((string)artifact.Value["sha256"], StringComparer.OrdinalIgnoreCase)
+                    )
                 )
                     PointArtifact(artifact.Value, (string)answer["to"]);
         }
@@ -711,9 +719,19 @@ internal static partial class PortableStorageTests
                         PointArtifact(SweepArtifact(run.Page, main.Name), main.Target);
                     run.OtherMoved = true;
                 }
-                else if (run.Case.Other == "take" && !File.Exists(SharePath(fixture, main.Target)))
+                else if (
+                    run.Case.Other == "take"
+                    && (
+                        !File.Exists(SharePath(fixture, main.Target))
+                        || (
+                            run.Foreign.ContainsKey(main.Target)
+                            && !SweepArtifacts(run.Page).Any(item => SweepSame((string)item.Value["path"], main.Target))
+                        )
+                    )
+                )
                 {
-                    SweepForeign(run, main.Target);
+                    if (!File.Exists(SharePath(fixture, main.Target)))
+                        SweepForeign(run, main.Target);
                     SweepRecord(run.Page, "Second", main.Target, run.Foreign[main.Target]);
                 }
                 SweepUser(run.Page, "Second")["middle"] = "Edited";
@@ -769,6 +787,16 @@ internal static partial class PortableStorageTests
         {
             fixture.Storage.Dispose();
             fixture.Storage = SweepOpen(fixture);
+        }
+        if (run.Case.Other != null && style == "retry")
+        {
+            // Try Again on what is left for review, once this computer has the second operator's records.
+            SweepReopen(run, false);
+            SweepNewRequest(run);
+            if (SweepReviews(run))
+                run.Request = SweepRequest(run.Page);
+            SweepCommit(run);
+            return;
         }
         if (run.Case.Other != null)
         {
@@ -857,9 +885,11 @@ internal static partial class PortableStorageTests
             foreach (string style in SweepStyles)
                 if (!(kill && style == "same") && (scenario.Reviews || (style != "dismiss" && style != "retry")))
                     yield return item(style, null);
+            // With the planned name taken, the second operator records the file there as a Document of their own, and
+            // this computer then tries the move left for review again.
             if (scenario.Others)
-                foreach (string other in SweepOthers)
-                foreach (string style in new[] { "same", "reopen" })
+                foreach (string other in scenario.Taken ? new[] { "take" } : SweepOthers)
+                foreach (string style in scenario.Taken ? new[] { "retry" } : new[] { "same", "reopen" })
                     yield return item(style, other);
         }
     }

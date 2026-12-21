@@ -65,9 +65,10 @@ type Options = {
   onManifestRestored: (value: unknown) => Promise<unknown>;
   /**
    * After Try Again re-arms a file move, or Keep Where It Is leaves the file in place: point the records that name any
-   * path in `from` at `to` and save them locally. With `hashes`, only the records of the Document that has one of them.
+   * path in `from` at `to` and save them locally: only the records of the Document, the ones with no hash or one of
+   * `hashes`.
    */
-  onMoveRetargeted?: ((from: readonly string[], to: string, hashes?: string[]) => Promise<void>) | undefined;
+  onMoveRetargeted?: ((from: readonly string[], to: string, hashes: string[]) => Promise<void>) | undefined;
   onAudit: (action: string) => Promise<void>;
   onError: (context: string, error: unknown, fallback: string) => Promise<string>;
 };
@@ -199,7 +200,7 @@ export function useRecoveryCenter(options: Options) {
       });
       if (operation === 'retry') {
         const moved = await decodeJsonResponse(response, 'File move retry', decodeMoveRetry, 64 * 1024);
-        await options.onMoveRetargeted?.(moved.from, moved.to);
+        await options.onMoveRetargeted?.(moved.from, moved.to, moved.hashes);
         await options.onAudit(moveReviewRetryAudit(item, moved.to));
       } else {
         const kept = await decodeJsonResponse(response, 'File move dismissal', decodeMoveDismiss, 64 * 1024);

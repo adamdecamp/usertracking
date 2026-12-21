@@ -10,8 +10,9 @@ import {
 /**
  * File moves of committed Documents are applied at Commit (portable-launcher/PortableShareMovesCommit.cs). A move the
  * Commit could not do is left for review in the Recovery Center: Try Again arms it for the next Commit, and the page
- * then points the records at the intended path; Keep Where It Is drops the review, and the page points records that a
- * failed Commit left at the intended path back at the file. The launcher writes the Commit's own file move audit lines
+ * then points the Document's records at the intended path; Keep Where It Is drops the review, and the page points
+ * records of the Document that a failed Commit left at the intended path back at the file. Both answers give the
+ * Document's hashes, so a record of another Document at the same path is left alone. The launcher writes the Commit's own file move audit lines
  * (PortableShareMovesAudit.cs), so no caller of a Commit has to.
  */
 export type MoveReviewItem = {
@@ -51,34 +52,31 @@ export const decodeMoveReviewList: RuntimeDecoder<MoveReviewItem[]> = value => {
 };
 
 /**
- * `from` lists every path the page points at `to`: the reviewed path, and the planned archive name a Commit gave up
- * for a free _N (the launcher's alsoFrom), which a request built before that Commit may still name.
+ * Where the page points the Document's records: `from` lists every path it points at `to` (the reviewed path, and
+ * the planned archive name a Commit gave up for a free _N, the launcher's alsoFrom, which a request built before that
+ * Commit may still name), and `hashes` are the Document's, so only its own records follow.
  */
-const fromPaths = (record: Record<string, unknown>, context: string) => {
+export type MoveRetargetResponse = {from: string[]; to: string; hashes: string[]};
+const retarget = (record: Record<string, unknown>, context: string): MoveRetargetResponse => {
   const also = optionalString(record, 'alsoFrom', context, 1000);
-  return [stringValue(record.from, context, '$.from', 1000), ...(also === undefined ? [] : [also])];
-};
-
-export type MoveRetryResponse = {from: string[]; to: string};
-export const decodeMoveRetry: RuntimeDecoder<MoveRetryResponse> = value => {
-  const context = 'File move retry',
-    record = objectValue(value, context);
-  return {from: fromPaths(record, context), to: stringValue(record.to, context, '$.to', 1000)};
-};
-
-/** Keep Where It Is: where this Document's records go back to; undefined when the launcher has nothing to change. */
-export type MoveDismissResponse = {from: string[]; to: string; hashes: string[]};
-export const decodeMoveDismiss: RuntimeDecoder<MoveDismissResponse | undefined> = value => {
-  const context = 'File move dismissal',
-    record = objectValue(value, context);
-  if (record.from === undefined) return undefined;
   if (!Array.isArray(record.sha256) || !record.sha256.length || record.sha256.length > 1000)
     throw new Error(`${context} returned an invalid list of hashes.`);
   return {
-    from: fromPaths(record, context),
+    from: [stringValue(record.from, context, '$.from', 1000), ...(also === undefined ? [] : [also])],
     to: stringValue(record.to, context, '$.to', 1000),
     hashes: record.sha256.map((hash, index) => stringValue(hash, context, `$.sha256[${index}]`, 64))
   };
+};
+
+/** Try Again: the armed move's new path. */
+export const decodeMoveRetry: RuntimeDecoder<MoveRetargetResponse> = value =>
+  retarget(objectValue(value, 'File move retry'), 'File move retry');
+
+/** Keep Where It Is: where this Document's records go back to; undefined when the launcher has nothing to change. */
+export const decodeMoveDismiss: RuntimeDecoder<MoveRetargetResponse | undefined> = value => {
+  const context = 'File move dismissal',
+    record = objectValue(value, context);
+  return record.from === undefined ? undefined : retarget(record, context);
 };
 
 const samePath = (left: string | undefined, right: string) =>

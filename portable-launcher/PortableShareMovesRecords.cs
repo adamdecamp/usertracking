@@ -93,6 +93,14 @@ internal sealed partial class PortableStorage
         return ArtifactsAt(database, path).Any(artifact => !OwnArtifact(artifact, identity));
     }
 
+    // True when a record in database (null: none) names path and is not the Document's by its hash. Unlike
+    // NamedByOtherDocument, a record with no hash counts: it cannot be told apart.
+    private static bool NamedByAnotherRecord(Dictionary<string, object> database, string path, HashSet<string> identity)
+    {
+        return database != null
+            && ArtifactsAt(database, path).Any(artifact => !identity.Contains(MapField(artifact, "sha256") ?? ""));
+    }
+
     // Points the entry's own artifacts that name from at to (path and filename), and records the filename change for
     // the CSV. Artifacts of another Document at from are left alone.
     private static bool RetargetRecordPaths(
@@ -115,6 +123,54 @@ internal sealed partial class PortableStorage
         if (changed && !String.Equals(Path.GetFileName(from), Path.GetFileName(to), StringComparison.Ordinal))
             renamed[Path.GetFileName(from)] = Path.GetFileName(to);
         return changed;
+    }
+
+    // Try Again answers with the Document's hashes, so the page points only its own records at the move, as Commit does.
+    // An archive that had given up its planned name for a free _N keeps that name, so a request that still names it
+    // follows the move (PlanShareMoves). The page points its records there at the move too (alsoFrom), unless the
+    // committed records cannot be read, or a record of another Document (or one with no hash) has that name in them or
+    // in the local copy.
+    private void AnswerShareMoveRetry(
+        string systemId,
+        Dictionary<string, object> reviewed,
+        Dictionary<string, object> review,
+        Dictionary<string, object> response
+    )
+    {
+        string root = LocalWorkspaceRoot(systemId),
+            destination = (string)response["to"],
+            reserved = MapField(review, "reservedFrom"),
+            committedHash;
+        Dictionary<string, object> committed,
+            entry;
+        TryReadLocalWorkspaceBaseDatabase(root, out committed, out committedHash);
+        HashSet<string> identity = ShareMoveIdentity(reviewed, committed, (string)response["from"]);
+        response["sha256"] = identity.ToArray();
+        var records = ReadLocalEvidenceMap(systemId);
+        if (
+            reserved == null
+            || SamePath(reserved, destination)
+            || !records.TryGetValue(destination, out entry)
+            || !HasPendingShareMove(entry)
+        )
+            return;
+        entry["shareMoveReservedFrom"] = reserved;
+        WriteLocalEvidenceMap(systemId, records);
+        bool free =
+            committed != null
+            && !records.ContainsKey(reserved)
+            && !IsLedgerOccupied(records, reserved)
+            && !NamedByAnotherRecord(committed, reserved, identity);
+        try
+        {
+            free &= !NamedByAnotherRecord(ReadLocalWorkspaceDatabase(root), reserved, identity);
+        }
+        catch (Exception)
+        {
+            free &= !File.Exists(LocalWorkspaceManifestPath(root));
+        }
+        if (free)
+            response["alsoFrom"] = reserved;
     }
 
     // A move that is not done: the entry goes back to P, keeps its review, and its move fields are dropped. The review

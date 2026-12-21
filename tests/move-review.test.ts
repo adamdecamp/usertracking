@@ -60,13 +60,38 @@ test('the planned archive name a Commit gave up for a free _N is pointed the sam
     retargetArtifactPath(users, kept.from, kept.to, kept.hashes).map(user => user.artifacts[0]?.path),
     [from, from]
   );
-  const moved = decodeMoveRetry({retried: true, from, alsoFrom: planned, to: reserved});
-  assert.deepEqual(moved, {from: [from, planned], to: reserved});
+  const moved = decodeMoveRetry({retried: true, from, alsoFrom: planned, to: reserved, sha256: [own]});
+  assert.deepEqual(moved, {from: [from, planned], to: reserved, hashes: [own]});
   assert.deepEqual(
-    retargetArtifactPath(users, moved.from, moved.to).map(user => user.artifacts[0]?.path),
+    retargetArtifactPath(users, moved.from, moved.to, moved.hashes).map(user => user.artifacts[0]?.path),
     [reserved, reserved]
   );
-  assert.throws(() => decodeMoveRetry({retried: true, from, alsoFrom: 7, to}));
+  assert.throws(() => decodeMoveRetry({retried: true, from, alsoFrom: 7, to, sha256: [own]}));
+});
+
+test('Try Again points only its own Document at the move, never another Document recorded at the planned name', () => {
+  const planned = to,
+    reserved = to.replace('.pdf.zip', '_1.pdf.zip'),
+    own = 'd'.repeat(64),
+    other = 'e'.repeat(64),
+    users = [
+      {id: 'u1', artifacts: [{kind: 'cyber', filename: 'Sample_Person.pdf.zip', path: from, sha256: own}]},
+      {id: 'u2', artifacts: [{kind: 'cyber', filename: 'Sample_Person.pdf.zip', path: planned, sha256: other}]},
+      {id: 'u3', artifacts: [{kind: 'cyber', filename: 'Sample_Person.pdf.zip', path: from, sha256: other}]}
+    ],
+    moved = decodeMoveRetry({retried: true, from, alsoFrom: planned, to: reserved, sha256: [own.toUpperCase()]});
+  const next = retargetArtifactPath(users, moved.from, moved.to, moved.hashes);
+  assert.deepEqual(
+    next.map(user => user.artifacts[0]?.path),
+    [reserved, planned, from]
+  );
+  assert.equal(next[1], users[1]);
+  // The launcher always gives the Document's hashes; an answer without them is refused before any record changes.
+  assert.throws(
+    () => decodeMoveRetry({retried: true, from, alsoFrom: planned, to: reserved}),
+    /invalid list of hashes/
+  );
+  assert.throws(() => decodeMoveRetry({retried: true, from, to: reserved, sha256: []}), /invalid list of hashes/);
 });
 
 test('the launcher owns the file move audit lines, so no Commit caller in the page carries them', () => {
@@ -100,7 +125,11 @@ test('the Recovery Center decodes file move items and refuses unknown kinds', ()
   assert.equal(items[1]?.attempts, 2);
   assert.throws(() => decodeMoveReviewList({items: [{...items[0], kind: 'other'}]}));
   assert.throws(() => decodeMoveReviewList({}));
-  assert.deepEqual(decodeMoveRetry({retried: true, from, to}), {from: [from], to});
+  assert.deepEqual(decodeMoveRetry({retried: true, from, to, sha256: ['f'.repeat(64)]}), {
+    from: [from],
+    to,
+    hashes: ['f'.repeat(64)]
+  });
   const item = items[0];
   assert.ok(item);
   assert.equal(
@@ -120,7 +149,7 @@ test('the Recovery Center lists moves to try again and old copies to dismiss, fo
     page = readSource('app/page.tsx', 'utf8');
   assert.match(hook, /options\.canWrite\?await decodeJsonResponse\(await options\.request\('share-move-review'\)/);
   assert.match(hook, /body:JSON\.stringify\(\{operation,key:item\.key,path:item\.path\}\)/);
-  assert.match(hook, /await options\.onMoveRetargeted\?\.\(moved\.from,moved\.to\)/);
+  assert.match(hook, /await options\.onMoveRetargeted\?\.\(moved\.from,moved\.to,moved\.hashes\)/);
   assert.match(hook, /if\(kept\)await options\.onMoveRetargeted\?\.\(kept\.from,kept\.to,kept\.hashes\)/);
   assert.match(panel, /File Moves Not Done at Commit/);
   assert.match(panel, /Old Copies Left on the System Folder/);
