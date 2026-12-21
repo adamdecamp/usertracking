@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {portableNormalizeAction, portableOrganizeAction} from '../app/portable-request-utils.ts';
+import {decodePathMutationResponse} from '../app/infrastructure/portable-contracts.ts';
+import {atCommitSuffix, retargetArtifactPaths} from '../app/application/move-review.ts';
 import {readSource} from './support/read-source.ts';
 
 // Local-first PR 8e: organize and normalize (rename, clear the REWORK marker) of a committed file are queued by the
@@ -58,4 +60,61 @@ test('every organize and normalize caller sends the Full Rescan run flag, single
   assert.match(batches, /BatchText\(item, "filename"\), BatchFlag\(item, "fullRescanRun"\)/);
   assert.match(storage, /waitingMove = fullRescanRun \? null : QueueCommittedOrganize\(systemId, relative, folder\);/);
   assert.match(storage, /waitingMove = fullRescanRun \? null : QueueCommittedRename\(systemId, relative, filename\);/);
+});
+
+const page = read('../app/page.tsx'),
+  renamer = read('../app/components/DocumentRenamerModal.tsx');
+
+test('a queued organize or rename carries queued through to the audit line', () => {
+  const organize = decodePathMutationResponse('organized', 'Evidence organization');
+  assert.equal(organize({organized: 'Organizations/GOV/GOV SAAR/x.pdf.zip', queued: true}).queued, true);
+  assert.equal(organize({organized: 'Organizations/GOV/GOV SAAR/x.pdf.zip'}).queued, undefined);
+  assert.equal(atCommitSuffix(true), ' (system folder at Commit)');
+  assert.equal(atCommitSuffix(false), '');
+  assert.equal(atCommitSuffix(undefined), '');
+  assert.equal((evidence.match(/queued:result\.queued,/g) ?? []).length, 2);
+  assert.match(evidence, /collisionPath:value\.collision\?value\.existing:undefined,queued:value\.queued,/);
+  assert.equal((evidence.match(/existing:value\.existing,queued:value\.queued===true\}/g) ?? []).length, 2);
+  for (const line of [
+    'CLEARREWORKMARKER:${previousPath}renamedto${result.path}${atCommitSuffix(result.queued)}after',
+    'NORMALIZEEVIDENCEFILENAME:${previousPath}renamedto${result.path}${atCommitSuffix(result.queued)};',
+    '${source}movedto${result.path}${atCommitSuffix(result.queued)};documenttype',
+    'NORMALIZENEW-USERSAAR:${previousPath}renamedto${result.path}${atCommitSuffix(result.queued)};',
+    'SYNCDOCUMENTRENAMER:${previousPath}renamedto${result.path}${atCommitSuffix(result.queued)};'
+  ])
+    assert.ok(page.replace(/\s+/g, '').includes(line), line);
+  assert.ok(
+    renamer
+      .replace(/\s+/g, '')
+      .includes('RENAMEPDFWITHOUTCONTENTCHANGE:${item.path}renamedto${result.path}${atCommitSuffix(result.queued)};')
+  );
+});
+
+test('the Document Renamer points the records at a recorded PDF whose rename waits for Commit', () => {
+  const users = [
+      {
+        id: 'u1',
+        artifacts: [
+          {kind: 'SAAR', path: 'Organizations/GOV/GOV SAAR/doe saar.pdf.zip', filename: 'doe saar.pdf.zip'},
+          {kind: 'SAAR', path: 'Organizations/GOV/GOV SAAR/other.pdf.zip', filename: 'other.pdf.zip'}
+        ]
+      }
+    ],
+    next = retargetArtifactPaths(users, [
+      {from: 'Organizations/GOV/GOV SAAR/doe saar.pdf.zip', to: 'Organizations/GOV/GOV SAAR/Doe_SAAR_01JAN2026.pdf.zip'}
+    ]);
+  assert.deepEqual(
+    next[0]?.artifacts.map(artifact => [artifact.path, artifact.filename]),
+    [
+      ['Organizations/GOV/GOV SAAR/Doe_SAAR_01JAN2026.pdf.zip', 'Doe_SAAR_01JAN2026.pdf.zip'],
+      ['Organizations/GOV/GOV SAAR/other.pdf.zip', 'other.pdf.zip']
+    ]
+  );
+  assert.equal(retargetArtifactPaths(users, []), users);
+  assert.match(renamer, /if\(result\.queued\)queuedMoves\.push\(\{from:item\.path,to:result\.path\}\);/);
+  assert.match(renamer, /if\(queuedMoves\.length\)try\{await onRenamesQueued\(queuedMoves\)\}/);
+  assert.match(
+    page,
+    /onRenamesQueued=\{async moves=>\{const next=retargetArtifactPaths\(latestUsers\.current,moves\);if\(next===latestUsers\.current\)return;await writeSystemManifest\(recoveryRoot,effectiveSelected,systems,next\);latestUsers\.current=next;setUsers\(next\)\}\}/
+  );
 });

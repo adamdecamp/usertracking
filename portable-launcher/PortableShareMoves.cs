@@ -274,6 +274,11 @@ internal sealed partial class PortableStorage
 
     private static void SetShareMoveAction(Dictionary<string, object> entry, string action, string bucket)
     {
+        // An organize or rename chained onto a waiting relabel or restore-saar keeps that action: the file still changes
+        // organization or leaves the archive, Commit makes a relabel's organization folders, and the audit names it.
+        string waiting = MapField(entry, "shareMoveAction");
+        if ((action == "organize" || action == "rename") && (waiting == "relabel" || waiting == "restore-saar"))
+            action = waiting;
         entry["shareMoveAction"] = action;
         entry["shareMoveRequestedUtc"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
         if (action == "archive" && !String.IsNullOrWhiteSpace(bucket))

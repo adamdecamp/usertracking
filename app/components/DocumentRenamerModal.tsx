@@ -36,6 +36,7 @@ import {
   withStorageMutationTimeout
 } from '../system-storage';
 import {normalizeEvidenceDate, readEvidencePayload} from '../evidence-storage';
+import {atCommitSuffix} from '../application/move-review';
 import {uid} from '../page-helpers';
 import {analyzeRenamerPdf, discoverRenamerPdfs} from '../renamer-analysis';
 
@@ -43,12 +44,15 @@ export function DocumentRenamerModal({
   system,
   users,
   root,
-  onProcessing
+  onProcessing,
+  onRenamesQueued
 }: {
   system: SystemRecord;
   users: UserRecord[];
   root: StorageRoot;
   onProcessing: (status: ProcessingStatus) => void;
+  /** Points the records at each recorded PDF whose rename the launcher left for the next Commit. */
+  onRenamesQueued: (moves: {from: string; to: string}[]) => Promise<void>;
 }) {
   const bridge = recognitionAliasSnapshot(),
     aliases = bridge.aliases.filter(alias => alias.systemId === system.id),
@@ -88,9 +92,10 @@ export function DocumentRenamerModal({
       }),
       completed = new Set<string>(),
       patches = new Map<string, Partial<RenamerItem>>(),
-      auditActions: string[] = [];
+      auditActions: string[] = [],
+      queuedMoves: {from: string; to: string}[] = [];
     let failures = 0;
-    if (!eligible.length) return {remaining: prepared, renamed: 0, failures: 0};
+    if (!eligible.length) return {remaining: prepared, renamed: 0, queued: 0, failures: 0};
     await requireActiveLease(root);
     onProcessing({
       title: 'Document Renamer',
@@ -113,8 +118,9 @@ export function DocumentRenamerModal({
           auditActions.push(errorAuditAction(`Document Renamer collision for ${item.path}.`, detail));
         } else {
           completed.add(item.id);
+          if (result.queued) queuedMoves.push({from: item.path, to: result.path});
           auditActions.push(
-            `RENAME PDF WITHOUT CONTENT CHANGE: ${item.path} renamed to ${result.path}; SHA-256 verified`
+            `RENAME PDF WITHOUT CONTENT CHANGE: ${item.path} renamed to ${result.path}${atCommitSuffix(result.queued)}; SHA-256 verified`
           );
         }
       } catch (error) {
@@ -139,12 +145,26 @@ export function DocumentRenamerModal({
         detail: `${item.filename} → ${target}`
       });
     }
+    // A queued rename is applied at Commit only while the records name the new path (8b's records check), so the
+    // records follow it now, as a Sync's rename does.
+    if (queuedMoves.length)
+      try {
+        await onRenamesQueued(queuedMoves);
+      } catch (error) {
+        auditActions.push(
+          errorAuditAction(
+            'Document Renamer could not point the records at the renamed PDFs; Commit Session keeps those files under their old names.',
+            errorDetail(error, 'The records could not be saved.')
+          )
+        );
+      }
     if (auditActions.length) warnAuditFailure(await appendAudits(auditActions, system.id));
     return {
       remaining: prepared
         .filter(item => !completed.has(item.id))
         .map(item => (patches.has(item.id) ? {...item, ...patches.get(item.id)!} : item)),
       renamed: completed.size,
+      queued: queuedMoves.length,
       failures
     };
   }
@@ -386,7 +406,7 @@ export function DocumentRenamerModal({
         reviewPlan = proposalState(review),
         collisions = reviewPlan.collisionIds.size,
         needsInput = Math.max(0, review.length - collisions),
-        detail = `${result.renamed} selected PDF${result.renamed === 1 ? ' was' : 's were'} renamed and SHA-256 verified${result.failures ? `; ${result.failures} remained unchanged for review` : ''}.`;
+        detail = `${result.renamed} selected PDF${result.renamed === 1 ? ' was' : 's were'} renamed${result.queued ? ` (${result.queued} on the system folder at Commit, which checks the SHA-256)` : ' and SHA-256 verified'}${result.failures ? `; ${result.failures} remained unchanged for review` : ''}.`;
       const approvedAliases = aliasesFromReviewedItems(
         bridge.aliases,
         ready.map(item => ({...item, targetFilename: plan.targets.get(item.id)})),

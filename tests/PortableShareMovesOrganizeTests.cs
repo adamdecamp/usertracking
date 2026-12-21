@@ -307,7 +307,8 @@ internal static partial class PortableStorageTests
 
     // Renames in the same folder after a Commit: each is queued from the committed name and applied by the next Commit.
     // A REWORK-marked file on the system folder that no record names yet has its marker cleared the same way, with its
-    // hash read once (LEGACY HASH), and a change of letter case only still renames at once.
+    // hash read once (LEGACY HASH). A change of letter case only is not queued: the route's own branch answers it (a
+    // collision with the file itself).
     private static void RunShareMoveOrganizeSameFolder(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-organize-rename");
@@ -387,6 +388,18 @@ internal static partial class PortableStorageTests
                     && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
                 "A change of letter case only is not queued: " + Json.Serialize(caseOnly)
             );
+            // The same for a system-folder file no record names, which no local check finds: the case-only guard
+            // alone keeps it out of the ledger.
+            string loose = OrganizeCyber + OrganizeName("Loose");
+            AddSharedFile(fixture, loose, "case only");
+            Dictionary<string, object> looseCase = Rename(fixture, loose, OrganizeName("LOOSE"));
+            Assert(
+                Equals(looseCase["collision"], true)
+                    && (string)looseCase["renamed"] == loose
+                    && File.Exists(SharePath(fixture, loose))
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
+                "A change of letter case only of a file no record names is not queued: " + Json.Serialize(looseCase)
+            );
         }
     }
 
@@ -440,7 +453,7 @@ internal static partial class PortableStorageTests
                     && (string)bAgain["renamed"] == bRenamed
                     && !map.ContainsKey(bRelabeled)
                     && (string)map[bRenamed]["shareSource"] == bSource
-                    && (string)map[bRenamed]["shareMoveAction"] == "rename"
+                    && (string)map[bRenamed]["shareMoveAction"] == "relabel"
                     && Equals(cRename["queued"], true)
                     && cArchived.StartsWith("Organizations/GOV/GOV Archive/", StringComparison.Ordinal)
                     && cArchived.EndsWith(OrganizeName("ChainC2"), StringComparison.Ordinal)

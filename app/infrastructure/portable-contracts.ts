@@ -556,6 +556,8 @@ export type PathMutationResponse = {
   collision?: boolean | undefined;
   existing?: string | undefined;
   missing?: boolean | undefined;
+  /** Organize and normalize: the launcher left the move of a committed file for the next Commit. */
+  queued?: boolean | undefined;
 };
 export function decodePathMutationResponse(field: string, context: string): RuntimeDecoder<PathMutationResponse> {
   return value => {
@@ -564,7 +566,8 @@ export function decodePathMutationResponse(field: string, context: string): Runt
       path: stringValue(record[field], context, `$.${field}`),
       collision: optionalBoolean(record, 'collision', context),
       existing: optionalString(record, 'existing', context),
-      missing: optionalBoolean(record, 'missing', context)
+      missing: optionalBoolean(record, 'missing', context),
+      queued: optionalBoolean(record, 'queued', context)
     };
   };
 }

@@ -33,7 +33,7 @@ import {
 } from './application/lease-renewal';
 import {fullAccessLostWarning} from './application/full-access-watch';
 import {useRecoveryCenter} from './components/useRecoveryCenter';
-import {retargetArtifactPath} from './application/move-review';
+import {atCommitSuffix, retargetArtifactPath, retargetArtifactPaths} from './application/move-review';
 import {AccessModeGate, OperatorIdentityGate, SessionLock} from './components/SessionPanels';
 import {LastLogonNotice} from './components/LastLogonNotice';
 import {useLastLogonNotice} from './components/useLastLogonNotice';
@@ -3766,7 +3766,7 @@ export default function Home() {
             throw new Error(`${result.collisionPath} already exists, so the corrected file keeps its REWORK marker.`);
           applyEvidenceRename(item, result);
           normalizationAudits.push(
-            `CLEAR REWORK MARKER: ${previousPath} renamed to ${result.path} after passing every storage rule`
+            `CLEAR REWORK MARKER: ${previousPath} renamed to ${result.path}${atCommitSuffix(result.queued)} after passing every storage rule`
           );
         } catch (error) {
           if (error instanceof SessionLeaseLostError) throw error;
@@ -3833,7 +3833,7 @@ export default function Home() {
               else {
                 normalizedSourcePaths.add(scanPathKey(previousPath));
                 normalizationAudits.push(
-                  `NORMALIZE EVIDENCE FILENAME: ${previousPath} renamed to ${result.path}; normalized ${entry.reasons.join(' and ')}; organization ${entry.folderOrganization}`
+                  `NORMALIZE EVIDENCE FILENAME: ${previousPath} renamed to ${result.path}${atCommitSuffix(result.queued)}; normalized ${entry.reasons.join(' and ')}; organization ${entry.folderOrganization}`
                 );
                 // A rename keeps the bytes, so the digest follows the file; a later size or time change still means read again.
                 syncDigests.current.move(previousPath, result.path);
@@ -3949,7 +3949,7 @@ export default function Home() {
                 syncDigests.current.move(previousPath, result.path);
                 normalizedSourcePaths.add(scanPathKey(previousPath));
                 normalizationAudits.push(
-                  `SYNC DOCUMENT RENAMER: ${previousPath} renamed to ${result.path}; content-based document type, identity, authoritative organization, and date rules passed; SHA-256 verified`
+                  `SYNC DOCUMENT RENAMER: ${previousPath} renamed to ${result.path}${atCommitSuffix(result.queued)}; content-based document type, identity, authoritative organization, and date rules passed; SHA-256 verified`
                 );
                 applyEvidenceRename(item, result);
                 const source = scanResult.evidence.find(
@@ -4058,7 +4058,7 @@ export default function Home() {
             renamedDuringSync++;
             renamedForVerification.push(item);
             normalizationAudits.push(
-              `NORMALIZE NEW-USER SAAR: ${previousPath} renamed to ${result.path}; identity ${authoritative.identity.last}, ${authoritative.identity.first}; organization ${authoritative.organization}; role ${authoritative.role}; account status ${disabled ? 'Disabled' : 'Active'}; date ${dateSource}`
+              `NORMALIZE NEW-USER SAAR: ${previousPath} renamed to ${result.path}${atCommitSuffix(result.queued)}; identity ${authoritative.identity.last}, ${authoritative.identity.first}; organization ${authoritative.organization}; role ${authoritative.role}; account status ${disabled ? 'Disabled' : 'Active'}; date ${dateSource}`
             );
             applyEvidenceRename(item, result);
           }
@@ -4268,7 +4268,7 @@ export default function Home() {
                   promotedForVerification.push(entry.item);
                 }
                 organizationAudits.push(
-                  `${fromRework ? 'PROMOTE REWORK CORRECTION' : 'ORGANIZE EVIDENCE'}: ${source} moved to ${result.path}; document type ${entry.kind}; strict filename gate and SHA-256 verification passed`
+                  `${fromRework ? 'PROMOTE REWORK CORRECTION' : 'ORGANIZE EVIDENCE'}: ${source} moved to ${result.path}${atCommitSuffix(result.queued)}; document type ${entry.kind}; strict filename gate and SHA-256 verification passed`
                 );
               }
             } catch (error) {
@@ -8287,6 +8287,13 @@ export default function Home() {
                 users={systemUsers}
                 root={recoveryRoot}
                 onProcessing={setProcessing}
+                onRenamesQueued={async moves => {
+                  const next = retargetArtifactPaths(latestUsers.current, moves);
+                  if (next === latestUsers.current) return;
+                  await writeSystemManifest(recoveryRoot, effectiveSelected, systems, next);
+                  latestUsers.current = next;
+                  setUsers(next);
+                }}
               />
             </Suspense>
           )}{' '}

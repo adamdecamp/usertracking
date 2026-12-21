@@ -1430,7 +1430,13 @@ export async function processReworkRetention(
   }
   return result;
 }
-export type EvidenceRenameResult = {path: string; collisionPath?: string | undefined; ref?: EvidenceHandle | undefined};
+/** queued: the launcher left the move of a committed file for the next Commit and changed only the local records. */
+export type EvidenceRenameResult = {
+  path: string;
+  collisionPath?: string | undefined;
+  ref?: EvidenceHandle | undefined;
+  queued?: boolean | undefined;
+};
 export function applyEvidenceRename(candidate: ScannedEvidence, result: EvidenceRenameResult) {
   if (result.collisionPath) return;
   const filename = result.path.split('/').pop() ?? candidate.filename,
@@ -1460,6 +1466,7 @@ export async function organizeEvidence(
     return {
       path: result.path,
       collisionPath: result.collision ? result.existing : undefined,
+      queued: result.queued,
       ref: result.collision
         ? undefined
         : {
@@ -1534,6 +1541,7 @@ export async function normalizeEvidenceDate(
     return {
       path: result.path,
       collisionPath: result.collision ? result.existing : undefined,
+      queued: result.queued,
       ref: result.collision
         ? undefined
         : {
@@ -1584,7 +1592,12 @@ export function withStorageBatchTimeout<T>(
     signal
   });
 }
-export type PortableMoveResult = {path: string; collision?: boolean | undefined; existing?: string | undefined};
+export type PortableMoveResult = {
+  path: string;
+  collision?: boolean | undefined;
+  existing?: string | undefined;
+  queued?: boolean | undefined;
+};
 export const portableMoveResult = (
   root: PortableRoot,
   value: PortableMoveResult,
@@ -1592,6 +1605,7 @@ export const portableMoveResult = (
 ): EvidenceRenameResult => ({
   path: value.path,
   collisionPath: value.collision ? value.existing : undefined,
+  queued: value.queued,
   ref: value.collision
     ? undefined
     : {kind: 'portable', systemId: root.systemId, path: value.path, name: value.path.split('/').pop() ?? fallbackName}
@@ -1618,10 +1632,10 @@ export async function organizeEvidenceBatch(
   return evidenceMoveOutcomes(
     await response.json(),
     moves.length,
-    (value: {organized: string; collision?: boolean; existing?: string}, index) =>
+    (value: {organized: string; collision?: boolean; existing?: string; queued?: boolean}, index) =>
       portableMoveResult(
         root,
-        {path: value.organized, collision: value.collision, existing: value.existing},
+        {path: value.organized, collision: value.collision, existing: value.existing, queued: value.queued === true},
         itemAt(moves, index).candidate.filename
       )
   );
@@ -1658,10 +1672,10 @@ export async function normalizeEvidenceDateBatch(
     sent = evidenceMoveOutcomes(
       await response.json(),
       valid.length,
-      (value: {renamed: string; collision?: boolean; existing?: string}, index) =>
+      (value: {renamed: string; collision?: boolean; existing?: string; queued?: boolean}, index) =>
         portableMoveResult(
           root,
-          {path: value.renamed, collision: value.collision, existing: value.existing},
+          {path: value.renamed, collision: value.collision, existing: value.existing, queued: value.queued === true},
           itemAt(valid, index).target
         )
     );

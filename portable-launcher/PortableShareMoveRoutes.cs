@@ -313,8 +313,8 @@ internal sealed partial class PortableStorage
         return json.Serialize(result);
     }
 
-    // Routes that cannot queue a move (Rework, until PR 8f) refuse a file whose move waits, so it is never moved on the
-    // system folder ahead of the ledger.
+    // Rework (until PR 8f), and a relabel of a file whose waiting move it cannot chain onto (a restore-saar), refuse a
+    // file whose move waits, so it is never moved on the system folder ahead of the ledger.
     private void RefuseWaitingShareMove(string systemId, string relative)
     {
         if (TryLedgerEntry(systemId, relative) != null)

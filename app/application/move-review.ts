@@ -115,3 +115,15 @@ export const moveReviewRetryAudit = (item: MoveReviewItem, to: string) =>
   `FILE MOVE REVIEW RETRY: ${item.path} → ${to} (${item.action}) armed again for the next Commit`;
 export const moveReviewDismissAudit = (item: MoveReviewItem) =>
   `FILE MOVE REVIEW DISMISS: ${item.path} kept in place (${item.action}: ${item.reason})`;
+
+/**
+ * The suffix an audit line for a committed file gets when the launcher left its move for the next Commit (queued):
+ * at that point only the local records changed, so the line's move and checks happen on the system folder at Commit.
+ */
+export const atCommitSuffix = (queued: boolean | undefined) => (queued ? ' (system folder at Commit)' : '');
+
+/** retargetArtifactPath for several moves in turn (the Document Renamer's queued renames). */
+export const retargetArtifactPaths = <T extends {artifacts: Artifact[]}>(
+  users: T[],
+  moves: readonly {from: string; to: string}[]
+): T[] => moves.reduce((current, move) => retargetArtifactPath(current, move.from, move.to), users);

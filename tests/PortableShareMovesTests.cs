@@ -289,7 +289,8 @@ internal static partial class PortableStorageTests
                         .All(message => message == waitingRefusal)
                     && File.ReadAllBytes(sharedSource).SequenceEqual(committed)
                     && Json.Serialize(MoveLedgerMap(storage, systemId)[archived]) == entryBefore,
-                "Normalize refuses the archived name and Rework refuses a file whose move waits: " + String.Join(" | ", waitingRefusals)
+                "Normalize refuses the archived name and Rework refuses a file whose move waits: "
+                    + String.Join(" | ", waitingRefusals)
             );
 
             // A Full Rescan is refused when a run starts; locations?full=1 inside a run is not.
