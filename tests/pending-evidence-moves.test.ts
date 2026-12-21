@@ -425,20 +425,33 @@ test('released files and deleted users are archived at commit, and a blocked del
   assert.match(elementAt(blocked.audit, 0), /kept for the next commit: x\.pdf\.zip: access denied/);
 });
 
-test('record changes queue their file moves, and Session Commit and logoff run them before publishing', () => {
+test('record changes queue their file moves, and every publish runs them before publishing', () => {
   const page = read('app/page.tsx'),
+    preparation = read('app/application/commit-preparation.ts'),
     launcher = read('portable-launcher/PortableManifestValidation.cs'),
     storage = read('portable-launcher/PortableStorage.cs');
-  const commit = page.slice(page.indexOf('async function commitSession(){'), page.indexOf('async function logOff(){'));
+  // One place runs them: publishSystemWorkspace, which every publish path calls (commit-preparation.ts).
+  const publish = page.slice(
+    page.indexOf('async function publishSystemWorkspace('),
+    page.indexOf('async function publishRecords(')
+  );
   assert.ok(
-    commit.indexOf('runQueuedEvidenceMoves(root,systemId,') <
-      commit.indexOf('publishSystemWorkspace(root,systemId,queued.systems,queued.users'),
+    publish.indexOf('drainQueuedEvidenceMoves({') >= 0 &&
+      publish.indexOf('drainQueuedEvidenceMoves({') <
+        publish.indexOf('publishRecords(h,systemId,queued.systems,queued.users,signal,onPhase,background)'),
     'queued moves finish before the database is published'
   );
+  assert.equal(page.match(/drainQueuedEvidenceMoves\(/g)?.length, 1, 'the queue is drained from one place');
+  assert.doesNotMatch(page, /runPendingEvidenceMoves|runQueuedEvidenceMoves/);
   assert.match(
-    page,
-    /writeSystemManifest\(root,systemId,nextSystems,result\.users\);setSystems\(nextSystems\);setUsers\(result\.users\)/,
+    publish,
+    /save:async\(saved,savedUsers\)=>\{await writeSystemManifest\(h,systemId,saved,savedUsers\);setSystems\(saved\);setUsers\(savedUsers\);?\}/,
     'the moved references are saved locally before publication'
+  );
+  assert.match(
+    preparation,
+    /const result=await runPendingEvidenceMoves\(system,input\.users,input\.operations\(\)\),systems=[^;]*;await input\.save\(systems,result\.users\);if\(result\.audit\.length\)await input\.audit\(result\.audit\);return\{systems,users:result\.users,warnings:result\.warnings\}/,
+    'the drain saves the moved references, then audits, then returns the saved records'
   );
   assert.match(
     page,

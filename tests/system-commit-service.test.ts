@@ -137,7 +137,7 @@ test('shutdown Commit audit lines carry the Commit warnings', () => {
   );
   const page = readFileSync(new URL('../app/page.tsx', import.meta.url), 'utf8');
   const shutdown = page.slice(page.indexOf('async function publishForShutdown'));
-  assert.match(shutdown, /commitWarningsAuditSuffix\(queued\.warnings, result\.completionErrors\)/);
+  assert.match(shutdown, /commitWarningsAuditSuffix\(result\.moveWarnings \?\? \[\], result\.completionErrors\)/);
   // Idle disconnect (both attempts share one audit line) and application shutdown in the page; Log Off in the
   // foreground in log-off-commit.ts. After a background Commit that published, the job's own COMMIT line carries the
   // publication warnings, so Log Off adds no closing line; after one whose publish answered noChanges, Log Off writes

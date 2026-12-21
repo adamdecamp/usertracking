@@ -8,9 +8,13 @@ using System.Threading.Tasks;
 
 // Background Commit, BG-2: the worker that runs a saved Commit job (PortableCommitJob.cs) through S1 (the lease,
 // PortableCommitJobLease.cs, then the shared marker, BG-5, PortableCommitJobMarker.cs), S3 (publish), S4 (the COMMIT
-// audit line, BG-4, PortableCommitJobAudit.cs) and S5 (finish, which clears the marker). There is no S2 yet: the page still runs the queued
-// moves. The launcher drives RunCommitJobOnce through CommitJobRunner (PortableCommitJobRunner.cs), and only while
-// BackgroundCommitEnabled is on.
+// audit line, BG-4, PortableCommitJobAudit.cs) and S5 (finish, which clears the marker). S2, the queued file moves, runs
+// inside S3 (BG-7): before hand-off the page records each move in the local copy's move ledger
+// (app/application/commit-preparation.ts), and PublishWorkspace copies the moved files on the system folder, writes the
+// records and removes the old copies (PortableShareMovesCommit.cs, PortableShareMovesStage.cs and
+// PortableShareMovesRetire.cs), for this job exactly as for the foreground Commit. The job never writes the reserved
+// queued-moves phase. The launcher drives RunCommitJobOnce through CommitJobRunner (PortableCommitJobRunner.cs), and
+// only while BackgroundCommitEnabled is on.
 //
 // One run loads the job, does what is due and saves the job after every step, so a run stopped at any point resumes
 // from the job file and the publication journal. PublishWorkspace is reused as it is: a re-run after the records file

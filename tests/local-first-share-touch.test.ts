@@ -18,13 +18,20 @@ const request = readSource(new URL('../app/infrastructure/portable-storage-reque
 const saarForm = readSource(new URL('../portable-launcher/PortableSaarForm.cs', import.meta.url), 'utf8');
 
 test("Session Commit sends its queued file moves' audit lines as one batch", () => {
-  const moves = page.slice(
-    page.indexOf('async function runQueuedEvidenceMoves'),
-    page.indexOf('async function publishForShutdown')
+  // The queued moves run in commit-preparation.ts, called from publishSystemWorkspace with one batched audit callback.
+  const preparation = readSource(new URL('../app/application/commit-preparation.ts', import.meta.url), 'utf8'),
+    publish = page.slice(
+      page.indexOf('async function publishSystemWorkspace'),
+      page.indexOf('async function publishRecords')
+    );
+  assert.ok(publish.length > 0, 'publishSystemWorkspace must still precede publishRecords in app/page.tsx');
+  assert.match(publish, /audit:async lines=>warnAuditFailure\(await appendAudits\(lines,systemId\)\)/);
+  assert.match(preparation, /if\(result\.audit\.length\)await input\.audit\(result\.audit\);/);
+  assert.doesNotMatch(
+    preparation + publish,
+    /for\(const line of result\.audit\)/,
+    'one shared audit append per line is gone'
   );
-  assert.ok(moves.length > 0, 'runQueuedEvidenceMoves must still precede publishForShutdown in app/page.tsx');
-  assert.match(moves, /if\(result\.audit\.length\)warnAuditFailure\(await appendAudits\(result\.audit,systemId\)\)/);
-  assert.doesNotMatch(moves, /for\(const line of result\.audit\)/, 'one shared audit append per line is gone');
 });
 
 const postQueueCheck =

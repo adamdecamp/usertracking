@@ -1,0 +1,613 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+// BG-7 parity (local-first PR 8h): the page records the queued file moves through the launcher's routes before it
+// hands the Commit over (app/application/commit-preparation.ts), and the moves themselves run inside PublishWorkspace.
+// Each row below makes its moves through the routes as the page's queued moves do, then commits once through the
+// foreground PublishWorkspace and once, in a fresh system, through the background job (RunCommitJobOnce); both must
+// leave the same records, the same files on the system folder and the same file move audit lines.
+// tests/commit-preparation.test.ts runs the same rows on the page's side. The job is also stopped at each move phase
+// and resumed from a restarted launcher. The fixture is in PortableShareMovesCommitTests.cs; all names and files are
+// synthetic.
+internal static partial class PortableStorageTests
+{
+    private sealed class ParityRow
+    {
+        public string Name;
+
+        // Makes the moves through the routes, changes the system folder where the row says so, and returns what stays
+        // open (a lock or a pin) while the Commit runs, or null.
+        public Func<MoveFixture, ParityState, IDisposable> Arrange;
+
+        // The lease is lost once the moves are staged.
+        public bool LeaseLost;
+
+        // The row's own expectations after the Commit, the same for both kinds of Commit. The action commits again in
+        // the same kind.
+        public Action<MoveFixture, ParityState, Action> Check;
+    }
+
+    private sealed class ParityState
+    {
+        public readonly Dictionary<string, Dictionary<string, object>> Documents =
+            new Dictionary<string, Dictionary<string, object>>();
+        public readonly Dictionary<string, string> Sources = new Dictionary<string, string>();
+
+        // The bytes on the system folder of each Document, by SHA-256, so a file can be named by its Document in both
+        // systems (each system zips its own copy).
+        public readonly Dictionary<string, string> Tags = new Dictionary<string, string>();
+        public string Outcome = "";
+    }
+
+    internal static void RunShareMoveParity(string parent)
+    {
+        var rows = ParityRows();
+        var results = new Dictionary<string, string>();
+        foreach (ParityRow row in rows)
+        foreach (bool background in new[] { false, true })
+            results[row.Name + (background ? "/job" : "/foreground")] = ParityRun(parent, row, background);
+        foreach (ParityRow row in rows)
+            Assert(
+                results[row.Name + "/job"] == results[row.Name + "/foreground"],
+                row.Name
+                    + ": the background job leaves what the foreground Commit leaves.\nforeground:\n"
+                    + results[row.Name + "/foreground"]
+                    + "\njob:\n"
+                    + results[row.Name + "/job"]
+            );
+        Assert(
+            results["archive-user-batch/foreground"] == results["archive-user-single/foreground"],
+            "archive-user: the evidence batch gives what one Archive call a file gives.\nbatch:\n"
+                + results["archive-user-batch/foreground"]
+                + "\nsingle:\n"
+                + results["archive-user-single/foreground"]
+        );
+        RunShareMoveParityJobStops(parent);
+    }
+
+    private static Dictionary<string, object> ParityDocument(MoveFixture fixture, ParityState state, string tag)
+    {
+        Dictionary<string, object> artifact = CommitDocument(fixture, tag);
+        string source = (string)artifact["path"];
+        state.Documents[tag] = artifact;
+        state.Sources[tag] = source;
+        state.Tags[Sha256(File.ReadAllBytes(SharePath(fixture, source)))] = tag;
+        return artifact;
+    }
+
+    // The Archive route as the queued moves call it: the path and the recorded hash.
+    private static string ParityArchive(MoveFixture fixture, string path, string sha256)
+    {
+        Dictionary<string, object> answer = Decode(
+            fixture.Storage.ArchiveEvidence(fixture.SystemId, path, "", false, sha256)
+        );
+        Assert(Equals(answer["queued"], true), "The archive is recorded for Commit: " + Json.Serialize(answer));
+        return (string)answer["archived"];
+    }
+
+    // archive-user with the evidence batch (archiveArtifactsBatch): one request for all of the user's files.
+    private static string[] ParityArchiveBatch(MoveFixture fixture, params Dictionary<string, object>[] artifacts)
+    {
+        object[] items = artifacts
+            .Select(artifact =>
+                (object)
+                    new Dictionary<string, object>
+                    {
+                        { "action", "archive" },
+                        { "path", artifact["path"] },
+                        { "filename", "" },
+                        { "rework", false },
+                        { "sha256", artifact["sha256"] },
+                    }
+            )
+            .ToArray();
+        object[] outcomes = (object[])
+            Json.DeserializeObject(
+                fixture.Storage.EvidenceActionBatch(
+                    fixture.SystemId,
+                    Encoding.UTF8.GetBytes(Json.Serialize(items)),
+                    () => true
+                )
+            );
+        return outcomes
+            .Cast<Dictionary<string, object>>()
+            .Select(outcome =>
+            {
+                Assert(Equals(outcome["ok"], true), "The batch archive is recorded: " + Json.Serialize(outcome));
+                var result = (Dictionary<string, object>)outcome["result"];
+                Assert(Equals(result["queued"], true), "The batch archive waits for Commit: " + Json.Serialize(result));
+                return (string)result["archived"];
+            })
+            .ToArray();
+    }
+
+    private static ParityRow[] ParityRows()
+    {
+        return new[]
+        {
+            new ParityRow
+            {
+                Name = "archive-user-batch",
+                Arrange = (fixture, state) =>
+                {
+                    Dictionary<string, object> first = ParityDocument(fixture, state, "ParityA"),
+                        second = ParityDocument(fixture, state, "ParityB");
+                    string[] archived = ParityArchiveBatch(fixture, first, second);
+                    PointArtifact(first, archived[0]);
+                    PointArtifact(second, archived[1]);
+                    return null;
+                },
+                Check = (fixture, state, again) => ParityApplied(fixture, state, "ParityA", "ParityB"),
+            },
+            new ParityRow
+            {
+                Name = "archive-user-single",
+                Arrange = (fixture, state) =>
+                {
+                    // Both Documents are committed first, so one Commit applies both moves, as in the batch row.
+                    Dictionary<string, object>[] artifacts =
+                    {
+                        ParityDocument(fixture, state, "ParityA"),
+                        ParityDocument(fixture, state, "ParityB"),
+                    };
+                    foreach (Dictionary<string, object> artifact in artifacts)
+                        PointArtifact(
+                            artifact,
+                            ParityArchive(fixture, (string)artifact["path"], (string)artifact["sha256"])
+                        );
+                    return null;
+                },
+                Check = (fixture, state, again) => ParityApplied(fixture, state, "ParityA", "ParityB"),
+            },
+            // The file is gone from the system folder: before PR 8 the runner reported it and dropped it; now the
+            // move is recorded, and the Commit leaves it for review with the records back at the old path.
+            new ParityRow
+            {
+                Name = "missing",
+                Arrange = (fixture, state) =>
+                {
+                    Dictionary<string, object> artifact = ParityDocument(fixture, state, "ParityMissing");
+                    string source = (string)artifact["path"];
+                    PointArtifact(artifact, ParityArchive(fixture, source, (string)artifact["sha256"]));
+                    File.Delete(SharePath(fixture, source));
+                    return null;
+                },
+                Check = (fixture, state, again) =>
+                {
+                    string source = state.Sources["ParityMissing"];
+                    Assert(
+                        ReadOnlyPaths(fixture).SequenceEqual(new[] { source })
+                            && ReviewOf(fixture, source) != null
+                            && Logged(fixture, "COMMIT FILE MOVE REVIEW: " + source) == 1
+                            && ArchiveFiles(fixture).Length == 0,
+                        "missing: review, records at the old path, nothing archived: " + ParitySnapshot(fixture, state)
+                    );
+                },
+            },
+            // The file is locked on the system folder during the Commit: before PR 8 the runner kept the request;
+            // now the Commit leaves the move for review, and Try Again moves it at the next Commit.
+            new ParityRow
+            {
+                Name = "busy",
+                Arrange = (fixture, state) =>
+                {
+                    Dictionary<string, object> artifact = ParityDocument(fixture, state, "ParityBusy");
+                    string source = (string)artifact["path"];
+                    PointArtifact(artifact, ParityArchive(fixture, source, (string)artifact["sha256"]));
+                    return Lock(fixture, source);
+                },
+                Check = (fixture, state, again) =>
+                {
+                    string source = state.Sources["ParityBusy"];
+                    Dictionary<string, object> review = ReviewOf(fixture, source);
+                    Assert(
+                        ReadOnlyPaths(fixture).SequenceEqual(new[] { source })
+                            && review != null
+                            && File.Exists(SharePath(fixture, source))
+                            && Logged(fixture, "COMMIT FILE MOVE REVIEW: " + source) == 1,
+                        "busy: review with the records at the old path: " + ParitySnapshot(fixture, state)
+                    );
+                    string retried = (string)PostReview(fixture, "retry", source, source)["to"];
+                    PointArtifact(state.Documents["ParityBusy"], retried);
+                    again();
+                    Assert(
+                        ReadOnlyPaths(fixture).SequenceEqual(new[] { retried })
+                            && File.Exists(SharePath(fixture, retried))
+                            && !File.Exists(SharePath(fixture, source)),
+                        "busy: Try Again moves the file at the next Commit: " + LoggedMoves(fixture)
+                    );
+                },
+            },
+            // Full Access is lost: both kinds of Commit stop before the records file and copy nothing.
+            new ParityRow
+            {
+                Name = "lease-lost",
+                LeaseLost = true,
+                Arrange = (fixture, state) =>
+                {
+                    Dictionary<string, object> artifact = ParityDocument(fixture, state, "ParityLease");
+                    PointArtifact(
+                        artifact,
+                        ParityArchive(fixture, (string)artifact["path"], (string)artifact["sha256"])
+                    );
+                    return null;
+                },
+                Check = (fixture, state, again) =>
+                {
+                    string source = state.Sources["ParityLease"];
+                    Assert(
+                        state.Outcome == "stopped"
+                            && ReadOnlyPaths(fixture).SequenceEqual(new[] { source })
+                            && File.Exists(SharePath(fixture, source))
+                            && ArchiveFiles(fixture).Length == 0,
+                        "lease-lost: stopped before any copy and the records file: " + state.Outcome
+                    );
+                },
+            },
+            // The queued moves run renames before archives: the archive of the renamed file chains onto the waiting
+            // rename, so the Commit makes one move.
+            new ParityRow
+            {
+                Name = "record-at-commit-order",
+                Arrange = (fixture, state) =>
+                {
+                    Dictionary<string, object> artifact = ParityDocument(fixture, state, "ParityOrder");
+                    string renamed = (string)
+                        Relabel(
+                            fixture,
+                            (string)artifact["path"],
+                            "GOV",
+                            RelabeledName("Ord", "GOV"),
+                            (string)artifact["sha256"]
+                        )["path"];
+                    PointArtifact(artifact, ParityArchive(fixture, renamed, (string)artifact["sha256"]));
+                    Assert(
+                        LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 1,
+                        "The archive chains onto the rename: one waiting move."
+                    );
+                    return null;
+                },
+                Check = (fixture, state, again) =>
+                {
+                    ParityApplied(fixture, state, "ParityOrder");
+                    Assert(
+                        ReadOnlyPaths(fixture).Single().Contains("_Ord_")
+                            && ArchiveFiles(fixture).Single().Contains("_Ord_"),
+                        "The renamed name is the one archived: " + ParitySnapshot(fixture, state)
+                    );
+                },
+            },
+            // restore-saar: the relabel route with no hash (the launcher finds it); whether a restore is needed and
+            // how the SAAR kind is spelled are decided on the page's side.
+            new ParityRow
+            {
+                Name = "restore-saar",
+                Arrange = (fixture, state) =>
+                {
+                    Dictionary<string, object> artifact = ParityDocument(fixture, state, "ParityRestore");
+                    Dictionary<string, object> answer = Relabel(
+                        fixture,
+                        (string)artifact["path"],
+                        "GOV",
+                        RelabeledName("ParityRestored", "GOV"),
+                        null
+                    );
+                    Assert(
+                        Equals(answer["queued"], true) && (string)answer["sha256"] == (string)artifact["sha256"],
+                        "The restore is recorded with the recorded hash: " + Json.Serialize(answer)
+                    );
+                    PointArtifact(artifact, (string)answer["path"]);
+                    return null;
+                },
+                Check = (fixture, state, again) => ParityApplied(fixture, state, "ParityRestore"),
+            },
+            // A released file (archive-file, with the hash its release kept) and a deleted user's file
+            // (archive-deleted-user, no hash): no record names either; the deleted user's old copy cannot be removed
+            // (pinned), so it waits as an old copy for the next Commit.
+            new ParityRow
+            {
+                Name = "released-and-deleted",
+                Arrange = (fixture, state) =>
+                {
+                    Dictionary<string, object> released = ParityDocument(fixture, state, "ParityReleased"),
+                        deleted = ParityDocument(fixture, state, "ParityDeleted");
+                    fixture.Artifacts.Remove(released);
+                    fixture.Artifacts.Remove(deleted);
+                    // As the page saves the user records before the queued moves run.
+                    fixture.Storage.SaveSystemState(fixture.SystemId, MoveRequest(fixture));
+                    ParityArchive(fixture, (string)released["path"], (string)released["sha256"]);
+                    ParityArchive(fixture, (string)deleted["path"], null);
+                    return Pin(fixture, (string)deleted["path"]);
+                },
+                Check = (fixture, state, again) =>
+                {
+                    string releasedSource = state.Sources["ParityReleased"],
+                        deletedSource = state.Sources["ParityDeleted"];
+                    var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+                    Assert(
+                        ReadOnlyPaths(fixture).Length == 0
+                            && ArchiveFiles(fixture).Length == 2
+                            && !File.Exists(SharePath(fixture, releasedSource))
+                            && File.Exists(SharePath(fixture, deletedSource))
+                            && map.Values.Count(entry =>
+                                entry.ContainsKey("retireSource") && (string)entry["retireSource"] == deletedSource
+                            ) == 1
+                            && LedgerCount(map) == 0,
+                        "released-and-deleted: both archived, the pinned old copy waits for the next Commit: "
+                            + LoggedMoves(fixture)
+                    );
+                },
+            },
+        };
+    }
+
+    // Every named Document is at its archived or renamed path, and its old copy is gone.
+    private static void ParityApplied(MoveFixture fixture, ParityState state, params string[] tags)
+    {
+        string[] records = ReadOnlyPaths(fixture);
+        foreach (string tag in tags)
+        {
+            string target = (string)state.Documents[tag]["path"],
+                source = state.Sources[tag];
+            Assert(
+                records.Contains(target)
+                    && File.Exists(SharePath(fixture, target))
+                    && !File.Exists(SharePath(fixture, source))
+                    && state.Tags[Sha256(File.ReadAllBytes(SharePath(fixture, target)))] == tag,
+                tag + ": moved with its own bytes and its old copy removed: " + LoggedMoves(fixture)
+            );
+        }
+        Assert(LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0, "No move waits after the Commit.");
+    }
+
+    private static string ParityRun(string parent, ParityRow row, bool background)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-parity-" + row.Name + (background ? "-bg" : "-fg"));
+        var state = new ParityState();
+        try
+        {
+            IDisposable held = row.Arrange(fixture, state);
+            try
+            {
+                state.Outcome = ParityCommit(fixture, background, row.LeaseLost);
+            }
+            finally
+            {
+                if (held != null)
+                    held.Dispose();
+            }
+            string snapshot = ParitySnapshot(fixture, state);
+            row.Check(
+                fixture,
+                state,
+                () =>
+                {
+                    string outcome = ParityCommit(fixture, background, false);
+                    Assert(outcome == "completed", row.Name + ": the next Commit completes: " + outcome);
+                }
+            );
+            return snapshot + "\nafter:\n" + ParitySnapshot(fixture, state);
+        }
+        finally
+        {
+            fixture.Storage.Dispose();
+        }
+    }
+
+    // One Commit of the fixture's records: "completed", "stopped" (Full Access lost) or the failure.
+    private static string ParityCommit(MoveFixture fixture, bool background, bool loseLease)
+    {
+        bool lost = false;
+        if (loseLease)
+            PortableStorage.StageReachedForTests = stage =>
+            {
+                if (stage != "moves-staging" || lost)
+                    return;
+                lost = true;
+                ParityMoveFence(fixture);
+            };
+        try
+        {
+            if (!background)
+            {
+                // As the workspace-publish route calls it; with the lease check the lease-lost row needs.
+                string failure = RefusalMessage(() =>
+                {
+                    if (loseLease)
+                        fixture.Storage.PublishWorkspace(fixture.SystemId, MoveRequest(fixture), () => !lost);
+                    else
+                        fixture.Storage.PublishWorkspace(fixture.SystemId, MoveRequest(fixture));
+                });
+                return failure == null ? "completed"
+                    : failure.StartsWith("PublicationLeaseLostException", StringComparison.Ordinal) ? "stopped"
+                    : failure;
+            }
+            // The page holds Full Access before it hands the Commit over (again after an earlier job released it).
+            Assert(
+                fixture.Storage.MapForFullSession(fixture.SystemId, fixture.Shared, fixture.SystemId + "-session"),
+                "The page holds Full Access before the hand-off."
+            );
+            HandToJob(fixture);
+            PortableStorage.CommitJobRunResult run = fixture.Storage.RunCommitJobOnce(
+                fixture.SystemId,
+                CommitJobOptions(CommitJobClock)
+            );
+            return run.Outcome == PortableStorage.CommitJobRunOutcome.Completed ? "completed"
+                : run.Outcome == PortableStorage.CommitJobRunOutcome.Stopped ? "stopped"
+                : run.Outcome + ": " + run.Message;
+        }
+        finally
+        {
+            PortableStorage.StageReachedForTests = null;
+        }
+    }
+
+    // Another computer takes Full Access: the fence moves to its session.
+    private static void ParityMoveFence(MoveFixture fixture)
+    {
+        string path = Path.Combine(fixture.Shared, "System", "exclusive-editor-fence.json");
+        var fence = (Dictionary<string, object>)Json.DeserializeObject(File.ReadAllText(path));
+        fence["generation"] = Convert.ToInt64(fence["generation"]) + 1;
+        fence["sessionId"] = "other-workstation-session";
+        fence["actor"] = "DOMAIN\\other";
+        fence["computer"] = "WORKSTATION-02";
+        File.WriteAllText(path, Json.Serialize(fence));
+    }
+
+    // The records Read-Only sees, every file under Organizations/ on the system folder (named by its Document), and the
+    // file move audit lines without their identifiers. Both systems have names of the same length, so a line cut short is
+    // cut at the same place.
+    private static string ParitySnapshot(MoveFixture fixture, ParityState state)
+    {
+        var lines = new List<string>();
+        lines.AddRange(
+            ReadOnlyPaths(fixture).OrderBy(path => path, StringComparer.Ordinal).Select(path => "record " + path)
+        );
+        string organizations = Path.Combine(fixture.Shared, "Organizations");
+        foreach (
+            string file in Directory
+                .GetFiles(organizations, "*", SearchOption.AllDirectories)
+                .OrderBy(path => path, StringComparer.Ordinal)
+        )
+        {
+            string tag;
+            lines.Add(
+                "file "
+                    + file.Substring(fixture.Shared.Length + 1).Replace(Path.DirectorySeparatorChar, '/')
+                    + " = "
+                    + (state.Tags.TryGetValue(Sha256(File.ReadAllBytes(file)), out tag) ? tag : "other")
+            );
+        }
+        lines.AddRange(
+            AuditActions(fixture)
+                .Where(action => action.StartsWith("COMMIT FILE MOVE", StringComparison.Ordinal))
+                .Select(action =>
+                {
+                    int marker = action.LastIndexOf("; line ", StringComparison.Ordinal);
+                    // A copy error names the file by its full path, which differs between the two systems.
+                    return "audit "
+                        + (marker < 0 ? action : action.Substring(0, marker)).Replace(
+                            fixture.Shared,
+                            "<system folder>"
+                        );
+                })
+        );
+        return String.Join("\n", lines);
+    }
+
+    // The job stopped at each move phase, then resumed by a restarted launcher, as after a power loss: the records file
+    // names the archived path once, the old copy is removed, the file holds its own bytes, and the COMMIT line and the
+    // applied line are written once.
+    private static void RunShareMoveParityJobStops(string parent)
+    {
+        string[] stages =
+        {
+            "moves-staging",
+            "move-copy",
+            "publication-prepared",
+            "publication-manifest-committed",
+            "move-retire",
+            "move-retire-map-written",
+            "publication-local-finalize",
+        };
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-parity-stops");
+        string cache = Path.Combine(parent, fixture.SystemId, "mappings.json");
+        try
+        {
+            for (int index = 0; index < stages.Length; index++)
+            {
+                string stage = stages[index];
+                Dictionary<string, object> artifact = CommitDocument(fixture, "ParityStop" + (char)('A' + index));
+                string source = (string)artifact["path"];
+                byte[] committed = File.ReadAllBytes(SharePath(fixture, source));
+                string archived = ParityArchive(fixture, source, (string)artifact["sha256"]);
+                PointArtifact(artifact, archived);
+                // A new local Document in the same Commit, so the local completion step runs too.
+                AddLocalDocument(fixture, "ParityNew" + (char)('A' + index));
+                int appliedBefore = Logged(fixture, "COMMIT FILE MOVES APPLIED: 1 "),
+                    commitsBefore = Logged(fixture, "COMMIT LOCAL WORKSPACE: ");
+                HandToJob(fixture);
+                PortableStorage.CommitJobRunResult first;
+                PortableStorage.FailAfterStageForTests = stage;
+                try
+                {
+                    first = fixture.Storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock));
+                }
+                finally
+                {
+                    PortableStorage.FailAfterStageForTests = null;
+                }
+                fixture.Storage.Dispose();
+                fixture.Storage = new PortableStorage("DOMAIN\\" + fixture.SystemId, cache);
+                fixture.Storage.Map(fixture.SystemId, fixture.Shared);
+                PortableStorage.CommitJobRunResult second = fixture.Storage.RunCommitJobOnce(
+                    fixture.SystemId,
+                    CommitJobOptions(CommitJobClock.AddHours(1))
+                );
+                Assert(
+                    first.Outcome == PortableStorage.CommitJobRunOutcome.Paused
+                        && second.Outcome == PortableStorage.CommitJobRunOutcome.Completed
+                        && ReadOnlyPaths(fixture).Count(path => path == archived) == 1
+                        && !ReadOnlyPaths(fixture).Contains(source)
+                        && File.ReadAllBytes(SharePath(fixture, archived)).SequenceEqual(committed)
+                        && !File.Exists(SharePath(fixture, source))
+                        && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                        && Logged(fixture, "COMMIT FILE MOVES APPLIED: 1 ") == appliedBefore + 1
+                        && Logged(fixture, "COMMIT LOCAL WORKSPACE: ") == commitsBefore + 1,
+                    stage
+                        + ": the job stopped there resumes after a restart and finishes the move once: "
+                        + first.Outcome
+                        + " "
+                        + first.Message
+                        + " / "
+                        + second.Outcome
+                        + " "
+                        + second.Message
+                        + " / "
+                        + LoggedMoves(fixture)
+                );
+                Assert(
+                    fixture.Storage.MapForFullSession(fixture.SystemId, fixture.Shared, fixture.SystemId + "-session"),
+                    "The page takes Full Access again after the job."
+                );
+            }
+            // A job file an older release left in the reserved queued-moves phase still loads and runs from the lease.
+            Dictionary<string, object> old = CommitDocument(fixture, "ParityOldPhase");
+            string oldSource = (string)old["path"];
+            PointArtifact(old, ParityArchive(fixture, oldSource, (string)old["sha256"]));
+            HandToJob(fixture);
+            PortableStorage.CommitJob job = fixture.Storage.LoadCommitJob(fixture.SystemId).Job;
+            job.Phase = "queued-moves";
+            InvokePrivate(fixture.Storage, "SaveCommitJob", job);
+            var phases = new List<string>();
+            PortableStorage.BeforeCommitJobPublishForTests = id =>
+                phases.Add(fixture.Storage.LoadCommitJob(id).Job.Phase);
+            PortableStorage.CommitJobRunResult resumed;
+            try
+            {
+                resumed = fixture.Storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock));
+            }
+            finally
+            {
+                PortableStorage.BeforeCommitJobPublishForTests = null;
+            }
+            Assert(
+                resumed.Outcome == PortableStorage.CommitJobRunOutcome.Completed
+                    && phases.SequenceEqual(new[] { "publish" })
+                    && ReadOnlyPaths(fixture).Contains((string)old["path"])
+                    && !File.Exists(SharePath(fixture, oldSource)),
+                "A job saved in queued-moves completes through the publish step: "
+                    + resumed.Outcome
+                    + " "
+                    + resumed.Message
+            );
+        }
+        finally
+        {
+            fixture.Storage.Dispose();
+        }
+    }
+}

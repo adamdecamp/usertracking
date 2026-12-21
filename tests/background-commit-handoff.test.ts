@@ -42,11 +42,7 @@ const between = (source: string, start: string, end: string) => {
   assert.ok(to > from, end);
   return source.slice(from, to);
 };
-const followBackground = between(
-  page,
-  'async function followBackgroundCommit',
-  'async function runQueuedEvidenceMoves'
-);
+const followBackground = between(page, 'async function followBackgroundCommit', 'async function publishForShutdown');
 const publish = between(page, 'async function publishSystemWorkspace', 'async function followBackgroundCommit');
 
 const hash = 'a'.repeat(64);
@@ -96,8 +92,13 @@ test('commit-start and commit-status answers are decoded strictly', () => {
 test('the status panel shows the Part 3 phases', () => {
   const phase = (job: string, progress = '') => commitPanelPhase({phase: job, progressPhase: progress});
   assert.equal(phase('handed-off'), 'Checking');
-  assert.equal(phase('queued-moves'), 'Applying Queued File Moves');
+  // Reserved for job files an older release wrote; the queued moves are recorded before hand-off (commit-preparation.ts).
+  assert.equal(phase('queued-moves'), 'Recording queued file moves');
   assert.equal(phase('publish', 'prepared'), 'Preparing Evidence');
+  assert.equal(phase('publish', 'moves-staging'), 'Preparing Evidence');
+  assert.equal(phase('publish', 'move-copy'), 'Moving files on the system folder');
+  assert.equal(phase('paused', 'move-copy'), 'Moving files on the system folder');
+  assert.equal(phase('publish', 'move-retire'), 'Removing old copies');
   assert.equal(phase('publish', 'evidence-copy'), 'Committing');
   assert.equal(phase('publish', 'manifest-committed'), 'Verifying');
   assert.equal(phase('audit'), 'Finishing');
@@ -284,22 +285,29 @@ test('Commit Session and Log Off ask for the background path; the page writes CO
 
 test('every path that can start a background Commit runs the queued record moves first', () => {
   // Only Commit Session and Log Off pass a background request; idle, shutdown, switching to Read-Only, changing the
-  // folder and the first map commit in the foreground. Both run the v9 queued moves (runQueuedEvidenceMoves) and hand
-  // the records they return to the publish, so a job never starts from records whose queue was not run; a request the
-  // runner kept (busy, or another error) stays in those records and is published with them for the next Commit.
+  // folder and the first map commit in the foreground. Every one of them calls publishSystemWorkspace, which runs the
+  // v9 queued moves first (commit-preparation.ts) and hands the records they return to the publish, so a job never
+  // starts from records whose queue was not run; a request the runner kept (busy, or another error) stays in those
+  // records and is published with them for the next Commit.
   assert.equal(page.match(/keepSession:(?:true|false)/g)?.length, 1);
   assert.equal(logOffSource.match(/keepSession:(?:true|false)/g)?.length, 1);
   assert.match(
     between(page, 'async function commitSession', 'async function logOff'),
-    /const queued=await runQueuedEvidenceMoves\(root,systemId,[^]*?publishSystemWorkspace\(root,systemId,queued\.systems,queued\.users,undefined,[^]*?\{keepSession:true,/
+    /publishSystemWorkspace\(root,systemId,systems,users,undefined,[^]*?\{keepSession:true,/
   );
   assert.equal(page.match(/publishForShutdown\(root,systemId,logOffRequest\)/g)?.length, 1);
   assert.match(
     page,
-    /async function publishForShutdown\(root:StorageRoot,systemId:string,background\?:BackgroundCommitRequest\)\{const queued=await runQueuedEvidenceMoves\(root,systemId\),result=await withOperationTimeout\(signal=>publishSystemWorkspace\(root,systemId,queued\.systems,queued\.users,signal,undefined,background\)/
+    /async function publishForShutdown\(root:StorageRoot,systemId:string,background\?:BackgroundCommitRequest\)\{const result=await withOperationTimeout\(signal=>publishSystemWorkspace\(root,systemId,systems,users,signal,undefined,background\)/
   );
-  // A background request is forwarded only by publishForShutdown and by the re-run after an in-flight publish.
+  assert.match(
+    between(page, 'async function publishSystemWorkspace', 'async function publishRecords'),
+    /\{const queued=await drainQueuedEvidenceMoves\([^]*?return withMoveWarnings\(await publishRecords\(h,systemId,queued\.systems,queued\.users,signal,onPhase,background\),queued\.warnings\);?\}$/
+  );
+  // A background request is forwarded only by publishForShutdown and by publishSystemWorkspace to publishRecords; a
+  // publish that waits for one already running loops instead of calling itself again.
   assert.equal(page.match(/,background\)/g)?.length, 2);
+  assert.doesNotMatch(publish, /return publishSystemWorkspace\(|return publishRecords\(/);
 });
 
 test('not offered: the foreground Commit and Log Off run unchanged', () => {

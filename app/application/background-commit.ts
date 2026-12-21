@@ -10,13 +10,16 @@ import {
   type RuntimeDecoder
 } from '../infrastructure/runtime-decoders.ts';
 import type {PublishResponse} from '../infrastructure/portable-contracts.ts';
+import {movePhaseLabel} from './publication-progress.ts';
 
 /**
  * Background Commit (BG-3), the page's side. When the launcher offers it (workspace-status answers backgroundCommit
- * true: its switch, the version gate and the Offline Files check allow it), Commit Session and Log Off run the queued
- * moves, POST commit-start with the same {database, csv} request workspace-publish takes, poll commit-status, and on
- * completion reload the local copy from disk (background-commit-start.ts). Otherwise, or when the launcher marks
- * commit-start as refused before any job existed, they commit in the foreground as before.
+ * true: its switch, the version gate and the Offline Files check allow it), Commit Session and Log Off record the queued
+ * moves in the local copy (commit-preparation.ts, which every publish runs first), POST commit-start with the same
+ * {database, csv} request workspace-publish takes, poll commit-status, and on completion reload the local copy from disk
+ * (background-commit-start.ts). The job copies the moved files on the system folder inside its publish step, as the
+ * foreground Commit does. Otherwise, or when the launcher marks commit-start as refused before any job existed, they
+ * commit in the foreground as before.
  */
 
 /** How Commit Session and Log Off use the background path. */
@@ -120,21 +123,31 @@ export const decodeCommitJobStatus: RuntimeDecoder<CommitJobStatus> = value => {
 
 /** The phases the status panel shows (Part 3 of the plan). */
 export type CommitPanelPhase =
-  'Checking' | 'Applying Queued File Moves' | 'Preparing Evidence' | 'Committing' | 'Verifying' | 'Finishing';
+  | 'Checking'
+  | 'Recording queued file moves'
+  | 'Preparing Evidence'
+  | 'Moving files on the system folder'
+  | 'Committing'
+  | 'Verifying'
+  | 'Removing old copies'
+  | 'Finishing';
 
 /** The panel phase for a status: the job's own step, refined by the live publication progress while it publishes. */
 export function commitPanelPhase(status: Pick<CommitJobStatus, 'phase' | 'progressPhase'>): CommitPanelPhase {
-  if (status.phase === 'queued-moves') return 'Applying Queued File Moves';
+  // A job file an older release wrote may still be in queued-moves; this release never writes that phase.
+  if (status.phase === 'queued-moves') return 'Recording queued file moves';
   if (status.phase === 'audit' || status.phase === 'marker-clear-pending' || status.phase === 'completed')
     return 'Finishing';
   if (status.phase !== 'publish' && status.phase !== 'paused') return 'Checking';
-  return status.progressPhase === 'evidence-copy'
-    ? 'Committing'
-    : status.progressPhase === 'evidence-verified' || status.progressPhase === 'manifest-committed'
-      ? 'Verifying'
-      : status.progressPhase === 'local-completion'
-        ? 'Finishing'
-        : 'Preparing Evidence';
+  return status.progressPhase === 'move-copy' || status.progressPhase === 'move-retire'
+    ? movePhaseLabel(status.progressPhase)
+    : status.progressPhase === 'evidence-copy'
+      ? 'Committing'
+      : status.progressPhase === 'evidence-verified' || status.progressPhase === 'manifest-committed'
+        ? 'Verifying'
+        : status.progressPhase === 'local-completion'
+          ? 'Finishing'
+          : 'Preparing Evidence';
 }
 
 /** The panel's detail line. */

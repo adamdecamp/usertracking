@@ -7,6 +7,7 @@ export const pageSourceFiles = [
   '../app/system-storage.ts',
   '../app/evidence-storage.ts',
   '../app/page-helpers.ts',
+  '../app/application/commit-preparation.ts',
   '../app/renamer-analysis.ts',
   '../app/report-presets.ts',
   '../app/components/CleanupPagination.tsx',

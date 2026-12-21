@@ -7,7 +7,8 @@ import {readFileSync} from 'node:fs';
 // app keeps reading its local workspace.
 
 const storage = readFileSync('app/evidence-storage.ts', 'utf8'),
-  page = readFileSync('app/page.tsx', 'utf8');
+  page = readFileSync('app/page.tsx', 'utf8'),
+  preparation = readFileSync('app/application/commit-preparation.ts', 'utf8');
 
 test('an operator-started check walks only a browser-mapped folder', () => {
   assert.match(
@@ -18,9 +19,14 @@ test('an operator-started check walks only a browser-mapped folder', () => {
 
 test('Reconciliation and the deleted-user archive use the operator-started listing', () => {
   assert.match(page, /async function openReconciliation[\s\S]*?await locateEvidenceForCheck\(root,/);
+  // The queued deleted-user archive (commit-preparation.ts) is given the listing with the other storage operations.
   assert.match(
-    page,
-    /archiveAllUserEvidence\(root, user as UserRecord, systemUsers, locateEvidenceForCheck\)/
+    preparation,
+    /storage\.archiveAllUserEvidence\(root, user as UserRecord, systemUsers, storage\.locateEvidenceForCheck\)/
   );
-  assert.doesNotMatch(page, /archiveAllUserEvidence\([^)]*target =>\s*refreshEvidenceLocations\(target\)/);
+  assert.match(page, /const queuedMoveStorage = \{[^}]*\blocateEvidenceForCheck,/);
+  assert.doesNotMatch(
+    page + preparation,
+    /archiveAllUserEvidence\([^)]*target =>\s*refreshEvidenceLocations\(target\)/
+  );
 });

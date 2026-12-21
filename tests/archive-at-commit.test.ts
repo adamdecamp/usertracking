@@ -12,6 +12,7 @@ import {readSource} from './support/read-source.ts';
 const read = (path: string) => readSource(new URL(path, import.meta.url), 'utf8');
 const page = read('../app/page.tsx'),
   evidence = read('../app/evidence-storage.ts'),
+  preparation = read('../app/application/commit-preparation.ts'),
   launcher = read('../portable-launcher/Program.cs'),
   batches = read('../portable-launcher/PortableBatchMoves.cs');
 
@@ -40,8 +41,8 @@ test('the archive request carries the recorded hash and the Full Rescan run only
 });
 
 test('every archive caller sends the recorded hash it has', () => {
-  // The single route, the batch, archive-user (archiveArtifactsBatch), the page's single archive and
-  // archive-deleted-user.
+  // The single route, the batch, archive-user (archiveArtifactsBatch), the queued moves' single archive
+  // (commit-preparation.ts) and archive-deleted-user.
   assert.match(
     evidence,
     /portableArchiveAction\(candidate\.path,candidate\.archiveFilename,allowReworkSource,candidate\.sha256,fullRescanRunOpen,candidate\.dropFromRecords\)/
@@ -51,7 +52,7 @@ test('every archive caller sends the recorded hash it has', () => {
     /\.\.\.\(candidate\.sha256\?\{sha256:candidate\.sha256\}:\{\}\),\.\.\.\(fullRescanRunOpen\?\{fullRescanRun:true\}:\{\}\),\.\.\.\(candidate\.dropFromRecords\?\{dropFromRecords:true\}:\{\}\)/
   );
   assert.match(evidence, /currentFilename:artifact\.filename,sha256:artifact\.sha256,ref:item\.value\.ref/);
-  assert.match(page, /currentFilename:artifact\.filename,sha256:artifact\.sha256,ref:located\.ref/);
+  assert.match(preparation, /currentFilename:artifact\.filename,sha256:artifact\.sha256,ref:located\.ref/);
   assert.match(evidence, /if\(artifact\.sha256\)recordedHashes\.set\(scanPathKey\(located\.path\),artifact\.sha256\);/);
   assert.match(evidence, /sha256:recordedHashes\.get\(scanPathKey\(item\.path\)\)/);
   assert.match(
