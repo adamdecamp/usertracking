@@ -361,7 +361,7 @@ test('each launcher reply site decodes at the boundary', () => {
     [
       'app/evidence-storage.ts',
       [
-        "decodePathMutationResponse('archived','Evidence archive')",
+        "decodeJsonResponse(response,'Evidence archive',decodeArchiveResult)",
         "'Archived evidence verification',decodeEvidenceExistsResponse)",
         "'Active evidence recovery',decodeActiveEvidenceRecoveryResponse,launcherSerializerByteLimit)",
         "decodePathMutationResponse('reworked','Evidence rework')",
