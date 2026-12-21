@@ -260,3 +260,4 @@ tests/move-review.test.ts
 tests/archive-at-commit.test.ts
 tests/relabel-at-commit.test.ts
 tests/organize-at-commit.test.ts
+tests/rework-local.test.ts

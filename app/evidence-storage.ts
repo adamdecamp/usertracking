@@ -51,7 +51,8 @@ import {
   portableArchiveAction,
   portableNormalizeAction,
   portableOrganizeAction,
-  portableRelabelAction
+  portableRelabelAction,
+  portableReworkAction
 } from './portable-request-utils';
 import {readSaarFileCore, type SaarReadResult} from './application/saar-reader';
 import {syncIndexChecksumFilename, syncIndexFilename, throwIfSyncCancelled} from './sync-utils';
@@ -648,8 +649,9 @@ export async function browserPermanentSaarArchiveDirectory(root: FileSystemDirec
 let fullRescanRunOpen = false;
 /**
  * page.tsx opens a Full Rescan run for its scan and for the Clean Up and Apply that follow it. Inside a run the
- * launcher still archives, relabels, organizes and renames a system-folder file at once, because the run lists the
- * system folder again; outside a run it queues the move for the next Commit.
+ * launcher still archives, relabels, organizes and renames a system-folder file at once, and Rework extracts a
+ * committed ZIP's PDF onto the system folder, because the run lists the system folder again; outside a run it queues
+ * the move for the next Commit, and Rework extracts the PDF in the local copy only.
  */
 export function setFullRescanRun(open: boolean) {
   fullRescanRunOpen = open;
@@ -1148,7 +1150,7 @@ export async function moveEvidenceToRework(root: StorageRoot, candidate: ReworkC
   throwIfSyncCancelled(signal);
   await requireActiveLease(root);
   if (isPortableRoot(root)) {
-    const response = await portableRequest(root, `rework?path=${encodeURIComponent(candidate.path)}`, {
+    const response = await portableRequest(root, portableReworkAction(candidate.path, fullRescanRunOpen), {
         method: 'POST',
         signal
       }),
@@ -2112,7 +2114,11 @@ export async function reworkEvidenceBatch(
   if (!isPortableRoot(root)) return settleEach(candidates, candidate => moveEvidenceToRework(root, candidate, signal));
   return evidenceActionBatch(
     root,
-    candidates.map(candidate => ({action: 'rework', path: candidate.path})),
+    candidates.map(candidate => ({
+      action: 'rework',
+      path: candidate.path,
+      ...(fullRescanRunOpen ? {fullRescanRun: true} : {})
+    })),
     evidenceBatchPath('reworked', 'Evidence rework'),
     signal
   );

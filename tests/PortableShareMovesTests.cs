@@ -264,7 +264,7 @@ internal static partial class PortableStorageTests
                 "The local status reports the waiting move as evidence work."
             );
 
-            // Rework cannot queue a move yet and refuses a file whose move waits, on Q and on P; Normalize refuses
+            // Rework refuses a file whose move waits (RefuseWaitingShareMove), on Q and on P; Normalize refuses
             // the archived name as it refuses any archived file. Neither changes anything. A relabel of a waiting
             // archive is chained instead (PortableShareMovesArchiveCasesTests.cs).
             const string waitingRefusal =
