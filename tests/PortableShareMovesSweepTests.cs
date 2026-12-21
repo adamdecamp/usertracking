@@ -22,7 +22,8 @@ using System.Text.RegularExpressions;
 // whose name starts with that text (archive-user, archive-panel, archive-file and archive-deleted are archives;
 // relabel-user, restore-saar, relabel-matched, relabel-collision and archive-relabel are relabels; organize-sync,
 // organize-normalize and organize-relabel are organizes; rename-sync, relabel-rename and rename-archive are renames;
-// all made through the launcher's routes). All names and files are synthetic.
+// archive-unarchive and unarchive-relabel unarchive the archived file (PortableShareMovesSweepUnarchiveTests.cs); all
+// made through the launcher's routes). All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     private const string SweepStop = "Sweep stop";
@@ -315,6 +316,9 @@ internal static partial class PortableStorageTests
 
         // The file was changed or removed on the system folder before any copy of it was there.
         public bool Damaged;
+
+        // Its archived ZIP was unarchived before Commit.
+        public bool Unarchived;
     }
 
     private sealed class SweepBase
@@ -485,6 +489,11 @@ internal static partial class PortableStorageTests
         MoveFixture fixture = run.Fixture;
         string kind = run.Case.Kind,
             sha256 = Sha256(File.ReadAllBytes(SharePath(fixture, document.Source)));
+        if (SweepRecordedUnarchives.Contains(kind))
+        {
+            SweepUnarchive(run, document);
+            return;
+        }
         if (SweepRecordedRelabels.Contains(kind) && kind != "relabel")
         {
             SweepRelabel(run, document);
@@ -1069,6 +1078,7 @@ internal static partial class PortableStorageTests
             if (!item.Kill)
                 SweepReadOnly(run);
             run.Published = SweepPublished(run);
+            SweepCheckUnpublishedPdfs(run);
             SweepLate(run);
             if (item.Other != null)
                 SweepOther(run);
@@ -1142,6 +1152,7 @@ internal static partial class PortableStorageTests
                     : kind == "rename" ? SweepRecordedRenames
                     : new[] { kind }
                 )
+                .Concat(scenario.Main != "Released" ? SweepRecordedUnarchives : new string[0])
                 .Select(kind => new KeyValuePair<SweepScenario, string>(scenario, kind))
         );
     }
@@ -1192,7 +1203,7 @@ internal static partial class PortableStorageTests
             if (kind == "archive-file")
                 yield return new KeyValuePair<SweepScenario, string>(scenario, "archive-deleted");
         }
-        foreach (string[] pair in SweepShippedRelabels.Concat(SweepShippedOrganizes))
+        foreach (string[] pair in SweepShippedRelabels.Concat(SweepShippedOrganizes).Concat(SweepShippedUnarchives))
             yield return new KeyValuePair<SweepScenario, string>(
                 SweepScenarios.Single(scenario => scenario.Name == pair[0]),
                 pair[1]

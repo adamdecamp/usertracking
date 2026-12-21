@@ -13,11 +13,13 @@ import {
  * then points the Document's records at the intended path; Keep Where It Is drops the review, and the page points
  * records of the Document that a failed Commit left at the intended path back at the file. Both answers give the
  * Document's hashes, so a record of another Document at the same path is left alone. The launcher writes the Commit's own file move audit lines
- * (PortableShareMovesAudit.cs), so no caller of a Commit has to.
+ * (PortableShareMovesAudit.cs), so no caller of a Commit has to. The same list carries unarchived PDFs a Commit did not
+ * copy to the system folder (kind unarchive, PortableUnarchiveReview.cs): Dismiss removes the PDF from the local copy.
+ * One whose record cannot be read (action unarchive-unreadable) names no ZIP.
  */
 export type MoveReviewItem = {
   key: string;
-  kind: 'move' | 'old-copy' | 'retire-pending';
+  kind: 'move' | 'old-copy' | 'retire-pending' | 'unarchive';
   path: string;
   intended: string;
   action: string;
@@ -26,7 +28,7 @@ export type MoveReviewItem = {
   attempts?: number | undefined;
 };
 
-const kinds = ['move', 'old-copy', 'retire-pending'] as const;
+const kinds = ['move', 'old-copy', 'retire-pending', 'unarchive'] as const;
 const isKind = (value: string): value is MoveReviewItem['kind'] => (kinds as readonly string[]).includes(value);
 
 export const decodeMoveReviewList: RuntimeDecoder<MoveReviewItem[]> = value => {
@@ -113,8 +115,16 @@ export function retargetArtifactPath<T extends {artifacts: Artifact[]}>(
 
 export const moveReviewRetryAudit = (item: MoveReviewItem, to: string) =>
   `FILE MOVE REVIEW RETRY: ${item.path} → ${to} (${item.action}) armed again for the next Commit`;
+/**
+ * The dismiss line claims only what the review knows: Commit did not copy a listed PDF (the reason says why, and the
+ * ZIP may be gone), and of one whose record cannot be read nothing more than that.
+ */
 export const moveReviewDismissAudit = (item: MoveReviewItem) =>
-  `FILE MOVE REVIEW DISMISS: ${item.path} kept in place (${item.action}: ${item.reason})`;
+  item.kind !== 'unarchive'
+    ? `FILE MOVE REVIEW DISMISS: ${item.path} kept in place (${item.action}: ${item.reason})`
+    : item.action === 'unarchive-unreadable'
+      ? `UNARCHIVE REVIEW DISMISS: ${item.path} removed from the local copy (${item.reason})`
+      : `UNARCHIVE REVIEW DISMISS: ${item.path} removed from the local copy; Commit did not copy it to the system folder (${item.reason})`;
 
 /**
  * What the launcher said of a move of a committed file. queued: only the local records changed, and the move waits for

@@ -2146,7 +2146,7 @@ export async function unarchiveEvidenceBatch(
     return paths.map(() => ({ok: false, error: new Error('Unarchive is available only from the Windows launcher.')}));
   return evidenceActionBatch(
     root,
-    paths.map(path => ({action: 'unarchive', path})),
+    paths.map(path => ({action: 'unarchive', path, ...(fullRescanRunOpen ? {fullRescanRun: true} : {})})),
     decodeUnarchiveBatchResult,
     signal
   );

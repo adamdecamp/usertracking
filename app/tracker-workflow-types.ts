@@ -89,6 +89,8 @@ export type UnarchiveCandidate = {
   filename: string;
   folder: string;
   size: number;
+  /** Its PDF already waits in the local copy for Commit. */
+  extracted?: boolean | undefined;
   selected: boolean;
   error?: string | undefined;
 };

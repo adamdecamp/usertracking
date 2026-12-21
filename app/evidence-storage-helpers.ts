@@ -61,14 +61,24 @@ export function cleanUpArchiveRequest(candidate: ArchiveCandidate): ArchiveCandi
   return {...candidate, dropFromRecords: !!candidate.userId && candidate.filename !== candidate.currentFilename};
 }
 
-export type UnarchiveBatchResult = {unarchived: string; sourceRemoved: boolean; sourcePreserved?: boolean};
-/** PortableStorage.UnarchiveEvidence sends {unarchived, sourceRemoved: false, sourcePreserved: true}. */
+export type UnarchiveBatchResult = {
+  unarchived: string;
+  sourceRemoved: boolean;
+  sourcePreserved?: boolean;
+  queued?: boolean;
+};
+/**
+ * PortableStorage.UnarchiveEvidence sends {unarchived, sourceRemoved: false, sourcePreserved: true}, plus queued: true
+ * when the PDF went to the local copy and Commit copies it to the system folder (PortableUnarchiveLocal.cs).
+ */
 export function decodeUnarchiveBatchResult(value: Record<string, unknown>): UnarchiveBatchResult {
   const context = 'Evidence unarchive',
-    sourcePreserved = optionalBoolean(value, 'sourcePreserved', context);
+    sourcePreserved = optionalBoolean(value, 'sourcePreserved', context),
+    queued = optionalBoolean(value, 'queued', context);
   return {
     unarchived: stringValue(value.unarchived, context, '$.unarchived'),
     sourceRemoved: booleanValue(value.sourceRemoved, context, '$.sourceRemoved'),
-    ...(sourcePreserved === undefined ? {} : {sourcePreserved})
+    ...(sourcePreserved === undefined ? {} : {sourcePreserved}),
+    ...(queued === undefined ? {} : {queued})
   };
 }

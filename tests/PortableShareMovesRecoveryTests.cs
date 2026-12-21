@@ -108,7 +108,7 @@ internal static partial class PortableStorageTests
 
     private static Dictionary<string, object>[] ReviewItems(MoveFixture fixture)
     {
-        return ((object[])Decode(fixture.Storage.ShareMoveReview(fixture.SystemId, "GET", null))["items"])
+        return ((object[])Decode(fixture.Storage.FileReviewRoute(fixture.SystemId, "GET", null))["items"])
             .Cast<Dictionary<string, object>>()
             .ToArray();
     }
@@ -122,7 +122,7 @@ internal static partial class PortableStorageTests
             { "path", path },
         };
         return Decode(
-            fixture.Storage.ShareMoveReview(fixture.SystemId, "POST", Encoding.UTF8.GetBytes(Json.Serialize(request)))
+            fixture.Storage.FileReviewRoute(fixture.SystemId, "POST", Encoding.UTF8.GetBytes(Json.Serialize(request)))
         );
     }
 

@@ -24,6 +24,6 @@ test('unarchive asks for PDF edits only when a PDF was extracted', () => {
 });
 
 test('the Unarchive Evidence window uses the shared summary', () => {
-  assert.match(modal, /const detail=unarchiveSummary\(completed\.size,failures\.length\);/);
+  assert.match(modal, /const detail=unarchiveSummary\(completed\.size,failures\.length,queued\.size\);/);
   assert.doesNotMatch(modal, /extracted in place; \$\{failures\.length\}/);
 });

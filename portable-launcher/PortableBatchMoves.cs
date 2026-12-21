@@ -82,7 +82,7 @@ internal sealed partial class PortableStorage
                 if (action == "compress")
                     return CompressEvidence(systemId, path);
                 if (action == "unarchive")
-                    return UnarchiveEvidence(systemId, path);
+                    return UnarchiveEvidence(systemId, path, BatchFlag(item, "fullRescanRun"));
                 throw new InvalidDataException("The evidence batch action is not supported.");
             }
         );

@@ -95,7 +95,7 @@ internal sealed partial class PortableStorage
                 || localFolderChange
                 || legacyRecovery
                 || ChangedRecordedEvidencePending(workspaceRoot);
-            // Reports, error reports and SAAR copies that the next Session Commit copies to the system folder.
+            // Reports, error reports, SAAR copies and unarchived PDFs that the next Session Commit copies.
             int pendingFileCount = PendingCommitFileCount(workspaceRoot);
             // File move lines not yet in the audit log (PortableShareMovesAudit.cs): the next Commit writes them, also
             // when nothing else waits.

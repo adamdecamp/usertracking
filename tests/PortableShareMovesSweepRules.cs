@@ -214,11 +214,13 @@ internal static partial class PortableStorageTests
         };
     }
 
-    // Every file under Organizations on the system folder, with its own hash and that of its PDF.
+    // Every file under Organizations on the system folder, with its own hash and that of its PDF. An unarchived PDF is
+    // checked on its own (SweepCheckUnarchived).
     private static Dictionary<string, KeyValuePair<string, string>> SweepShareFiles(SweepRun run)
     {
         return Directory
             .GetFiles(Path.Combine(run.Fixture.Shared, "Organizations"), "*", SearchOption.AllDirectories)
+            .Where(path => !path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
             .ToDictionary(
                 path => path.Substring(run.Fixture.Shared.Length + 1).Replace('\\', '/'),
                 path =>
@@ -308,6 +310,7 @@ internal static partial class PortableStorageTests
             if (!files.ContainsKey(file.Key) || files[file.Key].Key != file.Value)
                 throw run.Broken("I3", "the other file at " + file.Key + " was changed" + state);
         SweepCheckLeftovers(run, files, named, reviews, state);
+        SweepCheckUnarchived(run, files, reviews, state);
         SweepCheckAudit(run, files, named, state);
     }
 

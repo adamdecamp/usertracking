@@ -123,13 +123,16 @@ const moveActionLabels: Record<string, string> = {
   'restore-saar': 'Restore SAAR',
   'old-copy-left': 'Old Copy Left',
   'retire-skipped': 'Old Copy Still Named',
-  retire: 'Old Copy Waiting'
+  retire: 'Old Copy Waiting',
+  unarchive: 'Unarchive'
 };
 
 /**
  * The Recovery Center's file move items (portable-launcher/PortableShareMovesRetire.cs). A move not done at Commit can
  * be tried again at the next Commit or kept where it is; an old copy left on the system folder can only be dismissed,
- * because the records already name the new path; an old copy still waiting is removed at the next Commit.
+ * because the records already name the new path; an old copy still waiting is removed at the next Commit. An unarchived
+ * PDF a Commit did not copy (its ZIP was no longer in an Archive folder or not on the system folder) can be discarded
+ * from the local copy.
  */
 export function MoveReviewSection({
   items,
@@ -143,7 +146,8 @@ export function MoveReviewSection({
   onDismiss: (item: MoveReviewItem) => void;
 }) {
   const moves = items.filter(item => item.kind === 'move'),
-    oldCopies = items.filter(item => item.kind !== 'move');
+    oldCopies = items.filter(item => item.kind !== 'move' && item.kind !== 'unarchive'),
+    unarchived = items.filter(item => item.kind === 'unarchive');
   return (
     <div className="audit-list">
       {moves.length > 0 && (
@@ -186,6 +190,26 @@ export function MoveReviewSection({
               {canWrite && item.kind === 'old-copy' && (
                 <button type="button" onClick={() => onDismiss(item)}>
                   Dismiss
+                </button>
+              )}
+            </p>
+          ))}
+        </article>
+      )}
+      {unarchived.length > 0 && (
+        <article>
+          <div>
+            <strong>Unarchived PDFs Not Copied at Commit</strong>
+            <small>
+              {unarchived.length} PDF{unarchived.length === 1 ? '' : 's'} in the Local Copy
+            </small>
+          </div>
+          {unarchived.map(item => (
+            <p key={item.key}>
+              {item.path} (from {item.intended}). {item.reason}.{' '}
+              {canWrite && (
+                <button type="button" onClick={() => onDismiss(item)}>
+                  Discard Local PDF
                 </button>
               )}
             </p>
