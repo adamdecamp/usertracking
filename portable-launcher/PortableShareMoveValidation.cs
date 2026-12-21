@@ -102,6 +102,9 @@ internal sealed partial class PortableStorage
             if (SamePath(source, MapField(item, "destination")))
                 throw InvalidShareMove("file move");
             item["shareSource"] = source;
+            // The name an archive was planned under before Commit chose a free _N (PortableShareMovesCommit.cs).
+            if (item.ContainsKey("shareMoveReservedFrom"))
+                item["shareMoveReservedFrom"] = LedgerPath(root, MapField(item, "shareMoveReservedFrom"));
         }
         else if (ShareMoveFields.Any(item.ContainsKey))
             throw InvalidShareMove("file move");
@@ -114,11 +117,12 @@ internal sealed partial class PortableStorage
                     item.TryGetValue("retireAttempts", out attempts)
                     && (!(attempts is int) || (int)attempts < 0 || (int)attempts > 5)
                 )
+                || (item.ContainsKey("retireSha256") && !IsSha256(MapField(item, "retireSha256")))
             )
                 throw InvalidShareMove("old copy");
             item["retireSource"] = LedgerPath(root, retire);
         }
-        else if (item.ContainsKey("retireAttempts"))
+        else if (item.ContainsKey("retireAttempts") || item.ContainsKey("retireSha256"))
             throw InvalidShareMove("old copy");
         if (item.ContainsKey("shareMoveReview"))
         {
@@ -134,17 +138,35 @@ internal sealed partial class PortableStorage
                     || ShareMoveReviewKinds.Contains(kind, StringComparer.Ordinal)
                 )
                 || !IsRoundTripUtc(MapField(review, "atUtc"))
+                || (review.ContainsKey("recordsNamedSource") && !(review["recordsNamedSource"] is bool))
+                || (review.ContainsKey("bucket") && !IsArchiveBucket(MapField(review, "bucket")))
+                || (
+                    review.ContainsKey("reservedFrom")
+                    && (kind != "archive" || SamePath(MapField(review, "reservedFrom"), MapField(review, "intended")))
+                )
             )
                 throw InvalidShareMove("file move review");
             review["intended"] = LedgerPath(root, MapField(review, "intended"));
+            // The planned archive name Commit gave up for a free _N (RevertLedgerEntry).
+            if (review.ContainsKey("reservedFrom"))
+                review["reservedFrom"] = LedgerPath(root, MapField(review, "reservedFrom"));
+            // An old copy left on the system folder names that copy; the entry itself is keyed at the new name.
+            if (review.ContainsKey("source"))
+                review["source"] = LedgerPath(root, MapField(review, "source"));
             item["shareMoveReview"] = review;
         }
+        ValidateParkedOldCopies(root, item, pending);
         if (
             IsMoveOnlyEntry(item)
             && (
                 pending
                 || item.ContainsKey("publishedSha256")
-                || (source == null && !item.ContainsKey("shareMoveReview"))
+                || (
+                    source == null
+                    && retire == null
+                    && !item.ContainsKey("shareMoveReview")
+                    && !item.ContainsKey("oldCopies")
+                )
             )
         )
             throw InvalidShareMove("move-only entry");

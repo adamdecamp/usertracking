@@ -434,15 +434,7 @@ internal static partial class PortableStorageTests
             );
             Assert(failure == null, "A well-formed review entry is accepted: " + failure);
 
-            // Commit: this release cannot apply moves, so it refuses before anything is saved or published.
-            failure = RefusalMessage(() => storage.PublishWorkspace(systemId, ChangedEvidenceRequest(artifact)));
-            Assert(
-                failure != null
-                    && failure.Contains("cannot apply them yet")
-                    && File.Exists(sharedSource)
-                    && !File.Exists(sharedArchived),
-                "Commit refuses while a move waits and leaves the system folder unchanged: " + failure
-            );
+            // Commit with waiting moves is covered in PortableShareMovesCommitTests.cs.
 
             // Chain P -> Q -> R, then move back to P, which cancels the move.
             string relabeled =
@@ -560,12 +552,6 @@ internal static partial class PortableStorageTests
                     && EvidenceMapVersion(storage, systemId) == 2
                     && RefusalMessage(() => storage.ProcessReworkRetention(systemId, "ledger-rules", true)) == null,
                 "An old copy waiting to be removed is not counted as a waiting move and does not block a Full Rescan."
-            );
-            failure = RefusalMessage(() => storage.PublishWorkspace(systemId, ChangedEvidenceRequest()));
-            Assert(
-                failure
-                    == "InvalidDataException: File moves left for review or old copies on the system folder need a newer release. Nothing was published.",
-                "A Commit refused only for an old copy does not report waiting moves: " + failure
             );
             map = MoveLedgerMap(storage, systemId);
             map[source].Remove("retireSource");

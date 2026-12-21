@@ -230,7 +230,9 @@ internal sealed partial class PortableStorage
                     warnings.Select(item => Convert.ToString(item, CultureInfo.InvariantCulture))
                 ),
                 FinalManifestSha256 = manifestHash.ToLowerInvariant(),
-                NoChanges = CommitJobFlag(result, "noChanges"),
+                // A resumed run that published nothing must not report zeros for what an earlier run published.
+                NoChanges =
+                    CommitJobFlag(result, "noChanges") || (resumed && CommitJobFlag(result, "nothingPublished")),
                 EvidenceFastPath = CommitJobFlag(result, "evidenceFastPath"),
                 PublishedReports = CommitJobCount(result, "publishedReports"),
                 PublishedErrorReports = CommitJobCount(result, "publishedErrorReports"),

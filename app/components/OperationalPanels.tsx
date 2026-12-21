@@ -12,6 +12,8 @@ import type {OperatorDirectoryEntry} from '../infrastructure/portable-contracts'
 import type {CatalogRecoveryStatus, RecoveryCenterController, RecoveryStatus} from './useRecoveryCenter';
 import {AccessibleModal} from './AccessibleModal';
 import {StatusLine} from './StatusLine';
+import {MoveReviewSection} from './RecoveryPanel';
+import type {MoveReviewItem} from '../application/move-review.ts';
 
 type AuditView = {
   healthy: boolean;
@@ -32,7 +34,10 @@ export function RecoveryCenterModal({
   onRetrySync,
   onDefer,
   onRestorePrevious,
-  onDownload
+  onDownload,
+  moveReviews = [],
+  onRetryMove = () => undefined,
+  onDismissMove = () => undefined
 }: {
   status: RecoveryStatus | null;
   catalog: CatalogRecoveryStatus | null;
@@ -41,6 +46,9 @@ export function RecoveryCenterModal({
   canWrite: boolean;
   onRetrySync: () => void;
   onDefer: (key: string) => void;
+  moveReviews?: MoveReviewItem[] | undefined;
+  onRetryMove?: ((item: MoveReviewItem) => void) | undefined;
+  onDismissMove?: ((item: MoveReviewItem) => void) | undefined;
   onRestorePrevious: () => void;
   onDownload: () => void;
 }) {
@@ -122,6 +130,14 @@ export function RecoveryCenterModal({
               ))}
             </div>
           )}
+          {moveReviews.length > 0 && (
+            <MoveReviewSection
+              items={moveReviews}
+              canWrite={canWrite}
+              onRetry={onRetryMove}
+              onDismiss={onDismissMove}
+            />
+          )}
           <div className="message-actions">
             <button
               type="button"
@@ -172,6 +188,9 @@ export function RecoveryCenterLayer({
               onRetrySync();
             }}
             onDefer={key => void recovery.defer(key)}
+            moveReviews={recovery.moveReviews}
+            onRetryMove={item => void recovery.retryMove(item)}
+            onDismissMove={item => void recovery.dismissMove(item)}
             onRestorePrevious={() => void recovery.restorePrevious()}
             onDownload={recovery.download}
           />

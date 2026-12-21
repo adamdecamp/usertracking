@@ -8408,8 +8408,8 @@ internal static partial class PortableStorageTests
 
     private static int RunTests(string[] args)
     {
-        if (args.Length != 1)
-            throw new ArgumentException("A test directory is required.");
+        if (args.Length != 2)
+            throw new ArgumentException("A test directory and the launcher source directory are required.");
         MethodInfo networkRetryDelay = typeof(PortableStorage).GetMethod(
             "NetworkRetryDelay",
             BindingFlags.NonPublic | BindingFlags.Static
@@ -8579,6 +8579,11 @@ internal static partial class PortableStorageTests
                     ),
             "A file counts as absent only when its folder can be listed and does not hold it; a folder that cannot be read is not proof."
         );
+        if (
+            Environment.GetEnvironmentVariable("RAPTOR_MOVE_SWEEP") != null
+            && RunShareMoveSweep(Path.GetDirectoryName(root), args[1])
+        )
+            return 0;
         string cleanInstallCache = Path.Combine(root, "clean-install-cache", "mappings.json"),
             cleanInstallShare = Path.Combine(root, "clean-install-share");
         Directory.CreateDirectory(cleanInstallShare);
@@ -8652,6 +8657,13 @@ internal static partial class PortableStorageTests
         RunCommittedEvidenceLocalRead(Path.GetDirectoryName(root));
         RunCommittedEvidenceReceiptChecksLocalBytes(Path.GetDirectoryName(root));
         RunShareMoveLedger(Path.GetDirectoryName(root));
+        RunShareMoveCommit(Path.GetDirectoryName(root));
+        RunShareMoveRecovery(Path.GetDirectoryName(root));
+        RunShareMoveSafety(Path.GetDirectoryName(root));
+        RunShareMoveAuditLines(Path.GetDirectoryName(root));
+        RunShareMoveNames(Path.GetDirectoryName(root));
+        RunShareMoveReviewNames(Path.GetDirectoryName(root));
+        RunShareMoveSweep(Path.GetDirectoryName(root), args[1]);
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));
         RunOutlookIntakeSameName(Path.GetDirectoryName(root));

@@ -1,0 +1,117 @@
+import type {Artifact} from '../domain/tracker-models.ts';
+import {
+  objectValue,
+  optionalNumber,
+  optionalString,
+  stringValue,
+  type RuntimeDecoder
+} from '../infrastructure/runtime-decoders.ts';
+
+/**
+ * File moves of committed Documents are applied at Commit (portable-launcher/PortableShareMovesCommit.cs). A move the
+ * Commit could not do is left for review in the Recovery Center: Try Again arms it for the next Commit, and the page
+ * then points the Document's records at the intended path; Keep Where It Is drops the review, and the page points
+ * records of the Document that a failed Commit left at the intended path back at the file. Both answers give the
+ * Document's hashes, so a record of another Document at the same path is left alone. The launcher writes the Commit's own file move audit lines
+ * (PortableShareMovesAudit.cs), so no caller of a Commit has to.
+ */
+export type MoveReviewItem = {
+  key: string;
+  kind: 'move' | 'old-copy' | 'retire-pending';
+  path: string;
+  intended: string;
+  action: string;
+  reason: string;
+  atUtc?: string | undefined;
+  attempts?: number | undefined;
+};
+
+const kinds = ['move', 'old-copy', 'retire-pending'] as const;
+const isKind = (value: string): value is MoveReviewItem['kind'] => (kinds as readonly string[]).includes(value);
+
+export const decodeMoveReviewList: RuntimeDecoder<MoveReviewItem[]> = value => {
+  const context = 'File move review',
+    input = objectValue(value, context).items;
+  if (!Array.isArray(input) || input.length > 10000) throw new Error(`${context} returned an invalid list.`);
+  return input.map((entry, index) => {
+    const item = objectValue(entry, context, `$.items[${index}]`),
+      path = `$.items[${index}]`,
+      kind = stringValue(item.kind, context, `${path}.kind`, 30);
+    if (!isKind(kind)) throw new Error(`${context} returned an invalid kind.`);
+    return {
+      key: stringValue(item.key, context, `${path}.key`, 1000),
+      kind,
+      path: stringValue(item.path, context, `${path}.path`, 1000),
+      intended: stringValue(item.intended, context, `${path}.intended`, 1000),
+      action: stringValue(item.action, context, `${path}.action`, 30),
+      reason: stringValue(item.reason, context, `${path}.reason`, 500),
+      atUtc: optionalString(item, 'atUtc', context, 50),
+      attempts: optionalNumber(item, 'attempts', context)
+    };
+  });
+};
+
+/**
+ * Where the page points the Document's records: `from` lists every path it points at `to` (the reviewed path, and
+ * the planned archive name a Commit gave up for a free _N, the launcher's alsoFrom, which a request built before that
+ * Commit may still name), and `hashes` are the Document's, so only its own records follow.
+ */
+export type MoveRetargetResponse = {from: string[]; to: string; hashes: string[]};
+const retarget = (record: Record<string, unknown>, context: string): MoveRetargetResponse => {
+  const also = optionalString(record, 'alsoFrom', context, 1000);
+  if (!Array.isArray(record.sha256) || !record.sha256.length || record.sha256.length > 1000)
+    throw new Error(`${context} returned an invalid list of hashes.`);
+  return {
+    from: [stringValue(record.from, context, '$.from', 1000), ...(also === undefined ? [] : [also])],
+    to: stringValue(record.to, context, '$.to', 1000),
+    hashes: record.sha256.map((hash, index) => stringValue(hash, context, `$.sha256[${index}]`, 64))
+  };
+};
+
+/** Try Again: the armed move's new path. */
+export const decodeMoveRetry: RuntimeDecoder<MoveRetargetResponse> = value =>
+  retarget(objectValue(value, 'File move retry'), 'File move retry');
+
+/** Keep Where It Is: where this Document's records go back to; undefined when the launcher has nothing to change. */
+export const decodeMoveDismiss: RuntimeDecoder<MoveRetargetResponse | undefined> = value => {
+  const context = 'File move dismissal',
+    record = objectValue(value, context);
+  return record.from === undefined ? undefined : retarget(record, context);
+};
+
+const samePath = (left: string | undefined, right: string) =>
+  (left ?? '').replaceAll('\\', '/').toLowerCase() === right.replaceAll('\\', '/').toLowerCase();
+
+/**
+ * Points every artifact recorded at `from` (one path or several) at `to` (path and filename). With `hashes`, an
+ * artifact recorded with another hash belongs to another Document and is left alone. Returns the same array when
+ * nothing matched.
+ */
+export function retargetArtifactPath<T extends {artifacts: Artifact[]}>(
+  users: T[],
+  from: string | readonly string[],
+  to: string,
+  hashes?: string[]
+): T[] {
+  const filename = to.split('/').pop() ?? to,
+    sources = typeof from === 'string' ? [from] : from,
+    own = new Set(hashes?.map(hash => hash.toLowerCase())),
+    matches = (artifact: Artifact) =>
+      sources.some(source => samePath(artifact.path, source)) &&
+      (!hashes || !artifact.sha256 || own.has(artifact.sha256.toLowerCase()));
+  let changed = false;
+  const next = users.map(user => {
+    if (!user.artifacts.some(matches)) return user;
+    changed = true;
+    return {
+      ...user,
+      artifacts: user.artifacts.map(artifact => (matches(artifact) ? {...artifact, path: to, filename} : artifact))
+    };
+  });
+  return changed ? next : users;
+}
+
+export const moveReviewRetryAudit = (item: MoveReviewItem, to: string) =>
+  `FILE MOVE REVIEW RETRY: ${item.path} → ${to} (${item.action}) armed again for the next Commit`;
+export const moveReviewDismissAudit = (item: MoveReviewItem) =>
+  `FILE MOVE REVIEW DISMISS: ${item.path} kept in place (${item.action}: ${item.reason})`;

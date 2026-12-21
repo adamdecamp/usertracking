@@ -129,6 +129,12 @@ test('the status counts waiting files, and an older launcher without the count s
   assert.throws(() => decodeWorkspaceStatusResponse(base), /no reason for a pending change/);
   assert.throws(() => decodeWorkspaceStatusResponse({...base, noChanges: true, pendingFileCount: 1}), /contradictory/);
   assert.equal(decodeWorkspaceStatusResponse({...base, noChanges: true}).pendingFileCount, undefined);
+  // Audit lines of earlier file moves are a reason on their own, so the page calls the Commit that writes them.
+  assert.equal(decodeWorkspaceStatusResponse({...base, moveAuditPending: true}).moveAuditPending, true);
+  assert.throws(
+    () => decodeWorkspaceStatusResponse({...base, noChanges: true, moveAuditPending: true}),
+    /contradictory/
+  );
 });
 
 test('a report or error-report file that can never be copied stops waiting', () => {

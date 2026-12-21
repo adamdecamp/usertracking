@@ -14,6 +14,9 @@ using System.Text;
 // AppendAuditBatchIfAbsent looks for the job's line inside the locks every append takes (RootLock, then the audit
 // file lock), so a run stopped after the append but before the job file recorded it never writes a second line.
 //
+// The file move lines that wait in the local copy (PortableShareMovesAudit.cs) follow the COMMIT line, each written
+// once; the step ends only when they are in the log too.
+//
 // S4 does not read the lease fence: the records file already holds the job's records, so a lost lease must not leave
 // that Commit out of the audit log. Appending takes no lease, as for any other audit line.
 internal sealed partial class PortableStorage
@@ -49,6 +52,7 @@ internal sealed partial class PortableStorage
                 new[] { String.IsNullOrEmpty(job.StartedUtc) ? job.CreatedUtc : job.StartedUtc, job.AuditFromUtc },
                 line
             );
+        AppendWaitingShareMoveAudit(job.SystemId);
         if (AfterCommitJobAuditForTests != null)
             AfterCommitJobAuditForTests(job.SystemId);
         job.AuditRecorded = true;
@@ -144,8 +148,15 @@ internal sealed partial class PortableStorage
 
     private bool CommitJobAuditLinePresent(string directory, string jobId, string first)
     {
+        return AuditActionsFrom(directory, first, jobId, action => IsCommitJobAuditLineFor(action, jobId)).Any();
+    }
+
+    // The actions that wanted accepts, in the daily audit files on disk from first on. Only lines that contain text are
+    // parsed. The caller holds the audit file lock.
+    private IEnumerable<string> AuditActionsFrom(string directory, string first, string text, Func<string, bool> wanted)
+    {
         if (!Directory.Exists(directory))
-            return false;
+            yield break;
         foreach (string path in ListAuditFiles(directory))
         {
             if (String.CompareOrdinal(Path.GetFileName(path), first) < 0)
@@ -155,16 +166,19 @@ internal sealed partial class PortableStorage
             {
                 string line;
                 while ((line = reader.ReadLine()) != null)
-                    if (line.IndexOf(jobId, StringComparison.Ordinal) >= 0 && IsCommitJobAuditEntry(line, jobId))
-                        return true;
+                {
+                    string action =
+                        line.IndexOf(text, StringComparison.Ordinal) >= 0 ? VerifiedAuditAction(line, wanted) : null;
+                    if (action != null)
+                        yield return action;
+                }
             }
         }
-        return false;
     }
 
-    // An entry whose action is this job's COMMIT line and whose entry hash matches its fields. The chain itself was
-    // verified just before, under the same lock.
-    private bool IsCommitJobAuditEntry(string line, string jobId)
+    // The entry's action when wanted accepts it and the entry hash matches its fields; null when it is another action.
+    // The chain itself is verified by the append, under RootLock and the audit file lock.
+    private string VerifiedAuditAction(string line, Func<string, bool> wanted)
     {
         Dictionary<string, object> entry;
         try
@@ -179,8 +193,8 @@ internal sealed partial class PortableStorage
             entry.ContainsKey("action") ? entry["action"] : null,
             CultureInfo.InvariantCulture
         );
-        if (!IsCommitJobAuditLineFor(action, jobId))
-            return false;
+        if (!wanted(action ?? ""))
+            return null;
         string entryHash = Convert.ToString(entry["entryHash"], CultureInfo.InvariantCulture);
         string expected = AuditEntryHash(
             Convert.ToInt32(entry["version"], CultureInfo.InvariantCulture),
@@ -191,8 +205,8 @@ internal sealed partial class PortableStorage
             Convert.ToString(entry["previousHash"], CultureInfo.InvariantCulture)
         );
         if (!String.Equals(entryHash, expected, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("An audit entry naming the background Commit failed its integrity check.");
-        return true;
+            throw new InvalidDataException("An audit entry of a Commit failed its integrity check.");
+        return action;
     }
 
     // A COMMIT line that names the job: "; job <id>" at the end or followed by "; " and the warning details.

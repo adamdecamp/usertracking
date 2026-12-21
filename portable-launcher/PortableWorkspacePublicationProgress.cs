@@ -15,7 +15,8 @@ internal sealed partial class PortableStorage
         string targetStateHash,
         List<PublicationEvidence> staged,
         int completedCopies,
-        object[] saarCopies = null
+        object[] saarCopies = null,
+        object[] moves = null
     )
     {
         if (
@@ -63,7 +64,8 @@ internal sealed partial class PortableStorage
             .ToArray();
         var journal = new Dictionary<string, object>
         {
-            { "version", LocalWorkspacePublicationJournalVersion },
+            // Version 3 while file moves are part of this Commit (moves[], PortableShareMovesCommit.cs).
+            { "version", moves == null ? LocalWorkspacePublicationJournalVersion : 3 },
             { "updatedAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
             { "phase", phase },
             { "baseSharedSha256", baseSharedSha256 },
@@ -73,6 +75,8 @@ internal sealed partial class PortableStorage
             // Version 2: the SAAR copies this Commit publishes, as request, filename and SHA-256.
             { "saarCopies", saarCopies ?? new object[0] },
         };
+        if (moves != null)
+            journal["moves"] = moves;
         WriteProtectedLocalJson(
             LocalWorkspacePublicationPath(workspaceRoot),
             "workspace-publication",
@@ -139,14 +143,34 @@ internal sealed partial class PortableStorage
         string filename
     )
     {
+        WriteLiveProgress(
+            workspaceRoot,
+            phase,
+            targetStateHash,
+            completedCopies,
+            staged == null ? 0 : staged.Count,
+            filename
+        );
+    }
+
+    // The live progress record the page polls: processed of total files in this phase.
+    private void WriteLiveProgress(
+        string workspaceRoot,
+        string phase,
+        string targetStateHash,
+        int processed,
+        int total,
+        string filename
+    )
+    {
         var progress = new Dictionary<string, object>
         {
             { "version", LocalWorkspacePublicationVersion },
             { "updatedAtUtc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
             { "phase", phase },
             { "targetStateHash", targetStateHash },
-            { "processed", Math.Max(0, completedCopies) },
-            { "total", staged == null ? 0 : staged.Count },
+            { "processed", Math.Max(0, processed) },
+            { "total", Math.Max(total, processed) },
             { "filename", filename ?? "" },
         };
         WriteProtectedLocalJson(

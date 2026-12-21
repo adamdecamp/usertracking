@@ -132,18 +132,20 @@ internal static class LauncherPolicy
                 || String.Equals(action, "new-saar-open", StringComparison.Ordinal)
                 || String.Equals(action, "new-saar-handle", StringComparison.Ordinal)
                 || String.Equals(action, "new-saar-restore", StringComparison.Ordinal)
-                || String.Equals(action, "new-saar-move", StringComparison.Ordinal);
+                || String.Equals(action, "new-saar-move", StringComparison.Ordinal)
+                || String.Equals(action, "share-move-review", StringComparison.Ordinal);
         if (delete)
             return String.Equals(action, "sync-job", StringComparison.Ordinal)
                 || String.Equals(action, "last-results", StringComparison.Ordinal)
                 || String.Equals(action, "renamer-queue", StringComparison.Ordinal);
-        // Reading the Document Renamer queue and the New SAARs reads still need Full Access (they show local,
-        // uncommitted files), but they read only the local copy.
+        // Reading the Document Renamer queue, the New SAARs reads and the file move review list still need Full
+        // Access (they show local, uncommitted state), but they read only the local copy.
         return String.Equals(method, "GET", StringComparison.Ordinal)
             && (
                 String.Equals(action, "renamer-queue", StringComparison.Ordinal)
                 || String.Equals(action, "new-saar-list", StringComparison.Ordinal)
                 || String.Equals(action, "new-saar-file", StringComparison.Ordinal)
+                || String.Equals(action, "share-move-review", StringComparison.Ordinal)
             );
     }
 
@@ -291,6 +293,9 @@ internal static class LauncherPolicy
             || action == "new-saar-restore"
             || action == "new-saar-move"
         )
+            return 4L * KiB;
+        // A file move review answer: one operation and one key.
+        if (action == "share-move-review")
             return 4L * KiB;
         if (action == "renamer-queue")
             return 20L * MiB;

@@ -1,0 +1,316 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+
+// The audit lines of Commit's file moves (design section 4): one line for the number of moves applied since the last
+// append, and one for each move cancelled, left for review or already done, and for each old copy left on the system
+// folder.
+//
+// The launcher owns these lines from start to end, so no caller of PublishWorkspace (Commit Session, Log Off, the idle
+// disconnect, shutdown, an access switch, a folder change, the background job) has to carry them:
+// 1. a line is kept in a protected file in the local copy before the local evidence map write that makes its outcome
+//    final, so a Commit that stops after that write, or a review made at rebase, still has it;
+// 2. at the end of a Commit the waiting lines are appended to the shared audit log (AppendWaitingShareMoveAudit; the
+//    background job does it in S4, next to its COMMIT line). One that finds nothing to publish appends them as well;
+// 3. the file is deleted only after the append. Each line ends with an identifier of its own, and lines whose identifier
+//    the log already has are not appended again, so a stop between 2 and 3 never writes a line twice.
+// Until it is appended, a line is replaced when the same move or old copy has a newer outcome. A failed append only
+// warns; the lines wait for the next Commit.
+internal sealed partial class PortableStorage
+{
+    private const string ShareMoveAuditFilename = "workspace-move-audit.json";
+    private const string ShareMoveAuditMarker = "; line ";
+    private const string ShareMoveAppliedKey = "applied:";
+    private const string ShareMoveAppliedLine = "COMMIT FILE MOVE APPLIED";
+    private const string ShareMoveRestoredLine = "COMMIT FILE MOVE APPLIED: restored from the local copy";
+
+    // An audit line holds 500 characters; the marker and the 32-character identifier always fit after the text.
+    private const int ShareMoveAuditTextLimit = 460;
+    private const int ShareMoveAuditBatch = 5000;
+
+    // Called with the system id just before the waiting lines are appended, and just after, before they are forgotten.
+    internal static Action<string> BeforeShareMoveAuditAppendForTests { get; set; }
+    internal static Action<string> AfterShareMoveAuditAppendForTests { get; set; }
+
+    private sealed class ShareMoveAuditLine
+    {
+        // What the line describes: a move ("move:" + its old name), an old copy ("old-copy:" + its path), a move that
+        // was applied ("applied:" + its move id), which is never appended itself, or their number ("moves-applied:" +
+        // an identifier of its own; CountAppliedShareMoves).
+        public string Key;
+        public string Id;
+        public string AtUtc;
+        public string Line;
+    }
+
+    private static string ShareMoveAuditPath(string workspaceRoot)
+    {
+        return LocalWorkspaceSystemPath(workspaceRoot, ShareMoveAuditFilename);
+    }
+
+    private static ShareMoveAuditLine NewShareMoveAuditLine(string key, string line)
+    {
+        return new ShareMoveAuditLine
+        {
+            Key = key,
+            Id = Guid.NewGuid().ToString("N"),
+            AtUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+            Line = CleanLine(line, ShareMoveAuditTextLimit),
+        };
+    }
+
+    // The waiting lines. They only inform, so a file that is damaged, or that a later release wrote, never stops a
+    // Commit: it is set aside and a line that says so takes its place. A file that is only locked is an error as usual.
+    private List<ShareMoveAuditLine> ReadShareMoveAudit(string workspaceRoot)
+    {
+        string path = ShareMoveAuditPath(workspaceRoot);
+        if (!File.Exists(path))
+            return new List<ShareMoveAuditLine>();
+        try
+        {
+            return ParseShareMoveAudit(ReadProtectedLocalJson(path, "workspace-move-audit", 64L * 1024 * 1024));
+        }
+        catch (IOException)
+        {
+            throw;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw;
+        }
+        catch (Exception) { }
+        File.Move(
+            path,
+            Path.Combine(
+                Path.GetDirectoryName(path),
+                "workspace-move-audit.corrupt-"
+                    + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture)
+                    + ".json"
+            )
+        );
+        var lines = new List<ShareMoveAuditLine>
+        {
+            NewShareMoveAuditLine(
+                "unreadable:" + Guid.NewGuid().ToString("N"),
+                "COMMIT FILE MOVE LINES: earlier file move lines kept on this computer could not be read; the file was set aside"
+            ),
+        };
+        WriteShareMoveAudit(workspaceRoot, lines);
+        return lines;
+    }
+
+    private List<ShareMoveAuditLine> ParseShareMoveAudit(string text)
+    {
+        Dictionary<string, object> stored = ObjectDictionary(json.DeserializeObject(text));
+        if (Convert.ToInt32(stored["version"], CultureInfo.InvariantCulture) != 1)
+            throw new InvalidDataException("The waiting file move audit lines are from another release.");
+        var lines = new List<ShareMoveAuditLine>();
+        foreach (Dictionary<string, object> item in ObjectArray(stored["lines"]).Select(ObjectDictionary))
+        {
+            var line = new ShareMoveAuditLine
+            {
+                Key = MapField(item, "key"),
+                Id = MapField(item, "id"),
+                AtUtc = MapField(item, "atUtc"),
+                Line = MapField(item, "line"),
+            };
+            Guid id;
+            if (
+                String.IsNullOrEmpty(line.Key)
+                || !Guid.TryParseExact(line.Id, "N", out id)
+                || !IsRoundTripUtc(line.AtUtc)
+                || String.IsNullOrEmpty(line.Line)
+                || line.Line.Length > ShareMoveAuditTextLimit
+            )
+                throw new InvalidDataException("The waiting file move audit lines are invalid.");
+            lines.Add(line);
+        }
+        return lines;
+    }
+
+    private void WriteShareMoveAudit(string workspaceRoot, List<ShareMoveAuditLine> lines)
+    {
+        string path = ShareMoveAuditPath(workspaceRoot);
+        if (lines.Count == 0)
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+            return;
+        }
+        WriteProtectedLocalJson(
+            path,
+            "workspace-move-audit",
+            json.Serialize(
+                new Dictionary<string, object>
+                {
+                    { "version", 1 },
+                    {
+                        "lines",
+                        lines
+                            .Select(line =>
+                                (object)
+                                    new Dictionary<string, object>
+                                    {
+                                        { "key", line.Key },
+                                        { "id", line.Id },
+                                        { "atUtc", line.AtUtc },
+                                        { "line", line.Line },
+                                    }
+                            )
+                            .ToArray()
+                    },
+                }
+            )
+        );
+    }
+
+    // Keeps this run's lines before the map write that makes their outcome final. A line with the same key is
+    // replaced, and a line for a move this run applies or an old copy it removed is dropped: that outcome did not last.
+    private void RecordShareMoveAudit(string workspaceRoot, ShareMovePlan plan)
+    {
+        var replaced = new HashSet<string>(
+            plan.Moves.Select(item => "move:" + item.Source)
+                .Concat(plan.Settled)
+                .Concat(plan.AuditLines.Select(line => line.Key)),
+            StringComparer.OrdinalIgnoreCase
+        );
+        if (replaced.Count == 0)
+            return;
+        List<ShareMoveAuditLine> stored = ReadShareMoveAudit(workspaceRoot);
+        if (stored.RemoveAll(line => replaced.Contains(line.Key)) == 0 && plan.AuditLines.Count == 0)
+            return;
+        stored.AddRange(plan.AuditLines);
+        WriteShareMoveAudit(workspaceRoot, stored);
+        FailAfter("move-lines-kept");
+    }
+
+    // Appends the waiting lines the shared audit log does not have yet, then forgets them. Throws when they could not be
+    // confirmed in the log; they then keep waiting. Takes no lease, as for any other audit line.
+    private void AppendWaitingShareMoveAudit(string systemId)
+    {
+        lock (RootLock(systemId))
+        {
+            string workspaceRoot = LocalWorkspaceRoot(systemId);
+            List<ShareMoveAuditLine> waiting = ReadShareMoveAudit(workspaceRoot);
+            if (waiting.Count == 0)
+                return;
+            CountAppliedShareMoves(workspaceRoot, waiting);
+            if (BeforeShareMoveAuditAppendForTests != null)
+                BeforeShareMoveAuditAppendForTests(systemId);
+            string directory = SupportDirectory(Root(systemId), "Audit Logs"),
+                first = CommitJobAuditFirstFile(DateTime.UtcNow, waiting.Select(line => line.AtUtc).ToArray());
+            var ids = new HashSet<string>(waiting.Select(line => line.Id), StringComparer.Ordinal);
+            // Only this local copy knows these identifiers and RootLock is held, so nothing adds one between this read
+            // and the append.
+            using (WithSharedDirectory(directory, () => AcquireAuditFileLock(directory)))
+                foreach (
+                    string action in AuditActionsFrom(
+                        directory,
+                        first,
+                        ShareMoveAuditMarker,
+                        action => ids.Contains(ShareMoveAuditId(action))
+                    )
+                )
+                    ids.Remove(ShareMoveAuditId(action));
+            string[] missing = waiting
+                .Where(line => ids.Contains(line.Id))
+                .Select(line => line.Line + ShareMoveAuditMarker + line.Id)
+                .ToArray();
+            for (int start = 0; start < missing.Length; start += ShareMoveAuditBatch)
+                AppendAuditBatch(systemId, missing.Skip(start).Take(ShareMoveAuditBatch).ToArray());
+            if (AfterShareMoveAuditAppendForTests != null)
+                AfterShareMoveAuditAppendForTests(systemId);
+            // A file that cannot be deleted now is found to be in the log, and deleted, by the next Commit.
+            TryDelete(ShareMoveAuditPath(workspaceRoot));
+        }
+    }
+
+    // The identifier at the end of a file move line, or "" for any other action.
+    private static string ShareMoveAuditId(string action)
+    {
+        int marker = action.LastIndexOf(ShareMoveAuditMarker, StringComparison.Ordinal);
+        return marker < 0 ? "" : action.Substring(marker + ShareMoveAuditMarker.Length);
+    }
+
+    // For a Commit whose records are already written: lines that cannot be appended never fail it. Returns the warning,
+    // or null.
+    private string TryAppendWaitingShareMoveAudit(string systemId)
+    {
+        try
+        {
+            AppendWaitingShareMoveAudit(systemId);
+            return null;
+        }
+        catch (Exception error)
+        {
+            return "File move audit lines were not confirmed in the audit log; the next Commit tries again: "
+                + CleanLine(error.Message, 240);
+        }
+    }
+
+    private static string ShareMoveReviewLine(string source, string destination, string action, string reason)
+    {
+        return "COMMIT FILE MOVE REVIEW: "
+            + source
+            + " → "
+            + destination
+            + " ("
+            + action
+            + ") not moved: "
+            + reason
+            + "; records keep "
+            + source;
+    }
+
+    // Kept for each move until the append: when the system is opened again first, or the next Commit applies only some of
+    // them again, each still counts once.
+    private static void AuditAppliedShareMoves(ShareMovePlan plan)
+    {
+        foreach (ShareMoveItem item in plan.Moves)
+            plan.AuditLines.Add(
+                NewShareMoveAuditLine(
+                    ShareMoveAppliedKey + item.MoveId,
+                    item.Uploaded ? ShareMoveRestoredLine : ShareMoveAppliedLine
+                )
+            );
+    }
+
+    // Replaces them by one line with their number. It is kept before it is appended, so its identifier stays the same.
+    private void CountAppliedShareMoves(string workspaceRoot, List<ShareMoveAuditLine> waiting)
+    {
+        int restored = waiting.Count(line => line.Line == ShareMoveRestoredLine),
+            applied = waiting.RemoveAll(line => line.Key.StartsWith(ShareMoveAppliedKey, StringComparison.Ordinal));
+        if (applied == 0)
+            return;
+        waiting.Add(
+            NewShareMoveAuditLine(
+                "moves-applied:" + Guid.NewGuid().ToString("N"),
+                "COMMIT FILE MOVES APPLIED: "
+                    + AuditCount(applied)
+                    + " ("
+                    + AuditCount(restored)
+                    + " restored from the local copy)"
+            )
+        );
+        WriteShareMoveAudit(workspaceRoot, waiting);
+    }
+
+    // The result's counts of what this Commit did. Null when it had no file moves or old copies to handle.
+    private static Dictionary<string, object> ShareMoveResult(ShareMovePlan plan)
+    {
+        if (!plan.Active && plan.Retired == 0 && plan.OldCopies == 0)
+            return null;
+        int retirePending = plan.Moves.Count(item => item.RetireFailed);
+        return new Dictionary<string, object>
+        {
+            { "applied", plan.Moves.Count },
+            { "healed", plan.Moves.Count(item => item.Uploaded) },
+            { "reviewed", plan.Reviews.Count },
+            { "retired", plan.Retired },
+            { "retirePending", retirePending },
+            { "oldCopies", plan.OldCopies + retirePending },
+        };
+    }
+}

@@ -14,7 +14,7 @@ const page = readPageSource(),
 test('publication is skipped only when the records are saved, nothing is unpublished, and no evidence work waits', () => {
   assert.match(
     publish,
-    /const nothingToPublish=status\.dirty===undefined\|\|status\.metadataCurrent===undefined\?status\.noChanges:committedStateHashes\.current\.get\(systemId\)===stateHash&&!status\.dirty&&status\.metadataCurrent&&!status\.evidenceWorkPending&&!status\.pendingFileCount;/
+    /const nothingToPublish=status\.dirty===undefined\|\|status\.metadataCurrent===undefined\?status\.noChanges:committedStateHashes\.current\.get\(systemId\)===stateHash&&!status\.dirty&&status\.metadataCurrent&&!status\.evidenceWorkPending&&!status\.pendingFileCount&&!status\.moveAuditPending;/
   );
   assert.ok(
     publish.indexOf('if(nothingToPublish){') < publish.indexOf("'workspace-publish'"),
@@ -23,7 +23,10 @@ test('publication is skipped only when the records are saved, nothing is unpubli
 });
 
 test('the change indicator and the publication skip agree', () => {
-  assert.match(page, /clean=!databaseChangePending&&!status\.evidenceWorkPending/);
+  assert.match(
+    page,
+    /recordsClean=!databaseChangePending&&!status\.evidenceWorkPending&&!status\.pendingFileCount,clean=recordsClean&&!status\.moveAuditPending;/
+  );
   assert.match(
     page,
     /committedStateHashes\.current\.get\(effectiveSelected\)!==stateHash\|\|status\.dirty\|\|!status\.metadataCurrent/

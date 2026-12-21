@@ -194,6 +194,8 @@ export type WorkspaceStatusResponse = {
   pendingFileCount?: number | undefined;
   /** The SAAR copies among them. */
   pendingSaarCopyCount?: number | undefined;
+  /** True while audit lines of earlier file moves wait in the local copy; the next Commit writes them to the audit log. */
+  moveAuditPending?: boolean | undefined;
   saved: string;
   backup: string;
   dirty?: boolean | undefined;
@@ -213,7 +215,9 @@ export const decodeWorkspaceStatusResponse: RuntimeDecoder<WorkspaceStatusRespon
     pendingFileCount =
       record.pendingFileCount === undefined
         ? 0
-        : numberValue(record.pendingFileCount, context, '$.pendingFileCount', 0, 100000);
+        : numberValue(record.pendingFileCount, context, '$.pendingFileCount', 0, 100000),
+    moveAuditPending =
+      record.moveAuditPending !== undefined && booleanValue(record.moveAuditPending, context, '$.moveAuditPending');
   if (!sha256(stateHash)) throw new Error(`${context} returned an invalid state hash.`);
   if ((pendingEvidenceCount > 0 || interruptedRecovery) && !evidenceWorkPending)
     throw new Error(`${context} returned contradictory evidence work state.`);
@@ -223,10 +227,11 @@ export const decodeWorkspaceStatusResponse: RuntimeDecoder<WorkspaceStatusRespon
       evidenceWorkPending ||
       pendingEvidenceCount > 0 ||
       interruptedRecovery ||
-      pendingFileCount)
+      pendingFileCount ||
+      moveAuditPending)
   )
     throw new Error(`${context} returned a contradictory no changes result.`);
-  if (!noChanges && !databaseChangePending && !evidenceWorkPending && !pendingFileCount)
+  if (!noChanges && !databaseChangePending && !evidenceWorkPending && !pendingFileCount && !moveAuditPending)
     throw new Error(`${context} returned no reason for a pending change.`);
   return {
     noChanges,
@@ -241,6 +246,7 @@ export const decodeWorkspaceStatusResponse: RuntimeDecoder<WorkspaceStatusRespon
       : {
           pendingSaarCopyCount: numberValue(record.pendingSaarCopyCount, context, '$.pendingSaarCopyCount', 0, 100000)
         }),
+    ...(record.moveAuditPending === undefined ? {} : {moveAuditPending}),
     saved: stringValue(record.saved, context, '$.saved', 50),
     backup: stringValue(record.backup, context, '$.backup', 50),
     ...(record.dirty === undefined ? {} : {dirty: booleanValue(record.dirty, context, '$.dirty')}),

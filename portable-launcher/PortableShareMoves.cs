@@ -7,8 +7,9 @@ using System.Linq;
 // The move ledger (local-first PR 8a). Moving a committed Document from P to Q changes only the local evidence map: the
 // entry is rekeyed to Q, P stays in shareSource (and in aliases) until a Commit applies the move, and nothing on the
 // system folder changes. Read routes see the logical state: Q reads the verified local copy, or the system-folder file
-// still at P. This release has no producer and cannot apply moves at Commit, so PublishWorkspace refuses while ledger
-// entries exist (RefuseCommitWithShareLedger) and a Full Rescan is refused while moves wait.
+// still at P. Commit applies the moves (PortableShareMovesCommit.cs, PortableShareMovesStage.cs and
+// PortableShareMovesRetire.cs); in this release moves are queued only by a test hook and by Try Again on a move left for
+// review. A Full Rescan is refused while moves wait.
 internal sealed partial class PortableStorage
 {
     private static readonly string[] ShareMoveActions = { "archive", "relabel", "organize", "rename", "restore-saar" };
@@ -21,6 +22,7 @@ internal sealed partial class PortableStorage
         "shareMoveBucket",
         "shareMoveSha256",
         "shareMoveRecordsNamedSource",
+        "shareMoveReservedFrom",
     };
 
     private static string MapField(Dictionary<string, object> item, string key)
@@ -60,7 +62,8 @@ internal sealed partial class PortableStorage
     {
         return HasPendingShareMove(item)
             || !String.IsNullOrEmpty(MapField(item, "retireSource"))
-            || item.ContainsKey("shareMoveReview");
+            || item.ContainsKey("shareMoveReview")
+            || item.ContainsKey("oldCopies");
     }
 
     // Version 2 while any ledger field is present, so an older launcher refuses the map instead of publishing records
@@ -82,10 +85,14 @@ internal sealed partial class PortableStorage
         {
             if (HasPendingShareMove(item))
                 pending++;
-            if (item.ContainsKey("shareMoveReview"))
-                review++;
-            if (!String.IsNullOrEmpty(MapField(item, "retireSource")))
-                retire++;
+            // The entry's own old copy or review, and each one parked in oldCopies (PortableShareMovesRecords.cs).
+            foreach (Dictionary<string, object> holder in OldCopyHolders(item))
+            {
+                if (holder.ContainsKey("shareMoveReview"))
+                    review++;
+                if (!String.IsNullOrEmpty(MapField(holder, "retireSource")))
+                    retire++;
+            }
         }
     }
 
@@ -189,10 +196,11 @@ internal sealed partial class PortableStorage
                 records.Remove(key);
                 if (SamePath(destination, shareSource))
                 {
-                    if (!IsMoveOnlyEntry(entry))
+                    foreach (string field in ShareMoveFields)
+                        entry.Remove(field);
+                    // A cancelled move-only entry goes, unless it still tracks an old copy.
+                    if (!IsMoveOnlyEntry(entry) || HasShareLedgerFields(entry))
                     {
-                        foreach (string field in ShareMoveFields)
-                            entry.Remove(field);
                         SetAliases(entry, Aliases(entry).Where(alias => !SamePath(alias, shareSource)));
                         entry["destination"] = shareSource;
                         RequireFreeLedgerKey(records, shareSource);
@@ -306,7 +314,7 @@ internal sealed partial class PortableStorage
         return records.Values.Any(item =>
             (HasShareLedgerFields(item) && SamePath(MapField(item, "destination"), relative))
             || (HasPendingShareMove(item) && SamePath(MapField(item, "shareSource"), relative))
-            || SamePath(MapField(item, "retireSource"), relative)
+            || OldCopySources(item).Any(source => SamePath(source, relative))
         );
     }
 
@@ -331,29 +339,6 @@ internal sealed partial class PortableStorage
                     + " waiting file move"
                     + (waiting == 1 ? "" : "s")
                     + " before a Full Rescan."
-            );
-    }
-
-    // Until a release applies the ledger at Commit (PR 8b), Commit refuses while any ledger entry exists.
-    private void RefuseCommitWithShareLedger(string systemId, LocalWorkspaceState state)
-    {
-        if (
-            state != null
-            && state.PendingEvidenceCount >= 0
-            && state.PendingMoveCount == 0
-            && state.MoveReviewCount == 0
-            && state.RetirePendingCount == 0
-        )
-            return;
-        var items = ReadLocalEvidenceMap(systemId).Values;
-        if (items.Any(HasPendingShareMove))
-            throw new InvalidDataException(
-                "File moves are waiting for Commit, but this release cannot apply them yet. Nothing was published."
-            );
-        // Review entries and old copies are not waiting moves, but only a newer release can handle them.
-        if (items.Any(HasShareLedgerFields))
-            throw new InvalidDataException(
-                "File moves left for review or old copies on the system folder need a newer release. Nothing was published."
             );
     }
 

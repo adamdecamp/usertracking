@@ -165,6 +165,9 @@ internal sealed partial class PortableStorage : IDisposable
 
     // When set, FailAfter throws the error this returns for the stage instead of its IOException.
     internal static Func<string, Exception> FailAfterErrorForTests { get; set; }
+
+    // Called at every stage a test can stop at, before that check; a test may stop there by throwing.
+    internal static Action<string> StageReachedForTests { get; set; }
     internal static Action<string> AfterPublicationEvidenceCopyForTests { get; set; }
     internal static Func<string, uint?> ReparseTagOverrideForTests { get; set; }
     internal static byte[] AuditSigningKeyOverrideForTests { get; set; }
@@ -1811,6 +1814,8 @@ internal sealed partial class PortableStorage : IDisposable
         if (!databaseChangePending && evidenceFastPath && PendingCommitFileCount(initialWorkspaceRoot) == 0)
         {
             CompleteLocalWorkspaceReview(workspaceReview);
+            // File move lines an earlier Commit could not append. The background job appends them in S4.
+            string moveAuditWarning = leaseHeld == null ? TryAppendWaitingShareMoveAudit(systemId) : null;
             string unchangedAt =
                 initialState == null || String.IsNullOrWhiteSpace(initialState.SavedAtUtc)
                     ? DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture)
@@ -1834,7 +1839,7 @@ internal sealed partial class PortableStorage : IDisposable
                     { "deferredLocalPdfs", 0 },
                     { "reusedFiles", 0 },
                     { "archivedConflicts", 0 },
-                    { "completionErrors", new string[0] },
+                    { "completionErrors", new[] { moveAuditWarning }.Where(item => item != null).ToArray() },
                     { "manifest", requestedDatabase },
                     {
                         "manifestSha256",
@@ -1843,7 +1848,9 @@ internal sealed partial class PortableStorage : IDisposable
                 }
             );
         }
-        RefuseCommitWithShareLedger(systemId, initialState);
+        // Stops here, before the request is saved locally, when the names of earlier moves are damaged or were found
+        // damaged since the system was last opened (ReadShareMoveNames).
+        ReadShareMoveNames(initialWorkspaceRoot);
         var hashCache = new PublicationHashCache();
         var preparationWarnings = new List<string>();
         var isolatedEvidenceFilenames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -2033,6 +2040,37 @@ internal sealed partial class PortableStorage : IDisposable
             // well as this publication's plan. Local and shared ZIP hashes may
             // differ even when their validated PDF payloads are identical.
             var reconciledNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            // File moves waiting for Commit: plan them, copy each to its new name, and turn a move that cannot be done
+            // into a review item (records and map back at P) before the records hash below is final.
+            bool baseCurrent = String.Equals(
+                currentSharedHash,
+                state.BaseSharedSha256,
+                StringComparison.OrdinalIgnoreCase
+            );
+            ShareMovePlan movePlan = PlanShareMoves(
+                sharedRoot,
+                workspaceRoot,
+                baseCurrent,
+                localEvidence,
+                requestedDatabase,
+                staged,
+                reconciledNames,
+                hashCache
+            );
+            StageShareMoves(
+                movePlan,
+                sharedRoot,
+                workspaceRoot,
+                state.BaseSharedSha256,
+                baseCurrent,
+                localEvidence,
+                requestedDatabase,
+                staged,
+                reconciledNames,
+                hashCache,
+                requireLease
+            );
+            ApplyShareMoveReviews(systemId, movePlan, localEvidence, requestedDatabase, reconciledNames);
             var references = localEvidence
                 .Values.Where(item =>
                     !Convert.ToBoolean(item["pending"], CultureInfo.InvariantCulture)
@@ -2063,7 +2101,7 @@ internal sealed partial class PortableStorage : IDisposable
             requestedStateHash = StateHash(requestedDatabase);
             SaveSystemState(systemId, bytes);
             bool manifestAlreadyCommitted = false;
-            if (!String.Equals(currentSharedHash, state.BaseSharedSha256, StringComparison.OrdinalIgnoreCase))
+            if (!baseCurrent)
             {
                 string currentSharedText = ReadManifest(systemId);
                 Dictionary<string, object> currentSharedDatabase =
@@ -2090,7 +2128,8 @@ internal sealed partial class PortableStorage : IDisposable
                 requestedStateHash,
                 staged,
                 0,
-                saarJournal
+                saarJournal,
+                ShareMoveJournal(movePlan, manifestAlreadyCommitted)
             );
             FailAfter("publication-prepared");
             int copied = 0;
@@ -2135,7 +2174,11 @@ internal sealed partial class PortableStorage : IDisposable
 
             requireLease();
             preparationWarnings.AddRange(
-                RecordPublishedEvidence(sharedRoot, successfulPublications, requestedDatabase)
+                RecordPublishedEvidence(
+                    sharedRoot,
+                    successfulPublications.Concat(ShareMoveReceipts(movePlan, sharedRoot)).ToList(),
+                    requestedDatabase
+                )
             );
             if (publicationFailures.Count > 0)
                 throw PublicationEvidenceFailed(
@@ -2201,10 +2244,12 @@ internal sealed partial class PortableStorage : IDisposable
                 requestedStateHash,
                 staged,
                 copied,
-                saarJournal
+                saarJournal,
+                ShareMoveJournal(movePlan, true)
             );
             FailAfter("publication-manifest-committed");
             CommitFilesResult commitFiles = PublishCommitFiles(sharedRoot, workspaceRoot, commitFileWarnings);
+            RetireShareMoves(movePlan, systemId, sharedRoot, localEvidence, requestedDatabase, requireLease);
             WriteLocalWorkspaceState(
                 workspaceRoot,
                 WithShareMoveCounts(
@@ -2390,6 +2435,10 @@ internal sealed partial class PortableStorage : IDisposable
                 UpdateChangedRecordedEvidenceMarker(workspaceRoot, skips);
             DeletePublicationJournal(workspaceRoot);
             CompleteLocalWorkspaceReview(workspaceReview);
+            // This Commit's file move lines. The background job appends them in S4, next to its COMMIT line.
+            string moveAuditWarning = leaseHeld == null ? TryAppendWaitingShareMoveAudit(systemId) : null;
+            if (moveAuditWarning != null)
+                completionErrors.Add(moveAuditWarning);
             Dictionary<string, object> result = ObjectDictionary(json.DeserializeObject(resultText));
             result["localWorkspace"] = true;
             result["sharedPublished"] = true;
@@ -2411,6 +2460,17 @@ internal sealed partial class PortableStorage : IDisposable
             result["completionErrors"] = completionErrors.ToArray();
             result["workspacePath"] = workspaceRoot;
             result["manifestSha256"] = publishedHash;
+            Dictionary<string, object> moves = ShareMoveResult(movePlan);
+            if (moves != null)
+                result["moves"] = moves;
+            // A re-run whose request still names paths an earlier run turned back is not caught by the check at the top.
+            // An old copy that an earlier Commit left, now removed or given up on, is not something this one published.
+            result["nothingPublished"] =
+                !manifestAlreadyCommitted
+                && String.Equals(currentSharedHash, publishedHash, StringComparison.OrdinalIgnoreCase)
+                && staged.Count + commitFiles.Reports + commitFiles.ErrorReports + publishedSaarCopies == 0
+                && movePlan.Moves.Count == 0
+                && movePlan.AuditLines.All(line => line.Key.StartsWith("old-copy:", StringComparison.Ordinal));
             return json.Serialize(result);
         }
     }
@@ -2831,6 +2891,7 @@ internal sealed partial class PortableStorage : IDisposable
         SaveLocalManifestCache(Root(systemId), json.Serialize(manifestDatabase), manifestSha256, storedMinimum);
         string workspaceRoot = LocalWorkspaceRoot(systemId);
         LocalWorkspaceState workspaceState = ReadLocalWorkspaceState(workspaceRoot);
+        ClearShareMoveNamesStop(workspaceRoot);
         bool workspaceResumed = false,
             workspaceRebased = false;
         if (workspaceState != null && workspaceState.Dirty)
@@ -2855,6 +2916,8 @@ internal sealed partial class PortableStorage : IDisposable
                     json.DeserializeObject(json.Serialize(manifestDatabase))
                 );
                 manifestDatabase = MergeLocalWorkspaceDatabase(baseDatabase, localDatabase, latestSharedDatabase);
+                SettleCommittedMoves(systemId, workspaceState, latestSharedDatabase);
+                ReviewShareMovesAfterRebase(systemId, baseDatabase, latestSharedDatabase, manifestDatabase);
                 WriteLocalWorkspaceBaseDatabase(workspaceRoot, latestSharedDatabase, manifestSha256);
                 WriteLocalWorkspaceDatabase(workspaceRoot, manifestDatabase, manifestSha256, true);
                 workspaceRebased = true;
@@ -2865,6 +2928,7 @@ internal sealed partial class PortableStorage : IDisposable
         }
         else
         {
+            SettleCommittedMoves(systemId, workspaceState, manifestDatabase);
             WriteLocalWorkspaceBaseDatabase(
                 workspaceRoot,
                 ObjectDictionary(json.DeserializeObject(json.Serialize(manifestDatabase))),
@@ -10242,6 +10306,8 @@ internal sealed partial class PortableStorage : IDisposable
 
     private static void FailAfter(string stage)
     {
+        if (StageReachedForTests != null)
+            StageReachedForTests(stage);
         if (String.Equals(FailAfterStageForTests, stage, StringComparison.Ordinal))
         {
             FailAfterStageForTests = null;

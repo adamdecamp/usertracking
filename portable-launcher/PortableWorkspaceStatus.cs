@@ -97,12 +97,19 @@ internal sealed partial class PortableStorage
                 || ChangedRecordedEvidencePending(workspaceRoot);
             // Reports, error reports and SAAR copies that the next Session Commit copies to the system folder.
             int pendingFileCount = PendingCommitFileCount(workspaceRoot);
+            // File move lines not yet in the audit log (PortableShareMovesAudit.cs): the next Commit writes them, also
+            // when nothing else waits.
+            bool moveAuditPending = File.Exists(ShareMoveAuditPath(workspaceRoot));
             return json.Serialize(
                 new Dictionary<string, object>
                 {
                     {
                         "noChanges",
-                        metadataCurrent && !databaseChangePending && !evidenceWorkPending && pendingFileCount == 0
+                        metadataCurrent
+                            && !databaseChangePending
+                            && !evidenceWorkPending
+                            && pendingFileCount == 0
+                            && !moveAuditPending
                     },
                     { "stateHash", requestedStateHash.ToLowerInvariant() },
                     { "databaseChangePending", databaseChangePending },
@@ -113,6 +120,7 @@ internal sealed partial class PortableStorage
                     { "interruptedRecovery", interruptedRecovery },
                     { "evidenceWorkPending", evidenceWorkPending },
                     { "pendingFileCount", pendingFileCount },
+                    { "moveAuditPending", moveAuditPending },
                     { "pendingSaarCopyCount", PendingSaarCopyCount(workspaceRoot) },
                     { "saved", state == null ? "" : state.SavedAtUtc ?? "" },
                     { "backup", state == null ? "" : state.PulledAtUtc ?? "" },
