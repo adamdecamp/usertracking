@@ -13,7 +13,7 @@ using System.Web.Script.Serialization;
 // BG-6 (PortableCommitJobStartup.cs) adds the startup entry, keep awake, the check after a sleep, the sign-out pause and
 // the Offline Files check.
 // The routes, the request gate, the shutdown rules and the tray read it (PortableCommitJobTray.cs). Nothing starts
-// unless PortableStorage.BackgroundCommitEnabled is on, and it is off in this release.
+// unless PortableStorage.BackgroundCommitEnabled is on (PortableCommitJobWorker.cs).
 internal sealed partial class CommitJobRunner
 {
     private static readonly string[] TerminalPhases = { "stopped", "needs-reconciliation", "failed" };

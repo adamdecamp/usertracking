@@ -1,5 +1,7 @@
 import {
+  BackgroundCommitRefusedError,
   CommitInProgressError,
+  commitStartRefusedPrefix,
   PortableRequestTimeoutError,
   PortableRequestUnconfirmedError,
   PortableStorageBusyError,
@@ -263,6 +265,9 @@ export async function portableStorageRequest(options: StorageRequestOptions) {
       if (response.status === 409 && /^Commit in progress/.test(message)) throw new CommitInProgressError(message);
       if (response.status === 403 && /exclusive Full Access lease/i.test(message))
         throw new SessionLeaseLostError(message);
+      // Only commit-start's marked refusal: answered before any job existed (see BackgroundCommitRefusedError).
+      if (stage === 'commit-start' && response.status === 409 && message.startsWith(commitStartRefusedPrefix))
+        throw new BackgroundCommitRefusedError(message.slice(commitStartRefusedPrefix.length));
       throw new Error(message);
     }
     return response;

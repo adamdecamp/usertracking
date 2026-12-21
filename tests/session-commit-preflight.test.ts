@@ -72,7 +72,12 @@ test('Session Commit checks local state before renewing the shared lease or publ
   const statusIndex = publish.indexOf("'workspace-status"),
     noChangeIndex = publish.indexOf('.noChanges'),
     leaseIndex = publish.indexOf('requireActiveLease(h)'),
-    publicationIndex = publish.indexOf("'workspace-publish");
+    // The publication itself: startCommit (background-commit-start.ts) runs commit-start or workspace-publish.
+    publicationIndex = publish.indexOf('startCommit(');
+  assert.match(
+    readSource(new URL('../app/application/background-commit-start.ts', import.meta.url), 'utf8'),
+    /request\('workspace-publish',body\)/
+  );
   assert.ok(statusIndex >= 0, 'Session Commit must request local workspace status.');
   assert.ok(noChangeIndex > statusIndex, 'Session Commit must evaluate the local no-change result.');
   assert.match(

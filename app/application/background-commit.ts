@@ -13,9 +13,10 @@ import type {PublishResponse} from '../infrastructure/portable-contracts.ts';
 
 /**
  * Background Commit (BG-3), the page's side. When the launcher offers it (workspace-status answers backgroundCommit
- * true, which needs the launcher's internal switch, off in this release), Commit Session and Log Off run the queued
+ * true: its switch, the version gate and the Offline Files check allow it), Commit Session and Log Off run the queued
  * moves, POST commit-start with the same {database, csv} request workspace-publish takes, poll commit-status, and on
- * completion reload the local copy from disk. Otherwise they commit in the foreground as before.
+ * completion reload the local copy from disk (background-commit-start.ts). Otherwise, or when the launcher marks
+ * commit-start as refused before any job existed, they commit in the foreground as before.
  */
 
 /** How Commit Session and Log Off use the background path. */
@@ -29,6 +30,11 @@ export type BackgroundCommitRequest = {
   beforeHandOff?: (() => Promise<void>) | undefined;
   /** Runs once the launcher accepted commit-start (202): from here on the job, not this window, holds the Commit. */
   onHandedOff?: (() => void) | undefined;
+  /**
+   * Runs when the launcher marked commit-start as refused, with its reason: no job took the Commit, so it then runs in
+   * the foreground in the same call. Log Off writes its audit line here.
+   */
+  onRefused?: ((reason: string) => Promise<void>) | undefined;
 };
 
 export type CommitStartResponse = {jobId: string; handedOff: boolean};

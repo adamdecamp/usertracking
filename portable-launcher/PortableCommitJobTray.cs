@@ -9,8 +9,8 @@ using System.Windows.Forms;
 // Background Commit, BG-3, in the tray app: the commit-start and commit-status routes, the request gate, the Exit
 // path, the tray tooltip, balloons and menu. CommitJobRunner (PortableCommitJobRunner.cs) runs the job;
 // EvaluateLifecycle counts a pending job as storage work and as an operation (Program.cs). Every part waits on
-// PortableStorage.BackgroundCommitEnabled, which is off in this release: no job can start, so the gate, the tray
-// additions and the Exit question are never reached.
+// PortableStorage.BackgroundCommitEnabled (PortableCommitJobWorker.cs): with it off no job can start, so the gate, the
+// tray additions and the Exit question are never reached.
 internal sealed partial class TrackerContext
 {
     private const string CommitJobExitQuestion =
@@ -89,40 +89,45 @@ internal sealed partial class TrackerContext
     // the {database, csv} request as the job, S1 hands the page's lease to it, and the runner takes over. The page's
     // lease-renew then answers false, which the page reads as handed off. With keep=1 (Commit Session) the job hands
     // the lease back to the page session when it completes; otherwise (Log Off) it releases it.
+    // Refusals answered before any job existed carry the refusal mark (CommitStartConflictException); the page then
+    // commits in the foreground. Any other exception is a plain 400, after which the page cannot know the job state.
     private string StartCommitJob(string systemId, byte[] body, string leaseSession, string target)
     {
         if (!PortableStorage.BackgroundCommitEnabled)
-            throw new InvalidOperationException(LauncherPolicy.BackgroundCommitOffMessage);
+            throw new CommitStartConflictException(LauncherPolicy.CommitStartOffMessage);
         // The version gate (D9), checked again: the page asks only after workspace-status offered background Commit,
         // so this refuses only when the local copy of the records file changed or could not be read in between.
         if (!storage.BackgroundCommitOffered(systemId))
-            throw new InvalidOperationException(LauncherPolicy.BackgroundCommitNotOfferedMessage);
+            throw new CommitStartConflictException(LauncherPolicy.BackgroundCommitNotOfferedMessage);
         // Offline Files (BG-6, PortableCommitJobOfflineFiles.cs): asked here with the folder opened, since workspace-status
         // reads only the last answer. Once refused, workspace-status stops offering background Commit for 10 minutes.
         string offline = storage.OfflineFilesRefusal(systemId, true);
         if (offline != null)
-            throw new InvalidOperationException(
-                "Background Commit is not available for this system: "
-                    + offline
-                    + " Nothing was committed. Commit Session again to commit in the foreground."
+            throw new CommitStartConflictException(
+                LauncherPolicy.CommitStartRefusedPrefix + offline + " R.A.P.T.O.R. commits in the foreground instead."
             );
         PortableStorage.CommitJobLoadResult existing = storage.LoadCommitJob(systemId);
         if (existing.Status == PortableStorage.CommitJobLoadStatus.Unreadable)
-            throw new InvalidDataException(
-                "A saved background Commit on this computer could not be read, so a new one was not started. "
+            throw new CommitStartConflictException(
+                LauncherPolicy.CommitStartRefusedPrefix
+                    + "a saved background Commit on this computer could not be read, so a new one was not started. R.A.P.T.O.R. commits in the foreground instead. "
                     + existing.Reason
             );
+        // A saved job still pending (not driven yet, for example before the startup resume): 409 Commit in progress,
+        // never a refusal, so the page does not publish over it.
         if (
             existing.Status == PortableStorage.CommitJobLoadStatus.Loaded
             && !CommitJobRunner.IsTerminal(existing.Job.Phase)
         )
-            throw new InvalidOperationException(LauncherPolicy.CommitInProgressMessage);
+            throw new CommitStartConflictException(LauncherPolicy.CommitInProgressMessage);
         PortableStorage.CommitJob job = storage.CreateCommitJob(systemId, body);
         if (!storage.HandOffLeaseToCommitJob(systemId, leaseSession, job))
         {
+            // Throws when the new job file cannot be deleted, so the refusal is answered only once no job is left.
             storage.DeleteCommitJob(systemId);
-            throw new InvalidOperationException(
-                "Full Access could not be handed to the background Commit, so it did not start. Your changes are kept in the local copy."
+            throw new CommitStartConflictException(
+                LauncherPolicy.CommitStartRefusedPrefix
+                    + "Full Access could not be handed to it. R.A.P.T.O.R. commits in the foreground instead."
             );
         }
         CommitJobs.Start(
@@ -133,6 +138,43 @@ internal sealed partial class TrackerContext
             OptionalQueryValue(target, "keep") == "1" ? leaseSession : null
         );
         return "{\"accepted\":true,\"handedOff\":true,\"jobId\":\"" + Json(job.JobId) + "\"}";
+    }
+
+    // After a storage request succeeded: its operation receipt (operationId null for none) and the end of its recovery
+    // run. For commit-start the job already holds the lease and runs, so a write that fails here is logged and the
+    // answer stays 202: it must not read as a commit-start that did not happen. Other actions throw as before.
+    private void RecordStorageSuccess(
+        string systemId,
+        string action,
+        string operationId,
+        string requestSha256,
+        string response,
+        string recoveryRunId
+    )
+    {
+        bool started = String.Equals(action, "commit-start", StringComparison.Ordinal);
+        try
+        {
+            if (!String.IsNullOrWhiteSpace(operationId))
+                storage.SaveOperationReceipt(systemId, operationId, action, requestSha256, response);
+        }
+        catch (Exception error)
+        {
+            if (!started)
+                throw;
+            Program.WriteLocalError("Background Commit started; its operation receipt was not saved", error);
+        }
+        try
+        {
+            if (!String.IsNullOrWhiteSpace(recoveryRunId))
+                storage.CompleteRecoveryOperation(systemId, recoveryRunId, action);
+        }
+        catch (Exception error)
+        {
+            if (!started)
+                throw;
+            Program.WriteLocalError("Background Commit started; its recovery record was not completed", error);
+        }
     }
 
     // Adds "Commit status" and "Retry now" to the tray menu (shown only while a job is pending), then resumes a job
@@ -271,4 +313,13 @@ internal sealed partial class TrackerContext
         // The tray is closing.
         catch (InvalidOperationException) { }
     }
+}
+
+// A commit-start answer given before any job state existed: a refusal (its message starts with
+// LauncherPolicy.CommitStartRefusedPrefix) or a saved job still pending (Commit in progress). The storage catch-all in
+// Program.cs answers it 409 with the message as it is; every other commit-start failure stays a plain 400.
+internal sealed class CommitStartConflictException : Exception
+{
+    internal CommitStartConflictException(string message)
+        : base(message) { }
 }

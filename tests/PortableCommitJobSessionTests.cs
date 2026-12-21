@@ -165,7 +165,6 @@ internal static partial class PortableStorageTests
         {
             storage.OfflineFiles = new FakeOfflineFiles();
             PortableStorage.CommitJob job = StartCommitJob(storage, fixture);
-            PortableStorage.BackgroundCommitEnabledForTests = true;
             CommitJobKeepAwake.SetExecutionState = flags =>
             {
                 lock (calls)
@@ -211,13 +210,13 @@ internal static partial class PortableStorageTests
                     !restarted.ResumeAtStartup() && entry.Read() == null,
                     "A start that finds no job deletes the entry left behind."
                 );
-                PortableStorage.BackgroundCommitEnabledForTests = false;
+                PortableStorage.BackgroundCommitDisabledForTests = true;
                 entry.Write();
                 Assert(
                     !restarted.ResumeAtStartup() && entry.Read() == null,
                     "With background Commit switched off, a start deletes the entry too."
                 );
-                PortableStorage.BackgroundCommitEnabledForTests = true;
+                PortableStorage.BackgroundCommitDisabledForTests = false;
                 string jobFile = Path.Combine(
                     storage.LocalWorkspaceFolder(fixture.Shared),
                     PortableStorage.CommitJobFilename
@@ -234,7 +233,7 @@ internal static partial class PortableStorageTests
             finally
             {
                 PortableStorage.BeforeCommitJobPublishForTests = null;
-                PortableStorage.BackgroundCommitEnabledForTests = false;
+                PortableStorage.BackgroundCommitDisabledForTests = false;
                 CommitJobKeepAwake.SetExecutionState = setExecutionState;
             }
         }
@@ -529,7 +528,6 @@ internal static partial class PortableStorageTests
         {
             storage.OfflineFiles = new FakeOfflineFiles();
             PortableStorage.CommitJob job = StartCommitJob(storage, fixture);
-            PortableStorage.BackgroundCommitEnabledForTests = true;
             try
             {
                 CommitJobRunner runner = WaitingRunner(storage, fixture, job, entry);
@@ -572,7 +570,6 @@ internal static partial class PortableStorageTests
             }
             finally
             {
-                PortableStorage.BackgroundCommitEnabledForTests = false;
                 entry.Delete();
             }
         }
@@ -590,7 +587,6 @@ internal static partial class PortableStorageTests
             storage.OfflineFiles = new FakeOfflineFiles();
             PortableStorage.CommitJob job = StartCommitJob(storage, fixture);
             string before = CommitJobManifestHash(fixture);
-            PortableStorage.BackgroundCommitEnabledForTests = true;
             try
             {
                 CommitJobRunner runner = WaitingRunner(storage, fixture, job, entry);
@@ -639,7 +635,6 @@ internal static partial class PortableStorageTests
             }
             finally
             {
-                PortableStorage.BackgroundCommitEnabledForTests = false;
                 entry.Delete();
             }
         }
@@ -676,7 +671,6 @@ internal static partial class PortableStorageTests
         Directory.Delete(link, false);
         CommitJobStartupEntry entry = TestStartupEntry("unc");
         string answer = null;
-        PortableStorage.BackgroundCommitEnabledForTests = true;
         try
         {
             using (var restarted = new PortableStorage("DOMAIN\\" + fixture.SystemId, fixture.Cache))
@@ -762,7 +756,6 @@ internal static partial class PortableStorageTests
         }
         finally
         {
-            PortableStorage.BackgroundCommitEnabledForTests = false;
             entry.Delete();
         }
     }
@@ -787,7 +780,6 @@ internal static partial class PortableStorageTests
             DateTime now = CommitJobClock;
             storage.OfflineFiles = detector;
             storage.OfflineFilesClock = () => now;
-            PortableStorage.BackgroundCommitEnabledForTests = true;
             try
             {
                 Assert(
@@ -865,7 +857,6 @@ internal static partial class PortableStorageTests
             }
             finally
             {
-                PortableStorage.BackgroundCommitEnabledForTests = false;
                 entry.Delete();
             }
         }

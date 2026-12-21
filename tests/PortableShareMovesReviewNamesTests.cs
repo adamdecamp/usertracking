@@ -263,8 +263,6 @@ internal static partial class PortableStorageTests
     // instead of pausing, and a later run neither completes nor publishes the planned name.
     private static void RunShareMoveNamesDamagedJob(string parent)
     {
-        bool enabled = PortableStorage.BackgroundCommitEnabledForTests;
-        PortableStorage.BackgroundCommitEnabledForTests = true;
         try
         {
             MoveFixture fixture = NewMoveFixture(parent, "share-move-names-job");
@@ -308,7 +306,6 @@ internal static partial class PortableStorageTests
         finally
         {
             PortableStorage.FailAfterStageForTests = null;
-            PortableStorage.BackgroundCommitEnabledForTests = enabled;
         }
     }
 }

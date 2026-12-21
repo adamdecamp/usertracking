@@ -169,9 +169,14 @@ test('clean-install folder mapping does not require a pre-existing mapped worksp
     launcher,
     /if \(operationReceiptEnabled && !String\.IsNullOrWhiteSpace\(operationId\) && storage\.TryReplayOperation/
   );
+  // The receipt is saved after success (RecordStorageSuccess, PortableCommitJobTray.cs).
   assert.match(
     launcher,
-    /if \(operationReceiptEnabled && !String\.IsNullOrWhiteSpace\(operationId\)\) storage\.SaveOperationReceipt/
+    /RecordStorageSuccess\(\s*systemId,\s*action,\s*operationReceiptEnabled \? operationId : null,/
+  );
+  assert.match(
+    readSource(new URL('../portable-launcher/PortableCommitJobTray.cs', import.meta.url), 'utf8'),
+    /if \(!String\.IsNullOrWhiteSpace\(operationId\)\) storage\.SaveOperationReceipt\(systemId, operationId, action, requestSha256, response\);/
   );
   assert.match(launcher, /Program\.WriteLocalError\("Windows launcher storage operation "/);
 });
