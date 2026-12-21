@@ -1,0 +1,180 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+// Archive of a committed Document (local-first PR 8c). Outside a Full Rescan run, an Archive request for a file that
+// only the system folder holds queues a move in the ledger (PortableShareMoves.cs) and changes nothing on the system
+// folder; Commit applies it (PortableShareMovesCommit.cs). The single Archive route and the evidence batch both come
+// here, so the Commit requests archive-user, archive-file and archive-deleted-user, Clean Up and Sync archives are
+// all queued, on any computer, with or without a local copy. A Full Rescan run still moves at once until PR 9,
+// because the run lists the system folder again and checks what it finds there.
+internal sealed partial class PortableStorage
+{
+    private const string LegacyHashAuditKey = "legacy-hash:";
+
+    // Null when the local copy holds the file (a pending Document or a local intake file): the local branch archives it.
+    private string QueueCommittedArchive(
+        string systemId,
+        string relative,
+        string requestedFilename,
+        bool allowReworkSource,
+        string requestSha256
+    )
+    {
+        string source = (relative ?? "").Replace('\\', '/'),
+            localRoot;
+        try
+        {
+            if (ResolveLocalEvidencePath(systemId, source, out localRoot) != null)
+                return null;
+        }
+        catch (FileNotFoundException)
+        {
+            // A pending local file that is gone: the local branch reports it as before.
+            return null;
+        }
+        if (IsOrganizationReworkEvidencePath(source) ? !allowReworkSource : ContainsManagedStorageDirectory(source))
+            throw new InvalidDataException(
+                "Only active evidence files can be moved to an organization Archive folder. Collision cleanup may move a verified REWORK-marked file."
+            );
+        var records = ReadLocalEvidenceMap(systemId);
+        Dictionary<string, object> entry;
+        if (!records.TryGetValue(source, out entry))
+            entry = null;
+        else if (
+            entry.ContainsKey("shareMoveReview")
+            && ShareMoveActions.Contains(
+                MapField(ObjectDictionary(entry["shareMoveReview"]), "action") ?? "",
+                StringComparer.Ordinal
+            )
+        )
+            throw new InvalidDataException(
+                "This file has a move left for review. Choose Try Again or Keep Where It Is in the Recovery Center first."
+            );
+        string workspace = LocalWorkspaceRoot(systemId);
+        bool named;
+        string expected = ArchiveExpectedSha256(workspace, entry, source, requestSha256, out named);
+        bool legacy = !IsSha256(expected);
+        if (legacy)
+        {
+            // Old records with no hash, or a file no record names: one counted read of the system folder, never a write.
+            try
+            {
+                expected = FileHashWithRetry(SafeRelativePath(Root(systemId), source), EvidenceLimit);
+            }
+            catch (FileNotFoundException)
+            {
+                string alreadyArchived;
+                if (TryResolveCompletedArchive(systemId, source, requestedFilename, out alreadyArchived))
+                    return json.Serialize(
+                        new Dictionary<string, object> { { "archived", alreadyArchived }, { "alreadyCompleted", true } }
+                    );
+                throw new FileNotFoundException("The selected evidence file no longer exists.");
+            }
+        }
+        ValidateArchiveFromLocalCopy(workspace, entry, expected);
+        string bucket,
+            destination = LocalArchiveDestination(systemId, records, source, requestedFilename, out bucket);
+        var result = new Dictionary<string, object>
+        {
+            { "archived", QueueShareMove(systemId, source, destination, "archive", bucket, expected, named) },
+            { "queued", true },
+        };
+        if (legacy)
+        {
+            KeepLegacyHashLine(workspace, source);
+            result["legacyHash"] = true;
+        }
+        return json.Serialize(result);
+    }
+
+    // The expected hash H, first match wins (design 2.3): the entry's published hash, the working records, the last
+    // committed records, then the hash the request carries. named: the working records name the file now.
+    private string ArchiveExpectedSha256(
+        string workspace,
+        Dictionary<string, object> entry,
+        string source,
+        string requestSha256,
+        out bool named
+    )
+    {
+        named = false;
+        string expected = entry == null ? null : MapField(entry, "publishedSha256");
+        Dictionary<string, object> database = null;
+        try
+        {
+            database = ReadLocalWorkspaceDatabase(workspace);
+        }
+        catch (Exception)
+        {
+            // No readable working records: the next sources decide.
+        }
+        string working = RecordedArtifactSha256(database, source, out named);
+        if (!IsSha256(expected))
+            expected = working;
+        string baseHash;
+        bool baseNamed;
+        if (!IsSha256(expected) && TryReadLocalWorkspaceBaseDatabase(workspace, out database, out baseHash))
+            expected = RecordedArtifactSha256(database, source, out baseNamed);
+        if (!IsSha256(expected))
+            expected = (requestSha256 ?? "").Trim();
+        return expected;
+    }
+
+    private static string RecordedArtifactSha256(Dictionary<string, object> database, string path, out bool named)
+    {
+        named = false;
+        string found = null;
+        if (database == null || !database.ContainsKey("users"))
+            return null;
+        foreach (object user in ObjectArray(database["users"]))
+        foreach (object item in ObjectArray(ObjectDictionary(user)["artifacts"]))
+        {
+            Dictionary<string, object> artifact = ObjectDictionary(item);
+            if (!SamePath((MapField(artifact, "path") ?? "").Replace('\\', '/'), path))
+                continue;
+            named = true;
+            string sha256 = MapField(artifact, "sha256");
+            if (found == null && IsSha256(sha256))
+                found = sha256;
+        }
+        return found;
+    }
+
+    // The archive route refused an invalid file. A local copy with the expected bytes is checked the same way; without
+    // one nothing is read, and Commit's hash check covers the file.
+    private void ValidateArchiveFromLocalCopy(string workspace, Dictionary<string, object> entry, string expected)
+    {
+        if (
+            entry == null
+            || IsMoveOnlyEntry(entry)
+            || MapFlag(entry, "pending")
+            || String.IsNullOrEmpty(MapField(entry, "localPath"))
+        )
+            return;
+        string local = SafeRelativePath(workspace, MapField(entry, "localPath")),
+            error;
+        if (
+            File.Exists(local)
+            && MatchesExpected(local, TryFileHash(local), expected)
+            && !TryValidateEvidenceFile(local, out error)
+        )
+            throw new InvalidDataException(
+                String.IsNullOrWhiteSpace(error) ? "The selected evidence file is invalid." : error
+            );
+    }
+
+    // Kept with the waiting file move lines (PortableShareMovesAudit.cs) and appended at the next Commit, once per file.
+    private void KeepLegacyHashLine(string workspace, string source)
+    {
+        List<ShareMoveAuditLine> stored = ReadShareMoveAudit(workspace);
+        string key = LegacyHashAuditKey + source;
+        if (stored.Any(line => SamePath(line.Key, key)))
+            return;
+        stored.Add(
+            NewShareMoveAuditLine(key, "LEGACY HASH: " + source + " hashed from the system folder to queue archive")
+        );
+        WriteShareMoveAudit(workspace, stored);
+    }
+}

@@ -73,6 +73,8 @@ export type ArchiveCandidate = {
   retentionDisposition?: 'Archive' | 'Superseded' | undefined;
   reason?: string | undefined;
   archiveFilename?: string | undefined;
+  /** The recorded SHA-256, sent so the launcher can queue a committed file's archive without reading it. */
+  sha256?: string | undefined;
   ref: EvidenceHandle;
 };
 export type ZipCandidate = {id: string; filename: string; path: string; ref: EvidenceHandle};

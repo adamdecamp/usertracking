@@ -76,8 +76,18 @@ export function portableActionLabel(action: string) {
   return (value || 'storage request').slice(0, 100);
 }
 
-export function portableArchiveAction(path: string, requestedFilename?: string, allowReworkSource = false) {
-  return `archive?path=${encodeURIComponent(path)}&filename=${encodeURIComponent(requestedFilename ?? '')}&rework=${allowReworkSource ? '1' : '0'}`;
+/**
+ * sha256 is the recorded hash, which lets the launcher queue the archive of a committed file without reading it from
+ * the system folder. fullRescanRun asks for the immediate move a Full Rescan run still makes.
+ */
+export function portableArchiveAction(
+  path: string,
+  requestedFilename?: string,
+  allowReworkSource = false,
+  sha256?: string,
+  fullRescanRun = false
+) {
+  return `archive?path=${encodeURIComponent(path)}&filename=${encodeURIComponent(requestedFilename ?? '')}&rework=${allowReworkSource ? '1' : '0'}${sha256 ? `&sha256=${encodeURIComponent(sha256)}` : ''}${fullRescanRun ? '&fullRescan=1' : ''}`;
 }
 
 export function portableErrorMessage(serverMessage: string, operationId: string) {

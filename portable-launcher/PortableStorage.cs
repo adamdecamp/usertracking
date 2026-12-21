@@ -4714,12 +4714,20 @@ internal sealed partial class PortableStorage : IDisposable
         string systemId,
         string relative,
         string requestedFilename = null,
-        bool allowReworkSource = false
+        bool allowReworkSource = false,
+        string sha256 = null,
+        bool fullRescanRun = false
     )
     {
         lock (RootLock(systemId))
         {
             string waitingMove = ArchiveWaitingShareMove(systemId, relative, requestedFilename);
+            if (waitingMove != null)
+                return waitingMove;
+            // Outside a Full Rescan run, a file on the system folder is archived at Commit (PortableShareMovesArchive.cs).
+            waitingMove = fullRescanRun
+                ? null
+                : QueueCommittedArchive(systemId, relative, requestedFilename, allowReworkSource, sha256);
             if (waitingMove != null)
                 return waitingMove;
             string alreadyArchived,
@@ -4860,7 +4868,11 @@ internal sealed partial class PortableStorage : IDisposable
                 ? Path.GetFileName(normalized)
                 : Path.GetFileName(requestedFilename),
             workspace = LocalWorkspaceRoot(systemId);
-        foreach (Dictionary<string, object> record in ReadLocalEvidenceMap(systemId).Values)
+        // Waiting moves first: their file is still at the old name, so the archive name is not looked for.
+        foreach (
+            Dictionary<string, object> record in ReadLocalEvidenceMap(systemId)
+                .Values.OrderByDescending(HasPendingShareMove)
+        )
         {
             string destination = Convert
                     .ToString(record["destination"], CultureInfo.InvariantCulture)
@@ -4882,6 +4894,11 @@ internal sealed partial class PortableStorage : IDisposable
                 || (!alias && !String.Equals(candidate, requested, StringComparison.OrdinalIgnoreCase))
             )
                 continue;
+            if (HasPendingShareMove(record))
+            {
+                archived = destination;
+                return true;
+            }
             string physical;
             try
             {

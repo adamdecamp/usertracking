@@ -110,7 +110,7 @@ internal static partial class PortableStorageTests
     private static string SweepTarget(MoveFixture fixture, string kind, string source)
     {
         string name = Path.GetFileName(source);
-        return kind == "archive" ? TodayArchive(fixture, source)
+        return kind.StartsWith("archive", StringComparison.Ordinal) ? TodayArchive(fixture, source)
             : kind == "organize" ? "Organizations/GOV/GOV DTA Training/" + name
             : SweepFolder + (kind == "relabel" ? "Relabeled_" : "Renamed_") + name;
     }

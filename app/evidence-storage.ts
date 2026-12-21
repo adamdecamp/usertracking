@@ -629,6 +629,15 @@ export async function browserPermanentSaarArchiveDirectory(root: FileSystemDirec
     path: [location.relativeDirectory, folder].filter(Boolean).join('/')
   };
 }
+let fullRescanRunOpen = false;
+/**
+ * page.tsx opens a Full Rescan run for its scan and for the Clean Up and Apply that follow it. Inside a run the
+ * launcher still archives a system-folder file at once, because the run lists the system folder again; outside a
+ * run it queues the move for the next Commit.
+ */
+export function setFullRescanRun(open: boolean) {
+  fullRescanRunOpen = open;
+}
 export async function archiveEvidence(
   root: StorageRoot,
   candidate: ArchiveCandidate,
@@ -640,7 +649,13 @@ export async function archiveEvidence(
   if (isPortableRoot(root)) {
     const response = await portableRequest(
         root,
-        portableArchiveAction(candidate.path, candidate.archiveFilename, allowReworkSource),
+        portableArchiveAction(
+          candidate.path,
+          candidate.archiveFilename,
+          allowReworkSource,
+          candidate.sha256,
+          fullRescanRunOpen
+        ),
         {method: 'POST', signal}
       ),
       result = await decodeJsonResponse(
@@ -841,9 +856,12 @@ export async function archiveAllUserEvidence(
     errors.push(message);
     (isMissingEvidenceError(error) ? missingErrors : blockingErrors).push(message);
   };
+  // The recorded hashes go with the archive requests, so the launcher reads nothing from the system folder for them.
+  const recordedHashes = new Map<string, string>();
   for (const artifact of user.artifacts) {
     try {
       const located = await artifactEvidenceReference(root, user, artifact);
+      if (artifact.sha256) recordedHashes.set(scanPathKey(located.path), artifact.sha256);
       if (insideArchiveTree(located.path)) {
         if (loadPortableExistence)
           await verifyArchivedEvidenceExists(located.path, loadPortableExistence, portableExistenceChecks);
@@ -880,6 +898,7 @@ export async function archiveAllUserEvidence(
             filename: item.filename,
             path: item.path,
             currentFilename: item.filename,
+            sha256: recordedHashes.get(scanPathKey(item.path)),
             ref: item.ref
           },
           signal
@@ -1963,6 +1982,8 @@ type EvidenceBatchAction = {
   path: string;
   filename?: string;
   rework?: boolean;
+  sha256?: string;
+  fullRescanRun?: boolean;
 };
 /** Sends several Clean Up, Unarchive, or archive actions in one launcher request; every file keeps its own result or error. */
 async function evidenceActionBatch<Value>(
@@ -1995,7 +2016,9 @@ export async function archiveEvidenceBatch(
       action: 'archive',
       path: candidate.path,
       filename: candidate.archiveFilename ?? '',
-      rework: allowReworkSource
+      rework: allowReworkSource,
+      ...(candidate.sha256 ? {sha256: candidate.sha256} : {}),
+      ...(fullRescanRunOpen ? {fullRescanRun: true} : {})
     })),
     evidenceBatchPath('archived', 'Evidence archive'),
     signal
@@ -2062,6 +2085,7 @@ export async function archiveArtifactsBatch(
             filename: artifact.filename,
             path: item.value.path,
             currentFilename: artifact.filename,
+            sha256: artifact.sha256,
             ref: item.value.ref
           }
         }
