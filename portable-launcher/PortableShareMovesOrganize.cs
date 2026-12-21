@@ -4,16 +4,17 @@ using System.IO;
 
 // Organize and Rename (Normalize, clear the REWORK marker) of a committed Document (local-first PR 8e). Outside a
 // Full Rescan run, the organize and normalize routes (a daily-Sync or user-panel call, single or batched) queue a
-// move in the ledger (PortableShareMoves.cs) for a file that only the system folder holds, and change nothing there;
-// Commit applies it (PortableShareMovesCommit.cs). The canonical name is checked against local knowledge only
-// (IsOccupiedLocally): a name the records, the evidence map or the ledger hold is a collision, as the routes report
-// it today; a name taken only on the system folder is found at Commit and left for review, with the records put back
-// to the old path and filename. An organize or rename of a file whose move waits chains onto it
-// (OrganizeWaitingShareMove, RenameWaitingShareMove), so an organize and then a normalize in one Sync leave a single
-// move P to R. A Full Rescan run and files outside Organizations/ (older layouts the ledger does not hold) still move
-// at once until PR 9. A rename that changes only letter case is not queued either: P and R name one file on the
-// system folder, which a ledger move (copy, then remove P) cannot apply, so the route's own branch answers it as
-// before.
+// move in the ledger (PortableShareMoves.cs) for a file that only the system folder holds and that the records name
+// (the working records, or the last committed ones), and change nothing there; Commit applies it
+// (PortableShareMovesCommit.cs). The canonical name is checked against local knowledge only (IsOccupiedLocally): a
+// name the records, the evidence map or the ledger hold is a collision, as the routes report it today; a name taken
+// only on the system folder is found at Commit and left for review, with the records put back to the old path and
+// filename. An organize or rename of a file whose move waits chains onto it (OrganizeWaitingShareMove,
+// RenameWaitingShareMove), so an organize and then a normalize in one Sync leave a single move P to R. A Full Rescan
+// run, files outside Organizations/ (older layouts the ledger does not hold) and system-folder files no record names
+// (the loose PDFs the Document Renamer lists) still move at once until PR 9, as Commit applies a move only while a
+// record names it. A rename that changes only letter case is not queued either: P and R name one file on the system
+// folder, which a ledger move (copy, then remove P) cannot apply, so the route's own branch answers it as before.
 internal sealed partial class PortableStorage
 {
     private const string OrganizeManagedRefusal =
@@ -97,12 +98,14 @@ internal sealed partial class PortableStorage
         string workspace = LocalWorkspaceRoot(systemId);
         bool named;
         string expected = ArchiveExpectedSha256(workspace, entry, source, null, out named);
+        // A file no record names moves at once (see the header): Commit would leave its move for review.
+        if (!named && !LastCommittedRecordsName(workspace, source))
+            return null;
         bool legacy = !IsSha256(expected);
         if (legacy)
             try
             {
-                // Old records with no hash, or a file no record names: one counted read of the system folder, never a
-                // write.
+                // Old records with no hash: one counted read of the system folder, never a write.
                 expected = FileHashWithRetry(SafeRelativePath(Root(systemId), source), EvidenceLimit);
             }
             catch (FileNotFoundException)
@@ -128,6 +131,18 @@ internal sealed partial class PortableStorage
             result["legacyHash"] = true;
         }
         return json.Serialize(result);
+    }
+
+    // The last committed records still name a file the working records dropped since: the published records point at
+    // it on the system folder, so its move is queued too and Read-Only never meets a recorded path with no file.
+    private bool LastCommittedRecordsName(string workspace, string source)
+    {
+        Dictionary<string, object> database;
+        string baseHash;
+        bool named = false;
+        if (TryReadLocalWorkspaceBaseDatabase(workspace, out database, out baseHash))
+            RecordedArtifactSha256(database, source, out named);
+        return named;
     }
 
     // Rename of a file whose move waits for Commit (a normalize after an organize in one Sync, a rename after a

@@ -5984,7 +5984,7 @@ internal sealed partial class PortableStorage : IDisposable
             string waitingMove = OrganizeWaitingShareMove(systemId, relative, folder);
             if (waitingMove != null)
                 return waitingMove;
-            // Outside a Full Rescan run, a file on the system folder is organized at Commit
+            // Outside a Full Rescan run, a system-folder file the records name is organized at Commit
             // (PortableShareMovesOrganize.cs).
             waitingMove = fullRescanRun ? null : QueueCommittedOrganize(systemId, relative, folder);
             if (waitingMove != null)
@@ -6109,7 +6109,7 @@ internal sealed partial class PortableStorage : IDisposable
             string waitingMove = RenameWaitingShareMove(systemId, relative, filename);
             if (waitingMove != null)
                 return waitingMove;
-            // Outside a Full Rescan run, a file on the system folder is renamed at Commit
+            // Outside a Full Rescan run, a system-folder file the records name is renamed at Commit
             // (PortableShareMovesOrganize.cs).
             waitingMove = fullRescanRun ? null : QueueCommittedRename(systemId, relative, filename);
             if (waitingMove != null)

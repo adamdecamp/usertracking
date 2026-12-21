@@ -25,6 +25,12 @@ const evidence = read('../app/evidence-storage.ts'),
   batches = read('../portable-launcher/PortableBatchMoves.cs'),
   storage = read('../portable-launcher/PortableStorage.cs');
 
+test('the launcher queues an organize or rename only for a file the records name', () => {
+  const organize = read('../portable-launcher/PortableShareMovesOrganize.cs');
+  assert.match(organize, /if \(!named && !LastCommittedRecordsName\(workspace, source\)\)\s+return null;/);
+  assert.match(organize, /system-folder files no record names/);
+});
+
 test('the organize and normalize requests mark a Full Rescan run only inside one', () => {
   const organize = new URLSearchParams(
       portableOrganizeAction('Organizations/GOV/a b.pdf.zip', 'DTA Training').split('?')[1]
@@ -221,6 +227,8 @@ test('a cancelled waiting move is decoded and its audit wording claims no move a
   );
 });
 
+// The launcher queues a rename only for a PDF the records name (a loose PDF no record names is renamed at once), so a
+// queued rename the records cannot follow is one of a PDF the working records dropped since the last Commit.
 test('the Document Renamer keeps only queued renames the records follow, and undoes the rest', async () => {
   const users = [
       {id: 'u1', systemId: 's1', artifacts: [{kind: 'cyber', path: 'G/rec.pdf', filename: 'rec.pdf'}]},
@@ -257,7 +265,11 @@ test('the Document Renamer keeps only queued renames the records follow, and und
   assert.deepEqual(undone, ['G/loose2.pdf']);
   assert.equal(settled.dropped.length, 1);
   assert.match(settled.dropped[0]!.audit, /^ERROR: Document Renamer did not rename G\/loose\.pdf\./);
-  assert.match(settled.dropped[0]!.audit, /no record names this PDF.*keeps its name/);
+  assert.match(
+    settled.dropped[0]!.audit,
+    /the records no longer name this PDF, so Commit Session could not apply the rename; the PDF keeps its name/
+  );
+  assert.doesNotMatch(settled.dropped[0]!.audit, /no record names/);
   assert.doesNotMatch(settled.dropped[0]!.audit, /renamed to/);
 
   // The records could not be saved: every queued rename, a cancel too, is undone and reported, none is kept.

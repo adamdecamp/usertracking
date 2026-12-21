@@ -3,10 +3,12 @@ import {errorAuditAction, errorDetail} from '../error-utils.ts';
 import {atCommitCheck, atCommitSuffix, retargetArtifactPaths, retargetInSystem} from './move-review.ts';
 
 /**
- * The Document Renamer's renames of committed PDFs that the launcher left for the next Commit (queued). Commit applies
- * such a rename only while a record names the new path, so a rename is kept only once the records follow it. A rename
- * of a PDF no record names, or one whose records could not be saved, is undone at once (renamed back on the launcher),
- * so the PDF keeps its name and no audit line or message says it was renamed.
+ * The Document Renamer's renames of committed PDFs that the launcher left for the next Commit (queued). The launcher
+ * queues a rename only for a PDF the records name; a loose PDF no record names is renamed at once and never comes here.
+ * Commit applies a queued rename only while a record names the new path, so it is kept only once the records follow
+ * it. One whose records could not be saved, or one of a PDF the records no longer name (dropped since the last Commit,
+ * whose records on the system folder still name it), is undone at once (renamed back on the launcher), so the PDF keeps
+ * its name and no audit line or message says it was renamed.
  */
 export type QueuedRename = {from: string; to: string; cancelled?: boolean | undefined};
 
@@ -43,7 +45,8 @@ export type QueuedRenameOutcome<T extends QueuedRename> = {
 
 /**
  * Points the records at the queued renames, then undoes each rename they could not follow. A cancelled waiting move
- * (back to the name the system folder still holds) that no record names is kept: nothing waits for it at Commit.
+ * (back to the name the system folder still holds) is kept once the records are saved, named or not: nothing waits
+ * for it at Commit, and undoing it would queue the move again.
  */
 export async function settleQueuedRenames<T extends QueuedRename>(
   moves: readonly T[],
@@ -68,7 +71,7 @@ export async function settleQueuedRenames<T extends QueuedRename>(
     }
     const reason =
       recordsError === undefined
-        ? 'no record names this PDF, so Commit Session could not apply the rename'
+        ? 'the records no longer name this PDF, so Commit Session could not apply the rename'
         : `the records could not be pointed at the new name (${recordsError})`;
     try {
       await undo(move);

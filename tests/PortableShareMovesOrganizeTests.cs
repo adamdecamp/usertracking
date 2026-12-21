@@ -306,9 +306,9 @@ internal static partial class PortableStorageTests
     }
 
     // Renames in the same folder after a Commit: each is queued from the committed name and applied by the next Commit.
-    // A REWORK-marked file on the system folder that no record names yet has its marker cleared the same way, with its
-    // hash read once (LEGACY HASH). A change of letter case only is not queued: the route's own branch answers it (a
-    // collision with the file itself).
+    // A REWORK-marked file on the system folder that an older record names with no hash has its marker cleared the same
+    // way, with its hash read once (LEGACY HASH). A change of letter case only is not queued: the route's own branch
+    // answers it (a collision with the file itself).
     private static void RunShareMoveOrganizeSameFolder(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-organize-rename");
@@ -322,6 +322,16 @@ internal static partial class PortableStorageTests
                 cleared = OrganizeCyber + OrganizeName("Fixed");
             byte[] bytes = File.ReadAllBytes(SharePath(fixture, source)),
                 markedBytes = AddSharedFile(fixture, marked, "rework cleared");
+            // An older record names the REWORK-marked file with no hash (saved locally, not yet committed).
+            var recordedMarked = new Dictionary<string, object>
+            {
+                { "kind", "DoD Cyber Cert" },
+                { "filename", Path.GetFileName(marked) },
+                { "path", marked },
+            };
+            fixture.Artifacts.Add(recordedMarked);
+            fixture.Storage.SaveSystemState(fixture.SystemId, MoveRequest(fixture));
+            fixture.Revision--;
             Dictionary<string, object> one = null,
                 clear = null;
             string[] touches = Touches(
@@ -337,6 +347,7 @@ internal static partial class PortableStorageTests
                     && (string)one["renamed"] == first
                     && Equals(one["queued"], true)
                     && (string)clear["renamed"] == cleared
+                    && Equals(clear["queued"], true)
                     && Equals(clear["legacyHash"], true)
                     && File.Exists(SharePath(fixture, source))
                     && File.Exists(SharePath(fixture, marked)),
@@ -346,14 +357,8 @@ internal static partial class PortableStorageTests
                     + Json.Serialize(new object[] { one, clear })
             );
             PointArtifact(artifact, first);
-            var recordedMarked = new Dictionary<string, object>
-            {
-                { "kind", "DoD Cyber Cert" },
-                { "filename", Path.GetFileName(cleared) },
-                { "path", cleared },
-                { "sha256", Sha256(markedBytes) },
-            };
-            fixture.Artifacts.Add(recordedMarked);
+            PointArtifact(recordedMarked, cleared);
+            recordedMarked["sha256"] = Sha256(markedBytes);
             Dictionary<string, object> result = Publish(fixture);
             Assert(
                 MoveCount(result, "applied") == 2
@@ -388,8 +393,8 @@ internal static partial class PortableStorageTests
                     && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
                 "A change of letter case only is not queued: " + Json.Serialize(caseOnly)
             );
-            // The same for a system-folder file no record names, which no local check finds: the case-only guard
-            // alone keeps it out of the ledger.
+            // The same for a system-folder file no record names, which the route's own branch handles at once (the
+            // guard itself is reached without a local check in RunShareMoveOrganizeLastCommitted).
             string loose = OrganizeCyber + OrganizeName("Loose");
             AddSharedFile(fixture, loose, "case only");
             Dictionary<string, object> looseCase = Rename(fixture, loose, OrganizeName("LOOSE"));

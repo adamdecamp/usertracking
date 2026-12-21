@@ -7,8 +7,8 @@ using System.Text;
 // More cases of Organize and Rename through the move ledger (local-first PR 8e, PortableShareMovesOrganize.cs): a
 // rename chained onto a relabel into a new organization, the queue branch's own refusals (an archived file, an invalid
 // local copy), an old name (alias) with a live system-folder file, a rename of a waiting move onto a name another
-// Document holds, and an unrecorded file renamed with no record naming it at Commit. The fixture is in
-// PortableShareMovesCommitTests.cs; all names and files are synthetic.
+// Document holds, files no record names (moved at once), and a file only the last committed records name (queued, with
+// the case-only guard). The fixture is in PortableShareMovesCommitTests.cs; all names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     internal static void RunShareMoveOrganizeCases(string parent)
@@ -18,6 +18,7 @@ internal static partial class PortableStorageTests
         RunShareMoveOrganizeAlias(parent);
         RunShareMoveOrganizeWaitingCollision(parent);
         RunShareMoveOrganizeUnrecorded(parent);
+        RunShareMoveOrganizeLastCommitted(parent);
     }
 
     private const string OrganizeAgreement = "Organizations/GOV/GOV User Agreement/";
@@ -120,8 +121,8 @@ internal static partial class PortableStorageTests
     }
 
     // An organize P to Q then a normalize Q to R in one session leave Q as an alias of the committed entry R. Once
-    // another computer has moved the file back to Q, an organize through Q moves the file at Q, not the map's R, which
-    // is gone.
+    // another computer has moved the file back to Q and the records name Q, an organize through Q moves the file at Q,
+    // not the map's R, which is gone.
     private static void RunShareMoveOrganizeAlias(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-organize-alias");
@@ -147,7 +148,11 @@ internal static partial class PortableStorageTests
                     + " "
                     + Json.Serialize(applied)
             );
+            // The other computer's records, pulled here, name Q again (only files the records name are queued).
             File.Move(SharePath(fixture, renamed), SharePath(fixture, organized));
+            PointArtifact(artifact, organized);
+            fixture.Storage.SaveSystemState(fixture.SystemId, MoveRequest(fixture));
+            fixture.Revision--;
             Dictionary<string, object> again = Decode(
                 fixture.Storage.OrganizeEvidence(fixture.SystemId, organized, "User Agreement")
             );
@@ -187,34 +192,119 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // A REWORK-marked file on the system folder that no record names has its marker cleared at Commit only if a record
-    // then names the new name: otherwise the move is left for review, and the review says the records did not name
-    // the file when the move was queued (not that they no longer name it).
+    // System-folder files no record names (the loose PDFs the Document Renamer lists) still move at once outside a Full
+    // Rescan run, as before PR 8e, until PR 9: Commit applies a move only while a record names it. A rename (single and
+    // batched, as Sync sends it), a REWORK marker cleared and an organize each move the file now, with nothing queued
+    // and nothing left for the next Commit.
     private static void RunShareMoveOrganizeUnrecorded(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-organize-unrecorded");
         using (fixture.Storage)
         {
             CommitDocument(fixture, "Recorded");
-            string marked = OrganizeCyber + "REWORK_" + OrganizeName("Loose"),
-                cleared = OrganizeCyber + OrganizeName("Loose");
-            byte[] bytes = AddSharedFile(fixture, marked, "unrecorded rework");
-            Dictionary<string, object> clear = Rename(fixture, marked, OrganizeName("Loose"));
-            Dictionary<string, object> result = Publish(fixture);
-            Dictionary<string, object> review = ReviewOf(fixture, marked);
+            string loose = OrganizeCyber + OrganizeName("Loose"),
+                renamed = OrganizeCyber + OrganizeName("LooseRenamed"),
+                batched = OrganizeCyber + OrganizeName("LooseBatched"),
+                marked = OrganizeCyber + "REWORK_" + OrganizeName("Marked"),
+                cleared = OrganizeCyber + OrganizeName("Marked"),
+                sorting = OrganizeCyber + OrganizeName("Sorting"),
+                organized = OrganizeTraining + OrganizeName("Sorting");
+            byte[] looseBytes = AddSharedFile(fixture, loose, "unrecorded loose"),
+                markedBytes = AddSharedFile(fixture, marked, "unrecorded rework"),
+                sortingBytes = AddSharedFile(fixture, sorting, "unrecorded organize");
+            Dictionary<string, object> rename = Rename(fixture, loose, OrganizeName("LooseRenamed")),
+                batch = NormalizeBatchItem(fixture, renamed, OrganizeName("LooseBatched")),
+                clear = Rename(fixture, marked, OrganizeName("Marked")),
+                organize = Decode(fixture.Storage.OrganizeEvidence(fixture.SystemId, sorting, "DTA Training"));
+            Dictionary<string, object>[] answers = { rename, batch, clear, organize };
             Assert(
-                Equals(clear["queued"], true)
+                (string)rename["renamed"] == renamed
+                    && (string)batch["renamed"] == batched
                     && (string)clear["renamed"] == cleared
-                    && MoveCount(result, "reviewed") == 1
-                    && review != null
-                    && (string)review["reason"] == "no record names this file"
-                    && Equals(review["recordsNamedSource"], false)
-                    && File.ReadAllBytes(SharePath(fixture, marked)).SequenceEqual(bytes)
-                    && !File.Exists(SharePath(fixture, cleared)),
-                "An unrecorded file renamed with no record naming it is left for review: "
-                    + MoveLines(result)
+                    && (string)organize["organized"] == organized
+                    && answers.All(answer => !answer.ContainsKey("queued") && !answer.ContainsKey("collision"))
+                    && File.ReadAllBytes(SharePath(fixture, batched)).SequenceEqual(looseBytes)
+                    && !File.Exists(SharePath(fixture, loose))
+                    && !File.Exists(SharePath(fixture, renamed))
+                    && File.ReadAllBytes(SharePath(fixture, cleared)).SequenceEqual(markedBytes)
+                    && !File.Exists(SharePath(fixture, marked))
+                    && File.ReadAllBytes(SharePath(fixture, organized)).SequenceEqual(sortingBytes)
+                    && !File.Exists(SharePath(fixture, sorting))
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
+                "Files no record names move at once with nothing queued: " + Json.Serialize(answers)
+            );
+            Dictionary<string, object> result = Publish(fixture);
+            Assert(
+                MoveCount(result, "applied") == 0
+                    && MoveCount(result, "reviewed") == 0
+                    && File.Exists(SharePath(fixture, batched))
+                    && File.Exists(SharePath(fixture, cleared))
+                    && File.Exists(SharePath(fixture, organized)),
+                "The next Commit has no move of a file no record names: " + MoveLines(result)
+            );
+        }
+    }
+
+    // A file the working records dropped since the last Commit is still named by the records on the system folder, so
+    // its rename is queued (Read-Only never meets a recorded path with no file), on a computer with no local copy and
+    // an empty map. There no local check finds a change of letter case only of such a file: the case-only guard alone
+    // keeps it out of the ledger, and the route's own branch answers it (a collision with the file itself).
+    private static void RunShareMoveOrganizeLastCommitted(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(Path.Combine(parent, "share-move-organize-last-committed"), "system-1");
+        PortableStorage first = fixture.Storage;
+        Dictionary<string, object> dropped = CommitDocument(fixture, "Dropped"),
+            cased = CommitDocument(fixture, "Cased");
+        first.ReleaseLease(fixture.SystemId, fixture.SystemId + "-session");
+        first.Dispose();
+        using (
+            var other = new PortableStorage(
+                "DOMAIN\\other",
+                Path.Combine(Path.GetDirectoryName(fixture.Shared), "other", "mappings.json")
+            )
+        )
+        {
+            Assert(
+                other.MapForFullSession(fixture.SystemId, fixture.Shared, "other-session"),
+                "The second computer takes Full Access."
+            );
+            fixture.Storage = other;
+            other.VerifyLatest(fixture.SystemId, "system-1");
+            // The page drops both from the working records; the last committed records still name them.
+            fixture.Artifacts.Clear();
+            other.SaveSystemState(fixture.SystemId, MoveRequest(fixture));
+            fixture.Revision--;
+            string source = (string)dropped["path"],
+                target = OrganizeCyber + OrganizeName("Dropped2"),
+                casedSource = (string)cased["path"];
+            Dictionary<string, object> queued = null;
+            string[] touches = Touches(
+                () => queued = Rename(fixture, source, OrganizeName("Dropped2")),
+                fixture.Shared
+            );
+            Dictionary<string, object> caseOnly = Rename(
+                fixture,
+                casedSource,
+                Path.GetFileName(casedSource).ToUpperInvariant()
+            );
+            var map = MoveLedgerMap(other, fixture.SystemId);
+            Assert(
+                ShareWrites(touches).Length == 0
+                    && Equals(queued["queued"], true)
+                    && (string)queued["renamed"] == target
+                    && (string)map[target]["shareSource"] == source
+                    && Equals(map[target]["shareMoveRecordsNamedSource"], false)
+                    && (string)map[target]["shareMoveSha256"] == (string)dropped["sha256"]
+                    && File.Exists(SharePath(fixture, source))
+                    && Equals(caseOnly["collision"], true)
+                    && (string)caseOnly["renamed"] == casedSource
+                    && !caseOnly.ContainsKey("queued")
+                    && File.Exists(SharePath(fixture, casedSource))
+                    && LedgerCount(map) == 1,
+                "A file only the last committed records name is queued; a case-only rename of it is not: "
+                    + String.Join(", ", touches)
                     + " "
-                    + Json.Serialize(review)
+                    + Json.Serialize(new object[] { queued, caseOnly })
             );
         }
     }
