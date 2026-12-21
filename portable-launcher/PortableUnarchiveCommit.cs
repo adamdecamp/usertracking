@@ -15,9 +15,15 @@ internal sealed partial class PortableStorage
     // Where the ZIP is once this Commit's records file is written: the entry that holds it now, found by the ZIP's name
     // (its key, a waiting move's old name, an alias, an archive name given up for _N, or the name of a move left for
     // review), preferring one with the ZIP's or the PDF's SHA-256; else, when the ZIP's move waited at Unarchive and was
-    // cancelled, the entry back at its old name with those hashes; else the same name. A Document that only has the same
-    // bytes is never taken for the ZIP: a ZIP no record names stays where it is.
-    private static string FinalUnarchiveZip(Dictionary<string, Dictionary<string, object>> records, UnarchivedPdf item)
+    // cancelled, the entry back at its old name with those hashes; else, only when the system folder no longer holds the
+    // ZIP's bytes at its name (a resumed Commit that gave the name up for _N, after the move fields are gone), an entry
+    // with those hashes; else the same name. So a ZIP no record names, still where it was, is never taken for a
+    // Document that only has the same bytes.
+    private static string FinalUnarchiveZip(
+        string sharedRoot,
+        Dictionary<string, Dictionary<string, object>> records,
+        UnarchivedPdf item
+    )
     {
         Func<Dictionary<string, object>, bool> sameHash = entry =>
             new[] { "sha256", "publishedSha256", "pdfSha256", "shareMoveSha256" }
@@ -47,6 +53,12 @@ internal sealed partial class PortableStorage
                         zip(entry) && SamePath(MapField(entry, "destination"), item.From) && sameHash(entry)
                     )
             );
+        if (found == null)
+        {
+            string path = SafeRelativePath(sharedRoot, item.Zip);
+            if (!ShareFileExists(sharedRoot, path) || !SamePath(ShareHash(path), item.ZipSha256))
+                found = records.Values.FirstOrDefault(entry => zip(entry) && sameHash(entry));
+        }
         return found == null ? item.Zip : MapField(found, "destination");
     }
 
@@ -105,7 +117,7 @@ internal sealed partial class PortableStorage
                         TryDelete(sidecar);
                     continue;
                 }
-                zip = FinalUnarchiveZip(records, item);
+                zip = FinalUnarchiveZip(sharedRoot, records, item);
                 if (!SamePath(zip, item.Zip))
                 {
                     // The ZIP's final name is kept, so a later Commit finds it after the move fields are gone.
