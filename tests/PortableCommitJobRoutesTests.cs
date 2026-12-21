@@ -164,7 +164,7 @@ internal static partial class PortableStorageTests
             storage.PublishWorkspace("e2e-system", Encoding.UTF8.GetBytes(CommitJobBody("first@example.test")));
 
             // Switched off: the routes refuse and workspace-status offers no background Commit.
-            PortableStorage.BackgroundCommitEnabledForTests = false;
+            PortableStorage.BackgroundCommitDisabledForTests = true;
             string offStart = send(
                     "POST",
                     "commit-start?session=e2e-session",
@@ -187,7 +187,7 @@ internal static partial class PortableStorageTests
                     + offStart
             );
 
-            PortableStorage.BackgroundCommitEnabledForTests = true;
+            PortableStorage.BackgroundCommitDisabledForTests = false;
             PortableStorage.BeforeCommitJobPublishForTests = system =>
             {
                 reached.Set();
@@ -383,7 +383,7 @@ internal static partial class PortableStorageTests
         }
         finally
         {
-            PortableStorage.BackgroundCommitEnabledForTests = false;
+            PortableStorage.BackgroundCommitDisabledForTests = false;
             PortableStorage.BeforeCommitJobPublishForTests = null;
             release.Set();
             if (!contextStopped)

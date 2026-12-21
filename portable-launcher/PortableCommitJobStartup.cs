@@ -54,7 +54,7 @@ internal sealed partial class CommitJobRunner
     // job ended), and retried on the marker timer while that fails. When no job is pending, a startup entry left by an
     // earlier job is deleted, unless a local copy or job file could not be read (it may hold a pending job). This runs
     // on a worker thread (PortableCommitJobTray.cs), so the system folder is never touched on the UI thread. With
-    // background Commit switched off no job can run, so a startup entry left by an earlier release is deleted.
+    // background Commit switched off (PortableCommitJobWorker.cs) no job can run, so any startup entry is deleted.
     internal bool ResumeAtStartup()
     {
         if (!PortableStorage.BackgroundCommitEnabled)

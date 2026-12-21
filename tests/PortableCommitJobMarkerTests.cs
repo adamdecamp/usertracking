@@ -86,105 +86,113 @@ internal static partial class PortableStorageTests
     {
         PortableStorage storage;
         CommitJobFixture fixture = NewCommitJobFixture(parent, "commit-job-marker-refusal", out storage);
-        using (storage)
+        PortableStorage.BackgroundCommitDisabledForTests = true;
+        try
         {
-            PortableStorage.CommitJob job = PausedCommitJobWithMarker(storage, fixture);
-            Assert(!PortableStorage.BackgroundCommitEnabled, "The lease check runs with the switch off.");
-            string lockPath = Path.Combine(fixture.Shared, "tracker-exclusive-session.lock");
-            byte[] lockBefore = File.ReadAllBytes(lockPath);
-            long generation = Convert.ToInt64(CommitJobFence(fixture)["generation"]);
-            using (var mapping = new PortableStorage("DOMAIN\\mapper", Path.Combine(parent, "marker-mapper", "m.json")))
+            using (storage)
             {
-                Assert(
-                    !mapping.MapForFullSession(fixture.SystemId, fixture.Shared, "mapper-session")
-                        && mapping.FullAccessRefusalText(fixture.SystemId).Contains(job.Actor + " on ")
-                        && mapping.FullAccessRefusalText(fixture.SystemId).Contains("has a Commit in progress"),
-                    "Choosing the folder for Full Access is refused with the pending Commit named."
-                );
-            }
-            using (PortableStorage other = OtherOperator(parent, fixture, "operator-b"))
-            {
-                PortableStorage.PendingPublicationMarker marker;
-                Assert(
-                    other.TryAcquireLease(fixture.SystemId, "operator-b-session", null, out marker)
-                        == PortableStorage.LeaseAcquireOutcome.RefusedPendingPublication
-                        && marker.Readable
-                        && marker.JobId == job.JobId
-                        && marker.Actor == job.Actor,
-                    "B is refused while A's marker is fresh."
-                );
-                var answer =
-                    (Dictionary<string, object>)
-                        Json.DeserializeObject(
-                            other.LeaseAcquireJson(fixture.SystemId, "operator-b-session", null, null)
-                        );
-                var pending = (Dictionary<string, object>)answer["pendingPublication"];
-                Assert(
-                    Equals(answer["acquired"], false)
-                        && Convert.ToString(pending["actor"]) == job.Actor
-                        && Convert.ToString(pending["computer"]) == Environment.MachineName
-                        && Convert.ToInt64(pending["heartbeatAgeSeconds"]) >= 0
-                        && Equals(pending["stale"], false),
-                    "lease-acquire tells the page who is publishing, from where and how long ago. "
-                        + Json.Serialize(answer)
-                );
-                Assert(
-                    File.ReadAllBytes(lockPath).SequenceEqual(lockBefore)
-                        && Convert.ToInt64(CommitJobFence(fixture)["generation"]) == generation
-                        && !other.HoldsLease(fixture.SystemId, "operator-b-session"),
-                    "A refused acquire writes neither the lock file nor the fence."
-                );
-                var status =
-                    (Dictionary<string, object>)Json.DeserializeObject(other.PendingPublicationJson(fixture.SystemId));
-                Assert(
-                    Convert.ToString(status["state"]) == "present"
-                        && Convert.ToString(((Dictionary<string, object>)status["pendingPublication"])["jobId"])
-                            == job.JobId,
-                    "The Read-Only banner reads the marker."
-                );
-
-                // The race the ordering closes: no marker when B starts, one written before B's read.
-                File.Delete(PendingPublicationFile(fixture));
-                byte[] foreign = File.ReadAllBytes(lockPath);
-                PortableStorage.AfterLeaseLockOpenedForTests = system =>
-                    File.WriteAllText(
-                        PendingPublicationFile(fixture),
-                        Json.Serialize(
-                            new Dictionary<string, object>
-                            {
-                                { "version", 1 },
-                                { "actor", "DOMAIN\\operator-c" },
-                                { "computer", "WORKSTATION-03" },
-                                { "jobId", "cccccccccccccccccccccccccccccccc" },
-                                { "fenceGeneration", 99 },
-                                { "startedUtc", DateTime.UtcNow.ToString("o") },
-                                { "heartbeatUtc", DateTime.UtcNow.ToString("o") },
-                                { "phase", "publishing" },
-                            }
-                        )
-                    );
-                try
+                PortableStorage.CommitJob job = PausedCommitJobWithMarker(storage, fixture);
+                Assert(!PortableStorage.BackgroundCommitEnabled, "The lease check runs with the switch off.");
+                string lockPath = Path.Combine(fixture.Shared, "tracker-exclusive-session.lock");
+                byte[] lockBefore = File.ReadAllBytes(lockPath);
+                long generation = Convert.ToInt64(CommitJobFence(fixture)["generation"]);
+                using (var mapping = new PortableStorage("DOMAIN\\mapper", Path.Combine(parent, "marker-mapper", "m.json")))
                 {
+                    Assert(
+                        !mapping.MapForFullSession(fixture.SystemId, fixture.Shared, "mapper-session")
+                            && mapping.FullAccessRefusalText(fixture.SystemId).Contains(job.Actor + " on ")
+                            && mapping.FullAccessRefusalText(fixture.SystemId).Contains("has a Commit in progress"),
+                        "Choosing the folder for Full Access is refused with the pending Commit named."
+                    );
+                }
+                using (PortableStorage other = OtherOperator(parent, fixture, "operator-b"))
+                {
+                    PortableStorage.PendingPublicationMarker marker;
                     Assert(
                         other.TryAcquireLease(fixture.SystemId, "operator-b-session", null, out marker)
                             == PortableStorage.LeaseAcquireOutcome.RefusedPendingPublication
-                            && marker.Actor == "DOMAIN\\operator-c"
-                            && File.ReadAllBytes(lockPath).SequenceEqual(foreign),
-                        "A marker written after B opened the lock file, before B read it, refuses B."
+                            && marker.Readable
+                            && marker.JobId == job.JobId
+                            && marker.Actor == job.Actor,
+                        "B is refused while A's marker is fresh."
                     );
+                    var answer =
+                        (Dictionary<string, object>)
+                            Json.DeserializeObject(
+                                other.LeaseAcquireJson(fixture.SystemId, "operator-b-session", null, null)
+                            );
+                    var pending = (Dictionary<string, object>)answer["pendingPublication"];
+                    Assert(
+                        Equals(answer["acquired"], false)
+                            && Convert.ToString(pending["actor"]) == job.Actor
+                            && Convert.ToString(pending["computer"]) == Environment.MachineName
+                            && Convert.ToInt64(pending["heartbeatAgeSeconds"]) >= 0
+                            && Equals(pending["stale"], false),
+                        "lease-acquire tells the page who is publishing, from where and how long ago. "
+                            + Json.Serialize(answer)
+                    );
+                    Assert(
+                        File.ReadAllBytes(lockPath).SequenceEqual(lockBefore)
+                            && Convert.ToInt64(CommitJobFence(fixture)["generation"]) == generation
+                            && !other.HoldsLease(fixture.SystemId, "operator-b-session"),
+                        "A refused acquire writes neither the lock file nor the fence."
+                    );
+                    var status =
+                        (Dictionary<string, object>)Json.DeserializeObject(other.PendingPublicationJson(fixture.SystemId));
+                    Assert(
+                        Convert.ToString(status["state"]) == "present"
+                            && Convert.ToString(((Dictionary<string, object>)status["pendingPublication"])["jobId"])
+                                == job.JobId,
+                        "The Read-Only banner reads the marker."
+                    );
+
+                    // The race the ordering closes: no marker when B starts, one written before B's read.
+                    File.Delete(PendingPublicationFile(fixture));
+                    byte[] foreign = File.ReadAllBytes(lockPath);
+                    PortableStorage.AfterLeaseLockOpenedForTests = system =>
+                        File.WriteAllText(
+                            PendingPublicationFile(fixture),
+                            Json.Serialize(
+                                new Dictionary<string, object>
+                                {
+                                    { "version", 1 },
+                                    { "actor", "DOMAIN\\operator-c" },
+                                    { "computer", "WORKSTATION-03" },
+                                    { "jobId", "cccccccccccccccccccccccccccccccc" },
+                                    { "fenceGeneration", 99 },
+                                    { "startedUtc", DateTime.UtcNow.ToString("o") },
+                                    { "heartbeatUtc", DateTime.UtcNow.ToString("o") },
+                                    { "phase", "publishing" },
+                                }
+                            )
+                        );
+                    try
+                    {
+                        Assert(
+                            other.TryAcquireLease(fixture.SystemId, "operator-b-session", null, out marker)
+                                == PortableStorage.LeaseAcquireOutcome.RefusedPendingPublication
+                                && marker.Actor == "DOMAIN\\operator-c"
+                                && File.ReadAllBytes(lockPath).SequenceEqual(foreign),
+                            "A marker written after B opened the lock file, before B read it, refuses B."
+                        );
+                    }
+                    finally
+                    {
+                        PortableStorage.AfterLeaseLockOpenedForTests = null;
+                    }
+                    File.Delete(PendingPublicationFile(fixture));
+                    Assert(
+                        other.AcquireLease(fixture.SystemId, "operator-b-session")
+                            && Convert.ToInt64(CommitJobFence(fixture)["generation"]) == generation + 1,
+                        "With no marker the acquire is the usual one."
+                    );
+                    other.ReleaseLease(fixture.SystemId, "operator-b-session");
                 }
-                finally
-                {
-                    PortableStorage.AfterLeaseLockOpenedForTests = null;
-                }
-                File.Delete(PendingPublicationFile(fixture));
-                Assert(
-                    other.AcquireLease(fixture.SystemId, "operator-b-session")
-                        && Convert.ToInt64(CommitJobFence(fixture)["generation"]) == generation + 1,
-                    "With no marker the acquire is the usual one."
-                );
-                other.ReleaseLease(fixture.SystemId, "operator-b-session");
             }
+        }
+        finally
+        {
+            PortableStorage.BackgroundCommitDisabledForTests = false;
         }
     }
 
@@ -605,83 +613,83 @@ internal static partial class PortableStorageTests
         byte[] statusRequest = Encoding.UTF8.GetBytes("{\"stateHash\":\"" + new string('a', 64) + "\"}");
         using (storage)
         {
-            PortableStorage.BackgroundCommitEnabledForTests = true;
-            try
+            Assert(
+                storage.BackgroundCommitOffered(fixture.SystemId)
+                    && storage
+                        .WorkspaceStatus(fixture.SystemId, statusRequest)
+                        .Contains("\"backgroundCommit\":true"),
+                "Records that require this release offer background Commit."
+            );
+            // A new system whose first records file allows 1.9.7.
+            var database =
+                (Dictionary<string, object>)Json.DeserializeObject(storage.ReadManifest(fixture.SystemId));
+            database["minimumApplicationVersion"] = "1.9.7";
+            string olderShare = Path.Combine(parent, "commit-job-marker-gate-older-share");
+            Directory.CreateDirectory(olderShare);
+            using (
+                var older = new PortableStorage(
+                    "DOMAIN\\gate-operator",
+                    Path.Combine(parent, "commit-job-marker-gate-older", "m.json")
+                )
+            )
+            {
+                Assert(older.MapForFullSession("gate-older", olderShare, "gate-session"), "The older system maps.");
+                older.PublishWorkspace(
+                    "gate-older",
+                    Encoding.UTF8.GetBytes(
+                        Json.Serialize(
+                            new Dictionary<string, object> { { "database", database }, { "csv", "older" } }
+                        )
+                    )
+                );
+                Assert(
+                    older.ReadManifest("gate-older").Contains("\"minimumApplicationVersion\":\"1.9.7\"")
+                        && !older.BackgroundCommitOffered("gate-older")
+                        && older
+                            .WorkspaceStatus("gate-older", statusRequest)
+                            .Contains("\"backgroundCommit\":false"),
+                    "Records an older release may still open do not offer background Commit; Commit runs in the foreground."
+                );
+            }
+            // A records file version 4 in the system folder has no minimum: reading it migrates one in, but the
+            // gate goes by the file as the system folder stores it.
+            string legacyShare = Path.Combine(parent, "commit-job-marker-gate-legacy-share"),
+                legacyPath = Path.Combine(legacyShare, "System", "information-system-user-tracker.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(legacyPath));
+            var legacy = (Dictionary<string, object>)Json.DeserializeObject(Database("legacy@example.mil"));
+            legacy["version"] = 4;
+            File.WriteAllText(legacyPath, Json.Serialize(legacy), new UTF8Encoding(false));
+            using (
+                var legacyStorage = new PortableStorage(
+                    "DOMAIN\\gate-operator",
+                    Path.Combine(parent, "commit-job-marker-gate-legacy", "m.json")
+                )
+            )
             {
                 Assert(
-                    storage.BackgroundCommitOffered(fixture.SystemId)
-                        && storage
-                            .WorkspaceStatus(fixture.SystemId, statusRequest)
-                            .Contains("\"backgroundCommit\":true"),
-                    "Records that require this release offer background Commit."
+                    legacyStorage.MapForFullSession("gate-legacy", legacyShare, "gate-session"),
+                    "The legacy system maps."
                 );
-                // A new system whose first records file allows 1.9.7.
-                var database =
-                    (Dictionary<string, object>)Json.DeserializeObject(storage.ReadManifest(fixture.SystemId));
-                database["minimumApplicationVersion"] = "1.9.7";
-                string olderShare = Path.Combine(parent, "commit-job-marker-gate-older-share");
-                Directory.CreateDirectory(olderShare);
-                using (
-                    var older = new PortableStorage(
-                        "DOMAIN\\gate-operator",
-                        Path.Combine(parent, "commit-job-marker-gate-older", "m.json")
-                    )
-                )
-                {
-                    Assert(older.MapForFullSession("gate-older", olderShare, "gate-session"), "The older system maps.");
-                    older.PublishWorkspace(
-                        "gate-older",
-                        Encoding.UTF8.GetBytes(
-                            Json.Serialize(
-                                new Dictionary<string, object> { { "database", database }, { "csv", "older" } }
-                            )
+                Assert(
+                    legacyStorage
+                        .ReadManifest("gate-legacy")
+                        .Contains(
+                            "\"minimumApplicationVersion\":\"" + PortableStorage.CurrentApplicationVersion + "\""
                         )
-                    );
-                    Assert(
-                        older.ReadManifest("gate-older").Contains("\"minimumApplicationVersion\":\"1.9.7\"")
-                            && !older.BackgroundCommitOffered("gate-older")
-                            && older
-                                .WorkspaceStatus("gate-older", statusRequest)
-                                .Contains("\"backgroundCommit\":false"),
-                        "Records an older release may still open do not offer background Commit; Commit runs in the foreground."
-                    );
-                }
-                // A records file version 4 in the system folder has no minimum: reading it migrates one in, but the
-                // gate goes by the file as the system folder stores it.
-                string legacyShare = Path.Combine(parent, "commit-job-marker-gate-legacy-share"),
-                    legacyPath = Path.Combine(legacyShare, "System", "information-system-user-tracker.json");
-                Directory.CreateDirectory(Path.GetDirectoryName(legacyPath));
-                var legacy = (Dictionary<string, object>)Json.DeserializeObject(Database("legacy@example.mil"));
-                legacy["version"] = 4;
-                File.WriteAllText(legacyPath, Json.Serialize(legacy), new UTF8Encoding(false));
-                using (
-                    var legacyStorage = new PortableStorage(
-                        "DOMAIN\\gate-operator",
-                        Path.Combine(parent, "commit-job-marker-gate-legacy", "m.json")
-                    )
-                )
-                {
-                    Assert(
-                        legacyStorage.MapForFullSession("gate-legacy", legacyShare, "gate-session"),
-                        "The legacy system maps."
-                    );
-                    Assert(
-                        legacyStorage
-                            .ReadManifest("gate-legacy")
-                            .Contains(
-                                "\"minimumApplicationVersion\":\"" + PortableStorage.CurrentApplicationVersion + "\""
-                            )
-                            && !File.ReadAllText(legacyPath).Contains("minimumApplicationVersion")
-                            && !legacyStorage.BackgroundCommitOffered("gate-legacy"),
-                        "A records file version 4 on the share does not offer background Commit."
-                    );
-                }
+                        && !File.ReadAllText(legacyPath).Contains("minimumApplicationVersion")
+                        && !legacyStorage.BackgroundCommitOffered("gate-legacy"),
+                    "A records file version 4 on the share does not offer background Commit."
+                );
+            }
+            PortableStorage.BackgroundCommitDisabledForTests = true;
+            try
+            {
+                Assert(!storage.BackgroundCommitOffered(fixture.SystemId), "With the switch off nothing is offered.");
             }
             finally
             {
-                PortableStorage.BackgroundCommitEnabledForTests = false;
+                PortableStorage.BackgroundCommitDisabledForTests = false;
             }
-            Assert(!storage.BackgroundCommitOffered(fixture.SystemId), "With the switch off nothing is offered.");
         }
     }
 
@@ -915,25 +923,17 @@ internal static partial class PortableStorageTests
 
         // The clear never succeeded before the launcher closed: the next start clears it.
         File.WriteAllBytes(PendingPublicationFile(fixture), marker);
-        PortableStorage.BackgroundCommitEnabledForTests = true;
-        try
+        using (var restarted = new PortableStorage("DOMAIN\\" + fixture.SystemId, fixture.Cache))
         {
-            using (var restarted = new PortableStorage("DOMAIN\\" + fixture.SystemId, fixture.Cache))
-            {
-                var runner = new CommitJobRunner(restarted);
-                Assert(
-                    !runner.ResumeAtStartup() && !File.Exists(PendingPublicationFile(fixture)),
-                    "The launcher start reports the stopped job and clears the marker it left."
-                );
-                Assert(
-                    restarted.LoadCommitJob(fixture.SystemId).Job.Phase == "stopped",
-                    "The stopped job is kept for the operator."
-                );
-            }
-        }
-        finally
-        {
-            PortableStorage.BackgroundCommitEnabledForTests = false;
+            var runner = new CommitJobRunner(restarted);
+            Assert(
+                !runner.ResumeAtStartup() && !File.Exists(PendingPublicationFile(fixture)),
+                "The launcher start reports the stopped job and clears the marker it left."
+            );
+            Assert(
+                restarted.LoadCommitJob(fixture.SystemId).Job.Phase == "stopped",
+                "The stopped job is kept for the operator."
+            );
         }
     }
 

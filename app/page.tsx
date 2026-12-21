@@ -2282,7 +2282,7 @@ export default function Home() {
       );
       const {database, csv} = await systemCommitPayload(nextSystems, nextUsers, systemId);
       throwIfSyncCancelled(signal);
-      // Only when the caller asked for it and the launcher offers it (its switch is off in this release).
+      // Only when the caller asked for it and the launcher offers it (the version gate and Offline Files allow it).
       if (background && status.backgroundCommit === true)
         return commitInBackground(h, systemId, JSON.stringify({database, csv}), background, signal, onPhase);
       onPhase?.(

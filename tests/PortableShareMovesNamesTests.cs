@@ -354,58 +354,49 @@ internal static partial class PortableStorageTests
     // only removes that old copy, so the COMMIT line still says the counts are unknown.
     private static void RunShareMoveJobRetiredOnly(string parent)
     {
-        bool enabled = PortableStorage.BackgroundCommitEnabledForTests;
-        PortableStorage.BackgroundCommitEnabledForTests = true;
-        try
+        foreach (bool givenUp in new[] { false, true })
         {
-            foreach (bool givenUp in new[] { false, true })
+            MoveFixture fixture = NewMoveFixture(parent, "share-move-job-retired" + (givenUp ? "-given-up" : ""));
+            using (fixture.Storage)
             {
-                MoveFixture fixture = NewMoveFixture(parent, "share-move-job-retired" + (givenUp ? "-given-up" : ""));
-                using (fixture.Storage)
+                Dictionary<string, object> applied = CommitDocument(fixture, "RetiredApplied"),
+                    reviewed = CommitDocument(fixture, "RetiredReviewed");
+                string oldCopy = (string)applied["path"];
+                QueueArchive(fixture, applied);
+                QueueArchive(fixture, reviewed);
+                AddLocalDocument(fixture, "RetiredEvidence");
+                File.Delete(SharePath(fixture, DocumentPath("RetiredReviewed")));
+                HandToJob(fixture);
+                PortableStorage.CommitJob job = fixture.Storage.LoadCommitJob(fixture.SystemId).Job;
+                job.PublishStarted = true;
+                InvokePrivate(fixture.Storage, "SaveCommitJob", job);
+                PortableStorage.CommitJobRunResult run;
+                FileStream pin = Pin(fixture, oldCopy);
+                try
                 {
-                    Dictionary<string, object> applied = CommitDocument(fixture, "RetiredApplied"),
-                        reviewed = CommitDocument(fixture, "RetiredReviewed");
-                    string oldCopy = (string)applied["path"];
-                    QueueArchive(fixture, applied);
-                    QueueArchive(fixture, reviewed);
-                    AddLocalDocument(fixture, "RetiredEvidence");
-                    File.Delete(SharePath(fixture, DocumentPath("RetiredReviewed")));
-                    HandToJob(fixture);
-                    PortableStorage.CommitJob job = fixture.Storage.LoadCommitJob(fixture.SystemId).Job;
-                    job.PublishStarted = true;
-                    InvokePrivate(fixture.Storage, "SaveCommitJob", job);
-                    PortableStorage.CommitJobRunResult run;
-                    FileStream pin = Pin(fixture, oldCopy);
-                    try
-                    {
-                        // With givenUp, the job's next run is the fifth attempt and lists the old copy instead.
-                        for (int attempt = 0; attempt < (givenUp ? 4 : 1); attempt++)
-                            fixture.Storage.PublishWorkspace(fixture.SystemId, job.Envelope, () => true);
-                        if (!givenUp)
-                            pin.Dispose();
-                        run = fixture.Storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock));
-                    }
-                    finally
-                    {
+                    // With givenUp, the job's next run is the fifth attempt and lists the old copy instead.
+                    for (int attempt = 0; attempt < (givenUp ? 4 : 1); attempt++)
+                        fixture.Storage.PublishWorkspace(fixture.SystemId, job.Envelope, () => true);
+                    if (!givenUp)
                         pin.Dispose();
-                    }
-                    string[] commits = AuditActions(fixture)
-                        .Where(action => action.StartsWith("COMMIT LOCAL WORKSPACE: ", StringComparison.Ordinal))
-                        .ToArray();
-                    Assert(
-                        run.Outcome == PortableStorage.CommitJobRunOutcome.Completed
-                            && File.Exists(SharePath(fixture, oldCopy)) == givenUp
-                            && ReviewItems(fixture).Any(item => (string)item["kind"] == "old-copy") == givenUp
-                            && commits.Length == 1
-                            && commits[0].Contains("counts are unknown"),
-                        "A resumed job that only handled an old copy gives no false counts: " + LoggedMoves(fixture)
-                    );
+                    run = fixture.Storage.RunCommitJobOnce(fixture.SystemId, CommitJobOptions(CommitJobClock));
                 }
+                finally
+                {
+                    pin.Dispose();
+                }
+                string[] commits = AuditActions(fixture)
+                    .Where(action => action.StartsWith("COMMIT LOCAL WORKSPACE: ", StringComparison.Ordinal))
+                    .ToArray();
+                Assert(
+                    run.Outcome == PortableStorage.CommitJobRunOutcome.Completed
+                        && File.Exists(SharePath(fixture, oldCopy)) == givenUp
+                        && ReviewItems(fixture).Any(item => (string)item["kind"] == "old-copy") == givenUp
+                        && commits.Length == 1
+                        && commits[0].Contains("counts are unknown"),
+                    "A resumed job that only handled an old copy gives no false counts: " + LoggedMoves(fixture)
+                );
             }
-        }
-        finally
-        {
-            PortableStorage.BackgroundCommitEnabledForTests = enabled;
         }
     }
 

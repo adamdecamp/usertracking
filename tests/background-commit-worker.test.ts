@@ -48,10 +48,10 @@ test('only the launcher runner drives the worker, and only behind the background
   }
   // Outside the PortableCommitJob* files nothing runs the worker; Program.cs only reaches it through the tray partial.
   for (const [name, source] of sources) assert.doesNotMatch(source, /RunCommitJobOnce|commit-job\.json/, name);
-  assert.match(worker, /private const bool BackgroundCommitReleased = false;/);
+  assert.match(worker, /private const bool BackgroundCommitReleased = true;/);
   assert.match(
     worker,
-    /internal static bool BackgroundCommitEnabled \{ get \{ return BackgroundCommitReleased \|\| BackgroundCommitEnabledForTests; \} \}/
+    /internal static bool BackgroundCommitEnabled \{ get \{ return BackgroundCommitReleased && !BackgroundCommitDisabledForTests; \} \}/
   );
   // The page names the routes only in the Commit path that uses them, and the transport gives them their time limits.
   const pageUses = appSources(fileURLToPath(new URL('../app', import.meta.url))).filter(source =>

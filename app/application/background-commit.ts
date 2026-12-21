@@ -13,7 +13,7 @@ import type {PublishResponse} from '../infrastructure/portable-contracts.ts';
 
 /**
  * Background Commit (BG-3), the page's side. When the launcher offers it (workspace-status answers backgroundCommit
- * true, which needs the launcher's internal switch, off in this release), Commit Session and Log Off run the queued
+ * true: its switch, the version gate and the Offline Files check allow it), Commit Session and Log Off run the queued
  * moves, POST commit-start with the same {database, csv} request workspace-publish takes, poll commit-status, and on
  * completion reload the local copy from disk. Otherwise they commit in the foreground as before.
  */

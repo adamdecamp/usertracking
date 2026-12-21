@@ -9,8 +9,8 @@ using System.Windows.Forms;
 // Background Commit, BG-3, in the tray app: the commit-start and commit-status routes, the request gate, the Exit
 // path, the tray tooltip, balloons and menu. CommitJobRunner (PortableCommitJobRunner.cs) runs the job;
 // EvaluateLifecycle counts a pending job as storage work and as an operation (Program.cs). Every part waits on
-// PortableStorage.BackgroundCommitEnabled, which is off in this release: no job can start, so the gate, the tray
-// additions and the Exit question are never reached.
+// PortableStorage.BackgroundCommitEnabled (PortableCommitJobWorker.cs): with it off no job can start, so the gate, the
+// tray additions and the Exit question are never reached.
 internal sealed partial class TrackerContext
 {
     private const string CommitJobExitQuestion =

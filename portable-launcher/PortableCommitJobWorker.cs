@@ -31,17 +31,20 @@ internal sealed partial class PortableStorage
     };
     private readonly object commitJobRunGate = new object();
 
-    // The switch for background Commit (BG-3). It stays off in this release: the shared "Commit pending" marker and
-    // its version gate (BG-5, PortableCommitJobMarker.cs) are in, and so is the handling of a Windows sign-out, a sleep
-    // and the next sign-in (BG-6, PortableCommitJobSession.cs and PortableCommitJobStartup.cs), but BG-6 is not yet
-    // checked on the target computers. While it is off, workspace-status reports backgroundCommit false, the page
-    // commits in the foreground as before, and commit-start and commit-status are refused. Only tests turn it on.
-    private const bool BackgroundCommitReleased = false;
-    internal static bool BackgroundCommitEnabledForTests { get; set; }
+    // The switch for background Commit (BG-3). It is on. workspace-status offers background Commit only for a system
+    // whose records file passes the version gate (D9, BackgroundCommitOffered in PortableCommitJobMarker.cs) and whose
+    // folder is not served from the Offline Files cache; Commit Session and Log Off then hand the Commit to the job, and
+    // everywhere else the page commits in the foreground as before. Set to false, it turns background Commit off again:
+    // workspace-status reports backgroundCommit false, commit-start and commit-status are refused, and a launcher start
+    // deletes the startup entry (PortableCommitJobStartup.cs).
+    private const bool BackgroundCommitReleased = true;
+
+    // Tests only: runs the switched-off paths with the switch on.
+    internal static bool BackgroundCommitDisabledForTests { get; set; }
 
     internal static bool BackgroundCommitEnabled
     {
-        get { return BackgroundCommitReleased || BackgroundCommitEnabledForTests; }
+        get { return BackgroundCommitReleased && !BackgroundCommitDisabledForTests; }
     }
 
     // Called with the system id just before the publish step calls PublishWorkspace, and just before the finish step.

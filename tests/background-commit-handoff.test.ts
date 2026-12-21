@@ -18,9 +18,10 @@ import {CommitInProgressError, SessionLeaseLostError} from '../app/portable-requ
 import {readPageSource} from './page-source.ts';
 
 // Background Commit, BG-3: Commit Session and Log Off hand the Commit to the launcher's job (commit-start), follow it
-// (commit-status) and reload the local copy when it completes. It ships off: the launcher's switch is false, so
-// workspace-status never offers it and the page commits in the foreground as before. tests/PortableCommitJobRoutesTests.cs
-// runs the routes with the switch on (test-only): the 409 gate, the hand-off, completion, Exit and the startup resume.
+// (commit-status) and reload the local copy when it completes. The launcher's switch is on; where workspace-status does
+// not offer it (the version gate, Offline Files, or the switch off in a test) the page commits in the foreground as
+// before. tests/PortableCommitJobRoutesTests.cs runs the routes with the switch off and on: the 409 gate, the hand-off,
+// completion, Exit and the startup resume.
 const page = readPageSource();
 const request = readSource(new URL('../app/infrastructure/portable-storage-request.ts', import.meta.url), 'utf8');
 const program = readSource(new URL('../portable-launcher/Program.cs', import.meta.url), 'utf8');
@@ -286,7 +287,27 @@ test('Commit Session and Log Off ask for the background path; the page writes CO
   );
 });
 
-test('switch off: the foreground Commit and Log Off run unchanged', () => {
+test('every path that can start a background Commit runs the queued record moves first', () => {
+  // Only Commit Session and Log Off pass a background request; idle, shutdown, switching to Read-Only, changing the
+  // folder and the first map commit in the foreground. Both run the v9 queued moves (runQueuedEvidenceMoves) and hand
+  // the records they return to the publish, so a job never starts from records whose queue was not run; a request the
+  // runner kept (busy, or another error) stays in those records and is published with them for the next Commit.
+  assert.equal(page.match(/keepSession:/g)?.length, 2);
+  assert.match(
+    between(page, 'async function commitSession', 'async function logOff'),
+    /const queued=await runQueuedEvidenceMoves\(root,systemId,[^]*?publishSystemWorkspace\(root,systemId,queued\.systems,queued\.users,undefined,[^]*?\{keepSession:true,/
+  );
+  assert.equal(page.match(/publishForShutdown\(root,systemId,\{/g)?.length, 1);
+  assert.match(page, /publishForShutdown\(root,systemId,\{keepSession:false,/);
+  assert.match(
+    page,
+    /async function publishForShutdown\(root:StorageRoot,systemId:string,background\?:BackgroundCommitRequest\)\{const queued=await runQueuedEvidenceMoves\(root,systemId\),result=await withOperationTimeout\(signal=>publishSystemWorkspace\(root,systemId,queued\.systems,queued\.users,signal,undefined,background\)/
+  );
+  // A background request is forwarded only by publishForShutdown and by the re-run after an in-flight publish.
+  assert.equal(page.match(/,background\)/g)?.length, 2);
+});
+
+test('not offered: the foreground Commit and Log Off run unchanged', () => {
   // With backgroundCommit absent or false, publishSystemWorkspace falls through to workspace-publish as before.
   assert.match(publish, /'workspace-publish'/);
   assert.equal(decodeWorkspaceStatusResponse(workspaceStatus()).backgroundCommit, undefined);
@@ -358,7 +379,7 @@ test('the launcher gate, routes and Exit are wired and tested', () => {
     'RunCommitJobLifecycleAndDowngrade(Path.GetDirectoryName(root));'
   ])
     assert.ok(launcherTests.includes(name), name);
-  assert.match(routeTests, /PortableStorage\.BackgroundCommitEnabledForTests = true;/);
+  assert.match(routeTests, /PortableStorage\.BackgroundCommitDisabledForTests = true;/);
   assert.match(routeTests, /commit-start\?session=e2e-session&keep=1/);
   assert.match(raceTests, /"recover-transactions "/);
   assert.match(raceTests, /DowngradeSessionAndReleaseLeases/);

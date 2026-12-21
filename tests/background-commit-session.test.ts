@@ -22,8 +22,8 @@ const storageTests = readSource(new URL('../scripts/Test-PortableStorage.ps1', i
 const launcherTests = readSource(new URL('./PortableStorageTests.cs', import.meta.url), 'utf8');
 const sessionTests = readSource(new URL('./PortableCommitJobSessionTests.cs', import.meta.url), 'utf8');
 
-test('background Commit stays switched off in this release', () => {
-  assert.match(worker, /private const bool BackgroundCommitReleased = false;/);
+test('background Commit is switched on, and tests can still run the switched-off paths', () => {
+  assert.match(worker, /private const bool BackgroundCommitReleased = true;/);
 });
 
 test('one launcher per Windows user: a later launch forwards and closes, a tray-only start opens no browser', () => {

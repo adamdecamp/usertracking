@@ -326,7 +326,7 @@ test('the marker is written after S1, kept by a heartbeat, and cleared at S5 and
   );
   // Readers never block the owner's rewrite or delete.
   assert.match(marker, /FileMode\.Open, FileAccess\.Read, FileShare\.ReadWrite \| FileShare\.Delete,/);
-  assert.match(worker, /private const bool BackgroundCommitReleased = false;/);
+  assert.match(worker, /private const bool BackgroundCommitReleased = true;/);
   assert.match(marker, /PendingPublicationFilename = "tracker-pending-publication\.json"/);
   assert.match(marker, /PendingPublicationHeartbeat = TimeSpan\.FromMinutes\(5\)/);
   assert.match(marker, /PendingPublicationStaleAfter = TimeSpan\.FromDays\(7\)/);
