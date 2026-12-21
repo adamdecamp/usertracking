@@ -313,8 +313,11 @@ internal sealed partial class PortableStorage
         return json.Serialize(result);
     }
 
-    // Rework (until PR 8f), and a relabel of a file whose waiting move it cannot chain onto (a restore-saar), refuse a
-    // file whose move waits, so it is never moved on the system folder ahead of the ledger.
+    // A relabel of a file whose waiting move it cannot chain onto (a restore-saar) refuses a file whose move waits, so
+    // it is never moved on the system folder ahead of the ledger. Rework refuses one too, though since PR 8f it reworks
+    // a committed ZIP in the local copy only: it drops the file from the records, so the waiting move would have no
+    // record left to follow and Commit could only leave it for review, and the Sync listing that offered Rework may
+    // name the old path the records no longer hold. Inside a Full Rescan run Rework still writes the system folder.
     private void RefuseWaitingShareMove(string systemId, string relative)
     {
         if (TryLedgerEntry(systemId, relative) != null)

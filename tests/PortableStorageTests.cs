@@ -8667,6 +8667,7 @@ internal static partial class PortableStorageTests
         RunShareMoveRelabel(Path.GetDirectoryName(root));
         RunShareMoveOrganize(Path.GetDirectoryName(root));
         RunShareMoveOrganizeCases(Path.GetDirectoryName(root));
+        RunReworkLocal(Path.GetDirectoryName(root));
         RunShareMoveSweep(Path.GetDirectoryName(root), args[1]);
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));

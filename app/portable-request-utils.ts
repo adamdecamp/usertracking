@@ -140,6 +140,15 @@ export function portableNormalizeAction(path: string, filename: string, fullResc
   return `normalize-date?path=${encodeURIComponent(path)}&filename=${encodeURIComponent(filename)}${fullRescanRun ? '&fullRescan=1' : ''}`;
 }
 
+/**
+ * Rework of one correction file. Outside a Full Rescan run the launcher extracts a committed ZIP's PDF in the local copy
+ * only and leaves the system folder unchanged; fullRescanRun asks for the system-folder extraction a Full Rescan run
+ * still makes.
+ */
+export function portableReworkAction(path: string, fullRescanRun = false) {
+  return `rework?path=${encodeURIComponent(path)}${fullRescanRun ? '&fullRescan=1' : ''}`;
+}
+
 export function portableErrorMessage(serverMessage: string, operationId: string) {
   const message = serverMessage.trim() || 'The Windows storage service request failed.';
   return /(?:^|\s)Operation ID:/i.test(message) ? message : `${message} Operation ID: ${operationId}.`;

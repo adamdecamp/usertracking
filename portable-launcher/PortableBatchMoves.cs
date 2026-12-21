@@ -78,7 +78,7 @@ internal sealed partial class PortableStorage
                     );
                 }
                 if (action == "rework")
-                    return MoveEvidenceToRework(systemId, path);
+                    return MoveEvidenceToRework(systemId, path, BatchFlag(item, "fullRescanRun"));
                 if (action == "compress")
                     return CompressEvidence(systemId, path);
                 if (action == "unarchive")

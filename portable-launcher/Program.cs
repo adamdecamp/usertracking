@@ -1243,7 +1243,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                             String.Equals(OptionalQueryValue(target, "dropFromRecords"), "1", StringComparison.Ordinal)
                         );
                     else if (action == "rework" && parts[0] == "POST")
-                        response = storage.MoveEvidenceToRework(systemId, QueryValue(target, "path"));
+                        response = ReworkEvidenceRoute(systemId, target);
                     else if (action == "rework-retention" && parts[0] == "POST")
                         response = storage.ProcessReworkRetention(
                             systemId,
