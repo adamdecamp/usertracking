@@ -494,6 +494,37 @@ internal static partial class PortableStorageTests
             "It moves to lease from the held lease, publishes and hands Full Access back. " + Json.Serialize(done)
         );
 
+        // The fence is rewritten to name the job, then the lock-file write fails: no marked refusal (the page would
+        // commit in the foreground against a fence that no longer names it); the job keeps the lease and runs.
+        PortableStorage.HandOffAfterFenceForTest = () =>
+        {
+            throw new IOException("Synthetic lock-file write failure after the fence write.");
+        };
+        string afterFence;
+        try
+        {
+            afterFence = send(
+                "POST",
+                "commit-start?session=e2e-session&keep=1",
+                Encoding.UTF8.GetBytes(CommitJobBody("fence@example.test"))
+            );
+        }
+        finally
+        {
+            PortableStorage.HandOffAfterFenceForTest = null;
+        }
+        Assert(
+            afterFence.StartsWith("HTTP/1.1 202", StringComparison.Ordinal)
+                && !ResponseBody(afterFence).Contains(LauncherPolicy.CommitStartRefusedPrefix),
+            "A hand-off that failed after the fence named the job is not a marked refusal. " + afterFence
+        );
+        Dictionary<string, object> fenced = WaitForCommitJob(status, "completed");
+        Assert(
+            storage.ReadManifest("e2e-system").Contains("fence@example.test")
+                && storage.HoldsLease("e2e-system", "e2e-session"),
+            "The job the fence names publishes and hands Full Access back. " + Json.Serialize(fenced)
+        );
+
         // After the job started: a receipt or recovery write that fails is logged, not thrown, for commit-start only.
         TrackerMember(
             context,

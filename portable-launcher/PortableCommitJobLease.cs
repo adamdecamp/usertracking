@@ -55,14 +55,21 @@ internal sealed partial class PortableStorage
         return job;
     }
 
+#if RAPTOR_E2E
+    // Test builds only: runs between the fence write and the lock-file write of the hand-off.
+    internal static Action HandOffAfterFenceForTest;
+#endif
+
     // S1 hand-off. Under the lease lock, and only while the page's lease is current (a real fence read), the held
     // lease is re-keyed to the job: the fence is rewritten naming the job with the next generation, and the lock
-    // handle stays open throughout. The job then records the generation and moves to phase "lease". False when the
-    // page does not hold a current lease or the fence could not be rewritten; the page keeps its lease if the fence
-    // was not changed, and if it was, the page's next fenced check fails closed. Once the fence names the job this
-    // answers true even if saving the job then fails: the lease stays with the job, and the worker's run reads the job
-    // file again, moves it to "lease" and takes the generation from the held lease. So the caller starts the job
-    // rather than reporting a hand-off that did not happen.
+    // handle stays open throughout. The job then records the generation and moves to phase "lease". False only when
+    // the page does not hold a current lease, or when the re-key failed and the fence, read back, still names the page
+    // session at its old generation; the page then keeps its lease, so the caller's refusal lets it commit in the
+    // foreground. When the re-key failed after the fence may have changed (the fence names the job, or cannot be
+    // read), the lease stays with the job and this answers true: the fence is the authority, and the worker's fenced
+    // check (EnsureCommitJobLease) decides whether the job owns it. It answers true too when saving the job then
+    // fails: the worker's run reads the job file again, moves it to "lease" and takes the generation from the held
+    // lease. So the caller starts the job rather than reporting a hand-off that did not happen.
     internal bool HandOffLeaseToCommitJob(string systemId, string fromSessionId, CommitJob job)
     {
         ValidateSessionId(fromSessionId);
@@ -83,16 +90,35 @@ internal sealed partial class PortableStorage
             try
             {
                 InitializeLeaseFence(systemId, held);
+#if RAPTOR_E2E
+                if (HandOffAfterFenceForTest != null)
+                    HandOffAfterFenceForTest();
+#endif
                 WriteLeaseMetadata(held, false);
             }
-            catch
+            catch (Exception error)
             {
-                lock (mapGate)
+                string owner;
+                long generation;
+                if (
+                    TryReadLeaseFenceOwner(systemId, out owner, out generation)
+                    && String.Equals(owner, fromSessionId, StringComparison.Ordinal)
+                    && generation == previousGeneration
+                )
                 {
-                    held.SessionId = fromSessionId;
-                    held.Generation = previousGeneration;
+                    lock (mapGate)
+                    {
+                        held.SessionId = fromSessionId;
+                        held.Generation = previousGeneration;
+                    }
+                    return false;
                 }
-                return false;
+                lock (mapGate)
+                    held.Generation = previousGeneration + 1;
+                Program.WriteLocalError(
+                    "Background Commit hand-off: a step failed after the Full Access record may have moved to the job",
+                    error
+                );
             }
             job.FenceGeneration = held.Generation;
             job.Phase = "lease";
