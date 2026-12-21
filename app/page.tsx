@@ -33,13 +33,8 @@ import {
 } from './application/lease-renewal';
 import {fullAccessLostWarning} from './application/full-access-watch';
 import {useRecoveryCenter} from './components/useRecoveryCenter';
-import {
-  atCommitCheck,
-  atCommitSuffix,
-  retargetArtifactPath,
-  retargetArtifactPaths,
-  retargetInSystem
-} from './application/move-review';
+import {atCommitCheck, atCommitSuffix, retargetArtifactPath, retargetInSystem} from './application/move-review';
+import {retargetQueuedRenames} from './application/queued-renames';
 import {AccessModeGate, OperatorIdentityGate, SessionLock} from './components/SessionPanels';
 import {LastLogonNotice} from './components/LastLogonNotice';
 import {useLastLogonNotice} from './components/useLastLogonNotice';
@@ -3772,7 +3767,7 @@ export default function Home() {
             throw new Error(`${result.collisionPath} already exists, so the corrected file keeps its REWORK marker.`);
           applyEvidenceRename(item, result);
           normalizationAudits.push(
-            `CLEAR REWORK MARKER: ${previousPath} renamed to ${result.path}${atCommitSuffix(result.queued)} after passing every storage rule`
+            `CLEAR REWORK MARKER: ${previousPath} renamed to ${result.path}${atCommitSuffix(result)} after passing every storage rule`
           );
         } catch (error) {
           if (error instanceof SessionLeaseLostError) throw error;
@@ -3839,7 +3834,7 @@ export default function Home() {
               else {
                 normalizedSourcePaths.add(scanPathKey(previousPath));
                 normalizationAudits.push(
-                  `NORMALIZE EVIDENCE FILENAME: ${previousPath} renamed to ${result.path}${atCommitSuffix(result.queued)}; normalized ${entry.reasons.join(' and ')}; organization ${entry.folderOrganization}`
+                  `NORMALIZE EVIDENCE FILENAME: ${previousPath} renamed to ${result.path}${atCommitSuffix(result)}; normalized ${entry.reasons.join(' and ')}; organization ${entry.folderOrganization}`
                 );
                 // A rename keeps the bytes, so the digest follows the file; a later size or time change still means read again.
                 syncDigests.current.move(previousPath, result.path);
@@ -3955,7 +3950,7 @@ export default function Home() {
                 syncDigests.current.move(previousPath, result.path);
                 normalizedSourcePaths.add(scanPathKey(previousPath));
                 normalizationAudits.push(
-                  `SYNC DOCUMENT RENAMER: ${previousPath} renamed to ${result.path}${atCommitSuffix(result.queued)}; content-based document type, identity, authoritative organization, and date rules passed; ${atCommitCheck(result.queued, 'SHA-256 verified')}`
+                  `SYNC DOCUMENT RENAMER: ${previousPath} renamed to ${result.path}${atCommitSuffix(result)}; content-based document type, identity, authoritative organization, and date rules passed; ${atCommitCheck(result, 'SHA-256 verified')}`
                 );
                 applyEvidenceRename(item, result);
                 const source = scanResult.evidence.find(
@@ -4064,7 +4059,7 @@ export default function Home() {
             renamedDuringSync++;
             renamedForVerification.push(item);
             normalizationAudits.push(
-              `NORMALIZE NEW-USER SAAR: ${previousPath} renamed to ${result.path}${atCommitSuffix(result.queued)}; identity ${authoritative.identity.last}, ${authoritative.identity.first}; organization ${authoritative.organization}; role ${authoritative.role}; account status ${disabled ? 'Disabled' : 'Active'}; date ${dateSource}`
+              `NORMALIZE NEW-USER SAAR: ${previousPath} renamed to ${result.path}${atCommitSuffix(result)}; identity ${authoritative.identity.last}, ${authoritative.identity.first}; organization ${authoritative.organization}; role ${authoritative.role}; account status ${disabled ? 'Disabled' : 'Active'}; date ${dateSource}`
             );
             applyEvidenceRename(item, result);
           }
@@ -4274,7 +4269,7 @@ export default function Home() {
                   promotedForVerification.push(entry.item);
                 }
                 organizationAudits.push(
-                  `${fromRework ? 'PROMOTE REWORK CORRECTION' : 'ORGANIZE EVIDENCE'}: ${source} moved to ${result.path}${atCommitSuffix(result.queued)}; document type ${entry.kind}; ${atCommitCheck(result.queued, 'strict filename gate and SHA-256 verification passed', 'strict filename gate passed; SHA-256 checked at Commit')}`
+                  `${fromRework ? 'PROMOTE REWORK CORRECTION' : 'ORGANIZE EVIDENCE'}: ${source} moved to ${result.path}${atCommitSuffix(result)}; document type ${entry.kind}; ${atCommitCheck(result, 'strict filename gate and SHA-256 verification passed', 'strict filename gate passed; SHA-256 checked at Commit')}`
                 );
               }
             } catch (error) {
@@ -8294,13 +8289,13 @@ export default function Home() {
                 root={recoveryRoot}
                 onProcessing={setProcessing}
                 onRenamesQueued={async moves => {
-                  const next = retargetInSystem(latestUsers.current, effectiveSelected, own =>
-                    retargetArtifactPaths(own, moves)
-                  );
-                  if (next === latestUsers.current) return;
-                  await writeSystemManifest(recoveryRoot, effectiveSelected, systems, next);
-                  latestUsers.current = next;
-                  setUsers(next);
+                  const {named, users: next} = retargetQueuedRenames(latestUsers.current, effectiveSelected, moves);
+                  if (next !== latestUsers.current) {
+                    await writeSystemManifest(recoveryRoot, effectiveSelected, systems, next);
+                    latestUsers.current = next;
+                    setUsers(next);
+                  }
+                  return named;
                 }}
               />
             </Suspense>

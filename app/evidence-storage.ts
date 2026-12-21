@@ -1436,6 +1436,8 @@ export type EvidenceRenameResult = {
   collisionPath?: string | undefined;
   ref?: EvidenceHandle | undefined;
   queued?: boolean | undefined;
+  /** A waiting move was cancelled: the file never left this path on the system folder. */
+  cancelled?: boolean | undefined;
 };
 export function applyEvidenceRename(candidate: ScannedEvidence, result: EvidenceRenameResult) {
   if (result.collisionPath) return;
@@ -1467,6 +1469,7 @@ export async function organizeEvidence(
       path: result.path,
       collisionPath: result.collision ? result.existing : undefined,
       queued: result.queued,
+      cancelled: result.cancelled,
       ref: result.collision
         ? undefined
         : {
@@ -1542,6 +1545,7 @@ export async function normalizeEvidenceDate(
       path: result.path,
       collisionPath: result.collision ? result.existing : undefined,
       queued: result.queued,
+      cancelled: result.cancelled,
       ref: result.collision
         ? undefined
         : {
@@ -1597,6 +1601,7 @@ export type PortableMoveResult = {
   collision?: boolean | undefined;
   existing?: string | undefined;
   queued?: boolean | undefined;
+  cancelled?: boolean | undefined;
 };
 export const portableMoveResult = (
   root: PortableRoot,
@@ -1606,6 +1611,7 @@ export const portableMoveResult = (
   path: value.path,
   collisionPath: value.collision ? value.existing : undefined,
   queued: value.queued,
+  cancelled: value.cancelled,
   ref: value.collision
     ? undefined
     : {kind: 'portable', systemId: root.systemId, path: value.path, name: value.path.split('/').pop() ?? fallbackName}
@@ -1632,10 +1638,19 @@ export async function organizeEvidenceBatch(
   return evidenceMoveOutcomes(
     await response.json(),
     moves.length,
-    (value: {organized: string; collision?: boolean; existing?: string; queued?: boolean}, index) =>
+    (
+      value: {organized: string; collision?: boolean; existing?: string; queued?: boolean; cancelled?: boolean},
+      index
+    ) =>
       portableMoveResult(
         root,
-        {path: value.organized, collision: value.collision, existing: value.existing, queued: value.queued === true},
+        {
+          path: value.organized,
+          collision: value.collision,
+          existing: value.existing,
+          queued: value.queued === true,
+          cancelled: value.cancelled === true
+        },
         itemAt(moves, index).candidate.filename
       )
   );
@@ -1672,10 +1687,19 @@ export async function normalizeEvidenceDateBatch(
     sent = evidenceMoveOutcomes(
       await response.json(),
       valid.length,
-      (value: {renamed: string; collision?: boolean; existing?: string; queued?: boolean}, index) =>
+      (
+        value: {renamed: string; collision?: boolean; existing?: string; queued?: boolean; cancelled?: boolean},
+        index
+      ) =>
         portableMoveResult(
           root,
-          {path: value.renamed, collision: value.collision, existing: value.existing, queued: value.queued === true},
+          {
+            path: value.renamed,
+            collision: value.collision,
+            existing: value.existing,
+            queued: value.queued === true,
+            cancelled: value.cancelled === true
+          },
           itemAt(valid, index).target
         )
     );

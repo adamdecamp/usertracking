@@ -507,6 +507,16 @@ internal static partial class PortableStorageTests
             // The Organize route moves a file back to P's folder: the move is cancelled, not a clash with itself.
             string organizedAway = "Organizations/GOV/GOV User Agreement/" + name + ".zip";
             QueueMove(storage, systemId, source, organizedAway, "organize", null, null, true);
+            // Asked again from P while the move waits: nothing moved yet, so the answer says queued (at Commit).
+            Dictionary<string, object> organizedAgain = Decode(
+                storage.OrganizeEvidence(systemId, source, "User Agreement")
+            );
+            Assert(
+                (string)organizedAgain["organized"] == organizedAway
+                    && Equals(organizedAgain["alreadyCompleted"], true)
+                    && Equals(organizedAgain["queued"], true),
+                "An organize asked again while its move waits is answered as queued: " + Json.Serialize(organizedAgain)
+            );
             Dictionary<string, object> organizedBack = Decode(
                 storage.OrganizeEvidence(systemId, organizedAway, "DoD Cyber Cert")
             );
@@ -514,6 +524,7 @@ internal static partial class PortableStorageTests
             Assert(
                 (string)organizedBack["organized"] == source
                     && Equals(organizedBack["cancelled"], true)
+                    && Equals(organizedBack["queued"], true)
                     && !organizedBack.ContainsKey("collision")
                     && LedgerCount(map) == 0
                     && map.ContainsKey(source)

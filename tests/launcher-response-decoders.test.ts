@@ -91,7 +91,8 @@ test('path mutation replies for archive, rework, organize, normalize and compres
     collision: true,
     existing: 'a/c.pdf',
     missing: undefined,
-    queued: undefined
+    queued: undefined,
+    cancelled: undefined
   });
   const renamed = decodePathMutationResponse('renamed', 'Evidence filename normalization');
   assert.equal(renamed({renamed: 'a/b.pdf', alreadyCompleted: true}).path, 'a/b.pdf');

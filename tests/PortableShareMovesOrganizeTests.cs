@@ -451,6 +451,8 @@ internal static partial class PortableStorageTests
                     && (string)map[aTarget]["shareMoveAction"] == "relabel"
                     && (string)bRename["renamed"] == bRenamed
                     && (string)bAgain["renamed"] == bRenamed
+                    && Equals(bAgain["alreadyCompleted"], true)
+                    && Equals(bAgain["queued"], true)
                     && !map.ContainsKey(bRelabeled)
                     && (string)map[bRenamed]["shareSource"] == bSource
                     && (string)map[bRenamed]["shareMoveAction"] == "relabel"
@@ -465,6 +467,19 @@ internal static partial class PortableStorageTests
                     + " "
                     + Json.Serialize(new object[] { organize, relabel, bRelabel, bRename, bAgain, cRename, cArchive })
             );
+            // A change of letter case only of the waiting name is a collision with the file itself, as for a file with
+            // no waiting move: nothing is renamed, so no answer may read as a rename.
+            string ledgerBefore = Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId));
+            Dictionary<string, object> caseOnly = Rename(fixture, bRenamed, OrganizeName("CHAINB3"));
+            Assert(
+                Equals(caseOnly["collision"], true)
+                    && (string)caseOnly["existing"] == bRenamed
+                    && (string)caseOnly["renamed"] == bRenamed
+                    && !caseOnly.ContainsKey("alreadyCompleted")
+                    && !caseOnly.ContainsKey("queued")
+                    && Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == ledgerBefore,
+                "A case-only rename of a waiting name is a collision: " + Json.Serialize(caseOnly)
+            );
             Dictionary<string, object> cancel = Rename(fixture, bRenamed, Path.GetFileName(bSource));
             string[] refusals =
             {
@@ -475,6 +490,7 @@ internal static partial class PortableStorageTests
             map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
             Assert(
                 Equals(cancel["cancelled"], true)
+                    && Equals(cancel["queued"], true)
                     && (string)cancel["renamed"] == bSource
                     && LedgerCount(map) == 2
                     && refusals[0]

@@ -189,7 +189,7 @@ internal static partial class PortableStorageTests
 
     // A REWORK-marked file on the system folder that no record names has its marker cleared at Commit only if a record
     // then names the new name: otherwise the move is left for review, and the review says the records did not name
-    // the file when the move was queued.
+    // the file when the move was queued (not that they no longer name it).
     private static void RunShareMoveOrganizeUnrecorded(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-organize-unrecorded");
@@ -207,7 +207,7 @@ internal static partial class PortableStorageTests
                     && (string)clear["renamed"] == cleared
                     && MoveCount(result, "reviewed") == 1
                     && review != null
-                    && (string)review["reason"] == "records no longer name this file"
+                    && (string)review["reason"] == "no record names this file"
                     && Equals(review["recordsNamedSource"], false)
                     && File.ReadAllBytes(SharePath(fixture, marked)).SequenceEqual(bytes)
                     && !File.Exists(SharePath(fixture, cleared)),

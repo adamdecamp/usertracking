@@ -146,14 +146,20 @@ internal sealed partial class PortableStorage
         string canonical = key.Substring(0, key.LastIndexOf('/') + 1) + safeName;
         var result = new Dictionary<string, object>();
         bool idempotent = MapField(entry, "shareMoveAction") == "rename" && !SamePath(relative, key);
-        // A change of letter case only is left for a Commit first: the waiting name keeps its case.
-        if (SamePath(canonical, key))
-            result["alreadyCompleted"] = true;
+        // Asked again: the move still waits, so the answer says queued. A change of letter case only is a collision
+        // with the file itself, as for a file with no waiting move: the waiting name keeps its case.
+        if (String.Equals(canonical, key, StringComparison.Ordinal))
+            WaitingMoveQueued(result, "alreadyCompleted");
+        else if (SamePath(canonical, key))
+        {
+            result["collision"] = true;
+            result["existing"] = key;
+        }
         else if (!idempotent && SamePath(canonical, MapField(entry, "shareSource")))
         {
             // Back to where the file still is on the system folder: the move is cancelled, not a clash with itself.
             key = QueueShareMove(systemId, relative, canonical, "rename", null, null, true);
-            result["cancelled"] = true;
+            WaitingMoveQueued(result, "cancelled");
         }
         else if (!idempotent && IsOccupiedLocally(systemId, canonical, LocallyOccupiedPaths(systemId, records)))
         {
@@ -167,6 +173,14 @@ internal sealed partial class PortableStorage
         }
         result["renamed"] = key;
         return json.Serialize(result);
+    }
+
+    // A repeat or a cancel of a waiting move changes only the local records, so its answer carries queued too: the
+    // page's audit text then claims no move and no SHA-256 check on the system folder yet.
+    private static void WaitingMoveQueued(Dictionary<string, object> result, string flag)
+    {
+        result[flag] = true;
+        result["queued"] = true;
     }
 
     private static string ValidOrganizeFolder(string folder)

@@ -292,12 +292,12 @@ internal sealed partial class PortableStorage
         var result = new Dictionary<string, object>();
         bool idempotent = MapField(entry, "shareMoveAction") == "organize" && !SamePath(relative, key);
         if (SamePath(canonical, key))
-            result["alreadyCompleted"] = true;
+            WaitingMoveQueued(result, "alreadyCompleted");
         else if (!idempotent && SamePath(canonical, MapField(entry, "shareSource")))
         {
             // Back to where the file still is on the system folder: the move is cancelled, not a clash with itself.
             key = QueueShareMove(systemId, relative, canonical, "organize", null, null, true);
-            result["cancelled"] = true;
+            WaitingMoveQueued(result, "cancelled");
         }
         else if (!idempotent && IsOccupiedLocally(systemId, canonical, LocallyOccupiedPaths(systemId, records)))
         {

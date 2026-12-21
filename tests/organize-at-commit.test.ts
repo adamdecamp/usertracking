@@ -8,6 +8,12 @@ import {
   retargetArtifactPaths,
   retargetInSystem
 } from '../app/application/move-review.ts';
+import {
+  queuedRenameAudit,
+  renamerSelectedDetail,
+  retargetQueuedRenames,
+  settleQueuedRenames
+} from '../app/application/queued-renames.ts';
 import {readSource} from './support/read-source.ts';
 
 // Local-first PR 8e: organize and normalize (rename, clear the REWORK marker) of a committed file are queued by the
@@ -68,40 +74,55 @@ test('every organize and normalize caller sends the Full Rescan run flag, single
 });
 
 const page = read('../app/page.tsx'),
-  renamer = read('../app/components/DocumentRenamerModal.tsx');
+  renamer = read('../app/components/DocumentRenamerModal.tsx'),
+  queuedRenames = read('../app/application/queued-renames.ts');
 
 test('a queued organize or rename carries queued through to the audit line', () => {
   const organize = decodePathMutationResponse('organized', 'Evidence organization');
   assert.equal(organize({organized: 'Organizations/GOV/GOV SAAR/x.pdf.zip', queued: true}).queued, true);
   assert.equal(organize({organized: 'Organizations/GOV/GOV SAAR/x.pdf.zip'}).queued, undefined);
-  assert.equal(atCommitSuffix(true), ' (system folder at Commit)');
-  assert.equal(atCommitSuffix(false), '');
-  assert.equal(atCommitSuffix(undefined), '');
-  assert.equal((evidence.match(/queued:result\.queued,/g) ?? []).length, 2);
-  assert.match(evidence, /collisionPath:value\.collision\?value\.existing:undefined,queued:value\.queued,/);
-  assert.equal((evidence.match(/existing:value\.existing,queued:value\.queued===true\}/g) ?? []).length, 2);
+  assert.equal(atCommitSuffix({queued: true}), ' (system folder at Commit)');
+  assert.equal(atCommitSuffix({queued: false}), '');
+  assert.equal(atCommitSuffix({}), '');
+  assert.equal((evidence.match(/queued:result\.queued,cancelled:result\.cancelled,/g) ?? []).length, 2);
+  assert.match(
+    evidence,
+    /collisionPath:value\.collision\?value\.existing:undefined,queued:value\.queued,cancelled:value\.cancelled,/
+  );
+  assert.equal(
+    (evidence.match(/existing:value\.existing,queued:value\.queued===true,cancelled:value\.cancelled===true\}/g) ?? [])
+      .length,
+    2
+  );
   for (const line of [
-    'CLEARREWORKMARKER:${previousPath}renamedto${result.path}${atCommitSuffix(result.queued)}after',
-    'NORMALIZEEVIDENCEFILENAME:${previousPath}renamedto${result.path}${atCommitSuffix(result.queued)};',
-    '${source}movedto${result.path}${atCommitSuffix(result.queued)};documenttype',
-    'NORMALIZENEW-USERSAAR:${previousPath}renamedto${result.path}${atCommitSuffix(result.queued)};',
-    'SYNCDOCUMENTRENAMER:${previousPath}renamedto${result.path}${atCommitSuffix(result.queued)};'
+    'CLEARREWORKMARKER:${previousPath}renamedto${result.path}${atCommitSuffix(result)}after',
+    'NORMALIZEEVIDENCEFILENAME:${previousPath}renamedto${result.path}${atCommitSuffix(result)};',
+    '${source}movedto${result.path}${atCommitSuffix(result)};documenttype',
+    'NORMALIZENEW-USERSAAR:${previousPath}renamedto${result.path}${atCommitSuffix(result)};',
+    'SYNCDOCUMENTRENAMER:${previousPath}renamedto${result.path}${atCommitSuffix(result)};'
   ])
     assert.ok(page.replace(/\s+/g, '').includes(line), line);
   assert.ok(
     renamer
       .replace(/\s+/g, '')
-      .includes('RENAMEPDFWITHOUTCONTENTCHANGE:${item.path}renamedto${result.path}${atCommitSuffix(result.queued)};')
+      .includes('RENAMEPDFWITHOUTCONTENTCHANGE:${item.path}renamedto${result.path}${atCommitSuffix(result)};')
+  );
+  assert.ok(
+    queuedRenames
+      .replace(/\s+/g, '')
+      .includes(
+        'RENAMEPDFWITHOUTCONTENTCHANGE:${move.from}renamedto${move.to}${atCommitSuffix({queued:true,cancelled:move.cancelled})};'
+      )
   );
 });
 
 test('a queued audit line claims no SHA-256 check before Commit makes it', () => {
-  assert.equal(atCommitCheck(false, 'SHA-256 verified'), 'SHA-256 verified');
-  assert.equal(atCommitCheck(undefined, 'SHA-256 verified'), 'SHA-256 verified');
-  assert.equal(atCommitCheck(true, 'SHA-256 verified'), 'SHA-256 checked at Commit');
+  assert.equal(atCommitCheck({queued: false}, 'SHA-256 verified'), 'SHA-256 verified');
+  assert.equal(atCommitCheck({}, 'SHA-256 verified'), 'SHA-256 verified');
+  assert.equal(atCommitCheck({queued: true}, 'SHA-256 verified'), 'SHA-256 checked at Commit');
   assert.equal(
     atCommitCheck(
-      true,
+      {queued: true},
       'strict filename gate and SHA-256 verification passed',
       'strict filename gate passed; SHA-256 checked at Commit'
     ),
@@ -109,18 +130,16 @@ test('a queued audit line claims no SHA-256 check before Commit makes it', () =>
   );
   const flatPage = page.replace(/\s+/g, ''),
     flatRenamer = renamer.replace(/\s+/g, '');
-  assert.ok(
-    flatRenamer.includes("${atCommitSuffix(result.queued)};${atCommitCheck(result.queued,'SHA-256verified')}`")
-  );
-  assert.ok(flatPage.includes("daterulespassed;${atCommitCheck(result.queued,'SHA-256verified')}`"));
+  assert.ok(flatRenamer.includes("${atCommitSuffix(result)};${atCommitCheck(result,'SHA-256verified')}`"));
+  assert.ok(flatPage.includes("daterulespassed;${atCommitCheck(result,'SHA-256verified')}`"));
   assert.ok(
     flatPage.includes(
-      "documenttype${entry.kind};${atCommitCheck(result.queued,'strictfilenamegateandSHA-256verificationpassed','strictfilenamegatepassed;SHA-256checkedatCommit')}`"
+      "documenttype${entry.kind};${atCommitCheck(result,'strictfilenamegateandSHA-256verificationpassed','strictfilenamegatepassed;SHA-256checkedatCommit')}`"
     )
   );
   // No line with the at-Commit suffix still claims a check outright.
   for (const source of [flatPage, flatRenamer])
-    assert.doesNotMatch(source, /atCommitSuffix\(result\.queued\)\}[^`]*(SHA-256verified|verificationpassed)[^`']*`/);
+    assert.doesNotMatch(source, /atCommitSuffix\(result\)\}[^`]*(SHA-256verified|verificationpassed)[^`']*`/);
 });
 
 test('the Document Renamer points the records at a recorded PDF whose rename waits for Commit', () => {
@@ -144,11 +163,14 @@ test('the Document Renamer points the records at a recorded PDF whose rename wai
     ]
   );
   assert.equal(retargetArtifactPaths(users, []), users);
-  assert.match(renamer, /if\(result\.queued\)queuedMoves\.push\(\{from:item\.path,to:result\.path\}\);/);
-  assert.match(renamer, /if\(queuedMoves\.length\)try\{await onRenamesQueued\(queuedMoves\)\}/);
+  assert.match(
+    renamer,
+    /if\(result\.queued\)queuedMoves\.push\(\{from:item\.path,to:result\.path,cancelled:result\.cancelled,item,ref:result\.ref\}\);/
+  );
+  assert.match(renamer, /const settled=await settleQueuedRenames\(queuedMoves,onRenamesQueued,/);
   assert.match(
     page,
-    /onRenamesQueued=\{async moves=>\{const next=retargetInSystem\(latestUsers\.current,effectiveSelected,own=>retargetArtifactPaths\(own,moves\)\);if\(next===latestUsers\.current\)return;await writeSystemManifest\(recoveryRoot,effectiveSelected,systems,next\);latestUsers\.current=next;setUsers\(next\)\}\}/
+    /onRenamesQueued=\{async moves=>\{const\{named,users:next\}=retargetQueuedRenames\(latestUsers\.current,effectiveSelected,moves\);if\(next!==latestUsers\.current\)\{await writeSystemManifest\(recoveryRoot,effectiveSelected,systems,next\);latestUsers\.current=next;setUsers\(next\)\}return named\}\}/
   );
 });
 
@@ -168,4 +190,125 @@ test("a queued rename in one system leaves another system's record at the same r
   assert.equal(next[1], users[1]);
   // Nothing of the selected system matched: the same array comes back, so the page saves nothing.
   assert.equal(retargetInSystem(users, 'system-c', rename), users);
+});
+
+// A waiting move undone (renamed or organized back to the path the file never left on the system folder) and a repeat
+// of a waiting move change only the local records: the launcher answers queued, and cancelled for the undo.
+test('a cancelled waiting move is decoded and its audit wording claims no move and no SHA-256 check', () => {
+  const rename = decodePathMutationResponse('renamed', 'Evidence filename normalization');
+  assert.deepEqual(rename({renamed: 'Organizations/GOV/GOV SAAR/a.pdf', cancelled: true, queued: true}), {
+    path: 'Organizations/GOV/GOV SAAR/a.pdf',
+    collision: undefined,
+    existing: undefined,
+    missing: undefined,
+    queued: true,
+    cancelled: true
+  });
+  assert.equal(
+    atCommitSuffix({queued: true, cancelled: true}),
+    ' (waiting move cancelled; the system folder still holds the file there)'
+  );
+  assert.equal(atCommitCheck({queued: true, cancelled: true}, 'SHA-256 verified'), 'no SHA-256 check needed');
+  assert.equal(
+    atCommitCheck({cancelled: true}, 'strict filename gate and SHA-256 verification passed', 'x'),
+    'no SHA-256 check needed'
+  );
+  const line = queuedRenameAudit({from: 'G/b.pdf', to: 'G/a.pdf', cancelled: true});
+  assert.doesNotMatch(line, /verified|checked at Commit/);
+  assert.equal(
+    queuedRenameAudit({from: 'G/a.pdf', to: 'G/b.pdf'}),
+    'RENAME PDF WITHOUT CONTENT CHANGE: G/a.pdf renamed to G/b.pdf (system folder at Commit); SHA-256 checked at Commit'
+  );
+});
+
+test('the Document Renamer keeps only queued renames the records follow, and undoes the rest', async () => {
+  const users = [
+      {id: 'u1', systemId: 's1', artifacts: [{kind: 'cyber', path: 'G/rec.pdf', filename: 'rec.pdf'}]},
+      {id: 'u2', systemId: 's2', artifacts: [{kind: 'cyber', path: 'G/loose.pdf', filename: 'loose.pdf'}]}
+    ],
+    moves = [
+      {from: 'G/rec.pdf', to: 'G/rec2.pdf'},
+      {from: 'G/loose.pdf', to: 'G/loose2.pdf'}
+    ],
+    retargeted = retargetQueuedRenames(users, 's1', moves);
+  // A file only another system names is not recorded here.
+  assert.deepEqual(retargeted.named, [moves[0]]);
+  assert.equal(retargeted.users[0]?.artifacts[0]?.path, 'G/rec2.pdf');
+  assert.equal(retargeted.users[1], users[1]);
+  assert.equal(retargetQueuedRenames(users, 's1', [moves[1]!]).users, users);
+  // Asked again while the rename waits (the listing still shows the old name): the records already follow it, so it is
+  // kept, never undone, and nothing needs saving.
+  const again = retargetQueuedRenames(users, 's1', [{from: 'G/old.pdf', to: 'G/rec.pdf'}]);
+  assert.deepEqual(again.named, [{from: 'G/old.pdf', to: 'G/rec.pdf'}]);
+  assert.equal(again.users, users);
+
+  const undone: string[] = [],
+    settled = await settleQueuedRenames(
+      [...moves, {from: 'G/q.pdf', to: 'G/p.pdf', cancelled: true}],
+      async sent => retargetQueuedRenames(users, 's1', sent).named,
+      async move => {
+        undone.push(move.to);
+      }
+    );
+  assert.deepEqual(
+    settled.kept.map(move => move.to),
+    ['G/rec2.pdf', 'G/p.pdf']
+  );
+  assert.deepEqual(undone, ['G/loose2.pdf']);
+  assert.equal(settled.dropped.length, 1);
+  assert.match(settled.dropped[0]!.audit, /^ERROR: Document Renamer did not rename G\/loose\.pdf\./);
+  assert.match(settled.dropped[0]!.audit, /no record names this PDF.*keeps its name/);
+  assert.doesNotMatch(settled.dropped[0]!.audit, /renamed to/);
+
+  // The records could not be saved: every queued rename, a cancel too, is undone and reported, none is kept.
+  const failed = await settleQueuedRenames(
+    [...moves, {from: 'G/q.pdf', to: 'G/p.pdf', cancelled: true}],
+    async () => {
+      throw new Error('lease lost');
+    },
+    async move => {
+      if (move.to === 'G/loose2.pdf') throw new Error('locked');
+    }
+  );
+  assert.equal(failed.kept.length, 0);
+  assert.equal(failed.dropped.length, 3);
+  assert.equal(failed.recordsError, 'lease lost');
+  assert.match(
+    failed.dropped[0]!.message,
+    /records could not be pointed at the new name \(lease lost\).*keeps its name/
+  );
+  assert.match(
+    failed.dropped[1]!.message,
+    /could not be undone \(locked\), so Commit Session leaves the PDF under its old name/
+  );
+  assert.deepEqual(
+    await settleQueuedRenames(
+      [],
+      async () => [],
+      async () => undefined
+    ),
+    {kept: [], dropped: []}
+  );
+});
+
+test("the Document Renamer's message counts a dropped rename as unchanged and names a cancel truthfully", () => {
+  assert.equal(
+    renamerSelectedDetail({renamed: 3, queued: 1, cancelled: 1, failures: 2}),
+    '3 selected PDFs were renamed (1 SHA-256 verified; 1 on the system folder at Commit, which checks the SHA-256; 1 back to the name the system folder still holds, so nothing moves at Commit); 2 remained unchanged for review.'
+  );
+  assert.equal(
+    renamerSelectedDetail({renamed: 1, queued: 0, cancelled: 0, failures: 0}),
+    '1 selected PDF was renamed (1 SHA-256 verified).'
+  );
+  assert.equal(
+    renamerSelectedDetail({renamed: 0, queued: 0, cancelled: 0, failures: 1}),
+    '0 selected PDFs were renamed; 1 remained unchanged for review.'
+  );
+  // The queued rename's line waits for the records; a dropped rename leaves the renamed count and the success list.
+  assert.match(
+    renamer,
+    /for\(const\{move,audit,message\} of settled\.dropped\)\{failures\+\+;completed\.delete\(move\.item\.id\);patches\.set\(move\.item\.id,\{error:message,selected:false\}\);auditActions\.push\(audit\)\}/
+  );
+  assert.match(renamer, /detail=renamerSelectedDetail\(result\)/);
+  assert.match(renamer, /auditActions\.push\(\.\.\.settled\.kept\.map\(queuedRenameAudit\)\)/);
 });

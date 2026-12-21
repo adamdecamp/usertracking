@@ -37,6 +37,12 @@ import {
 } from '../system-storage';
 import {normalizeEvidenceDate, readEvidencePayload} from '../evidence-storage';
 import {atCommitCheck, atCommitSuffix} from '../application/move-review';
+import {
+  queuedRenameAudit,
+  renamerSelectedDetail,
+  settleQueuedRenames,
+  type QueuedRename
+} from '../application/queued-renames';
 import {uid} from '../page-helpers';
 import {analyzeRenamerPdf, discoverRenamerPdfs} from '../renamer-analysis';
 
@@ -51,8 +57,11 @@ export function DocumentRenamerModal({
   users: UserRecord[];
   root: StorageRoot;
   onProcessing: (status: ProcessingStatus) => void;
-  /** Points the records at each recorded PDF whose rename the launcher left for the next Commit. */
-  onRenamesQueued: (moves: {from: string; to: string}[]) => Promise<void>;
+  /**
+   * Points the records at each recorded PDF whose rename the launcher left for the next Commit, and returns the renames
+   * the records now follow (only those can be applied at Commit).
+   */
+  onRenamesQueued: (moves: {from: string; to: string}[]) => Promise<readonly {from: string; to: string}[]>;
 }) {
   const bridge = recognitionAliasSnapshot(),
     aliases = bridge.aliases.filter(alias => alias.systemId === system.id),
@@ -93,9 +102,9 @@ export function DocumentRenamerModal({
       completed = new Set<string>(),
       patches = new Map<string, Partial<RenamerItem>>(),
       auditActions: string[] = [],
-      queuedMoves: {from: string; to: string}[] = [];
+      queuedMoves: (QueuedRename & {item: RenamerItem; ref: ScannedEvidence['ref'] | undefined})[] = [];
     let failures = 0;
-    if (!eligible.length) return {remaining: prepared, renamed: 0, queued: 0, failures: 0};
+    if (!eligible.length) return {remaining: prepared, renamed: 0, queued: 0, cancelled: 0, failures: 0};
     await requireActiveLease(root);
     onProcessing({
       title: 'Document Renamer',
@@ -118,10 +127,13 @@ export function DocumentRenamerModal({
           auditActions.push(errorAuditAction(`Document Renamer collision for ${item.path}.`, detail));
         } else {
           completed.add(item.id);
-          if (result.queued) queuedMoves.push({from: item.path, to: result.path});
-          auditActions.push(
-            `RENAME PDF WITHOUT CONTENT CHANGE: ${item.path} renamed to ${result.path}${atCommitSuffix(result.queued)}; ${atCommitCheck(result.queued, 'SHA-256 verified')}`
-          );
+          // A queued rename's audit line waits until the records follow it (below).
+          if (result.queued)
+            queuedMoves.push({from: item.path, to: result.path, cancelled: result.cancelled, item, ref: result.ref});
+          else
+            auditActions.push(
+              `RENAME PDF WITHOUT CONTENT CHANGE: ${item.path} renamed to ${result.path}${atCommitSuffix(result)}; ${atCommitCheck(result, 'SHA-256 verified')}`
+            );
         }
       } catch (error) {
         failures++;
@@ -146,25 +158,45 @@ export function DocumentRenamerModal({
       });
     }
     // A queued rename is applied at Commit only while the records name the new path (8b's records check), so the
-    // records follow it now, as a Sync's rename does.
-    if (queuedMoves.length)
-      try {
-        await onRenamesQueued(queuedMoves);
-      } catch (error) {
-        auditActions.push(
-          errorAuditAction(
-            'Document Renamer could not point the records at the renamed PDFs; Commit Session keeps those files under their old names.',
-            errorDetail(error, 'The records could not be saved.')
-          )
-        );
-      }
+    // records follow it now, as a Sync's rename does. One they cannot follow is renamed back at once.
+    const settled = await settleQueuedRenames(queuedMoves, onRenamesQueued, async move => {
+      const back = await withStorageMutationTimeout(`Restoring ${move.item.filename}`, () =>
+        normalizeEvidenceDate(
+          root,
+          {
+            id: move.item.id,
+            path: move.to,
+            filename: move.to.split('/').pop() ?? move.to,
+            ref: move.ref ?? move.item.ref
+          },
+          move.item.filename
+        )
+      );
+      if (back.collisionPath || (!back.cancelled && back.path !== move.from))
+        throw new Error('The launcher did not put the PDF back under its old name.');
+    });
+    auditActions.push(...settled.kept.map(queuedRenameAudit));
+    for (const {move, audit, message} of settled.dropped) {
+      failures++;
+      completed.delete(move.item.id);
+      patches.set(move.item.id, {error: message, selected: false});
+      auditActions.push(audit);
+    }
+    if (settled.recordsError)
+      await writeErrorReport(
+        'Document Renamer could not point the records at the renamed PDFs.',
+        settled.recordsError,
+        system.id
+      ).catch(() => undefined);
     if (auditActions.length) warnAuditFailure(await appendAudits(auditActions, system.id));
+    const cancelled = settled.kept.filter(move => move.cancelled).length;
     return {
       remaining: prepared
         .filter(item => !completed.has(item.id))
         .map(item => (patches.has(item.id) ? {...item, ...patches.get(item.id)!} : item)),
       renamed: completed.size,
-      queued: queuedMoves.length,
+      queued: settled.kept.length - cancelled,
+      cancelled,
       failures
     };
   }
@@ -406,7 +438,7 @@ export function DocumentRenamerModal({
         reviewPlan = proposalState(review),
         collisions = reviewPlan.collisionIds.size,
         needsInput = Math.max(0, review.length - collisions),
-        detail = `${result.renamed} selected PDF${result.renamed === 1 ? ' was' : 's were'} renamed${result.queued ? ` (${result.queued} on the system folder at Commit, which checks the SHA-256)` : ' and SHA-256 verified'}${result.failures ? `; ${result.failures} remained unchanged for review` : ''}.`;
+        detail = renamerSelectedDetail(result);
       const approvedAliases = aliasesFromReviewedItems(
         bridge.aliases,
         ready.map(item => ({...item, targetFilename: plan.targets.get(item.id)})),
