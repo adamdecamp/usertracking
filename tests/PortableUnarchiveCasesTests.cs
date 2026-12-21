@@ -25,6 +25,7 @@ internal static partial class PortableStorageTests
         RunUnarchiveWaitingSourceGone(parent);
         RunUnarchiveAliasName(parent);
         RunUnarchiveCopyNotRecorded(parent);
+        RunUnarchiveCopyRecordNotSaved(parent);
     }
 
     private static Dictionary<string, object>[] UnarchiveReviews(MoveFixture fixture)
@@ -397,6 +398,53 @@ internal static partial class PortableStorageTests
                     && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 1
                     && UnarchiveReviews(fixture).Length == 0,
                 "The PDF of a ZIP at a Document's old name goes beside that ZIP: " + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // The PDF is copied to the system folder but the sidecar that records the copy cannot be saved: the warning says
+    // where it was copied and that the copy was not recorded, without promising that the next Commit writes its line,
+    // and no line is kept. The next Commit looks for the ZIP again and finds the same PDF already beside it.
+    private static void RunUnarchiveCopyRecordNotSaved(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "ua-rns");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitArchivedDocument(fixture, "Rns");
+            string zip = (string)artifact["path"],
+                pdf = UnarchivedPdfPath(zip);
+            UnarchiveRoute(fixture, zip);
+            PortableStorage.FailAfterStageForTests = "unarchive-copy-recording";
+            Dictionary<string, object> first;
+            try
+            {
+                first = Publish(fixture);
+            }
+            finally
+            {
+                PortableStorage.FailAfterStageForTests = null;
+            }
+            string[] errors = ((object[])first["completionErrors"]).Select(Convert.ToString).ToArray();
+            bool warned =
+                File.Exists(SharePath(fixture, pdf))
+                && PendingUnarchives(fixture) == 1
+                && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 0
+                && errors.Any(error =>
+                    error.Contains("was copied to " + pdf) && error.Contains("this copy could not be recorded")
+                )
+                && !errors.Any(error => error.Contains("finish at the next Commit") || error.Contains("not copied"));
+            Dictionary<string, object> second = Publish(fixture);
+            Assert(
+                warned
+                    && Equals(second["publishedUnarchivedPdfs"], 1)
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE: " + pdf + " already beside " + zip).Length == 1
+                    && UnarchiveLines(fixture, "COMMIT UNARCHIVE").Length == 1
+                    && UnarchiveReviews(fixture).Length == 0
+                    && PendingUnarchives(fixture) == 0,
+                "A copy whose record could not be saved is not promised a line, and the next Commit finds it: "
+                    + Json.Serialize(errors)
+                    + " "
+                    + LoggedMoves(fixture)
             );
         }
     }

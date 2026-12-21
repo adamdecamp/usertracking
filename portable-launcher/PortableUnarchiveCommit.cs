@@ -219,13 +219,19 @@ internal sealed partial class PortableStorage
         item.CopiedReused = reused;
         try
         {
+            FailInside("unarchive-copy-recording");
             WriteUnarchiveSidecar(sidecar, item);
         }
         catch (Exception error)
         {
             if (error is OutOfMemoryException)
                 throw;
-            UnarchiveNotDone(workspaceRoot, item, pdf, error, warnings);
+            // The copy is on the system folder but its sidecar still says nothing was copied, so the next Commit looks
+            // for the ZIP again: the warning does not promise that Commit the copy's line.
+            item.Copied = null;
+            item.CopiedBeside = null;
+            item.CopiedReused = false;
+            UnarchiveNotDone(workspaceRoot, item, pdf, error, warnings, published);
             return false;
         }
         return true;
@@ -288,24 +294,30 @@ internal sealed partial class PortableStorage
     }
 
     // A PDF not finished at this Commit: its line, kept now or by a Commit that stopped, is dropped, so the Commit that
-    // finishes it writes the only one. The warning says whether the PDF is already on the system folder.
+    // finishes it writes the only one. The warning says whether the PDF is already on the system folder, and
+    // whether that copy is recorded (unrecordedCopy: copied, but its sidecar could not be saved).
     private void UnarchiveNotDone(
         string workspaceRoot,
         UnarchivedPdf item,
         string pdf,
         Exception error,
-        List<string> warnings
+        List<string> warnings,
+        string unrecordedCopy = null
     )
     {
         DropUnarchiveLine(workspaceRoot, UnarchiveReviewKeyPrefix + item.Id);
         warnings.Add(
             Path.GetFileName(pdf)
                 + (
-                    item.Copied == null
+                    unrecordedCopy != null
+                        ? ": the unarchived PDF was copied to "
+                            + unrecordedCopy
+                            + " on the system folder, but this copy could not be recorded in the local copy. The local PDF stays, and the next Commit looks for its ZIP again before it writes an audit line. "
+                    : item.Copied == null
                         ? ": the unarchived PDF was not copied to the system folder and stays in the local copy for the next Commit. "
-                        : ": the unarchived PDF was copied to "
-                            + item.Copied
-                            + " on the system folder; its audit line and the removal of the local file finish at the next Commit. "
+                    : ": the unarchived PDF was copied to "
+                        + item.Copied
+                        + " on the system folder; its audit line and the removal of the local file finish at the next Commit. "
                 )
                 + CleanLine(error.Message, 240)
         );
