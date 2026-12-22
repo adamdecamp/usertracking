@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 
 // Names that are too long, and what this computer has of them: loose files with other contents, a PDF at its recorded
 // place, a map entry whose local file is under such a name, and waiting Documents whose local file is gone. The helpers
@@ -214,6 +215,12 @@ internal static partial class PortableStorageTests
                 );
                 LongNameRecordsHold(system, storage, "Another ZIP of the same PDF");
                 LongNameKept(system, storage, "Another ZIP of the same PDF");
+                // The next Commit sends the old SHA-256 again (the reply was lost) and is not told of a local change.
+                string flag = Path.Combine(storage.LocalWorkspacePath(id), "System", "workspace-review-required.flag");
+                typeof(PortableStorage)
+                    .GetMethod("ResetLocalWorkspaceWatcher", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(storage, new object[] { id });
+                File.Delete(flag);
             }
         }
     }
