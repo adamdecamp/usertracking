@@ -214,11 +214,17 @@ internal sealed partial class PortableStorage
 
     // True when the Document's file is at name and not at the name a record would be pointed at instead (other): it was
     // moved there outside Commit (the immediate archive, relabel, organize, rework and restore branches, which do not
-    // change the move ledger), so the record that names it is right. Hashes a file only when other is missing.
+    // change the move ledger), so the record that names it is right. Hashes a file only when other is missing. A name
+    // that is too long for the system folder, as that of a move left for review for its length, holds no file, unless its
+    // folder lists one (reached before by a shorter path): then the Commit stops with the length.
     private static bool MovedToName(string sharedRoot, string name, string other, HashSet<string> identity)
     {
-        string path = SafeRelativePath(sharedRoot, name);
-        if (ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, other)) || !ShareFileExists(sharedRoot, path))
+        if (ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, other)))
+            return false;
+        string path = RecordedPathUnder(sharedRoot, name);
+        if (path == null && MayHoldLongName(sharedRoot, name))
+            throw PathLengthError(sharedRoot, name);
+        if (path == null || !ShareFileExists(sharedRoot, path))
             return false;
         if (identity.Contains(ShareHash(path)))
             return true;

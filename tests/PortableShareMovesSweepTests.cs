@@ -1263,6 +1263,12 @@ internal static partial class PortableStorageTests
                 "kind " + item.Kind + (item.Scenario.Main == "Released" ? " released" : ""),
                 (item.Kill ? "kill " : "throw ") + item.Style,
                 "other " + item.Other + " " + item.Style,
+                // Stopped with the review in the map: the request sent again still names the path that is too long.
+                item.Scenario.TooLong
+                && item.Stop == "local-evidence-map-before-count#1"
+                && item.Style == "same"
+                    ? "request that names a path too long"
+                    : "",
             };
         var open = new HashSet<string>(cases.SelectMany(features));
         var chosen = new List<SweepCase>();
