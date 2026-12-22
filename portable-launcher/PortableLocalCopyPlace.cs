@@ -195,8 +195,8 @@ internal sealed partial class PortableStorage
     }
 
     // True for a loose PDF or ZIP that waits in a New SAARs folder or for Daily Sync: one it lists (ScanWithJournal), or
-    // one in an Incoming folder, which it first moves to where it lists it (MigrateLegacyRetainedEvidence). In a local copy from before the evidence map, Commit reads the other folders
-    // too.
+    // one in an Incoming folder, which it first moves to where it lists it (MigrateLegacyRetainedEvidence). In a
+    // local copy from before the evidence map, Commit reads the other folders too.
     private static bool WaitsInOrganizationFolder(string root, string relative)
     {
         string[] parts = relative.Split('/'),
