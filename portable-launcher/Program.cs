@@ -1075,13 +1075,7 @@ internal sealed partial class TrackerContext : ApplicationContext
                             );
                             return;
                         }
-                        string manifest = storage.ReadManifest(systemId);
-                        response =
-                            "{\"folderName\":\""
-                            + Json(storage.FolderName(systemId))
-                            + "\",\"manifest\":"
-                            + (manifest ?? "null")
-                            + "}";
+                        response = storage.ConfirmedFolder(systemId);
                     }
                     else if (action == "unarchive-select-folder" && parts[0] == "POST")
                     {

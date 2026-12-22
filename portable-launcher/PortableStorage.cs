@@ -759,7 +759,7 @@ internal sealed partial class PortableStorage : IDisposable
                 droppedMappingFolders.Clear();
             }
         }
-        string otherLocalCopy = mappings.Length == 0 ? null : TakeOtherLocalCopy(mappings[0].Value);
+        string otherLocalCopy = mappings.Length == 0 ? null : OtherLocalCopy(mappings[0].Value);
         if (otherLocalCopy != null)
             result["otherLocalCopy"] = otherLocalCopy;
         return json.Serialize(result);

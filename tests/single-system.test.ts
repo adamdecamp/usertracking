@@ -2,8 +2,13 @@ import {readSource} from './support/read-source.ts';
 import assert from 'node:assert/strict';
 
 import test from 'node:test';
-import {droppedMappingsNotice, otherLocalCopyNotice} from '../app/application/read-only-recovery.ts';
-import {decodeCachedMappingResponse} from '../app/infrastructure/portable-contracts.ts';
+import {
+  droppedMappingsNotice,
+  otherLocalCopyNotice,
+  untoldLocalCopyNotice
+} from '../app/application/read-only-recovery.ts';
+import {decodeCachedMappingResponse, decodeSelectedFolderResponse} from '../app/infrastructure/portable-contracts.ts';
+import {notificationSummary} from '../app/notification-summary.ts';
 import {readPageSource} from './page-source.ts';
 
 // R.A.P.T.O.R. is purpose-made for one information system: set up once, then edited, never added to, switched, archived, or deleted.
@@ -90,7 +95,7 @@ test('moving to another system asks first and never points the current workspace
   );
   assert.match(
     mapping,
-    /h=\{\.\.\.h,name:confirmed\.folderName\?\?h\.name\}\}accepted=true;unconfirmedChange=undefined\};/,
+    /h=\{\.\.\.h,name:confirmed\.folderName\?\?h\.name\};notify\(untoldLocalCopyNotice\(confirmed\.otherLocalCopy\),'error','Second Local Copy'\)\}accepted=true;unconfirmedChange=undefined\};/,
     'a folder counts as accepted only once every check has passed and the launcher has confirmed it'
   );
   assert.match(
@@ -214,22 +219,38 @@ test('reports and notices always cover the one system', () => {
 test('a second local copy that may hold changes or files is named to the operator, with what happens next', () => {
   const folder = 'C:\\Users\\sample\\AppData\\Local\\InformationSystemUserTracker\\Local Workspaces\\0123',
     text = otherLocalCopyNotice(folder);
+  // Only the first line shows until View Details is opened, and it is cut above 220 characters (NotificationCenter.tsx).
+  const [first] = text.split('\n');
+  assert.ok(first !== undefined && first.length <= 220);
+  assert.equal(notificationSummary('Second Local Copy', text.split('\n')), first);
+  assert.match(first, /has a second local copy of this system\. It may hold changes or files not shown here\./);
+  assert.match(first, /Finish and commit work here, then restart R\.A\.P\.T\.O\.R\./);
+  assert.match(first, /Keep both folders\.$/);
+  assert.ok(text.includes(`The second copy is in ${folder}.`));
+  assert.match(text, /opens it by the next start after no such work is left in the copy shown here\./);
   assert.match(
     text,
-    /may hold changes that were not committed, or files that were set aside, and they are not shown here/
+    /REWORK files that are not in the records, and PDFs and ZIPs that only Legacy Import lists, do not count as work\./
   );
-  assert.ok(text.includes(`Its folder is ${folder}.`));
   assert.match(
-    text,
-    /If changes or files for Sync wait in the second copy, R\.A\.P\.T\.O\.R\. opens it at the next start after nothing in the copy shown here waits for Sync \(Daily Sync or Legacy Import\), review or Commit and its New SAARs folders are empty\./
+    read('../app/components/NotificationCenter.tsx'),
+    /notificationLifetimeMs:Record<NotificationKind,number\|undefined>=\{[^}]*error:undefined\}/,
+    'the kind of this notice stays until it is dismissed'
   );
-  assert.equal(decodeCachedMappingResponse({mappings: [], otherLocalCopy: folder}).otherLocalCopy, folder);
-  assert.equal(decodeCachedMappingResponse({mappings: []}).otherLocalCopy, undefined);
-  assert.throws(() => decodeCachedMappingResponse({mappings: [], otherLocalCopy: 1}), /otherLocalCopy/);
-  assert.match(
-    page,
-    /if\(cached\.otherLocalCopy\)notify\(otherLocalCopyNotice\(cached\.otherLocalCopy\),'warning','Second Local Copy'\);/
-  );
+  for (const decode of [decodeCachedMappingResponse, decodeSelectedFolderResponse]) {
+    assert.equal(decode({mappings: [], otherLocalCopy: folder}).otherLocalCopy, folder);
+    assert.equal('otherLocalCopy' in decode({mappings: []}), false);
+    assert.throws(() => decode({mappings: [], otherLocalCopy: 1}), /otherLocalCopy/);
+  }
+});
+
+test('the second local copy is told once per page load, from the saved mapping and from a folder chosen later', () => {
+  assert.equal(untoldLocalCopyNotice(undefined), '');
+  assert.equal(untoldLocalCopyNotice('C:\\sample\\W\\0123'), otherLocalCopyNotice('C:\\sample\\W\\0123'));
+  assert.equal(untoldLocalCopyNotice('C:\\sample\\W\\0123'), '', 'a later answer carries it again and shows nothing');
+  assert.equal(untoldLocalCopyNotice('C:\\sample\\W\\4567'), otherLocalCopyNotice('C:\\sample\\W\\4567'));
+  assert.match(page, /notify\(untoldLocalCopyNotice\(cached\.otherLocalCopy\),'error','Second Local Copy'\);/);
+  assert.match(page, /notify\(untoldLocalCopyNotice\(confirmed\.otherLocalCopy\),'error','Second Local Copy'\)/);
 });
 
 test('the launcher moves an older local copy before anything uses it, and only as the one launcher', () => {

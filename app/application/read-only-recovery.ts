@@ -25,9 +25,28 @@ export function droppedMappingsNotice(folders: readonly string[]) {
   return `R.A.P.T.O.R. tracks one information system, so this computer now keeps only the system you used last. ${list} ${folders.length === 1 ? 'is' : 'are'} no longer mapped here; nothing in ${folders.length === 1 ? 'that system folder' : 'those system folders'} was changed.`;
 }
 
-/** The notice when this computer has two local copies of the system and the one not shown may hold changes or files. */
+/**
+ * The notice when this computer has two local copies of the system and the one not shown may hold changes or files. Its
+ * first line is all that shows until View Details is opened. What counts as work is LocalCopyUse
+ * (PortableLocalCopyPlace.cs).
+ */
 export function otherLocalCopyNotice(folder: string) {
-  return `This computer has a second local copy of this information system. It may hold changes that were not committed, or files that were set aside, and they are not shown here. Its folder is ${folder}. Nothing was deleted. If changes or files for Sync wait in the second copy, R.A.P.T.O.R. opens it at the next start after nothing in the copy shown here waits for Sync (Daily Sync or Legacy Import), review or Commit and its New SAARs folders are empty. If the second copy holds only files that were set aside, look for them in its folder. Leave both folders where they are.`;
+  return [
+    'This computer has a second local copy of this system. It may hold changes or files not shown here. Finish and commit work here, then restart R.A.P.T.O.R.: it opens the second copy if work waits there. Keep both folders.',
+    `The second copy is in ${folder}. Nothing was deleted.`,
+    'If work waits in the second copy for Daily Sync, review or Commit, or in its New SAARs folders, R.A.P.T.O.R. opens it by the next start after no such work is left in the copy shown here. Outside the New SAARs folders, REWORK files that are not in the records, and PDFs and ZIPs that only Legacy Import lists, do not count as work.',
+    'If the second copy holds only such REWORK files, PDFs or ZIPs, R.A.P.T.O.R. opens it by the next start after the copy shown here has no work and none of them.',
+    'If the second copy holds only files that were set aside, look for them in its folder.'
+  ].join('\n');
+}
+
+const toldLocalCopies = new Set<string>();
+
+/** The notice for a folder the launcher named, once per page load; empty, which shows nothing, after that or without one. */
+export function untoldLocalCopyNotice(folder: string | undefined) {
+  if (!folder || toldLocalCopies.has(folder)) return '';
+  toldLocalCopies.add(folder);
+  return otherLocalCopyNotice(folder);
 }
 
 function recoveryDetail(error: unknown) {

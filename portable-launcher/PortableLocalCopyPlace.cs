@@ -25,10 +25,11 @@ using System.Text.RegularExpressions;
 // the old place from the system folder and does not show the work that waits here. That work stays where it is. When
 // this release runs again both places exist, neither is moved, and the one with more to lose is used
 // (ChooseLocalCopyPlace; LocalCopyUse gives the order), the new place when they are equal. The operator is told where
-// the other one is while it may hold changes or holds files that wait for Legacy Import or were set aside. What makes a
-// copy MayHoldChanges or WaitsForLegacyImport is work the operator can finish in the app (or a file that cannot be
-// read), so once that is done in the copy in use, the next start uses the other one if such work waits in it, and the
-// work in both reaches the system folder.
+// the other one is while it may hold changes or holds files that can wait or were set aside. What makes a copy
+// MayHoldChanges is work the operator can finish in the app (or a file that cannot be read), so once that is done in the
+// copy in use, the next start uses the other one if such work waits in it, and the work in both reaches the system
+// folder. Files that can stay for weeks, such as a REWORK file that waits for a correction, rank below that
+// (HoldsFilesThatCanWait), so they do not keep the other copy from opening.
 internal sealed partial class PortableStorage
 {
     private const string LocalCopyDirectoryName = "W";
@@ -52,9 +53,10 @@ internal sealed partial class PortableStorage
         // Commit copies (HoldsSetAsideFiles), or an old copy on the system folder that its next Commit removes.
         HoldsSetAsideFiles,
 
-        // Nothing waits in it but PDFs or ZIPs that only the Legacy Import mode of Sync lists. Below MayHoldChanges, so
-        // that these files, which Daily Sync does not show, never keep the changes in the other copy from opening.
-        WaitsForLegacyImport,
+        // Nothing waits in it but PDFs or ZIPs that the local evidence map does not have and that can stay as they are:
+        // files marked REWORK, which wait for a correction, and files that only the Legacy Import mode of Sync lists.
+        // Below MayHoldChanges, so that they never keep the changes in the other copy from opening.
+        HoldsFilesThatCanWait,
 
         // Changes wait in it, or it could not be read well enough to know.
         MayHoldChanges,
@@ -153,7 +155,7 @@ internal sealed partial class PortableStorage
             if (loose.Any(file => !committed.Contains(file) && WaitsInOrganizationFolder(root, file)))
                 return LocalCopyUse.MayHoldChanges;
             if (loose.Any(file => !committed.Contains(file) && LegacyImportLists(file)))
-                return LocalCopyUse.WaitsForLegacyImport;
+                return LocalCopyUse.HoldsFilesThatCanWait;
             return oldCopies > 0 || loose.Length > 0 || HoldsSetAsideFiles(root)
                 ? LocalCopyUse.HoldsSetAsideFiles
                 : LocalCopyUse.Committed;
@@ -176,49 +178,53 @@ internal sealed partial class PortableStorage
         return ObjectArray(map["items"]).Select(ObjectDictionary).ToArray();
     }
 
-    // The files in the organizations' folders outside a Complete folder, as paths below the root with "/". Windows' own
-    // files are left out.
+    // The files outside a Complete folder, as paths below the root with "/": all in the organizations' folders but
+    // Windows' own, and elsewhere only the PDFs and ZIPs Legacy Import lists.
     private static string[] LooseFiles(string root)
     {
-        string organizations = Path.Combine(root, "Organizations");
-        if (IsAbsent(organizations))
-            return new string[0];
         string[] windowsFiles = { "desktop.ini", "Thumbs.db" };
         return Directory
-            .EnumerateFiles(organizations, "*", SearchOption.AllDirectories)
+            .EnumerateFiles(root, "*", SearchOption.AllDirectories)
             .Where(file =>
                 !IsFinalCompleteLocalEvidencePath(root, file)
                 && !windowsFiles.Contains(Path.GetFileName(file), StringComparer.OrdinalIgnoreCase)
             )
             .Select(file => Relative(root, file).Replace('\\', '/'))
+            .Where(file => IsBelowOrganizations(file) || LegacyImportLists(file))
             .ToArray();
+    }
+
+    private static bool IsBelowOrganizations(string relative)
+    {
+        return relative.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase);
     }
 
     // True for a loose PDF or ZIP that waits in a New SAARs folder or for Daily Sync: one it lists (ScanWithJournal), or
     // one in an Incoming folder, which it first moves to where it lists it (MigrateLegacyRetainedEvidence). In a
-    // local copy from before the evidence map, Commit reads the other folders too.
+    // local copy from before the evidence map, Commit reads the other folders too. Elsewhere a file marked REWORK does
+    // not count, although Daily Sync lists it: it can wait for weeks for its correction. When a Document that was not
+    // committed is marked REWORK, its records are still saved as not committed (Dirty), which counts until the Commit.
+    // One kind of file that counts can stay as well: a loose copy of a committed Document whose name is too long here
+    // (StaysAsRecorded). That is rare, and the file is not told apart from a new one here.
     private static bool WaitsInOrganizationFolder(string root, string relative)
     {
         string[] parts = relative.Split('/'),
             folders = parts.Take(parts.Length - 1).ToArray();
-        if (!IsPdfOrZip(relative))
+        if (!IsPdfOrZip(relative) || !IsBelowOrganizations(relative))
             return false;
+        bool incoming =
+            folders.Length > 2
+            && String.Equals(folders[2], SafePart(folders[1], 80) + " Incoming", StringComparison.OrdinalIgnoreCase);
         return folders.Any(IsNewSaarsDirectory)
-            || folders.Length > 2
-                && String.Equals(
-                    folders[2],
-                    SafePart(folders[1], 80) + " Incoming",
-                    StringComparison.OrdinalIgnoreCase
-                )
-            || IsOrganizationIntakeEvidencePath(relative)
-            || IsOrganizationReworkEvidencePath(relative) && !folders.Any(IsArtifactStorageDirectory)
+            || !IsReworkMarkedEvidencePath(relative) && (incoming || IsOrganizationIntakeEvidencePath(relative))
             || IsAbsent(SystemFilePath(root, LocalWorkspaceEvidenceRecoveryMarkerFilename))
                 && !folders.Any(IsReworkStorageDirectory);
     }
 
     // True for a loose PDF or ZIP Legacy Import lists in the local copy (ScanWithJournal), for example one put in a
-    // Document folder that the map does not have. No Sync of the local copy looks in a Rework, Archive or
-    // Complete folder, so a file there is only set aside.
+    // Document folder that the map does not have, or outside the organizations' folders. No Sync of the local copy looks
+    // in a Rework, Archive or Complete folder, so a file there is only set aside, and none looks in R.A.P.T.O.R.'s own
+    // folders.
     private static bool LegacyImportLists(string relative)
     {
         string[] parts = relative.Split('/');
@@ -367,17 +373,24 @@ internal sealed partial class PortableStorage
         return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
     }
 
-    // The other place of the saved system's local copy when it holds changes or files that are not shown, once per
-    // start.
-    private string TakeOtherLocalCopy(string sharedRoot)
+    // The other place of a system folder's local copy when it may hold changes or files that are not shown; else null.
+    // The same until the launcher closes, so an answer that was lost loses nothing. The page tells it once.
+    private string OtherLocalCopy(string sharedRoot)
     {
-        LocalCopyPlace place = LocalCopyPlaceOf(LocalCopyKey(sharedRoot));
-        lock (localCopyPlaces)
-        {
-            string other = place.Other;
-            place.Other = null;
-            return other;
-        }
+        return LocalCopyPlaceOf(LocalCopyKey(sharedRoot)).Other;
+    }
+
+    // The answer of select-confirm, once the chosen folder is mapped.
+    internal string ConfirmedFolder(string systemId)
+    {
+        string manifest = ReadManifest(systemId),
+            other = OtherLocalCopy(LocalWorkspaceKeyRoot(systemId));
+        return "{\"folderName\":"
+            + json.Serialize(FolderName(systemId))
+            + (other == null ? "" : ",\"otherLocalCopy\":" + json.Serialize(other))
+            + ",\"manifest\":"
+            + (manifest ?? "null")
+            + "}";
     }
 
     // A path as long as the local copy's was at the old place, for names an earlier release shortened to fit it

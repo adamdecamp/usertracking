@@ -313,20 +313,26 @@ export const decodeEvidenceStatusResponse: RuntimeDecoder<EvidenceStatusResponse
   return {...decoded, stored: decoded.stored};
 };
 
-/** A folder chosen in the picker: inspected only. `selection` is the one-time token that `select-confirm` maps it with. */
+/**
+ * A folder chosen in the picker: inspected only. `selection` is the one-time token that `select-confirm` maps it with.
+ * The answer of `select-confirm` has `otherLocalCopy`, as CachedMappingResponse has.
+ */
 export type SelectedFolderResponse = {
   cancelled?: boolean | undefined;
   folderName?: string | undefined;
   selection?: string | undefined;
+  otherLocalCopy?: string | undefined;
   manifest?: unknown;
 };
 export const decodeSelectedFolderResponse: RuntimeDecoder<SelectedFolderResponse> = value => {
   const context = 'Folder selection',
-    record = objectValue(value, context);
+    record = objectValue(value, context),
+    otherLocalCopy = optionalString(record, 'otherLocalCopy', context, 1000);
   return {
     cancelled: optionalBoolean(record, 'cancelled', context),
     folderName: optionalString(record, 'folderName', context, 500),
     ...(record.selection !== undefined ? {selection: optionalString(record, 'selection', context, 64)} : {}),
+    ...(otherLocalCopy === undefined ? {} : {otherLocalCopy}),
     manifest: record.manifest
   };
 };
@@ -344,7 +350,7 @@ export type CachedMappingResponse = {
   lastSystemId?: string | undefined;
   mappings?: CachedMappingContract[] | undefined;
   droppedMappings?: string[] | undefined;
-  /** The folder of a second local copy that may hold changes or files not shown (PortableLocalCopyPlace.cs); told once per start. */
+  /** The folder of a second local copy that may hold changes or files not shown (PortableLocalCopyPlace.cs); in every answer of the run. */
   otherLocalCopy?: string | undefined;
 };
 export const decodeCachedMappingResponse: RuntimeDecoder<CachedMappingResponse> = value => {

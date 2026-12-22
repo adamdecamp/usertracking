@@ -34,6 +34,9 @@ internal static partial class PortableStorageTests
             RunLocalCopyBothPlaces(folder);
             RunLocalCopySyncLists(folder);
             RunLocalCopySecondOpens(folder);
+            RunLocalCopyReworkWaits(folder);
+            RunLocalCopyReworkOfWaiting(folder);
+            RunLocalCopyChosenFolder(folder);
             RunLocalCopyOlderRelease(folder);
             RunLocalCopyShortenedNames(folder);
             RunLocalCopyStoppedMove(folder);

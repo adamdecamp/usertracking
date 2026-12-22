@@ -335,8 +335,8 @@ import {
 } from './application/saar-in-progress-lifecycle';
 import {
   droppedMappingsNotice,
-  otherLocalCopyNotice,
   readOnlyRecoveryFor,
+  untoldLocalCopyNotice,
   type ReadOnlyRecovery
 } from './application/read-only-recovery';
 import {isOfflineSnapshotSystem, offlineSnapshotRecords} from './application/offline-snapshot';
@@ -1134,7 +1134,7 @@ export default function Home() {
         droppedMappings?: string[] | undefined;
         otherLocalCopy?: string | undefined;
       }) => {
-        if (cached.otherLocalCopy) notify(otherLocalCopyNotice(cached.otherLocalCopy), 'warning', 'Second Local Copy');
+        notify(untoldLocalCopyNotice(cached.otherLocalCopy), 'error', 'Second Local Copy');
         if (cached.droppedMappings?.length)
           notify(droppedMappingsNotice(cached.droppedMappings), 'info', 'One Information System');
       };
@@ -2741,6 +2741,7 @@ export default function Home() {
           );
           pendingSelection = undefined;
           h = {...h, name: confirmed.folderName ?? h.name};
+          notify(untoldLocalCopyNotice(confirmed.otherLocalCopy), 'error', 'Second Local Copy');
         }
         accepted = true;
         unconfirmedChange = undefined;
