@@ -105,7 +105,7 @@ test('manual re-enable queues the newest disabled SAAR to return to the active f
   assert.match(page, /restoreQueued\?\[newPendingEvidenceMove\('restore-saar',draft,currentActor\(\)\)\]/);
   assert.match(
     page,
-    /restoreSaar:user=>restoreDisabledSaarForReactivation\(root,user\)/,
+    /restoreSaar:user=>storage\.restoreDisabledSaarForReactivation\(root,user\)/,
     'Session Commit performs the restore'
   );
   assert.doesNotMatch(

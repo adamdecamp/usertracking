@@ -1,15 +1,21 @@
+/** The live progress phases of the file moves inside a Commit (PortableShareMovesStage.cs and PortableShareMovesRetire.cs). */
+export const movePhaseLabel = (phase: 'move-copy' | 'move-retire') =>
+  phase === 'move-copy' ? 'Moving files on the system folder' : 'Removing old copies';
+
 export const publicationPhaseLabel = (phase: string) =>
-  phase === 'prepared'
-    ? 'Preparing Commit'
-    : phase === 'evidence-copy'
-      ? 'Copying Evidence to System Folder'
-      : phase === 'evidence-verified'
-        ? 'Verifying Copied Evidence'
-        : phase === 'manifest-committed'
-          ? 'Saving Records to System Folder'
-          : phase === 'local-completion'
-            ? 'Moving Local Files to Complete'
-            : 'Committing to System Folder';
+  phase === 'move-copy' || phase === 'move-retire'
+    ? movePhaseLabel(phase)
+    : phase === 'prepared'
+      ? 'Preparing Commit'
+      : phase === 'evidence-copy'
+        ? 'Copying Evidence to System Folder'
+        : phase === 'evidence-verified'
+          ? 'Verifying Copied Evidence'
+          : phase === 'manifest-committed'
+            ? 'Saving Records to System Folder'
+            : phase === 'local-completion'
+              ? 'Moving Local Files to Complete'
+              : 'Committing to System Folder';
 
 export function publicationPollDelay(signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {

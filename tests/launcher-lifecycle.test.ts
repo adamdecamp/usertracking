@@ -110,7 +110,7 @@ test('shutdown always rechecks protected local status after a manual Session Com
   );
   assert.match(
     shutdown,
-    /publishSystemWorkspace\(root,systemId,queued\.systems,queued\.users,signal,undefined,background\)/,
+    /publishSystemWorkspace\(root,systemId,systems,users,signal,undefined,background\)/,
     'Logoff must rerun the local workspace-status preflight so a later Incoming drop is not skipped.'
   );
   assert.match(

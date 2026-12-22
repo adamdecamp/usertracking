@@ -111,11 +111,22 @@ test('page.tsx has no non-null assertions or double casts, and each kept cast sa
   assert.doesNotMatch(page, /as unknown as/);
   for (const pinned of [
     /\/\/ The cast below stays: lib\.dom types requestIdleCallback as always present/,
-    /\/\/ The cast stays: artifactEvidenceReference types its user as UserRecord[\s\S]{0,200}owner as UserRecord/,
-    /\/\/ The cast stays: archiveAllUserEvidence types its user as UserRecord[\s\S]{0,250}user as UserRecord/,
     /\/\/ The cast stays: entries\(\) is declared in lib dom\.asynciterable[\s\S]{0,120}dir as DirectoryWithEntries/
   ])
     assert.match(page, pinned);
+  // The queued file moves, with their two casts, moved from page.tsx to commit-preparation.ts (local-first PR 8h).
+  const preparation = readSource('app/application/commit-preparation.ts', 'utf8');
+  for (const pinned of [
+    /\/\/ The cast stays: artifactEvidenceReference types its user as UserRecord[\s\S]{0,200}owner as UserRecord/,
+    /\/\/ The cast stays: archiveAllUserEvidence types its user as UserRecord[\s\S]{0,250}user as UserRecord/
+  ])
+    assert.match(preparation, pinned);
+  assert.doesNotMatch(preparation, /as unknown as/);
+  assert.equal(
+    (preparation.match(/\w as [A-Z]\w*(?=[,)])/g) ?? []).length,
+    2,
+    'no other cast in commit-preparation.ts'
+  );
   assert.equal((page.match(/eslint-disable-next-line react-hooks\/exhaustive-deps -- \S/g) ?? []).length, 5);
   assert.equal((page.match(/eslint-disable/g) ?? []).length, 5);
   assert.match(page, /\[mappedSystemId\]:mappedFolderName/);

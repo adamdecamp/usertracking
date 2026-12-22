@@ -97,7 +97,7 @@ import {
   validOrganizationFolderName
 } from './document-renamer-utils';
 import {identityOrganizationKey} from './application/user-identity-duplicate';
-import {errorAuditAction, errorDetail, isMissingEvidenceError, oneLineText as oneLine} from './error-utils';
+import {errorAuditAction, errorDetail, oneLineText as oneLine} from './error-utils';
 import {changeDescription} from './domain/change-description';
 import {
   accountStateLabel,
@@ -394,7 +394,14 @@ import {
   withPendingMoves,
   type PendingEvidenceMove
 } from './domain/pending-evidence-moves';
-import {runPendingEvidenceMoves} from './application/pending-evidence-commit';
+import {
+  drainQueuedEvidenceMoves,
+  queuedMoveOperations,
+  publishWarnings,
+  queuedMovesPhase,
+  withMoveWarnings,
+  type PreparedPublishResponse
+} from './application/commit-preparation';
 
 import {decodeJsonResponse} from './infrastructure/runtime-decoders';
 import {
@@ -590,6 +597,18 @@ const RestoreModal = lazy(() => import('./components/RecoveryPanel').then(module
   RecoveryCenterLayer = lazy(() =>
     import('./components/OperationalPanels').then(module => ({default: module.RecoveryCenterLayer}))
   );
+// The storage operations the queued file moves use (commit-preparation.ts).
+const queuedMoveStorage = {
+  archiveArtifactsBatch,
+  artifactEvidenceReference,
+  archiveEvidence,
+  relabelUserArtifacts,
+  restoreDisabledSaarForReactivation,
+  archiveAllUserEvidence,
+  locateEvidenceForCheck,
+  withStorageMutationTimeout,
+  editedUserEvidenceReconciliation
+};
 const directoryColumns = [
   ['SAAR', 'SAAR'],
   ['DoD Cyber', 'DoD Cyber Cert'],
@@ -1561,16 +1580,16 @@ export default function Home() {
     );
     if (accessMode === 'full')
       try {
-        await publishSystemWorkspace(root, systemId, systems, users);
+        const published = publishWarnings(await publishSystemWorkspace(root, systemId, systems, users));
         await downgradeLauncherSession();
         trackerWindow().__trackerAccessMode = 'read-only';
         setAccessMode('read-only');
         lastActivity.current = Date.now();
         setSessionState('active');
-        setSessionMessage('Read-Only Access is active. You can look up status; changes are off.');
+        setSessionMessage(`Read-Only Access is active. You can look up status; changes are off.${published.message}`);
         warnAuditFailure(
           await appendAudit(
-            'ACCESS MODE SWITCH: Full Access changed to Read-Only Access after verified publication and editor-lease release',
+            `ACCESS MODE SWITCH: Full Access changed to Read-Only Access after verified publication and editor-lease release${published.auditSuffix}`,
             systemId
           )
         );
@@ -2208,11 +2227,43 @@ export default function Home() {
       }
     }
   }
+  // Every publish first runs the file moves record changes queued for this system (with the launcher they are only
+  // recorded in the local copy) and publishes the records that gives (commit-preparation.ts), so no path publishes the
+  // queue undrained.
   async function publishSystemWorkspace(
     h: StorageRoot,
     systemId: string,
     nextSystems = systems,
     nextUsers = users,
+    signal?: AbortSignal,
+    onPhase?: (phase: string, detail?: string, processed?: number, total?: number, unit?: string) => void,
+    background?: BackgroundCommitRequest
+  ): Promise<PreparedPublishResponse> {
+    const queued = await drainQueuedEvidenceMoves({
+      systemId,
+      systems: nextSystems,
+      users: nextUsers,
+      operations: () =>
+        queuedMoveOperations(h, queuedMoveStorage, currentActor(), (done, total, label) =>
+          onPhase?.(queuedMovesPhase, label, done, total, 'requests')
+        ),
+      save: async (saved, savedUsers) => {
+        await writeSystemManifest(h, systemId, saved, savedUsers);
+        setSystems(saved);
+        setUsers(savedUsers);
+      },
+      audit: async lines => warnAuditFailure(await appendAudits(lines, systemId))
+    });
+    return withMoveWarnings(
+      await publishRecords(h, systemId, queued.systems, queued.users, signal, onPhase, background),
+      queued.warnings
+    );
+  }
+  async function publishRecords(
+    h: StorageRoot,
+    systemId: string,
+    nextSystems: SystemRecord[],
+    nextUsers: UserRecord[],
     signal?: AbortSignal,
     onPhase?: (phase: string, detail?: string, processed?: number, total?: number, unit?: string) => void,
     background?: BackgroundCommitRequest
@@ -2223,13 +2274,10 @@ export default function Home() {
     }
     throwIfSyncCancelled(signal);
     onPhase?.('Checking Local Changes', 'Checking for uncommitted changes on this computer.');
-    const {stateHash} = await systemCommitState(nextSystems, nextUsers, systemId),
-      inFlight = publicationBySystem.current.get(systemId);
-    if (inFlight) {
+    const {stateHash} = await systemCommitState(nextSystems, nextUsers, systemId);
+    // A publish of these same records already running is joined; one of other records is waited for first.
+    for (let inFlight; (inFlight = publicationBySystem.current.get(systemId)); await inFlight.promise)
       if (inFlight.stateHash === stateHash) return inFlight.promise;
-      await inFlight.promise;
-      return publishSystemWorkspace(h, systemId, nextSystems, nextUsers, signal, onPhase, background);
-    }
     const promise = (async (): Promise<PublishResponse> => {
       throwIfSyncCancelled(signal);
       updateHealth(systemId, {status: 'saving', message: 'Checking for uncommitted changes in the local copy…'});
@@ -2425,85 +2473,21 @@ export default function Home() {
     });
     return result;
   }
-  // Runs the file moves record changes queued for this system, saves the result locally, and returns the records to publish.
-  async function runQueuedEvidenceMoves(
-    root: StorageRoot,
-    systemId: string,
-    progress?: (done: number, total: number, label: string) => void
-  ) {
-    const system = systems.find(item => item.id === systemId);
-    const noWarnings: string[] = [];
-    if (!system?.pendingEvidenceMoves?.length) return {systems, users, warnings: noWarnings};
-    const result = await runPendingEvidenceMoves(system, users, {
-      archiveMany: (owner, artifacts) => archiveArtifactsBatch(root, owner, artifacts),
-      archive: async (owner, artifact) => {
-        // The cast stays: artifactEvidenceReference types its user as UserRecord but reads only last, first and
-        // organization, which every owner has; its parameter type belongs to evidence-storage.ts.
-        const located = await artifactEvidenceReference(root, owner as UserRecord, artifact);
-        return withStorageMutationTimeout(`Archiving ${artifact.filename}`, signal =>
-          archiveEvidence(
-            root,
-            {
-              id: `commit:${owner.id}:${located.path}`,
-              userId: owner.id,
-              kind: artifact.kind,
-              filename: artifact.filename,
-              path: located.path,
-              currentFilename: artifact.filename,
-              sha256: artifact.sha256,
-              ref: located.ref
-            },
-            signal
-          )
-        );
-      },
-      relabel: async user => {
-        const relabeled = await relabelUserArtifacts(root, user, user),
-          {issueDetails, reconciledRecord} = editedUserEvidenceReconciliation(
-            user,
-            user.artifacts,
-            relabeled.moves,
-            relabeled.issues,
-            currentActor()
-          );
-        return {user: reconciledRecord, issues: relabeled.issues.length, detail: issueDetails};
-      },
-      restoreSaar: user => restoreDisabledSaarForReactivation(root, user),
-      // The cast stays: archiveAllUserEvidence types its user as UserRecord but reads only the DeletedUserEvidence
-      // fields (id, names, organization, disabled, artifacts); its parameter type belongs to evidence-storage.ts.
-      archiveDeletedUser: (user, systemUsers) =>
-        archiveAllUserEvidence(root, user as UserRecord, systemUsers, locateEvidenceForCheck),
-      isArchived: insideArchiveTree,
-      isMissing: isMissingEvidenceError,
-      isFatal: error => error instanceof SessionLeaseLostError,
-      describe: error => errorDetail(error, 'The file could not be moved.'),
-      actor: currentActor(),
-      onProgress: progress
-    });
-    const nextSystems = systems.map(item => (item.id === systemId ? result.system : item));
-    await writeSystemManifest(root, systemId, nextSystems, result.users);
-    setSystems(nextSystems);
-    setUsers(result.users);
-    // One audit batch for every queued move, not one shared audit append per line.
-    if (result.audit.length) warnAuditFailure(await appendAudits(result.audit, systemId));
-    return {systems: nextSystems, users: result.users, warnings: result.warnings};
-  }
   async function publishForShutdown(root: StorageRoot, systemId: string, background?: BackgroundCommitRequest) {
-    const queued = await runQueuedEvidenceMoves(root, systemId),
-      result = await withOperationTimeout(
-        signal => publishSystemWorkspace(root, systemId, queued.systems, queued.users, signal, undefined, background),
-        {
-          timeoutMs: shutdownPublicationTimeoutMs,
-          maxTimeoutMs: shutdownPublicationTimeoutMs,
-          message: 'The final Commit to the system folder is still running.'
-        }
-      );
+    const result = await withOperationTimeout(
+      signal => publishSystemWorkspace(root, systemId, systems, users, signal, undefined, background),
+      {
+        timeoutMs: shutdownPublicationTimeoutMs,
+        maxTimeoutMs: shutdownPublicationTimeoutMs,
+        message: 'The final Commit to the system folder is still running.'
+      }
+    );
     // Warnings (for example a changed local file left as recorded) are added to the shutdown audit line.
     return {
       performed: result.noChanges !== true,
       result,
-      auditSuffix: commitWarningsAuditSuffix(queued.warnings, result.completionErrors),
-      warningCount: queued.warnings.length + (result.completionErrors?.length ?? 0)
+      auditSuffix: commitWarningsAuditSuffix(result.moveWarnings ?? [], result.completionErrors),
+      warningCount: (result.moveWarnings?.length ?? 0) + (result.completionErrors?.length ?? 0)
     };
   }
   async function releaseLeaseForShutdown(root: StorageRoot) {
@@ -2684,6 +2668,7 @@ export default function Home() {
       accepted = false,
       unconfirmedChange: [string, string] | undefined,
       mappedSystemId = targetSystemId,
+      firstMapNote = '',
       verifiedLastLogon: LastLogonRecord | undefined;
     const leaving = options.replace ? systems.find(s => s.id === targetSystemId) : undefined,
       leavingRoot = leaving ? rootFor(leaving.id) : undefined;
@@ -2704,13 +2689,22 @@ export default function Home() {
         return;
       if (leavingRoot && !readOnly && sessionState === 'active') {
         try {
-          await publishSystemWorkspace(leavingRoot, leaving.id, systems, users);
+          const published = publishWarnings(await publishSystemWorkspace(leavingRoot, leaving.id, systems, users));
           warnAuditFailure(
             await appendAudit(
-              `SYSTEM FOLDER CHANGE: pending changes to ${leaving.name} published before choosing another system folder`,
+              `SYSTEM FOLDER CHANGE: pending changes to ${leaving.name} published before choosing another system folder${published.auditSuffix}`,
               leaving.id
             )
           );
+          if (
+            published.count &&
+            !(await requestConfirmation({
+              title: 'Commit Finished with Warnings',
+              summary: `${leaving.name} was committed.${published.message} Any file move kept for later is made at the next Commit of ${leaving.name}.`,
+              confirmLabel: 'Choose Folder'
+            }))
+          )
+            return;
         } catch (error) {
           await showOperationalError(
             'Pending changes to the current system could not be committed before changing folders.',
@@ -2873,7 +2867,9 @@ export default function Home() {
         try {
           if (!existing) {
             await writeSystemManifest(h, mappedSystemId, nextSystems, nextUsers);
-            await publishSystemWorkspace(h, mappedSystemId, nextSystems, nextUsers);
+            firstMapNote = publishWarnings(
+              await publishSystemWorkspace(h, mappedSystemId, nextSystems, nextUsers)
+            ).message;
           }
           updateHealth(mappedSystemId, {
             status: 'checking',
@@ -2886,7 +2882,7 @@ export default function Home() {
             status: 'healthy',
             lastSaved: verification.saved,
             lastBackup: verification.backup,
-            message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked at start-up.${verification.checksumInitialized ? ' First check recorded for these older records.' : ''}${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
+            message: `Records, backup ${verification.filename} and ${verification.auditEntries} audit-log entries checked at start-up.${firstMapNote}${verification.checksumInitialized ? ' First check recorded for these older records.' : ''}${verification.backupRecoveryWarning ? ` ${verification.backupRecoveryWarning}` : ''}`
           });
         } catch (error) {
           if (
@@ -7156,16 +7152,13 @@ export default function Home() {
     startProcessing('Commit Session', 'Checking Local Changes', 0, 1, 'checks');
     try {
       finishLauncherOperation = await startLauncherProtectedOperation();
-      const queued = await runQueuedEvidenceMoves(root, systemId, (done, total, label) =>
-        updateProcessing('Applying Queued File Moves', done, total, label, 'requests')
-      );
       // Set once the launcher's background job took the Commit; that job writes the COMMIT audit line itself.
       const handOff = {started: false};
       const result = await publishSystemWorkspace(
           root,
           systemId,
-          queued.systems,
-          queued.users,
+          systems,
+          users,
           undefined,
           (phase, detail, processed = 0, total, unit) =>
             updateProcessing(
@@ -7182,7 +7175,8 @@ export default function Home() {
             }
           }
         ),
-        details = [...queued.warnings, ...(result.completionErrors ?? [])].slice(0, 3).join(' | '),
+        moveWarnings = result.moveWarnings ?? [],
+        details = [...moveWarnings, ...(result.completionErrors ?? [])].slice(0, 3).join(' | '),
         reportFiles = (result.publishedReports ?? 0) + (result.publishedErrorReports ?? 0),
         reportNote = reportFiles
           ? ` ${reportFiles} waiting report file${reportFiles === 1 ? ' was' : 's were'} copied to the system folder.`
@@ -7195,7 +7189,7 @@ export default function Home() {
             systemId
           )
         );
-      const warningCount = queued.warnings.length + (result.completionErrors?.length ?? 0),
+      const warningCount = moveWarnings.length + (result.completionErrors?.length ?? 0),
         warning = warningCount
           ? ` ${warningCount} warning${warningCount === 1 ? ' needs' : 's need'} review: ${details}`
           : '';

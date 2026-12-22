@@ -31,6 +31,8 @@ internal sealed partial class PortableStorage
     {
         "accepted",
         "lease",
+        // Reserved: S2 runs inside the publish step (PortableCommitJobWorker.cs), so no job writes it, but a job file
+        // that has it still loads and goes on from the lease step.
         "queued-moves",
         "publish",
         "audit",
