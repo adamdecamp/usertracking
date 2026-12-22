@@ -25,9 +25,10 @@ using System.Text.RegularExpressions;
 // the old place from the system folder and does not show the work that waits here. That work stays where it is. When
 // this release runs again both places exist, neither is moved, and the one with more to lose is used
 // (ChooseLocalCopyPlace; LocalCopyUse gives the order), the new place when they are equal. The operator is told where
-// the other one is while it may hold changes or holds files that were set aside. What makes a copy MayHoldChanges is
-// work the operator can finish in the app (or a file that cannot be read), so once that is done in the copy in use, the
-// next start uses the other one if changes wait in it, and the work in both reaches the system folder.
+// the other one is while it may hold changes or holds files that wait for Legacy Import or were set aside. What makes a
+// copy MayHoldChanges or WaitsForLegacyImport is work the operator can finish in the app (or a file that cannot be
+// read), so once that is done in the copy in use, the next start uses the other one if such work waits in it, and the
+// work in both reaches the system folder.
 internal sealed partial class PortableStorage
 {
     private const string LocalCopyDirectoryName = "W";
@@ -50,6 +51,10 @@ internal sealed partial class PortableStorage
         // Nothing waits in it for Sync, review or Commit, but it holds files that may be nowhere else and that no
         // Commit copies (HoldsSetAsideFiles), or an old copy on the system folder that its next Commit removes.
         HoldsSetAsideFiles,
+
+        // Nothing waits in it but PDFs or ZIPs that only the Legacy Import mode of Sync lists. Below MayHoldChanges, so
+        // that these files, which Daily Sync does not show, never keep the changes in the other copy from opening.
+        WaitsForLegacyImport,
 
         // Changes wait in it, or it could not be read well enough to know.
         MayHoldChanges,
@@ -147,6 +152,8 @@ internal sealed partial class PortableStorage
             );
             if (loose.Any(file => !committed.Contains(file) && WaitsInOrganizationFolder(root, file)))
                 return LocalCopyUse.MayHoldChanges;
+            if (loose.Any(file => !committed.Contains(file) && LegacyImportLists(file)))
+                return LocalCopyUse.WaitsForLegacyImport;
             return oldCopies > 0 || loose.Length > 0 || HoldsSetAsideFiles(root)
                 ? LocalCopyUse.HoldsSetAsideFiles
                 : LocalCopyUse.Committed;
@@ -187,24 +194,44 @@ internal sealed partial class PortableStorage
             .ToArray();
     }
 
-    // True for a loose PDF or ZIP the operator can finish in the app: one in a New SAARs folder, or one the daily Sync
-    // lists (ScanWithJournal). In a local copy from before the evidence map, Commit reads the other folders too. A file
-    // in a Rework folder of an earlier release, or a Document folder's file the map does not have, is only set aside:
-    // the app never lists it, so it must not keep the other local copy from opening.
+    // True for a loose PDF or ZIP that waits in a New SAARs folder or for Daily Sync: one it lists (ScanWithJournal), or
+    // one in an Incoming folder, which it first moves to where it lists it (MigrateLegacyRetainedEvidence). In a local copy from before the evidence map, Commit reads the other folders
+    // too.
     private static bool WaitsInOrganizationFolder(string root, string relative)
     {
         string[] parts = relative.Split('/'),
             folders = parts.Take(parts.Length - 1).ToArray();
-        if (
-            !relative.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
-            && !relative.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-        )
+        if (!IsPdfOrZip(relative))
             return false;
         return folders.Any(IsNewSaarsDirectory)
+            || folders.Length > 2
+                && String.Equals(
+                    folders[2],
+                    SafePart(folders[1], 80) + " Incoming",
+                    StringComparison.OrdinalIgnoreCase
+                )
             || IsOrganizationIntakeEvidencePath(relative)
             || IsOrganizationReworkEvidencePath(relative) && !folders.Any(IsArtifactStorageDirectory)
             || IsAbsent(SystemFilePath(root, LocalWorkspaceEvidenceRecoveryMarkerFilename))
                 && !folders.Any(IsReworkStorageDirectory);
+    }
+
+    // True for a loose PDF or ZIP Legacy Import lists in the local copy (ScanWithJournal), for example one put in a
+    // Document folder that the map does not have. No Sync of the local copy looks in a Rework, Archive or
+    // Complete folder, so a file there is only set aside.
+    private static bool LegacyImportLists(string relative)
+    {
+        string[] parts = relative.Split('/');
+        return IsPdfOrZip(relative)
+            && !parts
+                .Take(parts.Length - 1)
+                .Any(folder => IsManagedStorageDirectory(folder) || IsCompleteStorageDirectory(folder));
+    }
+
+    private static bool IsPdfOrZip(string path)
+    {
+        return path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
     }
 
     // True when the System folder holds files no Commit copies: returned SAARs that were handled and can be put back,
@@ -213,7 +240,7 @@ internal sealed partial class PortableStorage
     {
         string system = Path.Combine(root, SystemDirectoryName),
             copies = LocalSaarCopiesRoot(root);
-        return AnyFile(Path.Combine(system, NewSaarsHandledDirectoryName), "*")
+        return HoldsHandledSaars(Path.Combine(system, NewSaarsHandledDirectoryName))
             || AnyFile(Path.Combine(system, SaarQuarantineDirectoryName), "*")
             || AnyFile(LocalUnarchiveDirectory(root, true), "*")
             || AnyFile(Path.Combine(LocalReportsDirectory(root), "Rejected"), "*")
@@ -223,6 +250,22 @@ internal sealed partial class PortableStorage
                     .EnumerateFiles(copies, "*" + SaarHeldSuffix, SearchOption.AllDirectories)
                     .Select(mark => mark.Substring(0, mark.Length - SaarHeldSuffix.Length))
                     .Any(copy => !IsAbsent(copy) && IsAbsent(copy + SaarPublishedSuffix));
+    }
+
+    // R.A.P.T.O.R.'s own files there are not SAARs: the count of Commits (.last-commit), which stays after the last SAAR
+    // is purged, an unfinished write (.isut-), and a note whose SAAR is gone.
+    private static bool HoldsHandledSaars(string handled)
+    {
+        return !IsAbsent(handled)
+            && Directory
+                .EnumerateFiles(handled, "*", SearchOption.AllDirectories)
+                .Any(file =>
+                    !Path.GetFileName(file).StartsWith(".", StringComparison.Ordinal)
+                    && !(
+                        file.EndsWith(NewSaarNoteSuffix, StringComparison.OrdinalIgnoreCase)
+                        && IsAbsent(file.Substring(0, file.Length - NewSaarNoteSuffix.Length))
+                    )
+                );
     }
 
     private static bool AnyFile(string folder, string pattern)

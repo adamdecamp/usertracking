@@ -27,7 +27,7 @@ export function droppedMappingsNotice(folders: readonly string[]) {
 
 /** The notice when this computer has two local copies of the system and the one not shown may hold changes or files. */
 export function otherLocalCopyNotice(folder: string) {
-  return `This computer has a second local copy of this information system. It may hold changes that were not committed, or files that were set aside, and they are not shown here. Its folder is ${folder}. Nothing was deleted. If changes wait in the second copy, R.A.P.T.O.R. opens it at the next start after nothing in the copy shown here waits for Sync, review or Commit and its New SAARs folders are empty. If the second copy holds only files that were set aside, look for them in its folder. Leave both folders where they are.`;
+  return `This computer has a second local copy of this information system. It may hold changes that were not committed, or files that were set aside, and they are not shown here. Its folder is ${folder}. Nothing was deleted. If changes or files for Sync wait in the second copy, R.A.P.T.O.R. opens it at the next start after nothing in the copy shown here waits for Sync (Daily Sync or Legacy Import), review or Commit and its New SAARs folders are empty. If the second copy holds only files that were set aside, look for them in its folder. Leave both folders where they are.`;
 }
 
 function recoveryDetail(error: unknown) {

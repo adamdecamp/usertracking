@@ -57,12 +57,13 @@ internal static partial class PortableStorageTests
             Tuple.Create("receipts", 0),
             Tuple.Create("committed", 1),
             Tuple.Create("set aside", 2),
-            Tuple.Create("no state", 3),
-            Tuple.Create("waiting", 3),
-            Tuple.Create("job", 4),
+            Tuple.Create("for Legacy Import", 3),
+            Tuple.Create("no state", 4),
+            Tuple.Create("waiting", 4),
+            Tuple.Create("job", 5),
         };
-        // Each of these is the committed copy with one thing more, and is tried with the set-aside copy only, which tells
-        // a rank of 1, 2 and 3 apart in either place.
+        // Each of these is the committed copy with one thing more, and is tried with the set-aside copy and the one for
+        // Legacy Import only, which tells a rank of 1, 2, 3 and 4 apart in either place.
         var single = new List<Tuple<string, int>>();
         byte[] endedJob;
         using (storage)
@@ -86,6 +87,12 @@ internal static partial class PortableStorageTests
         CopyFolder(older, sample("no state"));
         CopyFolder(older, sample("set aside"));
         LocalCopySample(sample("set aside"), "Organizations/GOV/GOV Rework/old.pdf", TaggedPdf("old"));
+        CopyFolder(older, sample("for Legacy Import"));
+        LocalCopySample(
+            sample("for Legacy Import"),
+            "Organizations/GOV/GOV User Agreement/unlisted.pdf",
+            TaggedPdf("unlisted")
+        );
         Action<string, int, Action<string>> one = (use, rank, change) =>
         {
             CopyFolder(older, sample(use));
@@ -97,9 +104,27 @@ internal static partial class PortableStorageTests
         one("ended job", 1, root => LocalCopySample(root, PortableStorage.CommitJobFilename, endedJob));
         file("Windows file", 1, "Organizations/GOV/Thumbs.db");
         file("old Rework folder", 2, "Organizations/GOV/GOV Rework/old.pdf");
-        file("unlisted Document", 2, "Organizations/GOV/GOV SAAR/unlisted.pdf");
+        file("in an Archive folder", 2, "Organizations/GOV/GOV Archive/GOV SAAR/old.pdf");
+        file("unlisted Document", 3, "Organizations/GOV/GOV SAAR/unlisted.pdf");
+        file("unlisted REWORK Document", 3, "Organizations/GOV/GOV SAAR/REWORK_unlisted.pdf");
+        file("in a folder of its own", 3, "Organizations/GOV/Old Files/unlisted.zip");
         file("not a PDF", 2, "Organizations/GOV/note.txt");
         file("handled SAAR", 2, "System/New SAARs Handled/GOV/0123abcd_saar.pdf");
+        one(
+            "Commit counter of handled SAARs",
+            1,
+            root =>
+            {
+                // Handling a SAAR makes the folder, and each later Commit counts itself in it.
+                Directory.CreateDirectory(Path.Combine(root, "System", "New SAARs Handled", "GOV"));
+                InvokePrivate(null, "MarkNewSaarsCommitted", root);
+                Assert(
+                    File.Exists(Path.Combine(root, "System", "New SAARs Handled", ".last-commit")),
+                    "The Commit was counted."
+                );
+            }
+        );
+        file("note without its SAAR", 1, "System/New SAARs Handled/GOV/0123abcd_saar.pdf.note.json");
         file("SAAR quarantine", 2, "System/SAAR In Progress Quarantine/request-1/01-20260925T000000000.pdf");
         file("review PDF without its record", 2, "System/Commit Files/Unarchive Review/GOV/left.pdf");
         file("rejected report", 2, "System/Reports/Rejected/report.pdf");
@@ -123,27 +148,28 @@ internal static partial class PortableStorageTests
                 LocalCopySample(root, "System/SAAR In Progress/request-1/01.pdf.held", new byte[0]);
             }
         );
-        file("loose PDF", 3, "Organizations/GOV/loose.pdf");
-        file("marked REWORK", 3, "Organizations/GOV/GOV Incoming/REWORK_loose.pdf");
-        file("New SAAR", 3, "Organizations/GOV/GOV New SAARs/returned.pdf");
-        file("waiting SAAR copy", 3, "System/SAAR In Progress/request-1/01.pdf");
-        file("queued report", 3, "System/Reports/report.pdf");
-        file("unarchived PDF in review", 3, "System/Commit Files/Unarchive Review/GOV/left.pdf.unarchive");
-        file("changed by hand", 3, "System/workspace-review-required.flag");
-        file("changed recorded Document", 3, "System/workspace-changed-evidence.v1");
-        file("stopped Commit", 3, "System/workspace-publication.json");
-        file("stopped file operation", 3, "System/Storage Transactions/pending.flag");
-        file("file operation journal", 3, "System/Storage Transactions/transaction-1.json");
-        file("unreadable job", 3, PortableStorage.CommitJobFilename);
+        file("loose PDF", 4, "Organizations/GOV/loose.pdf");
+        file("marked REWORK", 4, "Organizations/GOV/GOV Incoming/REWORK_loose.pdf");
+        file("Incoming", 4, "Organizations/GOV/GOV Incoming/returned.pdf");
+        file("New SAAR", 4, "Organizations/GOV/GOV New SAARs/returned.pdf");
+        file("waiting SAAR copy", 4, "System/SAAR In Progress/request-1/01.pdf");
+        file("queued report", 4, "System/Reports/report.pdf");
+        file("unarchived PDF in review", 4, "System/Commit Files/Unarchive Review/GOV/left.pdf.unarchive");
+        file("changed by hand", 4, "System/workspace-review-required.flag");
+        file("changed recorded Document", 4, "System/workspace-changed-evidence.v1");
+        file("stopped Commit", 4, "System/workspace-publication.json");
+        file("stopped file operation", 4, "System/Storage Transactions/pending.flag");
+        file("file operation journal", 4, "System/Storage Transactions/transaction-1.json");
+        file("unreadable job", 4, PortableStorage.CommitJobFilename);
         one(
             "file move audit lines",
-            3,
+            4,
             root => File.WriteAllText((string)InvokePrivate(null, "ShareMoveAuditPath", root), "synthetic")
         );
-        one("edited records", 3, root => LocalCopyMarkDirty(writer, root));
+        one("edited records", 4, root => LocalCopyMarkDirty(writer, root));
         one(
             "before the map",
-            3,
+            4,
             root =>
             {
                 File.Delete(Path.Combine(root, "System", "workspace-evidence-map.v2"));
@@ -156,11 +182,11 @@ internal static partial class PortableStorageTests
         foreach (
             Tuple<string, int, string, object> entry in new[]
             {
-                Tuple.Create("map - a Document", 3, "pending", (object)true),
-                Tuple.Create("map - a file move", 3, "shareSource", (object)(PathLengthSaar + "before.pdf.zip")),
+                Tuple.Create("map - a Document", 4, "pending", (object)true),
+                Tuple.Create("map - a file move", 4, "shareSource", (object)(PathLengthSaar + "before.pdf.zip")),
                 Tuple.Create(
                     "map - a move to review",
-                    3,
+                    4,
                     "shareMoveReview",
                     (object)new Dictionary<string, object> { { "action", "archive" } }
                 ),
@@ -189,13 +215,13 @@ internal static partial class PortableStorageTests
         Directory.CreateDirectory(sample("empty"));
         Directory.CreateDirectory(receipts);
         File.WriteAllText(Path.Combine(receipts, "sample.json.dpapi"), "{}");
-        Tuple<string, int> setAside = uses.Single(use => use.Item1 == "set aside");
+        Tuple<string, int>[] between = uses.Where(use => use.Item2 == 2 || use.Item2 == 3).ToArray();
         foreach (
             Tuple<Tuple<string, int>, Tuple<string, int>> pair in uses.SelectMany(first =>
                     uses.Select(second => Tuple.Create(first, second))
                 )
-                .Concat(single.Select(use => Tuple.Create(use, setAside)))
-                .Concat(single.Select(use => Tuple.Create(setAside, use)))
+                .Concat(single.SelectMany(use => between.Select(second => Tuple.Create(use, second))))
+                .Concat(single.SelectMany(use => between.Select(first => Tuple.Create(first, use))))
         )
         {
             Tuple<string, int> shortUse = pair.Item1,
@@ -230,6 +256,43 @@ internal static partial class PortableStorageTests
                 );
                 Directory.CreateDirectory(expected);
             }
+        }
+    }
+
+    // What the two rankings of loose files rest on: Daily Sync lists a file from an Incoming folder, and only Legacy
+    // Import lists an unmapped one in a Document folder or a folder of its own. Neither lists the files left in Rework
+    // and Archive folders.
+    private static void RunLocalCopySyncLists(string folder)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = OlderLocalCopy(folder, "lcp-list", out storage);
+        using (storage)
+        {
+            string root = OlderPlace(fixture);
+            foreach (
+                string path in new[]
+                {
+                    "GOV Incoming/incoming.pdf",
+                    "GOV SAAR/unlisted.pdf",
+                    "Old Files/own.pdf",
+                    "GOV Rework/rework.pdf",
+                    "GOV Archive/GOV SAAR/archived.pdf",
+                }
+            )
+                LocalCopySample(root, "Organizations/GOV/" + path, TaggedPdf(path));
+            string daily = storage.ScanWithJournal(fixture.SystemId, "rules", false, null, false),
+                legacy = storage.ScanWithJournal(fixture.SystemId, "rules", false, null, true);
+            Func<string, string, bool> lists = (scan, path) => scan.Contains("\"Organizations/GOV/" + path + "\"");
+            Assert(
+                lists(daily, "incoming.pdf")
+                    && !lists(daily, "GOV SAAR/unlisted.pdf")
+                    && !lists(daily, "Old Files/own.pdf")
+                    && lists(legacy, "GOV SAAR/unlisted.pdf")
+                    && lists(legacy, "Old Files/own.pdf")
+                    && !(daily + legacy).Contains("rework.pdf")
+                    && !(daily + legacy).Contains("archived.pdf"),
+                "Daily: " + daily + " Legacy: " + legacy
+            );
         }
     }
 

@@ -221,7 +221,7 @@ test('a second local copy that may hold changes or files is named to the operato
   assert.ok(text.includes(`Its folder is ${folder}.`));
   assert.match(
     text,
-    /If changes wait in the second copy, R\.A\.P\.T\.O\.R\. opens it at the next start after nothing in the copy shown here waits for Sync, review or Commit and its New SAARs folders are empty\./
+    /If changes or files for Sync wait in the second copy, R\.A\.P\.T\.O\.R\. opens it at the next start after nothing in the copy shown here waits for Sync \(Daily Sync or Legacy Import\), review or Commit and its New SAARs folders are empty\./
   );
   assert.equal(decodeCachedMappingResponse({mappings: [], otherLocalCopy: folder}).otherLocalCopy, folder);
   assert.equal(decodeCachedMappingResponse({mappings: []}).otherLocalCopy, undefined);
