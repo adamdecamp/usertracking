@@ -1,4 +1,4 @@
-export const applicationVersion = '1.9.8';
+export const applicationVersion = '1.9.9';
 // Manifest v14 (In Progress account status). The shared catalog is always stored as catalog v7, so the manifest
 // version alone does not stop a release that predates v14 from opening the share and dropping the status. A commit
 // that holds an In Progress user therefore requires at least this version, the first release after 1.9.7.

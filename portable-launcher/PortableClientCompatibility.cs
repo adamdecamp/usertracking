@@ -4,7 +4,7 @@ using System.IO;
 
 internal sealed partial class PortableStorage
 {
-    internal const string CurrentApplicationVersion = "1.9.8";
+    internal const string CurrentApplicationVersion = "1.9.9";
 
     // The first release after 1.9.7, the last release that predates manifest v14. A records file that holds an In
     // Progress user must require at least this version. app/version.ts holds the same value.
