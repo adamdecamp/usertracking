@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 
 import test from 'node:test';
 import {
+  changedLocalCopyNotice,
   droppedMappingsNotice,
-  otherLocalCopyNotice,
-  untoldLocalCopyNotice
+  otherLocalCopyNotice
 } from '../app/application/read-only-recovery.ts';
 import {decodeCachedMappingResponse, decodeSelectedFolderResponse} from '../app/infrastructure/portable-contracts.ts';
-import {notificationSummary} from '../app/notification-summary.ts';
+import {notificationSummary, withoutTitle} from '../app/notification-summary.ts';
 import {readPageSource} from './page-source.ts';
 
 // R.A.P.T.O.R. is purpose-made for one information system: set up once, then edited, never added to, switched, archived, or deleted.
@@ -230,7 +230,7 @@ test('a second local copy that may hold changes or files is named to the operato
   assert.match(text, /opens it by the next start after no such work is left in the copy shown here\./);
   assert.match(
     text,
-    /REWORK files that are not in the records, and PDFs and ZIPs that only Legacy Import lists, do not count as work\./
+    /REWORK files that are not in the records, ZIPs whose PDF is also beside them as a REWORK file, and PDFs and ZIPs that only Legacy Import lists, do not count as work\./
   );
   assert.match(
     read('../app/components/NotificationCenter.tsx'),
@@ -244,13 +244,38 @@ test('a second local copy that may hold changes or files is named to the operato
   }
 });
 
-test('the second local copy is told once per page load, from the saved mapping and from a folder chosen later', () => {
-  assert.equal(untoldLocalCopyNotice(undefined), '');
-  assert.equal(untoldLocalCopyNotice('C:\\sample\\W\\0123'), otherLocalCopyNotice('C:\\sample\\W\\0123'));
-  assert.equal(untoldLocalCopyNotice('C:\\sample\\W\\0123'), '', 'a later answer carries it again and shows nothing');
-  assert.equal(untoldLocalCopyNotice('C:\\sample\\W\\4567'), otherLocalCopyNotice('C:\\sample\\W\\4567'));
-  assert.match(page, /notify\(untoldLocalCopyNotice\(cached\.otherLocalCopy\),'error','Second Local Copy'\);/);
-  assert.match(page, /notify\(untoldLocalCopyNotice\(confirmed\.otherLocalCopy\),'error','Second Local Copy'\)/);
+test('the notice of a second local copy shows once, and goes when another system is opened', () => {
+  const first = 'C:\\sample\\W\\0123',
+    second = 'C:\\sample\\W\\4567';
+  assert.equal(changedLocalCopyNotice(undefined), undefined);
+  assert.equal(changedLocalCopyNotice(first), otherLocalCopyNotice(first));
+  assert.equal(changedLocalCopyNotice(first), undefined, 'a later answer carries it again and changes nothing');
+  assert.equal(changedLocalCopyNotice(second), otherLocalCopyNotice(second), 'another system with two copies');
+  assert.equal(changedLocalCopyNotice(undefined), '', 'another system with one copy: the notice is only removed');
+  assert.equal(changedLocalCopyNotice(second), otherLocalCopyNotice(second), 'opened again, it is told again');
+  assert.match(page, /replaceNotice\(changedLocalCopyNotice\(cached\.otherLocalCopy\),'error','Second Local Copy'\);/);
+  assert.match(
+    page,
+    /replaceNotice\(changedLocalCopyNotice\(confirmed\.otherLocalCopy\),'error','Second Local Copy'\);/
+  );
+  assert.deepEqual(withoutTitle([{title: 'Second Local Copy'}, {title: 'Action Failed'}], 'Second Local Copy'), [
+    {title: 'Action Failed'}
+  ]);
+  assert.match(
+    read('../app/components/NotificationCenter.tsx'),
+    /if\(message===undefined\)return;listeners\.forEach\(listener=>listener\(items=>withoutTitle\(items,title\)\)\);notify\(message,kind,title\);?\}/
+  );
+});
+
+test('the REWORK hint says the launcher keeps a ZIP', () => {
+  assert.match(
+    read('../app/components/SyncReview.tsx'),
+    /the ZIP is \{isPortableRoot\(pending\.handle\)\?'kept':'removed only after that PDF passes its SHA-256 check'\}\. Fix/
+  );
+  assert.match(
+    read('../portable-launcher/PortableStorage.cs'),
+    /\{ "extracted", true \}, \{ "sourceRemoved", false \}, \{ "sourcePreserved", true \}/
+  );
 });
 
 test('the launcher moves an older local copy before anything uses it, and only as the one launcher', () => {

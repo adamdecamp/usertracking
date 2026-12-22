@@ -165,6 +165,63 @@ internal static partial class PortableStorageTests
                 LocalCopySample(root, "dropped.pdf", TaggedPdf("dropped"));
             }
         );
+        // A ZIP that was marked REWORK stays beside the PDF taken out of it; any other ZIP is work.
+        byte[] kept = EvidenceZip("kept.pdf", TaggedPdf("kept"));
+        const string marked = "Organizations/GOV/REWORK_kept.pdf";
+        foreach (
+            Tuple<string, int, string, byte[], string, string> zip in new[]
+            {
+                Tuple.Create("ZIP marked REWORK", 3, "Organizations/GOV/any name.zip", kept, marked, "kept"),
+                Tuple.Create("ZIP with another PDF", 4, "Organizations/GOV/kept.pdf.zip", kept, marked, "corrected"),
+                Tuple.Create(
+                    "ZIP marked REWORK elsewhere",
+                    4,
+                    "Organizations/GOV/kept.pdf.zip",
+                    kept,
+                    "Organizations/OTHER/REWORK_kept.pdf",
+                    "kept"
+                ),
+                Tuple.Create(
+                    "ZIP beside its loose PDF",
+                    4,
+                    "Organizations/GOV/a.zip",
+                    kept,
+                    "Organizations/GOV/b.pdf",
+                    "kept"
+                ),
+                Tuple.Create("New SAAR as a ZIP", 4, "Organizations/GOV/GOV New SAARs/kept.zip", kept, marked, "kept"),
+                Tuple.Create("damaged ZIP", 4, "Organizations/GOV/kept.zip", new byte[] { 1, 2, 3 }, marked, "kept"),
+            }
+        )
+            one(
+                zip.Item1,
+                zip.Item2,
+                root =>
+                {
+                    LocalCopySample(root, zip.Item3, zip.Item4);
+                    LocalCopySample(root, zip.Item5, TaggedPdf(zip.Item6));
+                }
+            );
+        one(
+            "two ZIPs, one marked REWORK",
+            4,
+            root =>
+            {
+                LocalCopySample(root, "Organizations/GOV/kept.zip", kept);
+                LocalCopySample(root, "Organizations/GOV/new.zip", EvidenceZip("new.pdf", TaggedPdf("new")));
+                LocalCopySample(root, marked, TaggedPdf("kept"));
+            }
+        );
+        one(
+            "ZIP marked REWORK before the map",
+            4,
+            root =>
+            {
+                File.Delete(Path.Combine(root, "System", "workspace-evidence-map.v2"));
+                LocalCopySample(root, "Organizations/GOV/kept.zip", kept);
+                LocalCopySample(root, marked, TaggedPdf("kept"));
+            }
+        );
         file("loose PDF", 4, "Organizations/GOV/loose.pdf");
         file("Incoming", 4, "Organizations/GOV/GOV Incoming/returned.pdf");
         file("New SAAR", 4, "Organizations/GOV/GOV New SAARs/returned.pdf");
@@ -424,25 +481,48 @@ internal static partial class PortableStorageTests
 
     // A file marked REWORK is left in the short place, where it can wait for weeks, and a Document waits at the older one.
     // The older place opens and the short one is named; after the Commit the short place is used again, with its file.
-    private static void RunLocalCopyReworkWaits(string folder)
+    // fromZip: the file comes from a badly named ZIP, which stays beside it and which Daily Sync keeps listing.
+    private static void RunLocalCopyReworkWaits(string folder, bool fromZip)
     {
         PortableStorage storage;
-        CommitJobFixture fixture = OlderLocalCopy(folder, "lcp-rework", out storage);
+        CommitJobFixture fixture = OlderLocalCopy(folder, fromZip ? "lcp-rezip" : "lcp-rework", out storage);
         storage.Dispose();
         string id = fixture.SystemId,
             older = OlderPlace(fixture),
             place = NewPlace(fixture),
             aside = place + "-aside",
             rework = Path.Combine(place, "Organizations", "GOV", "REWORK_Shaw SAAR.pdf"),
+            source = "Organizations/GOV/Shaw scan.zip",
             later = "Shaw_Vivian_(GOV)_GEN_SAAR_27SEP2026.pdf.zip";
         using (storage = NextStart(fixture))
+        {
             CommitsWaiting(storage, fixture, "Before the REWORK file");
-        File.WriteAllBytes(rework, TaggedPdf("rework"));
+            if (fromZip)
+            {
+                LocalCopySample(place, source, EvidenceZip("Shaw SAAR.pdf", TaggedPdf("rework")));
+                Func<bool> listed = () =>
+                    storage.ScanWithJournal(id, "rules", false, null, false).Contains("\"" + source + "\"");
+                Assert(listed(), "Daily Sync lists the ZIP.");
+                storage.MoveEvidenceToRework(id, source);
+                Assert(listed() && File.Exists(rework), "Marked REWORK, the ZIP is kept and still listed.");
+                storage.PublishWorkspace(id, fixture.Request);
+            }
+            else
+                File.WriteAllBytes(rework, TaggedPdf("rework"));
+        }
         byte[] zip = EvidenceZip(later.Substring(0, later.Length - 4), TaggedPdf("older release"));
         fixture.Request = WithSaar(fixture, later, zip);
         using (storage = OlderRelease(fixture, aside))
             storage.StoreEvidence(id, "GOV", "SAAR", later, zip);
         Directory.Move(aside, place);
+        if (fromZip)
+            using (new FileStream(rework, FileMode.Open, FileAccess.Read, FileShare.None))
+            using (storage = NextStart(fixture))
+                Assert(
+                    storage.LocalWorkspaceFolder(fixture.Shared) == place
+                        && storage.CachedMappings(false, true).Contains(NotShownText + Json.Serialize(older)),
+                    "While the REWORK file cannot be read, the ZIP counts as work."
+                );
         using (storage = NextStart(fixture))
         {
             Assert(
@@ -463,13 +543,15 @@ internal static partial class PortableStorageTests
             Assert(
                 storage.LocalWorkspaceFolder(fixture.Shared) == place
                     && !storage.CachedMappings(false, true).Contains(NotShownText)
-                    && File.ReadAllBytes(rework).SequenceEqual(TaggedPdf("rework")),
+                    && File.ReadAllBytes(rework).SequenceEqual(TaggedPdf("rework"))
+                    && File.Exists(Path.Combine(place, source.Replace('/', '\\'))) == fromZip,
                 "After the Commit the short place is used again, with the REWORK file."
             );
     }
 
     // Documents that were saved in the records and not committed are marked REWORK. The evidence map forgets them, but the
-    // local copy still counts as one that holds changes, until the Commit; after it the REWORK files can wait.
+    // local copy still counts as one that holds changes, until the Commit; after it the REWORK files can wait,
+    // and so can the ZIPs they came from, which are kept.
     private static void RunLocalCopyReworkOfWaiting(string folder)
     {
         PortableStorage storage;
@@ -490,10 +572,8 @@ internal static partial class PortableStorageTests
             storage.SaveSystemState(id, Encoding.UTF8.GetBytes(records));
             Assert(WaitingDocuments(storage, id) == 0, "The evidence map forgets them.");
         }
-        // The note that the folder was opened would count as well, and so would the ZIPs, which stay for Daily Sync.
+        // The note that the folder was opened would count as well.
         File.Delete(Path.Combine(older, "System", "workspace-review-required.flag"));
-        foreach (string name in fixture.Filenames)
-            File.Delete(Path.Combine(older, "Organizations", "GOV", name));
         using (storage = NextStart(fixture, false))
         {
             Assert(use(storage) == "MayHoldChanges", "Before the Commit: " + use(storage));
@@ -501,7 +581,8 @@ internal static partial class PortableStorageTests
             storage.PublishWorkspace(id, Encoding.UTF8.GetBytes(records));
             Assert(
                 use(storage) == "HoldsFilesThatCanWait"
-                    && Directory.GetFiles(Path.Combine(older, "Organizations", "GOV"), "REWORK_*.pdf").Length == 2,
+                    && Directory.GetFiles(Path.Combine(older, "Organizations", "GOV"), "REWORK_*.pdf").Length == 2
+                    && fixture.Filenames.All(name => File.Exists(Path.Combine(older, "Organizations", "GOV", name))),
                 "After the Commit: " + use(storage)
             );
         }

@@ -26,10 +26,10 @@ using System.Text.RegularExpressions;
 // this release runs again both places exist, neither is moved, and the one with more to lose is used
 // (ChooseLocalCopyPlace; LocalCopyUse gives the order), the new place when they are equal. The operator is told where
 // the other one is while it may hold changes or holds files that can wait or were set aside. What makes a copy
-// MayHoldChanges is work the operator can finish in the app (or a file that cannot be read), so once that is done in the
-// copy in use, the next start uses the other one if such work waits in it, and the work in both reaches the system
-// folder. Files that can stay for weeks, such as a REWORK file that waits for a correction, rank below that
-// (HoldsFilesThatCanWait), so they do not keep the other copy from opening.
+// MayHoldChanges is work the operator can finish in the app (or a file the app cannot read), so once that is done in
+// the copy in use, the next start uses the other one if such work waits in it, and the work in both reaches the system
+// folder. Files that can stay for weeks, such as a REWORK file that waits for a correction and the ZIP it came from,
+// rank below that (HoldsFilesThatCanWait), so they do not keep the other copy from opening.
 internal sealed partial class PortableStorage
 {
     private const string LocalCopyDirectoryName = "W";
@@ -54,8 +54,9 @@ internal sealed partial class PortableStorage
         HoldsSetAsideFiles,
 
         // Nothing waits in it but PDFs or ZIPs that the local evidence map does not have and that can stay as they are:
-        // files marked REWORK, which wait for a correction, and files that only the Legacy Import mode of Sync lists.
-        // Below MayHoldChanges, so that they never keep the changes in the other copy from opening.
+        // files marked REWORK, which wait for a correction, the ZIPs they came from (AreKeptReworkZips), and files that
+        // only the Legacy Import mode of Sync lists. Below MayHoldChanges, so that they never keep the changes in the
+        // other copy from opening.
         HoldsFilesThatCanWait,
 
         // Changes wait in it, or it could not be read well enough to know.
@@ -152,7 +153,10 @@ internal sealed partial class PortableStorage
                 items.Select(item => (MapField(item, "localPath") ?? "").Replace('\\', '/')),
                 StringComparer.OrdinalIgnoreCase
             );
-            if (loose.Any(file => !committed.Contains(file) && WaitsInOrganizationFolder(root, file)))
+            string[] waiting = loose
+                .Where(file => !committed.Contains(file) && WaitsInOrganizationFolder(root, file))
+                .ToArray();
+            if (waiting.Length > 0 && !AreKeptReworkZips(root, waiting, loose))
                 return LocalCopyUse.MayHoldChanges;
             if (loose.Any(file => !committed.Contains(file) && LegacyImportLists(file)))
                 return LocalCopyUse.HoldsFilesThatCanWait;
@@ -219,6 +223,35 @@ internal sealed partial class PortableStorage
             || !IsReworkMarkedEvidencePath(relative) && (incoming || IsOrganizationIntakeEvidencePath(relative))
             || IsAbsent(SystemFilePath(root, LocalWorkspaceEvidenceRecoveryMarkerFilename))
                 && !folders.Any(IsReworkStorageDirectory);
+    }
+
+    // True when each of the waiting files is a ZIP in an organization's folder whose PDF is also there as a file marked
+    // REWORK. Marking a ZIP REWORK extracts that PDF and keeps the ZIP (MoveEvidenceToRework), which Daily Sync then
+    // lists again for as long as it is there. The PDFs are compared by content, so a new ZIP counts as work. A ZIP that
+    // is not one readable PDF counts as well, and so does everything when a REWORK PDF cannot be read, as this throws.
+    private static bool AreKeptReworkZips(string root, string[] waiting, string[] loose)
+    {
+        Func<string, string> folderAndPdf = file =>
+            file.Substring(0, file.LastIndexOf('/') + 1) + EvidencePdfSha256(Path.Combine(root, file));
+        string error;
+        if (
+            IsAbsent(SystemFilePath(root, LocalWorkspaceEvidenceRecoveryMarkerFilename))
+            || !waiting.All(file =>
+                file.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                && IsOrganizationIntakeEvidencePath(file)
+                && TryValidateEvidenceFile(Path.Combine(root, file), out error)
+            )
+        )
+            return false;
+        var marked = new HashSet<string>(
+            loose
+                .Where(file =>
+                    file.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) && IsReworkMarkedEvidencePath(file)
+                )
+                .Select(folderAndPdf),
+            StringComparer.OrdinalIgnoreCase
+        );
+        return waiting.All(file => marked.Contains(folderAndPdf(file)));
     }
 
     // True for a loose PDF or ZIP Legacy Import lists in the local copy (ScanWithJournal), for example one put in a

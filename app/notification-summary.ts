@@ -12,3 +12,7 @@ export function notificationSummary(title: string, lines: readonly string[]) {
     ? detail.replace(/^Details:\s*/i, '')
     : first;
 }
+
+/** The notices without those of one title, before a newer one takes their place. */
+export const withoutTitle = <T extends {title: string}>(items: readonly T[], title: string) =>
+  items.filter(item => item.title !== title);
