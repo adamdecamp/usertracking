@@ -216,12 +216,6 @@ internal sealed partial class PortableStorage : IDisposable
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetFileAttributesW(string fileName);
 
-    static PortableStorage()
-    {
-        AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
-        AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
-    }
-
     private sealed class HeldLease
     {
         public string SessionId;
@@ -5031,8 +5025,11 @@ internal sealed partial class PortableStorage : IDisposable
         if (filename.Length <= available)
             return filename;
         if (available <= extension.Length + 18)
-            throw new PathTooLongException(
-                "The archive folder path leaves too little space for a safe evidence filename."
+            throw PathLengthError(
+                LocalCopyFolder.IsMatch(directory),
+                extension.Length + 19 - available,
+                true,
+                filename
             );
         string stem = filename.Substring(0, filename.Length - extension.Length),
             hash = Sha256(filename).Substring(0, 12).ToUpperInvariant();
@@ -6030,7 +6027,6 @@ internal sealed partial class PortableStorage : IDisposable
                 directory = local
                     ? LocalIntakeDirectory(systemId, organization.Item2)
                     : Path.Combine(organization.Item1, canonicalFolder);
-            Directory.CreateDirectory(directory);
             string canonical = Path.Combine(
                         "Organizations",
                         organization.Item2,
@@ -6039,6 +6035,8 @@ internal sealed partial class PortableStorage : IDisposable
                     )
                     .Replace(Path.DirectorySeparatorChar, '/'),
                 previous = local ? LocalPublicEvidencePath(systemId, source) : relative;
+            RequireDestinationFits(systemId, root, local, canonical, previous);
+            Directory.CreateDirectory(directory);
             string destination = Path.Combine(directory, Path.GetFileName(source));
             bool ledgerHoldsName = LocalNameTaken(systemId, local, canonical, previous);
             if (String.Equals(source, destination, StringComparison.OrdinalIgnoreCase) && !ledgerHoldsName)
@@ -6178,6 +6176,9 @@ internal sealed partial class PortableStorage : IDisposable
                         },
                     }
                 );
+            // A loose PDF that no record names yet keeps its local path; any other waiting file gets a new Commit path.
+            bool waiting = local && !SamePath(previous, normalized.Replace(Path.DirectorySeparatorChar, '/'));
+            RequireDestinationFits(systemId, root, waiting, canonical, previous);
             string sourceHash = Sha256Bytes(File.ReadAllBytes(source));
             string transaction = BeginTransaction(root, "rename", source, destination, sourceHash, "");
             File.Move(source, destination);
@@ -6298,12 +6299,6 @@ internal sealed partial class PortableStorage : IDisposable
                     local,
                     out publicDirectory
                 );
-            if (!local)
-                EnsureOrganizationDocumentFolders(
-                    Path.Combine(root, "Organizations", safeOrganization),
-                    safeOrganization,
-                    false
-                );
             string destination = Path.Combine(directory, safeName),
                 destinationRelative = publicDirectory + "/" + safeName;
             if (String.Equals(source, destination, StringComparison.OrdinalIgnoreCase))
@@ -6325,6 +6320,18 @@ internal sealed partial class PortableStorage : IDisposable
                         { "existing", destinationRelative },
                     }
                 );
+            RequireDestinationFits(systemId, root, local, destinationRelative, sourceRelative);
+            if (local)
+                LocalIntakeDirectory(systemId, safeOrganization);
+            else
+            {
+                Directory.CreateDirectory(directory);
+                EnsureOrganizationDocumentFolders(
+                    Path.Combine(root, "Organizations", safeOrganization),
+                    safeOrganization,
+                    false
+                );
+            }
             string recordedHash = CleanLine(expectedSha256, 64).ToLowerInvariant(),
                 sourceHash = IsSha256(recordedHash) ? recordedHash : Sha256Bytes(File.ReadAllBytes(source)),
                 transaction = BeginTransaction(root, "relabel-user-evidence", source, destination, sourceHash, "");
@@ -6395,14 +6402,16 @@ internal sealed partial class PortableStorage : IDisposable
             string previous = File.Exists(source)
                 ? LocalPublicEvidencePath(systemId, source)
                 : relative.Replace('\\', '/');
-            bool alreadyCompleted;
+            bool alreadyCompleted,
+                registers =
+                    previous.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase)
+                    && !IsOrganizationIncomingEvidencePath(previous)
+                    && !IsOrganizationReworkEvidencePath(previous);
+            if (File.Exists(source))
+                RequireDestinationFits(systemId, root, registers, previous + ".zip", previous);
             string destination = CompressEvidenceFile(systemId, root, source, false, out alreadyCompleted),
                 compressed = Relative(root, destination).Replace(Path.DirectorySeparatorChar, '/');
-            if (
-                previous.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase)
-                && !IsOrganizationIncomingEvidencePath(previous)
-                && !IsOrganizationReworkEvidencePath(previous)
-            )
+            if (registers)
             {
                 compressed = previous + ".zip";
                 RegisterLocalEvidence(systemId, destination, compressed, previous);
@@ -6677,8 +6686,6 @@ internal sealed partial class PortableStorage : IDisposable
         lock (RootLock(systemId))
         {
             string safeOrganization = ValidOrganizationName(organization),
-                directory = LocalIntakeDirectory(systemId, safeOrganization),
-                destination = Path.Combine(directory, zipName),
                 canonical = Path.Combine(
                         "Organizations",
                         safeOrganization,
@@ -6686,6 +6693,8 @@ internal sealed partial class PortableStorage : IDisposable
                         zipName
                     )
                     .Replace(Path.DirectorySeparatorChar, '/');
+            RequireNewDocumentPathFits(systemId, canonical);
+            string destination = Path.Combine(LocalIntakeDirectory(systemId, safeOrganization), zipName);
             AtomicWrite(destination, bytes);
             RegisterLocalEvidence(systemId, destination, canonical);
         }
@@ -6704,6 +6713,15 @@ internal sealed partial class PortableStorage : IDisposable
             || !String.Equals(zipName, filename, StringComparison.Ordinal)
         )
             throw new InvalidDataException("The stored evidence filename must end with .pdf.zip.");
+        string safeOrganization = ValidOrganizationName(organization),
+            relative = Path.Combine(
+                    "Organizations",
+                    safeOrganization,
+                    OrganizationArtifactStorageFolder(ArtifactStorageFolder(kind), safeOrganization),
+                    zipName
+                )
+                .Replace(Path.DirectorySeparatorChar, '/');
+        RequireNewDocumentPathFits(systemId, relative);
         string pdfName = zipName.Substring(0, zipName.Length - 4),
             root = LocalEvidenceRoot(systemId),
             stagingDirectory = Path.Combine(
@@ -6751,8 +6769,7 @@ internal sealed partial class PortableStorage : IDisposable
                 throw new InvalidDataException("The compressed evidence exceeds the size limit.");
             lock (RootLock(systemId))
             {
-                string safeOrganization = ValidOrganizationName(organization),
-                    directory = LocalIntakeDirectory(systemId, safeOrganization),
+                string directory = LocalIntakeDirectory(systemId, safeOrganization),
                     destination = Path.Combine(directory, zipName);
                 Directory.CreateDirectory(directory);
                 AtomicWrite(destination, zipBytes);
@@ -6763,14 +6780,7 @@ internal sealed partial class PortableStorage : IDisposable
                             ? "The stored evidence failed verification."
                             : storedError
                     );
-                string sha256 = TryFileHash(destination),
-                    relative = Path.Combine(
-                            "Organizations",
-                            safeOrganization,
-                            OrganizationArtifactStorageFolder(ArtifactStorageFolder(kind), safeOrganization),
-                            zipName
-                        )
-                        .Replace(Path.DirectorySeparatorChar, '/');
+                string sha256 = TryFileHash(destination);
                 RegisterLocalEvidence(systemId, destination, relative);
                 if (!IsSha256(sha256))
                     throw new IOException("The stored evidence failed SHA-256 verification.");
@@ -9390,6 +9400,7 @@ internal sealed partial class PortableStorage : IDisposable
                     bool compressedSource = source.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
                     if (compressedSource)
                     {
+                        RequirePathFits(root, zipCanonical);
                         zip = CompressEvidenceFile(systemId, root, source, true);
                         compressed++;
                     }
@@ -9447,6 +9458,7 @@ internal sealed partial class PortableStorage : IDisposable
                     throw new InvalidDataException(
                         "A retained local PDF changed before Commit: " + Path.GetFileName(source)
                     );
+                RequirePathFits(root, destination + ".zip");
                 bool alreadyCompleted;
                 string zip = CompressEvidenceFile(systemId, root, source, true, out alreadyCompleted);
                 hashCache.Invalidate(zip);
@@ -9801,7 +9813,6 @@ internal sealed partial class PortableStorage : IDisposable
             SafePart(organization.Item2, 80) + " Complete",
             PendingUploadDirectoryName
         );
-        Directory.CreateDirectory(directory);
         filename = FitFilenameForDirectory(directory, filename, sourceExtension);
         string destination = UniqueDestination(directory, filename),
             hash = TryFileHash(source);
@@ -9820,6 +9831,8 @@ internal sealed partial class PortableStorage : IDisposable
                 Path.GetFileName(destination)
             )
             .Replace(Path.DirectorySeparatorChar, '/');
+        RequireNewDocumentPathFits(systemId, sharedRelative);
+        Directory.CreateDirectory(directory);
         string transaction = BeginTransaction(root, "archive", source, destination, hash, "");
         File.Move(source, destination);
         FailAfter("archive-move");
@@ -10522,7 +10535,7 @@ internal sealed partial class PortableStorage : IDisposable
         if (String.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative))
             throw new InvalidDataException("The requested file path is invalid.");
         string fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        string full = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
+        string full = FullPathUnder(root, relative);
         if (!full.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
             throw new UnauthorizedAccessException("The requested file is outside the mapped system folder.");
         ShareTouchProbe.Record("path", full);
@@ -10737,7 +10750,7 @@ internal sealed partial class PortableStorage : IDisposable
     private static string Relative(string root, string path)
     {
         string prefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar,
-            full = Path.GetFullPath(path);
+            full = FullScannedPath(root, prefix, path);
         if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             throw new UnauthorizedAccessException("A scanned file is outside the mapped folder.");
         return full.Substring(prefix.Length);

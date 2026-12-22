@@ -135,6 +135,7 @@ internal sealed partial class PortableStorage
         long transferred = 0L;
         if (!File.Exists(item.Destination))
         {
+            RequireRoomToCopy(item.Destination, CommitCopyNameLength);
             Directory.CreateDirectory(Path.GetDirectoryName(item.Destination));
             string temporary = Path.Combine(
                 Path.GetDirectoryName(item.Destination),

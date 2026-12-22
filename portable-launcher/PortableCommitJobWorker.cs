@@ -287,8 +287,9 @@ internal sealed partial class PortableStorage
         DeleteCommitJob(job.SystemId);
     }
 
-    // Sorts a failure into the retry table. A lost lease is checked again so that only a certain loss stops the job;
-    // a changed records file needs reconciliation; a full disk or any other file, network or busy error pauses. An
+    // Sorts a failure into the retry table. A lost lease is checked again so that only a certain loss stops the job; a
+    // changed records file needs reconciliation; a full disk pauses, a path that is too long fails the job
+    // (PortablePathLength.cs says when it pauses), and any other file, network or busy error pauses. An
     // evidence file that failed validation or SHA-256 verification pauses until the job has made as many attempts as
     // the retry table has steps (every pause since the last publish counts), then fails the job. Any other error
     // fails the job, unless the records file may already hold the job's records: then the job pauses, and its next
@@ -311,6 +312,8 @@ internal sealed partial class PortableStorage
             return EndCommitJob(job, "needs-reconciliation", CommitJobRunOutcome.NeedsReconciliation, message);
         if (IsDiskFull(error))
             return PauseCommitJob(job, options, message, true);
+        if (PathLengthEndsCommitJob(job, error, ref message))
+            return EndCommitJob(job, "failed", CommitJobRunOutcome.Failed, message);
         if (IsPublicationEvidenceUnverified(error) && job.Attempt + 1 >= CommitJobRetryDelays.Length)
             return EndCommitJob(job, "failed", CommitJobRunOutcome.Failed, message);
         if (error is IOException || error is UnauthorizedAccessException || error is TimeoutException)

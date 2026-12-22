@@ -210,6 +210,7 @@ internal sealed partial class PortableStorage
                     WriteLocalEvidenceMap(systemId, records);
                     return shareSource;
                 }
+                RequireNewDocumentPathFits(systemId, destination, CommitMoveNameLength);
                 RequireFreeLedgerKey(records, destination);
                 SetAliases(entry, Aliases(entry).Concat(new[] { key }).Where(alias => !SamePath(alias, destination)));
                 SetShareMoveAction(entry, action, bucket);
@@ -220,6 +221,7 @@ internal sealed partial class PortableStorage
             }
             if (destination == null || SamePath(source, destination))
                 throw new InvalidDataException("The file move has no destination.");
+            RequireNewDocumentPathFits(systemId, destination, CommitMoveNameLength);
             string moveId = Guid.NewGuid().ToString("D");
             Dictionary<string, object> committed;
             if (records.TryGetValue(source, out committed))

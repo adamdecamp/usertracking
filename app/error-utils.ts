@@ -5,13 +5,20 @@ const clean = (value: string, max = 500) =>
     .trim()
     .slice(0, max);
 
+/**
+ * The launcher names the file whose path is too long, so the operator can find it (PathLengthMessage in
+ * PortablePathLength.cs). Names of Documents hold people's names, so that name is only shown on screen: the audit log
+ * and the error reports get the message without it.
+ */
+const withoutPathLengthFile = (value: string) => value.replace(/File "[^"\r\n]{1,255}": (?=The file's )/g, '');
+
 export const oneLineText = (value: string) =>
   value
     .replace(/[\r\n\u0000-\u001f\u007f]/g, ' ')
     .trim()
     .slice(0, 500);
 export const errorReportText = (value: string) =>
-  value
+  withoutPathLengthFile(value)
     .replace(/\u0000/g, ' ')
     .replace(/\r\n?/g, '\n')
     .replace(/[\u0001-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')
@@ -49,7 +56,7 @@ export function isMissingEvidenceError(error: unknown) {
 }
 
 export function errorAuditAction(context: string, detail: string) {
-  return `ERROR: ${clean(context, 160)}; details ${clean(detail, 300)}`;
+  return `ERROR: ${clean(context, 160)}; details ${clean(withoutPathLengthFile(detail), 300)}`;
 }
 
 export function detailedErrorMessage(

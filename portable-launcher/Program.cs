@@ -2636,10 +2636,10 @@ internal sealed partial class TrackerContext : ApplicationContext
     private static string StorageError(Exception ex, string operation)
     {
         string stage = String.IsNullOrWhiteSpace(operation) ? "storage request" : operation.Replace('-', ' ');
-        if (ex is PathTooLongException)
-            return "Storage operation "
-                + stage
-                + " failed. PathTooLongException: The mapped folder path plus the evidence filename exceeds the Windows path limit. This build uses long-path support and short temporary names; if the error continues, map the share to a drive letter or shorten the folders above the evidence file.";
+        // The message for a path that is too long says which side is long and what helps (PortablePathLength.cs).
+        string pathLength = PortableStorage.PathLengthMessage(ex);
+        if (pathLength != null)
+            return "Storage operation " + stage + " failed. " + pathLength;
         string detail = "Storage operation " + stage + " failed. " + ex.GetType().Name + ": " + CleanError(ex.Message);
         if (ex is UnauthorizedAccessException)
             return detail
