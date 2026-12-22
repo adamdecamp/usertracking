@@ -65,12 +65,16 @@ internal sealed partial class PortableStorage
         return new HashSet<string>();
     }
 
-    // The same as IsMoveOfStoppedCommit, with the file at the new name on the system folder. A move whose path cannot be
-    // read now is not settled either. done: from MovesOfStoppedCommit.
+    // The same as IsMoveOfStoppedCommit, with the file at the new name on the system folder. done: from
+    // MovesOfStoppedCommit.
     private bool IsFinishedByStoppedCommit(string systemId, Dictionary<string, object> entry, HashSet<string> done)
     {
-        if (!AppliesWithoutRecord(entry) || !IsMoveIn(done, entry))
-            return false;
+        return AppliesWithoutRecord(entry) && IsMoveIn(done, entry) && HasFileAtNewName(systemId, entry);
+    }
+
+    // False also when the path cannot be read now: the move is then not settled and waits for the next Commit.
+    private bool HasFileAtNewName(string systemId, Dictionary<string, object> entry)
+    {
         try
         {
             string path = RecordedPathUnder(Root(systemId), MapField(entry, "destination"));
@@ -104,7 +108,9 @@ internal sealed partial class PortableStorage
     // Commit of this computer that stopped after the records file did it, or another operator. Its records stay at the
     // new name and so does its entry; a waiting move's old copy is left for the next Commit, which removes it only when
     // the file at the new name holds the same Document. A move no record follows is done when a stopped Commit of this
-    // computer had written its records (IsFinishedByStoppedCommit).
+    // computer had written its records (IsFinishedByStoppedCommit). Such a move may also bring a file back to
+    // the name of a missing one, which the records give before the move is done, so it counts as done only with the file
+    // at the new name.
     private void SettleCommittedMoves(string systemId, LocalWorkspaceState state, Dictionary<string, object> shared)
     {
         if (state == null || (state.PendingMoveCount == 0 && state.MoveReviewCount == 0))
@@ -139,6 +145,8 @@ internal sealed partial class PortableStorage
             if (NamesOwnFile(shared, source, identity))
                 continue;
             bool recorded = NamesOwnFile(shared, destination, identity);
+            if (recorded && waiting && AppliesWithoutRecord(entry) && !HasFileAtNewName(systemId, entry))
+                continue;
             if (!recorded)
             {
                 if (!waiting)

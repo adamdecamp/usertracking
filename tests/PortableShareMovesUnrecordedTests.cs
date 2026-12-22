@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -17,7 +18,9 @@ internal static partial class PortableStorageTests
         RunShareMoveUnrecordedRefusals(parent);
         RunShareMoveUnrecordedReviews(parent);
         RunShareMoveUnrecordedRecords(parent);
-        RunShareMoveUnrecordedStopped(parent);
+        RunShareMoveUnrecordedStopped(parent, false);
+        RunShareMoveUnrecordedStopped(parent, true);
+        RunShareMoveUnrecordedReplacesMissing(parent);
         RunShareMoveUnrecordedStoppedAgain(parent);
         RunShareMoveUnrecordedStoppedMany(parent);
         RunShareMoveUnrecordedChains(parent);
@@ -210,7 +213,8 @@ internal static partial class PortableStorageTests
 
     // What Commit leaves for review, with the file where it was: a name taken on the system folder, a file that changed,
     // also one that kept its size and time (the copy's hash finds it), a file that is gone, and a relabel, which belongs to
-    // a user's record. Try Again moves the first once its name is free.
+    // a user's record. The audit line does not say that records keep the file. Try Again moves the first once its name is
+    // free.
     private static void RunShareMoveUnrecordedReviews(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded-reviews");
@@ -222,8 +226,10 @@ internal static partial class PortableStorageTests
                 hidden = OrganizeCyber + OrganizeName("Hidden"),
                 gone = OrganizeCyber + OrganizeName("Gone"),
                 relabeled = OrganizeCyber + OrganizeName("Relabel"),
-                takenTarget = OrganizeTraining + OrganizeName("Taken");
-            foreach (string source in new[] { taken, changed, hidden, gone, relabeled })
+                renamed = OrganizeCyber + OrganizeName("Rename"),
+                takenTarget = OrganizeTraining + OrganizeName("Taken"),
+                takenName = OrganizeCyber + OrganizeName("RenameTaken");
+            foreach (string source in new[] { taken, changed, hidden, gone, relabeled, renamed })
                 AddSharedFile(fixture, source, "unrecorded " + Path.GetFileName(source));
             foreach (string source in new[] { taken, changed, hidden, gone })
                 Assert(Equals(Organize(fixture, source, "DTA Training")["queued"], true), "Queued: " + source);
@@ -231,6 +237,11 @@ internal static partial class PortableStorageTests
                 Equals(Relabel(fixture, relabeled, "GOV", RelabeledName("Relabel2", "GOV"), null)["queued"], true),
                 "The relabel is queued."
             );
+            Assert(
+                Equals(Rename(fixture, renamed, OrganizeName("RenameTaken"))["queued"], true),
+                "The rename is queued."
+            );
+            AddSharedFile(fixture, takenName, "somebody else's name");
             byte[] other = AddSharedFile(fixture, takenTarget, "somebody else's file");
             AddSharedFile(fixture, changed, "changed later, with another length");
             string hiddenPath = SharePath(fixture, hidden);
@@ -242,14 +253,32 @@ internal static partial class PortableStorageTests
             File.Delete(SharePath(fixture, gone));
             Dictionary<string, object> result = Publish(fixture);
             string lines = MoveLines(result);
+            Func<string, string, string> line = (source, rest) => "COMMIT FILE MOVE REVIEW: " + source + " → " + rest;
+            string[] expected =
+            {
+                line(taken, takenTarget + " (organize) not moved: name taken on the system folder"),
+                line(
+                    changed,
+                    OrganizeTraining + OrganizeName("Changed") + " (organize) not moved: changed on the system folder"
+                ),
+                line(
+                    hidden,
+                    OrganizeTraining + OrganizeName("Hidden") + " (organize) not moved: changed on the system folder"
+                ),
+                line(
+                    gone,
+                    OrganizeTraining + OrganizeName("Gone") + " (organize) not moved: missing on the system folder"
+                ),
+                line(
+                    relabeled,
+                    OrganizeCyber + RelabeledName("Relabel2", "GOV") + " (relabel) not moved: no record names this file"
+                ),
+                line(renamed, takenName + " (rename) not moved: name taken on the system folder"),
+            };
             Assert(
                 MoveCount(result, "applied") == 0
-                    && MoveCount(result, "reviewed") == 5
-                    && lines.Contains(takenTarget + " (organize) not moved: name taken on the system folder")
-                    && lines.Contains(OrganizeName("Changed") + " (organize) not moved: changed on the system folder")
-                    && lines.Contains(OrganizeName("Hidden") + " (organize) not moved: changed on the system folder")
-                    && lines.Contains(OrganizeName("Gone") + " (organize) not moved: missing on the system folder")
-                    && lines.Contains("(relabel) not moved: no record names this file")
+                    && MoveCount(result, "reviewed") == 6
+                    && Strings(result["moveLines"]).OrderBy(item => item).SequenceEqual(expected.OrderBy(item => item))
                     && File.ReadAllBytes(SharePath(fixture, takenTarget)).SequenceEqual(other)
                     && File.ReadAllBytes(hiddenPath).SequenceEqual(hiddenBytes)
                     && new[] { taken, changed, relabeled }.All(source => File.Exists(SharePath(fixture, source)))
@@ -339,10 +368,11 @@ internal static partial class PortableStorageTests
 
     // A Commit that stopped after it wrote the records and removed the old file (the map does not say so yet): the file
     // cannot be moved again before that Commit is finished or the system is opened, which finds the move done from the
-    // journal. The file is then read, renamed and committed under its new name.
-    private static void RunShareMoveUnrecordedStopped(string parent)
+    // journal. The file is then read, renamed and committed under its new name. edited: that Commit changed no record, so
+    // the records file is as it was, and a record is edited before the system is opened: the edit is kept.
+    private static void RunShareMoveUnrecordedStopped(string parent, bool edited)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded-stopped");
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded-stopped" + (edited ? "-edited" : ""));
         using (fixture.Storage)
         {
             CommitDocument(fixture, "Recorded");
@@ -351,7 +381,7 @@ internal static partial class PortableStorageTests
                 again = OrganizeTraining + OrganizeName("LooseAgain");
             byte[] bytes = AddSharedFile(fixture, loose, "unrecorded stopped");
             Organize(fixture, loose, "DTA Training");
-            string stopped = PublishStoppedAt(fixture, "move-retire");
+            string stopped = PublishStoppedAt(fixture, "move-retire", edited);
             string[] refusals =
             {
                 RefusalMessage(() => Rename(fixture, target, OrganizeName("LooseAgain"))),
@@ -372,7 +402,14 @@ internal static partial class PortableStorageTests
                     + " | "
                     + String.Join(" | ", refusals)
             );
-            fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+            if (edited)
+                fixture.Storage.SaveSystemState(fixture.SystemId, MoveRequest(fixture));
+            string opened = fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+            Assert(
+                !edited
+                    || opened.Contains("\"R" + (fixture.Revision - 1).ToString(CultureInfo.InvariantCulture) + "\""),
+                "Opening the system keeps the edited record."
+            );
             Assert(
                 LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
                     && fixture.Storage.ReadRelativeFile(fixture.SystemId, target).SequenceEqual(bytes)
@@ -395,6 +432,48 @@ internal static partial class PortableStorageTests
                             + " (organize): a Commit that stopped had moved the file there"
                     ) == 1,
                 "The next Commit applies only the rename: " + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // The file of a record is gone from the system folder; the record is dropped, a copy that no record names is renamed to
+    // its name and recorded there, all before a Commit. The records in the system folder still name that file, which does
+    // not show that the move is done: opening the system leaves it waiting, and Commit does it.
+    private static void RunShareMoveUnrecordedReplacesMissing(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded-missing");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string recorded = OrganizeCyber + OrganizeName("Missing"),
+                loose = OrganizeCyber + OrganizeName("Copy");
+            byte[] bytes = AddSharedFile(fixture, recorded, "recorded, then missing");
+            Dictionary<string, object> dropped = AddRecord(fixture, recorded, Sha256(bytes));
+            Publish(fixture);
+            File.Move(SharePath(fixture, recorded), SharePath(fixture, loose));
+            fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+            fixture.Artifacts.Remove(dropped);
+            fixture.Storage.SaveSystemState(fixture.SystemId, MoveRequest(fixture));
+            Assert(
+                Equals(Rename(fixture, loose, OrganizeName("Missing"))["queued"], true),
+                "The copy is renamed to the name of the missing file."
+            );
+            AddRecord(fixture, recorded, Sha256(bytes));
+            fixture.Storage.SaveSystemState(fixture.SystemId, MoveRequest(fixture));
+            fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+            Assert(
+                LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 1
+                    && fixture.Storage.ReadRelativeFile(fixture.SystemId, recorded).SequenceEqual(bytes),
+                "Opening the system leaves the move waiting: "
+                    + Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId))
+            );
+            Dictionary<string, object> result = Publish(fixture);
+            Assert(
+                MoveCount(result, "applied") == 1
+                    && MoveLines(result) == ""
+                    && File.ReadAllBytes(SharePath(fixture, recorded)).SequenceEqual(bytes)
+                    && !File.Exists(SharePath(fixture, loose)),
+                "Commit puts the copy at the recorded name: " + LoggedMoves(fixture)
             );
         }
     }

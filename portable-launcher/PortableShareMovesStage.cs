@@ -355,7 +355,13 @@ internal sealed partial class PortableStorage
             RevertLedgerEntry(records, item.Entry, item.Action, item.Reason);
             plan.Audit(
                 "move:" + item.Source,
-                ShareMoveReviewLine(item.Source, item.Destination, item.Action, item.Reason)
+                ShareMoveReviewLine(
+                    item.Source,
+                    item.Destination,
+                    item.Action,
+                    item.Reason,
+                    ArtifactsAt(database, item.Source).Any()
+                )
             );
             plan.MapChanged = true;
         }

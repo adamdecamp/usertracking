@@ -2949,7 +2949,11 @@ internal sealed partial class PortableStorage : IDisposable
                 workspaceRebased = true;
             }
             else
+            {
+                // A Commit that only moved files no record names may have stopped: it leaves the records file as it was.
+                SettleCommittedMoves(systemId, workspaceState, manifestDatabase);
                 manifestDatabase = localDatabase;
+            }
             workspaceResumed = true;
         }
         else

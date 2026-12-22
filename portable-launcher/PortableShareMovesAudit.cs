@@ -261,7 +261,15 @@ internal sealed partial class PortableStorage
         }
     }
 
-    private static string ShareMoveReviewLine(string source, string destination, string action, string reason)
+    // recorded: a record names source, so the records keep it. When none does they keep neither path, and no compliance
+    // status changes.
+    private static string ShareMoveReviewLine(
+        string source,
+        string destination,
+        string action,
+        string reason,
+        bool recorded
+    )
     {
         return "COMMIT FILE MOVE REVIEW: "
             + source
@@ -271,9 +279,8 @@ internal sealed partial class PortableStorage
             + action
             + ") not moved: "
             + PathLengthAdvice.Replace(reason, "$1")
-            // A file no record names: the records keep neither path, and no compliance status changes.
             + (
-                reason == ShareMoveUnnamedReason || reason == ShareMoveNeverNamedReason
+                !recorded
                     ? ""
                     : "; records keep "
                         + source

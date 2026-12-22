@@ -246,7 +246,16 @@ internal sealed partial class PortableStorage
                 continue;
             RetargetRecordPaths(merged, destination, source, renamed, ShareMoveIdentity(entry, baseDatabase, source));
             RevertLedgerEntry(records, entry, action, "changed by another Commit");
-            plan.Audit("move:" + source, ShareMoveReviewLine(source, destination, action, "changed by another Commit"));
+            plan.Audit(
+                "move:" + source,
+                ShareMoveReviewLine(
+                    source,
+                    destination,
+                    action,
+                    "changed by another Commit",
+                    ArtifactsAt(merged, source).Any()
+                )
+            );
         }
         if (plan.AuditLines.Count == 0)
             return;

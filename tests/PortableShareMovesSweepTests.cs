@@ -103,12 +103,16 @@ internal static partial class PortableStorageTests
 
     // What the operator does with the released file's waiting organize or rename after the stop, instead of the next
     // Commit: gives it another name or folder, or puts it back. No record names the file, so only the stopped Commit's
-    // journal knows whether the move is done (PortableShareMovesSettle.cs). With reopen- the system is opened first.
+    // journal knows whether the move is done (PortableShareMovesSettle.cs). With reopen- the system is opened first, with
+    // edited- after a record was edited, which only the local copy has then.
     private static readonly string[] SweepAgainStyles =
     {
         "reopen-rename",
         "reopen-organize",
         "reopen-cancel",
+        "edited-rename",
+        "edited-organize",
+        "edited-cancel",
         "again-rename",
         "again-organize",
         "again-cancel",
@@ -1163,20 +1167,36 @@ internal static partial class PortableStorageTests
         SweepReadOnly(run);
     }
 
-    // SweepAgainStyles. A move the stopped Commit may have done already is refused until the next Commit, never lost.
+    // SweepAgainStyles. A move the stopped Commit may have done already is refused until the next Commit or until the
+    // system is opened, never lost.
     private static void SweepAgain(SweepRun run)
     {
         if (run.Case.SecondStop != null)
             SweepStopAgain(run);
-        if (run.Case.Style.StartsWith("reopen-", StringComparison.Ordinal))
+        bool edited = run.Case.Style.StartsWith("edited-", StringComparison.Ordinal),
+            opened = edited || run.Case.Style.StartsWith("reopen-", StringComparison.Ordinal);
+        if (edited)
+        {
+            // Not the record that the stopped Commit may have changed in the system folder.
+            SweepUser(run.Page, "Second")["middle"] = "Edited";
+            run.Request = SweepRequest(run.Page);
+            run.Fixture.Storage.SaveSystemState(run.Fixture.SystemId, run.Request);
+        }
+        if (opened)
         {
             SweepReopen(run, false);
+            if (edited && !Equals(SweepUser(run.Page, "Second")["middle"], "Edited"))
+                throw run.Broken("I3", "opening the system lost the edit");
             SweepNewRequest(run);
         }
         string refusal = RefusalMessage(() => SweepAgainMove(run));
         if (refusal != null)
         {
-            if (run.Case.Stop == "completed" || !refusal.Contains("The last Commit stopped while it moved this file."))
+            if (
+                opened
+                || run.Case.Stop == "completed"
+                || !refusal.Contains("The last Commit stopped while it moved this file.")
+            )
                 throw run.Broken("I4", "the file cannot be moved again: " + refusal);
             SweepCommit(run);
             SweepAgainMove(run);

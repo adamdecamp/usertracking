@@ -455,6 +455,16 @@ internal static partial class PortableStorageTests
                 throw run.Broken("I5", review + " review lines for " + document.Name + state);
             if (atTarget && review > 0 && run.Retries == 0 && !run.OtherMoved)
                 throw run.Broken("I5", "a review line for " + document.Name + ", which was moved" + state);
+            // Only a file that a record names is kept by the records. A line that fills its 460 characters, before
+            // its identifier, is cut and may not say so.
+            if (
+                lines.Any(line =>
+                    line.StartsWith("COMMIT FILE MOVE REVIEW: " + document.Source + " ", StringComparison.Ordinal)
+                    && line.Contains("; records keep ") != document.Recorded
+                    && !(document.Recorded && line.IndexOf("; line ", StringComparison.Ordinal) == 460)
+                )
+            )
+                throw run.Broken("I5", "a review line that is wrong about the records of " + document.Name + state);
             if (left > 1 || (atTarget && left == 0 && files.ContainsKey(document.Source)))
                 throw run.Broken("I5", left + " old copy lines for " + document.Name + state);
         }
