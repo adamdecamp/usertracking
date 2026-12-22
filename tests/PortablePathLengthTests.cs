@@ -28,6 +28,7 @@ internal static partial class PortableStorageTests
         RunPathLengthEndsJobInnerError(parent);
         RunPathLengthPausesCommittedJob(parent);
         RunPathLengthPausesStandIn(parent);
+        RunPathLengthCases(parent);
     }
 
     // A system in Full Access. shared, when given, is the length of its folder's path; the first records are published
@@ -316,11 +317,8 @@ internal static partial class PortableStorageTests
                         { "sha256", Sha256(pdf) },
                     }
                 );
-            foreach (string loose in new[] { name, recorded })
-            {
-                File.WriteAllBytes(Path.Combine(root, "Organizations", "GOV", loose), pdf);
-                storage.OrganizeEvidence(id, "Organizations/GOV/" + loose, "SAAR");
-            }
+            foreach (string waiting in new[] { name, recorded })
+                PutWaiting(storage, id, "Organizations/GOV/", PathLengthSaar + waiting, pdf);
             Action compress = () => storage.CompressEvidence(id, PathLengthSaar + name),
                 commit = () => storage.PublishWorkspace(id, request);
             RefusedForLength(storage, id, "Compress", name + ".zip", LocalSide, 2, compress);

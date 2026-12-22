@@ -2522,7 +2522,8 @@ internal sealed partial class PortableStorage : IDisposable
             string conflict = FitFilenameForDirectory(
                 directory,
                 stem + "_CONFLICT_" + item.PdfSha256.Substring(0, hashLength).ToUpperInvariant() + extension,
-                extension
+                extension,
+                true
             );
             item.Destination = SafeRelativePath(sharedRoot, Path.Combine(Path.GetDirectoryName(relative), conflict));
             item.Relative = Relative(sharedRoot, item.Destination).Replace(Path.DirectorySeparatorChar, '/');
@@ -2539,7 +2540,8 @@ internal sealed partial class PortableStorage : IDisposable
                     + "_"
                     + index.ToString(CultureInfo.InvariantCulture)
                     + extension,
-                extension
+                extension,
+                true
             );
             item.Destination = SafeRelativePath(sharedRoot, Path.Combine(Path.GetDirectoryName(relative), conflict));
             item.Relative = Relative(sharedRoot, item.Destination).Replace(Path.DirectorySeparatorChar, '/');
@@ -5018,19 +5020,19 @@ internal sealed partial class PortableStorage : IDisposable
         return date.HasValue && date.Value < DateTime.UtcNow.Date.AddYears(-years);
     }
 
-    private static string FitFilenameForDirectory(string directory, string filename, string extension)
+    private static string FitFilenameForDirectory(
+        string directory,
+        string filename,
+        string extension,
+        bool besideOther = false
+    )
     {
         const int safeFullPathLength = 240;
         int available = safeFullPathLength - directory.Length - 1;
         if (filename.Length <= available)
             return filename;
         if (available <= extension.Length + 18)
-            throw PathLengthError(
-                LocalCopyFolder.IsMatch(directory),
-                extension.Length + 19 - available,
-                true,
-                filename
-            );
+            throw FolderRoomError(directory, filename, available, extension.Length, besideOther);
         string stem = filename.Substring(0, filename.Length - extension.Length),
             hash = Sha256(filename).Substring(0, 12).ToUpperInvariant();
         int content = available - extension.Length - hash.Length - 2;
@@ -5901,7 +5903,8 @@ internal sealed partial class PortableStorage : IDisposable
         string directory,
         string operation,
         string label,
-        string marker = null
+        string marker = null,
+        int noteLength = 0
     )
     {
         string validationError;
@@ -5925,17 +5928,17 @@ internal sealed partial class PortableStorage : IDisposable
             filename = WithReworkMarker(filename);
         string exactDestination = Path.Combine(directory, filename),
             sourcePdfHash = EvidencePdfSha256(source);
-        if (File.Exists(exactDestination))
-        {
-            string existingError;
-            if (
-                TryValidateEvidenceFile(exactDestination, out existingError)
-                && String.Equals(sourcePdfHash, EvidencePdfSha256(exactDestination), StringComparison.OrdinalIgnoreCase)
-            )
-                return exactDestination;
-        }
-        string destination = UniqueDestination(directory, filename),
-            temporary = Path.Combine(directory, ".isut-" + Guid.NewGuid().ToString("N") + ".tmp"),
+        string existingError;
+        bool extracted =
+            File.Exists(exactDestination)
+            && TryValidateEvidenceFile(exactDestination, out existingError)
+            && String.Equals(sourcePdfHash, EvidencePdfSha256(exactDestination), StringComparison.OrdinalIgnoreCase);
+        string destination = extracted ? exactDestination : UniqueDestination(directory, filename);
+        RequireExtractedPdfFits(root, destination, noteLength);
+        if (extracted)
+            return destination;
+        Directory.CreateDirectory(directory);
+        string temporary = Path.Combine(directory, ".isut-" + Guid.NewGuid().ToString("N") + ".tmp"),
             sourceHash = Sha256Bytes(File.ReadAllBytes(source)),
             destinationHash = "",
             transaction = null;
@@ -9400,7 +9403,7 @@ internal sealed partial class PortableStorage : IDisposable
                     bool compressedSource = source.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
                     if (compressedSource)
                     {
-                        RequirePathFits(root, zipCanonical);
+                        RequireCommitZipFits(systemId, source, zipCanonical, hashCache.Container(source), hashCache);
                         zip = CompressEvidenceFile(systemId, root, source, true);
                         compressed++;
                     }
@@ -9458,7 +9461,7 @@ internal sealed partial class PortableStorage : IDisposable
                     throw new InvalidDataException(
                         "A retained local PDF changed before Commit: " + Path.GetFileName(source)
                     );
-                RequirePathFits(root, destination + ".zip");
+                RequireCommitZipFits(systemId, source, destination + ".zip", expected, hashCache);
                 bool alreadyCompleted;
                 string zip = CompressEvidenceFile(systemId, root, source, true, out alreadyCompleted);
                 hashCache.Invalidate(zip);
@@ -9831,7 +9834,7 @@ internal sealed partial class PortableStorage : IDisposable
                 Path.GetFileName(destination)
             )
             .Replace(Path.DirectorySeparatorChar, '/');
-        RequireNewDocumentPathFits(systemId, sharedRelative);
+        RequireDestinationFits(systemId, root, true, sharedRelative, previous);
         Directory.CreateDirectory(directory);
         string transaction = BeginTransaction(root, "archive", source, destination, hash, "");
         File.Move(source, destination);

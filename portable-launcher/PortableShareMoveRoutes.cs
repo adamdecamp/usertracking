@@ -252,6 +252,7 @@ internal sealed partial class PortableStorage
         string directory = permanentSaar
             ? Path.Combine(organization.Item1, SafePart(organization.Item2, 60) + " SAAR Archive")
             : Path.Combine(organization.Item1, SafePart(organization.Item2, 60) + " Archive", bucket);
+        RequireRoomToCopy(Path.Combine(directory, archiveFilename), CommitMoveNameLength);
         archiveFilename = FitFilenameForDirectory(directory, archiveFilename, extension);
         string relativeDirectory = Relative(root, directory).Replace(Path.DirectorySeparatorChar, '/'),
             stem = archiveFilename.Substring(0, archiveFilename.Length - extension.Length),

@@ -194,7 +194,19 @@ internal sealed partial class PortableStorage
         RecoverTransactions(workspace);
         // One short folder per ZIP name, so the same ZIP finds its PDF again and long names stay within path limits.
         directory = Path.Combine(directory, Sha256(zip.ToUpperInvariant()).Substring(0, 16));
-        Directory.CreateDirectory(directory);
+        // Nothing is written for a PDF whose note, or whose ZIP's working copy, would not fit in the local copy.
+        string name = zip.Substring(folder.Length),
+            copyFolder = Path.Combine(
+                SupportDirectoryPath(workspace, "Unarchive Sources"),
+                Guid.NewGuid().ToString("N").Substring(0, 8)
+            );
+        if (name.EndsWith(".pdf.zip", StringComparison.OrdinalIgnoreCase))
+            RequireExtractedPdfFits(
+                workspace,
+                Path.Combine(directory, name.Substring(0, name.Length - ".zip".Length)),
+                UnarchiveSidecarSuffix.Length
+            );
+        RequireExtractedPdfFits(workspace, Path.Combine(copyFolder, name), 0);
         byte[] bytes;
         try
         {
@@ -212,11 +224,28 @@ internal sealed partial class PortableStorage
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-        string copyFolder = Path.Combine(scratch, Guid.NewGuid().ToString("N").Substring(0, 8)),
-            copy = Path.Combine(copyFolder, zip.Substring(folder.Length));
+        string copy = Path.Combine(copyFolder, name),
+            extracted;
         Directory.CreateDirectory(copyFolder);
         File.WriteAllBytes(copy, bytes);
-        string extracted = ExtractEvidenceZip(workspace, copy, directory, "unarchive-extract", "Unarchive");
+        try
+        {
+            extracted = ExtractEvidenceZip(
+                workspace,
+                copy,
+                directory,
+                "unarchive-extract",
+                "Unarchive",
+                null,
+                UnarchiveSidecarSuffix.Length
+            );
+        }
+        catch (PathTooLongException)
+        {
+            // The name of the PDF inside the ZIP is the long one; nothing was extracted.
+            TryDeleteFolder(copyFolder);
+            throw;
+        }
         TryDeleteFolder(copyFolder);
         var item = new UnarchivedPdf
         {

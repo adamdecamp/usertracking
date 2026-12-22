@@ -26,6 +26,8 @@ internal sealed partial class PortableStorage
     private const string PathLengthFileKey = "raptor-path-length-file";
     private const string PathLengthLocalKey = "raptor-path-length-local";
     private const string PathLengthOverKey = "raptor-path-length-over";
+    private const string ShorterSystemPath =
+        ", or reach the system folder by a shorter path, such as a drive letter; that starts a new local copy without your uncommitted changes.";
     private const string PathLengthFallback =
         "A file or folder path is too long for Windows (the limit is 259 characters for a file and 247 for a folder). Use a shorter file name or organization name. If the system folder is the long side, a shorter path to it, such as a drive letter, also helps.";
 
@@ -113,23 +115,80 @@ internal sealed partial class PortableStorage
         string local = LocalWorkspaceRoot(systemId),
             shared = Root(systemId);
         RefuseLeavingRoot(relative);
-        int folder =
-            PathOver(shared, relative.Substring(0, relative.Replace('\\', '/').LastIndexOf('/') + 1)) + temporaryName;
+        int folder = FolderOver(shared, relative, temporaryName);
         if (folder > 0)
             throw PathLengthError(false, folder, true, relative);
         RequirePathFits(PathOver(local, relative) >= PathOver(shared, relative) ? local : shared, relative);
     }
 
+    // How many characters the full path of name, a name of that length beside relative, is over the limit.
+    private static int FolderOver(string root, string relative, int name)
+    {
+        return PathOver(root, relative.Substring(0, relative.Replace('\\', '/').LastIndexOf('/') + 1)) + name;
+    }
+
     // The new path of a file an action moves in place. waiting: the file waits in the local copy for Commit, which will
-    // write it at destination on the system folder; otherwise it only moves under root.
+    // write it at destination on the system folder, a PDF as its ZIP; otherwise it only moves under root.
     private void RequireDestinationFits(string systemId, string root, bool waiting, string destination, string previous)
     {
         if (SamePath(destination, previous))
             return;
         if (waiting)
-            RequireNewDocumentPathFits(systemId, destination);
+            RequireNewDocumentPathFits(
+                systemId,
+                destination.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? destination + ".zip" : destination
+            );
         else
             RequirePathFits(root, destination);
+    }
+
+    // Commit asks this before it replaces the PDF at source with the ZIP it stores as relative, so a Commit refused for
+    // that ZIP's length leaves the PDF and the map as they were. A ZIP with the same PDF that is already there needs no
+    // copy, so its folder needs no room for one. A PDF in a Complete folder is not published.
+    private void RequireCommitZipFits(
+        string systemId,
+        string source,
+        string relative,
+        string pdfSha256,
+        PublicationHashCache hashCache
+    )
+    {
+        string local = LocalWorkspaceRoot(systemId),
+            shared = Root(systemId);
+        if (IsFinalCompleteLocalEvidencePath(local, source))
+        {
+            RequirePathFits(local, relative);
+            return;
+        }
+        RefuseLeavingRoot(relative);
+        bool stored = false;
+        if (FolderOver(shared, relative, CommitCopyNameLength) > 0 && PathOver(shared, relative) <= 0)
+        {
+            string zip = SafeRelativePath(shared, relative),
+                error;
+            stored =
+                File.Exists(zip) && TryValidateEvidenceFile(zip, out error) && SamePath(hashCache.Pdf(zip), pdfSha256);
+        }
+        RequireNewDocumentPathFits(systemId, relative, stored ? 0 : CommitCopyNameLength);
+    }
+
+    // A file about to be written at path, under root. noteLength is the length of what the name of the note kept beside
+    // an unarchived PDF adds to the PDF's own name (PortableUnarchiveLocal.cs); 0 when no note is written.
+    private static void RequireExtractedPdfFits(string root, string path, int noteLength)
+    {
+        int over = path.Length + noteLength - FilePathLimit;
+        if (over <= 0)
+            return;
+        if (noteLength == 0)
+            throw PathLengthError(LocalCopyFolder.IsMatch(root), over, false, path);
+        throw PathLengthError(
+            "The file's path in this computer's local copy is "
+                + Characters(over)
+                + " too long for the PDF and the note kept beside it (the limit is 259). The ZIP was not changed; its PDF can be copied out of it with File Explorer. Another drive letter does not help.",
+            true,
+            over,
+            path
+        );
     }
 
     // Commit asks this before it writes a temporary name beside destination, a full path on the system folder.
@@ -140,6 +199,47 @@ internal sealed partial class PortableStorage
             throw PathLengthError(false, over, true, destination);
     }
 
+    // For FitFilenameForDirectory: directory has room for a name of room characters, too few for a shortened name.
+    // besideOther: the file needs a name beside a different file that has its own name on the system folder. Commit's
+    // temporary name does not fit there either, so no name can be written.
+    private static PathTooLongException FolderRoomError(
+        string directory,
+        string filename,
+        int room,
+        int extension,
+        bool besideOther
+    )
+    {
+        bool local = LocalCopyFolder.IsMatch(directory);
+        if (besideOther)
+            return PathLengthError(local, directory.Length + 1 + CommitCopyNameLength - FilePathLimit, true, filename);
+        if (room <= extension)
+            return PathLengthError(local, extension + 1 - room, true, filename);
+        return PathLengthError(
+            "The file's path in "
+                + Side(local)
+                + " is "
+                + Characters(filename.Length - room)
+                + " too long: its folder leaves room for a file name of "
+                + Characters(room)
+                + ", ending included. Use a shorter file name or a shorter organization name"
+                + (local ? ". Another drive letter does not help." : ShorterSystemPath),
+            local,
+            filename.Length - room,
+            filename
+        );
+    }
+
+    private static string Side(bool local)
+    {
+        return local ? "this computer's local copy" : "the system folder";
+    }
+
+    private static string Characters(int count)
+    {
+        return count.ToString(CultureInfo.InvariantCulture) + (count == 1 ? " character" : " characters");
+    }
+
     private static PathTooLongException PathLengthError(string root, string relative)
     {
         return PathLengthError(LocalCopyFolder.IsMatch(root), Math.Max(1, PathOver(root, relative)), false, relative);
@@ -148,29 +248,34 @@ internal sealed partial class PortableStorage
     // folder: the folder alone is too long for the names written in it, so a shorter file name cannot help.
     private static PathTooLongException PathLengthError(bool local, int over, bool folder, string path)
     {
-        string where = local ? "this computer's local copy" : "the system folder",
-            count = over.ToString(CultureInfo.InvariantCulture) + (over == 1 ? " character" : " characters"),
-            shorter =
-                ", or reach the system folder by a shorter path, such as a drive letter; that starts a new local copy without your uncommitted changes.";
-        var error = new PathTooLongException(
+        return PathLengthError(
             folder
                 ? "The file's folder in "
-                    + where
+                    + Side(local)
                     + " is "
-                    + count
+                    + Characters(over)
                     + " too long to write the file there. A shorter file name does not help. Use a shorter organization name"
-                    + (local ? ". Another drive letter does not help." : shorter)
+                    + (local ? ". Another drive letter does not help." : ShorterSystemPath)
                 : "The file's path in "
-                    + where
+                    + Side(local)
                     + " is "
-                    + count
+                    + Characters(over)
                     + " too long (the limit is 259). Use a shorter file name"
                     + (
                         local
                             ? "; the organization's name is part of the path too. Another drive letter does not help. A file from another computer can be renamed there."
-                            : shorter
-                    )
+                            : ShorterSystemPath
+                    ),
+            local,
+            over,
+            path
         );
+    }
+
+    // Every message starts "The file's ", which app/error-utils.ts looks for to leave out the name in front of it.
+    private static PathTooLongException PathLengthError(string message, bool local, int over, string path)
+    {
+        var error = new PathTooLongException(message);
         error.Data[PathLengthFileKey] = CleanLine(path.Substring(path.LastIndexOfAny(new[] { '/', '\\' }) + 1), 180);
         error.Data[PathLengthLocalKey] = local;
         error.Data[PathLengthOverKey] = over;
