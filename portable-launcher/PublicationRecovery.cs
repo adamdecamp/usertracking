@@ -181,6 +181,16 @@ internal sealed partial class PortableStorage
         return transferred;
     }
 
+    // True when a recorded ZIP's name is too long for the local copy. A loose copy of such a Document stays where it is
+    // without an entry in the local evidence map (StaysAsRecorded), so every Commit looks for one, whether or not the
+    // local folders are known to have changed.
+    private static bool RecordsLongName(string workspaceRoot, Dictionary<string, object> database)
+    {
+        return ObjectArray(database["users"])
+            .SelectMany(user => ObjectArray(ObjectDictionary(user)["artifacts"]))
+            .Any(value => PathOver(workspaceRoot, MapField(ObjectDictionary(value), "path") ?? "") + ".zip".Length > 0);
+    }
+
     // True when a file named like a recorded artifact sits where Commit would look for it,
     // so the evidence fast path must not skip the full check. Root and Incoming are matched
     // on every recorded name. Document-type folders are matched only on recorded .pdf names

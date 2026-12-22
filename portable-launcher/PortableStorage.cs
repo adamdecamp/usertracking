@@ -1794,7 +1794,7 @@ internal sealed partial class PortableStorage : IDisposable
         LocalWorkspaceReviewToken workspaceReview = BeginLocalWorkspaceReview(systemId, initialWorkspaceRoot);
         bool unindexedAssociatedEvidence =
             !recoverUnindexedLocalEvidence
-            && workspaceReview.Required
+            && (workspaceReview.Required || RecordsLongName(initialWorkspaceRoot, requestedDatabase))
             && HasUnindexedAssociatedLocalEvidence(initialWorkspaceRoot, requestedDatabase);
         // A file move waiting for Commit is evidence work, so it is never skipped by the fast path.
         bool shareMovesPending = PendingShareMoveCount(systemId) > 0;
