@@ -19,7 +19,8 @@ internal sealed partial class PortableStorage
     }
 
     // committed: the records file in the system folder already holds this Commit's records, so no later Commit may take
-    // these copies for leftovers.
+    // these copies for leftovers. A move that an earlier Commit did keeps that mark when the same Commit is sent again,
+    // whatever this one reaches: it may stop as well, and the old file can be gone already.
     private static object[] ShareMoveJournal(ShareMovePlan plan, bool committed)
     {
         if (plan == null || !plan.Active)
@@ -37,7 +38,10 @@ internal sealed partial class PortableStorage
                         { "mode", item.Uploaded ? "upload-local" : "server-copy" },
                         { "sourceLength", item.SourceLength },
                         { "sourceTicks", item.SourceTicks },
-                        { "committed", committed },
+                        {
+                            "committed",
+                            committed || plan.DoneEarlier.Contains(ShareMoveMarker(item.MoveId, item.Destination))
+                        },
                         { "orphanCandidate", false },
                     }
             )

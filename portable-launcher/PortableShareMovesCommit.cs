@@ -49,6 +49,9 @@ internal sealed partial class PortableStorage
 
         // The last committed records, or null when they cannot be read (ShareMoveIdentity).
         public Dictionary<string, object> Committed;
+
+        // The moves an earlier Commit of this computer did before it stopped (CommittedMoveMarkers).
+        public HashSet<string> DoneEarlier = new HashSet<string>();
         public string SystemId;
         public bool Active;
         public bool MapChanged;
@@ -133,6 +136,8 @@ internal sealed partial class PortableStorage
         string path = LocalWorkspacePublicationPath(workspaceRoot);
         if (!File.Exists(path))
             return new List<Dictionary<string, object>>();
+        // A local file: tests check that opening the system reads it once.
+        ShareTouchProbe.Record("journal", path);
         Dictionary<string, object> journal = ObjectDictionary(
             json.DeserializeObject(ReadProtectedLocalJson(path, "workspace-publication", JournalLimit))
         );
@@ -173,6 +178,7 @@ internal sealed partial class PortableStorage
         if (entries.Count == 0 && previous.Count == 0)
             return plan;
         plan.Active = true;
+        plan.DoneEarlier = CommittedMoveMarkers(previous);
         if (entries.Count > 0)
             RecoverTransactions(sharedRoot);
         HashSet<string> named = RecordPaths(database);
@@ -251,12 +257,10 @@ internal sealed partial class PortableStorage
                 }
             (item.Reason == null ? plan.Moves : plan.Reviews).Add(item);
         }
-        var current = new HashSet<string>(
-            plan.Moves.Select(item => item.MoveId + "\n" + item.Destination.ToUpperInvariant())
-        );
+        var current = new HashSet<string>(plan.Moves.Select(item => ShareMoveMarker(item.MoveId, item.Destination)));
         foreach (Dictionary<string, object> move in previous)
         {
-            string marker = MapField(move, "moveId") + "\n" + (MapField(move, "destination") ?? "").ToUpperInvariant();
+            string marker = ShareMoveMarker(MapField(move, "moveId"), MapField(move, "destination"));
             // The records of a committed move are in the system folder, so its copy is never a leftover.
             if (current.Contains(marker) || MapFlag(move, "committed"))
                 continue;

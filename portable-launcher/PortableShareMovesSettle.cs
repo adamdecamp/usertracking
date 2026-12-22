@@ -20,28 +20,59 @@ internal sealed partial class PortableStorage
         return !MapFlag(entry, "shareMoveRecordsNamedSource") && action != "relabel" && action != "restore-saar";
     }
 
+    // One move to one new name: a move that is chained keeps its id and gets another name.
+    private static string ShareMoveMarker(string moveId, string destination)
+    {
+        return moveId + "\n" + (destination ?? "").ToUpperInvariant();
+    }
+
+    // The moves of a stopped Commit's journal whose records it had written.
+    private static HashSet<string> CommittedMoveMarkers(IEnumerable<Dictionary<string, object>> journalMoves)
+    {
+        return new HashSet<string>(
+            journalMoves
+                .Where(move => MapFlag(move, "committed"))
+                .Select(move => ShareMoveMarker(MapField(move, "moveId"), MapField(move, "destination")))
+        );
+    }
+
+    private static bool IsMoveIn(HashSet<string> markers, Dictionary<string, object> entry)
+    {
+        return markers.Contains(ShareMoveMarker(MapField(entry, "shareMoveId"), MapField(entry, "destination")));
+    }
+
     // True when a Commit that stopped had written its records with entry's move done: it made the copy at the new name and
     // may have removed the old one. Before that point the old file is always there, so a move that is changed or cancelled
     // only leaves a copy that the next Commit removes (IsRedundantCopy).
     private bool IsMoveOfStoppedCommit(string workspaceRoot, Dictionary<string, object> entry)
     {
         return AppliesWithoutRecord(entry)
-            && PreviousJournalMoves(workspaceRoot)
-                .Any(move =>
-                    MapFlag(move, "committed")
-                    && MapField(move, "moveId") == MapField(entry, "shareMoveId")
-                    && SamePath(MapField(move, "destination"), MapField(entry, "destination"))
-                );
+            && IsMoveIn(CommittedMoveMarkers(PreviousJournalMoves(workspaceRoot)), entry);
     }
 
-    // The same, with the file at the new name on the system folder. A move whose file or journal cannot be read now is
-    // not settled; it waits for the next Commit.
-    private bool IsFinishedByStoppedCommit(string systemId, Dictionary<string, object> entry)
+    // The moves of the stopped Commit's journal whose records it had written, for all the waiting moves at once: the
+    // journal lists every move, so it is read once. None when it cannot be read now: those moves are not settled and
+    // wait for the next Commit.
+    private HashSet<string> MovesOfStoppedCommit(string workspaceRoot)
     {
         try
         {
-            if (!IsMoveOfStoppedCommit(LocalWorkspaceRoot(systemId), entry))
-                return false;
+            return CommittedMoveMarkers(PreviousJournalMoves(workspaceRoot));
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        catch (InvalidDataException) { }
+        return new HashSet<string>();
+    }
+
+    // The same as IsMoveOfStoppedCommit, with the file at the new name on the system folder. A move whose path cannot be
+    // read now is not settled either. done: from MovesOfStoppedCommit.
+    private bool IsFinishedByStoppedCommit(string systemId, Dictionary<string, object> entry, HashSet<string> done)
+    {
+        if (!AppliesWithoutRecord(entry) || !IsMoveIn(done, entry))
+            return false;
+        try
+        {
             string path = RecordedPathUnder(Root(systemId), MapField(entry, "destination"));
             return path != null && File.Exists(path);
         }
@@ -93,6 +124,7 @@ internal sealed partial class PortableStorage
         TryReadLocalWorkspaceBaseDatabase(LocalWorkspaceRoot(systemId), out before, out beforeHash);
         var plan = new ShareMovePlan();
         List<ShareMoveName> names = null;
+        HashSet<string> stopped = null;
         foreach (Dictionary<string, object> entry in records.Values.ToArray())
         {
             bool waiting = HasPendingShareMove(entry);
@@ -107,8 +139,14 @@ internal sealed partial class PortableStorage
             if (NamesOwnFile(shared, source, identity))
                 continue;
             bool recorded = NamesOwnFile(shared, destination, identity);
-            if (!recorded && !(waiting && IsFinishedByStoppedCommit(systemId, entry)))
-                continue;
+            if (!recorded)
+            {
+                if (!waiting)
+                    continue;
+                stopped = stopped ?? MovesOfStoppedCommit(LocalWorkspaceRoot(systemId));
+                if (!IsFinishedByStoppedCommit(systemId, entry, stopped))
+                    continue;
+            }
             if (waiting)
             {
                 string expected = MapField(entry, "shareMoveSha256"),

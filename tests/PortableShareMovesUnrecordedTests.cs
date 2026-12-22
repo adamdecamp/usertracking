@@ -18,6 +18,8 @@ internal static partial class PortableStorageTests
         RunShareMoveUnrecordedReviews(parent);
         RunShareMoveUnrecordedRecords(parent);
         RunShareMoveUnrecordedStopped(parent);
+        RunShareMoveUnrecordedStoppedAgain(parent);
+        RunShareMoveUnrecordedStoppedMany(parent);
         RunShareMoveUnrecordedChains(parent);
         RunShareMoveUnrecordedStamps(parent);
         RunShareMoveUnrecordedStampFields(parent);
@@ -315,6 +317,26 @@ internal static partial class PortableStorageTests
         }
     }
 
+    // unchanged: the records of the last request again.
+    private static string PublishStoppedAt(MoveFixture fixture, string wanted, bool unchanged = false)
+    {
+        if (unchanged)
+            fixture.Revision--;
+        PortableStorage.StageReachedForTests = stage =>
+        {
+            if (stage == wanted)
+                throw new IOException("Synthetic stop");
+        };
+        try
+        {
+            return RefusalMessage(() => Publish(fixture));
+        }
+        finally
+        {
+            PortableStorage.StageReachedForTests = null;
+        }
+    }
+
     // A Commit that stopped after it wrote the records and removed the old file (the map does not say so yet): the file
     // cannot be moved again before that Commit is finished or the system is opened, which finds the move done from the
     // journal. The file is then read, renamed and committed under its new name.
@@ -329,20 +351,7 @@ internal static partial class PortableStorageTests
                 again = OrganizeTraining + OrganizeName("LooseAgain");
             byte[] bytes = AddSharedFile(fixture, loose, "unrecorded stopped");
             Organize(fixture, loose, "DTA Training");
-            PortableStorage.StageReachedForTests = stage =>
-            {
-                if (stage == "move-retire")
-                    throw new IOException("Synthetic stop");
-            };
-            string stopped;
-            try
-            {
-                stopped = RefusalMessage(() => Publish(fixture));
-            }
-            finally
-            {
-                PortableStorage.StageReachedForTests = null;
-            }
+            string stopped = PublishStoppedAt(fixture, "move-retire");
             string[] refusals =
             {
                 RefusalMessage(() => Rename(fixture, target, OrganizeName("LooseAgain"))),
@@ -386,6 +395,108 @@ internal static partial class PortableStorageTests
                             + " (organize): a Commit that stopped had moved the file there"
                     ) == 1,
                 "The next Commit applies only the rename: " + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // The Commit sent again after that stop also stops. No record had changed, so the records file did not either, and the
+    // Commit starts over with a new journal, which still says that the move was done. A move queued after the first stop, which no
+    // Commit did, can be changed.
+    private static void RunShareMoveUnrecordedStoppedAgain(string parent)
+    {
+        foreach (string second in new[] { "moves-staging", "publication-prepared", "publication-evidence-verified" })
+        {
+            MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded-" + second);
+            using (fixture.Storage)
+            {
+                CommitDocument(fixture, "Recorded");
+                string loose = OrganizeCyber + OrganizeName("Loose"),
+                    target = OrganizeTraining + OrganizeName("Loose"),
+                    later = OrganizeCyber + OrganizeName("Later"),
+                    laterTarget = OrganizeTraining + OrganizeName("Later");
+                byte[] bytes = AddSharedFile(fixture, loose, "unrecorded stopped twice"),
+                    laterBytes = AddSharedFile(fixture, later, "unrecorded queued later");
+                Organize(fixture, loose, "DTA Training");
+                string first = PublishStoppedAt(fixture, "move-retire", true);
+                Organize(fixture, later, "DTA Training");
+                string again = PublishStoppedAt(fixture, second, true);
+                string[] refusals =
+                {
+                    RefusalMessage(() => Rename(fixture, target, OrganizeName("LooseAgain"))),
+                    RefusalMessage(() => Organize(fixture, target, "DoD Cyber Cert")),
+                };
+                Assert(
+                    new[] { first, again }.All(stop => stop != null && stop.Contains("Synthetic stop"))
+                        && !File.Exists(SharePath(fixture, loose))
+                        && refusals.All(refusal =>
+                            refusal
+                            == "InvalidDataException: The last Commit stopped while it moved this file. Commit again, then change the file."
+                        )
+                        && Equals(Organize(fixture, laterTarget, "DoD Cyber Cert")["cancelled"], true),
+                    "A move done by an earlier Commit is not changed after a stop at "
+                        + second
+                        + ": "
+                        + String.Join(" | ", refusals)
+                );
+                fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+                Assert(
+                    LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                        && fixture.Storage.ReadRelativeFile(fixture.SystemId, target).SequenceEqual(bytes),
+                    "Opening the system finds the move done after a stop at " + second + "."
+                );
+                Dictionary<string, object> result = Publish(fixture);
+                Assert(
+                    MoveCount(result, "applied") == 0
+                        && MoveCount(result, "reviewed") == 0
+                        && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes)
+                        && File.ReadAllBytes(SharePath(fixture, later)).SequenceEqual(laterBytes)
+                        && !File.Exists(SharePath(fixture, laterTarget))
+                        && Logged(
+                            fixture,
+                            "COMMIT FILE MOVE ALREADY DONE: "
+                                + loose
+                                + " → "
+                                + target
+                                + " (organize): a Commit that stopped had moved the file there"
+                        ) == 1,
+                    "The next Commit has nothing more to move after a stop at " + second + ": " + LoggedMoves(fixture)
+                );
+            }
+        }
+    }
+
+    // Opening the system reads the stopped Commit's journal once, however many moves wait, and settles the ones it did.
+    private static void RunShareMoveUnrecordedStoppedMany(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded-many");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string[] names = { "LooseA", "LooseB", "LooseC" };
+            foreach (string name in names)
+            {
+                AddSharedFile(fixture, OrganizeCyber + OrganizeName(name), "unrecorded " + name);
+                Organize(fixture, OrganizeCyber + OrganizeName(name), "DTA Training");
+            }
+            string workspace = fixture.Storage.LocalWorkspacePath(fixture.SystemId),
+                journal =
+                    "journal " + (string)InvokePrivate(fixture.Storage, "LocalWorkspacePublicationPath", workspace);
+            Func<int> open = () =>
+                Touches(() => fixture.Storage.VerifyLatest(fixture.SystemId, "system-1"), workspace)
+                    .Count(touch => SweepSame(touch, journal));
+            PublishStoppedAt(fixture, "moves-staging", true);
+            int reads = open(),
+                waiting = LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId));
+            Assert(
+                reads == 1 && waiting == names.Length,
+                "A Commit that stopped before the records moved nothing: " + reads + " reads, " + waiting + " waiting"
+            );
+            PublishStoppedAt(fixture, "publication-manifest-committed", true);
+            reads = open();
+            waiting = LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId));
+            Assert(
+                reads == 1 && waiting == 0,
+                "Each move of the stopped Commit is settled: " + reads + " reads, " + waiting + " waiting"
             );
         }
     }

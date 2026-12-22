@@ -114,6 +114,10 @@ internal static partial class PortableStorageTests
         "again-cancel",
     };
 
+    // Where the Commit sent again after the stop stops as well, before SweepAgainStyles: with its first journal, and with
+    // the one it writes just before the records.
+    private static readonly string[] SweepSecondStops = { "moves-staging", "publication-prepared" };
+
     private sealed class SweepScenario
     {
         public string Name;
@@ -316,6 +320,13 @@ internal static partial class PortableStorageTests
         public string Style;
         public string Other;
 
+        // The Commit that stops has no change in the records, only the waiting move, so the records file stays as it is and
+        // the next Commit starts over.
+        public bool Unchanged;
+
+        // One of SweepSecondStops, or null.
+        public string SecondStop;
+
         public override string ToString()
         {
             return Scenario.Name
@@ -327,7 +338,9 @@ internal static partial class PortableStorageTests
                 + (Kill ? "kill" : "throw")
                 + "/"
                 + Style
-                + (Other == null ? "" : "/" + Other);
+                + (Other == null ? "" : "/" + Other)
+                + (Unchanged ? "/unchanged" : "")
+                + (SecondStop == null ? "" : "/" + SecondStop);
         }
     }
 
@@ -497,7 +510,10 @@ internal static partial class PortableStorageTests
         if (scenario.Missing)
             File.Delete(source);
         run.Main.Damaged = scenario.Changed || scenario.Missing;
-        SweepNewRequest(run);
+        if (item.Unchanged)
+            run.Request = SweepRequest(run.Page);
+        else
+            SweepNewRequest(run);
         // As the page does after each edit, so the edits are in the local copy before Commit.
         fixture.Storage.SaveSystemState(fixture.SystemId, run.Request);
         return run;
@@ -770,7 +786,7 @@ internal static partial class PortableStorageTests
     }
 
     // The stop points of a scenario's Commit, in order.
-    private static List<string> SweepStops(SweepBase start, SweepScenario scenario, string kind)
+    private static List<string> SweepStops(SweepBase start, SweepScenario scenario, string kind, bool unchanged = false)
     {
         var stops = new List<string>();
         SweepRun run = NewSweepRun(
@@ -781,6 +797,7 @@ internal static partial class PortableStorageTests
                 Kind = kind,
                 Stop = "completed",
                 Style = "same",
+                Unchanged = unchanged,
             }
         );
         try
@@ -1124,9 +1141,33 @@ internal static partial class PortableStorageTests
         }
     }
 
+    // The same request again, which stops too. A Commit that had finished its moves may not reach the stop point: it then
+    // completes.
+    private static void SweepStopAgain(SweepRun run)
+    {
+        string failure = null;
+        bool stopped = false;
+        SweepWatch(
+            stage =>
+            {
+                if (stopped || stage != run.Case.SecondStop)
+                    return;
+                stopped = true;
+                throw new IOException(SweepStop);
+            },
+            () =>
+                failure = RefusalMessage(() => run.Fixture.Storage.PublishWorkspace(run.Fixture.SystemId, run.Request))
+        );
+        if (stopped ? failure == null || !failure.Contains(SweepStop) : failure != null)
+            throw run.Broken("I4", "the second Commit did not stop as asked: " + failure);
+        SweepReadOnly(run);
+    }
+
     // SweepAgainStyles. A move the stopped Commit may have done already is refused until the next Commit, never lost.
     private static void SweepAgain(SweepRun run)
     {
+        if (run.Case.SecondStop != null)
+            SweepStopAgain(run);
         if (run.Case.Style.StartsWith("reopen-", StringComparison.Ordinal))
         {
             SweepReopen(run, false);
@@ -1270,13 +1311,7 @@ internal static partial class PortableStorageTests
             foreach (string style in SweepStyles)
                 if (!(kill && style == "same") && (scenario.Reviews || (style != "dismiss" && style != "retry")))
                     yield return item(style, null);
-            if (
-                scenario.Name == "released"
-                && (
-                    SweepReleasedOrganizes.Contains(kind)
-                    || (SweepReleasedRenames.Contains(kind) && kind != "rename-archive")
-                )
-            )
+            if (SweepsAgain(scenario, kind))
                 foreach (string style in SweepAgainStyles)
                     yield return item(style, null);
             // With the planned name taken, the second operator records the file there as a Document of their own, and
@@ -1286,6 +1321,39 @@ internal static partial class PortableStorageTests
                 foreach (string style in scenario.Taken ? new[] { "retry" } : new[] { "same", "reopen" })
                     yield return item(style, other);
         }
+    }
+
+    private static bool SweepsAgain(SweepScenario scenario, string kind)
+    {
+        return scenario.Name == "released"
+            && (
+                SweepReleasedOrganizes.Contains(kind)
+                || (SweepReleasedRenames.Contains(kind) && kind != "rename-archive")
+            );
+    }
+
+    // SweepAgainStyles after a Commit with no change in the records, and after the Commit sent again stopped too.
+    private static IEnumerable<SweepCase> SweepUnchangedCases(
+        SweepScenario scenario,
+        string kind,
+        IEnumerable<string> stops
+    )
+    {
+        return from stop in stops
+            where stop != "completed"
+            from kill in new[] { false, true }
+            from style in SweepAgainStyles
+            from second in new string[] { null }.Concat(SweepSecondStops)
+            select new SweepCase
+            {
+                Scenario = scenario,
+                Kind = kind,
+                Stop = stop,
+                Kill = kill,
+                Style = style,
+                Unchanged = true,
+                SecondStop = second,
+            };
     }
 
     // A released file is archived, organized or renamed; a relabel of it is left for review.
@@ -1393,6 +1461,11 @@ internal static partial class PortableStorageTests
                 )
                     ? item.Style + " " + item.Stop
                     : "",
+                // The old copy is gone and the Commit sent again stopped too.
+                item.SecondStop != null
+                && item.Stop == "move-retire#1"
+                    ? item.Style + " " + item.SecondStop
+                    : "",
             };
         var open = new HashSet<string>(cases.SelectMany(features));
         var chosen = new List<SweepCase>();
@@ -1428,7 +1501,13 @@ internal static partial class PortableStorageTests
                     (text == null || text.StartsWith(pair.Key.Name + "/" + pair.Value, StringComparison.Ordinal))
                     && (!part.Groups[3].Success || pair.Value == part.Groups[3].Value)
                 )
+                {
                     cases.AddRange(SweepCases(pair.Key, pair.Value, SweepStops(start, pair.Key, pair.Value)));
+                    if (SweepsAgain(pair.Key, pair.Value))
+                        cases.AddRange(
+                            SweepUnchangedCases(pair.Key, pair.Value, SweepStops(start, pair.Key, pair.Value, true))
+                        );
+                }
             total = cases.Count;
             foreach (
                 SweepCase item in shipped
