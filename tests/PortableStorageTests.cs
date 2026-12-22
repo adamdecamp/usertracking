@@ -8301,6 +8301,11 @@ internal static partial class PortableStorageTests
 
     public static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == OnlyWaitArgument)
+        {
+            Console.In.ReadToEnd();
+            return 0;
+        }
         try
         {
             return RunTests(args);
@@ -8673,6 +8678,7 @@ internal static partial class PortableStorageTests
         RunReworkLocal(Path.GetDirectoryName(root));
         RunPathLength(Path.GetDirectoryName(root), args[1]);
         RunLongNames(Path.GetDirectoryName(root));
+        RunLocalCopyPlace(Path.GetDirectoryName(root));
         RunShareMoveSweep(Path.GetDirectoryName(root), args[1]);
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));

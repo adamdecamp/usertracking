@@ -25,6 +25,34 @@ export function droppedMappingsNotice(folders: readonly string[]) {
   return `R.A.P.T.O.R. tracks one information system, so this computer now keeps only the system you used last. ${list} ${folders.length === 1 ? 'is' : 'are'} no longer mapped here; nothing in ${folders.length === 1 ? 'that system folder' : 'those system folders'} was changed.`;
 }
 
+/**
+ * The notice when this computer has two local copies of the system and the one not shown may hold changes or files. Its
+ * first line is all that shows until View Details is opened. What counts as work is LocalCopyUse
+ * (PortableLocalCopyPlace.cs).
+ */
+export function otherLocalCopyNotice(folder: string) {
+  return [
+    'This computer has a second local copy of this system. It may hold changes or files not shown here. Finish and commit work here, then restart R.A.P.T.O.R.: it opens the second copy if work waits there. Keep both folders.',
+    `The second copy is in ${folder}. Nothing was deleted.`,
+    'If work waits in the second copy for Daily Sync, review or Commit, or in its New SAARs folders, R.A.P.T.O.R. opens it by the next start after no such work is left in the copy shown here. Outside the New SAARs folders, REWORK files that are not in the records, ZIPs whose PDF is also beside them as a REWORK file, and PDFs and ZIPs that only Legacy Import lists, do not count as work.',
+    'If the second copy holds only such REWORK files, PDFs or ZIPs, R.A.P.T.O.R. opens it by the next start after the copy shown here has no work and none of them.',
+    'If the second copy holds only files that were set aside, look for them in its folder.'
+  ].join('\n');
+}
+
+let toldLocalCopy: string | undefined;
+
+/**
+ * The notice that replaces the last one, after the launcher named the second local copy of the system now open or
+ * answered without one: undefined when nothing changed, empty when the last notice was about another local copy and
+ * there is none now.
+ */
+export function changedLocalCopyNotice(folder: string | undefined) {
+  if (folder === toldLocalCopy) return undefined;
+  toldLocalCopy = folder;
+  return folder ? otherLocalCopyNotice(folder) : '';
+}
+
 function recoveryDetail(error: unknown) {
   return error instanceof Error
     ? error.message

@@ -1,11 +1,11 @@
 'use client';
 
 import {useEffect, useState} from 'react';
-import {notificationSummary} from '../notification-summary';
+import {notificationSummary, withoutTitle} from '../notification-summary';
 
 export type NotificationKind = 'info' | 'success' | 'warning' | 'error';
 export type AppNotification = {id: string; kind: NotificationKind; title: string; message: string; createdAt: string};
-type Listener = (notification: AppNotification) => void;
+type Listener = (change: (items: AppNotification[]) => AppNotification[]) => void;
 const listeners = new Set<Listener>();
 
 export function notify(message: string, kind: NotificationKind = 'info', title?: string) {
@@ -24,7 +24,14 @@ export function notify(message: string, kind: NotificationKind = 'info', title?:
       message: clean,
       createdAt: new Date().toISOString()
     };
-  listeners.forEach(listener => listener(notification));
+  listeners.forEach(listener => listener(items => [notification, ...items].slice(0, 8)));
+}
+
+/** Closes the notices with this title and shows the message, if it is not empty, in their place; undefined changes nothing. */
+export function replaceNotice(message: string | undefined, kind: NotificationKind, title: string) {
+  if (message === undefined) return;
+  listeners.forEach(listener => listener(items => withoutTitle(items, title)));
+  notify(message, kind, title);
 }
 
 /** How long a notification stays before closing itself; errors stay until dismissed. */
@@ -39,10 +46,9 @@ export function NotificationCenter() {
   const [items, setItems] = useState<AppNotification[]>([]),
     [held, setHeld] = useState<string[]>([]);
   useEffect(() => {
-    const listener: Listener = notification => setItems(current => [notification, ...current].slice(0, 8));
-    listeners.add(listener);
+    listeners.add(setItems);
     return () => {
-      listeners.delete(listener);
+      listeners.delete(setItems);
     };
   }, []);
   // Close non-error notices on a timer, but never while the operator is hovering, focused, or reading details.

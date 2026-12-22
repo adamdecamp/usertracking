@@ -759,6 +759,9 @@ internal sealed partial class PortableStorage : IDisposable
                 droppedMappingFolders.Clear();
             }
         }
+        string otherLocalCopy = mappings.Length == 0 ? null : OtherLocalCopy(mappings[0].Value);
+        if (otherLocalCopy != null)
+            result["otherLocalCopy"] = otherLocalCopy;
         return json.Serialize(result);
     }
 
@@ -4035,15 +4038,14 @@ internal sealed partial class PortableStorage : IDisposable
 
     private string LocalPerformanceCacheDirectory(string root, string purpose)
     {
-        string rootKey = Sha256(
-                Path.GetFullPath(root)
-                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                    .ToUpperInvariant()
-            )
-            .Substring(0, 24);
-        string directory = Path.Combine(LocalCacheParent(), "performance-cache", rootKey, purpose);
+        string directory = Path.Combine(PerformanceCachePath(root), purpose);
         Directory.CreateDirectory(directory);
         return directory;
+    }
+
+    private string PerformanceCachePath(string root)
+    {
+        return Path.Combine(LocalCacheParent(), "performance-cache", LocalCopyKey(root));
     }
 
     private string LocalCacheParent()

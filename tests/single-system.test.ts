@@ -2,8 +2,13 @@ import {readSource} from './support/read-source.ts';
 import assert from 'node:assert/strict';
 
 import test from 'node:test';
-import {droppedMappingsNotice} from '../app/application/read-only-recovery.ts';
-import {decodeCachedMappingResponse} from '../app/infrastructure/portable-contracts.ts';
+import {
+  changedLocalCopyNotice,
+  droppedMappingsNotice,
+  otherLocalCopyNotice
+} from '../app/application/read-only-recovery.ts';
+import {decodeCachedMappingResponse, decodeSelectedFolderResponse} from '../app/infrastructure/portable-contracts.ts';
+import {notificationSummary, withoutTitle} from '../app/notification-summary.ts';
 import {readPageSource} from './page-source.ts';
 
 // R.A.P.T.O.R. is purpose-made for one information system: set up once, then edited, never added to, switched, archived, or deleted.
@@ -209,6 +214,88 @@ test('reports and notices always cover the one system', () => {
   assert.match(report, /systemIds=\(defaults\.length\?defaults:systems\.map\(system=>system\.id\)\)\.slice\(0,1\)/);
   assert.doesNotMatch(notices, /All Active Systems|setSys\(/);
   assert.match(notices, /const sys=initialSystem,/);
+});
+
+test('a second local copy that may hold changes or files is named to the operator, with what happens next', () => {
+  const folder = 'C:\\Users\\sample\\AppData\\Local\\InformationSystemUserTracker\\Local Workspaces\\0123',
+    text = otherLocalCopyNotice(folder);
+  // Only the first line shows until View Details is opened, and it is cut above 220 characters (NotificationCenter.tsx).
+  const [first] = text.split('\n');
+  assert.ok(first !== undefined && first.length <= 220);
+  assert.equal(notificationSummary('Second Local Copy', text.split('\n')), first);
+  assert.match(first, /has a second local copy of this system\. It may hold changes or files not shown here\./);
+  assert.match(first, /Finish and commit work here, then restart R\.A\.P\.T\.O\.R\./);
+  assert.match(first, /Keep both folders\.$/);
+  assert.ok(text.includes(`The second copy is in ${folder}.`));
+  assert.match(text, /opens it by the next start after no such work is left in the copy shown here\./);
+  assert.match(
+    text,
+    /REWORK files that are not in the records, ZIPs whose PDF is also beside them as a REWORK file, and PDFs and ZIPs that only Legacy Import lists, do not count as work\./
+  );
+  assert.match(
+    read('../app/components/NotificationCenter.tsx'),
+    /notificationLifetimeMs:Record<NotificationKind,number\|undefined>=\{[^}]*error:undefined\}/,
+    'the kind of this notice stays until it is dismissed'
+  );
+  for (const decode of [decodeCachedMappingResponse, decodeSelectedFolderResponse]) {
+    assert.equal(decode({mappings: [], otherLocalCopy: folder}).otherLocalCopy, folder);
+    assert.equal('otherLocalCopy' in decode({mappings: []}), false);
+    assert.throws(() => decode({mappings: [], otherLocalCopy: 1}), /otherLocalCopy/);
+  }
+});
+
+test('the notice of a second local copy shows once, and goes when another system is opened', () => {
+  const first = 'C:\\sample\\W\\0123',
+    second = 'C:\\sample\\W\\4567';
+  assert.equal(changedLocalCopyNotice(undefined), undefined);
+  assert.equal(changedLocalCopyNotice(first), otherLocalCopyNotice(first));
+  assert.equal(changedLocalCopyNotice(first), undefined, 'a later answer carries it again and changes nothing');
+  assert.equal(changedLocalCopyNotice(second), otherLocalCopyNotice(second), 'another system with two copies');
+  assert.equal(changedLocalCopyNotice(undefined), '', 'another system with one copy: the notice is only removed');
+  assert.equal(changedLocalCopyNotice(second), otherLocalCopyNotice(second), 'opened again, it is told again');
+  assert.match(page, /replaceNotice\(changedLocalCopyNotice\(cached\.otherLocalCopy\),'error','Second Local Copy'\);/);
+  assert.match(
+    page,
+    /replaceNotice\(changedLocalCopyNotice\(confirmed\.otherLocalCopy\),'error','Second Local Copy'\);/
+  );
+  assert.deepEqual(withoutTitle([{title: 'Second Local Copy'}, {title: 'Action Failed'}], 'Second Local Copy'), [
+    {title: 'Action Failed'}
+  ]);
+  assert.match(
+    read('../app/components/NotificationCenter.tsx'),
+    /if\(message===undefined\)return;listeners\.forEach\(listener=>listener\(items=>withoutTitle\(items,title\)\)\);notify\(message,kind,title\);?\}/
+  );
+});
+
+test('the REWORK hint says the launcher keeps a ZIP', () => {
+  assert.match(
+    read('../app/components/SyncReview.tsx'),
+    /the ZIP is \{isPortableRoot\(pending\.handle\)\?'kept':'removed only after that PDF passes its SHA-256 check'\}\. Fix/
+  );
+  assert.match(
+    read('../portable-launcher/PortableStorage.cs'),
+    /\{ "extracted", true \}, \{ "sourceRemoved", false \}, \{ "sourcePreserved", true \}/
+  );
+});
+
+test('the launcher moves an older local copy before anything uses it, and only as the one launcher', () => {
+  const session = read('../portable-launcher/PortableCommitJobSession.cs'),
+    program = read('../portable-launcher/Program.cs');
+  assert.match(
+    session,
+    /instance\.Listen\(OnLaterLaunch\);[\s\S]*storage\.MoveOlderLocalCopies\(instance\.Owned && !LauncherInstance\.AnotherIsRunning\(\)\);/
+  );
+  const order = [
+    'listener.Start();',
+    'StartSessionHooks(instance);',
+    'StartCommitJobs(menu);',
+    'Task.Run((Func<Task>)ListenLoop);'
+  ].map(step => program.indexOf(step));
+  assert.deepEqual(
+    order,
+    [...order].sort((left, right) => left - right)
+  );
+  assert.ok(order[0]! > 0);
 });
 
 test('a workstation that had several folders mapped keeps the last-used one and is told once', () => {

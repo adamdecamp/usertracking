@@ -133,7 +133,8 @@ internal sealed partial class PortableStorage
         string parent = LocalWorkspaceParentDirectory();
         var roots = new List<string>();
         var unreadable = new List<string>();
-        foreach (string folder in new[] { "Local Workspaces", "W" })
+        // A local copy with a job to finish is not moved (PortableLocalCopyPlace.cs), so a job can be at the old place.
+        foreach (string folder in new[] { OlderLocalCopyDirectoryName, LocalCopyDirectoryName })
         {
             string directory = Path.Combine(parent, folder);
             string[] workspaces;

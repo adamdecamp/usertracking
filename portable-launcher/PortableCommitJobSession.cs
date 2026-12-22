@@ -57,6 +57,9 @@ internal sealed partial class TrackerContext
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         SystemEvents.SessionEnding += OnSessionEnding;
         instance.Listen(OnLaterLaunch);
+        // The port, the mutex and the look at the running programs together say that no other launcher of this user is
+        // open or still closing. This process keeps the port and the mutex until it ends.
+        storage.MoveOlderLocalCopies(instance.Owned && !LauncherInstance.AnotherIsRunning());
     }
 
     // From ExitThreadCore, on the UI thread. Never throws.

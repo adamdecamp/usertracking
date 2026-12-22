@@ -31,9 +31,10 @@ internal sealed partial class PortableStorage
     private const string PathLengthFallback =
         "A file or folder path is too long for Windows (the limit is 259 characters for a file and 247 for a folder). Use a shorter file name or organization name. If the system folder is the long side, a shorter path to it, such as a drive letter, also helps.";
 
-    // The folder names LocalWorkspaceFolder gives a local copy.
+    // The folder names LocalWorkspaceFolder gives a local copy: the one it has, and the older one of a copy that could
+    // not be moved yet (PortableLocalCopyPlace.cs).
     private static readonly Regex LocalCopyFolder = new Regex(
-        @"\\(Local Workspaces\\[0-9a-f]{24}|W\\[0-9a-f]{16})(\\|$)",
+        @"\\(W\\[0-9a-f]{16}|Local Workspaces\\[0-9a-f]{24})(\\|$)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
     );
 

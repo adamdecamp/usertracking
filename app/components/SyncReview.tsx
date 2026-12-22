@@ -42,7 +42,7 @@ import {
   type SyncSaarReturn
 } from '../application/sync-saar-returns';
 import {withReworkMarker} from '../rework-marker';
-import {reportOperationalError} from '../storage-session';
+import {isPortableRoot, reportOperationalError} from '../storage-session';
 import {readEvidencePayload} from '../evidence-storage';
 import {syncRejectionTimedOut, validEmail} from '../page-helpers';
 import {CleanupPagination} from './CleanupPagination';
@@ -664,9 +664,10 @@ export function SyncReview({
           <h3>Rework Corrections</h3>
           <p className="hint">
             Select files that need correcting. Each stays in its organization folder with REWORK_ added to the front of
-            its name. A selected ZIP is unzipped to a REWORK_ PDF; the ZIP is removed only after that PDF passes its
-            SHA-256 check. Fix the file and its name (REWORK_ can stay). Once the name meets every naming rule, a later
-            Sync removes REWORK_, files the document and matches it automatically.
+            its name. A selected ZIP is unzipped to a REWORK_ PDF; the ZIP is{' '}
+            {isPortableRoot(pending.handle) ? 'kept' : 'removed only after that PDF passes its SHA-256 check'}. Fix the
+            file and its name (REWORK_ can stay). Once the name meets every naming rule, a later Sync removes REWORK_,
+            files the document and matches it automatically.
           </p>
           <div className="message-actions">
             <button onClick={togglePageRework}>{allReworkPageSelected ? 'Clear Page' : 'Select All on Page'}</button>

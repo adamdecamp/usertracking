@@ -326,7 +326,8 @@ internal sealed partial class PortableStorage
         return folder + name.Substring(0, name.Length - extension.Length - "_1".Length);
     }
 
-    // True when entry has the free _N name Commit gave the archive name relative (ReserveArchiveName).
+    // True when entry has the free _N name Commit gave the archive name relative (ReserveArchiveName), also one given
+    // while the local copy was at its older, longer place (PortableLocalCopyPlace.cs).
     private static bool IsGivenUpName(
         string sharedRoot,
         string workspaceRoot,
@@ -337,9 +338,8 @@ internal sealed partial class PortableStorage
         string extension = ArchiveExtension(relative),
             candidate = MapField(entry, "destination");
         return IsGivenUpName(relative, candidate)
-            || IsGivenUpName(
-                NumberedArchiveStart(sharedRoot, workspaceRoot, relative, extension) + extension,
-                candidate
+            || new[] { workspaceRoot, AsLongAsOlderPlace(workspaceRoot) }.Any(root =>
+                IsGivenUpName(NumberedArchiveStart(sharedRoot, root, relative, extension) + extension, candidate)
             );
     }
 

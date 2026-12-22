@@ -46,7 +46,7 @@ import {AccessibleModal} from './components/AccessibleModal';
 import {PassphrasePrompt} from './components/PassphrasePrompt';
 import {ConfirmationCenter, requestConfirmation} from './components/ConfirmationCenter';
 import {PendingPublicationLayer, acquireLeaseOrTakeOver} from './components/PendingPublicationLayer';
-import {NotificationCenter, notify} from './components/NotificationCenter';
+import {NotificationCenter, notify, replaceNotice} from './components/NotificationCenter';
 import type {SessionChangeSummary} from './components/SessionChangeIndicator';
 import {OperatorDashboardHeader, type SyncButtonLabel} from './components/OperatorDashboardHeader';
 import {configureRecognitionAliasBridge} from './components/RenamerReview';
@@ -333,7 +333,12 @@ import {
   withSaarUserPatch,
   type SaarUserPatch
 } from './application/saar-in-progress-lifecycle';
-import {droppedMappingsNotice, readOnlyRecoveryFor, type ReadOnlyRecovery} from './application/read-only-recovery';
+import {
+  changedLocalCopyNotice,
+  droppedMappingsNotice,
+  readOnlyRecoveryFor,
+  type ReadOnlyRecovery
+} from './application/read-only-recovery';
 import {isOfflineSnapshotSystem, offlineSnapshotRecords} from './application/offline-snapshot';
 import {userInformationEditNotice} from './application/user-information-edit';
 import {
@@ -1125,7 +1130,11 @@ export default function Home() {
     void (async () => {
       const headers = launcherHeaders();
       // R.A.P.T.O.R. keeps one system; the launcher reports, once, any extra folders an older workstation had mapped.
-      const noticeDroppedMappings = (cached: {droppedMappings?: string[] | undefined}) => {
+      const noticeDroppedMappings = (cached: {
+        droppedMappings?: string[] | undefined;
+        otherLocalCopy?: string | undefined;
+      }) => {
+        replaceNotice(changedLocalCopyNotice(cached.otherLocalCopy), 'error', 'Second Local Copy');
         if (cached.droppedMappings?.length)
           notify(droppedMappingsNotice(cached.droppedMappings), 'info', 'One Information System');
       };
@@ -2731,6 +2740,7 @@ export default function Home() {
             decodeSelectedFolderResponse
           );
           pendingSelection = undefined;
+          replaceNotice(changedLocalCopyNotice(confirmed.otherLocalCopy), 'error', 'Second Local Copy');
           h = {...h, name: confirmed.folderName ?? h.name};
         }
         accepted = true;

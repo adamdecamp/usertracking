@@ -16,7 +16,7 @@ These rules and the size ceilings are enforced by `tests/architecture-boundaries
 
 ## Authoritative flow
 
-1. Shared data is pulled into the Windows-user-protected local workspace.
+1. Shared data is pulled into the Windows-user-protected local workspace, `%LOCALAPPDATA%\InformationSystemUserTracker\W\<key>`. Earlier releases kept it in `Local Workspaces\<longer key>` beside it; the launcher moves such a copy once at start, by one folder rename, or leaves it there and tries again at the next start.
 2. Sync discovers and validates local evidence, retaining a protected stage checkpoint and per-file journal.
 3. Operator review changes the local manifest only after exact evidence provenance verification.
 4. Session Commit publishes changed immutable evidence and changed organization shards, then commits the small catalog last.
