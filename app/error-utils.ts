@@ -7,10 +7,10 @@ const clean = (value: string, max = 500) =>
 
 /**
  * The launcher names the file whose path is too long, so the operator can find it (PathLengthMessage in
- * PortablePathLength.cs). Names of Documents hold people's names, so that name is only shown on screen: the audit log
- * and the error reports get the message without it.
+ * PortablePathLength.cs). Names of Documents hold people's names, so that name is only shown on screen: every audit
+ * line (appendAuditsNow in storage-session.ts) and the error reports get the message without it.
  */
-const withoutPathLengthFile = (value: string) => value.replace(/File "[^"\r\n]{1,255}": (?=The file's )/g, '');
+export const withoutPathLengthFile = (value: string) => value.replace(/File "[^"\r\n]{1,255}": (?=The file's )/g, '');
 
 export const oneLineText = (value: string) =>
   value
@@ -39,12 +39,16 @@ export function errorReportDetail(error: unknown, fallback = 'An unexpected erro
   }
 }
 
+// The launcher's text for a path that is too long ends with what to watch out for, so it is shown whole.
+const cleanDetail = (value: string) => clean(value, withoutPathLengthFile(value) === value ? 500 : 800);
+
 export function errorDetail(error: unknown, fallback = 'An unexpected error occurred.') {
   if (error instanceof Error)
     return (
-      clean(`${error.name && error.name !== 'Error' ? `${error.name}: ` : ''}${error.message || fallback}`) || fallback
+      cleanDetail(`${error.name && error.name !== 'Error' ? `${error.name}: ` : ''}${error.message || fallback}`) ||
+      fallback
     );
-  if (typeof error === 'string') return clean(error) || fallback;
+  if (typeof error === 'string') return cleanDetail(error) || fallback;
   return fallback;
 }
 
