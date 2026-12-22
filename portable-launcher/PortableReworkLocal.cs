@@ -9,9 +9,9 @@ using System.IO;
 // the ZIP, or, when that copy is missing or no longer matches, from one read of the ZIP on the system folder (never a
 // write). The PDF is a local intake file, which the next daily Sync lists like any other; Commit publishes it only
 // once a record names it. The ZIP stays where it is on the system folder and in the evidence map, and no move is
-// queued: the page drops the artifact from the records, as before. A Full Rescan run, files outside Organizations/
-// (older layouts), PDFs on the system folder (no record names one) and ZIPs no record names are still reworked on
-// the system folder at once until PR 9b.
+// queued: the page drops the artifact from the records, as before. PDFs on the system folder (no record names one) and
+// ZIPs no record names are still reworked there at once until PR 9b, and everything in a Full Rescan run is until the
+// run's own moves are queued (PR 9e). Files outside Organizations/ (older layouts) are reworked at once and stay that way.
 internal sealed partial class PortableStorage
 {
     private const string ReworkManagedRefusal = "Only active correction evidence can be marked REWORK.";

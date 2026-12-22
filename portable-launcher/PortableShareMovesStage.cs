@@ -91,21 +91,7 @@ internal sealed partial class PortableStorage
             );
         journal();
         FailAfter("moves-staging");
-        HashSet<string> named = RecordPaths(database);
-        // An orphan is a copy an earlier run made for a move that no longer exists. One that could not be removed is
-        // carried forward to the next journal.
-        foreach (Dictionary<string, object> orphan in plan.Orphans.ToArray())
-        {
-            requireLease();
-            if (IsRedundantCopy(orphan, sharedRoot, named, records))
-            {
-                string path = SafeRelativePath(sharedRoot, MapField(orphan, "destination"));
-                TryDelete(path);
-                if (File.Exists(path))
-                    continue;
-            }
-            plan.Orphans.Remove(orphan);
-        }
+        RemoveOrphanCopies(plan, sharedRoot, records, RecordPaths(database), plan.Committed, requireLease);
         int done = 0,
             total = plan.Moves.Count(item => item.Mode != "copied");
         foreach (ShareMoveItem item in plan.Moves.Where(item => item.Mode != "copied").ToArray())
@@ -136,7 +122,7 @@ internal sealed partial class PortableStorage
             {
                 if (!IsShareMoveReviewError(plan.SystemId, error))
                     throw;
-                item.Reason = "could not be copied on the system folder: " + CleanLine(error.Message, 200);
+                item.Reason = "could not be copied on the system folder: " + ShareMoveErrorText(error);
             }
             if (item.Reason != null)
             {
@@ -149,14 +135,42 @@ internal sealed partial class PortableStorage
         }
     }
 
+    // An orphan is a copy an earlier run made for a move that no longer exists. One that could not be removed is carried
+    // forward to the next journal. committed: the records in the system folder. A Commit that finds its records already
+    // there changes nothing before it knows that, so it does this with the old copies (RetireShareMoves).
+    private void RemoveOrphanCopies(
+        ShareMovePlan plan,
+        string sharedRoot,
+        Dictionary<string, Dictionary<string, object>> records,
+        HashSet<string> named,
+        Dictionary<string, object> committed,
+        Action requireLease
+    )
+    {
+        foreach (Dictionary<string, object> orphan in plan.Orphans.ToArray())
+        {
+            requireLease();
+            if (IsRedundantCopy(orphan, sharedRoot, named, records, committed))
+            {
+                string path = SafeRelativePath(sharedRoot, MapField(orphan, "destination"));
+                TryDelete(path);
+                if (File.Exists(path))
+                    continue;
+            }
+            plan.Orphans.Remove(orphan);
+        }
+    }
+
     // True only when the copy is proven not needed: nothing names it (records, ledger, receipt), it holds the bytes the
-    // earlier run wrote, and the file it was copied from is still there with the same bytes. When any of this cannot be
-    // read, damaged receipts included, the copy is kept.
+    // earlier run wrote, and the file it was copied from is still there with the same bytes. The receipt that run kept
+    // for the copy itself does not count while the records in the system folder (committed) do not name it. When any of
+    // this cannot be read, damaged receipts included, the copy is kept.
     private bool IsRedundantCopy(
         Dictionary<string, object> orphan,
         string sharedRoot,
         HashSet<string> named,
-        Dictionary<string, Dictionary<string, object>> records
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> committed
     )
     {
         string relative = MapField(orphan, "destination"),
@@ -164,14 +178,25 @@ internal sealed partial class PortableStorage
         if (named.Contains(relative) || records.ContainsKey(relative) || IsLedgerOccupied(records, relative))
             return false;
         var damaged = new List<string>();
-        Dictionary<string, Dictionary<string, object>> references;
+        Dictionary<string, Dictionary<string, object>> references,
+            receipts;
+        Dictionary<string, object> receipt;
         if (
             !TryReadPublishedEvidenceCatalog(
                 Path.Combine(sharedRoot, SystemDirectoryName, PublicationDirectoryName, PublicationIndexFilename),
                 out references
             )
-            || LoadPublishedEvidence(sharedRoot, PublicationOrganization(relative), damaged).ContainsKey(relative)
+            || (receipts = LoadPublishedEvidence(sharedRoot, PublicationOrganization(relative), damaged)) == null
             || damaged.Count > 0
+        )
+            return false;
+        if (
+            receipts.TryGetValue(relative, out receipt)
+            && (
+                MapField(receipt, "operationKey") != MapField(orphan, "operationKey")
+                || committed == null
+                || RecordPaths(committed).Contains(relative)
+            )
         )
             return false;
         try

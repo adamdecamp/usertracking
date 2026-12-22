@@ -23,6 +23,7 @@ internal static partial class PortableStorageTests
         RunPathLengthMovesAgain(parent);
         RunPathLengthCopyRoom(parent);
         RunPathLengthMoveRoom(parent);
+        RunPathLengthReviewedName(parent);
         RunPathLengthUnarchive(parent);
         RunPathLengthArchiveRoom(parent);
     }
@@ -330,6 +331,82 @@ internal static partial class PortableStorageTests
         }
     }
 
+    // The end of the review reason: what a shorter path to the system folder costs.
+    private const string PathLengthLocalCopyWarning = "that starts a new local copy without your uncommitted changes.";
+
+    private static string PathLengthReviewLine(PortableStorage storage, string systemId)
+    {
+        return AuditActions(storage, systemId, "COMMIT FILE MOVE REVIEW: ").Single();
+    }
+
+    // A move left for review because its new path is too long, whose file was then put at that path through a shorter
+    // one. A request that still names the path stops the Commit with the length: its record is right, and pointing it
+    // back at the old name would name no file.
+    private static void RunPathLengthReviewedName(string parent)
+    {
+        const string id = "pl-rname",
+            organization = "GOV",
+            kind = "DoD Cyber Cert",
+            folder = "Organizations/GOV/GOV DoD Cyber Cert/",
+            name = "Sample_DoD_Cyber_Cert_25SEP2026.pdf.zip",
+            queued = "Sample_DoD_Cyber_Cert_26SEP2026.pdf.zip";
+        string shared = PathOfLength(Path.Combine(parent, id + "-share"), 156),
+            over = PathLengthName(shared.Length, folder, 262, "DoD_Cyber_Cert"),
+            link = Path.Combine(parent, "pl-r");
+        using (PortableStorage storage = PathLengthStorage(parent, id, 156))
+        {
+            storage.StoreEvidencePdf(id, organization, kind, name, TaggedPdf("path length reviewed name"));
+            byte[] zip = File.ReadAllBytes(LocalEvidenceFile(storage, id, folder + name));
+            storage.PublishWorkspace(
+                id,
+                PathLengthOrganizationRequest(organization, PathLengthArtifact(kind, folder + name, zip))
+            );
+            storage.NormalizeEvidenceFilename(id, folder + name, queued);
+            var map = MoveLedgerMap(storage, id);
+            Dictionary<string, object> entry = map[folder + queued];
+            map.Remove(folder + queued);
+            entry["destination"] = folder + over;
+            map[folder + over] = entry;
+            InvokePrivate(storage, "WriteLocalEvidenceMap", id, map);
+            byte[] request = PathLengthOrganizationRequest(organization, PathLengthArtifact(kind, folder + over, zip));
+            storage.PublishWorkspace(id, request);
+            string reason = Convert.ToString(
+                ((Dictionary<string, object>)MoveLedgerMap(storage, id)[folder + name]["shareMoveReview"])["reason"]
+            );
+            Assert(
+                reason.Contains("The file's path in the system folder is 3 characters too long")
+                    && reason.EndsWith(PathLengthLocalCopyWarning, StringComparison.Ordinal)
+                    && PathLengthReviewLine(storage, id)
+                        .Contains("3 characters too long (the limit is 259); records keep "),
+                "The review says the whole reason. " + reason + " " + PathLengthReviewLine(storage, id)
+            );
+            string records = storage.ReadManifest(id);
+            MakeShareJunction(link, Path.Combine(shared, folder.TrimEnd('/').Replace('/', '\\')));
+            try
+            {
+                File.Move(Path.Combine(link, name), Path.Combine(link, over));
+                RefusedForLength(
+                    storage,
+                    id,
+                    "Commit of a record whose file is at a name",
+                    over,
+                    SharedSide,
+                    3,
+                    () => storage.PublishWorkspace(id, request)
+                );
+                Assert(
+                    storage.ReadManifest(id) == records && records.Contains(folder + name),
+                    "The records in the system folder did not change."
+                );
+                File.Move(Path.Combine(link, over), Path.Combine(link, name));
+            }
+            finally
+            {
+                Directory.Delete(link, false);
+            }
+        }
+    }
+
     // The same for a waiting move. Archive is refused for such a folder; a move an earlier release queued is left for
     // review with the reason (PR 9a), so it does not stop the Commit, and the Document and its record stay where they
     // were.
@@ -386,11 +463,17 @@ internal static partial class PortableStorageTests
                 MoveCount(result, "reviewed") == 1
                     && MoveCount(result, "applied") == 0
                     && reason.Contains("The file's folder in the system folder is " + over + " characters too long")
+                    && reason.EndsWith(PathLengthLocalCopyWarning, StringComparison.Ordinal)
                     && !reason.Contains(name)
                     && recorded.Contains(folder + name)
                     && !recorded.Contains(archive + name)
                     && LedgerCount(map) == 0,
                 "Commit leaves a move to a folder too deep for it for review and says by how much. " + reason
+            );
+            string line = PathLengthReviewLine(storage, id);
+            Assert(
+                line.Contains(over + " characters too long to write the file there; records keep "),
+                "The audit line says by how much, and stops there. " + line
             );
             Assert(
                 File.Exists(Path.Combine(shared, folder.Replace('/', '\\') + name))

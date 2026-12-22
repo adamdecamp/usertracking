@@ -86,11 +86,18 @@ export async function settleQueuedRenames<T extends QueuedRename>(
         message: `Not renamed: ${reason}. The PDF keeps its name.`
       });
     } catch (error) {
-      const detail = `${reason}; the waiting rename could not be undone (${errorDetail(error, 'no details')}), so Commit Session leaves the PDF under its old name.`;
+      // Commit applies a rename that needs no record, so that one still waits.
+      const applies = Boolean(move.unrecorded && !move.cancelled),
+        detail = `${reason}; the waiting rename could not be undone (${errorDetail(error, 'no details')}), so Commit Session ${applies ? `will rename the PDF to ${move.to}` : 'leaves the PDF under its old name'}.`;
       dropped.push({
         move,
-        audit: errorAuditAction(`Document Renamer did not rename ${move.from}.`, detail),
-        message: `Not renamed: ${detail}`
+        audit: errorAuditAction(
+          applies
+            ? `Document Renamer left the rename of ${move.from} waiting for Commit.`
+            : `Document Renamer did not rename ${move.from}.`,
+          detail
+        ),
+        message: `${applies ? 'Still waiting for Commit' : 'Not renamed'}: ${detail}`
       });
     }
   }

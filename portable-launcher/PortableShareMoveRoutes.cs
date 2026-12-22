@@ -6,8 +6,8 @@ using System.Linq;
 
 // What the move ledger (PortableShareMoves.cs) changes for routes: names a waiting move holds, which sessions may
 // read the local copy, reads of a moved file, Open File Location, and the Archive and Organize routes for a file
-// whose move waits for Commit (Rename's is in PortableShareMovesOrganize.cs). Queueing and the name checks never open
-// the system folder.
+// whose move waits for Commit (Rename's is in PortableShareMovesOrganize.cs). The name checks never open the system
+// folder; queueing reads it only to check a file that nothing has checked yet (ValidateRenamedSource).
 internal sealed partial class PortableStorage
 {
 #if RAPTOR_E2E
@@ -308,11 +308,34 @@ internal sealed partial class PortableStorage
         }
         else
         {
+            ValidateRenamedSource(systemId, entry, canonical);
             key = QueueShareMove(systemId, relative, canonical, "organize", null, null, true);
             result["queued"] = true;
         }
         result["organized"] = key;
         return json.Serialize(result);
+    }
+
+    // An organize refuses an invalid file. A rename does not check one, so when the waiting move is a rename of a file
+    // with no recorded hash, its bytes are checked here, with one read of the file where it still is.
+    private void ValidateRenamedSource(string systemId, Dictionary<string, object> entry, string canonical)
+    {
+        if (
+            !IsMoveOnlyEntry(entry)
+            || MapField(entry, "shareMoveAction") != "rename"
+            || (MapFlag(entry, "shareMoveRecordsNamedSource") && !entry.ContainsKey(ShareMoveTicksField))
+        )
+            return;
+        RefuseMoveOfStoppedCommit(LocalWorkspaceRoot(systemId), entry);
+        ShareMoveStamp stamp;
+        try
+        {
+            HashShareMoveSource(systemId, MapField(entry, "shareSource"), canonical, true, out stamp);
+        }
+        catch (FileNotFoundException)
+        {
+            throw new FileNotFoundException("The selected evidence file no longer exists.");
+        }
     }
 
     // A relabel of a file whose waiting move it cannot chain onto (a restore-saar) refuses a file whose move waits, so

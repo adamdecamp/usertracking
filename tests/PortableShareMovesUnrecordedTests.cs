@@ -17,6 +17,8 @@ internal static partial class PortableStorageTests
         RunShareMoveUnrecordedRefusals(parent);
         RunShareMoveUnrecordedReviews(parent);
         RunShareMoveUnrecordedRecords(parent);
+        RunShareMoveUnrecordedStopped(parent);
+        RunShareMoveUnrecordedChains(parent);
         RunShareMoveUnrecordedStamps(parent);
         RunShareMoveUnrecordedStampFields(parent);
         RunShareMoveUnrecordedLongPaths(parent);
@@ -154,7 +156,8 @@ internal static partial class PortableStorageTests
             AddSharedFile(fixture, loose, "unrecorded case");
             File.WriteAllBytes(SharePath(fixture, invalid), Encoding.UTF8.GetBytes("not a ZIP"));
             string refused = null,
-                gone = null;
+                gone = null,
+                goneCaseOnly = null;
             Dictionary<string, object> caseOnly = null;
             string[] touches = Touches(
                 () =>
@@ -164,6 +167,9 @@ internal static partial class PortableStorageTests
                         Organize(fixture, OrganizeCyber + OrganizeName("Gone"), "DTA Training")
                     );
                     caseOnly = Rename(fixture, loose, upper);
+                    goneCaseOnly = RefusalMessage(() =>
+                        Rename(fixture, OrganizeCyber + OrganizeName("Gone"), OrganizeName("GONE"))
+                    );
                 },
                 fixture.Shared
             );
@@ -171,6 +177,7 @@ internal static partial class PortableStorageTests
                 refused != null
                     && refused.StartsWith("InvalidDataException: ", StringComparison.Ordinal)
                     && gone == "FileNotFoundException: The selected evidence file no longer exists."
+                    && goneCaseOnly == gone
                     && Equals(caseOnly["collision"], true)
                     && (string)caseOnly["renamed"] == loose
                     && (string)caseOnly["existing"] == OrganizeCyber + upper
@@ -182,6 +189,8 @@ internal static partial class PortableStorageTests
                     + refused
                     + " | "
                     + gone
+                    + " | "
+                    + goneCaseOnly
                     + " | "
                     + Json.Serialize(caseOnly)
                     + " "
@@ -302,6 +311,137 @@ internal static partial class PortableStorageTests
                     && ReadOnlyPaths(fixture).Contains(target)
                     && ReadOnlyPaths(fixture).Contains(stays),
                 "A record made at the new name gets the move, one at the old name cancels it: " + MoveLines(result)
+            );
+        }
+    }
+
+    // A Commit that stopped after it wrote the records and removed the old file (the map does not say so yet): the file
+    // cannot be moved again before that Commit is finished or the system is opened, which finds the move done from the
+    // journal. The file is then read, renamed and committed under its new name.
+    private static void RunShareMoveUnrecordedStopped(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded-stopped");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string loose = OrganizeCyber + OrganizeName("Loose"),
+                target = OrganizeTraining + OrganizeName("Loose"),
+                again = OrganizeTraining + OrganizeName("LooseAgain");
+            byte[] bytes = AddSharedFile(fixture, loose, "unrecorded stopped");
+            Organize(fixture, loose, "DTA Training");
+            PortableStorage.StageReachedForTests = stage =>
+            {
+                if (stage == "move-retire")
+                    throw new IOException("Synthetic stop");
+            };
+            string stopped;
+            try
+            {
+                stopped = RefusalMessage(() => Publish(fixture));
+            }
+            finally
+            {
+                PortableStorage.StageReachedForTests = null;
+            }
+            string[] refusals =
+            {
+                RefusalMessage(() => Rename(fixture, target, OrganizeName("LooseAgain"))),
+                RefusalMessage(() => Organize(fixture, target, "DoD Cyber Cert")),
+                RefusalMessage(() => fixture.Storage.ArchiveEvidence(fixture.SystemId, target)),
+            };
+            Assert(
+                stopped != null
+                    && stopped.Contains("Synthetic stop")
+                    && !File.Exists(SharePath(fixture, loose))
+                    && refusals.All(refusal =>
+                        refusal
+                        == "InvalidDataException: The last Commit stopped while it moved this file. Commit again, then change the file."
+                    )
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 1,
+                "A move the stopped Commit did is not changed or cancelled: "
+                    + stopped
+                    + " | "
+                    + String.Join(" | ", refusals)
+            );
+            fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+            Assert(
+                LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                    && fixture.Storage.ReadRelativeFile(fixture.SystemId, target).SequenceEqual(bytes)
+                    && Equals(Rename(fixture, target, OrganizeName("LooseAgain"))["queued"], true),
+                "Opening the system finds the move done, and the file can be read and renamed."
+            );
+            Dictionary<string, object> result = Publish(fixture);
+            Assert(
+                MoveCount(result, "applied") == 1
+                    && MoveCount(result, "reviewed") == 0
+                    && File.ReadAllBytes(SharePath(fixture, again)).SequenceEqual(bytes)
+                    && !File.Exists(SharePath(fixture, target))
+                    && !File.Exists(SharePath(fixture, loose))
+                    && Logged(
+                        fixture,
+                        "COMMIT FILE MOVE ALREADY DONE: "
+                            + loose
+                            + " → "
+                            + target
+                            + " (organize): a Commit that stopped had moved the file there"
+                    ) == 1,
+                "The next Commit applies only the rename: " + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // An organize chained onto a rename checks the file as a direct one does, with one read and no write. A rename chained
+    // onto a waiting relabel keeps the relabel, which needs a record, so its answer does not say it goes without one.
+    private static void RunShareMoveUnrecordedChains(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded-chains");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string invalid = OrganizeCyber + OrganizeName("Invalid"),
+                valid = OrganizeCyber + OrganizeName("Valid"),
+                relabeled = OrganizeCyber + OrganizeName("Relabel");
+            File.WriteAllBytes(SharePath(fixture, invalid), Encoding.UTF8.GetBytes("not a ZIP"));
+            AddSharedFile(fixture, valid, "unrecorded chain");
+            AddSharedFile(fixture, relabeled, "unrecorded relabel chain");
+            string direct = RefusalMessage(() => Organize(fixture, invalid, "DTA Training")),
+                chained = null;
+            Rename(fixture, invalid, OrganizeName("Invalid2"));
+            Rename(fixture, valid, OrganizeName("Valid2"));
+            Dictionary<string, object> organized = null;
+            string[] touches = Touches(
+                () =>
+                {
+                    chained = RefusalMessage(() =>
+                        Organize(fixture, OrganizeCyber + OrganizeName("Invalid2"), "DTA Training")
+                    );
+                    organized = Organize(fixture, OrganizeCyber + OrganizeName("Valid2"), "DTA Training");
+                },
+                fixture.Shared
+            );
+            Assert(
+                direct != null
+                    && direct.StartsWith("InvalidDataException: ", StringComparison.Ordinal)
+                    && chained == direct
+                    && Equals(organized["queued"], true)
+                    && FullReads(fixture, touches, valid) == 1
+                    && ShareWrites(touches).Length == 0
+                    && MoveLedgerMap(fixture.Storage, fixture.SystemId)
+                        .ContainsKey(OrganizeCyber + OrganizeName("Invalid2")),
+                "An organize after a rename refuses an invalid file: " + direct + " | " + chained
+            );
+            string first = (string)Relabel(fixture, relabeled, "GOV", RelabeledName("Relabel2", "GOV"), null)["path"];
+            Dictionary<string, object> renamed = Rename(fixture, first, OrganizeName("Relabel3"));
+            Assert(
+                Equals(renamed["queued"], true) && !renamed.ContainsKey("unrecorded"),
+                "A rename of a file whose relabel waits still needs a record: " + Json.Serialize(renamed)
+            );
+            Dictionary<string, object> result = Publish(fixture);
+            Assert(
+                MoveCount(result, "applied") == 2
+                    && MoveCount(result, "reviewed") == 1
+                    && MoveLines(result).Contains("(relabel) not moved: no record names this file"),
+                "Commit leaves the relabel for review: " + MoveLines(result)
             );
         }
     }

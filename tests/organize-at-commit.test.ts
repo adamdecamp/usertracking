@@ -38,10 +38,15 @@ test('the launcher queues an organize or rename of a file no record names too, a
     organize,
     /expected = HashShareMoveSource\(systemId, source, canonical, action == "organize", out stamp\);/
   );
-  // Commit still leaves a relabel or a restored SAAR of such a file for review.
+  // Commit still leaves a relabel or a restored SAAR of such a file for review, and a rename chained onto one says so.
+  assert.match(
+    read('../portable-launcher/PortableShareMovesSettle.cs'),
+    /return !MapFlag\(entry, "shareMoveRecordsNamedSource"\) && action != "relabel" && action != "restore-saar";/
+  );
+  assert.match(organize, /result\.ContainsKey\("queued"\) && AppliesWithoutRecord\(entry\)/);
   assert.match(
     commit,
-    /else if \(!destinationNamed && \(item\.Action == "relabel" \|\| item\.Action == "restore-saar"\)\)\s+item\.Reason = ShareMoveNeverNamedReason;/
+    /else if \(!destinationNamed && !AppliesWithoutRecord\(entry\)\)\s+item\.Reason = ShareMoveNeverNamedReason;/
   );
   assert.equal(
     decodePathMutationResponse('renamed', 'x')({renamed: 'G/a.pdf', queued: true, unrecorded: true}).unrecorded,
@@ -279,6 +284,23 @@ test('the Document Renamer keeps the queued rename of a PDF no record names', as
   );
   assert.equal(failed.kept.length, 0);
   assert.deepEqual(undone, ['G/loose2.pdf']);
+  // It could not be undone either: Commit applies it, so no line or message says the PDF keeps its old name.
+  const waits = await settleQueuedRenames(
+    [loose],
+    async () => {
+      throw new Error('lease lost');
+    },
+    async () => {
+      throw new Error('timed out');
+    }
+  );
+  assert.match(
+    waits.dropped[0]!.audit,
+    /left the rename of G\/loose\.pdf waiting for Commit\..*could not be undone \(timed out\), so Commit Session will rename the PDF to G\/loose2\.pdf/
+  );
+  assert.match(waits.dropped[0]!.message, /^Still waiting for Commit: /);
+  for (const text of [waits.dropped[0]!.audit, waits.dropped[0]!.message])
+    assert.doesNotMatch(text, /did not rename|Not renamed|under its old name/);
 });
 
 // A queued rename the records cannot follow and that needs one is of a PDF the working records dropped since the last

@@ -132,4 +132,11 @@ internal sealed partial class PortableStorage
             ? !StandInMayBeTooLong(systemId, tooLong)
             : IsPerFileShareError(error) || error is InvalidDataException;
     }
+
+    // What the review of such a move says. A path that is too long keeps its whole text: the end warns what a shorter
+    // path to the system folder costs. With the words in front it fits a review's reason (ShareMoveReviewReasonLimit).
+    private static string ShareMoveErrorText(Exception error)
+    {
+        return CleanLine(error.Message, error is PathTooLongException ? 400 : 200);
+    }
 }

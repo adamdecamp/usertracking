@@ -12,9 +12,9 @@ using System.IO;
 // is a collision, as the routes report it today; a name taken only on the system folder is found at Commit and left
 // for review, with the records put back to the old path and filename. An organize or rename of a file whose move
 // waits chains onto it (OrganizeWaitingShareMove, RenameWaitingShareMove), so an organize and then a normalize in one
-// Sync leave a single move P to R. A Full Rescan run and files that are not in an organization's folder under
-// Organizations/ (older layouts the ledger does not hold) still move at once until later parts of PR 9. A rename that
-// changes only letter case is a collision with the file itself: P and R name one file on the system folder, which a
+// Sync leave a single move P to R. Inside a Full Rescan run they still move at once, until the run's own moves are queued
+// (PR 9e). Files that are not in an organization's folder under Organizations/ (older layouts the ledger does not hold)
+// move at once and stay that way. A rename that changes only letter case is a collision with the file itself: P and R name one file on the system folder, which a
 // ledger move (copy, then remove P) cannot apply.
 internal sealed partial class PortableStorage
 {
@@ -206,8 +206,8 @@ internal sealed partial class PortableStorage
             result["queued"] = true;
         }
         result["renamed"] = key;
-        // Commit applies a move whose file no record was known to name with neither name in the records.
-        if (result.ContainsKey("queued") && !MapFlag(entry, "shareMoveRecordsNamedSource"))
+        // The rename keeps a waiting relabel or restore-saar, which Commit applies only with a record.
+        if (result.ContainsKey("queued") && AppliesWithoutRecord(entry))
             result["unrecorded"] = true;
         return json.Serialize(result);
     }

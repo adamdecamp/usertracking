@@ -162,8 +162,9 @@ internal static partial class PortableStorageTests
             foreach (string tag in documents)
                 SweepLocalDocument(fixture, database, tag);
             AddSharedFile(fixture, DocumentPath("Gamma"), "sweep Gamma");
-            database = (Dictionary<string, object>)
-                Decode(fixture.Storage.PublishWorkspace(fixture.SystemId, SweepRequest(database)))["manifest"];
+            database =
+                (Dictionary<string, object>)
+                    Decode(fixture.Storage.PublishWorkspace(fixture.SystemId, SweepRequest(database)))["manifest"];
             AddSharedFile(fixture, DocumentPath("Released"), "sweep Released");
             foreach (string tag in documents.Concat(new[] { "Released" }))
                 result.Documents.Add(
@@ -398,7 +399,8 @@ internal static partial class PortableStorageTests
             )
         )
             throw run.Broken("I6", "a finished Commit left a waiting move or temporary files" + state);
-        string stray = map.Values.Where(entry => !entry.ContainsKey("shareMoveOnly"))
+        string stray = map
+            .Values.Where(entry => !entry.ContainsKey("shareMoveOnly"))
             .Select(entry => (string)entry["destination"])
             .FirstOrDefault(path => !named.ContainsKey(path));
         if (stray != null)
@@ -436,7 +438,7 @@ internal static partial class PortableStorageTests
             restored = counts.Sum(match => Int32.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture)),
             healed = 0,
             done = lines.Count(line => line.StartsWith("COMMIT FILE MOVE ALREADY DONE: ", StringComparison.Ordinal)),
-            moved = run.OtherMoved ? 1 : 0;
+            moved = run.MoreMoves + (run.OtherMoved ? 1 : 0);
         foreach (SweepDocument document in run.Documents.Where(item => item.Target != null))
         {
             Func<string, int> count = text => lines.Count(line => line.StartsWith(text, StringComparison.Ordinal));

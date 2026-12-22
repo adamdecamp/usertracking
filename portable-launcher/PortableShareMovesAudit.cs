@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 // The audit lines of Commit's file moves (design section 4): one line for the number of moves applied since the last
 // append, and one for each move cancelled, left for review or already done, and for each old copy left on the system
@@ -33,6 +34,12 @@ internal sealed partial class PortableStorage
     // An audit line holds 500 characters; the marker and the 32-character identifier always fit after the text.
     private const int ShareMoveAuditTextLimit = 460;
     private const int ShareMoveAuditBatch = 5000;
+
+    // A line has no room for what helps against a path that is too long; the review itself has the whole text.
+    private static readonly Regex PathLengthAdvice = new Regex(
+        @"^(could not be (?:read|copied) on the system folder: The file's [^.]* too long[^.]*)\..*$",
+        RegexOptions.CultureInvariant
+    );
 
     // Called with the system id just before the waiting lines are appended, and just after, before they are forgotten.
     internal static Action<string> BeforeShareMoveAuditAppendForTests { get; set; }
@@ -263,7 +270,7 @@ internal sealed partial class PortableStorage
             + " ("
             + action
             + ") not moved: "
-            + reason
+            + PathLengthAdvice.Replace(reason, "$1")
             // A file no record names: the records keep neither path, and no compliance status changes.
             + (
                 reason == ShareMoveUnnamedReason || reason == ShareMoveNeverNamedReason

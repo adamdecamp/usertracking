@@ -211,6 +211,7 @@ internal sealed partial class PortableStorage
                         throw new InvalidDataException("The file move has no destination.");
                     return key;
                 }
+                RefuseMoveOfStoppedCommit(workspace, entry);
                 records.Remove(key);
                 if (SamePath(destination, shareSource))
                 {

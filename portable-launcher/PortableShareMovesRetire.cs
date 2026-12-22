@@ -137,6 +137,7 @@ internal sealed partial class PortableStorage
     )
     {
         HashSet<string> named = RecordPaths(database);
+        RemoveOrphanCopies(plan, sharedRoot, records, named, database, requireLease);
         bool changed = false;
         string reason = null;
         foreach (Dictionary<string, object> entry in records.Values.Where(item => OldCopySources(item).Any()).ToArray())

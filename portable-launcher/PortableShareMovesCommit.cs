@@ -157,17 +157,18 @@ internal sealed partial class PortableStorage
     )
     {
         var plan = new ShareMovePlan { SystemId = systemId, Names = ReadShareMoveNames(workspaceRoot) };
+        List<Dictionary<string, object>> previous = PreviousJournalMoves(workspaceRoot);
         string committedHash;
         if (
             (
                 plan.Names.Count > 0
+                || previous.Count > 0
                 || records.Values.Any(item => HasPendingShareMove(item) || item.ContainsKey("shareMoveReview"))
             ) && !TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out plan.Committed, out committedHash)
         )
             plan.Committed = null;
         FollowShareMoveNames(plan, sharedRoot, records, database, renamed);
         KeepReviewedRecordsAtSource(sharedRoot, records, database, renamed, plan.Committed);
-        List<Dictionary<string, object>> previous = PreviousJournalMoves(workspaceRoot);
         List<Dictionary<string, object>> entries = records.Values.Where(HasPendingShareMove).ToList();
         if (entries.Count == 0 && previous.Count == 0)
             return plan;
@@ -216,9 +217,7 @@ internal sealed partial class PortableStorage
                 item.Reason = "records still name the old path";
             else if (!destinationNamed && MapFlag(entry, "shareMoveRecordsNamedSource"))
                 item.Reason = ShareMoveUnnamedReason;
-            // A file no record names is archived, organized or renamed. A relabel or a restored SAAR belongs to a user's
-            // record, so without one it is left for review.
-            else if (!destinationNamed && (item.Action == "relabel" || item.Action == "restore-saar"))
+            else if (!destinationNamed && !AppliesWithoutRecord(entry))
                 item.Reason = ShareMoveNeverNamedReason;
             if (item.Reason == null)
                 try
@@ -248,7 +247,7 @@ internal sealed partial class PortableStorage
                     // one can run again.
                     if (!baseCurrent || !IsShareMoveReviewError(systemId, error))
                         throw;
-                    item.Reason = "could not be read on the system folder: " + CleanLine(error.Message, 200);
+                    item.Reason = "could not be read on the system folder: " + ShareMoveErrorText(error);
                 }
             (item.Reason == null ? plan.Moves : plan.Reviews).Add(item);
         }
