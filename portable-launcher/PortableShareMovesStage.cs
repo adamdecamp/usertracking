@@ -115,7 +115,18 @@ internal sealed partial class PortableStorage
                 BeforeShareMoveCopyForTests(item.Destination);
             try
             {
-                CopyShareMove(plan, item, sharedRoot, records, database, staged, renamed, hashCache, journal);
+                CopyShareMove(
+                    plan,
+                    item,
+                    sharedRoot,
+                    workspaceRoot,
+                    records,
+                    database,
+                    staged,
+                    renamed,
+                    hashCache,
+                    journal
+                );
             }
             catch (PublicationLeaseLostException)
             {
@@ -212,6 +223,7 @@ internal sealed partial class PortableStorage
         ShareMovePlan plan,
         ShareMoveItem item,
         string sharedRoot,
+        string workspaceRoot,
         Dictionary<string, Dictionary<string, object>> records,
         Dictionary<string, object> database,
         List<PublicationEvidence> staged,
@@ -278,7 +290,9 @@ internal sealed partial class PortableStorage
                     item.Reason = "name taken on the system folder";
                     return;
                 }
-                if (!ReserveArchiveName(plan, item, sharedRoot, records, database, staged, renamed, null))
+                if (
+                    !ReserveArchiveName(plan, item, sharedRoot, workspaceRoot, records, database, staged, renamed, null)
+                )
                     return;
                 destination = SafeRelativePath(sharedRoot, item.Destination);
                 journal();

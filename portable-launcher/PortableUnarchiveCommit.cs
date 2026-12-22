@@ -23,6 +23,7 @@ internal sealed partial class PortableStorage
     // a ZIP no record names is never taken for another Document.
     private static string FinalUnarchiveZip(
         string sharedRoot,
+        string workspaceRoot,
         Dictionary<string, Dictionary<string, object>> records,
         UnarchivedPdf item
     )
@@ -67,7 +68,7 @@ internal sealed partial class PortableStorage
                     )
             )
             ?? records.Values.FirstOrDefault(entry =>
-                IsGivenUpName(item.Zip, MapField(entry, "destination")) && sameHash(entry, false)
+                sameHash(entry, false) && IsGivenUpName(sharedRoot, workspaceRoot, item.Zip, entry)
             );
         return found == null ? item.Zip : MapField(found, "destination");
     }
@@ -191,7 +192,7 @@ internal sealed partial class PortableStorage
         }
         try
         {
-            zip = FinalUnarchiveZip(sharedRoot, records, item);
+            zip = FinalUnarchiveZip(sharedRoot, workspaceRoot, records, item);
             if (!SamePath(zip, item.Zip))
             {
                 // The ZIP's final name is kept, so a later Commit finds it after the move fields are gone.

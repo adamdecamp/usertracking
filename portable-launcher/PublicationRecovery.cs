@@ -72,14 +72,16 @@ internal sealed partial class PortableStorage
         string workspaceRoot,
         string organization,
         string filename,
-        string expectedPdfSha256,
-        string completeDirectory
+        string expectedPdfSha256
     )
     {
         if (!IsSha256(expectedPdfSha256))
             return 0;
         string organizationRoot = Path.Combine(workspaceRoot, "Organizations", organization),
-            pendingUpload = Path.Combine(completeDirectory, PendingUploadDirectoryName);
+            pendingUpload = Path.Combine(
+                LocalCompleteFolder(organizationRoot, organization),
+                PendingUploadDirectoryName
+            );
         int moved = 0;
         foreach (
             string candidate in new[]
@@ -97,7 +99,11 @@ internal sealed partial class PortableStorage
                 || !String.Equals(EvidencePdfSha256(candidate), expectedPdfSha256, StringComparison.OrdinalIgnoreCase)
             )
                 continue;
-            string destination = UniqueDestination(completeDirectory, filename);
+            string destination = CompletedPath(organizationRoot, organization, candidate, filename);
+            // Neither Complete folder has room: the copy stays where it is.
+            if (destination == null)
+                continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(destination));
             File.Move(candidate, destination);
             if (
                 File.Exists(candidate)
@@ -173,6 +179,16 @@ internal sealed partial class PortableStorage
                 "An evidence copy in the system folder failed SHA-256 verification after transfer. The records file was not changed."
             );
         return transferred;
+    }
+
+    // True when a recorded ZIP's name is too long for the local copy. A loose copy of such a Document stays where it is
+    // without an entry in the local evidence map (StaysAsRecorded), so every Commit looks for one, whether or not the
+    // local folders are known to have changed.
+    private static bool RecordsLongName(string workspaceRoot, Dictionary<string, object> database)
+    {
+        return ObjectArray(database["users"])
+            .SelectMany(user => ObjectArray(ObjectDictionary(user)["artifacts"]))
+            .Any(value => PathOver(workspaceRoot, MapField(ObjectDictionary(value), "path") ?? "") + ".zip".Length > 0);
     }
 
     // True when a file named like a recorded artifact sits where Commit would look for it,
@@ -267,7 +283,8 @@ internal sealed partial class PortableStorage
         string workspaceRoot,
         PublicationHashCache hashCache,
         List<string> warnings,
-        HashSet<string> isolatedEvidenceFilenames
+        HashSet<string> isolatedEvidenceFilenames,
+        ChangedEvidenceSkips skips
     )
     {
         string sharedRoot = Root(systemId);
@@ -280,8 +297,12 @@ internal sealed partial class PortableStorage
         {
             Dictionary<string, object> item = pair.Value;
             string localRelative = Convert.ToString(item["localPath"], CultureInfo.InvariantCulture).Replace('\\', '/'),
-                expectedLocal = SafeRelativePath(workspaceRoot, localRelative);
-            if (File.Exists(expectedLocal) && !IsFinalCompleteLocalEvidencePath(workspaceRoot, expectedLocal))
+                expectedLocal = RecordedPathUnder(workspaceRoot, localRelative);
+            if (
+                expectedLocal != null
+                && File.Exists(expectedLocal)
+                && !IsFinalCompleteLocalEvidencePath(workspaceRoot, expectedLocal)
+            )
                 continue;
 
             string recoveredComplete = FindVerifiedMovedLocalEvidence(workspaceRoot, item, hashCache, true);
@@ -359,6 +380,17 @@ internal sealed partial class PortableStorage
                 continue;
             }
 
+            // A file whose path is too long to open may be this Document: its entry and its record stay as they are, and
+            // the rest of the Commit goes on without it.
+            string unread =
+                UnreadEvidence(workspaceRoot, item, pair.Key, false)
+                ?? UnreadEvidence(sharedRoot, item, pair.Key, true);
+            if (unread != null)
+            {
+                skips.Unread.Add(pair.Key);
+                warnings.Add(unread);
+                continue;
+            }
             int removedReferences = RemoveMissingDatabaseEvidence(database, item, isolatedEvidenceFilenames);
             records.Remove(pair.Key);
             changed = true;
@@ -406,7 +438,9 @@ internal sealed partial class PortableStorage
                 names.Add(Path.GetFileName(relative) + ".zip");
             try
             {
-                string exact = SafeRelativePath(workspaceRoot, relative);
+                string exact = RecordedPathUnder(workspaceRoot, relative);
+                if (exact == null)
+                    continue;
                 if (
                     File.Exists(exact)
                     && IsFinalCompleteLocalEvidencePath(workspaceRoot, exact) == finalCompleteOnly
@@ -457,7 +491,10 @@ internal sealed partial class PortableStorage
                         queue.Enqueue(entry.Path);
                     continue;
                 }
-                if (!names.Contains(Path.GetFileName(entry.Path)))
+                if (
+                    !names.Contains(Path.GetFileName(entry.Path))
+                    && !(finalCompleteOnly && names.Any(name => MayBeCompletedAs(directory, name, entry.Path)))
+                )
                     continue;
                 try
                 {
@@ -495,8 +532,8 @@ internal sealed partial class PortableStorage
                 continue;
             try
             {
-                string candidate = SafeRelativePath(sharedRoot, relative);
-                if (!File.Exists(candidate))
+                string candidate = RecordedPathUnder(sharedRoot, relative);
+                if (candidate == null || !File.Exists(candidate))
                     continue;
                 if (EvidenceHashMatches(candidate, expected, hashCache))
                     return candidate;
@@ -852,7 +889,8 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // The local evidence map's copy of a recorded artifact, or its recorded location.
+    // The local evidence map's copy of a recorded artifact, or its recorded location. Null when that place is too long for
+    // the local copy: no file is there, and a committed Document needs none.
     private string MappedPublicationSource(
         Dictionary<string, Dictionary<string, object>> records,
         string root,
@@ -863,11 +901,14 @@ internal sealed partial class PortableStorage
         Dictionary<string, object> mapped;
         // The recorded path or the map entry may name a New SAARs file; that is never a Commit source.
         if (!records.TryGetValue(zipCanonical, out mapped) && !records.TryGetValue(lookup, out mapped))
-            return OutsideNewSaars(root, SafeRelativePath(root, lookup));
-        string candidate = SafeRelativePath(root, Convert.ToString(mapped["localPath"], CultureInfo.InvariantCulture));
+            return OutsideNewSaars(root, RecordedPathUnder(root, lookup));
+        string candidate = RecordedPathUnder(root, Convert.ToString(mapped["localPath"], CultureInfo.InvariantCulture));
         return
-            Convert.ToBoolean(mapped["pending"], CultureInfo.InvariantCulture)
-            || !IsFinalCompleteLocalEvidencePath(root, candidate)
+            candidate != null
+            && (
+                Convert.ToBoolean(mapped["pending"], CultureInfo.InvariantCulture)
+                || !IsFinalCompleteLocalEvidencePath(root, candidate)
+            )
             ? OutsideNewSaars(root, candidate)
             : null;
     }
@@ -955,6 +996,12 @@ internal sealed partial class PortableStorage
         public readonly HashSet<string> Sources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public readonly List<string> Warnings = new List<string>();
         public readonly List<string> AuditLines = new List<string>();
+
+        // Recorded paths of Documents that need no work although a local copy is here (StaysAsRecorded).
+        public readonly HashSet<string> Kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Destinations of waiting Documents whose file cannot be opened (UnreadEvidence). They stay waiting.
+        public readonly HashSet<string> Unread = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     }
 
     private const int ChangedEvidenceFilenameLimit = 120;

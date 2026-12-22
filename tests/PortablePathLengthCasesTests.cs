@@ -88,7 +88,8 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // Commit stores <name>.pdf as <name>.pdf.zip, so Organize, Rename, Relabel and Archive measure that name.
+    // Commit stores <name>.pdf as <name>.pdf.zip, so Organize, Rename and Relabel measure that name, and Archive makes room
+    // for it.
     private static void RunPathLengthPdfNames(string parent)
     {
         const string id = "pl-pdf",
@@ -125,14 +126,13 @@ internal static partial class PortableStorageTests
             string today = "Organizations/GOV/GOV Archive/" + DateTime.UtcNow.ToString("yyyy-MM-dd") + "/",
                 name = PathLengthName(156, today, 257, "DoD_Cyber_Cert", ".pdf");
             PutWaiting(storage, archive, "Organizations/GOV/", PathLengthCert + name, TaggedPdf("pdf archive"));
-            RefusedForLength(
-                storage,
-                archive,
-                "Archive of a PDF",
-                name + ".zip",
-                SharedSide,
-                2,
-                () => storage.ArchiveEvidence(archive, PathLengthCert + name, "")
+            string archived = Convert.ToString(
+                Decode(storage.ArchiveEvidence(archive, PathLengthCert + name, ""))["archived"]
+            );
+            Assert(
+                157 + archived.Length + ".zip".Length <= 259
+                    && archived.EndsWith("_25SEP2026.pdf", StringComparison.Ordinal),
+                "Archive of a PDF makes room for its ZIP. " + archived
             );
         }
     }

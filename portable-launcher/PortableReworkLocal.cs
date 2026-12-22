@@ -67,7 +67,7 @@ internal sealed partial class PortableStorage
             readPath = entry == null
                 ? SafeRelativePath(readRoot, source)
                 : CommittedEntryReadPath(systemId, entry, records, out readRoot);
-        string directory = OrganizationStorageLocation(localRoot, SafeRelativePath(localRoot, source)).Item1;
+        string directory = LocalOrganizationFolder(localRoot, source);
         Directory.CreateDirectory(directory);
         string extracted = ExtractReworkCopy(localRoot, readPath, Path.GetFileName(source), directory);
         return json.Serialize(
@@ -99,6 +99,7 @@ internal sealed partial class PortableStorage
             catch (UnauthorizedAccessException) { }
         string folder = Path.Combine(scratch, Guid.NewGuid().ToString("N")),
             copy = Path.Combine(folder, filename);
+        RequireExtractedPdfFits(localRoot, copy, 0);
         Directory.CreateDirectory(folder);
         byte[] bytes;
         try

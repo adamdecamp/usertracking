@@ -191,7 +191,7 @@ internal sealed partial class PortableStorage
             || String.IsNullOrEmpty(MapField(entry, "localPath"))
         )
             return;
-        string local = SafeRelativePath(workspace, MapField(entry, "localPath")),
+        string local = RecordedPathUnder(workspace, MapField(entry, "localPath")),
             error;
         if (
             File.Exists(local)
