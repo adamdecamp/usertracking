@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -9,9 +10,10 @@ using System.Text;
 // Each row below makes its moves through the routes as the page's queued moves do, then commits once through the
 // foreground PublishWorkspace and once, in a fresh system, through the background job (RunCommitJobOnce); both must
 // leave the same records, the same files on the system folder and the same file move audit lines.
-// tests/commit-preparation.test.ts runs the same rows on the page's side. The job is also stopped at each move phase
-// and resumed from a restarted launcher. The fixture is in PortableShareMovesCommitTests.cs; all names and files are
-// synthetic.
+// tests/commit-preparation.test.ts runs the same rows on the page's side. The archive-user rows run again where the
+// path of the system folder is just short enough for the archive names and where it is one character too long
+// (RunShareMoveParityNameFit). The job is also stopped at each move phase and resumed from a restarted launcher. The
+// fixture is in PortableShareMovesCommitTests.cs; all names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     private sealed class ParityRow
@@ -44,11 +46,25 @@ internal static partial class PortableStorageTests
 
     internal static void RunShareMoveParity(string parent)
     {
-        var rows = ParityRows();
+        ParityRow[] rows = ParityRows();
+        ParityCompare(parent, rows);
+        RunShareMoveParityNameFit(parent, rows);
+        RunShareMoveParityJobStops(parent);
+    }
+
+    // Runs each row through both kinds of Commit, every run in a system of its own under parent, compares what the
+    // runs leave and returns it.
+    private static Dictionary<string, string> ParityCompare(string parent, ParityRow[] rows)
+    {
         var results = new Dictionary<string, string>();
-        foreach (ParityRow row in rows)
+        foreach (int index in Enumerable.Range(0, rows.Length))
         foreach (bool background in new[] { false, true })
-            results[row.Name + (background ? "/job" : "/foreground")] = ParityRun(parent, row, background);
+            results[rows[index].Name + (background ? "/job" : "/foreground")] = ParityRun(
+                parent,
+                rows[index],
+                index,
+                background
+            );
         foreach (ParityRow row in rows)
             Assert(
                 results[row.Name + "/job"] == results[row.Name + "/foreground"],
@@ -65,7 +81,61 @@ internal static partial class PortableStorageTests
                 + "\nsingle:\n"
                 + results["archive-user-single/foreground"]
         );
-        RunShareMoveParityJobStops(parent);
+        return results;
+    }
+
+    // The id of a parity system: equally long for every row and both kinds of Commit, so that the folders of all the
+    // systems have paths of the same length. The launcher fits an archive name to that length: it keeps the path of an
+    // archived file within 240 characters and shortens a longer name around a hash of it (FitFilenameForDirectory). The
+    // evidence batch and the single Archive route name an archive in the same code, so two systems give a Document
+    // the same archive name whenever their folders' paths are equally long; a longer path can shorten a name the
+    // shorter one keeps. With ids made from the rows' names the single row's folder was a character longer than the
+    // batch row's, and on the CI runner, where that character decided whether the names fit, the comparison of the
+    // two rows failed although the launcher was right.
+    private static string ParitySystemId(int index, bool background)
+    {
+        return "share-move-parity-" + index.ToString("00", CultureInfo.InvariantCulture) + (background ? "-bg" : "-fg");
+    }
+
+    // A folder under parent in which the folder of a parity system, <the folder>\<system id>-share, has a path of
+    // exactly this length.
+    private static string ParityParent(string parent, int length)
+    {
+        int padding = length - parent.Length - 1 - 1 - ParitySystemId(0, false).Length - "-share".Length;
+        Assert(
+            padding > 0,
+            "The test folder's path is too long for a system folder path of " + length + " characters: " + parent
+        );
+        return Path.Combine(parent, new string('p', padding));
+    }
+
+    // The archive-user rows again under system folders whose paths have the two lengths they had on the CI runner
+    // when their comparison failed: the longest under which the path of an archived file still fits the launcher's 240
+    // characters, so the Documents keep their names in the Archive folder, and one character longer, where the
+    // launcher shortens each name. At either length the two routes and both kinds of Commit leave the same names;
+    // between the two lengths the names differ, as designed.
+    private static void RunShareMoveParityNameFit(string parent, ParityRow[] rows)
+    {
+        ParityRow[] archives = rows.Where(row => row.Name.StartsWith("archive-user-", StringComparison.Ordinal))
+            .ToArray();
+        // The archived file: <system folder>\Organizations\GOV\GOV Archive\<the day, ten characters>\<name>.
+        string name = Path.GetFileName(DocumentPath("ParityA"));
+        int fits = 240 - ("\\Organizations\\GOV\\GOV Archive\\yyyy-MM-dd\\" + name).Length;
+        foreach (int length in new[] { fits, fits + 1 })
+        {
+            string batch = ParityCompare(ParityParent(parent, length), archives)["archive-user-batch/foreground"];
+            Assert(
+                batch.Contains("/" + name) == (length == fits),
+                "archive-user: under a system folder path of "
+                    + length
+                    + (
+                        length == fits
+                            ? " characters the Documents keep their names in the Archive folder:\n"
+                            : " characters the launcher shortens the Documents' names in the Archive folder:\n"
+                    )
+                    + batch
+            );
+        }
     }
 
     private static Dictionary<string, object> ParityDocument(MoveFixture fixture, ParityState state, string tag)
@@ -363,9 +433,9 @@ internal static partial class PortableStorageTests
         Assert(LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0, "No move waits after the Commit.");
     }
 
-    private static string ParityRun(string parent, ParityRow row, bool background)
+    private static string ParityRun(string parent, ParityRow row, int index, bool background)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "share-move-parity-" + row.Name + (background ? "-bg" : "-fg"));
+        MoveFixture fixture = NewMoveFixture(parent, ParitySystemId(index, background));
         var state = new ParityState();
         try
         {
@@ -458,8 +528,8 @@ internal static partial class PortableStorageTests
     }
 
     // The records Read-Only sees, every file under Organizations/ on the system folder (named by its Document), and the
-    // file move audit lines without their identifiers. Both systems have names of the same length, so a line cut short is
-    // cut at the same place.
+    // file move audit lines without their identifiers. The folders of the systems that are compared have paths of the
+    // same length (ParitySystemId), so a line cut short is cut at the same place.
     private static string ParitySnapshot(MoveFixture fixture, ParityState state)
     {
         var lines = new List<string>();
