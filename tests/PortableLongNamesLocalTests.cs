@@ -1,0 +1,626 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+// Names that are too long, and what this computer has of them: loose files with other contents, a PDF at its recorded
+// place, a map entry whose local file is under such a name, and waiting Documents whose local file is gone. The helpers
+// are in PortableLongNamesTests.cs and PortablePathLengthTests.cs. All names and files are synthetic.
+internal static partial class PortableStorageTests
+{
+    private const string LongNameChanged = "the local copy no longer matches the recorded version";
+
+    private static void RunLongNameLocalFiles(string parent)
+    {
+        RunLongNameOtherLooseZip(parent);
+        RunLongNameOtherLooseZips(parent);
+        RunLongNameOtherLoosePdf(parent);
+        RunLongNameSamePdfOtherZip(parent);
+        RunLongNameFirstCommitPdf(parent);
+        RunLongNameComplete(parent);
+        RunLongNameArchiveDigits(parent);
+        RunLongNameStoredAlready(parent);
+        RunLongNameWaitingGone(parent);
+        RunLongNameWaitingUnread(parent);
+        RunLongNameOldLocalPath(parent);
+    }
+
+    private static Dictionary<string, object>[] LongNameRecords(PortableStorage storage, string systemId)
+    {
+        return ((object[])Decode(storage.ReadManifest(systemId))["users"])
+            .SelectMany(user => (object[])((Dictionary<string, object>)user)["artifacts"])
+            .Cast<Dictionary<string, object>>()
+            .ToArray();
+    }
+
+    // Every recorded Document is on the system folder with the recorded SHA-256.
+    private static void LongNameRecordsHold(LongNameSystem system, PortableStorage storage, string when)
+    {
+        foreach (Dictionary<string, object> artifact in LongNameRecords(storage, system.SystemId))
+        {
+            string path = LongNameSharePath(system, (string)artifact["path"]);
+            Assert(
+                File.Exists(path)
+                    && (
+                        !artifact.ContainsKey("sha256") || Sha256(File.ReadAllBytes(path)) == (string)artifact["sha256"]
+                    ),
+                when + ": the recorded path holds the recorded file. " + Json.Serialize(artifact)
+            );
+        }
+    }
+
+    // A loose ZIP named like the other computer's long Document, with a different Document in it. When the records hold
+    // its own SHA-256 it is stored beside the other one, as with a short name; else it stays here with the warning for a
+    // changed file. The other computer's file is not touched, on the first Commit and later.
+    private static void RunLongNameOtherLooseZip(string parent)
+    {
+        foreach (string recorded in new[] { "own", "none", "theirs" })
+        {
+            LongNameSystem system = NewLongNameSystem(parent, "ln-z" + recorded);
+            string id = system.SystemId;
+            using (PortableStorage storage = LongNamePc(system, false))
+            {
+                storage.VerifyLatest(id, "system-1", true);
+                foreach (bool first in new[] { true, false })
+                {
+                    string when = "Loose ZIP, records hold " + recorded + (first ? ", first Commit" : ", later Commit"),
+                        loose = Path.Combine(
+                            storage.LocalWorkspacePath(id),
+                            "Organizations",
+                            "GOV",
+                            Path.GetFileName(system.Relative)
+                        );
+                    byte[] different = EvidenceZip("Other.pdf", TaggedPdf("a different Document " + first));
+                    File.WriteAllBytes(loose, different);
+                    PointArtifact(system.Artifacts[0], system.Relative);
+                    if (recorded == "own")
+                        system.Artifacts[0]["sha256"] = Sha256(different);
+                    else if (recorded == "none")
+                        system.Artifacts[0].Remove("sha256");
+                    Dictionary<string, object> result = LongNameCommit(system, storage);
+                    string[] warnings = LongNameWarnings(result);
+                    string stored = (string)LongNameRecords(storage, id)[0]["path"];
+                    bool own = recorded == "own";
+                    Assert(
+                        Convert.ToInt32(result["publishedFiles"]) == (own ? 1 : 0)
+                            && Convert.ToInt32(result["archivedConflicts"]) == (own ? 1 : 0)
+                            && stored.Contains("_CONFLICT_") == own
+                            && File.Exists(loose) == !own,
+                        when + ": stored only when the records say so. " + stored + " " + Json.Serialize(result)
+                    );
+                    Assert(
+                        own ? warnings.Length == 0 : warnings.Length == 1 && warnings[0].Contains(LongNameChanged),
+                        when + ": a file that is left is named in a warning. " + String.Join(" | ", warnings)
+                    );
+                    Assert(
+                        File.ReadAllBytes(LongNameSharePath(system, system.Relative)).SequenceEqual(system.Zip),
+                        when + ": the other computer's file is unchanged."
+                    );
+                    LongNameRecordsHold(system, storage, when);
+                }
+            }
+        }
+    }
+
+    // Two such ZIPs, both different from the recorded one, on the first Commit, which looks at every local file: they stay
+    // here with one warning.
+    private static void RunLongNameOtherLooseZips(string parent)
+    {
+        const string id = "ln-ztwo";
+        PortableStorage storage;
+        LongNameSystem system = NewLongNameCase(parent, id, out storage);
+        using (storage)
+        {
+            string root = storage.LocalWorkspacePath(id),
+                name = PathLengthName(root.Length, PathLengthSaar, 260),
+                stored = LongNameSharePath(system, PathLengthSaar + name);
+            byte[] zip = EvidenceZip("Sample.pdf", TaggedPdf("the recorded one"));
+            Directory.CreateDirectory(Path.GetDirectoryName(stored));
+            File.WriteAllBytes(stored, zip);
+            system.Artifacts.Add(PathLengthArtifact("SAAR", PathLengthSaar + name, zip));
+            foreach (string folder in new[] { "", "GOV IA\\" })
+            {
+                string loose = Path.Combine(root, "Organizations", "GOV", folder + name);
+                Directory.CreateDirectory(Path.GetDirectoryName(loose));
+                File.WriteAllBytes(loose, EvidenceZip("Other.pdf", TaggedPdf("another one " + folder)));
+            }
+            File.Delete(Path.Combine(root, "System", "workspace-evidence-map.v2"));
+            Dictionary<string, object> result = LongNameCommit(system, storage);
+            Assert(
+                LongNameWarnings(result).Length == 1
+                    && LongNameWarnings(result)[0].Contains(LongNameChanged)
+                    && Convert.ToInt32(result["publishedFiles"]) == 0
+                    && Directory.GetFiles(Path.GetDirectoryName(stored)).Length == 1,
+                "Files that are not the recorded Document are left with a warning. " + Json.Serialize(result)
+            );
+            LongNameRecordsHold(system, storage, "Two different loose ZIPs");
+        }
+    }
+
+    // The same with a Document recorded as a PDF, which fits here while its ZIP does not. A different PDF that the
+    // records name cannot be stored, so the Commit says why; one the records do not name is left with a warning.
+    private static void RunLongNameOtherLoosePdf(string parent)
+    {
+        foreach (bool own in new[] { true, false })
+        {
+            string id = own ? "ln-pown" : "ln-pnone";
+            PortableStorage storage;
+            LongNameSystem system = NewLongNameCase(parent, id, out storage);
+            using (storage)
+            {
+                string root = storage.LocalWorkspacePath(id),
+                    name = PathLengthName(root.Length, PathLengthSaar, 258, "GEN_SAAR", ".pdf"),
+                    stored = LongNameSharePath(system, PathLengthSaar + name),
+                    loose = Path.Combine(root, "Organizations", "GOV", name);
+                byte[] pdf = TaggedPdf("recorded as a PDF"),
+                    different = TaggedPdf("a different PDF");
+                Directory.CreateDirectory(Path.GetDirectoryName(stored));
+                File.WriteAllBytes(stored, pdf);
+                File.WriteAllBytes(loose, different);
+                system.Artifacts.Add(PathLengthArtifact("SAAR", PathLengthSaar + name, different));
+                if (own)
+                    RefusedForLength(
+                        storage,
+                        id,
+                        "Commit of a different PDF",
+                        name + ".zip",
+                        LocalSide,
+                        3,
+                        () => LongNameCommit(system, storage)
+                    );
+                else
+                {
+                    system.Artifacts[0].Remove("sha256");
+                    string[] warnings = LongNameWarnings(LongNameCommit(system, storage));
+                    Assert(
+                        warnings.Length == 1 && warnings[0].Contains(LongNameChanged),
+                        "A different PDF is left with a warning. " + String.Join(" | ", warnings)
+                    );
+                }
+                Assert(
+                    File.ReadAllBytes(loose).SequenceEqual(different)
+                        && File.ReadAllBytes(stored).SequenceEqual(pdf)
+                        && Directory.GetFiles(Path.GetDirectoryName(stored)).Length == 1,
+                    "Neither PDF is changed."
+                );
+            }
+        }
+    }
+
+    // The loose ZIP holds the same PDF as the ZIP on the system folder, but is another ZIP file, and the records hold
+    // its SHA-256: nothing is stored again and the records get the SHA-256 of the file they name.
+    private static void RunLongNameSamePdfOtherZip(string parent)
+    {
+        LongNameSystem system = NewLongNameSystem(parent, "ln-rezip");
+        string id = system.SystemId;
+        using (PortableStorage storage = LongNamePc(system, false))
+        {
+            storage.VerifyLatest(id, "system-1", true);
+            byte[] again = EvidenceZip("Zipped_again.pdf", TaggedPdf(system.Name));
+            Assert(Sha256(again) != Sha256(system.Zip), "The test needs another ZIP of the same PDF.");
+            File.WriteAllBytes(
+                Path.Combine(storage.LocalWorkspacePath(id), "Organizations", "GOV", system.Name),
+                again
+            );
+            system.Artifacts[0]["sha256"] = Sha256(again);
+            for (int commit = 0; commit < 2; commit++)
+            {
+                Dictionary<string, object> result = LongNameCommit(system, storage);
+                Assert(
+                    LongNameWarnings(result).Length == 0 && Convert.ToInt32(result["publishedFiles"]) == 0,
+                    "The same PDF is not stored again. " + Json.Serialize(result)
+                );
+                LongNameRecordsHold(system, storage, "Another ZIP of the same PDF");
+                LongNameKept(system, storage, "Another ZIP of the same PDF");
+            }
+        }
+    }
+
+    // The first Commit of a local copy that holds the recorded PDF at its recorded place: its ZIP does not fit, and the
+    // Document is unchanged and on the system folder, so the Commit goes on. With a second copy in the organization's
+    // folder too.
+    private static void RunLongNameFirstCommitPdf(string parent)
+    {
+        foreach (bool second in new[] { false, true })
+        {
+            LongNameSystem system = NewLongNameSystem(parent, second ? "ln-pdf2" : "ln-pdf1");
+            string id = system.SystemId;
+            using (PortableStorage storage = LongNamePc(system, false))
+            {
+                storage.VerifyLatest(id, "system-1", true);
+                string root = storage.LocalWorkspacePath(id),
+                    name = PathLengthName(root.Length, PathLengthSaar, 258, "GEN_SAAR", ".pdf"),
+                    local = Path.Combine(root, "Organizations", "GOV", "GOV SAAR", name);
+                byte[] pdf = TaggedPdf("recorded as a PDF");
+                File.WriteAllBytes(LongNameSharePath(system, PathLengthSaar + name), pdf);
+                Directory.CreateDirectory(Path.GetDirectoryName(local));
+                File.WriteAllBytes(local, pdf);
+                if (second)
+                    File.WriteAllBytes(Path.Combine(root, "Organizations", "GOV", name), pdf);
+                system.Artifacts.Add(PathLengthArtifact("SAAR", PathLengthSaar + name, pdf));
+                for (int commit = 0; commit < 2; commit++)
+                {
+                    Dictionary<string, object> result = LongNameCommit(system, storage);
+                    Assert(
+                        LongNameWarnings(result).Length == 0 && File.ReadAllBytes(local).SequenceEqual(pdf),
+                        "The unchanged PDF stops nothing and stays. " + Json.Serialize(result)
+                    );
+                    LongNameRecordsHold(system, storage, "Commit with the recorded PDF");
+                    LongNameKept(system, storage, "Commit with the recorded PDF");
+                }
+            }
+        }
+    }
+
+    // A Document whose name just fits its document-type folder: the Complete folder's name is longer, so the committed
+    // local copy gets a shorter name there. Twice, with the same name in Complete.
+    private static void RunLongNameComplete(string parent)
+    {
+        const string id = "ln-done";
+        PortableStorage storage;
+        LongNameSystem system = NewLongNameCase(parent, id, out storage);
+        using (storage)
+        {
+            string name = PathLengthName(storage.LocalWorkspacePath(id).Length, PathLengthSaar, 259);
+            for (int commit = 0; commit < 2; commit++)
+            {
+                storage.StoreEvidencePdf(id, "GOV", "SAAR", name, TaggedPdf("complete " + commit));
+                byte[] zip = File.ReadAllBytes(LocalEvidenceFile(storage, id, PathLengthSaar + name));
+                system.Artifacts.Clear();
+                system.Artifacts.Add(PathLengthArtifact("SAAR", PathLengthSaar + name, zip));
+                Dictionary<string, object> result = LongNameCommit(system, storage);
+                Dictionary<string, object> entry = MoveLedgerMap(storage, id)
+                    .Values.Single(item => (string)item["sha256"] == Sha256(zip));
+                Assert(
+                    LongNameWarnings(result).Length == 0
+                        && Convert.ToInt32(result["completedFiles"]) == 1
+                        && Equals(entry["pending"], false)
+                        && ((string)entry["localPath"]).StartsWith(
+                            "Organizations/GOV/GOV Complete/",
+                            StringComparison.Ordinal
+                        )
+                        && File.ReadAllBytes(
+                                Path.Combine(
+                                    storage.LocalWorkspacePath(id),
+                                    ((string)entry["localPath"]).Replace('/', '\\')
+                                )
+                            )
+                            .SequenceEqual(zip),
+                    "The committed copy moves to Complete under a name that fits. " + Json.Serialize(result)
+                );
+            }
+        }
+    }
+
+    // An archive name with room for _1 to _9 but not for _10: the names have one start whatever the number, so a Commit
+    // that runs again finds the copy it made as _10 and an unarchived PDF finds its ZIP.
+    private static void RunLongNameArchiveDigits(string parent)
+    {
+        const string id = "ln-digits";
+        PortableStorage storage;
+        LongNameSystem system = NewLongNameCase(parent, id, out storage);
+        using (storage)
+        {
+            string root = storage.LocalWorkspacePath(id),
+                today = "Organizations/GOV/GOV Archive/" + DateTime.UtcNow.ToString("yyyy-MM-dd") + "/",
+                name = PathLengthName(root.Length, today, 257, "DoD_Cyber_Cert"),
+                archived = today + name;
+            storage.StoreEvidencePdf(id, "GOV", "DoD Cyber Cert", name, TaggedPdf("archive digits"));
+            byte[] zip = File.ReadAllBytes(LocalEvidenceFile(storage, id, PathLengthCert + name));
+            system.Artifacts.Add(PathLengthArtifact("DoD Cyber Cert", PathLengthCert + name, zip));
+            LongNameCommit(system, storage);
+            storage.ArchiveEvidence(id, PathLengthCert + name, "");
+            PointArtifact(system.Artifacts[0], archived);
+            Directory.CreateDirectory(Path.GetDirectoryName(LongNameSharePath(system, archived)));
+            for (int index = 0; index < 10; index++)
+            {
+                string taken =
+                    today
+                    + (string)InvokePrivate(
+                        null,
+                        "ArchiveName",
+                        system.Shared,
+                        root,
+                        today,
+                        name,
+                        ".pdf.zip",
+                        index,
+                        0
+                    );
+                Assert(LocalLength(storage, id, taken) <= 259, "Each archive name fits. " + taken);
+                File.WriteAllBytes(
+                    LongNameSharePath(system, taken),
+                    EvidenceZip("Other.pdf", TaggedPdf("other " + index))
+                );
+            }
+            PortableStorage.FailAfterStageForTests = "move-copy";
+            string stopped = RefusalMessage(() => LongNameCommit(system, storage));
+            PortableStorage.FailAfterStageForTests = null;
+            Assert(stopped != null, "The test stops the Commit after its copy.");
+            system.Revision--;
+            LongNameCommit(system, storage);
+            string recorded = ReadOnlyPaths(new MoveFixture { SystemId = id, Shared = system.Shared })[0];
+            Assert(
+                recorded.EndsWith("_10.pdf.zip", StringComparison.Ordinal)
+                    && LocalLength(storage, id, recorded) <= 259
+                    && File.ReadAllBytes(LongNameSharePath(system, recorded)).SequenceEqual(zip)
+                    && Directory.GetFiles(Path.GetDirectoryName(LongNameSharePath(system, archived))).Length == 11,
+                "The Commit that runs again uses its own copy. " + recorded
+            );
+            Assert(
+                (bool)InvokePrivate(
+                    null,
+                    "IsGivenUpName",
+                    system.Shared,
+                    root,
+                    archived,
+                    MoveLedgerMap(storage, id)[recorded]
+                ),
+                "A PDF unarchived under the planned name still finds its ZIP."
+            );
+            PointArtifact(system.Artifacts[0], recorded);
+            LongNameWorks(system, storage, "After an archive with a number of two digits");
+        }
+    }
+
+    // A waiting Document whose local file is gone and whose ZIP is already on the system folder, as after a Commit that
+    // stopped: its destination, or the place its local file had, is too long for the local copy. Commit records it as
+    // committed.
+    private static void RunLongNameStoredAlready(string parent)
+    {
+        foreach (bool destination in new[] { true, false })
+        {
+            string id = destination ? "ln-hasd" : "ln-hasl";
+            PortableStorage storage;
+            LongNameSystem system = NewLongNameCase(parent, id, out storage);
+            using (storage)
+            {
+                const string start = "Organizations/GOV/",
+                    fits = "Sample_SAAR_25SEP2026.pdf.zip";
+                int root = storage.LocalWorkspacePath(id).Length;
+                string recorded = PathLengthSaar + (destination ? PathLengthName(root, PathLengthSaar, 264) : fits),
+                    localPath = start + (destination ? fits : PathLengthName(root, start, 264));
+                byte[] zip = EvidenceZip("Sample.pdf", TaggedPdf("stored already"));
+                Directory.CreateDirectory(Path.GetDirectoryName(LongNameSharePath(system, recorded)));
+                File.WriteAllBytes(LongNameSharePath(system, recorded), zip);
+                PutWaitingUnread(storage, id, recorded, localPath, Sha256(zip));
+                system.Artifacts.Add(PathLengthArtifact("SAAR", recorded, zip));
+                Dictionary<string, object> result = LongNameCommit(system, storage);
+                Dictionary<string, object> entry;
+                Assert(
+                    LongNameWarnings(result).Length == 0
+                        && MoveLedgerMap(storage, id).TryGetValue(recorded, out entry)
+                        && Equals(entry["pending"], false),
+                    "The stored Document is committed. " + Json.Serialize(result)
+                );
+                LongNameRecordsHold(system, storage, "A Document that is stored already");
+                LongNameWorks(system, storage, "After a Document that was stored already");
+            }
+        }
+    }
+
+    // A waiting Document of which nothing is left, with a name that is too long: an earlier name, its name on the
+    // system folder or the place its local file had. The folders are listed, so it is known that no file is there, and
+    // the Document is reported as missing, as with short names. The rest is committed.
+    private static void RunLongNameWaitingGone(string parent)
+    {
+        foreach (string place in new[] { "alias", "shared", "local" })
+        {
+            string id = "ln-g" + place;
+            using (PortableStorage storage = PathLengthStorage(parent, id, 150))
+            {
+                string key = PutLongWaiting(storage, id, place, ".pdf.zip");
+                Dictionary<string, object> result = Decode(
+                    storage.PublishWorkspace(id, LongWaitingRequest(storage, id, key, 26))
+                );
+                Assert(
+                    LongNameWarnings(result).Length == 1
+                        && LongNameWarnings(result)[0].Contains("isolated as Missing")
+                        && !MoveLedgerMap(storage, id).ContainsKey(key)
+                        && LongNameRecords(storage, id).Length == 1
+                        && Convert.ToInt32(result["publishedFiles"]) == 1,
+                    "A Document of which nothing is left is missing: " + place + " " + Json.Serialize(result)
+                );
+                result = Decode(storage.PublishWorkspace(id, LongWaitingRequest(storage, id, null, 27)));
+                Assert(LongNameWarnings(result).Length == 0, "The next Commit has no warning.");
+            }
+        }
+    }
+
+    // The same, but a file is there under the name that is too long to open: the Document is not called missing. Its map
+    // entry and its record stay, each Commit names it in a warning, and every other Document is committed.
+    private static void RunLongNameWaitingUnread(string parent)
+    {
+        foreach (string place in new[] { "alias", "shared", "local", "retained" })
+        {
+            string id = "ln-u" + place,
+                link = Path.Combine(parent, "lnu");
+            using (PortableStorage storage = PathLengthStorage(parent, id, 150))
+            {
+                bool retained = place == "retained";
+                string key = PutLongWaiting(storage, id, retained ? "alias" : place, retained ? ".pdf" : ".pdf.zip"),
+                    before = Json.Serialize(MoveLedgerMap(storage, id)[key]),
+                    unread = LongWaitingName(storage, id, retained ? "alias" : place, ".pdf.zip"),
+                    folder = Path.Combine(
+                        place == "local" ? storage.LocalWorkspacePath(id) : LongWaitingRoot(storage, id),
+                        unread.Substring(0, unread.LastIndexOf('/')).Replace('/', '\\')
+                    ),
+                    written = Path.Combine(link, Path.GetFileName(unread));
+                Directory.CreateDirectory(folder);
+                MakeShareJunction(link, folder);
+                try
+                {
+                    File.WriteAllBytes(written, EvidenceZip("Sample.pdf", PdfBytes()));
+                    for (int day = 26; day < 29; day++)
+                    {
+                        byte[] request = LongWaitingRequest(storage, id, key, day);
+                        string[] warnings;
+                        if (day < 28)
+                            warnings = LongNameWarnings(Decode(storage.PublishWorkspace(id, request)));
+                        else
+                        {
+                            PortableStorage.CommitJob job = storage.CreateCommitJob(id, request);
+                            Assert(
+                                storage.HandOffLeaseToCommitJob(id, id + "-session", job),
+                                "The page's lease is handed to the job."
+                            );
+                            PortableStorage.CommitJobRunResult run = storage.RunCommitJobOnce(
+                                id,
+                                CommitJobOptions(CommitJobClock)
+                            );
+                            Assert(
+                                run.Outcome == PortableStorage.CommitJobRunOutcome.Completed,
+                                "The background Commit completes. " + run.Outcome + " " + run.Message
+                            );
+                            string line = PortableStorage.CommitJobAuditLine(run.Job);
+                            Assert(
+                                line.Contains("cannot be opened here")
+                                    && !line.Contains(Path.GetFileName(key).Substring(0, 20)),
+                                "The audit line has the warning without the names, as the page's has. " + line
+                            );
+                            warnings = null;
+                        }
+                        string when = "A file that cannot be opened: " + place + " " + day;
+                        Assert(
+                            warnings == null
+                                || warnings.Length == 1
+                                    && warnings[0].Length <= 500
+                                    && warnings[0].Contains("File \"" + Path.GetFileName(key).Substring(0, 20))
+                                    && warnings[0].Contains(place == "local" ? LocalSide : SharedSide)
+                                    && warnings[0].Contains("3 characters too long"),
+                            when + ": one warning names the Document. " + String.Join(" | ", warnings ?? new string[0])
+                        );
+                        Dictionary<string, object>[] records = LongNameRecords(storage, id);
+                        Assert(
+                            Json.Serialize(MoveLedgerMap(storage, id)[key]) == before
+                                && records.Count(artifact => (string)artifact["path"] == key) == 1
+                                && File.Exists(written),
+                            when + ": its entry, its record and the file stay. " + Json.Serialize(records)
+                        );
+                        string other = LongWaitingOther(day);
+                        Assert(
+                            records.Any(artifact => (string)artifact["path"] == other)
+                                && File.Exists(Path.Combine(LongWaitingRoot(storage, id), other.Replace('/', '\\'))),
+                            when + ": the other Document is committed."
+                        );
+                    }
+                }
+                finally
+                {
+                    File.Delete(written);
+                    Directory.Delete(link, false);
+                }
+            }
+        }
+    }
+
+    private static string LongWaitingRoot(PortableStorage storage, string systemId)
+    {
+        return (string)InvokePrivate(storage, "Root", systemId);
+    }
+
+    // The place of a waiting Document that is 3 characters too long: an earlier name or its name on the system folder,
+    // or the place of its local file.
+    private static string LongWaitingName(PortableStorage storage, string systemId, string place, string end)
+    {
+        const string start = "Organizations/GOV/";
+        return place == "local"
+            ? start + PathLengthName(storage.LocalWorkspacePath(systemId).Length, start, 262, "GEN_SAAR", end)
+            : PathLengthSaar
+                + PathLengthName(LongWaitingRoot(storage, systemId).Length, PathLengthSaar, 262, "GEN_SAAR", end);
+    }
+
+    private static string PutLongWaiting(PortableStorage storage, string systemId, string place, string end)
+    {
+        string longName = LongWaitingName(storage, systemId, place, ".pdf.zip"),
+            key = place == "shared"
+                ? longName
+                : (end == ".pdf" ? PathLengthArchive : PathLengthSaar) + "Sample_Person_(GOV)_SAAR_25SEP2026" + end;
+        PutWaitingUnread(
+            storage,
+            systemId,
+            key,
+            place == "local" ? longName : "Organizations/GOV/Gone_SAAR_25SEP2026" + end,
+            new string('b', 64)
+        );
+        if (place == "alias")
+        {
+            var map = MoveLedgerMap(storage, systemId);
+            // A PDF is looked for as its ZIP.
+            map[key]["aliases"] = new object[] { longName.Substring(0, longName.Length - ".pdf.zip".Length) + end };
+            InvokePrivate(storage, "WriteLocalEvidenceMap", systemId, map);
+        }
+        return key;
+    }
+
+    private static string LongWaitingOther(int day)
+    {
+        return PathLengthSaar + "O_SAAR_" + day + "SEP2026.pdf.zip";
+    }
+
+    // The records with the waiting Document, when key is given, and a new one for day, which is put in the local copy.
+    private static byte[] LongWaitingRequest(PortableStorage storage, string systemId, string key, int day)
+    {
+        string other = LongWaitingOther(day);
+        storage.StoreEvidencePdf(systemId, "GOV", "SAAR", Path.GetFileName(other), TaggedPdf(other));
+        var artifacts = new List<object>
+        {
+            PathLengthArtifact("SAAR", other, File.ReadAllBytes(LocalEvidenceFile(storage, systemId, other))),
+        };
+        if (key != null)
+        {
+            Dictionary<string, object> waiting = PathLengthArtifact("SAAR", key, new byte[0]);
+            waiting["sha256"] = new string('b', 64);
+            artifacts.Add(waiting);
+        }
+        return ChangedEvidenceRequest(artifacts.ToArray());
+    }
+
+    // A committed Document whose map entry names a local file with a path that is too long: no such file is here, so
+    // Commit, Archive and a later move use the system folder.
+    private static void RunLongNameOldLocalPath(string parent)
+    {
+        const string id = "ln-oldl";
+        PortableStorage storage;
+        LongNameSystem system = NewLongNameCase(parent, id, out storage);
+        using (storage)
+        {
+            string key = AddLongNameDocument(system, storage, "Sample_Person_(GOV)_GEN_SAAR_25SEP2026.pdf.zip");
+            LongNameCommit(system, storage);
+            var map = MoveLedgerMap(storage, id);
+            string longPath =
+                PathLengthSaar + PathLengthName(storage.LocalWorkspacePath(id).Length, PathLengthSaar, 268);
+            map[key]["localPath"] = longPath;
+            InvokePrivate(storage, "WriteLocalEvidenceMap", id, map);
+            LongNameWorks(system, storage, "A map with a local path that is too long");
+            Type itemType = typeof(PortableStorage).GetNestedType(
+                    "ShareMoveItem",
+                    System.Reflection.BindingFlags.NonPublic
+                ),
+                cacheType = typeof(PortableStorage).GetNestedType(
+                    "PublicationHashCache",
+                    System.Reflection.BindingFlags.NonPublic
+                );
+            object item = Activator.CreateInstance(itemType, true);
+            itemType.GetField("Entry").SetValue(item, MoveLedgerMap(storage, id)[key]);
+            Assert(
+                InvokePrivate(
+                    storage,
+                    "MatchingLocalCopy",
+                    storage.LocalWorkspacePath(id),
+                    item,
+                    Activator.CreateInstance(cacheType, true)
+                ) == null,
+                "A waiting move has no local copy to use."
+            );
+            string archived = Convert.ToString(Decode(storage.ArchiveEvidence(id, key, ""))["archived"]);
+            Assert(
+                (string)MoveLedgerMap(storage, id)[archived]["localPath"] == longPath,
+                "The entry keeps its local path."
+            );
+            PointArtifact(system.Artifacts[0], archived);
+            LongNameWorks(system, storage, "After the archive of that Document");
+            Assert(!File.Exists(LongNameSharePath(system, key)), "Commit applies the archive.");
+        }
+    }
+}

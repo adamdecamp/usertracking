@@ -78,7 +78,7 @@ internal sealed partial class PortableStorage
                 + "the background Commit resumed and found no changes left to publish; an earlier attempt that stopped"
                 + " before it saved its result may have committed them, so its evidence and report counts are unknown"
                 + jobText;
-        string details = String.Join(" | ", (s3.Warnings ?? new string[0]).Take(3));
+        string details = WithoutPathLengthFile(String.Join(" | ", (s3.Warnings ?? new string[0]).Take(3)));
         return CommitAuditPrefix
             + (
                 s3.EvidenceFastPath

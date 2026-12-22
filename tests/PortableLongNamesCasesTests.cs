@@ -4,8 +4,8 @@ using System.IO;
 using System.Linq;
 
 // Names that are too long for the local copy, more cases (PortableLongNames.cs): a map and a move ledger an earlier
-// release left with such names, the conflict and archive names Commit makes at the limit, a Document that is never
-// reported missing because its path is too long to look at, and unsafe paths, which are refused however long they are.
+// release left with such names, the conflict and archive names Commit makes at the limit, and unsafe paths, which are
+// refused however long they are.
 // The helpers are in PortablePathLengthTests.cs and PortableLongNamesTests.cs. All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
@@ -21,7 +21,6 @@ internal static partial class PortableStorageTests
         RunLongNameArchiveNumber(parent);
         RunLongNameWaitingArchive(parent);
         RunLongNameFullRescanArchive(parent);
-        RunLongNameNeverMissing(parent);
         RunLongNameUnsafe(parent);
     }
 
@@ -503,38 +502,6 @@ internal static partial class PortableStorageTests
             { "pending", true },
         };
         InvokePrivate(storage, "WriteLocalEvidenceMap", systemId, map);
-    }
-
-    // A waiting Document that is not found where the map says is dropped only when every place it can be was looked at.
-    private static void RunLongNameNeverMissing(string parent)
-    {
-        foreach (bool local in new[] { true, false })
-        {
-            string id = local ? "ln-seel" : "ln-sees";
-            int shared = local ? 0 : 150;
-            using (PortableStorage storage = PathLengthStorage(parent, id, shared))
-            {
-                const string start = "Organizations/GOV/",
-                    fits = "Sample_SAAR_25SEP2026.pdf.zip";
-                string name = local
-                        ? PathLengthName(storage.LocalWorkspacePath(id).Length, start, 262)
-                        : PathLengthName(shared, PathLengthSaar, 262),
-                    recorded = PathLengthSaar + (local ? fits : name);
-                byte[] zip = EvidenceZip("Sample.pdf", PdfBytes());
-                PutWaitingUnread(storage, id, recorded, start + (local ? name : fits), Sha256(zip));
-                RefusedForLength(
-                    storage,
-                    id,
-                    "Commit of a Document that cannot be looked at",
-                    name,
-                    local ? LocalSide : SharedSide,
-                    3,
-                    () =>
-                        storage.PublishWorkspace(id, ChangedEvidenceRequest(PathLengthArtifact("SAAR", recorded, zip)))
-                );
-                Assert(MoveLedgerMap(storage, id).ContainsKey(recorded), "The Document is still in the map.");
-            }
-        }
     }
 
     // Tolerance is for length only: names in the map, the ledger and the records are refused when they are unsafe.

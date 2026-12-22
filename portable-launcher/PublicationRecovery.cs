@@ -97,7 +97,7 @@ internal sealed partial class PortableStorage
                 || !String.Equals(EvidencePdfSha256(candidate), expectedPdfSha256, StringComparison.OrdinalIgnoreCase)
             )
                 continue;
-            string destination = UniqueDestination(completeDirectory, filename);
+            string destination = CompletedPath(completeDirectory, filename);
             File.Move(candidate, destination);
             if (
                 File.Exists(candidate)
@@ -267,7 +267,8 @@ internal sealed partial class PortableStorage
         string workspaceRoot,
         PublicationHashCache hashCache,
         List<string> warnings,
-        HashSet<string> isolatedEvidenceFilenames
+        HashSet<string> isolatedEvidenceFilenames,
+        ChangedEvidenceSkips skips
     )
     {
         string sharedRoot = Root(systemId);
@@ -289,14 +290,7 @@ internal sealed partial class PortableStorage
                 continue;
 
             string recoveredComplete = FindVerifiedMovedLocalEvidence(workspaceRoot, item, hashCache, true);
-            PathTooLongException unseen;
-            string recoveredShared = FindVerifiedSharedEvidence(
-                sharedRoot,
-                item,
-                hashCache,
-                recoveredComplete,
-                out unseen
-            );
+            string recoveredShared = FindVerifiedSharedEvidence(sharedRoot, item, hashCache, recoveredComplete);
             if (!String.IsNullOrWhiteSpace(recoveredShared))
             {
                 string relative = Relative(sharedRoot, recoveredShared).Replace(Path.DirectorySeparatorChar, '/'),
@@ -370,11 +364,17 @@ internal sealed partial class PortableStorage
                 continue;
             }
 
-            // A place that is too long to look at may hold the file, so it is not reported as missing.
-            if (expectedLocal == null)
-                throw PathLengthError(workspaceRoot, localRelative);
-            if (unseen != null)
-                throw unseen;
+            // A file whose path is too long to open may be this Document: its entry and its record stay as they are, and
+            // the rest of the Commit goes on without it.
+            string unread =
+                UnreadEvidence(workspaceRoot, item, pair.Key, false)
+                ?? UnreadEvidence(sharedRoot, item, pair.Key, true);
+            if (unread != null)
+            {
+                skips.Unread.Add(pair.Key);
+                warnings.Add(unread);
+                continue;
+            }
             int removedReferences = RemoveMissingDatabaseEvidence(database, item, isolatedEvidenceFilenames);
             records.Remove(pair.Key);
             changed = true;
@@ -495,16 +495,13 @@ internal sealed partial class PortableStorage
             .FirstOrDefault();
     }
 
-    // unseen: a place whose path on the system folder is too long for this computer, so what is there is not known.
     private string FindVerifiedSharedEvidence(
         string sharedRoot,
         Dictionary<string, object> item,
         PublicationHashCache hashCache,
-        string completedLocal,
-        out PathTooLongException unseen
+        string completedLocal
     )
     {
-        unseen = null;
         string expected = Convert.ToString(item["sha256"], CultureInfo.InvariantCulture);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string relativeValue in EvidenceEntryRelativePaths(item))
@@ -517,8 +514,6 @@ internal sealed partial class PortableStorage
             try
             {
                 string candidate = RecordedPathUnder(sharedRoot, relative);
-                if (candidate == null)
-                    unseen = PathLengthError(sharedRoot, relative);
                 if (candidate == null || !File.Exists(candidate))
                     continue;
                 if (EvidenceHashMatches(candidate, expected, hashCache))
@@ -982,6 +977,12 @@ internal sealed partial class PortableStorage
         public readonly HashSet<string> Sources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public readonly List<string> Warnings = new List<string>();
         public readonly List<string> AuditLines = new List<string>();
+
+        // Recorded paths of Documents that need no work although a local copy is here (StaysAsRecorded).
+        public readonly HashSet<string> Kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Destinations of waiting Documents whose file cannot be opened (UnreadEvidence). They stay waiting.
+        public readonly HashSet<string> Unread = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     }
 
     private const int ChangedEvidenceFilenameLimit = 120;

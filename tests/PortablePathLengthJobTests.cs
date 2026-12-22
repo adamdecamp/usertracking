@@ -216,14 +216,14 @@ internal static partial class PortableStorageTests
             File.Exists(Path.Combine(stored, PathLengthSaar.Replace('/', '\\') + name)),
             "The Document is at its own path on the mapped drive."
         );
+        // Another local copy, whose folder has a longer path than the UNC path.
+        fixture.Cache = Path.Combine(PathOfLength(Path.Combine(parent, "pl-long"), 140), "mappings.json");
         using (storage = new PortableStorage("DOMAIN\\" + id, fixture.Cache))
         {
             Assert(storage.MapForFullSession(id, stored, CommitJobPageSession), "The page takes Full Access again.");
-            const string waiting = "Sample_SAAR_26SEP2026.pdf.zip",
-                folder = "Organizations/GOV/";
-            string local = folder + PathLengthName(storage.LocalWorkspacePath(id).Length, folder, 262);
-            PutWaitingUnread(storage, id, PathLengthSaar + waiting, local, new string('a', 64));
-            fixture.Request = PathLengthRequest(fixture, waiting, new string('a', 64));
+            string pdf = PathLengthName(storage.LocalWorkspacePath(id).Length, PathLengthSaar, 258, "GEN_SAAR", ".pdf");
+            PutWaiting(storage, id, "Organizations/GOV/", PathLengthSaar + pdf, PdfBytes());
+            fixture.Request = PathLengthRequest(fixture, pdf, Sha256(PdfBytes()));
             storage.MappedDriveUnc = path => unc;
             StartCommitJob(storage, fixture);
         }

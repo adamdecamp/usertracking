@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
 
 // Names that are too long for this computer's local copy but not for the system folder. The records, the local evidence
 // map, the move ledger and the saved move names hold each Document's path on the system folder. Another computer, whose
@@ -10,8 +12,9 @@ using System.IO;
 // from the system folder, and Commit, Sync and other Documents go on (RecordedPathUnder).
 //
 // Only length is accepted. A path that is rooted, leaves its root or is malformed is refused as unsafe, however long it
-// is. A Document is never reported as missing because its path is too long to look at: an action that must read or write
-// the file is refused with the message in PortablePathLength.cs.
+// is. A Document is never reported as missing because its path is too long to open: its folder is listed, and when a file
+// of that name may be there, Commit leaves the Document waiting with a warning. An action that must read or write the
+// file is refused with the message in PortablePathLength.cs.
 //
 // The names Commit and Archive make themselves (_CONFLICT_, _N, a dated archive folder) are shortened to fit both the
 // system folder and the local copy. When the local copy's folder leaves too little room for any name, a conflict or _N
@@ -103,14 +106,153 @@ internal sealed partial class PortableStorage
             throw new PathTooLongException();
     }
 
-    // Commit found a loose local copy of a recorded Document whose name, as a ZIP, is too long here. When the Document is
-    // already on the system folder at its recorded path, it stays as recorded and the loose copy stays where it is.
-    private bool StaysAsRecorded(string systemId, string recorded, string zipRelative, bool waiting = false)
+    // Commit found source, a loose local file of a Document recorded at recorded, whose ZIP has a name that is too long
+    // here. True when nothing is to be stored: the Document is already at its recorded path on the system folder, or the
+    // records do not say which version they mean and the file there is a different one, which gets the warning for a
+    // changed file. False: the records mean the local file, so Commit stores it or says why it cannot.
+    private bool StaysAsRecorded(
+        string systemId,
+        Dictionary<string, object> artifact,
+        string recorded,
+        string zipRelative,
+        string source,
+        PublicationHashCache hashCache,
+        ChangedEvidenceSkips skips
+    )
     {
-        if (waiting || String.IsNullOrWhiteSpace(recorded) || PathOver(LocalWorkspaceRoot(systemId), zipRelative) <= 0)
+        string stored = StoredLongName(systemId, recorded, zipRelative),
+            expected = MapField(artifact, "sha256");
+        if (stored == null)
             return false;
+        if (HoldsSameDocument(stored, source, hashCache))
+        {
+            skips.Kept.Add(recorded);
+            // The records can hold the SHA-256 of the local ZIP, another ZIP of the same PDF.
+            if (IsSha256(expected) && !MatchesExpected(stored, hashCache.Container(stored), expected))
+                artifact["sha256"] = hashCache.Container(stored);
+            return true;
+        }
+        if (IsSha256(expected))
+            return false;
+        SkipLongNameSource(recorded, source, skips);
+        return true;
+    }
+
+    // The same for a ZIP that is not in the local evidence map, found by the first Commit.
+    private bool IsLeftAsRecorded(
+        string systemId,
+        Dictionary<string, object> database,
+        string relative,
+        string source,
+        PublicationHashCache hashCache,
+        ChangedEvidenceSkips skips
+    )
+    {
+        string stored = StoredLongName(systemId, relative, relative);
+        if (stored == null)
+            return false;
+        if (skips.Sources.Contains(Path.GetFullPath(source)) || HoldsSameDocument(stored, source, hashCache))
+            return true;
+        string hash = hashCache.Container(source);
+        if (ArtifactsAt(database, relative).Any(artifact => SamePath(MapField(artifact, "sha256"), hash)))
+            return false;
+        SkipLongNameSource(relative, source, skips);
+        return true;
+    }
+
+    private static void SkipLongNameSource(string recorded, string source, ChangedEvidenceSkips skips)
+    {
+        SkipChangedRecordedEvidence(
+            recorded.Split('/')[1],
+            Path.GetFileName(recorded),
+            new LocalPublicationSource(),
+            source,
+            skips
+        );
+    }
+
+    // The file at recorded on the system folder when zipRelative is too long for the local copy; else null.
+    private string StoredLongName(string systemId, string recorded, string zipRelative)
+    {
+        if (String.IsNullOrWhiteSpace(recorded) || PathOver(LocalWorkspaceRoot(systemId), zipRelative) <= 0)
+            return null;
         string path = RecordedPathUnder(Root(systemId), recorded);
-        return path != null && ShareFileExists(Root(systemId), path);
+        return path != null && ShareFileExists(Root(systemId), path) ? path : null;
+    }
+
+    // True when the two files are the same file or hold the same PDF.
+    private static bool HoldsSameDocument(string stored, string source, PublicationHashCache hashCache)
+    {
+        string storedHash = hashCache.Container(stored);
+        if (!IsSha256(storedHash))
+            throw new IOException("The system folder could not be read to check " + Path.GetFileName(stored) + ".");
+        if (SamePath(storedHash, hashCache.Container(source)))
+            return true;
+        string storedPdf = PdfHashOf(stored, hashCache);
+        return IsSha256(storedPdf) && SamePath(storedPdf, PdfHashOf(source, hashCache));
+    }
+
+    private static string PdfHashOf(string path, PublicationHashCache hashCache)
+    {
+        string error;
+        return !path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? hashCache.Container(path)
+            : TryValidateEvidenceFile(path, out error) ? hashCache.Pdf(path)
+            : null;
+    }
+
+    // The warning for a waiting Document, key, that Commit did not find, when one of its names has a path in root that is
+    // too long to open and a file may be there. Null when there is none, which its folder's listing shows.
+    private static string UnreadEvidence(string root, Dictionary<string, object> item, string key, bool shared)
+    {
+        foreach (string value in EvidenceEntryRelativePaths(item))
+        {
+            bool zip = value.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+            // Commit stores ZIPs only; the local copy can have the PDF or its ZIP.
+            foreach (string relative in zip ? new[] { value } : new[] { value + ".zip", shared ? null : value })
+                if (relative != null && RecordedPathUnder(root, relative) == null && MayHoldLongName(root, relative))
+                    return UnreadEvidenceWarning(Path.GetFileName(key), PathLengthError(root, relative));
+        }
+        return null;
+    }
+
+    // True when the folder of relative lists a file of that name, or is itself too long to be listed.
+    private static bool MayHoldLongName(string root, string relative)
+    {
+        string folder = FolderOf(relative.Replace('\\', '/')).TrimEnd('/'),
+            name = relative.Substring(folder.Length + 1);
+        if (PathOver(root, folder) > FolderPathLimit - FilePathLimit)
+            return true;
+        string directory = SafeRelativePath(root, folder);
+        if (Directory.Exists(directory))
+            return EnumerateDirectoryEntries(root, directory)
+                .Any(entry => SamePath(entry.Path.Substring(entry.Path.LastIndexOf('\\') + 1), name));
+        if (!Directory.Exists(root))
+            throw new IOException("The folder could not be read to check " + CleanLine(name, 120) + ".");
+        return false;
+    }
+
+    // withoutPathLengthFile in app/error-utils.ts, for the audit line of the background Commit.
+    private static string WithoutPathLengthFile(string value)
+    {
+        return Regex.Replace(value, "File \"[^\"\r\n]{1,255}\": (?=The file's )", "");
+    }
+
+    // At most 500 characters, which is what the page accepts. Audit lines leave both names out (WithoutPathLengthFile).
+    private static string UnreadEvidenceWarning(string filename, PathTooLongException unread)
+    {
+        bool local = (bool)unread.Data[PathLengthLocalKey];
+        string place = CleanLine((string)unread.Data[PathLengthFileKey], 80);
+        filename = CleanLine(filename, 80);
+        return "File \""
+            + filename
+            + "\": The file's local copy was not found, so it was not committed; its record was not changed. It may be a file that cannot be opened here. "
+            + (place == filename ? "" : "File \"" + place + "\": ")
+            + "The file's path in "
+            + Side(local)
+            + " is "
+            + Characters((int)unread.Data[PathLengthOverKey])
+            + " too long (the limit is 259)."
+            + (local ? "" : " A shorter path to the system folder, such as a drive letter, helps.");
     }
 
     // fitted is a name that fits the system folder; the result also fits localDirectory. filename is the name fitted was
@@ -165,7 +307,8 @@ internal sealed partial class PortableStorage
     {
         string suffix = index == 0 ? "" : "_" + index.ToString(CultureInfo.InvariantCulture);
         int room = ArchiveNameRoom(sharedRoot, workspaceRoot, folder) - zipped;
-        if (filename.Length + suffix.Length > room)
+        // Any number takes the same room, so that all numbered names start alike (NumberedArchiveStart).
+        if (filename.Length + (index == 0 ? 0 : ArchiveNumberLength) > room)
             filename = ShortenFilename(filename, extension, room - ArchiveNumberLength) ?? filename;
         return filename.Substring(0, filename.Length - extension.Length) + suffix + extension;
     }
@@ -243,6 +386,17 @@ internal sealed partial class PortableStorage
         return Path.GetFileName(plain).Length <= room
             ? plain
             : FreeArchivePath(sharedRoot, workspaceRoot, directory, folder, filename, zipped);
+    }
+
+    // A free path in the Complete folder, which can be longer than the document-type folder the name was made for: the
+    // name is shortened when it does not fit. The local evidence map keeps the name the file gets.
+    private static string CompletedPath(string directory, string filename)
+    {
+        string path = UniqueDestination(directory, filename);
+        if (path.Length <= FilePathLimit)
+            return path;
+        int room = FilePathLimit - directory.Length - 1 - ArchiveNumberLength;
+        return UniqueDestination(directory, ShortenFilename(filename, ArchiveExtension(filename), room) ?? filename);
     }
 
     // How long a file name in folder can be on both sides.

@@ -74,6 +74,14 @@ test('every audit line leaves out the file a path length refusal names, wherever
     withoutPathLengthFile(`SESSION COMMIT FILE MOVES: request kept; ${failure} | ${failure}`),
     `SESSION COMMIT FILE MOVES: request kept; Storage operation evidence archive failed. ${reason} | Storage operation evidence archive failed. ${reason}`
   );
+  // The warning for a waiting Document whose file cannot be opened names two files (UnreadEvidenceWarning).
+  const unread = "The file's local copy was not found, so it was not committed; its record was not changed.",
+    launcher = readFileSync(new URL('../portable-launcher/PortableLongNames.cs', import.meta.url), 'utf8');
+  assert.equal(
+    withoutPathLengthFile(`1 publication warnings; File "${name}": ${unread} File "${name}": ${reason}`),
+    `1 publication warnings; ${unread} ${reason}`
+  );
+  assert.ok(launcher.includes(`+ "\\": ${unread}`));
   // appendAuditsNow writes every audit line of the page, and holds those written before a folder is mapped.
   const session = readSource(new URL('../app/storage-session.ts', import.meta.url), 'utf8');
   assert.match(session, /actions\.flatMap\(action=>auditEntryParts\(withoutPathLengthFile\(action\)\)\)/);

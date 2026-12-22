@@ -1917,6 +1917,7 @@ internal sealed partial class PortableStorage : IDisposable
             foreach (
                 Dictionary<string, object> item in localEvidence.Values.Where(item =>
                     Convert.ToBoolean(item["pending"], CultureInfo.InvariantCulture)
+                    && !skips.Unread.Contains(MapField(item, "destination"))
                 )
             )
             {
@@ -2001,6 +2002,7 @@ internal sealed partial class PortableStorage : IDisposable
                         if (
                             associatedPaths.Contains(relative)
                             && !skips.Sources.Contains(Path.GetFullPath(localFile))
+                            && !skips.Kept.Contains(relative)
                         )
                             throw new InvalidDataException(
                                 "A locally associated evidence PDF must be compressed before Commit: "
@@ -2022,7 +2024,7 @@ internal sealed partial class PortableStorage : IDisposable
                         preparationWarnings.Add(Path.GetFileName(localFile) + ": " + CleanLine(error.Message, 240));
                         continue;
                     }
-                    if (StaysAsRecorded(systemId, relative, relative))
+                    if (IsLeftAsRecorded(systemId, requestedDatabase, relative, localFile, hashCache, skips))
                         continue;
                     string sourceHash = hashCache.Container(localFile);
                     if (!IsSha256(sourceHash))
@@ -2325,7 +2327,7 @@ internal sealed partial class PortableStorage : IDisposable
                         StringComparison.OrdinalIgnoreCase
                     )
                         ? item.Source
-                        : UniqueDestination(completeDirectory, Path.GetFileName(item.Source));
+                        : CompletedPath(completeDirectory, Path.GetFileName(item.Source));
                     bool moved = !String.Equals(item.Source, completed, StringComparison.OrdinalIgnoreCase);
                     if (moved)
                         File.Move(item.Source, completed);
@@ -9325,7 +9327,8 @@ internal sealed partial class PortableStorage : IDisposable
                 root,
                 hashCache,
                 warnings,
-                isolatedEvidenceFilenames
+                isolatedEvidenceFilenames,
+                skips
             );
             bool recordsChanged = false;
             foreach (object userValue in ObjectArray(database["users"]))
@@ -9432,7 +9435,10 @@ internal sealed partial class PortableStorage : IDisposable
                     bool waiting = new[] { lookup, zipCanonical }.Any(name =>
                         records.ContainsKey(name) && MapFlag(records[name], "pending")
                     );
-                    if (StaysAsRecorded(systemId, previous, zipCanonical, waiting))
+                    if (
+                        !waiting
+                        && StaysAsRecorded(systemId, artifact, previous, zipCanonical, source, hashCache, skips)
+                    )
                         continue;
                     string zip = source;
                     bool compressedSource = source.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
@@ -9451,6 +9457,7 @@ internal sealed partial class PortableStorage : IDisposable
                     hashCache.Invalidate(zip);
                     string zipHash = hashCache.Container(zip);
                     RegisterLocalEvidenceInMap(records, root, zip, zipCanonical, lookup, zipHash);
+                    skips.Unread.Remove(zipCanonical);
                     recordsChanged = true;
                     if (compressedSource)
                     {
@@ -9481,6 +9488,7 @@ internal sealed partial class PortableStorage : IDisposable
                 if (
                     !destination.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
                     || !ContainsManagedStorageDirectory(destination)
+                    || skips.Unread.Contains(destination)
                 )
                     continue;
                 string source = SafeRelativePath(

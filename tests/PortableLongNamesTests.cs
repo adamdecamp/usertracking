@@ -8,7 +8,7 @@ using System.Text;
 // (PortableLongNames.cs). It blocks nothing here: opening the system, status, Sync, reading, both kinds of Commit and
 // work on other Documents go on, and its record, its file and its name stay as they are. The two computers are two
 // storage objects with local copies of different lengths. Maps an earlier release left, names at the limit and unsafe
-// paths are in PortableLongNamesCasesTests.cs. All names and files are synthetic.
+// paths are in PortableLongNamesCasesTests.cs, local files in PortableLongNamesLocalTests.cs. All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     private sealed class LongNameSystem
@@ -36,6 +36,7 @@ internal static partial class PortableStorageTests
         RunLongNameOrganization(parent);
         RunLongNameOutlook(parent);
         RunLongNameCases(parent);
+        RunLongNameLocalFiles(parent);
     }
 
     // One operator's launcher. This computer's local copy is 20 characters longer than the other one's: both folders are
