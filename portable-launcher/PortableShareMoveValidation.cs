@@ -13,12 +13,13 @@ internal sealed partial class PortableStorage
     private static readonly string[] ShareMoveReviewKinds = { "old-copy-left", "retire-skipped" };
     private const int ShareMoveReviewReasonLimit = 500;
 
+    // A name that is only too long for this computer's local copy is kept (PortableLongNames.cs).
     private static string LedgerPath(string root, string value)
     {
         string path = (value ?? "").Replace('\\', '/');
         if (!path.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("A local evidence-map move path is invalid.");
-        SafeRelativePath(root, path);
+        RecordedPathUnder(root, path);
         return path;
     }
 

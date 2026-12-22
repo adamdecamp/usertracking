@@ -365,14 +365,12 @@ internal static partial class PortableStorageTests
                 () => storage.NormalizeEvidenceFilename(id, PathLengthCert + committed, over)
             );
             storage.StoreEvidencePdf(id, "GOV", kind, waiting, TaggedPdf("path length waiting"));
-            RefusedForLength(
-                storage,
-                id,
-                "Archive of a Document not committed yet",
-                waiting,
-                SharedSide,
-                4,
-                () => storage.ArchiveEvidence(id, PathLengthCert + waiting, "")
+            string archived = Convert.ToString(
+                Decode(storage.ArchiveEvidence(id, PathLengthCert + waiting, ""))["archived"]
+            );
+            Assert(
+                157 + archived.Length <= 259 && archived.EndsWith("_25SEP2026.pdf.zip", StringComparison.Ordinal),
+                "Archive of a Document not committed yet shortens a name that does not fit. " + archived
             );
         }
     }

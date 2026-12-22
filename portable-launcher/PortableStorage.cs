@@ -1957,6 +1957,7 @@ internal sealed partial class PortableStorage : IDisposable
                 relative = CanonicalPublicationRelative(requestedDatabase, relative, Path.GetFileName(source));
                 PublicationEvidence publication = PreparePublicationDestination(
                     sharedRoot,
+                    workspaceRoot,
                     source,
                     relative,
                     hash,
@@ -2021,12 +2022,23 @@ internal sealed partial class PortableStorage : IDisposable
                         preparationWarnings.Add(Path.GetFileName(localFile) + ": " + CleanLine(error.Message, 240));
                         continue;
                     }
+                    if (StaysAsRecorded(systemId, relative, relative))
+                        continue;
                     string sourceHash = hashCache.Container(localFile);
                     if (!IsSha256(sourceHash))
                         throw new IOException(
                             "A locally staged evidence file failed SHA-256 verification before Commit."
                         );
-                    staged.Add(PreparePublicationDestination(sharedRoot, localFile, relative, sourceHash, hashCache));
+                    staged.Add(
+                        PreparePublicationDestination(
+                            sharedRoot,
+                            workspaceRoot,
+                            localFile,
+                            relative,
+                            sourceHash,
+                            hashCache
+                        )
+                    );
                 }
             }
 
@@ -2473,6 +2485,7 @@ internal sealed partial class PortableStorage : IDisposable
 
     private PublicationEvidence PreparePublicationDestination(
         string sharedRoot,
+        string workspaceRoot,
         string source,
         string relative,
         string sourceHash,
@@ -2519,11 +2532,14 @@ internal sealed partial class PortableStorage : IDisposable
         stem = ConflictSuffix.Replace(stem, "");
         foreach (int hashLength in new[] { 8, 16, 32, 64 })
         {
-            string conflict = FitFilenameForDirectory(
+            string conflict = ConflictFilename(
                 directory,
+                workspaceRoot,
+                relative,
                 stem + "_CONFLICT_" + item.PdfSha256.Substring(0, hashLength).ToUpperInvariant() + extension,
                 extension,
-                true
+                item,
+                hashCache
             );
             item.Destination = SafeRelativePath(sharedRoot, Path.Combine(Path.GetDirectoryName(relative), conflict));
             item.Relative = Relative(sharedRoot, item.Destination).Replace(Path.DirectorySeparatorChar, '/');
@@ -2532,8 +2548,10 @@ internal sealed partial class PortableStorage : IDisposable
         }
         for (int index = 2; index <= 100; index++)
         {
-            string conflict = FitFilenameForDirectory(
+            string conflict = ConflictFilename(
                 directory,
+                workspaceRoot,
+                relative,
                 stem
                     + "_CONFLICT_"
                     + item.PdfSha256.ToUpperInvariant()
@@ -2541,7 +2559,8 @@ internal sealed partial class PortableStorage : IDisposable
                     + index.ToString(CultureInfo.InvariantCulture)
                     + extension,
                 extension,
-                true
+                item,
+                hashCache
             );
             item.Destination = SafeRelativePath(sharedRoot, Path.Combine(Path.GetDirectoryName(relative), conflict));
             item.Relative = Relative(sharedRoot, item.Destination).Replace(Path.DirectorySeparatorChar, '/');
@@ -4825,13 +4844,13 @@ internal sealed partial class PortableStorage : IDisposable
                 ? archiveFilename.Substring(archiveFilename.Length - 8)
                 : Path.GetExtension(archiveFilename);
             archiveFilename = FitFilenameForDirectory(directory, archiveFilename, extension);
-            string stem = archiveFilename.Substring(0, archiveFilename.Length - extension.Length),
-                destination = Path.Combine(directory, archiveFilename);
-            for (int index = 1; File.Exists(destination); index++)
-                destination = Path.Combine(
-                    directory,
-                    stem + "_" + index.ToString(CultureInfo.InvariantCulture) + extension
-                );
+            string destination = FreeArchivePath(
+                root,
+                LocalWorkspaceRoot(systemId),
+                directory,
+                Relative(root, directory).Replace(Path.DirectorySeparatorChar, '/') + "/",
+                archiveFilename
+            );
             string transaction = BeginTransaction(
                 root,
                 "archive",
@@ -4912,7 +4931,7 @@ internal sealed partial class PortableStorage : IDisposable
             string physical;
             try
             {
-                physical = SafeRelativePath(workspace, localPath);
+                physical = RecordedPathUnder(workspace, localPath);
             }
             catch
             {
@@ -5033,6 +5052,15 @@ internal sealed partial class PortableStorage : IDisposable
             return filename;
         if (available <= extension.Length + 18)
             throw FolderRoomError(directory, filename, available, extension.Length, besideOther);
+        return ShortenFilename(filename, extension, available);
+    }
+
+    // filename shortened to available characters: its start, a hash of the whole name and its end. Null when there is too
+    // little room for that.
+    private static string ShortenFilename(string filename, string extension, int available)
+    {
+        if (available <= extension.Length + 18)
+            return null;
         string stem = filename.Substring(0, filename.Length - extension.Length),
             hash = Sha256(filename).Substring(0, 12).ToUpperInvariant();
         int content = available - extension.Length - hash.Length - 2;
@@ -5400,7 +5428,13 @@ internal sealed partial class PortableStorage : IDisposable
                                 : Path.Combine(orgLocation.Item1, SafePart(orgLocation.Item2, 60) + " Archive", bucket),
                             destination;
                         Directory.CreateDirectory(directory);
-                        destination = UniqueDestination(directory, filename);
+                        destination = UniqueArchivePath(
+                            root,
+                            LocalWorkspaceRoot(systemId),
+                            directory,
+                            Relative(root, directory),
+                            filename
+                        );
                         string sourceHash = Sha256Bytes(File.ReadAllBytes(effectiveSource)),
                             transaction = BeginTransaction(
                                 root,
@@ -6958,9 +6992,7 @@ internal sealed partial class PortableStorage : IDisposable
                 .ToArray();
             foreach (string name in names)
             {
-                string localOrganization = Path.Combine(localDirectory, name);
-                Directory.CreateDirectory(localOrganization);
-                Directory.CreateDirectory(Path.Combine(localOrganization, SafePart(name, 80) + " Complete"));
+                EnsureLocalOrganizationFolder(Path.Combine(localDirectory, name), name);
             }
             return json.Serialize(names);
         }
@@ -6972,8 +7004,8 @@ internal sealed partial class PortableStorage : IDisposable
         lock (RootLock(systemId))
         {
             string directory = Path.Combine(LocalEvidenceRoot(systemId), "Organizations", organization);
-            Directory.CreateDirectory(directory);
-            Directory.CreateDirectory(Path.Combine(directory, SafePart(organization, 80) + " Complete"));
+            RequireOrganizationFolderFits(directory, organization);
+            EnsureLocalOrganizationFolder(directory, organization);
             return json.Serialize(new Dictionary<string, object> { { "organization", organization } });
         }
     }
@@ -9266,9 +9298,7 @@ internal sealed partial class PortableStorage : IDisposable
         Directory.CreateDirectory(organizationsRoot);
         foreach (string organization in organizations)
         {
-            string directory = Path.Combine(organizationsRoot, organization);
-            Directory.CreateDirectory(directory);
-            Directory.CreateDirectory(Path.Combine(directory, SafePart(organization, 80) + " Complete"));
+            EnsureLocalOrganizationFolder(Path.Combine(organizationsRoot, organization), organization);
         }
     }
 
@@ -9399,6 +9429,11 @@ internal sealed partial class PortableStorage : IDisposable
                         SkipChangedRecordedEvidence(organization, filename, found, source, skips);
                         continue;
                     }
+                    bool waiting = new[] { lookup, zipCanonical }.Any(name =>
+                        records.ContainsKey(name) && MapFlag(records[name], "pending")
+                    );
+                    if (StaysAsRecorded(systemId, previous, zipCanonical, waiting))
+                        continue;
                     string zip = source;
                     bool compressedSource = source.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
                     if (compressedSource)
@@ -9588,8 +9623,8 @@ internal sealed partial class PortableStorage : IDisposable
                 || !IsSha256(Convert.ToString(item["sha256"], CultureInfo.InvariantCulture))
             )
                 throw new InvalidDataException("A local evidence-map entry is invalid.");
-            SafeRelativePath(root, destination);
-            SafeRelativePath(root, localPath);
+            RecordedPathUnder(root, destination);
+            RecordedPathUnder(root, localPath);
             if (item.ContainsKey("publishedSha256"))
             {
                 if (
@@ -9604,7 +9639,7 @@ internal sealed partial class PortableStorage : IDisposable
                     .Replace('\\', '/');
                 if (!previous.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("A local publication receipt has an invalid source path.");
-                SafeRelativePath(root, previous);
+                RecordedPathUnder(root, previous);
                 item["publicationSourceDestination"] = previous;
             }
             if (item.ContainsKey("aliases"))
@@ -9615,7 +9650,7 @@ internal sealed partial class PortableStorage : IDisposable
                     string alias = Convert.ToString(aliasValue, CultureInfo.InvariantCulture).Replace('\\', '/');
                     if (!alias.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("A local evidence-map alias is invalid.");
-                    SafeRelativePath(root, alias);
+                    RecordedPathUnder(root, alias);
                     if (!aliases.Contains(alias, StringComparer.OrdinalIgnoreCase))
                         aliases.Add(alias);
                 }
@@ -9720,7 +9755,7 @@ internal sealed partial class PortableStorage : IDisposable
     {
         string relative = Relative(root, physicalPath).Replace(Path.DirectorySeparatorChar, '/');
         destination = destination.Replace('\\', '/');
-        SafeRelativePath(root, destination);
+        RecordedPathUnder(root, destination);
         if (!IsSha256(hash))
             throw new IOException("The locally prepared evidence failed SHA-256 verification.");
         RefuseLedgerOverwrite(records, relative, destination, previousDestination);
@@ -9759,7 +9794,11 @@ internal sealed partial class PortableStorage : IDisposable
         };
         if (aliases.Count > 0)
             record["aliases"] = aliases
-                .Where(alias => !String.Equals(alias, destination, StringComparison.OrdinalIgnoreCase))
+                .Where(alias =>
+                    // ReadLocalEvidenceMap refuses any other place (a record of an older layout can name one).
+                    alias.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase)
+                    && !String.Equals(alias, destination, StringComparison.OrdinalIgnoreCase)
+                )
                 .OrderBy(alias => alias, StringComparer.OrdinalIgnoreCase)
                 .Cast<object>()
                 .ToArray();
@@ -9816,9 +9855,6 @@ internal sealed partial class PortableStorage : IDisposable
             SafePart(organization.Item2, 80) + " Complete",
             PendingUploadDirectoryName
         );
-        filename = FitFilenameForDirectory(directory, filename, sourceExtension);
-        string destination = UniqueDestination(directory, filename),
-            hash = TryFileHash(source);
         string archiveFolder = IsSaarFilename(filename)
             ? SafePart(organization.Item2, 60) + " SAAR Archive"
             : Path.Combine(
@@ -9827,6 +9863,15 @@ internal sealed partial class PortableStorage : IDisposable
                     ? "Superseded"
                     : DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             );
+        filename = FitFilenameForDirectory(directory, filename, sourceExtension);
+        string destination = UniqueArchivePath(
+                Root(systemId),
+                root,
+                directory,
+                Path.Combine("Organizations", organization.Item2, archiveFolder),
+                filename
+            ),
+            hash = TryFileHash(source);
         string sharedRelative = Path.Combine(
                 "Organizations",
                 organization.Item2,
@@ -9870,7 +9915,7 @@ internal sealed partial class PortableStorage : IDisposable
             changed |= MigrateLegacyLocalDirectory(systemId, workspaceRoot, records, incoming, organizationRoot, false);
             changed |= MigrateLegacyLocalDirectory(systemId, workspaceRoot, records, published, completeRoot, false);
             changed |= MigrateLegacyLocalDirectory(systemId, workspaceRoot, records, retained, completeRoot, null);
-            Directory.CreateDirectory(completeRoot);
+            EnsureLocalOrganizationFolder(organizationRoot, organization);
         }
         if (changed)
             WriteLocalEvidenceMap(systemId, records);

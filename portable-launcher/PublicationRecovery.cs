@@ -280,12 +280,23 @@ internal sealed partial class PortableStorage
         {
             Dictionary<string, object> item = pair.Value;
             string localRelative = Convert.ToString(item["localPath"], CultureInfo.InvariantCulture).Replace('\\', '/'),
-                expectedLocal = SafeRelativePath(workspaceRoot, localRelative);
-            if (File.Exists(expectedLocal) && !IsFinalCompleteLocalEvidencePath(workspaceRoot, expectedLocal))
+                expectedLocal = RecordedPathUnder(workspaceRoot, localRelative);
+            if (
+                expectedLocal != null
+                && File.Exists(expectedLocal)
+                && !IsFinalCompleteLocalEvidencePath(workspaceRoot, expectedLocal)
+            )
                 continue;
 
             string recoveredComplete = FindVerifiedMovedLocalEvidence(workspaceRoot, item, hashCache, true);
-            string recoveredShared = FindVerifiedSharedEvidence(sharedRoot, item, hashCache, recoveredComplete);
+            PathTooLongException unseen;
+            string recoveredShared = FindVerifiedSharedEvidence(
+                sharedRoot,
+                item,
+                hashCache,
+                recoveredComplete,
+                out unseen
+            );
             if (!String.IsNullOrWhiteSpace(recoveredShared))
             {
                 string relative = Relative(sharedRoot, recoveredShared).Replace(Path.DirectorySeparatorChar, '/'),
@@ -359,6 +370,11 @@ internal sealed partial class PortableStorage
                 continue;
             }
 
+            // A place that is too long to look at may hold the file, so it is not reported as missing.
+            if (expectedLocal == null)
+                throw PathLengthError(workspaceRoot, localRelative);
+            if (unseen != null)
+                throw unseen;
             int removedReferences = RemoveMissingDatabaseEvidence(database, item, isolatedEvidenceFilenames);
             records.Remove(pair.Key);
             changed = true;
@@ -406,7 +422,9 @@ internal sealed partial class PortableStorage
                 names.Add(Path.GetFileName(relative) + ".zip");
             try
             {
-                string exact = SafeRelativePath(workspaceRoot, relative);
+                string exact = RecordedPathUnder(workspaceRoot, relative);
+                if (exact == null)
+                    continue;
                 if (
                     File.Exists(exact)
                     && IsFinalCompleteLocalEvidencePath(workspaceRoot, exact) == finalCompleteOnly
@@ -477,13 +495,16 @@ internal sealed partial class PortableStorage
             .FirstOrDefault();
     }
 
+    // unseen: a place whose path on the system folder is too long for this computer, so what is there is not known.
     private string FindVerifiedSharedEvidence(
         string sharedRoot,
         Dictionary<string, object> item,
         PublicationHashCache hashCache,
-        string completedLocal
+        string completedLocal,
+        out PathTooLongException unseen
     )
     {
+        unseen = null;
         string expected = Convert.ToString(item["sha256"], CultureInfo.InvariantCulture);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string relativeValue in EvidenceEntryRelativePaths(item))
@@ -495,8 +516,10 @@ internal sealed partial class PortableStorage
                 continue;
             try
             {
-                string candidate = SafeRelativePath(sharedRoot, relative);
-                if (!File.Exists(candidate))
+                string candidate = RecordedPathUnder(sharedRoot, relative);
+                if (candidate == null)
+                    unseen = PathLengthError(sharedRoot, relative);
+                if (candidate == null || !File.Exists(candidate))
                     continue;
                 if (EvidenceHashMatches(candidate, expected, hashCache))
                     return candidate;
@@ -852,7 +875,8 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // The local evidence map's copy of a recorded artifact, or its recorded location.
+    // The local evidence map's copy of a recorded artifact, or its recorded location. Null when that place is too long for
+    // the local copy: no file is there, and a committed Document needs none.
     private string MappedPublicationSource(
         Dictionary<string, Dictionary<string, object>> records,
         string root,
@@ -863,11 +887,14 @@ internal sealed partial class PortableStorage
         Dictionary<string, object> mapped;
         // The recorded path or the map entry may name a New SAARs file; that is never a Commit source.
         if (!records.TryGetValue(zipCanonical, out mapped) && !records.TryGetValue(lookup, out mapped))
-            return OutsideNewSaars(root, SafeRelativePath(root, lookup));
-        string candidate = SafeRelativePath(root, Convert.ToString(mapped["localPath"], CultureInfo.InvariantCulture));
+            return OutsideNewSaars(root, RecordedPathUnder(root, lookup));
+        string candidate = RecordedPathUnder(root, Convert.ToString(mapped["localPath"], CultureInfo.InvariantCulture));
         return
-            Convert.ToBoolean(mapped["pending"], CultureInfo.InvariantCulture)
-            || !IsFinalCompleteLocalEvidencePath(root, candidate)
+            candidate != null
+            && (
+                Convert.ToBoolean(mapped["pending"], CultureInfo.InvariantCulture)
+                || !IsFinalCompleteLocalEvidencePath(root, candidate)
+            )
             ? OutsideNewSaars(root, candidate)
             : null;
     }

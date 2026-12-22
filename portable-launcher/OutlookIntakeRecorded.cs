@@ -404,6 +404,9 @@ internal sealed partial class PortableStorage
         foreach (Tuple<string, string> item in candidates)
         {
             string root = item.Item1.TrimEnd(System.IO.Path.DirectorySeparatorChar),
+                candidate;
+            try
+            {
                 candidate = System.IO.Path.GetFullPath(
                     System.IO.Path.Combine(
                         root,
@@ -411,6 +414,12 @@ internal sealed partial class PortableStorage
                             .TrimStart(System.IO.Path.DirectorySeparatorChar)
                     )
                 );
+            }
+            catch (PathTooLongException)
+            {
+                // Too long for this computer's local copy: the system folder may hold it.
+                continue;
+            }
             if (!candidate.StartsWith(root + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                 continue;
             if (File.Exists(candidate))

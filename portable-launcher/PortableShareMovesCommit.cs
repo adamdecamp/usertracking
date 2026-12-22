@@ -109,7 +109,7 @@ internal sealed partial class PortableStorage
     {
         if (IsMoveOnlyEntry(item.Entry))
             return null;
-        string local = SafeRelativePath(workspaceRoot, MapField(item.Entry, "localPath"));
+        string local = RecordedPathUnder(workspaceRoot, MapField(item.Entry, "localPath"));
         if (!File.Exists(local))
             return null;
         string pdf = MapField(item.Entry, "pdfSha256");
@@ -301,7 +301,7 @@ internal sealed partial class PortableStorage
                 return;
             }
             // The name is free now, or it holds the copy a stopped Commit made under it: either way, look again.
-            if (ReserveArchiveName(plan, item, sharedRoot, records, database, staged, renamed, earlier))
+            if (ReserveArchiveName(plan, item, sharedRoot, workspaceRoot, records, database, staged, renamed, earlier))
                 ClassifyShareMove(
                     plan,
                     item,
@@ -362,15 +362,17 @@ internal sealed partial class PortableStorage
     }
 
     // An archive name taken on the system folder by another file: the next free _N against the system folder, the
-    // ledger, the records and every file this Commit stages. This Document's records and the map follow the new name.
-    // When the records give the name to another Document as well, that file is someone's: the move is left for review
-    // and those records are not touched. The planned name is kept in shareMoveReservedFrom (not as an alias, so a read
-    // of the other file never resolves to this one) for a request built before the reservation. A copy that a stopped
-    // Commit already made for this move under such a name (earlier, from its journal) is used again. False: review.
+    // ledger, the records and every file this Commit stages, shortened when _N makes it too long (ArchiveName). This
+    // Document's records and the map follow the new name. When the records give the name to another Document as well,
+    // that file is someone's: the move is left for review and those records are not touched. The planned name is kept
+    // in shareMoveReservedFrom (not as an alias, so a read of the other file never resolves to this one) for a request
+    // built before the reservation. A copy that a stopped Commit already made for this move under such a name (earlier,
+    // from its journal) is used again. False: review.
     private bool ReserveArchiveName(
         ShareMovePlan plan,
         ShareMoveItem item,
         string sharedRoot,
+        string workspaceRoot,
         Dictionary<string, Dictionary<string, object>> records,
         Dictionary<string, object> database,
         List<PublicationEvidence> staged,
@@ -400,7 +402,15 @@ internal sealed partial class PortableStorage
                 ? ".pdf.zip"
                 : Path.GetExtension(name),
             stem = name.Substring(0, name.Length - extension.Length),
-            copied = EarlierArchiveCopy(sharedRoot, earlier, folder + stem, extension, taken),
+            copied =
+                EarlierArchiveCopy(sharedRoot, earlier, folder + stem, extension, taken)
+                ?? EarlierArchiveCopy(
+                    sharedRoot,
+                    earlier,
+                    NumberedArchiveStart(sharedRoot, workspaceRoot, item.Destination, extension),
+                    extension,
+                    taken
+                ),
             candidate = copied ?? item.Destination;
         for (
             int index = 1;
@@ -408,7 +418,7 @@ internal sealed partial class PortableStorage
                 && (taken.Contains(candidate) || ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, candidate)));
             index++
         )
-            candidate = folder + stem + "_" + index.ToString(CultureInfo.InvariantCulture) + extension;
+            candidate = folder + ArchiveName(sharedRoot, workspaceRoot, folder, name, extension, index);
         RetargetRecordPaths(database, item.Destination, candidate, renamed, identity);
         records.Remove(item.Destination);
         if (!item.Entry.ContainsKey("shareMoveReservedFrom"))

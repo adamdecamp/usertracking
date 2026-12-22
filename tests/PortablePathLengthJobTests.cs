@@ -10,8 +10,7 @@ using System.Text;
 // are synthetic.
 internal static partial class PortableStorageTests
 {
-    // The fixture's records with one more Document, as committed from another computer. Its path is 3 characters too
-    // long under this computer's local copy.
+    // The fixture's records with one more Document.
     private static byte[] PathLengthRequest(CommitJobFixture fixture, string name, string sha256)
     {
         var request = (Dictionary<string, object>)Json.DeserializeObject(Encoding.UTF8.GetString(fixture.Request));
@@ -38,9 +37,13 @@ internal static partial class PortableStorageTests
         using (storage)
             try
             {
-                string name = PathLengthName(storage.LocalWorkspacePath(fixture.SystemId).Length, PathLengthSaar, 262);
+                // A waiting PDF whose ZIP is 3 characters too long under this computer's local copy.
+                int root = storage.LocalWorkspacePath(fixture.SystemId).Length;
+                string pdf = PathLengthName(root, PathLengthSaar, 258, "GEN_SAAR", ".pdf"),
+                    name = pdf + ".zip";
                 byte[] withoutIt = fixture.Request;
-                fixture.Request = PathLengthRequest(fixture, name, new string('a', 64));
+                PutWaiting(storage, fixture.SystemId, "Organizations/GOV/", PathLengthSaar + pdf, PdfBytes());
+                fixture.Request = PathLengthRequest(fixture, pdf, Sha256(PdfBytes()));
                 RefusedForLength(
                     storage,
                     fixture.SystemId,
@@ -216,9 +219,11 @@ internal static partial class PortableStorageTests
         using (storage = new PortableStorage("DOMAIN\\" + id, fixture.Cache))
         {
             Assert(storage.MapForFullSession(id, stored, CommitJobPageSession), "The page takes Full Access again.");
-            string local = PathLengthName(storage.LocalWorkspacePath(id).Length, PathLengthSaar, 262);
-            storage.StoreEvidencePdf(id, "GOV", "SAAR", "Sample_SAAR_26SEP2026.pdf.zip", PdfBytes());
-            fixture.Request = PathLengthRequest(fixture, local, new string('a', 64));
+            const string waiting = "Sample_SAAR_26SEP2026.pdf.zip",
+                folder = "Organizations/GOV/";
+            string local = folder + PathLengthName(storage.LocalWorkspacePath(id).Length, folder, 262);
+            PutWaitingUnread(storage, id, PathLengthSaar + waiting, local, new string('a', 64));
+            fixture.Request = PathLengthRequest(fixture, waiting, new string('a', 64));
             storage.MappedDriveUnc = path => unc;
             StartCommitJob(storage, fixture);
         }

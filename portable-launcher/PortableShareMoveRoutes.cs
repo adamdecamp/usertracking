@@ -254,14 +254,15 @@ internal sealed partial class PortableStorage
             : Path.Combine(organization.Item1, SafePart(organization.Item2, 60) + " Archive", bucket);
         RequireRoomToCopy(Path.Combine(directory, archiveFilename), CommitMoveNameLength);
         archiveFilename = FitFilenameForDirectory(directory, archiveFilename, extension);
-        string relativeDirectory = Relative(root, directory).Replace(Path.DirectorySeparatorChar, '/'),
-            stem = archiveFilename.Substring(0, archiveFilename.Length - extension.Length),
-            destination = relativeDirectory + "/" + archiveFilename;
+        string folder = Relative(root, directory).Replace(Path.DirectorySeparatorChar, '/') + "/",
+            workspace = LocalWorkspaceRoot(systemId);
         HashSet<string> occupied = LocallyOccupiedPaths(systemId, records);
-        for (int index = 1; IsOccupiedLocally(systemId, destination, occupied); index++)
-            destination =
-                relativeDirectory + "/" + stem + "_" + index.ToString(CultureInfo.InvariantCulture) + extension;
-        return destination;
+        for (int index = 0; ; index++)
+        {
+            string destination = folder + ArchiveName(root, workspace, folder, archiveFilename, extension, index);
+            if (!IsOccupiedLocally(systemId, destination, occupied))
+                return destination;
+        }
     }
 
     // Organize of a file whose move waits for Commit. Null when relative names no waiting move.
