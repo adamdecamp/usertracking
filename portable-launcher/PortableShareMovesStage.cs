@@ -245,6 +245,7 @@ internal sealed partial class PortableStorage
             );
             return;
         }
+        RequireRoomToCopy(destination, CommitMoveNameLength);
         string folder = Path.GetDirectoryName(destination),
             temporary = Path.Combine(folder, ".isut-move-" + Guid.NewGuid().ToString("N") + ".tmp");
         Directory.CreateDirectory(folder);

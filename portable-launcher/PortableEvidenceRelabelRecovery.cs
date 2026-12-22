@@ -6,6 +6,7 @@ using System.Linq;
 
 internal sealed partial class PortableStorage
 {
+    // Names the folder only; the caller creates it once the new path is known to fit.
     private string RelabelEvidenceDestinationDirectory(
         string systemId,
         string root,
@@ -72,11 +73,9 @@ internal sealed partial class PortableStorage
                 destinationParts.Add(SafePart(parts[index], 100));
             }
         publicDirectory = String.Join("/", destinationParts.ToArray());
-        if (local)
-            return LocalIntakeDirectory(systemId, organization);
-        string directory = SafeRelativePath(root, publicDirectory);
-        Directory.CreateDirectory(directory);
-        return directory;
+        return local
+            ? Path.Combine(LocalEvidenceRoot(systemId), "Organizations", organization)
+            : SafeRelativePath(root, publicDirectory);
     }
 
     private string ResolveRelabelEvidencePath(

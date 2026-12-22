@@ -8,7 +8,8 @@ import {
   errorDetail,
   errorReportDetail,
   errorReportText,
-  oneLineText as oneLine
+  oneLineText as oneLine,
+  withoutPathLengthFile
 } from './error-utils';
 import {OperationTimeoutError, withOperationTimeout, withReadRetry} from './operation-timeout';
 import {
@@ -422,7 +423,7 @@ export async function appendAudits(actions: string[], systemId = trackerWindow()
 }
 export async function appendAuditsNow(actions: string[], systemId = trackerWindow().__activeSystemId) {
   const h = rootFor(systemId),
-    cleanActions = actions.flatMap(action => auditEntryParts(action));
+    cleanActions = actions.flatMap(action => auditEntryParts(withoutPathLengthFile(action)));
   if (!h || !cleanActions.length) {
     if (!h && systemId && cleanActions.length) {
       const atUtc = new Date().toISOString();

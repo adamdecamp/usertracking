@@ -15,7 +15,7 @@ if (-not $Force -and (Test-BuildGatePassed $projectRoot)) {
     Write-Host "Deterministic network-storage fault simulations already passed in the build gate for this exact source; not running them again."
 }
 else {
-    Write-Host "Running deterministic network-storage fault simulations (locks, resumable journals, interrupted transactions, long paths, and compatible Windows enumeration)..."
+    Write-Host "Running deterministic network-storage fault simulations (locks, resumable journals, interrupted transactions, path length limits, and compatible Windows enumeration)..."
     & (Join-Path $PSScriptRoot "Test-PortableStorage.ps1")
     if ($LASTEXITCODE -ne 0) { throw "Deterministic network-storage fault simulations failed." }
 }

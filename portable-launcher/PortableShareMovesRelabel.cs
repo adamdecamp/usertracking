@@ -203,6 +203,8 @@ internal sealed partial class PortableStorage
         }
         else
         {
+            RequireNewDocumentPathFits(systemId, destination, CommitMoveNameLength);
+            LocalIntakeDirectory(systemId, ValidOrganizationName(organization));
             key = QueueShareMove(systemId, key, destination, "relabel", null, expected, named);
             result["queued"] = true;
         }
