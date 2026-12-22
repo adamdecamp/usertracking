@@ -19,6 +19,7 @@ internal static partial class PortableStorageTests
         RunLongNameFirstCommitPdf(parent);
         RunLongNameComplete(parent);
         RunLongNameCompleteRoom(parent);
+        RunCompleteStopped(parent);
         RunLongNameArchiveDigits(parent);
         RunLongNameStoredAlready(parent);
         RunLongNameWaitingGone(parent);
@@ -288,6 +289,76 @@ internal static partial class PortableStorageTests
                             )
                             .SequenceEqual(zip),
                     "The committed copy moves to Complete under a name that fits. " + Json.Serialize(result)
+                );
+            }
+        }
+    }
+
+    // The launcher stops after a committed local copy got another name in Complete, before the map has it: a shortened
+    // name, or _1 beside an earlier version. The system folder holds another ZIP of the same PDF, so only that copy shows
+    // that the Document is there. The next Commit keeps its record.
+    private static void RunCompleteStopped(string parent)
+    {
+        foreach (bool longName in new[] { true, false })
+        {
+            string id = longName ? "ln-stop" : "ln-stop1";
+            PortableStorage storage;
+            LongNameSystem system = NewLongNameCase(parent, id, out storage);
+            using (storage)
+            {
+                string root = storage.LocalWorkspacePath(id),
+                    name = longName
+                        ? PathLengthName(root.Length, PathLengthSaar, 257)
+                        : "Sample_Person_GEN_SAAR_25SEP2026.pdf.zip",
+                    relative = PathLengthSaar + name,
+                    shared = LongNameSharePath(system, relative),
+                    complete = Path.Combine(root, "Organizations", "GOV", "GOV Complete"),
+                    support = Path.Combine(root, "System"),
+                    saved = Path.Combine(parent, id + "-saved");
+                byte[] pdf = TaggedPdf("stopped " + id);
+                storage.StoreEvidencePdf(id, "GOV", "SAAR", name, pdf);
+                byte[] zip = File.ReadAllBytes(LocalEvidenceFile(storage, id, relative)),
+                    other = EvidenceZip("Another name.pdf", pdf);
+                Directory.CreateDirectory(Path.GetDirectoryName(shared));
+                File.WriteAllBytes(shared, other);
+                if (!longName)
+                    File.WriteAllBytes(Path.Combine(complete, name), EvidenceZip("Old.pdf", TaggedPdf("earlier")));
+                system.Artifacts.Add(PathLengthArtifact("SAAR", relative, zip));
+                PortableStorage.StageReachedForTests = stage =>
+                {
+                    if (stage != "publication-local-finalize")
+                        return;
+                    Directory.CreateDirectory(saved);
+                    foreach (string file in Directory.GetFiles(support))
+                        File.Copy(file, Path.Combine(saved, Path.GetFileName(file)), true);
+                };
+                try
+                {
+                    LongNameCommit(system, storage);
+                }
+                finally
+                {
+                    PortableStorage.StageReachedForTests = null;
+                }
+                Assert(
+                    Directory
+                        .GetFiles(complete)
+                        .Any(file => Path.GetFileName(file) != name && File.ReadAllBytes(file).SequenceEqual(zip)),
+                    id + ": the local copy got another name in Complete."
+                );
+                // What the stopped launcher left: the file moved, the map as it was.
+                foreach (string file in Directory.GetFiles(support))
+                    File.Delete(file);
+                foreach (string file in Directory.GetFiles(saved))
+                    File.Copy(file, Path.Combine(support, Path.GetFileName(file)));
+                Assert(Equals(MoveLedgerMap(storage, id)[relative]["pending"], true), id + ": the map still waits.");
+                Dictionary<string, object> again = LongNameCommit(system, storage);
+                Assert(
+                    LongNameWarnings(again).Length == 0
+                        && LongNameRecords(storage, id).Length == 1
+                        && Equals(MoveLedgerMap(storage, id)[relative]["pending"], false)
+                        && File.ReadAllBytes(shared).SequenceEqual(other),
+                    id + ": the Document keeps its record. " + Json.Serialize(again)
                 );
             }
         }

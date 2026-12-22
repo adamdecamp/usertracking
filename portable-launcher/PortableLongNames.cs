@@ -420,6 +420,19 @@ internal sealed partial class PortableStorage
         return null;
     }
 
+    // True when CompletedPath can have given name the path in folder: with _N, or another name where name has no room. A
+    // Commit that stopped before the map had that path finds the file by it; the caller compares the contents.
+    private static bool MayBeCompletedAs(string folder, string name, string path)
+    {
+        string extension = Path.GetExtension(name);
+        return path.EndsWith(extension, StringComparison.OrdinalIgnoreCase)
+            && (
+                folder.Length + 1 + name.Length + ArchiveNumberLength > FilePathLimit
+                || Path.GetFileName(path)
+                    .StartsWith(Path.GetFileNameWithoutExtension(name) + "_", StringComparison.OrdinalIgnoreCase)
+            );
+    }
+
     // How long a file name in folder can be on both sides.
     private static int ArchiveNameRoom(string sharedRoot, string workspaceRoot, string folder)
     {

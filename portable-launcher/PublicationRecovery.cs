@@ -481,7 +481,10 @@ internal sealed partial class PortableStorage
                         queue.Enqueue(entry.Path);
                     continue;
                 }
-                if (!names.Contains(Path.GetFileName(entry.Path)))
+                if (
+                    !names.Contains(Path.GetFileName(entry.Path))
+                    && !(finalCompleteOnly && names.Any(name => MayBeCompletedAs(directory, name, entry.Path)))
+                )
                     continue;
                 try
                 {
