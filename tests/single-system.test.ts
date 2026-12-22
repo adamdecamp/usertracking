@@ -231,7 +231,7 @@ test('the launcher moves an older local copy before anything uses it, and only a
     program = read('../portable-launcher/Program.cs');
   assert.match(
     session,
-    /instance\.Listen\(OnLaterLaunch\);.*storage\.MoveOlderLocalCopies\(instance\.Owned && !LauncherInstance\.AnotherIsRunning\(\)\);/s
+    /instance\.Listen\(OnLaterLaunch\);[\s\S]*storage\.MoveOlderLocalCopies\(instance\.Owned && !LauncherInstance\.AnotherIsRunning\(\)\);/
   );
   const order = [
     'listener.Start();',

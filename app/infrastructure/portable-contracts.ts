@@ -378,11 +378,12 @@ export const decodeCachedMappingResponse: RuntimeDecoder<CachedMappingResponse> 
       !dropped.every(name => typeof name === 'string' && name.length > 0 && name.length <= 500))
   )
     throw new Error(`${context} returned an invalid dropped-mapping list.`);
+  const otherLocalCopy = optionalString(record, 'otherLocalCopy', context, 1000);
   return {
     lastSystemId: optionalString(record, 'lastSystemId', context, 100),
     mappings,
     ...(dropped?.length ? {droppedMappings: dropped as string[]} : {}),
-    otherLocalCopy: optionalString(record, 'otherLocalCopy', context, 1000)
+    ...(otherLocalCopy === undefined ? {} : {otherLocalCopy})
   };
 };
 
