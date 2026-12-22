@@ -88,6 +88,7 @@ internal sealed partial class PortableStorage
             action = MapField(item, "shareMoveAction"),
             bucket = MapField(item, "shareMoveBucket");
         Guid moveId;
+        ValidateShareMoveStamp(item, source != null);
         if (source != null)
         {
             if (

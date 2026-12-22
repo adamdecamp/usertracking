@@ -1,0 +1,482 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+// Organize and Rename of a file on the system folder that no record names (local-first PR 9a,
+// PortableShareMovesOrganize.cs and PortableShareMoveSource.cs): the move is queued with one read of the file and
+// nothing is written there; Commit applies it with neither name in the records, and does not read the whole file again
+// while its size and time are unchanged. Also the size and time in the local evidence map, and new paths that are too
+// long. The fixture is in PortableShareMovesCommitTests.cs; all names and files are synthetic.
+internal static partial class PortableStorageTests
+{
+    private static void RunShareMoveUnrecorded(string parent)
+    {
+        RunShareMoveUnrecordedApplied(parent);
+        RunShareMoveUnrecordedRefusals(parent);
+        RunShareMoveUnrecordedReviews(parent);
+        RunShareMoveUnrecordedRecords(parent);
+        RunShareMoveUnrecordedStamps(parent);
+        RunShareMoveUnrecordedStampFields(parent);
+        RunShareMoveUnrecordedLongPaths(parent);
+        RunShareMoveUnrecordedLocalLongPath(parent);
+    }
+
+    private static Dictionary<string, object> Organize(MoveFixture fixture, string path, string folder)
+    {
+        return Decode(fixture.Storage.OrganizeEvidence(fixture.SystemId, path, folder));
+    }
+
+    // How often the whole file was read or hashed.
+    private static int FullReads(MoveFixture fixture, string[] touches, string relative)
+    {
+        string path = SharePath(fixture, relative);
+        return touches.Count(touch => SweepSame(touch, "read " + path) || SweepSame(touch, "hash " + path));
+    }
+
+    // A rename, a rename again (batched, as Sync sends it), a REWORK marker cleared, an organize, and an organize of a
+    // loose PDF at the top of its organization folder. Before Commit the system folder is untouched and each file is read
+    // once; the read routes find it under its new name. Commit applies the four moves with no full read of any old file.
+    private static void RunShareMoveUnrecordedApplied(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string loose = OrganizeCyber + OrganizeName("Loose"),
+                renamed = OrganizeCyber + OrganizeName("LooseRenamed"),
+                batched = OrganizeCyber + OrganizeName("LooseBatched"),
+                marked = OrganizeCyber + "REWORK_" + OrganizeName("Marked"),
+                cleared = OrganizeCyber + OrganizeName("Marked"),
+                sorting = OrganizeCyber + OrganizeName("Sorting"),
+                sorted = OrganizeTraining + OrganizeName("Sorting"),
+                pdfName = "Sample_Pdf_(GOV)_DTA_Training_02JAN2026.pdf",
+                pdf = "Organizations/GOV/" + pdfName,
+                pdfSorted = OrganizeTraining + pdfName;
+            string[] sources =  { loose, marked, sorting, pdf },
+                targets =  { batched, cleared, sorted, pdfSorted };
+            foreach (string source in sources.Take(3))
+                AddSharedFile(fixture, source, "unrecorded " + Path.GetFileName(source));
+            File.WriteAllBytes(SharePath(fixture, pdf), TaggedPdf("unrecorded pdf"));
+            byte[][] bytes = sources.Select(source => File.ReadAllBytes(SharePath(fixture, source))).ToArray();
+            Dictionary<string, object>[] answers = null;
+            string[] touches = Touches(
+                () =>
+                    answers = new[]
+                    {
+                        Rename(fixture, loose, OrganizeName("LooseRenamed")),
+                        NormalizeBatchItem(fixture, renamed, OrganizeName("LooseBatched")),
+                        Rename(fixture, marked, OrganizeName("Marked")),
+                        OrganizeBatchItem(fixture, sorting, "DTA Training"),
+                        Organize(fixture, pdf, "DTA Training"),
+                    },
+                fixture.Shared
+            );
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                (string)answers[0]["renamed"] == renamed
+                    && (string)answers[1]["renamed"] == batched
+                    && (string)answers[2]["renamed"] == cleared
+                    && (string)answers[3]["organized"] == sorted
+                    && (string)answers[4]["organized"] == pdfSorted
+                    && answers.All(answer => Equals(answer["queued"], true) && Equals(answer["unrecorded"], true))
+                    && LedgerCount(map) == 4
+                    && targets.All(target =>
+                        Equals(map[target]["shareMoveRecordsNamedSource"], false)
+                        && map[target].ContainsKey("shareMoveSourceLength")
+                        && map[target].ContainsKey("shareMoveSourceTicks")
+                    ),
+                "Moves of files no record names are queued: " + Json.Serialize(answers) + " " + Json.Serialize(map)
+            );
+            Assert(
+                ShareWrites(touches).Length == 0
+                    && sources.All(source => FullReads(fixture, touches, source) == 1)
+                    && sources
+                        .Select(
+                            (source, index) => File.ReadAllBytes(SharePath(fixture, source)).SequenceEqual(bytes[index])
+                        )
+                        .All(same => same)
+                    && targets.All(target => !File.Exists(SharePath(fixture, target))),
+                "Before Commit the system folder is untouched and each file was read once: "
+                    + String.Join(", ", touches)
+            );
+            Assert(
+                targets
+                    .Select(
+                        (target, index) =>
+                            fixture.Storage.ReadRelativeFile(fixture.SystemId, target).SequenceEqual(bytes[index])
+                    )
+                    .All(same => same),
+                "The new names read the files where they still are."
+            );
+            Dictionary<string, object> result = null;
+            touches = Touches(() => result = Publish(fixture), fixture.Shared);
+            Assert(
+                MoveCount(result, "applied") == 4
+                    && MoveCount(result, "reviewed") == 0
+                    && sources.All(source => FullReads(fixture, touches, source) == 0)
+                    && sources.All(source => !File.Exists(SharePath(fixture, source)))
+                    && targets
+                        .Select(
+                            (target, index) => File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes[index])
+                        )
+                        .All(same => same)
+                    && MoveLedgerMap(fixture.Storage, fixture.SystemId)
+                        .Values.All(entry => !entry.ContainsKey("shareMoveOnly")),
+                "Commit applies them without reading the old files again: "
+                    + MoveLines(result)
+                    + " "
+                    + String.Join(", ", touches)
+            );
+            Assert(
+                ReadOnlyPaths(fixture).Length == 1
+                    && sources.All(source =>
+                        Logged(fixture, "LEGACY HASH: " + source + " hashed from the system folder") == 1
+                    ),
+                "The records name none of them, and each read has one line: " + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // Nothing is queued and nothing is written for: an organize of an invalid file, a file that is gone, and a change of
+    // letter case only, which the queue code answers itself. A file directly under Organizations/ has no organization
+    // folder; the route's own branch answers it.
+    private static void RunShareMoveUnrecordedRefusals(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded-refusals");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string invalid = OrganizeCyber + OrganizeName("Invalid"),
+                loose = OrganizeCyber + OrganizeName("Loose"),
+                upper = OrganizeName("LOOSE");
+            AddSharedFile(fixture, loose, "unrecorded case");
+            File.WriteAllBytes(SharePath(fixture, invalid), Encoding.UTF8.GetBytes("not a ZIP"));
+            string refused = null,
+                gone = null;
+            Dictionary<string, object> caseOnly = null;
+            string[] touches = Touches(
+                () =>
+                {
+                    refused = RefusalMessage(() => Organize(fixture, invalid, "DTA Training"));
+                    gone = RefusalMessage(() =>
+                        Organize(fixture, OrganizeCyber + OrganizeName("Gone"), "DTA Training")
+                    );
+                    caseOnly = Rename(fixture, loose, upper);
+                },
+                fixture.Shared
+            );
+            Assert(
+                refused != null
+                    && refused.StartsWith("InvalidDataException: ", StringComparison.Ordinal)
+                    && gone == "FileNotFoundException: The selected evidence file no longer exists."
+                    && Equals(caseOnly["collision"], true)
+                    && (string)caseOnly["renamed"] == loose
+                    && (string)caseOnly["existing"] == OrganizeCyber + upper
+                    && !caseOnly.ContainsKey("queued")
+                    && ShareWrites(touches).Length == 0
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                    && File.Exists(SharePath(fixture, invalid)),
+                "An invalid file, a missing one and a case-only rename are answered with nothing queued: "
+                    + refused
+                    + " | "
+                    + gone
+                    + " | "
+                    + Json.Serialize(caseOnly)
+                    + " "
+                    + String.Join(", ", touches)
+            );
+            string top = "Organizations/" + OrganizeName("Top");
+            AddSharedFile(fixture, top, "unrecorded top");
+            RefusalMessage(() => Organize(fixture, top, "DTA Training"));
+            Assert(
+                LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
+                "A file with no organization folder is never queued."
+            );
+        }
+    }
+
+    // What Commit leaves for review, with the file where it was: a name taken on the system folder, a file that changed,
+    // also one that kept its size and time (the copy's hash finds it), a file that is gone, and a relabel, which belongs to
+    // a user's record. Try Again moves the first once its name is free.
+    private static void RunShareMoveUnrecordedReviews(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded-reviews");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string taken = OrganizeCyber + OrganizeName("Taken"),
+                changed = OrganizeCyber + OrganizeName("Changed"),
+                hidden = OrganizeCyber + OrganizeName("Hidden"),
+                gone = OrganizeCyber + OrganizeName("Gone"),
+                relabeled = OrganizeCyber + OrganizeName("Relabel"),
+                takenTarget = OrganizeTraining + OrganizeName("Taken");
+            foreach (string source in new[] { taken, changed, hidden, gone, relabeled })
+                AddSharedFile(fixture, source, "unrecorded " + Path.GetFileName(source));
+            foreach (string source in new[] { taken, changed, hidden, gone })
+                Assert(Equals(Organize(fixture, source, "DTA Training")["queued"], true), "Queued: " + source);
+            Assert(
+                Equals(Relabel(fixture, relabeled, "GOV", RelabeledName("Relabel2", "GOV"), null)["queued"], true),
+                "The relabel is queued."
+            );
+            byte[] other = AddSharedFile(fixture, takenTarget, "somebody else's file");
+            AddSharedFile(fixture, changed, "changed later, with another length");
+            string hiddenPath = SharePath(fixture, hidden);
+            DateTime time = File.GetLastWriteTimeUtc(hiddenPath);
+            byte[] hiddenBytes = File.ReadAllBytes(hiddenPath);
+            hiddenBytes[hiddenBytes.Length / 2] ^= 1;
+            File.WriteAllBytes(hiddenPath, hiddenBytes);
+            File.SetLastWriteTimeUtc(hiddenPath, time);
+            File.Delete(SharePath(fixture, gone));
+            Dictionary<string, object> result = Publish(fixture);
+            string lines = MoveLines(result);
+            Assert(
+                MoveCount(result, "applied") == 0
+                    && MoveCount(result, "reviewed") == 5
+                    && lines.Contains(takenTarget + " (organize) not moved: name taken on the system folder")
+                    && lines.Contains(OrganizeName("Changed") + " (organize) not moved: changed on the system folder")
+                    && lines.Contains(OrganizeName("Hidden") + " (organize) not moved: changed on the system folder")
+                    && lines.Contains(OrganizeName("Gone") + " (organize) not moved: missing on the system folder")
+                    && lines.Contains("(relabel) not moved: no record names this file")
+                    && File.ReadAllBytes(SharePath(fixture, takenTarget)).SequenceEqual(other)
+                    && File.ReadAllBytes(hiddenPath).SequenceEqual(hiddenBytes)
+                    && new[] { taken, changed, relabeled }.All(source => File.Exists(SharePath(fixture, source)))
+                    && !Directory.GetFiles(fixture.Shared, "*.tmp*", SearchOption.AllDirectories).Any(),
+                "Moves that cannot be done are left for review and change no file: " + lines
+            );
+            var reviewed = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                new[] { taken, changed, hidden, gone, relabeled }.All(source =>
+                    !reviewed[source].ContainsKey("shareMoveSourceLength")
+                    && !reviewed[source].ContainsKey("shareMoveSourceTicks")
+                ),
+                "A move left for review keeps no size and time: " + Json.Serialize(reviewed)
+            );
+            File.Delete(SharePath(fixture, takenTarget));
+            PostReview(fixture, "retry", taken, taken);
+            result = Publish(fixture);
+            Assert(
+                MoveCount(result, "applied") == 1
+                    && File.Exists(SharePath(fixture, takenTarget))
+                    && !File.Exists(SharePath(fixture, taken)),
+                "Try Again moves the file once its name is free: " + MoveLines(result)
+            );
+        }
+    }
+
+    // Records made while the move waits decide as they do for a recorded file: one at the new name gets the move, one at
+    // the old name cancels it. An archive chained onto the rename is applied with no record.
+    private static void RunShareMoveUnrecordedRecords(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded-records");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string adopted = OrganizeCyber + OrganizeName("Adopted"),
+                stays = OrganizeCyber + OrganizeName("Stays"),
+                archived = OrganizeCyber + OrganizeName("Archived"),
+                target = OrganizeTraining + OrganizeName("Adopted");
+            byte[] adoptedBytes = AddSharedFile(fixture, adopted, "unrecorded adopted"),
+                staysBytes = AddSharedFile(fixture, stays, "unrecorded stays");
+            AddSharedFile(fixture, archived, "unrecorded archived");
+            Organize(fixture, adopted, "DTA Training");
+            Organize(fixture, stays, "DTA Training");
+            Rename(fixture, archived, OrganizeName("Archived2"));
+            string archive = (string)
+                Decode(fixture.Storage.ArchiveEvidence(fixture.SystemId, OrganizeCyber + OrganizeName("Archived2")))[
+                    "archived"
+                ];
+            AddRecord(fixture, target, Sha256(adoptedBytes));
+            AddRecord(fixture, stays, Sha256(staysBytes));
+            Dictionary<string, object> result = Publish(fixture);
+            Assert(
+                MoveCount(result, "applied") == 2
+                    && MoveCount(result, "reviewed") == 0
+                    && MoveLines(result) == "COMMIT FILE MOVE CANCELLED: records still name " + stays
+                    && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(adoptedBytes)
+                    && !File.Exists(SharePath(fixture, adopted))
+                    && File.ReadAllBytes(SharePath(fixture, stays)).SequenceEqual(staysBytes)
+                    && File.Exists(SharePath(fixture, archive))
+                    && !File.Exists(SharePath(fixture, archived))
+                    && ReadOnlyPaths(fixture).Contains(target)
+                    && ReadOnlyPaths(fixture).Contains(stays),
+                "A record made at the new name gets the move, one at the old name cancels it: " + MoveLines(result)
+            );
+        }
+    }
+
+    // The size and time save a full read only while they are true: a file touched since, and a move an older release
+    // queued without them, are read once more at Commit and moved. A recorded hash is stored without them.
+    private static void RunShareMoveUnrecordedStamps(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded-stamps");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> recorded = CommitDocument(fixture, "Recorded");
+            string touched = OrganizeCyber + OrganizeName("Touched"),
+                older = OrganizeCyber + OrganizeName("Older"),
+                archived = OrganizeCyber + OrganizeName("Archived"),
+                source = (string)recorded["path"];
+            foreach (string file in new[] { touched, older, archived })
+                AddSharedFile(fixture, file, "unrecorded " + Path.GetFileName(file));
+            Organize(fixture, touched, "DTA Training");
+            Organize(fixture, older, "DTA Training");
+            Organize(fixture, source, "DTA Training");
+            string archive = (string)Decode(fixture.Storage.ArchiveEvidence(fixture.SystemId, archived))["archived"];
+            PointArtifact(recorded, OrganizeTraining + Path.GetFileName(source));
+            File.SetLastWriteTimeUtc(SharePath(fixture, touched), new DateTime(2026, 1, 5, 0, 0, 0, DateTimeKind.Utc));
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                map[archive].ContainsKey("shareMoveSourceTicks")
+                    && !map[(string)recorded["path"]].ContainsKey("shareMoveSourceTicks")
+                    && !map[(string)recorded["path"]].ContainsKey("shareMoveSourceLength"),
+                "Only a hash read from the file itself has its size and time: " + Json.Serialize(map)
+            );
+            Dictionary<string, object> old = map[OrganizeTraining + OrganizeName("Older")];
+            old.Remove("shareMoveSourceLength");
+            old.Remove("shareMoveSourceTicks");
+            InvokePrivate(fixture.Storage, "WriteLocalEvidenceMap", fixture.SystemId, map);
+            Dictionary<string, object> result = null;
+            string[] touches = Touches(() => result = Publish(fixture), fixture.Shared);
+            Assert(
+                MoveCount(result, "applied") == 4
+                    && FullReads(fixture, touches, touched) > 0
+                    && FullReads(fixture, touches, older) > 0
+                    && FullReads(fixture, touches, archived) == 0
+                    && new[] { touched, older, archived, source }.All(file => !File.Exists(SharePath(fixture, file))),
+                "A file touched since, or queued without its size and time, is read again: "
+                    + MoveLines(result)
+                    + " "
+                    + String.Join(", ", touches)
+            );
+        }
+    }
+
+    // An older release that turns a move back leaves the size and time on the entry: the map is read and they are gone.
+    // On a waiting move a wrong or missing one is an invalid map.
+    private static void RunShareMoveUnrecordedStampFields(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded-fields");
+        using (fixture.Storage)
+        {
+            string kept = (string)CommitDocument(fixture, "Kept")["path"],
+                loose = OrganizeCyber + OrganizeName("Loose"),
+                target = OrganizeTraining + OrganizeName("Loose");
+            AddSharedFile(fixture, loose, "unrecorded fields");
+            Organize(fixture, loose, "DTA Training");
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            map[kept]["shareMoveSourceLength"] = 12L;
+            map[kept]["shareMoveSourceTicks"] = "left behind";
+            InvokePrivate(fixture.Storage, "WriteLocalEvidenceMap", fixture.SystemId, map);
+            map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                !map[kept].ContainsKey("shareMoveSourceLength")
+                    && !map[kept].ContainsKey("shareMoveSourceTicks")
+                    && map[target].ContainsKey("shareMoveSourceTicks"),
+                "A size and time left on an entry with no waiting move are dropped: " + Json.Serialize(map)
+            );
+            string[] accepted = new Dictionary<string, Action<Dictionary<string, object>>>
+            {
+                { "text length", entry => entry["shareMoveSourceLength"] = "12" },
+                { "negative time", entry => entry["shareMoveSourceTicks"] = -1 },
+                { "fraction", entry => entry["shareMoveSourceLength"] = 1.5 },
+                { "no time", entry => entry.Remove("shareMoveSourceTicks") },
+            }
+                .Where(change =>
+                    MapEntryRejection(fixture.Storage, fixture.SystemId, target, change.Value)
+                    != "InvalidDataException: A local evidence-map file move is invalid."
+                )
+                .Select(change => change.Key)
+                .ToArray();
+            Assert(
+                accepted.Length == 0,
+                "A malformed size or time on a waiting move is an invalid map: " + String.Join(", ", accepted)
+            );
+            Assert(EvidenceMapVersion(fixture.Storage, fixture.SystemId) == 2, "The map keeps its version.");
+        }
+    }
+
+    // On the system folder's side: a name too long for it, and a short name in a folder that leaves no room for the
+    // temporary name Commit writes first. Each is refused when it is asked for, before the file is read.
+    private static void RunShareMoveUnrecordedLongPaths(string parent)
+    {
+        const string id = "unrec-long",
+            organization = "SAMPLELONGORGANIZATIONXY",
+            deep = "Organizations/" + organization + "/" + organization + " SAAR/";
+        string shared = PathOfLength(Path.Combine(parent, id + "-share"), 156),
+            loose = PathLengthCert + OrganizeName("Loose"),
+            shortName = "Sample_SAAR_25SEP2026.pdf.zip",
+            shallow = "Organizations/" + organization + "/" + shortName,
+            over = PathLengthName(156, PathLengthCert, 261, "DoD_Cyber_Cert");
+        using (PortableStorage storage = PathLengthStorage(parent, id, 156))
+        {
+            foreach (string source in new[] { loose, shallow })
+            {
+                string path = Path.Combine(shared, source.Replace('/', '\\'));
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.WriteAllBytes(path, EvidenceZip(Path.GetFileNameWithoutExtension(path), TaggedPdf(source)));
+            }
+            string[] touches = Touches(
+                () =>
+                {
+                    RefusedForLength(
+                        storage,
+                        id,
+                        "Rename of a file no record names",
+                        over,
+                        SharedSide,
+                        2,
+                        () => storage.NormalizeEvidenceFilename(id, loose, over)
+                    );
+                    RefusedForLength(
+                        storage,
+                        id,
+                        "Organize of a file no record names into a deep folder",
+                        shortName,
+                        SharedSide,
+                        157 + deep.Length + 47 - 259,
+                        () => storage.OrganizeEvidence(id, shallow, "SAAR")
+                    );
+                },
+                shared
+            );
+            Assert(
+                157 + deep.Length + shortName.Length <= 259
+                    && ShareWrites(touches).Length == 0
+                    && !touches.Any(touch =>
+                        touch.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                        && !touch.StartsWith("path ", StringComparison.Ordinal)
+                    ),
+                "Neither file is read or moved: " + String.Join(", ", touches)
+            );
+        }
+    }
+
+    // A new path that fits the system folder but not this computer's local copy.
+    private static void RunShareMoveUnrecordedLocalLongPath(string parent)
+    {
+        const string id = "unrec-loc";
+        string shared = Path.Combine(parent, id + "-share"),
+            loose = PathLengthCert + OrganizeName("Loose"),
+            path = Path.Combine(shared, loose.Replace('/', '\\'));
+        using (PortableStorage storage = PathLengthStorage(parent, id))
+        {
+            int root = storage.LocalWorkspacePath(id).Length;
+            string over = PathLengthName(root, PathLengthCert, 262, "DoD_Cyber_Cert");
+            Assert(shared.Length + 1 + PathLengthCert.Length + over.Length <= 259, "The name fits the system folder.");
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllBytes(path, EvidenceZip(Path.GetFileNameWithoutExtension(path), TaggedPdf("local long")));
+            RefusedForLength(
+                storage,
+                id,
+                "Rename of a file no record names",
+                over,
+                LocalSide,
+                3,
+                () => storage.NormalizeEvidenceFilename(id, loose, over)
+            );
+            Assert(File.Exists(path), "The file stays where it was.");
+        }
+    }
+}

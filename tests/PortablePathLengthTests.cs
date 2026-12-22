@@ -28,6 +28,7 @@ internal static partial class PortableStorageTests
         RunPathLengthEndsJobInnerError(parent);
         RunPathLengthPausesCommittedJob(parent);
         RunPathLengthPausesStandIn(parent);
+        RunPathLengthPausesStandInMove(parent);
         RunPathLengthCases(parent);
     }
 

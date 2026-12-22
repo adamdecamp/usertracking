@@ -11,7 +11,7 @@ using System.IO;
 // once a record names it. The ZIP stays where it is on the system folder and in the evidence map, and no move is
 // queued: the page drops the artifact from the records, as before. A Full Rescan run, files outside Organizations/
 // (older layouts), PDFs on the system folder (no record names one) and ZIPs no record names are still reworked on
-// the system folder at once until PR 9, as Organize and Rename treat such files (PortableShareMovesOrganize.cs).
+// the system folder at once until PR 9b.
 internal sealed partial class PortableStorage
 {
     private const string ReworkManagedRefusal = "Only active correction evidence can be marked REWORK.";

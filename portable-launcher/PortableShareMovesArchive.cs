@@ -53,12 +53,13 @@ internal sealed partial class PortableStorage
         bool named;
         string expected = ArchiveExpectedSha256(workspace, entry, source, requestSha256, out named);
         bool legacy = !IsSha256(expected);
+        ShareMoveStamp stamp = null;
         if (legacy)
         {
             // Old records with no hash, or a file no record names: one counted read of the system folder, never a write.
             try
             {
-                expected = FileHashWithRetry(SafeRelativePath(Root(systemId), source), EvidenceLimit);
+                expected = HashShareMoveSource(systemId, source, null, false, out stamp);
             }
             catch (FileNotFoundException)
             {
@@ -78,7 +79,16 @@ internal sealed partial class PortableStorage
         {
             {
                 "archived",
-                QueueShareMove(systemId, source, destination, "archive", bucket, expected, named && !dropFromRecords)
+                QueueHashedShareMove(
+                    systemId,
+                    source,
+                    destination,
+                    "archive",
+                    bucket,
+                    expected,
+                    named && !dropFromRecords,
+                    stamp
+                )
             },
             { "queued", true },
         };

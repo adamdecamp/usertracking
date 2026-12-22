@@ -24,6 +24,8 @@ internal sealed partial class PortableStorage
         "shareMoveSha256",
         "shareMoveRecordsNamedSource",
         "shareMoveReservedFrom",
+        ShareMoveLengthField,
+        ShareMoveTicksField,
     };
 
     private static string MapField(Dictionary<string, object> item, string key)
@@ -173,6 +175,21 @@ internal sealed partial class PortableStorage
         bool recordsNamedSource
     )
     {
+        return QueueHashedShareMove(systemId, source, destination, action, bucket, sha256, recordsNamedSource, null);
+    }
+
+    // stamp: P's size and time when sha256 was read from P itself (HashShareMoveSource), else null.
+    private string QueueHashedShareMove(
+        string systemId,
+        string source,
+        string destination,
+        string action,
+        string bucket,
+        string sha256,
+        bool recordsNamedSource,
+        ShareMoveStamp stamp
+    )
+    {
         if (!ShareMoveActions.Contains(action ?? "", StringComparer.Ordinal))
             throw new InvalidDataException("The file move action is invalid.");
         lock (RootLock(systemId))
@@ -262,6 +279,7 @@ internal sealed partial class PortableStorage
             committed["shareMoveId"] = moveId;
             committed["shareMoveSha256"] = expected.ToLowerInvariant();
             committed["shareMoveRecordsNamedSource"] = recordsNamedSource;
+            SetShareMoveStamp(committed, stamp, expected);
             SetShareMoveAction(committed, action, bucket);
             SetAliases(
                 committed,

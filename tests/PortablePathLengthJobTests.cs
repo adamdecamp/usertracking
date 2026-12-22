@@ -231,6 +231,44 @@ internal static partial class PortableStorageTests
         PathLengthStandInRun(fixture, stored, unc, 2, PortableStorage.CommitJobRunOutcome.Failed);
     }
 
+    // The same for a waiting file move: while only the stand-in's path is too long for its new name, the job pauses
+    // instead of leaving the move for review, and it moves the file once the mapped drive answers again.
+    private static void RunPathLengthPausesStandInMove(string parent)
+    {
+        const string id = "pl-uncm";
+        string target = PathOfLength(Path.Combine(parent, "pl-mtarget"), 144),
+            link = Path.Combine(parent, "pl-mdrive"),
+            unc = Path.Combine(target, "share"),
+            stored = Path.Combine(link, "share"),
+            source = PathLengthSaar + "Sample_Person_(GOV)_GEN_SAAR_25SEP2026.pdf.zip",
+            name = PathLengthName(unc.Length, PathLengthSaar, 262);
+        Directory.CreateDirectory(target);
+        MakeShareJunction(link, target);
+        PortableStorage storage;
+        CommitJobFixture fixture = NewCommitJobFixture(parent, id, out storage, stored);
+        using (storage)
+        {
+            string path = Path.Combine(stored, source.Replace('/', '\\'));
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllBytes(path, EvidenceZip(Path.GetFileNameWithoutExtension(path), TaggedPdf("stand-in move")));
+            Assert(
+                Equals(Decode(storage.NormalizeEvidenceFilename(id, source, name))["queued"], true),
+                "The rename waits for Commit."
+            );
+            storage.MappedDriveUnc = given => unc;
+            StartCommitJob(storage, fixture);
+        }
+        Directory.Delete(link, false);
+        PathLengthStandInRun(fixture, stored, unc, 0, PortableStorage.CommitJobRunOutcome.Paused);
+        MakeShareJunction(link, target);
+        PathLengthStandInRun(fixture, stored, unc, 1, PortableStorage.CommitJobRunOutcome.Completed);
+        Assert(
+            File.Exists(Path.Combine(stored, PathLengthSaar.Replace('/', '\\') + name))
+                && !File.Exists(Path.Combine(stored, source.Replace('/', '\\'))),
+            "The file is at its new path on the mapped drive."
+        );
+    }
+
     private static void PathLengthStandInRun(
         CommitJobFixture fixture,
         string stored,

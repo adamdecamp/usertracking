@@ -330,8 +330,9 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // The same for a waiting move. Archive is refused for such a folder; a move an earlier release queued keeps
-    // waiting, the Commit says why, and the Document stays where it was.
+    // The same for a waiting move. Archive is refused for such a folder; a move an earlier release queued is left for
+    // review with the reason (PR 9a), so it does not stop the Commit, and the Document and its record stay where they
+    // were.
     private static void RunPathLengthMoveRoom(string parent)
     {
         const string id = "pl-mroom",
@@ -370,18 +371,26 @@ internal static partial class PortableStorageTests
             entry["shareMoveBucket"] = today;
             map[archive + name] = entry;
             InvokePrivate(storage, "WriteLocalEvidenceMap", id, map);
-            RefusedForLength(
-                storage,
-                id,
-                "Commit of a move to a folder too deep for Commit",
-                name,
-                SharedSide,
-                over,
-                () =>
-                    storage.PublishWorkspace(
-                        id,
-                        PathLengthOrganizationRequest(organization, PathLengthArtifact(kind, archive + name, zip))
-                    )
+            Dictionary<string, object> result = Decode(
+                storage.PublishWorkspace(
+                    id,
+                    PathLengthOrganizationRequest(organization, PathLengthArtifact(kind, archive + name, zip))
+                )
+            );
+            map = MoveLedgerMap(storage, id);
+            string reason = Convert.ToString(
+                    ((Dictionary<string, object>)map[folder + name]["shareMoveReview"])["reason"]
+                ),
+                recorded = Json.Serialize(result["manifest"]);
+            Assert(
+                MoveCount(result, "reviewed") == 1
+                    && MoveCount(result, "applied") == 0
+                    && reason.Contains("The file's folder in the system folder is " + over + " characters too long")
+                    && !reason.Contains(name)
+                    && recorded.Contains(folder + name)
+                    && !recorded.Contains(archive + name)
+                    && LedgerCount(map) == 0,
+                "Commit leaves a move to a folder too deep for it for review and says by how much. " + reason
             );
             Assert(
                 File.Exists(Path.Combine(shared, folder.Replace('/', '\\') + name))

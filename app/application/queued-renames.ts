@@ -3,15 +3,19 @@ import {errorAuditAction, errorDetail} from '../error-utils.ts';
 import {atCommitCheck, atCommitSuffix, retargetArtifactPaths, retargetInSystem} from './move-review.ts';
 
 /**
- * The Document Renamer's renames of committed PDFs that the launcher left for the next Commit (queued). The launcher
- * queues a rename for a PDF the records name, and also when this computer cannot read its records (the working records,
- * or its copy of the last Commit's records), so it never moves a recorded file early; a loose PDF no record names is
- * otherwise renamed at once and never comes here. Commit applies a queued rename only while a record names the new
- * path, so it is kept only once the records follow it. One whose records could not be saved, or one the current records
- * do not name (dropped since the last Commit, or queued while the records could not be read), is undone at once
- * (renamed back on the launcher), so the PDF keeps its name and no audit line or message says it was renamed.
+ * The Document Renamer's renames of PDFs on the system folder, which the launcher leaves for the next Commit (queued).
+ * Commit applies the rename of a PDF a record named only while a record names the new path, so it is kept only once the
+ * records follow it. The rename of a loose PDF no record was known to name (unrecorded) needs no record and is kept.
+ * When the records could not be saved, every queued rename is undone at once (renamed back on the launcher), and so is
+ * one of a PDF the current records dropped since the last Commit: the PDF keeps its name and no audit line or message
+ * says it was renamed.
  */
-export type QueuedRename = {from: string; to: string; cancelled?: boolean | undefined};
+export type QueuedRename = {
+  from: string;
+  to: string;
+  cancelled?: boolean | undefined;
+  unrecorded?: boolean | undefined;
+};
 
 const sameMovePath = (left: string | undefined, right: string) =>
   (left ?? '').replaceAll('\\', '/').toLowerCase() === right.replaceAll('\\', '/').toLowerCase();
@@ -45,9 +49,9 @@ export type QueuedRenameOutcome<T extends QueuedRename> = {
 };
 
 /**
- * Points the records at the queued renames, then undoes each rename they could not follow. A cancelled waiting move
- * (back to the name the system folder still holds) is kept once the records are saved, named or not: nothing waits
- * for it at Commit, and undoing it would queue the move again.
+ * Points the records at the queued renames, then undoes each rename that needs a record and has none. A cancelled
+ * waiting move (back to the name the system folder still holds) is kept once the records are saved, named or not:
+ * nothing waits for it at Commit, and undoing it would queue the move again.
  */
 export async function settleQueuedRenames<T extends QueuedRename>(
   moves: readonly T[],
@@ -66,7 +70,7 @@ export async function settleQueuedRenames<T extends QueuedRename>(
     dropped: QueuedRenameOutcome<T>['dropped'] = [];
   for (const move of moves) {
     const isNamed = named.some(item => sameMovePath(item.from, move.from) && sameMovePath(item.to, move.to));
-    if (isNamed || (move.cancelled && recordsError === undefined)) {
+    if (isNamed || ((move.cancelled || move.unrecorded) && recordsError === undefined)) {
       kept.push(move);
       continue;
     }

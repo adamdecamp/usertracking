@@ -1432,7 +1432,7 @@ export async function processReworkRetention(
   }
   return result;
 }
-/** queued: the launcher left the move of a committed file for the next Commit and changed only the local records. */
+/** queued: the launcher left the move of a file on the system folder for the next Commit and changed only local data. */
 export type EvidenceRenameResult = {
   path: string;
   collisionPath?: string | undefined;
@@ -1440,6 +1440,8 @@ export type EvidenceRenameResult = {
   queued?: boolean | undefined;
   /** A waiting move was cancelled: the file never left this path on the system folder. */
   cancelled?: boolean | undefined;
+  /** A queued rename of a file no record names: Commit applies it without one. */
+  unrecorded?: boolean | undefined;
 };
 export function applyEvidenceRename(candidate: ScannedEvidence, result: EvidenceRenameResult) {
   if (result.collisionPath) return;
@@ -1548,6 +1550,7 @@ export async function normalizeEvidenceDate(
       collisionPath: result.collision ? result.existing : undefined,
       queued: result.queued,
       cancelled: result.cancelled,
+      unrecorded: result.unrecorded,
       ref: result.collision
         ? undefined
         : {

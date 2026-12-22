@@ -7,8 +7,8 @@ using System.Text;
 // More cases of Organize and Rename through the move ledger (local-first PR 8e, PortableShareMovesOrganize.cs): a
 // rename chained onto a relabel into a new organization, the queue branch's own refusals (an archived file, an invalid
 // local copy), an old name (alias) with a live system-folder file, a rename of a waiting move onto a name another
-// Document holds, files no record names (moved at once), and a file only the last committed records name (queued, with
-// the case-only guard). The fixture is in PortableShareMovesCommitTests.cs; all names and files are synthetic.
+// Document holds, and a file only the last committed records name (queued, with the case-only guard). Files no record
+// names are in PortableShareMovesUnrecordedTests.cs. The fixture is in PortableShareMovesCommitTests.cs; all names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     internal static void RunShareMoveOrganizeCases(string parent)
@@ -17,7 +17,7 @@ internal static partial class PortableStorageTests
         RunShareMoveOrganizeRefusals(parent);
         RunShareMoveOrganizeAlias(parent);
         RunShareMoveOrganizeWaitingCollision(parent);
-        RunShareMoveOrganizeUnrecorded(parent);
+        RunShareMoveUnrecorded(parent);
         RunShareMoveOrganizeLastCommitted(parent);
     }
 
@@ -148,7 +148,7 @@ internal static partial class PortableStorageTests
                     + " "
                     + Json.Serialize(applied)
             );
-            // The other computer's records, pulled here, name Q again (only files the records name are queued).
+            // The other computer's records, pulled here, name Q again.
             File.Move(SharePath(fixture, renamed), SharePath(fixture, organized));
             PointArtifact(artifact, organized);
             fixture.Storage.SaveSystemState(fixture.SystemId, MoveRequest(fixture));
@@ -192,63 +192,10 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // System-folder files no record names (such as most loose PDFs the Document Renamer lists) still move at once
-    // outside a Full Rescan run, as before PR 8e, until PR 9: Commit applies a move only while a record names it. A
-    // rename (single and batched, as Sync sends it), a REWORK marker cleared and an organize each move the file now,
-    // with nothing queued and nothing left for the next Commit.
-    private static void RunShareMoveOrganizeUnrecorded(string parent)
-    {
-        MoveFixture fixture = NewMoveFixture(parent, "share-move-organize-unrecorded");
-        using (fixture.Storage)
-        {
-            CommitDocument(fixture, "Recorded");
-            string loose = OrganizeCyber + OrganizeName("Loose"),
-                renamed = OrganizeCyber + OrganizeName("LooseRenamed"),
-                batched = OrganizeCyber + OrganizeName("LooseBatched"),
-                marked = OrganizeCyber + "REWORK_" + OrganizeName("Marked"),
-                cleared = OrganizeCyber + OrganizeName("Marked"),
-                sorting = OrganizeCyber + OrganizeName("Sorting"),
-                organized = OrganizeTraining + OrganizeName("Sorting");
-            byte[] looseBytes = AddSharedFile(fixture, loose, "unrecorded loose"),
-                markedBytes = AddSharedFile(fixture, marked, "unrecorded rework"),
-                sortingBytes = AddSharedFile(fixture, sorting, "unrecorded organize");
-            Dictionary<string, object> rename = Rename(fixture, loose, OrganizeName("LooseRenamed")),
-                batch = NormalizeBatchItem(fixture, renamed, OrganizeName("LooseBatched")),
-                clear = Rename(fixture, marked, OrganizeName("Marked")),
-                organize = Decode(fixture.Storage.OrganizeEvidence(fixture.SystemId, sorting, "DTA Training"));
-            Dictionary<string, object>[] answers = { rename, batch, clear, organize };
-            Assert(
-                (string)rename["renamed"] == renamed
-                    && (string)batch["renamed"] == batched
-                    && (string)clear["renamed"] == cleared
-                    && (string)organize["organized"] == organized
-                    && answers.All(answer => !answer.ContainsKey("queued") && !answer.ContainsKey("collision"))
-                    && File.ReadAllBytes(SharePath(fixture, batched)).SequenceEqual(looseBytes)
-                    && !File.Exists(SharePath(fixture, loose))
-                    && !File.Exists(SharePath(fixture, renamed))
-                    && File.ReadAllBytes(SharePath(fixture, cleared)).SequenceEqual(markedBytes)
-                    && !File.Exists(SharePath(fixture, marked))
-                    && File.ReadAllBytes(SharePath(fixture, organized)).SequenceEqual(sortingBytes)
-                    && !File.Exists(SharePath(fixture, sorting))
-                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
-                "Files no record names move at once with nothing queued: " + Json.Serialize(answers)
-            );
-            Dictionary<string, object> result = Publish(fixture);
-            Assert(
-                MoveCount(result, "applied") == 0
-                    && MoveCount(result, "reviewed") == 0
-                    && File.Exists(SharePath(fixture, batched))
-                    && File.Exists(SharePath(fixture, cleared))
-                    && File.Exists(SharePath(fixture, organized)),
-                "The next Commit has no move of a file no record names: " + MoveLines(result)
-            );
-        }
-    }
-
     // A file the working records dropped since the last Commit is still named by the records on the system folder, so
     // its rename is queued (Read-Only never meets a recorded path with no file), on a computer with no local copy and
     // an empty map. There no local check finds a change of letter case only of such a file: the case-only guard alone
-    // keeps it out of the ledger, and the route's own branch answers it (a collision with the file itself). A rename
+    // keeps it out of the ledger (a collision with the file itself). A rename
     // back cancels the move; with the local copy of the last committed records gone the move is queued all the same
     // (fail closed); and Commit leaves the move for review with a line that is true of the published records.
     private static void RunShareMoveOrganizeLastCommitted(string parent)

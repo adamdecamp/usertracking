@@ -79,7 +79,8 @@ internal static partial class PortableStorageTests
     // the file and then normalizes its name, which chains into one move P to R; organize-relabel relabels the file
     // whose organize waits; relabel-rename renames the file whose relabel waits; rename-archive archives the file
     // whose rename waits. Each is queued with no hash in the request: the launcher finds the recorded one. "organize"
-    // and "rename" queue the move directly. A released file (no record) is never organized or renamed.
+    // and "rename" queue the move directly. A released file (no record) is organized and renamed too (PR 9a), with the
+    // hash the launcher reads from the file; a relabel of it stays with "relabel".
     private static readonly string[] SweepRecordedOrganizes =
     {
         "organize",
@@ -94,6 +95,8 @@ internal static partial class PortableStorageTests
         "relabel-rename",
         "rename-archive",
     };
+    private static readonly string[] SweepReleasedOrganizes = { "organize", "organize-sync", "organize-normalize" };
+    private static readonly string[] SweepReleasedRenames = { "rename", "rename-sync", "rename-archive" };
 
     // reopen-stopped: the reopen itself stops once. The last two apply only where a move can be left for review.
     private static readonly string[] SweepStyles = { "same", "reopen", "new", "reopen-stopped", "dismiss", "retry" };
@@ -112,6 +115,10 @@ internal static partial class PortableStorageTests
         public bool Changed;
         public bool Missing;
         public bool NewFile;
+
+        // The waiting move's new path is too long for the system folder, as one queued by an earlier release, or before
+        // the system folder got a longer path, can be. Try Again is refused for it.
+        public bool TooLong;
 
         // plan: P cannot be read; copy: only from the copy on; pin: P can be read but not removed.
         public string Lock;
@@ -249,6 +256,13 @@ internal static partial class PortableStorageTests
             Name = "late-taken",
             Late = "taken",
             Reviews = true,
+        },
+        new SweepScenario
+        {
+            Name = "path-too-long",
+            TooLong = true,
+            Reviews = true,
+            Shipped = "rename",
         },
         // The planned name is taken, so an archive reserves _1, and then P cannot be moved: a request that still names
         // the planned name goes back to P as well. A second operator may record the file at the planned name as a
@@ -452,6 +466,8 @@ internal static partial class PortableStorageTests
             SweepDocument document = run.Document(name);
             document.Target = SweepTarget(fixture, item.Kind, document.Source);
             SweepQueue(run, document);
+            if (scenario.TooLong)
+                SweepTooLong(run, document);
             if (document.Recorded)
                 PointArtifact(SweepArtifact(run.Page, name), document.Target);
         }
@@ -477,6 +493,20 @@ internal static partial class PortableStorageTests
         if (run.Fixture.Storage != null)
             run.Fixture.Storage.Dispose();
         run.Fixture.Storage = null;
+    }
+
+    // Gives the waiting move a new path of 262 characters on the system folder.
+    private static void SweepTooLong(SweepRun run, SweepDocument document)
+    {
+        MoveFixture fixture = run.Fixture;
+        var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+        Dictionary<string, object> entry = map[document.Target];
+        map.Remove(document.Target);
+        string folder = document.Target.Substring(0, document.Target.LastIndexOf('/') + 1);
+        document.Target = folder + PathLengthName(fixture.Shared.Length, folder, 262, "DoD_Cyber_Cert");
+        entry["destination"] = document.Target;
+        map[document.Target] = entry;
+        InvokePrivate(fixture.Storage, "WriteLocalEvidenceMap", fixture.SystemId, map);
     }
 
     private static string[] SweepArchiveKinds(SweepScenario scenario)
@@ -894,6 +924,13 @@ internal static partial class PortableStorageTests
                 path = (string)item["path"];
             if (kind == "retire-pending" || (retry && kind != "move"))
                 continue;
+            if (retry && run.Case.Scenario.TooLong)
+            {
+                string refusal = RefusalMessage(() => PostReview(run.Fixture, "retry", (string)item["key"], path));
+                if (refusal == null || !refusal.StartsWith("PathTooLongException: ", StringComparison.Ordinal))
+                    throw run.Broken("sweep", "Try Again was not refused for the path's length: " + refusal);
+                continue;
+            }
             any = true;
             Dictionary<string, object> answer = PostReview(
                 run.Fixture,
@@ -1006,8 +1043,7 @@ internal static partial class PortableStorageTests
         if (refusal == null)
             return;
         if (
-            !refusal.Contains("records file in the system folder changed")
-            || (run.Case.Other == null && !run.Published)
+            !refusal.Contains("records file in the system folder changed") || (run.Case.Other == null && !run.Published)
         )
             throw run.Broken("I4", refusal);
         SweepReopen(run, false);
@@ -1139,17 +1175,17 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // A released file is only ever archived; one other kind shows that the rest are left for review.
+    // A released file is archived, organized or renamed; a relabel of it is left for review.
     private static IEnumerable<KeyValuePair<SweepScenario, string>> SweepPairs()
     {
         return SweepScenarios.SelectMany(scenario =>
             SweepKinds
-                .Where(kind => scenario.Main != "Released" || kind == "archive" || kind == "relabel")
                 .SelectMany(kind =>
                     kind == "archive" ? SweepArchiveKinds(scenario)
                     : kind == "relabel" && scenario.Main != "Released" ? SweepRecordedRelabels
-                    : kind == "organize" ? SweepRecordedOrganizes
-                    : kind == "rename" ? SweepRecordedRenames
+                    : kind == "organize"
+                        ? (scenario.Main == "Released" ? SweepReleasedOrganizes : SweepRecordedOrganizes)
+                    : kind == "rename" ? (scenario.Main == "Released" ? SweepReleasedRenames : SweepRecordedRenames)
                     : new[] { kind }
                 )
                 .Concat(scenario.Main != "Released" ? SweepRecordedUnarchives : new string[0])
@@ -1170,7 +1206,8 @@ internal static partial class PortableStorageTests
 
     // The organizes and renames made through the routes, each once with a scenario that shows it: a name taken on the
     // system folder only, a changed file, a second waiting move, new files waiting for the same Commit, a local ZIP
-    // that is another container than the published one, and a name taken after the Commit stopped.
+    // that is another container than the published one, a name taken after the Commit stopped, and the released file, moved
+    // and with its new name taken.
     private static readonly string[][] SweepShippedOrganizes =
     {
         new[] { "taken", "organize-normalize" },
@@ -1179,6 +1216,9 @@ internal static partial class PortableStorageTests
         new[] { "new-file", "rename-archive" },
         new[] { "container", "organize-sync" },
         new[] { "late-taken", "rename-sync" },
+        new[] { "released", "organize-sync" },
+        new[] { "released", "rename-sync" },
+        new[] { "released-taken", "organize-normalize" },
     };
 
     // Each scenario once, with the kinds of move in turn, and an archive's entry points in turn. The released file is
@@ -1215,18 +1255,15 @@ internal static partial class PortableStorageTests
     // is in at least one case.
     private static List<SweepCase> SweepShipped(List<SweepCase> cases)
     {
-        Func<SweepCase, string[]> features = item => new[]
-        {
-            "stop " + item.Stop,
-            "scenario " + item.Scenario.Name,
-            "kind "
-                + item.Kind
-                + (item.Kind.StartsWith("archive-", StringComparison.Ordinal) && item.Scenario.Main == "Released"
-                    ? " released"
-                    : ""),
-            (item.Kill ? "kill " : "throw ") + item.Style,
-            "other " + item.Other + " " + item.Style,
-        };
+        Func<SweepCase, string[]> features = item =>
+            new[]
+            {
+                "stop " + item.Stop,
+                "scenario " + item.Scenario.Name,
+                "kind " + item.Kind + (item.Scenario.Main == "Released" ? " released" : ""),
+                (item.Kill ? "kill " : "throw ") + item.Style,
+                "other " + item.Other + " " + item.Style,
+            };
         var open = new HashSet<string>(cases.SelectMany(features));
         var chosen = new List<SweepCase>();
         while (open.Count > 0)

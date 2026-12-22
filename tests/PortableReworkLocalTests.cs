@@ -156,7 +156,7 @@ internal static partial class PortableStorageTests
                 "Rework refuses an archived Document: " + archived
             );
             // A ZIP no record names (a loose file on the system folder) and a Full Rescan run still extract onto the
-            // system folder at once until PR 9.
+            // system folder at once until PR 9b.
             string stray = ReworkCyber + "Sample Stray GOV Cyber Cert.pdf.zip";
             AddSharedFile(fixture, stray, "rework stray");
             Dictionary<string, object> unrecorded = ReworkBatch(fixture, stray, false),

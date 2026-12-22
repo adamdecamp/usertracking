@@ -374,6 +374,54 @@ internal static partial class PortableStorageTests
                 },
                 Check = (fixture, state, again) => ParityApplied(fixture, state, "ParityRestore"),
             },
+            // Files no record names: one is organized in the batch a Sync sends, one renamed. Both kinds of Commit apply
+            // the moves with neither name in the records.
+            new ParityRow
+            {
+                Name = "unrecorded-organize",
+                Arrange = (fixture, state) =>
+                {
+                    ParityDocument(fixture, state, "ParityRecorded");
+                    foreach (string tag in new[] { "ParityLoose", "ParityOther" })
+                    {
+                        state.Sources[tag] = OrganizeCyber + OrganizeName(tag);
+                        state.Tags[Sha256(AddSharedFile(fixture, state.Sources[tag], "unrecorded " + tag))] = tag;
+                    }
+                    Dictionary<string, object> organized = OrganizeBatchItem(
+                            fixture,
+                            state.Sources["ParityLoose"],
+                            "DTA Training"
+                        ),
+                        renamed = NormalizeBatchItem(
+                            fixture,
+                            state.Sources["ParityOther"],
+                            OrganizeName("ParityRenamed")
+                        );
+                    Assert(
+                        Equals(organized["queued"], true) && Equals(renamed["queued"], true),
+                        "Both moves are recorded for Commit: " + Json.Serialize(new object[] { organized, renamed })
+                    );
+                    return null;
+                },
+                Check = (fixture, state, again) =>
+                {
+                    string snapshot = ParitySnapshot(fixture, state);
+                    Assert(
+                        ReadOnlyPaths(fixture).SequenceEqual(new[] { state.Sources["ParityRecorded"] })
+                            && snapshot.Contains(
+                                "file " + OrganizeTraining + OrganizeName("ParityLoose") + " = ParityLoose"
+                            )
+                            && snapshot.Contains(
+                                "file " + OrganizeCyber + OrganizeName("ParityRenamed") + " = ParityOther"
+                            )
+                            && !File.Exists(SharePath(fixture, state.Sources["ParityLoose"]))
+                            && !File.Exists(SharePath(fixture, state.Sources["ParityOther"]))
+                            && Logged(fixture, "COMMIT FILE MOVES APPLIED: 2 ") == 1
+                            && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
+                        "unrecorded-organize: both files moved, the records unchanged: " + snapshot
+                    );
+                },
+            },
             // A released file (archive-file, with the hash its release kept) and a deleted user's file
             // (archive-deleted-user, no hash): no record names either; the deleted user's old copy cannot be removed
             // (pinned), so it waits as an old copy for the next Commit.

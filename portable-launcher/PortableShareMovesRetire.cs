@@ -82,15 +82,7 @@ internal sealed partial class PortableStorage
             if (!ShareFileExists(sharedRoot, path))
                 return "retired";
             var info = new FileInfo(path);
-            object length,
-                ticks;
-            bool sameAsReceipt =
-                useReceipt
-                && entry.TryGetValue("sharedLength", out length)
-                && entry.TryGetValue("sharedLastWriteUtcTicks", out ticks)
-                && Convert.ToInt64(length, CultureInfo.InvariantCulture) == info.Length
-                && Convert.ToInt64(ticks, CultureInfo.InvariantCulture) == info.LastWriteTimeUtc.Ticks;
-            bool same = sameAsReceipt;
+            bool same = useReceipt && (SameAsReceipt(entry, info) || SameAsQueued(entry, info));
             try
             {
                 same = same || MatchesExpected(path, ShareHash(path), sha256);

@@ -49,6 +49,7 @@ internal sealed partial class PortableStorage
 
         // The last committed records, or null when they cannot be read (ShareMoveIdentity).
         public Dictionary<string, object> Committed;
+        public string SystemId;
         public bool Active;
         public bool MapChanged;
         public int Retired;
@@ -144,6 +145,7 @@ internal sealed partial class PortableStorage
     // false when the records file changed since the local copy's starting point: usually a Commit of this computer that
     // stopped after it wrote that file.
     private ShareMovePlan PlanShareMoves(
+        string systemId,
         string sharedRoot,
         string workspaceRoot,
         bool baseCurrent,
@@ -154,7 +156,7 @@ internal sealed partial class PortableStorage
         PublicationHashCache hashCache
     )
     {
-        var plan = new ShareMovePlan { Names = ReadShareMoveNames(workspaceRoot) };
+        var plan = new ShareMovePlan { SystemId = systemId, Names = ReadShareMoveNames(workspaceRoot) };
         string committedHash;
         if (
             (
@@ -184,7 +186,7 @@ internal sealed partial class PortableStorage
                 Action = MapField(entry, "shareMoveAction"),
                 Expected = MapField(entry, "shareMoveSha256"),
             };
-            // 3a. The records about to be published are the truth; the ledger never moves a file they do not name.
+            // 3a. The records about to be published are the truth; the ledger never moves a file they name at P.
             // A request built before the queue (or before an archive took a free _N) may name an old name of this
             // Document; only this Document's own artifacts follow (PortableShareMovesRecords.cs).
             bool sourceNamed = named.Contains(item.Source),
@@ -214,7 +216,9 @@ internal sealed partial class PortableStorage
                 item.Reason = "records still name the old path";
             else if (!destinationNamed && MapFlag(entry, "shareMoveRecordsNamedSource"))
                 item.Reason = ShareMoveUnnamedReason;
-            else if (!destinationNamed && item.Action != "archive")
+            // A file no record names is archived, organized or renamed. A relabel or a restored SAAR belongs to a user's
+            // record, so without one it is left for review.
+            else if (!destinationNamed && (item.Action == "relabel" || item.Action == "restore-saar"))
                 item.Reason = ShareMoveNeverNamedReason;
             if (item.Reason == null)
                 try
@@ -238,10 +242,11 @@ internal sealed partial class PortableStorage
                 }
                 catch (Exception error)
                 {
-                    // A file that is locked, denied or too large is a review item, as at copy (step 5); an unreachable
-                    // system folder still stops the Commit. Once the records file is written the move is committed and
-                    // is never turned back: the error stops this Commit, and the same one can run again.
-                    if (!baseCurrent || (!IsPerFileShareError(error) && !(error is InvalidDataException)))
+                    // A file that is locked, denied or too large, or whose path is too long, is a review item, as at
+                    // copy (step 5); an unreachable system folder still stops the Commit. Once the records file is
+                    // written the move is committed and is never turned back: the error stops this Commit, and the same
+                    // one can run again.
+                    if (!baseCurrent || !IsShareMoveReviewError(systemId, error))
                         throw;
                     item.Reason = "could not be read on the system folder: " + CleanLine(error.Message, 200);
                 }
@@ -322,16 +327,13 @@ internal sealed partial class PortableStorage
             item.SourceLength = info.Length;
             item.SourceTicks = info.LastWriteTimeUtc.Ticks;
             string published = MapField(item.Entry, "publishedSha256");
-            object length,
-                ticks;
-            bool receipt =
-                IsSha256(published)
-                && item.Entry.TryGetValue("sharedLength", out length)
-                && item.Entry.TryGetValue("sharedLastWriteUtcTicks", out ticks)
-                && Convert.ToInt64(length, CultureInfo.InvariantCulture) == info.Length
-                && Convert.ToInt64(ticks, CultureInfo.InvariantCulture) == info.LastWriteTimeUtc.Ticks;
-            string hash = receipt ? published.ToLowerInvariant() : ShareHash(source);
-            if (receipt || MatchesExpected(source, hash, item.Expected))
+            bool receipt = IsSha256(published) && SameAsReceipt(item.Entry, info),
+                queued = !receipt && SameAsQueued(item.Entry, info);
+            string hash =
+                receipt ? published.ToLowerInvariant()
+                : queued ? item.Expected.ToLowerInvariant()
+                : ShareHash(source);
+            if (receipt || queued || MatchesExpected(source, hash, item.Expected))
             {
                 item.Mode = "server-copy";
                 item.Sha256 = hash;

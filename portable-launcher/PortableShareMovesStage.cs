@@ -134,7 +134,7 @@ internal sealed partial class PortableStorage
             }
             catch (Exception error)
             {
-                if (!IsPerFileShareError(error) && !(error is InvalidDataException))
+                if (!IsShareMoveReviewError(plan.SystemId, error))
                     throw;
                 item.Reason = "could not be copied on the system folder: " + CleanLine(error.Message, 200);
             }
