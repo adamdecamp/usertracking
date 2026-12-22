@@ -2,7 +2,7 @@ import {readSource} from './support/read-source.ts';
 import assert from 'node:assert/strict';
 
 import test from 'node:test';
-import {droppedMappingsNotice} from '../app/application/read-only-recovery.ts';
+import {droppedMappingsNotice, otherLocalCopyNotice} from '../app/application/read-only-recovery.ts';
 import {decodeCachedMappingResponse} from '../app/infrastructure/portable-contracts.ts';
 import {readPageSource} from './page-source.ts';
 
@@ -209,6 +209,41 @@ test('reports and notices always cover the one system', () => {
   assert.match(report, /systemIds=\(defaults\.length\?defaults:systems\.map\(system=>system\.id\)\)\.slice\(0,1\)/);
   assert.doesNotMatch(notices, /All Active Systems|setSys\(/);
   assert.match(notices, /const sys=initialSystem,/);
+});
+
+test('a second local copy that may hold changes is named to the operator, with what happens next', () => {
+  const folder = 'C:\\Users\\sample\\AppData\\Local\\InformationSystemUserTracker\\Local Workspaces\\0123',
+    text = otherLocalCopyNotice(folder);
+  assert.match(text, /may hold changes that were not committed, and they are not shown here/);
+  assert.ok(text.includes(`Its folder is ${folder}.`));
+  assert.match(text, /R\.A\.P\.T\.O\.R\. opens the second copy the next time it starts/);
+  assert.equal(decodeCachedMappingResponse({mappings: [], otherLocalCopy: folder}).otherLocalCopy, folder);
+  assert.equal(decodeCachedMappingResponse({mappings: []}).otherLocalCopy, undefined);
+  assert.throws(() => decodeCachedMappingResponse({mappings: [], otherLocalCopy: 1}), /otherLocalCopy/);
+  assert.match(
+    page,
+    /if\(cached\.otherLocalCopy\)notify\(otherLocalCopyNotice\(cached\.otherLocalCopy\),'warning','Second Local Copy'\);/
+  );
+});
+
+test('the launcher moves an older local copy before anything uses it, and only as the one launcher', () => {
+  const session = read('../portable-launcher/PortableCommitJobSession.cs'),
+    program = read('../portable-launcher/Program.cs');
+  assert.match(
+    session,
+    /instance\.Listen\(OnLaterLaunch\);.*storage\.MoveOlderLocalCopies\(instance\.Owned && !LauncherInstance\.AnotherIsRunning\(\)\);/s
+  );
+  const order = [
+    'listener.Start();',
+    'StartSessionHooks(instance);',
+    'StartCommitJobs(menu);',
+    'Task.Run((Func<Task>)ListenLoop);'
+  ].map(step => program.indexOf(step));
+  assert.deepEqual(
+    order,
+    [...order].sort((left, right) => left - right)
+  );
+  assert.ok(order[0]! > 0);
 });
 
 test('a workstation that had several folders mapped keeps the last-used one and is told once', () => {

@@ -108,6 +108,29 @@ internal sealed class LauncherInstance : IDisposable
         return instance;
     }
 
+    // True when another R.A.P.T.O.R. program runs on this computer, or that cannot be told. An older release gives up
+    // the port before it has finished closing, and it has no mutex.
+    internal static bool AnotherIsRunning()
+    {
+        try
+        {
+            using (Process current = Process.GetCurrentProcess())
+                return Process
+                    .GetProcesses()
+                    .Any(other =>
+                        other.Id != current.Id
+                        && (
+                            other.ProcessName.StartsWith("RAPTOR", StringComparison.OrdinalIgnoreCase)
+                            || String.Equals(other.ProcessName, current.ProcessName, StringComparison.OrdinalIgnoreCase)
+                        )
+                    );
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
     // The pipe's access: this user only, and never over the network (the NETWORK group is denied), so only this user's
     // own processes on this computer can open it. The user owns it, which a later launch checks (Forward).
     internal static PipeSecurity CurrentUserPipeSecurity()

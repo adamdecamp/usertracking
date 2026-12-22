@@ -8673,6 +8673,7 @@ internal static partial class PortableStorageTests
         RunReworkLocal(Path.GetDirectoryName(root));
         RunPathLength(Path.GetDirectoryName(root), args[1]);
         RunLongNames(Path.GetDirectoryName(root));
+        RunLocalCopyPlace(Path.GetDirectoryName(root));
         RunShareMoveSweep(Path.GetDirectoryName(root), args[1]);
         RunOutlookIntake(Path.GetDirectoryName(root));
         RunOutlookIntakeGroupSenders(Path.GetDirectoryName(root));

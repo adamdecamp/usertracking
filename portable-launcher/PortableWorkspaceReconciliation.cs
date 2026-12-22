@@ -19,20 +19,22 @@ internal sealed partial class PortableStorage
     }
 
     // The local copy's folder for a system folder path, named from the path as it was mapped, so a mapped drive and
-    // its UNC path name different folders. Creates nothing.
+    // its UNC path name different folders. The same until the launcher closes (PortableLocalCopyPlace.cs). Creates
+    // nothing.
     internal string LocalWorkspaceFolder(string sharedRoot)
     {
-        string parent = LocalWorkspaceParentDirectory();
-        string rootKey = Sha256(
-                    Path.GetFullPath(sharedRoot)
-                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                        .ToUpperInvariant()
-                )
-                .Substring(0, 24),
-            workspace = Path.Combine(parent, "Local Workspaces", rootKey);
-        if (workspace.Length > 120)
-            workspace = Path.Combine(parent, "W", rootKey.Substring(0, 16));
-        return workspace;
+        return LocalCopyPlaceOf(LocalCopyKey(sharedRoot)).Folder;
+    }
+
+    // The 24 characters a folder on this computer is named with for a root's path.
+    private static string LocalCopyKey(string sharedRoot)
+    {
+        return Sha256(
+                Path.GetFullPath(sharedRoot)
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                    .ToUpperInvariant()
+            )
+            .Substring(0, OlderLocalCopyKeyLength);
     }
 
     private string LocalWorkspaceRoot(string systemId)

@@ -344,6 +344,8 @@ export type CachedMappingResponse = {
   lastSystemId?: string | undefined;
   mappings?: CachedMappingContract[] | undefined;
   droppedMappings?: string[] | undefined;
+  /** The folder of a second local copy that may hold changes not shown (PortableLocalCopyPlace.cs); told once per start. */
+  otherLocalCopy?: string | undefined;
 };
 export const decodeCachedMappingResponse: RuntimeDecoder<CachedMappingResponse> = value => {
   const context = 'Saved mappings',
@@ -379,7 +381,8 @@ export const decodeCachedMappingResponse: RuntimeDecoder<CachedMappingResponse> 
   return {
     lastSystemId: optionalString(record, 'lastSystemId', context, 100),
     mappings,
-    ...(dropped?.length ? {droppedMappings: dropped as string[]} : {})
+    ...(dropped?.length ? {droppedMappings: dropped as string[]} : {}),
+    otherLocalCopy: optionalString(record, 'otherLocalCopy', context, 1000)
   };
 };
 
