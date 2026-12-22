@@ -72,14 +72,16 @@ internal sealed partial class PortableStorage
         string workspaceRoot,
         string organization,
         string filename,
-        string expectedPdfSha256,
-        string completeDirectory
+        string expectedPdfSha256
     )
     {
         if (!IsSha256(expectedPdfSha256))
             return 0;
         string organizationRoot = Path.Combine(workspaceRoot, "Organizations", organization),
-            pendingUpload = Path.Combine(completeDirectory, PendingUploadDirectoryName);
+            pendingUpload = Path.Combine(
+                LocalCompleteFolder(organizationRoot, organization),
+                PendingUploadDirectoryName
+            );
         int moved = 0;
         foreach (
             string candidate in new[]
@@ -97,7 +99,11 @@ internal sealed partial class PortableStorage
                 || !String.Equals(EvidencePdfSha256(candidate), expectedPdfSha256, StringComparison.OrdinalIgnoreCase)
             )
                 continue;
-            string destination = CompletedPath(completeDirectory, filename);
+            string destination = CompletedPath(organizationRoot, organization, candidate, filename);
+            // Neither Complete folder has room: the copy stays where it is.
+            if (destination == null)
+                continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(destination));
             File.Move(candidate, destination);
             if (
                 File.Exists(candidate)

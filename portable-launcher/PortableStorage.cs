@@ -2312,25 +2312,20 @@ internal sealed partial class PortableStorage : IDisposable
                             "The verified local Commit copy was outside its organization folder and could not be transferred to Complete."
                         );
                     string organization = parts[1],
-                        completeRoot = Path.Combine(
-                            workspaceRoot,
-                            "Organizations",
+                        organizationRoot = Path.Combine(workspaceRoot, "Organizations", organization),
+                        place = CompletedPath(
+                            organizationRoot,
                             organization,
-                            SafePart(organization, 80) + " Complete"
+                            item.Source,
+                            Path.GetFileName(item.Source)
                         ),
-                        completeDirectory = completeRoot;
-                    Directory.CreateDirectory(completeDirectory);
-                    string completed = String.Equals(
-                        Path.GetDirectoryName(Path.GetFullPath(item.Source)),
-                        Path.GetFullPath(completeDirectory)
-                            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                        StringComparison.OrdinalIgnoreCase
-                    )
-                        ? item.Source
-                        : CompletedPath(completeDirectory, Path.GetFileName(item.Source));
+                        completed = place ?? item.Source;
                     bool moved = !String.Equals(item.Source, completed, StringComparison.OrdinalIgnoreCase);
                     if (moved)
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(completed));
                         File.Move(item.Source, completed);
+                    }
                     Dictionary<string, object> originalEntry,
                         resolvedEntry,
                         committedEntry = null;
@@ -2370,15 +2365,20 @@ internal sealed partial class PortableStorage : IDisposable
                         );
                         throw;
                     }
-                    completedFiles++;
+                    if (place != null)
+                        completedFiles++;
+                    else
+                        completionErrors.Add(
+                            Path.GetFileName(item.Source)
+                                + ": the file was committed. Its local copy stays where it is, because the path of the Complete folder is too long."
+                        );
                     try
                     {
                         completedFiles += MoveEquivalentCommittedIntakeCopies(
                             workspaceRoot,
                             organization,
                             Path.GetFileName(item.Source),
-                            item.PdfSha256,
-                            completeDirectory
+                            item.PdfSha256
                         );
                     }
                     catch (Exception duplicateError)
@@ -2389,7 +2389,10 @@ internal sealed partial class PortableStorage : IDisposable
                                 + CleanLine(duplicateError.Message, 220)
                         );
                     }
-                    string pendingDirectory = Path.Combine(completeRoot, PendingUploadDirectoryName);
+                    string pendingDirectory = Path.Combine(
+                        LocalCompleteFolder(organizationRoot, organization),
+                        PendingUploadDirectoryName
+                    );
                     try
                     {
                         if (

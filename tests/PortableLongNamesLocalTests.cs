@@ -18,6 +18,7 @@ internal static partial class PortableStorageTests
         RunLongNameSamePdfOtherZip(parent);
         RunLongNameFirstCommitPdf(parent);
         RunLongNameComplete(parent);
+        RunLongNameCompleteRoom(parent);
         RunLongNameArchiveDigits(parent);
         RunLongNameStoredAlready(parent);
         RunLongNameWaitingGone(parent);
@@ -289,6 +290,137 @@ internal static partial class PortableStorageTests
                     "The committed copy moves to Complete under a name that fits. " + Json.Serialize(result)
                 );
             }
+        }
+    }
+
+    // The organization's name leaves its Complete folder too little room for a shortened name, or none for the folder. The
+    // committed local copy goes to a folder named only "Complete", with a number for a name when that has little room too,
+    // or stays where it is. The Document is committed once: nothing waits, and the next Commit has nothing to store.
+    private static void RunLongNameCompleteRoom(string parent)
+    {
+        const string name = "Sample_SAAR_25SEP2026.pdf.zip";
+        // How long the path of the organization's folder is here; how its name in "Complete" starts.
+        CommitLongOrganization(parent, "ln-r1", 195, name, "Complete/Sample_SAAR_25SEP2026", false);
+        CommitLongOrganization(parent, "ln-r2", 210, name, "Complete/Sample_SAAR_25SEP2026", false);
+        CommitLongOrganization(parent, "ln-r3", 210, name, "Complete/Sample_SAAR_25SEP2026", true);
+        CommitLongOrganization(
+            parent,
+            "ln-r4",
+            216,
+            "Sample_Person_GEN_SAAR_25SEP2026.pdf.zip",
+            "Complete/Sa",
+            false
+        );
+        CommitLongOrganization(parent, "ln-r5", 224, name, "Complete/1.pdf.zip", false);
+        // The local copy is so deep that some of its own files have no room either; Commit tries those again without a wait.
+        Func<int, int> delay = PortableStorage.NetworkRetryDelayForTests;
+        PortableStorage.NetworkRetryDelayForTests = attempt => 0;
+        try
+        {
+            CommitLongOrganization(parent, "ln-r6", 241, "S5SEP2026.pdf.zip", "S5SEP2026.pdf.zip", false);
+        }
+        finally
+        {
+            PortableStorage.NetworkRetryDelayForTests = delay;
+        }
+    }
+
+    private static void CommitLongOrganization(
+        string parent,
+        string id,
+        int folderLength,
+        string name,
+        string completed,
+        bool background
+    )
+    {
+        var system = new LongNameSystem
+        {
+            Parent = parent,
+            SystemId = id,
+            Shared = Path.Combine(parent, id + "-share"),
+            Organization = "SAMPLE" + new string('X', 29),
+        };
+        Directory.CreateDirectory(system.Shared);
+        string cache = Path.Combine(parent, id + "-b");
+        Func<PortableStorage> open = () => new PortableStorage("DOMAIN\\" + id, Path.Combine(cache, "mappings.json"));
+        using (PortableStorage storage = open())
+        {
+            storage.MapForFullSession(id, system.Shared, LongNameSession(false));
+            storage.ReleaseLease(id, LongNameSession(false));
+            int here = LocalLength(storage, id, "Organizations/" + system.Organization);
+            cache = PathOfLength(cache, cache.Length + folderLength - here);
+        }
+        using (PortableStorage storage = open())
+        {
+            Assert(
+                storage.MapForFullSession(id, system.Shared, LongNameSession(false))
+                    && LocalLength(storage, id, "Organizations/" + system.Organization) == folderLength,
+                "The organization's folder has the length of this case. "
+                    + LocalLength(storage, id, "Organizations/" + system.Organization)
+            );
+            LongNameCommit(system, storage);
+            string folder = "Organizations/" + system.Organization + "/",
+                local = storage.LocalWorkspacePath(id) + "\\",
+                recorded = folder + system.Organization + " SAAR/" + name;
+            byte[] zip = EvidenceZip("Sample.pdf", TaggedPdf(id));
+            File.WriteAllBytes(local + (folder + name).Replace('/', '\\'), zip);
+            system.Artifacts.Add(PathLengthArtifact("SAAR", recorded, zip));
+            bool stays = completed == name;
+            if (background)
+            {
+                PortableStorage.CommitJob job = storage.CreateCommitJob(id, LongNameRequest(system));
+                Assert(storage.HandOffLeaseToCommitJob(id, LongNameSession(false), job), "The job gets the lease.");
+                PortableStorage.CommitJobRunResult run = storage.RunCommitJobOnce(id, CommitJobOptions(CommitJobClock));
+                Assert(
+                    run.Outcome == PortableStorage.CommitJobRunOutcome.Completed,
+                    "The job completes. " + run.Message
+                );
+                Assert(storage.AcquireLease(id, LongNameSession(false)), "The page takes Full Access again.");
+            }
+            else
+            {
+                Dictionary<string, object> first = LongNameCommit(system, storage);
+                string[] warnings = LongNameWarnings(first);
+                Assert(
+                    Convert.ToInt32(first["publishedFiles"]) == 1
+                        && Convert.ToInt32(first["completedFiles"]) == (stays ? 0 : 1)
+                        && (
+                            stays
+                                ? warnings.Length == 1 && warnings[0].Contains("was committed")
+                                : warnings.Length == 0
+                        ),
+                    id + ": the Document is committed. " + Json.Serialize(first)
+                );
+            }
+            Dictionary<string, object> entry = MoveLedgerMap(storage, id)[recorded];
+            string kept = (string)entry["localPath"];
+            Assert(
+                Equals(entry["pending"], false)
+                    && Convert.ToInt32(LongNameStatus(storage, id)["pendingEvidenceCount"]) == 0
+                    && kept.StartsWith(folder + completed, StringComparison.Ordinal)
+                    && File.ReadAllBytes(local + kept.Replace('/', '\\')).SequenceEqual(zip),
+                id + ": nothing waits and the local copy is kept. " + Json.Serialize(entry)
+            );
+            for (int commit = 2; commit < 4; commit++)
+            {
+                Dictionary<string, object> later = LongNameCommit(system, storage);
+                Assert(
+                    Convert.ToInt32(later["publishedFiles"]) == 0
+                        && Convert.ToInt32(later["completedFiles"]) == 0
+                        && LongNameWarnings(later).Length == 0
+                        && File.ReadAllBytes(local + kept.Replace('/', '\\')).SequenceEqual(zip),
+                    id + ": a later Commit stores nothing. " + Json.Serialize(later)
+                );
+                LongNameRecordsHold(system, storage, id);
+            }
+            // Another copy of the committed Document is not stored again either.
+            File.WriteAllBytes(local + (folder + name).Replace('/', '\\'), zip);
+            Assert(
+                Convert.ToInt32(LongNameCommit(system, storage)["publishedFiles"]) == 0
+                    && Directory.GetFiles(Path.GetDirectoryName(LongNameSharePath(system, recorded))).Length == 1,
+                id + ": a second copy is not stored."
+            );
         }
     }
 

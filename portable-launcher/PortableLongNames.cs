@@ -388,15 +388,36 @@ internal sealed partial class PortableStorage
             : FreeArchivePath(sharedRoot, workspaceRoot, directory, folder, filename, zipped);
     }
 
-    // A free path in the Complete folder, which can be longer than the document-type folder the name was made for: the
-    // name is shortened when it does not fit. The local evidence map keeps the name the file gets.
-    private static string CompletedPath(string directory, string filename)
+    // The path in the Complete folder for source, a committed local file of the organization folder directory: source
+    // itself when it is there already, else a free path. The Complete folder's name is longer than the document-type
+    // folder's, so a name that does not fit is shortened. An organization's name can leave no room for that; the file
+    // then goes to a folder named only "Complete", with a number for a name if need be. Null when that has no room
+    // either: the file stays where it is. The local evidence map keeps the path the file gets.
+    private static string CompletedPath(string directory, string organization, string source, string filename)
     {
-        string path = UniqueDestination(directory, filename);
-        if (path.Length <= FilePathLimit)
-            return path;
-        int room = FilePathLimit - directory.Length - 1 - ArchiveNumberLength;
-        return UniqueDestination(directory, ShortenFilename(filename, ArchiveExtension(filename), room) ?? filename);
+        string[] folders = { LocalCompleteFolder(directory, organization), Path.Combine(directory, "Complete") };
+        if (folders.Contains(Path.GetDirectoryName(source), StringComparer.OrdinalIgnoreCase))
+            return source;
+        string extension = ArchiveExtension(filename);
+        foreach (string folder in folders.Where(folder => folder.Length <= FolderPathLimit))
+        {
+            int room = FilePathLimit - folder.Length - 1;
+            string path = UniqueDestination(folder, filename),
+                fitted = ShortenFilename(filename, extension, room - ArchiveNumberLength);
+            if (path.Length <= FilePathLimit)
+                return path;
+            if (fitted != null)
+                return UniqueDestination(folder, fitted);
+        }
+        for (int index = 1; folders[1].Length <= FolderPathLimit; index++)
+        {
+            string path = Path.Combine(folders[1], index.ToString(CultureInfo.InvariantCulture) + extension);
+            if (path.Length > FilePathLimit)
+                break;
+            if (!File.Exists(path))
+                return path;
+        }
+        return null;
     }
 
     // How long a file name in folder can be on both sides.
