@@ -29,11 +29,14 @@ internal static partial class PortableStorageTests
             RunLocalCopyMoveRefused(folder);
             RunLocalCopyLinks(folder);
             RunLocalCopyWaitingJob(folder);
+            RunLocalCopyEndedJob(folder);
             RunLocalCopyStoppedWork(folder);
             RunLocalCopyBothPlaces(folder);
+            RunLocalCopySecondOpens(folder);
             RunLocalCopyOlderRelease(folder);
             RunLocalCopyShortenedNames(folder);
             RunLocalCopyStoppedMove(folder);
+            RunAnotherLauncherSeen();
         }
         finally
         {
@@ -419,6 +422,78 @@ internal static partial class PortableStorageTests
                     !Directory.Exists(older) && WaitingDocumentsReadOnly(storage, fixture) == 0,
                     "The start after the job ended moves the local copy."
                 );
+        }
+        finally
+        {
+            entry.Delete();
+        }
+    }
+
+    // A background Commit that ended because a path at the older place was too long: its job file moves with the local
+    // copy, the ended job is still found, and the same records then commit in the background.
+    private static void RunLocalCopyEndedJob(string folder)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = OlderLocalCopy(folder, "lcp-end", out storage);
+        string older = OlderPlace(fixture),
+            place = NewPlace(fixture),
+            pdf = PathLengthName(older.Length, PathLengthSaar, 258, "GEN_SAAR", ".pdf"),
+            jobId;
+        CommitJobStartupEntry entry = TestStartupEntry("lcp-end");
+        Func<CommitJobRunner> newRunner = () =>
+            new CommitJobRunner(storage) { Options = () => CommitJobOptions(CommitJobClock), Startup = entry };
+        try
+        {
+            using (storage)
+            {
+                PutWaiting(storage, fixture.SystemId, "Organizations/GOV/", PathLengthSaar + pdf, PdfBytes());
+                fixture.Request = PathLengthRequest(fixture, pdf, Sha256(PdfBytes()));
+                PortableStorage.CommitJob job = StartCommitJob(storage, fixture);
+                jobId = job.JobId;
+                CommitJobRunner runner = newRunner();
+                runner.Start(fixture.SystemId, job.JobId, job.MappedPath, false);
+                WaitUntil(() => !runner.Active, 20, "the job ends for a path that is too long");
+                Dictionary<string, object> status = RunnerStatus(runner, fixture.SystemId);
+                Assert(
+                    Convert.ToString(status["outcome"]) == "failed"
+                        && Convert.ToString(status["error"]).Contains("3 characters too long")
+                        && File.Exists(Path.Combine(older, PortableStorage.CommitJobFilename)),
+                    "The background Commit ends at the older place. " + Json.Serialize(status)
+                );
+            }
+            using (storage = NextStart(fixture))
+            {
+                PortableStorage.CommitJobLoadResult moved = storage.LoadCommitJobAt(place, fixture.SystemId);
+                Assert(
+                    !Directory.Exists(older)
+                        && storage.LocalWorkspaceFolder(fixture.Shared) == place
+                        && moved.Status == PortableStorage.CommitJobLoadStatus.Loaded
+                        && moved.Job.JobId == jobId
+                        && moved.Job.Phase == "failed",
+                    "A local copy with an ended job is moved, with the job file."
+                );
+                CommitJobRunner runner = newRunner();
+                Assert(
+                    !runner.ResumeAtStartup()
+                        && Convert.ToString(RunnerStatus(runner, fixture.SystemId)["outcome"]) == "failed",
+                    "The ended job is found at the short place and reported, not run."
+                );
+                Assert(
+                    storage.MapForFullSession(fixture.SystemId, fixture.Shared, CommitJobPageSession),
+                    "The page takes Full Access."
+                );
+                PortableStorage.CommitJob again = StartCommitJob(storage, fixture);
+                runner = newRunner();
+                runner.Start(fixture.SystemId, again.JobId, again.MappedPath, false);
+                WaitUntil(() => !runner.Active, 90, "the same records commit at the short place");
+                Assert(
+                    Convert.ToString(RunnerStatus(runner, fixture.SystemId)["outcome"]) == "completed"
+                        && CommitJobSharedZips(fixture).Length == 3
+                        && File.Exists(Path.Combine(fixture.Shared, "Organizations", "GOV", "GOV SAAR", pdf + ".zip"))
+                        && !File.Exists(Path.Combine(place, PortableStorage.CommitJobFilename)),
+                    "The same background Commit completes. " + Json.Serialize(RunnerStatus(runner, fixture.SystemId))
+                );
+            }
         }
         finally
         {

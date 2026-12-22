@@ -24,9 +24,10 @@ using System.Text.RegularExpressions;
 // An operator can start an older release after the move. It does not know the new place: it makes a fresh local copy at
 // the old place from the system folder and does not show the work that waits here. That work stays where it is. When
 // this release runs again both places exist, neither is moved, and the one with more to lose is used
-// (ChooseLocalCopyPlace): the new place, unless only the old one may hold changes or has a background Commit to finish.
-// The operator is told where the other one is while it may hold changes. Once those in use are committed, the next start
-// uses the other one, so the work in both reaches the system folder.
+// (ChooseLocalCopyPlace; LocalCopyUse gives the order), the new place when they are equal. The operator is told where
+// the other one is while it may hold changes or holds files that were set aside. What makes a copy MayHoldChanges is
+// work the operator can finish in the app (or a file that cannot be read), so once that is done in the copy in use, the
+// next start uses the other one if changes wait in it, and the work in both reaches the system folder.
 internal sealed partial class PortableStorage
 {
     private const string LocalCopyDirectoryName = "W";
@@ -43,8 +44,12 @@ internal sealed partial class PortableStorage
         // No folder, or no files but the receipts of requests.
         Unused,
 
-        // Everything in it is on the system folder.
+        // Nothing waits in it, and it has none of the files below.
         Committed,
+
+        // Nothing waits in it for Sync, review or Commit, but it holds files that may be nowhere else and that no
+        // Commit copies (HoldsSetAsideFiles), or an old copy on the system folder that its next Commit removes.
+        HoldsSetAsideFiles,
 
         // Changes wait in it, or it could not be read well enough to know.
         MayHoldChanges,
@@ -57,7 +62,7 @@ internal sealed partial class PortableStorage
     {
         public string Folder;
 
-        // The other place, when it exists and may hold changes too; else null.
+        // The other place, when it exists and holds changes or files that are not shown; else null.
         public string Other;
     }
 
@@ -89,8 +94,8 @@ internal sealed partial class PortableStorage
         LocalCopyUse use = UseOfLocalCopy(folder),
             olderUse = UseOfLocalCopy(older);
         return use >= olderUse
-            ? new LocalCopyPlace { Folder = folder, Other = olderUse >= LocalCopyUse.MayHoldChanges ? older : null }
-            : new LocalCopyPlace { Folder = older, Other = use >= LocalCopyUse.MayHoldChanges ? folder : null };
+            ? new LocalCopyPlace { Folder = folder, Other = olderUse >= LocalCopyUse.HoldsSetAsideFiles ? older : null }
+            : new LocalCopyPlace { Folder = older, Other = use >= LocalCopyUse.HoldsSetAsideFiles ? folder : null };
     }
 
     // Asked only when both places exist. Reads only.
@@ -116,17 +121,35 @@ internal sealed partial class PortableStorage
             if (IsAbsent(Path.Combine(system, LocalWorkspaceStateFilename)))
                 return LocalCopyUse.MayHoldChanges;
             LocalWorkspaceState state = ReadLocalWorkspaceState(root);
-            bool committed =
-                state != null
-                && !state.Dirty
-                && NothingWaitsInMap(root)
-                && !MustStay(root)
-                && IsAbsent(LocalWorkspaceChangeMarkerPath(root))
-                && IsAbsent(ShareMoveAuditPath(root))
-                && !ChangedRecordedEvidencePending(root)
-                && PendingCommitFileCount(root) == 0
-                && !HoldsLooseFiles(root);
-            return committed ? LocalCopyUse.Committed : LocalCopyUse.MayHoldChanges;
+            Dictionary<string, object>[] items = LocalMapItems(root);
+            int moves,
+                reviews,
+                oldCopies;
+            CountShareMoves(items, out moves, out reviews, out oldCopies);
+            if (
+                state == null
+                || state.Dirty
+                || moves + reviews > 0
+                || items.Any(item => Convert.ToBoolean(item["pending"], CultureInfo.InvariantCulture))
+                || MustStay(root)
+                || !IsAbsent(LocalWorkspaceChangeMarkerPath(root))
+                || !IsAbsent(ShareMoveAuditPath(root))
+                || ChangedRecordedEvidencePending(root)
+                || PendingCommitFileCount(root) > 0
+                || AnyFile(LocalUnarchiveDirectory(root, true), "*" + UnarchiveSidecarSuffix)
+            )
+                return LocalCopyUse.MayHoldChanges;
+            string[] loose = LooseFiles(root);
+            // Sync passes over a file the map has as committed.
+            var committed = new HashSet<string>(
+                items.Select(item => (MapField(item, "localPath") ?? "").Replace('\\', '/')),
+                StringComparer.OrdinalIgnoreCase
+            );
+            if (loose.Any(file => !committed.Contains(file) && WaitsInOrganizationFolder(root, file)))
+                return LocalCopyUse.MayHoldChanges;
+            return oldCopies > 0 || loose.Length > 0 || HoldsSetAsideFiles(root)
+                ? LocalCopyUse.HoldsSetAsideFiles
+                : LocalCopyUse.Committed;
         }
         catch (Exception)
         {
@@ -134,33 +157,77 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // From the local evidence map itself: the counts in the status record can be unknown, for example in a fresh copy.
-    private bool NothingWaitsInMap(string root)
+    // The local evidence map itself: the counts in the status record can be unknown, for example in a fresh copy.
+    private Dictionary<string, object>[] LocalMapItems(string root)
     {
         string path = SystemFilePath(root, LocalWorkspaceEvidenceFilename);
         if (IsAbsent(path))
-            return true;
+            return new Dictionary<string, object>[0];
         Dictionary<string, object> map = ObjectDictionary(
             json.DeserializeObject(ReadProtectedLocalJson(path, "workspace-evidence", ManifestLimit))
         );
-        Dictionary<string, object>[] items = ObjectArray(map["items"]).Select(ObjectDictionary).ToArray();
-        int moves,
-            reviews,
-            oldCopies;
-        CountShareMoves(items, out moves, out reviews, out oldCopies);
-        return moves + reviews + oldCopies == 0
-            && !items.Any(item => Convert.ToBoolean(item["pending"], CultureInfo.InvariantCulture));
+        return ObjectArray(map["items"]).Select(ObjectDictionary).ToArray();
     }
 
-    // True when a file is in an organization's folder outside its Complete folder: a Document or SAAR that is not known
-    // to be committed.
-    private static bool HoldsLooseFiles(string root)
+    // The files in the organizations' folders outside a Complete folder, as paths below the root with "/". Windows' own
+    // files are left out.
+    private static string[] LooseFiles(string root)
     {
         string organizations = Path.Combine(root, "Organizations");
-        return !IsAbsent(organizations)
-            && Directory
-                .EnumerateFiles(organizations, "*", SearchOption.AllDirectories)
-                .Any(file => !IsFinalCompleteLocalEvidencePath(root, file));
+        if (IsAbsent(organizations))
+            return new string[0];
+        string[] windowsFiles = { "desktop.ini", "Thumbs.db" };
+        return Directory
+            .EnumerateFiles(organizations, "*", SearchOption.AllDirectories)
+            .Where(file =>
+                !IsFinalCompleteLocalEvidencePath(root, file)
+                && !windowsFiles.Contains(Path.GetFileName(file), StringComparer.OrdinalIgnoreCase)
+            )
+            .Select(file => Relative(root, file).Replace('\\', '/'))
+            .ToArray();
+    }
+
+    // True for a loose PDF or ZIP the operator can finish in the app: one in a New SAARs folder, or one the daily Sync
+    // lists (ScanWithJournal). In a local copy from before the evidence map, Commit reads the other folders too. A file
+    // in a Rework folder of an earlier release, or a Document folder's file the map does not have, is only set aside:
+    // the app never lists it, so it must not keep the other local copy from opening.
+    private static bool WaitsInOrganizationFolder(string root, string relative)
+    {
+        string[] parts = relative.Split('/'),
+            folders = parts.Take(parts.Length - 1).ToArray();
+        if (
+            !relative.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
+            && !relative.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+        )
+            return false;
+        return folders.Any(IsNewSaarsDirectory)
+            || IsOrganizationIntakeEvidencePath(relative)
+            || IsOrganizationReworkEvidencePath(relative) && !folders.Any(IsArtifactStorageDirectory)
+            || IsAbsent(SystemFilePath(root, LocalWorkspaceEvidenceRecoveryMarkerFilename))
+                && !folders.Any(IsReworkStorageDirectory);
+    }
+
+    // True when the System folder holds files no Commit copies: returned SAARs that were handled and can be put back,
+    // SAAR copies no record names, and SAAR copies, reports, error reports and unarchived PDFs that were set aside.
+    private static bool HoldsSetAsideFiles(string root)
+    {
+        string system = Path.Combine(root, SystemDirectoryName),
+            copies = LocalSaarCopiesRoot(root);
+        return AnyFile(Path.Combine(system, NewSaarsHandledDirectoryName), "*")
+            || AnyFile(Path.Combine(system, SaarQuarantineDirectoryName), "*")
+            || AnyFile(LocalUnarchiveDirectory(root, true), "*")
+            || AnyFile(Path.Combine(LocalReportsDirectory(root), "Rejected"), "*")
+            || AnyFile(LocalErrorFallbackDirectory(root), "*")
+            || !IsAbsent(copies)
+                && Directory
+                    .EnumerateFiles(copies, "*" + SaarHeldSuffix, SearchOption.AllDirectories)
+                    .Select(mark => mark.Substring(0, mark.Length - SaarHeldSuffix.Length))
+                    .Any(copy => !IsAbsent(copy) && IsAbsent(copy + SaarPublishedSuffix));
+    }
+
+    private static bool AnyFile(string folder, string pattern)
+    {
+        return !IsAbsent(folder) && Directory.EnumerateFiles(folder, pattern, SearchOption.AllDirectories).Any();
     }
 
     // Moves every local copy at the old place to the new one. onlyLauncher: this process is the only launcher of this
@@ -203,14 +270,18 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // True while a local copy has a background Commit's job file, a Commit that stopped partway or a file operation to
-    // finish, or that is not certain. Such a Commit works out again the names it gave, which depend on the place's length
-    // (PortableLongNames.cs), and a job is resumed from the place it was saved in. Each ends in normal use, and a later
-    // start then moves the copy.
-    private static bool MustStay(string root)
+    // True while a local copy has a background Commit, a Commit that stopped partway or a file operation to finish, or
+    // that is not certain. Such a Commit works out again the names it gave, which depend on the place's length
+    // (PortableLongNames.cs), and a job is resumed from the place it was saved in. A later start moves the copy once
+    // they are finished. A job file that cannot be read may hold a waiting Commit, so it keeps the copy where it is
+    // until it can be read or is gone. A job that ended (failed, stopped or needs reconciliation) never runs again and
+    // moves with the copy: it can have ended because a path at the old place was too long.
+    private bool MustStay(string root)
     {
         string transactions = Path.GetDirectoryName(StorageTransactionPendingPath(root));
-        return !CommitJobFileIsAbsent(Path.Combine(root, CommitJobFilename))
+        CommitJobLoadResult job = LoadCommitJobAt(root, null);
+        return job.Status == CommitJobLoadStatus.Unreadable
+            || job.Status == CommitJobLoadStatus.Loaded && !CommitJobRunner.IsTerminal(job.Job.Phase)
             || !IsAbsent(Path.Combine(root, SystemDirectoryName, LocalWorkspacePublicationFilename))
             || !IsAbsent(StorageTransactionPendingPath(root))
             || !IsAbsent(transactions) && Directory.EnumerateFiles(transactions, "transaction-*.json").Any();
@@ -253,7 +324,8 @@ internal sealed partial class PortableStorage
         return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
     }
 
-    // The other place of the saved system's local copy when it may hold changes that are not shown, once per start.
+    // The other place of the saved system's local copy when it holds changes or files that are not shown, once per
+    // start.
     private string TakeOtherLocalCopy(string sharedRoot)
     {
         LocalCopyPlace place = LocalCopyPlaceOf(LocalCopyKey(sharedRoot));

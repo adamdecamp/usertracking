@@ -8301,6 +8301,11 @@ internal static partial class PortableStorageTests
 
     public static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == OnlyWaitArgument)
+        {
+            Console.In.ReadToEnd();
+            return 0;
+        }
         try
         {
             return RunTests(args);

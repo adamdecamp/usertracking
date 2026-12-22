@@ -211,12 +211,18 @@ test('reports and notices always cover the one system', () => {
   assert.match(notices, /const sys=initialSystem,/);
 });
 
-test('a second local copy that may hold changes is named to the operator, with what happens next', () => {
+test('a second local copy that may hold changes or files is named to the operator, with what happens next', () => {
   const folder = 'C:\\Users\\sample\\AppData\\Local\\InformationSystemUserTracker\\Local Workspaces\\0123',
     text = otherLocalCopyNotice(folder);
-  assert.match(text, /may hold changes that were not committed, and they are not shown here/);
+  assert.match(
+    text,
+    /may hold changes that were not committed, or files that were set aside, and they are not shown here/
+  );
   assert.ok(text.includes(`Its folder is ${folder}.`));
-  assert.match(text, /R\.A\.P\.T\.O\.R\. opens the second copy the next time it starts/);
+  assert.match(
+    text,
+    /If changes wait in the second copy, R\.A\.P\.T\.O\.R\. opens it at the next start after nothing in the copy shown here waits for Sync, review or Commit and its New SAARs folders are empty\./
+  );
   assert.equal(decodeCachedMappingResponse({mappings: [], otherLocalCopy: folder}).otherLocalCopy, folder);
   assert.equal(decodeCachedMappingResponse({mappings: []}).otherLocalCopy, undefined);
   assert.throws(() => decodeCachedMappingResponse({mappings: [], otherLocalCopy: 1}), /otherLocalCopy/);

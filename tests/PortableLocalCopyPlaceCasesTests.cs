@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -9,6 +10,9 @@ using System.Text;
 // PortableLocalCopyPlaceTests.cs. All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
+    // Main only waits for its input to close when it is started with this.
+    private const string OnlyWaitArgument = "only-wait";
+
     private static void CopyFolder(string source, string destination)
     {
         Directory.CreateDirectory(destination);
@@ -16,6 +20,23 @@ internal static partial class PortableStorageTests
             Directory.CreateDirectory(destination + directory.Substring(source.Length));
         foreach (string file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
             File.Copy(file, destination + file.Substring(source.Length));
+    }
+
+    private static void LocalCopySample(string root, string relative, byte[] bytes)
+    {
+        string path = Path.Combine(root, relative.Replace('/', '\\'));
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        File.WriteAllBytes(path, bytes);
+    }
+
+    // The status record of an edit in the records that was saved and not committed.
+    private static void LocalCopyMarkDirty(PortableStorage storage, string root)
+    {
+        string path = Path.Combine(root, "System", "workspace-state.json");
+        var state = (Dictionary<string, object>)Json.DeserializeObject(ProtectedText(File.ReadAllText(path)));
+        Assert(Equals(state["dirty"], false), "The committed copy has no edits.");
+        state["dirty"] = true;
+        InvokePrivate(storage, "WriteProtectedLocalJson", path, "workspace-state", Json.Serialize(state));
     }
 
     // Both places exist, in each combination: the one with more to lose is used, the short one when they are equal.
@@ -35,13 +56,15 @@ internal static partial class PortableStorageTests
             Tuple.Create("empty", 0),
             Tuple.Create("receipts", 0),
             Tuple.Create("committed", 1),
-            Tuple.Create("ended job", 2),
-            Tuple.Create("loose", 2),
-            Tuple.Create("no state", 2),
-            Tuple.Create("waiting", 2),
-            Tuple.Create("only the map", 2),
-            Tuple.Create("job", 3),
+            Tuple.Create("set aside", 2),
+            Tuple.Create("no state", 3),
+            Tuple.Create("waiting", 3),
+            Tuple.Create("job", 4),
         };
+        // Each of these is the committed copy with one thing more, and is tried with the set-aside copy only, which tells
+        // a rank of 1, 2 and 3 apart in either place.
+        var single = new List<Tuple<string, int>>();
+        byte[] endedJob;
         using (storage)
         {
             CopyFolder(older, sample("waiting"));
@@ -49,7 +72,7 @@ internal static partial class PortableStorageTests
             CopyFolder(older, sample("job"));
             job.Phase = "failed";
             storage.SaveCommitJob(job);
-            CopyFolder(older, sample("ended job"));
+            endedJob = File.ReadAllBytes(Path.Combine(older, PortableStorage.CommitJobFilename));
             storage.DeleteCommitJob(fixture.SystemId);
             storage.ReleaseLease(fixture.SystemId, job.JobId);
             Assert(storage.AcquireLease(fixture.SystemId, CommitJobPageSession), "The page takes Full Access again.");
@@ -58,27 +81,125 @@ internal static partial class PortableStorageTests
         // Opening the local copy's folder in the fixture left the note that it may have been changed by hand.
         File.Delete(Path.Combine(older, "System", "workspace-review-required.flag"));
         CopyFolder(older, sample("committed"));
-        CopyFolder(older, sample("loose"));
+        // Writes protected files only; it is asked for no local copy.
+        var writer = new PortableStorage("DOMAIN\\" + fixture.SystemId, fixture.Cache);
         CopyFolder(older, sample("no state"));
-        // Nothing but the local evidence map says that a Document waits.
-        using (storage = new PortableStorage("DOMAIN\\" + fixture.SystemId, fixture.Cache))
+        CopyFolder(older, sample("set aside"));
+        LocalCopySample(sample("set aside"), "Organizations/GOV/GOV Rework/old.pdf", TaggedPdf("old"));
+        Action<string, int, Action<string>> one = (use, rank, change) =>
         {
-            storage.MapReadOnly(fixture.SystemId, fixture.Shared);
-            Dictionary<string, Dictionary<string, object>> map = MoveLedgerMap(storage, fixture.SystemId);
-            map.Values.First()["pending"] = true;
-            InvokePrivate(storage, "WriteLocalEvidenceMap", fixture.SystemId, map);
+            CopyFolder(older, sample(use));
+            change(sample(use));
+            single.Add(Tuple.Create(use, rank));
+        };
+        Action<string, int, string> file = (use, rank, path) =>
+            one(use, rank, root => LocalCopySample(root, path, TaggedPdf(use)));
+        one("ended job", 1, root => LocalCopySample(root, PortableStorage.CommitJobFilename, endedJob));
+        file("Windows file", 1, "Organizations/GOV/Thumbs.db");
+        file("old Rework folder", 2, "Organizations/GOV/GOV Rework/old.pdf");
+        file("unlisted Document", 2, "Organizations/GOV/GOV SAAR/unlisted.pdf");
+        file("not a PDF", 2, "Organizations/GOV/note.txt");
+        file("handled SAAR", 2, "System/New SAARs Handled/GOV/0123abcd_saar.pdf");
+        file("SAAR quarantine", 2, "System/SAAR In Progress Quarantine/request-1/01-20260925T000000000.pdf");
+        file("review PDF without its record", 2, "System/Commit Files/Unarchive Review/GOV/left.pdf");
+        file("rejected report", 2, "System/Reports/Rejected/report.pdf");
+        file("error report kept here", 2, "System/Error Reports/Fallback/error-report-2026-09-25.txt");
+        one(
+            "held SAAR copy",
+            2,
+            root =>
+            {
+                LocalCopySample(root, "System/SAAR In Progress/request-1/01.pdf", TaggedPdf("held"));
+                LocalCopySample(root, "System/SAAR In Progress/request-1/01.pdf.held", new byte[0]);
+            }
+        );
+        one(
+            "published SAAR copy",
+            1,
+            root =>
+            {
+                LocalCopySample(root, "System/SAAR In Progress/request-1/01.pdf", TaggedPdf("published"));
+                LocalCopySample(root, "System/SAAR In Progress/request-1/01.pdf.published", new byte[0]);
+                LocalCopySample(root, "System/SAAR In Progress/request-1/01.pdf.held", new byte[0]);
+            }
+        );
+        file("loose PDF", 3, "Organizations/GOV/loose.pdf");
+        file("marked REWORK", 3, "Organizations/GOV/GOV Incoming/REWORK_loose.pdf");
+        file("New SAAR", 3, "Organizations/GOV/GOV New SAARs/returned.pdf");
+        file("waiting SAAR copy", 3, "System/SAAR In Progress/request-1/01.pdf");
+        file("queued report", 3, "System/Reports/report.pdf");
+        file("unarchived PDF in review", 3, "System/Commit Files/Unarchive Review/GOV/left.pdf.unarchive");
+        file("changed by hand", 3, "System/workspace-review-required.flag");
+        file("changed recorded Document", 3, "System/workspace-changed-evidence.v1");
+        file("stopped Commit", 3, "System/workspace-publication.json");
+        file("stopped file operation", 3, "System/Storage Transactions/pending.flag");
+        file("file operation journal", 3, "System/Storage Transactions/transaction-1.json");
+        file("unreadable job", 3, PortableStorage.CommitJobFilename);
+        one(
+            "file move audit lines",
+            3,
+            root => File.WriteAllText((string)InvokePrivate(null, "ShareMoveAuditPath", root), "synthetic")
+        );
+        one("edited records", 3, root => LocalCopyMarkDirty(writer, root));
+        one(
+            "before the map",
+            3,
+            root =>
+            {
+                File.Delete(Path.Combine(root, "System", "workspace-evidence-map.v2"));
+                LocalCopySample(root, "Organizations/GOV/GOV SAAR/unlisted.pdf", TaggedPdf("before the map"));
+            }
+        );
+        // Nothing but the local evidence map says that something waits.
+        string mapFile = Path.Combine(older, "System", "workspace-evidence.json"),
+            committedMap = File.ReadAllText(mapFile);
+        foreach (
+            Tuple<string, int, string, object> entry in new[]
+            {
+                Tuple.Create("map - a Document", 3, "pending", (object)true),
+                Tuple.Create("map - a file move", 3, "shareSource", (object)(PathLengthSaar + "before.pdf.zip")),
+                Tuple.Create(
+                    "map - a move to review",
+                    3,
+                    "shareMoveReview",
+                    (object)new Dictionary<string, object> { { "action", "archive" } }
+                ),
+                Tuple.Create("map - an old copy", 2, "retireSource", (object)(PathLengthSaar + "before.pdf.zip")),
+            }
+        )
+        {
+            Dictionary<string, object> map = (Dictionary<string, object>)
+                Json.DeserializeObject(ProtectedText(committedMap));
+            ((Dictionary<string, object>)((object[])map["items"])[0])[entry.Item3] = entry.Item4;
+            one(
+                entry.Item1,
+                entry.Item2,
+                root =>
+                    InvokePrivate(
+                        writer,
+                        "WriteProtectedLocalJson",
+                        root + mapFile.Substring(older.Length),
+                        "workspace-evidence",
+                        Json.Serialize(map)
+                    )
+            );
         }
-        // Reading the map through the test helper opened the folder again.
-        File.Delete(Path.Combine(older, "System", "workspace-review-required.flag"));
-        CopyFolder(older, sample("only the map"));
-        File.WriteAllBytes(Path.Combine(sample("loose"), "Organizations", "GOV", "loose.pdf"), TaggedPdf("loose"));
+        writer.Dispose();
         File.Delete(Path.Combine(sample("no state"), "System", "workspace-state.json"));
         Directory.CreateDirectory(sample("empty"));
         Directory.CreateDirectory(receipts);
         File.WriteAllText(Path.Combine(receipts, "sample.json.dpapi"), "{}");
-        foreach (Tuple<string, int> shortUse in uses)
-        foreach (Tuple<string, int> olderUse in uses)
+        Tuple<string, int> setAside = uses.Single(use => use.Item1 == "set aside");
+        foreach (
+            Tuple<Tuple<string, int>, Tuple<string, int>> pair in uses.SelectMany(first =>
+                    uses.Select(second => Tuple.Create(first, second))
+                )
+                .Concat(single.Select(use => Tuple.Create(use, setAside)))
+                .Concat(single.Select(use => Tuple.Create(setAside, use)))
+        )
         {
+            Tuple<string, int> shortUse = pair.Item1,
+                olderUse = pair.Item2;
             Directory.Delete(older, true);
             if (Directory.Exists(place))
                 Directory.Delete(place, true);
@@ -112,6 +233,141 @@ internal static partial class PortableStorageTests
         }
     }
 
+    // A run of an older release after the move. It knows only the older place, so the short one is put out of its
+    // sight; the caller puts it back.
+    private static PortableStorage OlderRelease(CommitJobFixture fixture, string aside)
+    {
+        Directory.Move(NewPlace(fixture), aside);
+        Directory.CreateDirectory(OlderPlace(fixture));
+        var run = new PortableStorage("DOMAIN\\" + fixture.SystemId, fixture.Cache);
+        Assert(
+            run.MapForFullSession(fixture.SystemId, fixture.Shared, CommitJobPageSession)
+                && run.LocalWorkspaceFolder(fixture.Shared) == OlderPlace(fixture),
+            "The older release uses the older place."
+        );
+        run.VerifyLatest(fixture.SystemId, "system-1", true);
+        return run;
+    }
+
+    // The fixture's records with one more SAAR.
+    private static byte[] WithSaar(CommitJobFixture fixture, string name, byte[] zip)
+    {
+        var request = (Dictionary<string, object>)Json.DeserializeObject(Encoding.UTF8.GetString(fixture.Request));
+        var user =
+            (Dictionary<string, object>)((object[])((Dictionary<string, object>)request["database"])["users"])[0];
+        user["artifacts"] = ((object[])user["artifacts"])
+            .Concat(new object[] { PathLengthArtifact("SAAR", PathLengthSaar + name, zip) })
+            .ToArray();
+        return Encoding.UTF8.GetBytes(Json.Serialize(request));
+    }
+
+    // Documents wait at both places, and the short one also holds files the app never lists: a Rework folder of an
+    // earlier release and an ended job. Once its Documents are committed, the next start opens the other copy, as the
+    // notice says, and tells where the short one is. Everything reaches the system folder and no file is lost.
+    private static void RunLocalCopySecondOpens(string folder)
+    {
+        PortableStorage storage;
+        CommitJobFixture fixture = OlderLocalCopy(folder, "lcp-two", out storage);
+        string id = fixture.SystemId,
+            older = OlderPlace(fixture),
+            place = NewPlace(fixture),
+            aside = place + "-aside",
+            later = "Shaw_Vivian_(GOV)_GEN_SAAR_27SEP2026.pdf.zip";
+        using (storage)
+        {
+            PortableStorage.CommitJob job = StartCommitJob(storage, fixture);
+            job.Phase = "failed";
+            storage.SaveCommitJob(job);
+            storage.ReleaseLease(id, job.JobId);
+        }
+        // Moved by hand, so that this test does not depend on whether an ended job lets the copy move.
+        Directory.CreateDirectory(Path.GetDirectoryName(place));
+        Directory.Move(older, place);
+        LocalCopySample(place, "Organizations/GOV/GOV Rework/old.pdf", TaggedPdf("old"));
+        byte[] zip = EvidenceZip(later.Substring(0, later.Length - 4), TaggedPdf("older release"));
+        using (storage = OlderRelease(fixture, aside))
+            storage.StoreEvidence(id, "GOV", "SAAR", later, zip);
+        Directory.Move(aside, place);
+        using (storage = NextStart(fixture))
+        {
+            Assert(
+                storage.LocalWorkspaceFolder(fixture.Shared) == place
+                    && storage.CachedMappings(false, true).Contains(NotShownText + Json.Serialize(older)),
+                "The short place is used first and the other copy is named."
+            );
+            CommitsWaiting(storage, fixture, "With two copies in use");
+        }
+        fixture.Request = WithSaar(fixture, later, zip);
+        using (storage = NextStart(fixture))
+        {
+            Assert(
+                storage.LocalWorkspaceFolder(fixture.Shared) == older
+                    && storage.CachedMappings(false, true).Contains(NotShownText + Json.Serialize(place)),
+                "Once nothing waits at the short place, the other copy opens and the short one is named."
+            );
+            Assert(
+                storage.MapForFullSession(id, fixture.Shared, CommitJobPageSession)
+                    && WaitingDocuments(storage, id) == 1,
+                "The other copy's Document waits."
+            );
+            // As the page does when it opens the system: the other copy's records are older than the Commit above.
+            storage.VerifyLatest(id, "system-1", true);
+            storage.PublishWorkspace(id, fixture.Request);
+            Assert(CommitJobSharedZips(fixture).Length == 3, "The work in both copies is on the system folder.");
+        }
+        using (storage = NextStart(fixture))
+            Assert(
+                storage.LocalWorkspaceFolder(fixture.Shared) == place
+                    && !storage.CachedMappings(false, true).Contains(NotShownText)
+                    && File.Exists(Path.Combine(place, "Organizations", "GOV", "GOV Rework", "old.pdf")),
+                "The short place, which still holds the file that was left there, is used again."
+            );
+    }
+
+    // Another program of this program's own name is seen while it runs. It is a second copy of this test program that
+    // only waits; R.A.P.T.O.R. itself is not started. Others can run on a developer's computer, so the answer after the
+    // copy ends is compared with a look at the running programs.
+    private static void RunAnotherLauncherSeen()
+    {
+        Func<Process[]> others = () =>
+        {
+            using (Process current = Process.GetCurrentProcess())
+                return Process
+                    .GetProcesses()
+                    .Where(other =>
+                        other.Id != current.Id
+                        && (
+                            other.ProcessName == current.ProcessName
+                            || other.ProcessName.StartsWith("RAPTOR", StringComparison.OrdinalIgnoreCase)
+                        )
+                    )
+                    .ToArray();
+        };
+        var start = new ProcessStartInfo(typeof(PortableStorageTests).Assembly.Location, OnlyWaitArgument)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+        };
+        using (Process copy = Process.Start(start))
+        {
+            Assert(
+                LauncherInstance.AnotherIsRunning() && !copy.HasExited,
+                "A second program of the same name is seen while it runs."
+            );
+            copy.StandardInput.Close();
+            Assert(copy.WaitForExit(30000), "The second program ends when its input closes.");
+        }
+        Assert(
+            LauncherInstance.AnotherIsRunning() == (others().Length > 0),
+            "Without another program of these names none is seen."
+        );
+        foreach (string name in new[] { "RAPTOR", "RAPTOR-1.9.7", "raptor (1)", "Renamed" })
+            Assert(LauncherInstance.IsLauncherProgram(name, "renamed"), name + " is a launcher.");
+        foreach (string name in new[] { "explorer", "Renamed2", "" })
+            Assert(!LauncherInstance.IsLauncherProgram(name, "renamed"), name + " is not a launcher.");
+    }
+
     // An operator starts an older release after the move: it makes a fresh copy at the older place and does not show the
     // waiting Documents. They are shown again by this release, and work left in the older place afterwards is shown once
     // the short place has nothing waiting. Everything reaches the system folder.
@@ -126,21 +382,7 @@ internal static partial class PortableStorageTests
             place = NewPlace(fixture),
             aside = place + "-aside",
             later = "Shaw_Vivian_(GOV)_GEN_SAAR_27SEP2026.pdf.zip";
-        // The older release knows only the older place, so the short one is put out of its sight.
-        Func<PortableStorage> olderRelease = () =>
-        {
-            Directory.Move(place, aside);
-            Directory.CreateDirectory(older);
-            var run = new PortableStorage("DOMAIN\\" + id, fixture.Cache);
-            Assert(
-                run.MapForFullSession(id, fixture.Shared, CommitJobPageSession)
-                    && run.LocalWorkspaceFolder(fixture.Shared) == older,
-                "The older release uses the older place."
-            );
-            run.VerifyLatest(id, "system-1", true);
-            return run;
-        };
-        using (storage = olderRelease())
+        using (storage = OlderRelease(fixture, aside))
             Assert(WaitingDocuments(storage, id) == 0, "The older release does not show the waiting Documents.");
         Directory.Move(aside, place);
         string untouched = FolderFiles(older);
@@ -155,14 +397,8 @@ internal static partial class PortableStorageTests
             Assert(FolderFiles(older) == untouched, "The older place is left as it was.");
         }
         byte[] zip = EvidenceZip(later.Substring(0, later.Length - 4), TaggedPdf("older release"));
-        var request = (Dictionary<string, object>)Json.DeserializeObject(Encoding.UTF8.GetString(fixture.Request));
-        var user =
-            (Dictionary<string, object>)((object[])((Dictionary<string, object>)request["database"])["users"])[0];
-        user["artifacts"] = ((object[])user["artifacts"])
-            .Concat(new object[] { PathLengthArtifact("SAAR", "Organizations/GOV/GOV SAAR/" + later, zip) })
-            .ToArray();
-        fixture.Request = Encoding.UTF8.GetBytes(Json.Serialize(request));
-        using (storage = olderRelease())
+        fixture.Request = WithSaar(fixture, later, zip);
+        using (storage = OlderRelease(fixture, aside))
             storage.StoreEvidence(id, "GOV", "SAAR", later, zip);
         Directory.Move(aside, place);
         using (storage = NextStart(fixture))

@@ -118,17 +118,20 @@ internal sealed class LauncherInstance : IDisposable
                 return Process
                     .GetProcesses()
                     .Any(other =>
-                        other.Id != current.Id
-                        && (
-                            other.ProcessName.StartsWith("RAPTOR", StringComparison.OrdinalIgnoreCase)
-                            || String.Equals(other.ProcessName, current.ProcessName, StringComparison.OrdinalIgnoreCase)
-                        )
+                        other.Id != current.Id && IsLauncherProgram(other.ProcessName, current.ProcessName)
                     );
         }
         catch
         {
             return true;
         }
+    }
+
+    // By its program name, which can be the release's own file name or the name this program was given.
+    internal static bool IsLauncherProgram(string program, string thisProgram)
+    {
+        return program.StartsWith("RAPTOR", StringComparison.OrdinalIgnoreCase)
+            || String.Equals(program, thisProgram, StringComparison.OrdinalIgnoreCase);
     }
 
     // The pipe's access: this user only, and never over the network (the NETWORK group is denied), so only this user's
