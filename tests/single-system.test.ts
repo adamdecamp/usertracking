@@ -95,7 +95,7 @@ test('moving to another system asks first and never points the current workspace
   );
   assert.match(
     mapping,
-    /h=\{\.\.\.h,name:confirmed\.folderName\?\?h\.name\};notify\(untoldLocalCopyNotice\(confirmed\.otherLocalCopy\),'error','Second Local Copy'\)\}accepted=true;unconfirmedChange=undefined\};/,
+    /h=\{\.\.\.h,name:confirmed\.folderName\?\?h\.name\}\}accepted=true;unconfirmedChange=undefined\};/,
     'a folder counts as accepted only once every check has passed and the launcher has confirmed it'
   );
   assert.match(

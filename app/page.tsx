@@ -2740,8 +2740,8 @@ export default function Home() {
             decodeSelectedFolderResponse
           );
           pendingSelection = undefined;
-          h = {...h, name: confirmed.folderName ?? h.name};
           notify(untoldLocalCopyNotice(confirmed.otherLocalCopy), 'error', 'Second Local Copy');
+          h = {...h, name: confirmed.folderName ?? h.name};
         }
         accepted = true;
         unconfirmedChange = undefined;
