@@ -59,7 +59,8 @@ export function DocumentRenamerModal({
   onProcessing: (status: ProcessingStatus) => void;
   /**
    * Points the records at each recorded PDF whose rename the launcher left for the next Commit, and returns the renames
-   * the records now follow (only those can be applied at Commit).
+   * the records now follow. Commit applies the queued rename of a recorded PDF only while the records name the new
+   * path; it applies the queued rename of a PDF no record names as it is.
    */
   onRenamesQueued: (moves: {from: string; to: string}[]) => Promise<readonly {from: string; to: string}[]>;
 }) {

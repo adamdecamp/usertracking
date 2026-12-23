@@ -14,8 +14,10 @@ using System.IO;
 // waits chains onto it (OrganizeWaitingShareMove, RenameWaitingShareMove), so an organize and then a normalize in one
 // Sync leave a single move P to R. Inside a Full Rescan run they still move at once, until the run's own moves are queued
 // (PR 9e). Files that are not in an organization's folder under Organizations/ (older layouts the ledger does not hold)
-// move at once and stay that way. A rename that changes only letter case is a collision with the file itself: P and R name one file on the system folder, which a
-// ledger move (copy, then remove P) cannot apply.
+// move at once and stay that way; so does a rename in a folder there whose name is not an organization's (a reserved
+// name such as SAAR or Users), where Commit, which keeps its receipts by organization, could not apply a move. A rename
+// that changes only letter case is a collision with the file itself: P and R name one file on the system folder, which
+// a ledger move (copy, then remove P) cannot apply.
 internal sealed partial class PortableStorage
 {
     private const string OrganizeManagedRefusal =
@@ -83,6 +85,9 @@ internal sealed partial class PortableStorage
         RefuseManagedRelocation(source, action);
         string canonical = canonicalOf(source),
             resultKey = action == "organize" ? "organized" : "renamed";
+        // An organize was refused just above. A rename is left to the route's own branch (see the header).
+        if (!IsInOrganizationFolder(source))
+            return null;
         if (
             String.Equals(canonical, source, StringComparison.Ordinal)
             || (action == "organize" && SamePath(canonical, source))
@@ -148,6 +153,20 @@ internal sealed partial class PortableStorage
             result["legacyHash"] = true;
         }
         return json.Serialize(result);
+    }
+
+    // False for a folder under Organizations/ whose name is not a valid organization name.
+    private static bool IsInOrganizationFolder(string relative)
+    {
+        try
+        {
+            PublicationOrganization(relative);
+            return true;
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
     }
 
     // The last committed records still name a file the working records dropped since: the published records point at

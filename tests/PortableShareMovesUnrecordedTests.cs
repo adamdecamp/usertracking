@@ -25,6 +25,17 @@ internal static partial class PortableStorageTests
         RunShareMoveUnrecordedStoppedLocked(parent);
         RunShareMoveUnrecordedStoppedAgain(parent);
         RunShareMoveUnrecordedStoppedMany(parent);
+        RunShareMoveUnrecordedStoppedThenRecorded(parent, "move-retire", false, null);
+        RunShareMoveUnrecordedStoppedThenRecorded(parent, "publication-manifest-committed", false, null);
+        RunShareMoveUnrecordedStoppedThenRecorded(parent, "publication-manifest-committed", true, null);
+        RunShareMoveUnrecordedStoppedThenRecorded(parent, "move-retire", false, "move-retire");
+        RunShareMoveUnrecordedStoppedThenRecorded(
+            parent,
+            "publication-manifest-committed",
+            false,
+            "move-retire-map-written"
+        );
+        RunShareMoveUnrecordedReservedFolder(parent);
         RunShareMoveUnrecordedChains(parent);
         RunShareMoveUnrecordedStamps(parent);
         RunShareMoveUnrecordedStampFields(parent);
@@ -540,7 +551,9 @@ internal static partial class PortableStorageTests
     {
         foreach (string second in new[] { "moves-staging", "publication-prepared", "publication-evidence-verified" })
         {
-            MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded-" + second);
+            // A short id: the name of the stop would make the paths of the fixture's own Commit too long in a test
+            // folder a few characters longer than this one.
+            MoveFixture fixture = NewMoveFixture(parent, "smu-again-" + second.Split('-').Last());
             using (fixture.Storage)
             {
                 CommitDocument(fixture, "Recorded");
@@ -596,6 +609,121 @@ internal static partial class PortableStorageTests
                     "The next Commit has nothing more to move after a stop at " + second + ": " + LoggedMoves(fixture)
                 );
             }
+        }
+    }
+
+    // A Commit that changed no record did the move and stopped: at move-retire the old file is gone, at
+    // publication-manifest-committed both files are there. A record is then made at the old name and Commit is sent
+    // without opening the system. The move is done, so it is not cancelled: this Document's record follows the file to
+    // its new name and the old file is removed, also when the page sends the old name again. other: the record has
+    // another Document's hash; it stays at the old name, the old file is left for it and listed as an old copy. again:
+    // that Commit stops there too, after it wrote the records, and the same request sent again finishes it.
+    private static void RunShareMoveUnrecordedStoppedThenRecorded(string parent, string stage, bool other, string again)
+    {
+        MoveFixture fixture = NewMoveFixture(
+            parent,
+            "smu-recorded-"
+                + stage.Split('-').Last()
+                + (
+                    other ? "-other"
+                    : again != null ? "-again"
+                    : ""
+                )
+        );
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string loose = OrganizeCyber + OrganizeName("Loose"),
+                target = OrganizeTraining + OrganizeName("Loose");
+            byte[] bytes = AddSharedFile(fixture, loose, "unrecorded stopped, then recorded");
+            Organize(fixture, loose, "DTA Training");
+            string stopped = PublishStoppedAt(fixture, stage, true);
+            AddRecord(fixture, loose, Sha256(other ? Encoding.UTF8.GetBytes("another Document") : bytes));
+            if (again != null)
+            {
+                stopped = stopped + PublishStoppedAt(fixture, again);
+                fixture.Revision--;
+            }
+            Dictionary<string, object> result = Publish(fixture);
+            string[] published = ReadOnlyPaths(fixture);
+            string kept = other ? loose : target;
+            Assert(
+                stopped != null
+                    && stopped.Split(new[] { "Synthetic stop" }, StringSplitOptions.None).Length
+                        == (again == null ? 2 : 3)
+                    && MoveCount(result, "applied") == (again == "move-retire-map-written" ? 0 : 1)
+                    && MoveCount(result, "reviewed") == 0
+                    && Logged(fixture, "COMMIT FILE MOVE CANCELLED") == 0
+                    && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes)
+                    && File.Exists(SharePath(fixture, loose)) == other
+                    && published.Contains(kept)
+                    && published.Contains(other ? target : loose) == false
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                    && (ReviewOf(fixture, target) != null) == other
+                    && MoveLines(result).Contains("left in place: still referenced") == other,
+                "A move the stopped Commit did is not cancelled by a record at its old name after a stop at "
+                    + stage
+                    + ": "
+                    + MoveLines(result)
+                    + " | "
+                    + LoggedMoves(fixture)
+                    + " | "
+                    + String.Join(", ", published)
+            );
+            // The page's request still names the old path.
+            result = Publish(fixture);
+            published = ReadOnlyPaths(fixture);
+            Assert(
+                MoveCount(result, "applied") == 0
+                    && MoveCount(result, "reviewed") == 0
+                    && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes)
+                    && File.Exists(SharePath(fixture, loose)) == other
+                    && published.Contains(kept)
+                    && published.Contains(other ? target : loose) == false,
+                "The next Commit keeps the record with the file after a stop at "
+                    + stage
+                    + ": "
+                    + MoveLines(result)
+                    + " | "
+                    + String.Join(", ", published)
+            );
+        }
+    }
+
+    // A folder under Organizations/ whose name is reserved (SAAR, Users) is not an organization's: Commit keeps its
+    // receipts by organization and cannot take a move there. A rename of a file no record names in such a folder is not
+    // queued; the route's own branch renames it at once, and a Commit afterwards is not affected. An organize and an
+    // archive there are refused.
+    private static void RunShareMoveUnrecordedReservedFolder(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smu-reserved-folder");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            foreach (string folder in new[] { "SAAR", "Users" })
+            {
+                string loose = "Organizations/" + folder + "/" + OrganizeName("Loose"),
+                    renamed = "Organizations/" + folder + "/" + OrganizeName("Renamed");
+                byte[] bytes = AddSharedFile(fixture, loose, "unrecorded in " + folder);
+                Dictionary<string, object> rename = Rename(fixture, loose, OrganizeName("Renamed"));
+                Assert(
+                    !rename.ContainsKey("queued")
+                        && RefusalMessage(() => Organize(fixture, renamed, "DTA Training")) != null
+                        && RefusalMessage(() => fixture.Storage.ArchiveEvidence(fixture.SystemId, renamed)) != null
+                        && (string)rename["renamed"] == renamed
+                        && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                        && File.ReadAllBytes(SharePath(fixture, renamed)).SequenceEqual(bytes)
+                        && !File.Exists(SharePath(fixture, loose)),
+                    "A rename in the reserved folder " + folder + " is not queued: " + Json.Serialize(rename)
+                );
+            }
+            Dictionary<string, object> second = CommitDocument(fixture, "Second");
+            Assert(
+                ReadOnlyPaths(fixture).Contains((string)second["path"])
+                    && File.Exists(SharePath(fixture, "Organizations/SAAR/" + OrganizeName("Renamed")))
+                    && File.Exists(SharePath(fixture, "Organizations/Users/" + OrganizeName("Renamed"))),
+                "A Commit after a rename in a reserved folder publishes its records."
+            );
         }
     }
 

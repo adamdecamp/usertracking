@@ -32,6 +32,9 @@ internal sealed partial class PortableStorage
         public string UploadedPdf;
         public bool LeftChangedSource;
         public bool RetireFailed;
+
+        // This Commit pointed a record at P to Q, for a move that a stopped Commit had done (PlanShareMoves).
+        public bool Followed;
     }
 
     private sealed class ShareMovePlan
@@ -198,6 +201,7 @@ internal sealed partial class PortableStorage
             // Document; only this Document's own artifacts follow (PortableShareMovesRecords.cs).
             bool sourceNamed = named.Contains(item.Source),
                 destinationNamed = named.Contains(item.Destination);
+            HashSet<string> identity = ShareMoveIdentity(entry, plan.Committed, item.Source);
             if (!sourceNamed && !destinationNamed)
                 foreach (
                     string alias in Aliases(entry)
@@ -205,13 +209,17 @@ internal sealed partial class PortableStorage
                         .Where(alias => alias != null && named.Contains(alias))
                         .ToArray()
                 )
-                    destinationNamed |= RetargetRecordPaths(
-                        database,
-                        alias,
-                        item.Destination,
-                        renamed,
-                        ShareMoveIdentity(entry, plan.Committed, item.Source)
-                    );
+                    destinationNamed |= RetargetRecordPaths(database, alias, item.Destination, renamed, identity);
+            // A move that a stopped Commit did after it wrote its records (DoneEarlier) has its file at Q, and P may be
+            // gone: a record at P does not cancel it or turn it back. This Document's records follow the file to Q;
+            // another Document's record stays at P, and P is then left in place for it (RetireOldCopy).
+            if (sourceNamed && IsMoveIn(plan.DoneEarlier, entry))
+            {
+                item.Followed = RetargetRecordPaths(database, item.Source, item.Destination, renamed, identity);
+                destinationNamed |= item.Followed;
+                sourceNamed = false;
+                named = RecordPaths(database);
+            }
             if (sourceNamed && !destinationNamed)
             {
                 RevertLedgerEntry(records, entry, null, null);

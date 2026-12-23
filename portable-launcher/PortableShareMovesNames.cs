@@ -7,8 +7,9 @@ using System.Linq;
 // What a file move's Document is called after the move has left the ledger. A Commit request can be older than that: a
 // background job always sends its saved request again, and the page keeps its records when a Commit fails after the
 // local evidence map was written, or until a dismissed review reaches them. Such a request still names the planned
-// archive name Commit replaced, an earlier name of a chained move, the intended name of a dismissed move, or the hash
-// the file had before Commit uploaded the local copy. Published as it is, it would name another Document's file or none.
+// archive name Commit replaced, an earlier name of a chained move, the intended name of a dismissed move, the old name
+// of a move that a stopped Commit had done and whose record the next Commit pointed at the new name, or the hash the
+// file had before Commit uploaded the local copy. Published as it is, it would name another Document's file or none.
 //
 // Each change is kept in a protected file in the local copy, written before the local evidence map write that drops the
 // ledger fields. PlanShareMoves applies it to this Document's own artifacts before the records hash is computed. Once a
@@ -322,14 +323,17 @@ internal sealed partial class PortableStorage
                 ShareMoveIdentity(item.Entry, plan.Committed, item.Source, item.Sha256),
                 item.Uploaded ? item.Sha256 : null,
                 item.UploadedPdf,
-                database
+                database,
+                item.Followed ? item.Source : null
             );
         if (names.Count > 0 || plan.Names.Count > 0)
             WriteShareMoveNames(workspaceRoot, names);
         FailAfter("move-names-kept");
     }
 
-    // uploaded: the new recorded hash when Commit uploaded the local copy, else null.
+    // uploaded: the new recorded hash when Commit uploaded the local copy, else null. followed: the old name, when this
+    // Commit pointed a record there at the new one (a move a stopped Commit had done): the same request sent again
+    // still names it.
     private static void AddShareMoveNames(
         List<ShareMoveName> names,
         Dictionary<string, object> entry,
@@ -338,7 +342,8 @@ internal sealed partial class PortableStorage
         HashSet<string> identity,
         string uploaded,
         string uploadedPdf,
-        Dictionary<string, object> database
+        Dictionary<string, object> database,
+        string followed = null
     )
     {
         Func<ShareMoveName, bool> same = name => name.Identity.Any(identity.Contains);
@@ -357,6 +362,7 @@ internal sealed partial class PortableStorage
             string from in Aliases(entry)
                 .Where(alias => !SamePath(alias, source))
                 .Concat(new[] { MapField(entry, "shareMoveReservedFrom"), uploaded == null ? null : destination })
+                .Concat(new[] { followed })
                 .Where(name => name != null)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray()

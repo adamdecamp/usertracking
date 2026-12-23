@@ -9,7 +9,8 @@ using System.Linq;
 // - opening the system finishes the entry at its new name (SettleCommittedMoves), and leaves the old copy to the next
 //   Commit;
 // - until then the move is not changed or cancelled (RefuseMoveOfStoppedCommit): the new move would no longer cover the
-//   copy that Commit made, which would stay on the system folder with nothing listing it.
+//   copy that Commit made, which would stay on the system folder with nothing listing it;
+// - a Commit sent before the system is opened finishes it, also when a record now names the old path (PlanShareMoves).
 internal sealed partial class PortableStorage
 {
     // A relabel or a restored SAAR belongs to a user's record, so Commit leaves one that no record names for review. It
