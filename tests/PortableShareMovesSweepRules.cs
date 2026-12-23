@@ -18,8 +18,9 @@ using System.Text.RegularExpressions;
 // A file that was changed or removed on the system folder by somebody else, with no other copy there, is the one
 // exception to I1, I2 and I7: its record stays at P, as design section 3 (step 3c) says. A record made at the old name
 // of the released file after the stop (SweepRecordedStyles) is checked as any other; a move it cancels has that one
-// line, and the file is then at its old name only. Only the found- styles make a record that gives no hash, for that
-// file; a hash that a record gives is always checked.
+// line, and the file is then at its old name only. Only the found- and put- styles make a record that gives no hash,
+// for that file or for the other file put at its old name; a hash that a record gives is always checked. A file
+// that is nobody's here is never listed as an old copy.
 internal static partial class PortableStorageTests
 {
     private const string SweepFolder = "Organizations/GOV/GOV DoD Cyber Cert/";
@@ -296,10 +297,16 @@ internal static partial class PortableStorageTests
         {
             string path = (string)item.Value["path"],
                 hash = item.Value.ContainsKey("sha256") ? (string)item.Value["sha256"] : null;
-            bool bare =
-                hash == null
-                && item.Key == run.Main.Name
-                && run.Case.Style.StartsWith("found-", StringComparison.Ordinal);
+            // The found- and put- styles record the released file with no hash, and the put- styles the other file
+            // they put at its old name, for the user Second.
+            bool put = run.Case.Style.StartsWith("put-", StringComparison.Ordinal),
+                bare =
+                    hash == null
+                    && (
+                        item.Key == run.Main.Name
+                            ? put || run.Case.Style.StartsWith("found-", StringComparison.Ordinal)
+                            : put && item.Key == "Second"
+                    );
             if (named.ContainsKey(path))
                 throw run.Broken("I1", "two records name " + path + state);
             named[path] = item.Key;
@@ -390,6 +397,12 @@ internal static partial class PortableStorageTests
                 .Concat(reviews.Select(item => (string)item["path"])),
             StringComparer.OrdinalIgnoreCase
         );
+        string listed = reviews
+            .Where(item => (string)item["kind"] != "move")
+            .Select(item => (string)item["path"])
+            .FirstOrDefault(run.Foreign.ContainsKey);
+        if (listed != null)
+            throw run.Broken("I6", listed + ", which is nobody's here, is listed as an old copy" + state);
         string released = run.Document("Released").Pdf,
             extra = files.Keys.Where(path => !known.Contains(path) && files[path].Value != released).FirstOrDefault();
         // Once a record names the released file, no other copy of it is left.
@@ -479,7 +492,9 @@ internal static partial class PortableStorageTests
                 )
             )
                 throw run.Broken("I5", "a review line that is wrong about the records of " + document.Name + state);
-            if (left > 1 || (atTarget && left == 0 && files.ContainsKey(document.Source)))
+            // A file that somebody put at the old name since is not an old copy: no line says it was left in place.
+            bool other = run.Foreign.ContainsKey(document.Source);
+            if (left > (other ? 0 : 1) || (atTarget && left == 0 && !other && files.ContainsKey(document.Source)))
                 throw run.Broken("I5", left + " old copy lines for " + document.Name + state);
         }
         if (done == 0 && restored != healed)

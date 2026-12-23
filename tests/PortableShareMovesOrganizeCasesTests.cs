@@ -18,6 +18,7 @@ internal static partial class PortableStorageTests
         RunShareMoveOrganizeAlias(parent);
         RunShareMoveOrganizeWaitingCollision(parent);
         RunShareMoveUnrecorded(parent);
+        RunShareMoveSettle(parent);
         RunShareMoveOrganizeLastCommitted(parent);
     }
 

@@ -351,6 +351,13 @@ internal sealed partial class PortableStorage
             );
     }
 
+    private static void ClearRetire(Dictionary<string, object> entry)
+    {
+        entry.Remove("retireSource");
+        entry.Remove("retireAttempts");
+        entry.Remove("retireSha256");
+    }
+
     // Before the entry takes a new old copy (retire) or a new review (review): the one it tracks moves to oldCopies.
     // Only old-copy reviews are parked: a move review describes a move of this entry that a newer one replaced.
     private static void ParkOldCopy(Dictionary<string, object> entry, bool retire, bool review)

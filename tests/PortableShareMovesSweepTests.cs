@@ -127,7 +127,12 @@ internal static partial class PortableStorageTests
     // system first; recorded-resend sends it, opens the system and sends the same request again, as a background job
     // does. The record cancels a move that was not done, and the file stays. A move that was done is never turned
     // back: the record follows the file (PortableShareMovesNames.cs). found- is the same with a record that gives no
-    // hash, as the page makes for a file that Sync found.
+    // hash, as the page makes for a file that Sync found. put- is found- while the old file is still at its old name.
+    // Once the stopped Commit has removed it, another file is put at the old name instead and recorded there for
+    // another user with no hash: that file is not the old copy, so its record stays with it, the file is not
+    // touched, and nothing lists it or says it was left in place (PortableShareMovesSettle.cs). put-opened opens the
+    // system first, then puts and records the file, sends the record with a Commit that may stop too, and sends the
+    // same request again.
     private static readonly string[] SweepRecordedStyles =
     {
         "recorded-same",
@@ -136,15 +141,21 @@ internal static partial class PortableStorageTests
         "found-same",
         "found-reopen",
         "found-resend",
+        "put-same",
+        "put-reopen",
+        "put-resend",
+        "put-opened",
     };
 
-    // Where the Commit that has the new record stops before the system is opened (recorded-resend and found-resend):
-    // as SweepSecondStops, and after it wrote the records.
+    // Where the Commit that has the new record stops (the -resend styles, before the system is opened, and put-opened):
+    // as SweepSecondStops, after it wrote the records, and after it dropped the names it kept, with the local
+    // evidence map still as it was.
     private static readonly string[] SweepRecordedStops =
     {
         "moves-staging",
         "publication-prepared",
         "publication-manifest-committed",
+        "move-names-kept",
     };
 
     private sealed class SweepScenario
@@ -1244,21 +1255,44 @@ internal static partial class PortableStorageTests
         MoveFixture fixture = run.Fixture;
         SweepDocument document = run.Main;
         string style = run.Case.Style;
-        bool resend = style.EndsWith("-resend", StringComparison.Ordinal);
+        bool resend = style.EndsWith("-resend", StringComparison.Ordinal),
+            opened = style.EndsWith("-opened", StringComparison.Ordinal);
         // The Commit sent again as it was stops too, before the record is made.
-        if (run.Case.SecondStop != null && !resend)
+        if (run.Case.SecondStop != null && !resend && !opened)
             SweepStopAgain(run);
-        SweepRecord(
-            run.Page,
-            document.Name,
-            document.Source,
-            style.StartsWith("found-", StringComparison.Ordinal)
-                ? null
-                : SweepShareFiles(run).First(file => file.Value.Value == document.Pdf).Value.Key
-        );
-        document.Recorded = true;
+        if (opened)
+        {
+            SweepReopen(run, false);
+            SweepNewRequest(run);
+        }
+        bool put =
+            style.StartsWith("put-", StringComparison.Ordinal) && !File.Exists(SharePath(fixture, document.Source));
+        if (put)
+        {
+            SweepForeign(run, document.Source);
+            SweepRecord(run.Page, "Second", document.Source, null);
+        }
+        else
+        {
+            SweepRecord(
+                run.Page,
+                document.Name,
+                document.Source,
+                style.StartsWith("recorded-", StringComparison.Ordinal)
+                    ? SweepShareFiles(run).First(file => file.Value.Value == document.Pdf).Value.Key
+                    : null
+            );
+            document.Recorded = true;
+        }
         run.Request = SweepRequest(run.Page);
-        if (style.EndsWith("-same", StringComparison.Ordinal))
+        if (opened)
+        {
+            // Only the Commit that has the record of the other file stops.
+            if (put && run.Case.SecondStop != null)
+                SweepStopAgain(run);
+            SweepCommit(run);
+        }
+        else if (style.EndsWith("-same", StringComparison.Ordinal))
             SweepCommitOrReopen(run);
         else if (resend)
         {
@@ -1282,7 +1316,7 @@ internal static partial class PortableStorageTests
         {
             fixture.Storage.SaveSystemState(fixture.SystemId, run.Request);
             SweepReopen(run, false);
-            if (!SweepArtifacts(run.Page).Any(item => item.Key == document.Name))
+            if (!SweepArtifacts(run.Page).Any(item => item.Key == (put ? "Second" : document.Name)))
                 throw run.Broken("I3", "opening the system lost the record");
             SweepNewRequest(run);
             SweepCommit(run);
@@ -1458,7 +1492,10 @@ internal static partial class PortableStorageTests
             from kill in new[] { false, true }
             from style in SweepAgainStyles.Concat(SweepRecordedStyles)
             from second in new string[] { null }.Concat(
-                style.EndsWith("-resend", StringComparison.Ordinal) ? SweepRecordedStops : SweepSecondStops
+                style.EndsWith("-resend", StringComparison.Ordinal)
+                || style.EndsWith("-opened", StringComparison.Ordinal)
+                    ? SweepRecordedStops
+                    : SweepSecondStops
             )
             select new SweepCase
             {

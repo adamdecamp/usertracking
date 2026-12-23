@@ -56,8 +56,6 @@ internal sealed partial class PortableStorage
         // The moves an earlier Commit of this computer did before it stopped (CommittedMoveMarkers).
         public HashSet<string> DoneEarlier = new HashSet<string>();
 
-        // "old name|hash": a record stays there with another file; the old copy with that hash is gone (IsReplaced).
-        public readonly HashSet<string> Replaced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public string SystemId;
         public bool Active;
         public bool MapChanged;
@@ -218,7 +216,7 @@ internal sealed partial class PortableStorage
             // a record of another Document or of another file at P stays, and P is then left in place for it.
             if (sourceNamed && IsMoveIn(plan.DoneEarlier, entry))
             {
-                item.Followed = FollowMoveOfStoppedCommit(plan, sharedRoot, database, item, renamed, identity);
+                item.Followed = FollowMoveOfStoppedCommit(sharedRoot, database, item, renamed, identity);
                 destinationNamed |= item.Followed;
                 sourceNamed = false;
                 named = RecordPaths(database);

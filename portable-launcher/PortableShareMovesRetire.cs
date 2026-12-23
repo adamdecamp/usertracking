@@ -39,25 +39,21 @@ internal sealed partial class PortableStorage
         };
     }
 
-    private static void ClearRetire(Dictionary<string, object> entry)
-    {
-        entry.Remove("retireSource");
-        entry.Remove("retireAttempts");
-        entry.Remove("retireSha256");
-    }
-
     // One old copy: "retired" (removed or already gone), "retire-skipped" (something still names it), "old-copy-left"
     // (it changed, or the file at its new name does not hold the same Document) or "failed" (it could not be removed
-    // now). newName: the file that makes the old copy redundant, checked here before the delete; null when this Commit
-    // verified it already. Never throws for the file itself: the records file is
-    // already written, so a problem here leaves the old copy for the next Commit instead of failing this one.
+    // now). newName: the file that makes the old copy redundant. mine: a move of this Commit, which verified that file
+    // already; else it is checked here before the delete. changed: this Commit found the file at the old name changed
+    // and left it. A name that a record names and that holds no old copy any more (IsOldCopyGone) counts as removed,
+    // and the file there is not touched. Never throws for the file itself: the records file is already written, so a
+    // problem here leaves the old copy for the next Commit instead of failing this one.
     private string RetireOldCopy(
         string sharedRoot,
         string relative,
         Dictionary<string, object> entry,
         string sha256,
         string newName,
-        bool useReceipt,
+        bool mine,
+        bool changed,
         HashSet<string> named,
         Dictionary<string, Dictionary<string, object>> records,
         Action requireLease,
@@ -65,6 +61,14 @@ internal sealed partial class PortableStorage
     )
     {
         reason = null;
+        HashSet<string> known = ShareMoveIdentity(entry, null, null, sha256);
+        if (IsOldCopyGone(sharedRoot, relative, newName, known, named))
+            return "retired";
+        if (changed)
+        {
+            reason = "changed on the system folder; left in place";
+            return "old-copy-left";
+        }
         if (
             named.Contains(relative)
             || records.ContainsKey(relative)
@@ -82,10 +86,12 @@ internal sealed partial class PortableStorage
             if (!ShareFileExists(sharedRoot, path))
                 return "retired";
             var info = new FileInfo(path);
-            bool same = useReceipt && (SameAsReceipt(entry, info) || SameAsQueued(entry, info));
+            bool same = mine && (SameAsReceipt(entry, info) || SameAsQueued(entry, info));
             try
             {
-                same = same || MatchesExpected(path, ShareHash(path), sha256);
+                // known has the hash of the file at the new name when this Commit verified it; else that file is read,
+                // and one that cannot be read now fails below, so the old copy is tried again.
+                same = same || IsOldCopy(sharedRoot, ShareHash(path), newName, known, !mine);
             }
             catch (InvalidDataException)
             {
@@ -96,7 +102,7 @@ internal sealed partial class PortableStorage
                 reason = "changed on the system folder";
                 return "old-copy-left";
             }
-            bool redundant = newName == null;
+            bool redundant = mine;
             try
             {
                 string kept = redundant ? null : SafeRelativePath(sharedRoot, newName);
@@ -126,8 +132,7 @@ internal sealed partial class PortableStorage
 
     // Step 10: removes the old copies (this Commit's moves and old copies earlier Commits could not remove), then
     // step 11 finishes every moved entry: no move fields, the receipt describes Q, and P leaves the aliases. Each line
-    // is kept before the map write (PortableShareMovesAudit.cs). An old name that holds another file by now, with a
-    // record of that file (IsReplaced), has no old copy left: it counts as removed, and the file is not touched.
+    // is kept before the map write (PortableShareMovesAudit.cs).
     private void RetireShareMoves(
         ShareMovePlan plan,
         string systemId,
@@ -150,22 +155,21 @@ internal sealed partial class PortableStorage
             )
             {
                 string oldCopy = MapField(holder, "retireSource"),
-                    status = IsReplaced(plan, oldCopy, entry)
-                        ? "retired"
-                        : RetireOldCopy(
-                            sharedRoot,
-                            oldCopy,
-                            holder,
-                            MapField(holder, "retireSha256")
-                                ?? MapField(entry, "publishedSha256")
-                                ?? MapField(entry, "sha256"),
-                            MapField(entry, "destination"),
-                            false,
-                            named,
-                            records,
-                            requireLease,
-                            out reason
-                        );
+                    status = RetireOldCopy(
+                        sharedRoot,
+                        oldCopy,
+                        holder,
+                        MapField(holder, "retireSha256")
+                            ?? MapField(entry, "publishedSha256")
+                            ?? MapField(entry, "sha256"),
+                        MapField(entry, "destination"),
+                        false,
+                        false,
+                        named,
+                        records,
+                        requireLease,
+                        out reason
+                    );
                 int attempts = holder.ContainsKey("retireAttempts")
                     ? Convert.ToInt32(holder["retireAttempts"], CultureInfo.InvariantCulture) + 1
                     : 1;
@@ -207,23 +211,19 @@ internal sealed partial class PortableStorage
         foreach (ShareMoveItem item in plan.Moves)
         {
             changed = true;
-            string status =
-                IsReplaced(plan, item.Source, item.Entry) ? "retired"
-                : item.LeftChangedSource ? "old-copy-left"
-                : RetireOldCopy(
-                    sharedRoot,
-                    item.Source,
-                    item.Entry,
-                    item.Sha256,
-                    null,
-                    true,
-                    named,
-                    records,
-                    requireLease,
-                    out reason
-                );
-            if (item.LeftChangedSource)
-                reason = "changed on the system folder; left in place";
+            string status = RetireOldCopy(
+                sharedRoot,
+                item.Source,
+                item.Entry,
+                item.Sha256,
+                item.Destination,
+                true,
+                item.LeftChangedSource,
+                named,
+                records,
+                requireLease,
+                out reason
+            );
             // A P that could not be removed waits for the next Commit even when the entry already waits to remove an
             // older copy: that one is parked (CompleteShareMove), so both are retried.
             item.RetireFailed = status == "failed";

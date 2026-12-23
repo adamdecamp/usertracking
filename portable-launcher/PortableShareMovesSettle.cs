@@ -6,13 +6,16 @@ using System.Linq;
 // A waiting move that is done already, because a Commit of this computer stopped after it, or another operator made the
 // same move. The records in the system folder show it for a recorded file. They never name a file that no record names
 // (an archive, organize or rename), so for that one the stopped Commit's own journal shows it:
-// - opening the system finishes the entry at its new name (SettleCommittedMoves), leaves the old copy to the next
-//   Commit, and keeps the old name for a record made there since, which that Commit points at the new name, unless
-//   another file is at the old name by then and the record is that file's (RecordsOfFileBackAt);
+// - opening the system finishes the entry at its new name (SettleCommittedMoves) when the file there still holds the
+//   bytes that Commit put there, leaves the old copy to the next Commit, and keeps the old name for a record made
+//   there since, which that Commit points at the new name, unless the file at the old name is not the old copy by
+//   then and the record is that file's (RecordsOfFileBackAt);
 // - until then the move is not changed or cancelled (RefuseMoveOfStoppedCommit): the new move would no longer cover the
 //   copy that Commit made, which would stay on the system folder with nothing listing it;
 // - a Commit sent before the system is opened finishes it, also when a record now names the old path (PlanShareMoves,
 //   FollowMoveOfStoppedCommit).
+// Whether the file at an old name is the old copy still is decided from the two files each time it matters (IsOldCopy):
+// nothing is kept about it, so a Commit sent again and one sent after the system was opened decide the same.
 internal sealed partial class PortableStorage
 {
     // A relabel or a restored SAAR belongs to a user's record, so Commit leaves one that no record names for review. It
@@ -53,24 +56,90 @@ internal sealed partial class PortableStorage
             && IsMoveIn(CommittedMoveMarkers(PreviousJournalMoves(workspaceRoot)), entry);
     }
 
-    // For the records at from, the old name of a file that no record named when Commit moved it (ShareMoveName.Moved):
-    // which of this Document's records stay there, with the file that is at from now. Null: none, they follow the
-    // moved file. Commit removes the old copy or keeps track of it, so a file at from is the old copy only when tracked
-    // says so (TracksOldCopy, or the operator kept it there) and it still has one of the Document's hashes; then no
-    // record stays. Any other file was put there after the move. A record that gives no hash, as the page makes for a
-    // file that Sync found, names that file whatever its bytes, and stays. A record that gives a hash stays when the
-    // file has it, as its own hash or that of the PDF in it. The file is read unless from is not tracked and no record
-    // there gives one of the Document's hashes. A file larger than any Document has none of these hashes.
-    // replaced: gets from, with each of the Document's hashes, when it is tracked and a record stays. This Document's
-    // old copy is gone then, and the file that is there is that record's, so Commit has nothing of this Document to
-    // remove there and nothing to list (IsReplaced).
+    // hash: what the file at the old name of a move holds now. True when that file is the move's old copy still. Commit
+    // copied the old copy to the new name or read it, so it has the bytes of the file at newName, or one of the
+    // hashes known for the Document as its own. The PDF inside a ZIP is not compared: another ZIP around the same PDF
+    // is another file, which Commit neither copied nor read. unreadable: the answer when the file at newName cannot be
+    // read now.
+    private static bool IsOldCopy(
+        string sharedRoot,
+        string hash,
+        string newName,
+        HashSet<string> known,
+        bool unreadable
+    )
+    {
+        if (known.Contains(hash))
+            return true;
+        try
+        {
+            string moved = RecordedPathUnder(sharedRoot, newName);
+            return moved != null && ShareFileExists(sharedRoot, moved) && SamePath(ShareHash(moved), hash);
+        }
+        catch (InvalidDataException)
+        {
+            // Larger than any Document may be: not the bytes of the old copy.
+            return false;
+        }
+        catch (Exception error)
+        {
+            if (!IsPerFileShareError(error))
+                throw;
+            return unreadable;
+        }
+    }
+
+    // After the records file is written: true when a record names relative, the old name of a move to newName, and the
+    // old copy is not there any more. The name holds no file, or a file that is not the old copy (IsOldCopy): that file
+    // is the record's, so Commit has nothing to remove there and nothing to list. False when a file cannot be read
+    // now: the old copy stays listed.
+    private static bool IsOldCopyGone(
+        string sharedRoot,
+        string relative,
+        string newName,
+        HashSet<string> known,
+        HashSet<string> named
+    )
+    {
+        if (!named.Contains(relative))
+            return false;
+        try
+        {
+            string path = SafeRelativePath(sharedRoot, relative);
+            return !ShareFileExists(sharedRoot, path) || !IsOldCopy(sharedRoot, ShareHash(path), newName, known, true);
+        }
+        catch (InvalidDataException)
+        {
+            // Larger than any Document may be: not the old copy.
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    // For the records at from, the old name of a file that no record named when Commit moved it to to
+    // (ShareMoveName.Moved): which of this Document's records stay there, with the file that is at from now. Null:
+    // none, they follow the moved file. Commit removes the old copy or keeps track of it, so a file at from is the old
+    // copy only when tracked says so (TracksOldCopy, or the operator kept it there) and it still has the old copy's
+    // bytes (IsOldCopy); then no record stays. Any other file was put there after the move. A record that gives no
+    // hash, as the page makes for a file that Sync found, names that file whatever its bytes, and stays. A record that
+    // gives a hash stays when the file has it, as its own hash or that of the PDF in it. The file is read unless from
+    // is not tracked and no record there gives one of the Document's hashes. A file larger than any Document has none
+    // of these hashes. Nothing is kept about a record that stays: once the records are written, Commit finds from the
+    // files again that the old copy is gone (IsOldCopyGone).
     private static Func<Dictionary<string, object>, bool> RecordsOfFileBackAt(
         string sharedRoot,
         Dictionary<string, object> database,
         string from,
+        string to,
         HashSet<string> identity,
-        bool tracked,
-        HashSet<string> replaced
+        bool tracked
     )
     {
         string path = RecordedPathUnder(sharedRoot, from);
@@ -84,7 +153,7 @@ internal sealed partial class PortableStorage
             try
             {
                 string hash = ShareHash(path);
-                if (tracked && identity.Any(expected => MatchesExpected(path, hash, expected)))
+                if (tracked && IsOldCopy(sharedRoot, hash, to, identity, false))
                     return null;
                 given = given.Where(expected => MatchesExpected(path, hash, expected)).ToArray();
             }
@@ -99,28 +168,17 @@ internal sealed partial class PortableStorage
                     throw;
                 return null;
             }
-        Func<Dictionary<string, object>, bool> stays = artifact =>
+        return artifact =>
             String.IsNullOrEmpty(MapField(artifact, "sha256"))
             || given.Contains(MapField(artifact, "sha256"), StringComparer.OrdinalIgnoreCase);
-        if (tracked && ArtifactsAt(database, from).Any(artifact => OwnArtifact(artifact, identity) && stays(artifact)))
-            replaced.UnionWith(identity.Select(hash => from + "|" + hash));
-        return stays;
-    }
-
-    // True when the old copy of entry's Document at path is gone and a record stays there with another file
-    // (RecordsOfFileBackAt). The old copy of another Document that had the same name is not meant: it is removed.
-    private static bool IsReplaced(ShareMovePlan plan, string path, Dictionary<string, object> entry)
-    {
-        return ShareMoveIdentity(entry, null, null).Any(hash => plan.Replaced.Contains(path + "|" + hash));
     }
 
     // A Commit sent before the system is opened has a record at the old name of a move that a stopped Commit did
     // (PlanShareMoves). This Document's records follow the file to its new name. For a file that no record named, a
     // record stays with another file that is at the old name by now (RecordsOfFileBackAt); the old name is this
-    // waiting move's own, so a file there with one of the Document's hashes is its old copy. True when a record was
-    // pointed at the new name.
+    // waiting move's own, so a file there with the old copy's bytes is its old copy. True when a record was pointed
+    // at the new name.
     private static bool FollowMoveOfStoppedCommit(
-        ShareMovePlan plan,
         string sharedRoot,
         Dictionary<string, object> database,
         ShareMoveItem item,
@@ -135,40 +193,62 @@ internal sealed partial class PortableStorage
             renamed,
             identity,
             AppliesWithoutRecord(item.Entry)
-                ? RecordsOfFileBackAt(sharedRoot, database, item.Source, identity, true, plan.Replaced)
+                ? RecordsOfFileBackAt(sharedRoot, database, item.Source, item.Destination, identity, true)
                 : null
         );
     }
 
-    // The moves of the stopped Commit's journal whose records it had written, for all the waiting moves at once: the
-    // journal lists every move, so it is read once. None when it cannot be read now: those moves are not settled and
-    // wait for the next Commit.
-    private HashSet<string> MovesOfStoppedCommit(string workspaceRoot)
+    // The moves a stopped Commit's journal lists, for all the waiting moves at once: the journal lists every move, so
+    // it is read once. None when it cannot be read now: those moves are not settled and wait for the next Commit.
+    private List<Dictionary<string, object>> MovesOfStoppedCommit(string workspaceRoot)
     {
         try
         {
-            return CommittedMoveMarkers(PreviousJournalMoves(workspaceRoot));
+            return PreviousJournalMoves(workspaceRoot);
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
         catch (InvalidDataException) { }
-        return new HashSet<string>();
+        return new List<Dictionary<string, object>>();
     }
 
-    // The same as IsMoveOfStoppedCommit, with the file at the new name on the system folder. done: from
+    // The same as IsMoveOfStoppedCommit, with the copy that Commit made still at the new name. journal: from
     // MovesOfStoppedCommit.
-    private bool IsFinishedByStoppedCommit(string systemId, Dictionary<string, object> entry, HashSet<string> done)
+    private bool IsFinishedByStoppedCommit(
+        string systemId,
+        Dictionary<string, object> entry,
+        List<Dictionary<string, object>> journal
+    )
     {
-        return AppliesWithoutRecord(entry) && IsMoveIn(done, entry) && HasFileAtNewName(systemId, entry);
+        return AppliesWithoutRecord(entry)
+            && IsMoveIn(CommittedMoveMarkers(journal), entry)
+            && HasMovedFileAtNewName(systemId, entry, journal, new[] { MapField(entry, "shareMoveSha256") });
     }
 
-    // False also when the path cannot be read now: the move is then not settled and waits for the next Commit.
-    private bool HasFileAtNewName(string systemId, Dictionary<string, object> entry)
+    // True when the file at the new name holds what the move puts there, as Commit tests it (ClassifyShareMove): the
+    // bytes a stopped Commit's journal lists for this move to that name, or one of hashes, as the file's own hash or
+    // that of the PDF in it. Any other file took the name since, and the move is not done. False also when the file
+    // cannot be read now, or another program has it open: the move is then not settled and waits for the next Commit,
+    // and the system still opens.
+    private bool HasMovedFileAtNewName(
+        string systemId,
+        Dictionary<string, object> entry,
+        List<Dictionary<string, object>> journal,
+        IEnumerable<string> hashes
+    )
     {
         try
         {
-            string path = RecordedPathUnder(Root(systemId), MapField(entry, "destination"));
-            return path != null && File.Exists(path);
+            string destination = MapField(entry, "destination"),
+                path = RecordedPathUnder(Root(systemId), destination);
+            if (path == null || !File.Exists(path))
+                return false;
+            string hash = ShareHash(path);
+            return journal.Any(move =>
+                    MapField(move, "moveId") == MapField(entry, "shareMoveId")
+                    && SamePath(MapField(move, "destination"), destination)
+                    && SamePath(MapField(move, "sha256"), hash)
+                ) || hashes.Any(expected => MatchesExpected(path, hash, expected));
         }
         catch (IOException)
         {
@@ -200,7 +280,9 @@ internal sealed partial class PortableStorage
     // the file at the new name holds the same Document. A move no record follows is done when a stopped Commit of this
     // computer had written its records (IsFinishedByStoppedCommit). A move may also bring a file back to the name of a
     // missing one, which the records give before the move is done. So a move no record follows, and a move to a name
-    // that the starting point's records already gave this Document, count as done only with the file at the new name.
+    // that the starting point's records already gave this Document, count as done only while the file at the new name
+    // holds the Document (HasMovedFileAtNewName). With any other file there the move stays waiting, and the next
+    // Commit decides it as it does without the system being opened (ClassifyShareMove).
     // A file that no record named (AppliesWithoutRecord) may be gone from its old name by now, and a record may have
     // been made there since, in the working records or in a Commit request that is sent again. Neither is changed
     // here: the old name is kept (AddShareMoveNames), and the next Commit points that record at the new name, or leaves
@@ -224,7 +306,7 @@ internal sealed partial class PortableStorage
         TryReadLocalWorkspaceBaseDatabase(LocalWorkspaceRoot(systemId), out before, out beforeHash);
         var plan = new ShareMovePlan();
         List<ShareMoveName> names = null;
-        HashSet<string> stopped = null;
+        List<Dictionary<string, object>> stopped = null;
         foreach (Dictionary<string, object> entry in records.Values.ToArray())
         {
             bool waiting = HasPendingShareMove(entry);
@@ -239,19 +321,25 @@ internal sealed partial class PortableStorage
             if (NamesOwnFile(shared, source, identity))
                 continue;
             bool recorded = NamesOwnFile(shared, destination, identity);
-            if (
-                recorded
-                && waiting
-                && (AppliesWithoutRecord(entry) || before == null || NamesOwnFile(before, destination, identity))
-                && !HasFileAtNewName(systemId, entry)
-            )
+            if (!recorded && !waiting)
                 continue;
-            if (!recorded)
+            // The records alone do not show these moves done: the file at the new name has to hold the Document.
+            if (
+                waiting
+                && (
+                    !recorded
+                    || AppliesWithoutRecord(entry)
+                    || before == null
+                    || NamesOwnFile(before, destination, identity)
+                )
+            )
             {
-                if (!waiting)
-                    continue;
                 stopped = stopped ?? MovesOfStoppedCommit(LocalWorkspaceRoot(systemId));
-                if (!IsFinishedByStoppedCommit(systemId, entry, stopped))
+                if (
+                    recorded
+                        ? !HasMovedFileAtNewName(systemId, entry, stopped, identity)
+                        : !IsFinishedByStoppedCommit(systemId, entry, stopped)
+                )
                     continue;
             }
             if (waiting)

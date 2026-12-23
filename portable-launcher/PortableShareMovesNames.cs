@@ -216,9 +216,7 @@ internal sealed partial class PortableStorage
                     name.To,
                     renamed,
                     identity,
-                    name.Moved
-                        ? RecordsOfFileBackAt(sharedRoot, database, name.From, identity, tracked, plan.Replaced)
-                        : null
+                    name.Moved ? RecordsOfFileBackAt(sharedRoot, database, name.From, name.To, identity, tracked) : null
                 );
             }
             if (name.Sha256 == null)
