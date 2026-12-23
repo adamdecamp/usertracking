@@ -33,6 +33,12 @@ internal sealed partial class PortableStorage
 
         // The request of this Commit still had the old name or hash.
         public bool Used;
+
+        // The file itself was at From on the system folder until Commit moved it to To. A record at From stays there
+        // when a file of the Document is at From again and is not the old copy (HashesOfFileBackAt). The file never
+        // had the other names: a file there may be a copy that a stopped Commit left, and it keeps a record only
+        // while no file is at To (MovedToName).
+        public bool Moved;
     }
 
     private static string ShareMoveNamesPath(string workspaceRoot)
@@ -119,6 +125,7 @@ internal sealed partial class PortableStorage
                 .ToArray(),
             Sha256 = MapField(item, "sha256"),
             PdfSha256 = MapField(item, "pdfSha256"),
+            Moved = MapFlag(item, "moved"),
         };
         if (
             name.Identity.Length == 0
@@ -157,6 +164,7 @@ internal sealed partial class PortableStorage
                                         { "identity", name.Identity },
                                         { "sha256", name.Sha256 },
                                         { "pdfSha256", name.PdfSha256 },
+                                        { "moved", name.Moved },
                                     }
                             )
                             .ToArray()
@@ -169,7 +177,8 @@ internal sealed partial class PortableStorage
     // Points this Document's own artifacts in an older request at what was committed (or kept). A name that is this
     // Document's by now is left alone: an entry or a waiting move has it, or the committed records give it. When those
     // cannot be read, the records follow only to a file that is on the system folder. A record whose file was moved to
-    // that name outside Commit is left alone as well (MovedToName).
+    // that name outside Commit is left alone as well, and so is one whose file is at the old name of a moved file
+    // again, with the file at the new name still there (MovedToName).
     private static void FollowShareMoveNames(
         ShareMovePlan plan,
         string sharedRoot,
@@ -191,7 +200,13 @@ internal sealed partial class PortableStorage
                             ? !ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, name.To))
                             : NamesOwnFile(plan.Committed, name.From, identity)
                     )
-                    || MovedToName(sharedRoot, name.From, name.To, identity)
+                    || MovedToName(
+                        sharedRoot,
+                        name.From,
+                        name.To,
+                        identity,
+                        name.Moved ? HashesOfFileBackAt(records, database, name.From, identity) : null
+                    )
                 )
                     continue;
                 name.Used |= RetargetRecordPaths(database, name.From, name.To, renamed, identity);
@@ -210,33 +225,6 @@ internal sealed partial class PortableStorage
                 artifact["sha256"] = name.Sha256;
                 name.Used = true;
             }
-        }
-    }
-
-    // True when the Document's file is at name and not at the name a record would be pointed at instead (other): it was
-    // moved there outside Commit (the immediate archive, relabel, organize, rework and restore branches, which do not
-    // change the move ledger), so the record that names it is right. Hashes a file only when other is missing. A name
-    // that is too long for the system folder, as that of a move left for review for its length, holds no file, unless its
-    // folder lists one (reached before by a shorter path): then the Commit stops with the length.
-    private static bool MovedToName(string sharedRoot, string name, string other, HashSet<string> identity)
-    {
-        if (ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, other)))
-            return false;
-        string path = RecordedPathUnder(sharedRoot, name);
-        if (path == null && MayHoldLongName(sharedRoot, name))
-            throw PathLengthError(sharedRoot, name);
-        if (path == null || !ShareFileExists(sharedRoot, path))
-            return false;
-        if (identity.Contains(ShareHash(path)))
-            return true;
-        try
-        {
-            return path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-                && identity.Contains(EvidencePdfSha256(path));
-        }
-        catch (InvalidDataException)
-        {
-            return false;
         }
     }
 
@@ -335,7 +323,8 @@ internal sealed partial class PortableStorage
     // record of this Document may still name it, else null. This Commit pointed one there at the new name (a move a
     // stopped Commit had done) and the same request sent again still names it; or no record named the file when it
     // was moved (AppliesWithoutRecord), and one made at its old name since, in the working records or in a request
-    // that is sent again, belongs at the new name. It is kept also when no record names the file now.
+    // that is sent again, belongs at the new name. It is kept also when no record names the file now. Only this name
+    // is one the file itself had on the system folder (ShareMoveName.Moved).
     private static void AddShareMoveNames(
         List<ShareMoveName> names,
         Dictionary<string, object> entry,
@@ -379,6 +368,7 @@ internal sealed partial class PortableStorage
                     Identity = identity.ToArray(),
                     Sha256 = uploaded,
                     PdfSha256 = uploaded == null ? null : uploadedPdf,
+                    Moved = SamePath(from, followed),
                 }
             );
         }

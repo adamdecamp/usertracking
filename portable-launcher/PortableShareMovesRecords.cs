@@ -100,6 +100,84 @@ internal sealed partial class PortableStorage
             && ArtifactsAt(database, path).Any(artifact => !identity.Contains(MapField(artifact, "sha256") ?? ""));
     }
 
+    // True when the Document's file is at name and not at the name a record would be pointed at instead (other): it was
+    // moved there outside Commit (the immediate archive, relabel, organize, rework and restore branches, which do not
+    // change the move ledger), so the record that names it is right. A name that is too long for the system folder, as
+    // that of a move left for review for its length, holds no file, unless its folder lists one (reached before by a
+    // shorter path): then the Commit stops with the length.
+    // back: from HashesOfFileBackAt for the old name of a file that Commit moved, else null. With it a file at other
+    // does not decide: a file at name with one of those hashes, its own or that of the PDF in it, was put there after
+    // the move, and the record that names it is right too. A file larger than any Document, or at a name that is too
+    // long, is not such a file. Without it a file is hashed only when other is missing.
+    private static bool MovedToName(
+        string sharedRoot,
+        string name,
+        string other,
+        HashSet<string> identity,
+        HashSet<string> back = null
+    )
+    {
+        bool elsewhere = ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, other));
+        if (elsewhere && back == null)
+            return false;
+        string path = RecordedPathUnder(sharedRoot, name);
+        if (path == null && !elsewhere && MayHoldLongName(sharedRoot, name))
+            throw PathLengthError(sharedRoot, name);
+        if (path == null || !ShareFileExists(sharedRoot, path))
+            return false;
+        if (elsewhere)
+            try
+            {
+                string hash = ShareHash(path);
+                return back.Any(expected => MatchesExpected(path, hash, expected));
+            }
+            catch (InvalidDataException)
+            {
+                return false;
+            }
+        if (identity.Contains(ShareHash(path)))
+            return true;
+        try
+        {
+            return path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                && identity.Contains(EvidencePdfSha256(path));
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+    }
+
+    // For a record at path, the old name of a file that Commit moved (ShareMoveName.Moved): the hashes that show a file
+    // at path to be one that was put there after the move (MovedToName). They are the hashes this Document's records
+    // at path give, or the Document's own when they give none. Null when the local evidence map still tracks path as
+    // the old copy itself: the old name of a move that waits, an old copy that waits to be removed, or one left in
+    // place and listed for review (the entry's own or a parked one). A record there follows the file to its new name.
+    private static HashSet<string> HashesOfFileBackAt(
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> database,
+        string path,
+        HashSet<string> identity
+    )
+    {
+        if (
+            records.Values.Any(entry =>
+                SamePath(MapField(entry, "shareSource"), path)
+                || OldCopyHolders(entry)
+                    .Any(holder =>
+                        SamePath(MapField(holder, "retireSource"), path)
+                        || (IsOldCopyReview(holder) && SamePath(ReviewedPath(holder, null), path))
+                    )
+            )
+        )
+            return null;
+        var given = new HashSet<string>(
+            ArtifactsAt(database, path).Select(artifact => MapField(artifact, "sha256") ?? "").Where(identity.Contains),
+            StringComparer.OrdinalIgnoreCase
+        );
+        return given.Count > 0 ? given : identity;
+    }
+
     // Points the entry's own artifacts that name from at to (path and filename), and records the filename change for
     // the CSV. Artifacts of another Document at from are left alone.
     private static bool RetargetRecordPaths(
