@@ -7,7 +7,8 @@ using System.Linq;
 // What the move ledger (PortableShareMoves.cs) changes for routes: names a waiting move holds, which sessions may
 // read the local copy, reads of a moved file, Open File Location, and the Archive and Organize routes for a file
 // whose move waits for Commit (Rename's is in PortableShareMovesOrganize.cs). The name checks never open the system
-// folder; queueing reads it only to check a file that nothing has checked yet (ValidateRenamedSource).
+// folder, except to look up the new name of a file no record names (IsTakenOnSystemFolder); queueing reads it only to
+// check a file that nothing has checked yet (ValidateRenamedSource). Also what share-move-review lists.
 internal sealed partial class PortableStorage
 {
 #if RAPTOR_E2E
@@ -265,6 +266,35 @@ internal sealed partial class PortableStorage
         }
     }
 
+    // The queue reads a file no record names on the system folder (PortableShareMoveSource.cs), so its new name is
+    // looked up there too: one lookup, never a read. A file that has the name is a collision at once, as before PR 9a,
+    // and no later request about that file is taken for the waiting move. A name too long to look up is not taken:
+    // the queue refuses it.
+    private bool IsTakenOnSystemFolder(string systemId, string relative)
+    {
+        try
+        {
+            return File.Exists(SafeRelativePath(Root(systemId), relative));
+        }
+        catch (PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    // The new name of a move chained onto a waiting one: taken by local knowledge, or, for a move that Commit applies
+    // with no record, on the system folder.
+    private bool IsTakenForWaitingMove(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> entry,
+        string canonical
+    )
+    {
+        return IsOccupiedLocally(systemId, canonical, LocallyOccupiedPaths(systemId, records))
+            || (AppliesWithoutRecord(entry) && IsTakenOnSystemFolder(systemId, canonical));
+    }
+
     // Organize of a file whose move waits for Commit. Null when relative names no waiting move.
     private string OrganizeWaitingShareMove(string systemId, string relative, string folder)
     {
@@ -301,7 +331,7 @@ internal sealed partial class PortableStorage
             key = QueueShareMove(systemId, relative, canonical, "organize", null, null, true);
             WaitingMoveQueued(result, "cancelled");
         }
-        else if (!idempotent && IsOccupiedLocally(systemId, canonical, LocallyOccupiedPaths(systemId, records)))
+        else if (!idempotent && IsTakenForWaitingMove(systemId, records, entry, canonical))
         {
             result["collision"] = true;
             result["existing"] = canonical;
@@ -347,5 +377,51 @@ internal sealed partial class PortableStorage
     {
         if (TryLedgerEntry(systemId, relative) != null)
             throw new InvalidDataException("This file moves at the next Commit. Commit first, then change it again.");
+    }
+
+    // The items share-move-review lists (ShareMoveReview in PortableShareMovesRetire.cs).
+    private static object[] ShareMoveReviewItems(Dictionary<string, Dictionary<string, object>> records)
+    {
+        var items = new List<object>();
+        foreach (KeyValuePair<string, Dictionary<string, object>> pair in records)
+        foreach (Dictionary<string, object> holder in OldCopyHolders(pair.Value))
+        {
+            if (holder.ContainsKey("shareMoveReview"))
+            {
+                Dictionary<string, object> review = ObjectDictionary(holder["shareMoveReview"]);
+                bool oldCopy = IsOldCopyReview(holder);
+                items.Add(
+                    new Dictionary<string, object>
+                    {
+                        { "key", pair.Key },
+                        { "kind", oldCopy ? "old-copy" : "move" },
+                        { "path", oldCopy ? ReviewedPath(holder, pair.Key) : pair.Key },
+                        { "intended", MapField(review, "intended") },
+                        { "action", MapField(review, "action") },
+                        { "reason", MapField(review, "reason") },
+                        { "atUtc", MapField(review, "atUtc") },
+                    }
+                );
+            }
+            if (holder.ContainsKey("retireSource"))
+                items.Add(
+                    new Dictionary<string, object>
+                    {
+                        { "key", pair.Key },
+                        { "kind", "retire-pending" },
+                        { "path", MapField(holder, "retireSource") },
+                        { "intended", pair.Key },
+                        { "action", "retire" },
+                        { "reason", "waiting to be removed at the next Commit" },
+                        {
+                            "attempts",
+                            holder.ContainsKey("retireAttempts")
+                                ? Convert.ToInt32(holder["retireAttempts"], CultureInfo.InvariantCulture)
+                                : 0
+                        },
+                    }
+                );
+        }
+        return items.Take(5000).ToArray();
     }
 }

@@ -382,13 +382,15 @@ internal sealed partial class PortableStorage
             WriteLocalEvidenceMap(systemId, records);
     }
 
-    // Receipts for each new name, so a later Full Rescan knows the file as committed.
+    // Receipts for each new name, so a later Full Rescan knows the file as committed. None for a file that is not the
+    // one a stopped Commit put there (ShareMoveItem.Changed): the receipt would give it the moved file's hash.
     private static IEnumerable<PublicationEvidence> ShareMoveReceipts(ShareMovePlan plan, string sharedRoot)
     {
         if (plan == null)
             return new PublicationEvidence[0];
         return plan
-            .Moves.Select(item => new PublicationEvidence
+            .Moves.Where(item => item.Changed == null)
+            .Select(item => new PublicationEvidence
             {
                 Destination = SafeRelativePath(sharedRoot, item.Destination),
                 Relative = item.Destination,

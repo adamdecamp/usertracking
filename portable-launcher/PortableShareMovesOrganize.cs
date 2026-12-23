@@ -8,21 +8,27 @@ using System.IO;
 // system folder holds, and change nothing there; Commit applies it (PortableShareMovesCommit.cs), also when no record
 // names the file (such as most loose PDFs). Such a file, like one whose record has no hash, is read once when its
 // move is queued (PortableShareMoveSource.cs), and an organize then refuses an invalid one. The canonical name is
-// checked against local knowledge only (IsOccupiedLocally): a name the records, the evidence map or the ledger hold
-// is a collision, as the routes report it today; a name taken only on the system folder is found at Commit and left
-// for review, with the records put back to the old path and filename. An organize or rename of a file whose move
-// waits chains onto it (OrganizeWaitingShareMove, RenameWaitingShareMove), so an organize and then a normalize in one
-// Sync leave a single move P to R. Inside a Full Rescan run they still move at once, until the run's own moves are queued
-// (PR 9e). Files that are not in an organization's folder under Organizations/ (older layouts the ledger does not hold)
-// move at once and stay that way; so does a rename in a folder there whose name is not an organization's (a reserved
-// name such as SAAR or Users), where Commit, which keeps its receipts by organization, could not apply a move. A rename
-// that changes only letter case is a collision with the file itself: P and R name one file on the system folder, which
-// a ledger move (copy, then remove P) cannot apply.
+// checked against local knowledge (IsOccupiedLocally): a name the records, the evidence map or the ledger hold is a
+// collision, as the routes report it today. For a file that a record names nothing else is checked: a name taken only
+// on the system folder is found at Commit and left for review, with the records put back to the old path and
+// filename. For a file no record names, the name is looked up on the system folder as well (IsTakenOnSystemFolder),
+// so a file that has it is a collision at once, as before PR 9a; one that takes it later is found at Commit. An
+// organize or rename of a file whose move waits chains onto it (OrganizeWaitingShareMove, RenameWaitingShareMove), so
+// an organize and then a normalize in one Sync leave a single move P to R. Inside a Full Rescan run they still move at
+// once, until the run's own moves are queued (PR 9e). Files that are not in an organization's folder under
+// Organizations/ (older layouts the ledger does not hold) move at once and stay that way. In a folder there whose name
+// is not an organization's (a reserved name such as SAAR or Users), Commit, which keeps its receipts by organization,
+// could not apply a move: a rename of a file no record names is done at once, and one of a file that a record names is
+// refused outside a run (ReservedFolderRenameRefusal). A rename that changes only letter case is a collision with the
+// file itself: P and R name one file on the system folder, which a ledger move (copy, then remove P) cannot apply.
 internal sealed partial class PortableStorage
 {
     private const string OrganizeManagedRefusal =
         "Only active evidence or corrected REWORK-marked evidence can be organized by document type.";
     private const string RenameManagedRefusal = "Only active evidence or REWORK-marked evidence can be normalized.";
+    private const string ReservedFolderRenameRefusal =
+        "A record names this file, and its folder under Organizations is not an organization's folder. Rename it in a"
+        + " Full Rescan.";
 
     // Null when the local copy holds the file or the route's own branch moves it (see the header).
     private string QueueCommittedOrganize(string systemId, string relative, string folder)
@@ -85,9 +91,22 @@ internal sealed partial class PortableStorage
         RefuseManagedRelocation(source, action);
         string canonical = canonicalOf(source),
             resultKey = action == "organize" ? "organized" : "renamed";
-        // An organize was refused just above. A rename is left to the route's own branch (see the header).
+        string workspace = LocalWorkspaceRoot(systemId);
+        bool named,
+            unreadable;
+        string expected = ArchiveExpectedSha256(workspace, entry, source, null, out named, out unreadable);
+        // An organize was refused just above. A rename is left to the route's own branch only for a file that no record
+        // names (see the header): done at once for a file that one names, or may name, the records that Read-Only reads
+        // would give a path with no file until the next Commit.
         if (!IsInOrganizationFolder(source))
-            return null;
+        {
+            if (
+                String.Equals(canonical, source, StringComparison.Ordinal)
+                || !(named || unreadable || LastCommittedRecordsMayName(workspace, source, out named))
+            )
+                return null;
+            throw new InvalidDataException(ReservedFolderRenameRefusal);
+        }
         if (
             String.Equals(canonical, source, StringComparison.Ordinal)
             || (action == "organize" && SamePath(canonical, source))
@@ -112,9 +131,6 @@ internal sealed partial class PortableStorage
         // A move left for review, including one of a file this computer has no local copy of, is answered first.
         Dictionary<string, object> keyed;
         RefuseMoveLeftForReview(records.TryGetValue(source, out keyed) ? keyed : null);
-        string workspace = LocalWorkspaceRoot(systemId);
-        bool named;
-        string expected = ArchiveExpectedSha256(workspace, entry, source, null, out named);
         // A file the working records dropped since the last Commit is still named by the records on the system folder:
         // Commit leaves its move for review when the records it publishes name neither path. It applies the move of a
         // file that no record was known to name.
@@ -136,7 +152,10 @@ internal sealed partial class PortableStorage
         if (action == "organize")
             ValidateArchiveFromLocalCopy(workspace, entry, expected);
         var result = new Dictionary<string, object>();
-        if (IsOccupiedLocally(systemId, canonical, LocallyOccupiedPaths(systemId, records)))
+        if (
+            IsOccupiedLocally(systemId, canonical, LocallyOccupiedPaths(systemId, records))
+            || (!named && IsTakenOnSystemFolder(systemId, canonical))
+        )
         {
             result[resultKey] = source;
             result["collision"] = true;
@@ -214,7 +233,7 @@ internal sealed partial class PortableStorage
             key = QueueShareMove(systemId, relative, canonical, "rename", null, null, true);
             WaitingMoveQueued(result, "cancelled");
         }
-        else if (!idempotent && IsOccupiedLocally(systemId, canonical, LocallyOccupiedPaths(systemId, records)))
+        else if (!idempotent && IsTakenForWaitingMove(systemId, records, entry, canonical))
         {
             result["collision"] = true;
             result["existing"] = canonical;

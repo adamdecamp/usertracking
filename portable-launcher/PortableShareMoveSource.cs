@@ -3,7 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 
 // The one read of a file whose move is queued with no recorded hash (local-first PR 9a): a file no record names, or an
-// old record with no hash. The bytes that are hashed are the bytes that are checked. The file's size and time are kept
+// old record with no hash; Try Again reads a file no record names once more (RetrySha256). The bytes that are hashed
+// are the bytes that are checked. The file's size and time are kept
 // with the move (shareMoveSourceLength, shareMoveSourceTicks), so a Commit that finds both unchanged does not read the
 // whole file again, as it trusts a publication receipt; the copy it makes is still verified by hash. They are stored
 // only beside a hash of the file itself, never beside a recorded one, which can be that of the PDF inside a ZIP. The
@@ -53,6 +54,43 @@ internal sealed partial class PortableStorage
         else
             stamp.Sha256 = sha256;
         return sha256;
+    }
+
+    // The hash Try Again queues a move with: the one it had. For a move that Commit applies with no record, of a file
+    // this computer has no receipt for, that hash was read from the file when the move was queued, so the file is read
+    // again here, as the queue reads it (an organize refuses one that is not valid evidence): a file left for review
+    // because it changed is then moved as it is now. A file that is gone or cannot be read now keeps the hash it had,
+    // and Commit says what it finds.
+    private string RetrySha256(
+        string systemId,
+        Dictionary<string, object> entry,
+        string source,
+        string destination,
+        string action,
+        bool recordsNamedSource,
+        out ShareMoveStamp stamp
+    )
+    {
+        stamp = null;
+        string known = MapField(entry, "publishedSha256") ?? MapField(entry, "sha256");
+        if (recordsNamedSource || !IsMoveOnlyEntry(entry) || action == "relabel" || action == "restore-saar")
+            return known;
+        try
+        {
+            return HashShareMoveSource(systemId, source, destination, action == "organize", out stamp);
+        }
+        catch (PathTooLongException)
+        {
+            throw;
+        }
+        catch (IOException)
+        {
+            return known;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return known;
+        }
     }
 
     private static ShareMoveStamp StampOf(string path)

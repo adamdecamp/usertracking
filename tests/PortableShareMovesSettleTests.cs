@@ -30,6 +30,29 @@ internal static partial class PortableStorageTests
             }
         )
             RunShareMoveSettleReplacedAfterOpen(parent, reopened, again);
+        foreach (bool archive in new[] { false, true })
+        foreach (bool reopened in new[] { false, true })
+        foreach (string left in new[] { "other", "other-bare", "none" })
+        foreach (
+            string again in new[]
+            {
+                null,
+                "moves-staging",
+                "publication-prepared",
+                "publication-manifest-committed",
+                "move-retire",
+                "move-retire-map-written",
+            }
+        )
+            if (again == null || (left == "other" && !archive))
+                RunShareMoveSettleMovedFileReplaced(parent, archive, reopened, left, again, false);
+        foreach (bool reopened in new[] { false, true })
+        foreach (string left in new[] { "other-bare", "none" })
+            RunShareMoveSettleMovedFileReplaced(parent, false, reopened, left, null, true);
+        foreach (bool reopened in new[] { false, true })
+            RunShareMoveSettleRecordedFileReplaced(parent, reopened);
+        RunShareMoveSettleOldCopyOfPdfRecord(parent);
+        RunShareMoveSettleRecordedNameFollowed(parent);
     }
 
     private static byte[] OtherZipFor(string relative, string tag)
@@ -339,6 +362,307 @@ internal static partial class PortableStorageTests
                         + LoggedMoves(fixture)
                         + " | "
                         + Json.Serialize(ReviewItems(fixture))
+                        + " | "
+                        + String.Join(", ", published)
+                );
+            }
+        }
+    }
+
+    // A Commit that changed no record did the move, removed the old file and stopped. The file at the new name is then
+    // overwritten by hand ("other": and recorded there with no hash, as the page records a file that Sync found;
+    // "other-bare": with no record) or removed ("none"). The move is done and is not turned back to the old name, where
+    // no file is: no published record names a path with no file, nothing is left for review, the file at the new name
+    // is not touched, and one line says that it is not the file that was moved. archive: an archive instead of an
+    // organize. reopened: the system is opened before the next Commit. again: where that Commit stops as well; the same
+    // request sent again finishes it. edited: the Commit that stopped had changed a record, so the records file in the
+    // system folder is newer than the local copy's starting point when the same request is sent again.
+    private static void RunShareMoveSettleMovedFileReplaced(
+        string parent,
+        bool archive,
+        bool reopened,
+        string left,
+        string again,
+        bool edited
+    )
+    {
+        MoveFixture fixture = NewMoveFixture(
+            parent,
+            "sms-gone"
+                + (archive ? "-a" : "-o")
+                + (reopened ? "-r" : "")
+                + "-"
+                + left.Replace("other", "x")
+                + (edited ? "-e" : "")
+                + (again == null ? "" : "-" + again.Split('-').Last())
+        );
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string loose = OrganizeCyber + OrganizeName("Loose");
+            byte[] bytes = AddSharedFile(fixture, loose, "unrecorded stopped, the moved file replaced");
+            string target = archive
+                ? (string)Decode(fixture.Storage.ArchiveEvidence(fixture.SystemId, loose))["archived"]
+                : (string)Organize(fixture, loose, "DTA Training")["organized"];
+            byte[] other = OtherZipFor(target, "another file at the new name");
+            string stopped = PublishStoppedAt(fixture, "move-retire", !edited);
+            Assert(
+                stopped != null
+                    && stopped.Contains("Synthetic stop")
+                    && !File.Exists(SharePath(fixture, loose))
+                    && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes),
+                "The Commit stops with the file moved and the old file removed: " + stopped
+            );
+            if (left == "none")
+                File.Delete(SharePath(fixture, target));
+            else
+                File.WriteAllBytes(SharePath(fixture, target), other);
+            if (left == "other")
+                AddRecord(fixture, target, null);
+            if (again != null)
+                stopped = PublishStoppedAt(fixture, again);
+            else if (reopened && !edited)
+                fixture.Storage.SaveSystemState(fixture.SystemId, MoveRequest(fixture));
+            if (again != null || reopened || edited)
+                fixture.Revision--;
+            if (reopened)
+            {
+                fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+                Assert(
+                    again == "move-retire-map-written" || Logged(fixture, "COMMIT FILE MOVE ALREADY DONE") == 0,
+                    "Opening the system does not settle a move whose new name holds another file: "
+                        + LoggedMoves(fixture)
+                );
+            }
+            string line =
+                "COMMIT FILE MOVE ALREADY DONE: "
+                + loose
+                + " → "
+                + target
+                + (archive ? " (archive)" : " (organize)")
+                + ": a Commit that stopped had moved the file there; "
+                + (left == "none" ? "no file has that name now" : "another file has that name now");
+            for (int commit = 1; commit <= 2; commit++)
+            {
+                Dictionary<string, object> result = Publish(fixture);
+                string[] published = ReadOnlyPaths(fixture);
+                string[] files = ArchiveFiles(fixture);
+                Assert(
+                    stopped != null
+                        && stopped.Contains("Synthetic stop")
+                        && MoveCount(result, "applied") == 0
+                        && MoveCount(result, "reviewed") == 0
+                        && published.All(path => File.Exists(SharePath(fixture, path)))
+                        && published.Count(path => path == target) == (left == "other" ? 1 : 0)
+                        && !published.Contains(loose)
+                        && !File.Exists(SharePath(fixture, loose))
+                        && (
+                            left == "none"
+                                ? !File.Exists(SharePath(fixture, target))
+                                : File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(other)
+                        )
+                        && files.Length == (archive && left != "none" ? 1 : 0)
+                        && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                        && ReviewItems(fixture).Length == 0
+                        && Logged(fixture, "COMMIT FILE MOVE REVIEW") == 0
+                        && Logged(fixture, "COMMIT FILE MOVES APPLIED") == 0
+                        && Logged(fixture, line) == 1
+                        && Logged(fixture, "COMMIT FILE MOVE ALREADY DONE") == 1,
+                    "A move that a stopped Commit did is not turned back when its file was replaced since (Commit "
+                        + commit
+                        + ", "
+                        + left
+                        + (archive ? ", archive" : "")
+                        + (reopened ? ", with the system opened again" : "")
+                        + (edited ? ", after a Commit that changed a record" : "")
+                        + (again == null ? "" : ", sent again after a stop at " + again)
+                        + "): "
+                        + MoveLines(result)
+                        + " | "
+                        + LoggedMoves(fixture)
+                        + " | "
+                        + Json.Serialize(ReviewItems(fixture))
+                        + " | "
+                        + String.Join(", ", published)
+                        + " | "
+                        + String.Join(", ", files)
+                );
+            }
+        }
+    }
+
+    // The same for a file that a record names, with no local copy here: the stopped Commit wrote the record at the new
+    // name and removed the old file, the file at the new name is overwritten by hand, and the same request is sent
+    // again. The record is not turned back to the old name, where no file is, and nothing is left for review. Opening
+    // the system first finds the move done from the records in the system folder.
+    private static void RunShareMoveSettleRecordedFileReplaced(string parent, bool reopened)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "sms-gone-rec" + (reopened ? "-r" : ""));
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string old = OrganizeCyber + OrganizeName("Kept"),
+                target = OrganizeTraining + OrganizeName("Kept");
+            byte[] bytes = AddSharedFile(fixture, old, "recorded, moved, then replaced"),
+                other = OtherZipFor(target, "another file at the new name");
+            Dictionary<string, object> record = AddRecord(fixture, old, Sha256(bytes));
+            Publish(fixture);
+            Assert(Equals(Organize(fixture, old, "DTA Training")["queued"], true), "The organize is queued.");
+            PointArtifact(record, target);
+            string stopped = PublishStoppedAt(fixture, "move-retire");
+            fixture.Revision--;
+            Assert(
+                stopped != null
+                    && stopped.Contains("Synthetic stop")
+                    && !File.Exists(SharePath(fixture, old))
+                    && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes),
+                "The Commit stops with the file moved and the old file removed: " + stopped
+            );
+            File.WriteAllBytes(SharePath(fixture, target), other);
+            if (reopened)
+                fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+            for (int commit = 1; commit <= 2; commit++)
+            {
+                Dictionary<string, object> result = Publish(fixture);
+                string[] published = ReadOnlyPaths(fixture);
+                Assert(
+                    MoveCount(result, "applied") == 0
+                        && MoveCount(result, "reviewed") == 0
+                        && published.Count(path => path == target) == 1
+                        && !published.Contains(old)
+                        && published.All(path => File.Exists(SharePath(fixture, path)))
+                        && !File.Exists(SharePath(fixture, old))
+                        && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(other)
+                        && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                        && ReviewItems(fixture).Length == 0
+                        && Logged(fixture, "COMMIT FILE MOVE REVIEW") == 0
+                        && Logged(fixture, "COMMIT FILE MOVES APPLIED") == 0
+                        && Logged(fixture, "COMMIT FILE MOVE ALREADY DONE") == 1,
+                    "A recorded move that a stopped Commit did is not turned back when its file was replaced since (Commit "
+                        + commit
+                        + (reopened ? ", with the system opened again" : "")
+                        + "): "
+                        + MoveLines(result)
+                        + " | "
+                        + LoggedMoves(fixture)
+                        + " | "
+                        + Json.Serialize(ReviewItems(fixture))
+                        + " | "
+                        + String.Join(", ", published)
+                );
+            }
+        }
+    }
+
+    // A recorded file with no local copy here, whose record gives the hash of the PDF in the ZIP, is organized. The
+    // Commit stops with its records written and both files in place, and the system is opened: the move is done, and
+    // the local copy tracks the old copy with the recorded hash, which is not the hash of the file itself. The next
+    // Commit still knows the old copy by the bytes of the file at the new name, and removes it.
+    private static void RunShareMoveSettleOldCopyOfPdfRecord(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "sms-pdf-record");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string old = OrganizeCyber + OrganizeName("Kept"),
+                target = OrganizeTraining + OrganizeName("Kept"),
+                tag = "recorded by the hash of its PDF";
+            byte[] bytes = AddSharedFile(fixture, old, tag);
+            Dictionary<string, object> record = AddRecord(fixture, old, Sha256(TaggedPdf(tag)));
+            Publish(fixture);
+            Assert(Equals(Organize(fixture, old, "DTA Training")["queued"], true), "The organize is queued.");
+            PointArtifact(record, target);
+            string stopped = PublishStoppedAt(fixture, "publication-manifest-committed");
+            fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                stopped != null
+                    && stopped.Contains("Synthetic stop")
+                    && File.ReadAllBytes(SharePath(fixture, old)).SequenceEqual(bytes)
+                    && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes)
+                    && map.ContainsKey(target)
+                    && (string)map[target]["retireSource"] == old
+                    && (string)map[target]["retireSha256"] == Sha256(TaggedPdf(tag)),
+                "Opening the system finds the move done and tracks the old copy with the recorded hash: "
+                    + stopped
+                    + " | "
+                    + Json.Serialize(map)
+            );
+            Dictionary<string, object> result = Publish(fixture);
+            string[] published = ReadOnlyPaths(fixture);
+            Assert(
+                MoveCount(result, "retired") == 1
+                    && published.Count(path => path == target) == 1
+                    && !published.Contains(old)
+                    && !File.Exists(SharePath(fixture, old))
+                    && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes)
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                    && ReviewItems(fixture).Length == 0
+                    && !LoggedMoves(fixture).Contains("left in place"),
+                "The old copy of a file recorded by its PDF's hash is removed after the system was opened: "
+                    + MoveLines(result)
+                    + " | "
+                    + LoggedMoves(fixture)
+                    + " | "
+                    + Json.Serialize(ReviewItems(fixture))
+            );
+        }
+    }
+
+    // A recorded file is organized, and the Commit stops with its records written. The page still has the old name
+    // and sends its record there: the record follows the file, and the old copy is removed. The same bytes are then
+    // put back at the old name by hand, and the page sends the old name again. The old name of a file that a record
+    // named is not one a record stays at with a file put there since (only that of a file no record named is,
+    // ShareMoveName.Moved): the record follows the moved file again, and the file put back is not touched.
+    private static void RunShareMoveSettleRecordedNameFollowed(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "sms-recorded-name");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string old = OrganizeCyber + OrganizeName("Kept"),
+                target = OrganizeTraining + OrganizeName("Kept");
+            byte[] bytes = AddSharedFile(fixture, old, "recorded, its old name used again");
+            Dictionary<string, object> record = AddRecord(fixture, old, Sha256(bytes));
+            Publish(fixture);
+            Assert(Equals(Organize(fixture, old, "DTA Training")["queued"], true), "The organize is queued.");
+            PointArtifact(record, target);
+            string stopped = PublishStoppedAt(fixture, "publication-manifest-committed");
+            fixture.Revision--;
+            PointArtifact(record, old);
+            Dictionary<string, object> result = Publish(fixture);
+            string[] published = ReadOnlyPaths(fixture);
+            Assert(
+                stopped != null
+                    && stopped.Contains("Synthetic stop")
+                    && MoveCount(result, "applied") == 1
+                    && published.Count(path => path == target) == 1
+                    && !published.Contains(old)
+                    && !File.Exists(SharePath(fixture, old)),
+                "A record at the old name of a move the stopped Commit did follows the file: "
+                    + MoveLines(result)
+                    + " | "
+                    + String.Join(", ", published)
+            );
+            File.WriteAllBytes(SharePath(fixture, old), bytes);
+            for (int commit = 1; commit <= 2; commit++)
+            {
+                result = Publish(fixture);
+                published = ReadOnlyPaths(fixture);
+                Assert(
+                    MoveCount(result, "reviewed") == 0
+                        && published.Count(path => path == target) == 1
+                        && !published.Contains(old)
+                        && File.ReadAllBytes(SharePath(fixture, old)).SequenceEqual(bytes)
+                        && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes)
+                        && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                        && ReviewItems(fixture).Length == 0,
+                    "A record sent again at the old name of a recorded file follows the moved file (Commit "
+                        + commit
+                        + "): "
+                        + MoveLines(result)
+                        + " | "
+                        + LoggedMoves(fixture)
                         + " | "
                         + String.Join(", ", published)
                 );

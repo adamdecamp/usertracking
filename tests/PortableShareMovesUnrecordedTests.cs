@@ -75,6 +75,9 @@ internal static partial class PortableStorageTests
         )
             RunShareMoveUnrecordedStoppedThenRecorded(parent, "move-retire", false, again, true);
         RunShareMoveUnrecordedReservedFolder(parent);
+        RunShareMoveRecordedReservedFolder(parent);
+        RunShareMoveUnrecordedNameTaken(parent);
+        RunShareMoveUnrecordedRetryReadsAgain(parent);
         RunShareMoveUnrecordedChains(parent);
         RunShareMoveUnrecordedStamps(parent);
         RunShareMoveUnrecordedStampFields(parent);
@@ -1396,6 +1399,274 @@ internal static partial class PortableStorageTests
                 () => storage.NormalizeEvidenceFilename(id, loose, over)
             );
             Assert(File.Exists(path), "The file stays where it was.");
+        }
+    }
+
+    // A file no record names is not queued under a name that another file has on the system folder: the answer is a
+    // collision at once, as before 9a, also for a rename or an organize chained onto its waiting move. Nothing is
+    // written. A later request about the other file is then about that file: its own move is queued, and Commit moves
+    // its bytes.
+    private static void RunShareMoveUnrecordedNameTaken(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smu-name-taken");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string first = OrganizeCyber + OrganizeName("First"),
+                second = OrganizeCyber + OrganizeName("Second"),
+                firstInTraining = OrganizeTraining + OrganizeName("First"),
+                waiting = OrganizeCyber + OrganizeName("Waiting"),
+                waitingRenamed = OrganizeCyber + OrganizeName("Waiting2"),
+                waitingInTraining = OrganizeTraining + OrganizeName("Waiting2"),
+                secondMoved = OrganizeAgreement + OrganizeName("Second");
+            byte[] firstBytes = AddSharedFile(fixture, first, "unrecorded first"),
+                secondBytes = AddSharedFile(fixture, second, "unrecorded second"),
+                waitingBytes = AddSharedFile(fixture, waiting, "unrecorded waiting"),
+                trainingBytes = AddSharedFile(fixture, firstInTraining, "another file in the other folder"),
+                otherBytes = AddSharedFile(fixture, waitingInTraining, "another file under the chained name");
+            Dictionary<string, object> rename = null,
+                organize = null,
+                queued = null,
+                chainedRename = null,
+                chainedOrganize = null;
+            string[] touches = Touches(
+                () =>
+                {
+                    rename = Rename(fixture, first, OrganizeName("Second"));
+                    organize = Organize(fixture, first, "DTA Training");
+                    queued = Rename(fixture, waiting, OrganizeName("Waiting2"));
+                    chainedRename = Rename(fixture, waitingRenamed, OrganizeName("Second"));
+                    chainedOrganize = Organize(fixture, waitingRenamed, "DTA Training");
+                },
+                fixture.Shared
+            );
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                Equals(rename["collision"], true)
+                    && (string)rename["renamed"] == first
+                    && (string)rename["existing"] == second
+                    && !rename.ContainsKey("queued")
+                    && Equals(organize["collision"], true)
+                    && (string)organize["organized"] == first
+                    && (string)organize["existing"] == firstInTraining
+                    && !organize.ContainsKey("queued")
+                    && Equals(queued["queued"], true)
+                    && Equals(chainedRename["collision"], true)
+                    && (string)chainedRename["renamed"] == waitingRenamed
+                    && (string)chainedRename["existing"] == second
+                    && !chainedRename.ContainsKey("queued")
+                    && Equals(chainedOrganize["collision"], true)
+                    && (string)chainedOrganize["organized"] == waitingRenamed
+                    && (string)chainedOrganize["existing"] == waitingInTraining
+                    && !chainedOrganize.ContainsKey("queued")
+                    && ShareWrites(touches).Length == 0
+                    && LedgerCount(map) == 1
+                    && (string)map[waitingRenamed]["shareSource"] == waiting,
+                "A name that another file has on the system folder is a collision for a file no record names: "
+                    + Json.Serialize(rename)
+                    + " | "
+                    + Json.Serialize(organize)
+                    + " | "
+                    + Json.Serialize(chainedRename)
+                    + " | "
+                    + Json.Serialize(chainedOrganize)
+                    + " | "
+                    + Json.Serialize(map)
+                    + " "
+                    + String.Join(", ", touches)
+            );
+            Dictionary<string, object> own = Organize(fixture, second, "User Agreement");
+            map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                Equals(own["queued"], true)
+                    && (string)own["organized"] == secondMoved
+                    && (string)map[secondMoved]["shareSource"] == second,
+                "A request about the other file queues that file's own move: " + Json.Serialize(own)
+            );
+            AddRecord(fixture, secondMoved, null);
+            Dictionary<string, object> result = Publish(fixture);
+            string[] published = ReadOnlyPaths(fixture);
+            Assert(
+                MoveCount(result, "applied") == 2
+                    && MoveCount(result, "reviewed") == 0
+                    && published.Count(path => path == secondMoved) == 1
+                    && published.All(path => File.Exists(SharePath(fixture, path)))
+                    && File.ReadAllBytes(SharePath(fixture, secondMoved)).SequenceEqual(secondBytes)
+                    && File.ReadAllBytes(SharePath(fixture, first)).SequenceEqual(firstBytes)
+                    && File.ReadAllBytes(SharePath(fixture, waitingRenamed)).SequenceEqual(waitingBytes)
+                    && File.ReadAllBytes(SharePath(fixture, firstInTraining)).SequenceEqual(trainingBytes)
+                    && File.ReadAllBytes(SharePath(fixture, waitingInTraining)).SequenceEqual(otherBytes)
+                    && !File.Exists(SharePath(fixture, second))
+                    && !File.Exists(SharePath(fixture, waiting))
+                    && ReviewItems(fixture).Length == 0,
+                "Commit moves each file under its own new name: "
+                    + MoveLines(result)
+                    + " | "
+                    + String.Join(", ", published)
+            );
+        }
+    }
+
+    // A file no record names changed while its move waited, and Commit left the move for review. Try Again reads the
+    // file again, as the queue did, so the next Commit moves the file as it is now. An organize still refuses a file
+    // that is not valid evidence, and the review stays. A file that is gone is queued with the hash it had, and Commit
+    // says that it is missing.
+    private static void RunShareMoveUnrecordedRetryReadsAgain(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smu-retry-read");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string changed = OrganizeCyber + OrganizeName("Changed"),
+                renamed = OrganizeCyber + OrganizeName("Renamed"),
+                invalid = OrganizeCyber + OrganizeName("Invalid"),
+                gone = OrganizeCyber + OrganizeName("Gone"),
+                changedTarget = OrganizeTraining + OrganizeName("Changed"),
+                renamedTarget = OrganizeCyber + OrganizeName("Renamed2");
+            foreach (string source in new[] { changed, renamed, invalid, gone })
+                AddSharedFile(fixture, source, "unrecorded " + Path.GetFileName(source));
+            foreach (string source in new[] { changed, invalid, gone })
+                Assert(Equals(Organize(fixture, source, "DTA Training")["queued"], true), "Queued: " + source);
+            Assert(Equals(Rename(fixture, renamed, OrganizeName("Renamed2"))["queued"], true), "The rename is queued.");
+            byte[] changedBytes = AddSharedFile(fixture, changed, "changed later, with another length"),
+                renamedBytes = AddSharedFile(fixture, renamed, "renamed, and changed later with another length");
+            File.WriteAllBytes(SharePath(fixture, invalid), Encoding.UTF8.GetBytes("not a ZIP"));
+            AddSharedFile(fixture, gone, "gone, and changed before with another length");
+            Dictionary<string, object> result = Publish(fixture);
+            Assert(
+                MoveCount(result, "applied") == 0
+                    && MoveCount(result, "reviewed") == 4
+                    && Strings(result["moveLines"])
+                        .All(line =>
+                            line.EndsWith("not moved: changed on the system folder", StringComparison.Ordinal)
+                        ),
+                "Each changed file is left for review: " + MoveLines(result)
+            );
+            File.Delete(SharePath(fixture, gone));
+            string refused = null;
+            Dictionary<string, object> retried = null;
+            string[] touches = Touches(
+                () =>
+                {
+                    retried = PostReview(fixture, "retry", changed, changed);
+                    PostReview(fixture, "retry", renamed, renamed);
+                    PostReview(fixture, "retry", gone, gone);
+                    refused = RefusalMessage(() => PostReview(fixture, "retry", invalid, invalid));
+                },
+                fixture.Shared
+            );
+            Assert(
+                refused != null
+                    && refused.StartsWith("InvalidDataException: ", StringComparison.Ordinal)
+                    && ReviewItems(fixture).Length == 1
+                    && (string)ReviewItems(fixture)[0]["key"] == invalid
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 3
+                    && ShareWrites(touches).Length == 0
+                    && FullReads(fixture, touches, changed) == 1
+                    && FullReads(fixture, touches, renamed) == 1
+                    && Strings(retried["sha256"]).SequenceEqual(new[] { Sha256(changedBytes) }),
+                "Try Again reads each file once, answers with the hash it has now, and refuses the invalid one: "
+                    + refused
+                    + " | "
+                    + Json.Serialize(retried)
+                    + " | "
+                    + Json.Serialize(ReviewItems(fixture))
+                    + " "
+                    + String.Join(", ", touches)
+            );
+            result = Publish(fixture);
+            Assert(
+                MoveCount(result, "applied") == 2
+                    && MoveCount(result, "reviewed") == 1
+                    && MoveLines(result).Contains(gone)
+                    && MoveLines(result).Contains("not moved: missing on the system folder")
+                    && File.ReadAllBytes(SharePath(fixture, changedTarget)).SequenceEqual(changedBytes)
+                    && File.ReadAllBytes(SharePath(fixture, renamedTarget)).SequenceEqual(renamedBytes)
+                    && !File.Exists(SharePath(fixture, changed))
+                    && !File.Exists(SharePath(fixture, renamed))
+                    && File.Exists(SharePath(fixture, invalid))
+                    && ReviewItems(fixture).Length == 2,
+                "After Try Again, Commit moves a changed file as it is now: "
+                    + MoveLines(result)
+                    + " | "
+                    + Json.Serialize(ReviewItems(fixture))
+            );
+        }
+    }
+
+    // A rename outside a run of a file in a reserved folder (see RunShareMoveUnrecordedReservedFolder) that a record
+    // names is refused: done at once it would leave the committed records, which Read-Only reads, with a path that has
+    // no file until the next Commit, and Commit could not apply it as a move. The record may be only in the local
+    // copy, waiting for Commit. A Full Rescan run renames the file at once, as it renames every file.
+    private static void RunShareMoveRecordedReservedFolder(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smu-reserved-rec");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string held = "Organizations/SAAR/" + OrganizeName("Held"),
+                waiting = "Organizations/Users/" + OrganizeName("Waiting"),
+                heldRenamed = "Organizations/SAAR/" + OrganizeName("HeldRenamed");
+            byte[] bytes = AddSharedFile(fixture, held, "recorded in SAAR");
+            AddSharedFile(fixture, waiting, "recorded in Users, not committed yet");
+            Dictionary<string, object> record = AddRecord(fixture, held, null);
+            Publish(fixture);
+            AddRecord(fixture, waiting, null);
+            fixture.Storage.SaveSystemState(fixture.SystemId, MoveRequest(fixture));
+            fixture.Revision--;
+            string refused = null,
+                refusedWaiting = null,
+                expected =
+                    "InvalidDataException: A record names this file, and its folder under Organizations is not an"
+                    + " organization's folder. Rename it in a Full Rescan.";
+            string[] touches = Touches(
+                () =>
+                {
+                    refused = RefusalMessage(() => Rename(fixture, held, OrganizeName("HeldRenamed")));
+                    refusedWaiting = RefusalMessage(() => Rename(fixture, waiting, OrganizeName("WaitingRenamed")));
+                },
+                fixture.Shared
+            );
+            string[] published = ReadOnlyPaths(fixture);
+            Assert(
+                refused == expected
+                    && refusedWaiting == expected
+                    && ShareWrites(touches).Length == 0
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                    && published.Contains(held)
+                    && published.All(path => File.Exists(SharePath(fixture, path)))
+                    && File.ReadAllBytes(SharePath(fixture, held)).SequenceEqual(bytes)
+                    && File.Exists(SharePath(fixture, waiting)),
+                "A rename of a recorded file in a reserved folder is refused outside a run: "
+                    + refused
+                    + " | "
+                    + refusedWaiting
+                    + " | "
+                    + String.Join(", ", published)
+                    + " "
+                    + String.Join(", ", touches)
+            );
+            Dictionary<string, object> same = Rename(fixture, held, OrganizeName("Held"));
+            Dictionary<string, object> inRun = Decode(
+                fixture.Storage.NormalizeEvidenceFilename(fixture.SystemId, held, OrganizeName("HeldRenamed"), true)
+            );
+            PointArtifact(record, heldRenamed);
+            Publish(fixture);
+            published = ReadOnlyPaths(fixture);
+            Assert(
+                Equals(same["alreadyCompleted"], true)
+                    && (string)inRun["renamed"] == heldRenamed
+                    && published.Contains(heldRenamed)
+                    && published.Contains(waiting)
+                    && published.All(path => File.Exists(SharePath(fixture, path)))
+                    && File.ReadAllBytes(SharePath(fixture, heldRenamed)).SequenceEqual(bytes),
+                "A Full Rescan run renames the file at once: "
+                    + Json.Serialize(same)
+                    + " | "
+                    + Json.Serialize(inRun)
+                    + " | "
+                    + String.Join(", ", published)
+            );
         }
     }
 }

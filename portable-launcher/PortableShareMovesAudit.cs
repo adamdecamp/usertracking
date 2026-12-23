@@ -294,16 +294,33 @@ internal sealed partial class PortableStorage
     }
 
     // Kept for each move until the append: when the system is opened again first, or the next Commit applies only some of
-    // them again, each still counts once.
+    // them again, each still counts once. A move that a stopped Commit did, whose file is not at its new name any more
+    // (ShareMoveItem.Changed), is not counted: it has a line of its own, which says what is there now.
     private static void AuditAppliedShareMoves(ShareMovePlan plan)
     {
-        foreach (ShareMoveItem item in plan.Moves)
+        foreach (ShareMoveItem item in plan.Moves.Where(item => item.Changed == null))
             plan.AuditLines.Add(
                 NewShareMoveAuditLine(
                     ShareMoveAppliedKey + item.MoveId,
                     item.Uploaded ? ShareMoveRestoredLine : ShareMoveAppliedLine
                 )
             );
+        foreach (ShareMoveItem item in plan.Moves.Where(item => item.Changed != null))
+        {
+            // A Commit that stopped between its lines and the map kept a line for it already.
+            plan.Settled.Add(ShareMoveAppliedKey + item.MoveId);
+            plan.Audit(
+                "move:" + item.Source,
+                "COMMIT FILE MOVE ALREADY DONE: "
+                    + item.Source
+                    + " → "
+                    + item.Destination
+                    + " ("
+                    + item.Action
+                    + "): a Commit that stopped had moved the file there; "
+                    + item.Changed
+            );
+        }
     }
 
     // Replaces them by one line with their number. It is kept before it is appended, so its identifier stays the same.
@@ -334,7 +351,7 @@ internal sealed partial class PortableStorage
         int retirePending = plan.Moves.Count(item => item.RetireFailed);
         return new Dictionary<string, object>
         {
-            { "applied", plan.Moves.Count },
+            { "applied", plan.Moves.Count(item => item.Changed == null) },
             { "healed", plan.Moves.Count(item => item.Uploaded) },
             { "reviewed", plan.Reviews.Count },
             { "retired", plan.Retired },
