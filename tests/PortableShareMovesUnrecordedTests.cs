@@ -77,7 +77,10 @@ internal static partial class PortableStorageTests
         RunShareMoveUnrecordedReservedFolder(parent);
         RunShareMoveRecordedReservedFolder(parent);
         RunShareMoveUnrecordedNameTaken(parent);
+        RunShareMoveUnrecordedSameFileAtNewName(parent);
+        RunShareMoveUnrecordedSecondOperator(parent);
         RunShareMoveUnrecordedRetryReadsAgain(parent);
+        RunShareMoveUnrecordedRetryNameTaken(parent);
         RunShareMoveUnrecordedChains(parent);
         RunShareMoveUnrecordedStamps(parent);
         RunShareMoveUnrecordedStampFields(parent);
@@ -1505,6 +1508,323 @@ internal static partial class PortableStorageTests
                     + String.Join(", ", published)
             );
         }
+    }
+
+    // The file at the new name of a file no record names is the same file (the copy that a Commit of another computer
+    // made before it stopped, or a duplicate): not a collision. The move is queued, also when it is chained onto a
+    // waiting move, with one read of that file and nothing written, and Commit finishes it without a copy: the file is
+    // at the new name once. A file there that cannot be read now, or that has other bytes of the same size, is a
+    // collision at once; one of another size is not read at all.
+    private static void RunShareMoveUnrecordedSameFileAtNewName(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smu-same-file");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string twin = OrganizeCyber + OrganizeName("Twin"),
+                twinTarget = OrganizeTraining + OrganizeName("Twin"),
+                chained = OrganizeCyber + OrganizeName("Chained"),
+                chainedRenamed = OrganizeCyber + OrganizeName("Chained2"),
+                chainedTarget = OrganizeTraining + OrganizeName("Chained2"),
+                locked = OrganizeCyber + OrganizeName("Locked"),
+                lockedTarget = OrganizeTraining + OrganizeName("Locked"),
+                edited = OrganizeCyber + OrganizeName("Edited"),
+                editedTarget = OrganizeTraining + OrganizeName("Edited"),
+                sized = OrganizeCyber + OrganizeName("Sized"),
+                sizedTarget = OrganizeTraining + OrganizeName("Sized");
+            byte[] twinBytes = AddSharedFile(fixture, twin, "unrecorded twin"),
+                chainedBytes = AddSharedFile(fixture, chained, "unrecorded chained"),
+                lockedBytes = AddSharedFile(fixture, locked, "unrecorded locked"),
+                editedBytes = AddSharedFile(fixture, edited, "unrecorded edited"),
+                otherBytes = (byte[])editedBytes.Clone();
+            AddSharedFile(fixture, sized, "unrecorded sized");
+            otherBytes[otherBytes.Length - 1] ^= 1;
+            Directory.CreateDirectory(Path.GetDirectoryName(SharePath(fixture, twinTarget)));
+            File.WriteAllBytes(SharePath(fixture, twinTarget), twinBytes);
+            File.WriteAllBytes(SharePath(fixture, chainedTarget), chainedBytes);
+            File.WriteAllBytes(SharePath(fixture, lockedTarget), lockedBytes);
+            File.WriteAllBytes(SharePath(fixture, editedTarget), otherBytes);
+            AddSharedFile(fixture, sizedTarget, "another file, with another size than the one to move");
+            Dictionary<string, object> same = null,
+                first = null,
+                second = null,
+                unreadable = null,
+                different = null,
+                otherSize = null;
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            string[] touches;
+            using (Lock(fixture, lockedTarget))
+                touches = Touches(
+                    () =>
+                    {
+                        same = Organize(fixture, twin, "DTA Training");
+                        first = Rename(fixture, chained, OrganizeName("Chained2"));
+                        second = Organize(fixture, chainedRenamed, "DTA Training");
+                        unreadable = Organize(fixture, locked, "DTA Training");
+                        different = Organize(fixture, edited, "DTA Training");
+                        otherSize = Organize(fixture, sized, "DTA Training");
+                    },
+                    fixture.Shared
+                );
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                new[] { same, first, second }.All(answer =>
+                    answer.ContainsKey("queued") && !answer.ContainsKey("collision")
+                )
+                    && Equals(same["unrecorded"], true)
+                    && (string)same["organized"] == twinTarget
+                    && (string)second["organized"] == chainedTarget
+                    && new[] { unreadable, different, otherSize }.All(answer =>
+                        answer.ContainsKey("collision") && !answer.ContainsKey("queued")
+                    )
+                    && (string)unreadable["existing"] == lockedTarget
+                    && (string)different["existing"] == editedTarget
+                    && (string)otherSize["existing"] == sizedTarget
+                    && timer.ElapsedMilliseconds < 10000
+                    && ShareWrites(touches).Length == 0
+                    && FullReads(fixture, touches, twinTarget) == 1
+                    && FullReads(fixture, touches, chainedTarget) == 1
+                    && FullReads(fixture, touches, editedTarget) == 1
+                    && FullReads(fixture, touches, sizedTarget) == 0
+                    && LedgerCount(map) == 2
+                    && (string)map[twinTarget]["shareSource"] == twin
+                    && (string)map[chainedTarget]["shareSource"] == chained,
+                "The same file at the new name is not a collision; any other file is, and one that cannot be read: "
+                    + Json.Serialize(new object[] { same, second, unreadable, different, otherSize })
+                    + " | "
+                    + Json.Serialize(map)
+                    + " "
+                    + String.Join(", ", touches)
+            );
+            Dictionary<string, object> result = Publish(fixture);
+            Assert(
+                MoveCount(result, "applied") == 2
+                    && MoveCount(result, "reviewed") == 0
+                    && File.ReadAllBytes(SharePath(fixture, twinTarget)).SequenceEqual(twinBytes)
+                    && File.ReadAllBytes(SharePath(fixture, chainedTarget)).SequenceEqual(chainedBytes)
+                    && !File.Exists(SharePath(fixture, twin))
+                    && !File.Exists(SharePath(fixture, chained))
+                    && !File.Exists(SharePath(fixture, chainedRenamed))
+                    && File.ReadAllBytes(SharePath(fixture, locked)).SequenceEqual(lockedBytes)
+                    && File.ReadAllBytes(SharePath(fixture, edited)).SequenceEqual(editedBytes)
+                    && File.ReadAllBytes(SharePath(fixture, editedTarget)).SequenceEqual(otherBytes)
+                    && ReviewItems(fixture).Length == 0
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
+                "Commit finishes each move with the file at its new name once: " + MoveLines(result)
+            );
+        }
+    }
+
+    // Two operators ask for the same organize and rename of a file no record names. The first computer's Commit, which
+    // changes no record, stops once its copy is at the new name, with the file still at its old name. The second
+    // operator's requests are then queued, not answered with a collision with that copy, and their Commit finishes
+    // the move: the file is at the new name once. The first computer, opened again, finds its move done, and no
+    // second copy is left anywhere.
+    private static void RunShareMoveUnrecordedSecondOperator(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smu-2nd");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string loose = OrganizeCyber + OrganizeName("Loose"),
+                organized = OrganizeTraining + OrganizeName("Loose"),
+                target = OrganizeTraining + OrganizeName("Loose2"),
+                session = fixture.SystemId + "-session";
+            byte[] bytes = AddSharedFile(fixture, loose, "unrecorded, moved by two operators");
+            Organize(fixture, loose, "DTA Training");
+            Rename(fixture, organized, OrganizeName("Loose2"));
+            string stopped = PublishStoppedAt(fixture, "publication-evidence-verified", true);
+            Assert(
+                stopped != null
+                    && stopped.Contains("Synthetic stop")
+                    && File.ReadAllBytes(SharePath(fixture, loose)).SequenceEqual(bytes)
+                    && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes),
+                "The first Commit stopped with its copy at the new name and the file at its old name: " + stopped
+            );
+            fixture.Storage.ReleaseLease(fixture.SystemId, session);
+            PortableStorage own = fixture.Storage;
+            Dictionary<string, object> result;
+            using (
+                var other = new PortableStorage(
+                    "DOMAIN\\other",
+                    Path.Combine(parent, fixture.SystemId + "-other", "mappings.json")
+                )
+            )
+            {
+                Assert(
+                    other.MapForFullSession(fixture.SystemId, fixture.Shared, "other-session"),
+                    "The second operator takes Full Access."
+                );
+                other.VerifyLatest(fixture.SystemId, "system-1");
+                fixture.Storage = other;
+                try
+                {
+                    Dictionary<string, object> first = null,
+                        second = null;
+                    string[] touches = Touches(
+                        () =>
+                        {
+                            first = Organize(fixture, loose, "DTA Training");
+                            second = Rename(fixture, organized, OrganizeName("Loose2"));
+                        },
+                        fixture.Shared
+                    );
+                    Assert(
+                        new[] { first, second }.All(answer =>
+                            answer.ContainsKey("queued") && !answer.ContainsKey("collision")
+                        )
+                            && (string)second["renamed"] == target
+                            && ShareWrites(touches).Length == 0,
+                        "The second operator's organize and rename are queued: "
+                            + Json.Serialize(new object[] { first, second })
+                            + " "
+                            + String.Join(", ", touches)
+                    );
+                    result = Publish(fixture);
+                    Assert(
+                        MoveCount(result, "applied") == 1
+                            && MoveCount(result, "reviewed") == 0
+                            && !File.Exists(SharePath(fixture, loose))
+                            && !File.Exists(SharePath(fixture, organized))
+                            && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes),
+                        "The second operator's Commit finishes the move: " + MoveLines(result)
+                    );
+                    other.ReleaseLease(fixture.SystemId, "other-session");
+                }
+                finally
+                {
+                    fixture.Storage = own;
+                }
+            }
+            Assert(
+                fixture.Storage.MapForFullSession(fixture.SystemId, fixture.Shared, session),
+                "The first computer takes Full Access again."
+            );
+            fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+            result = Publish(fixture);
+            string folder = Path.GetDirectoryName(SharePath(fixture, target));
+            Assert(
+                MoveCount(result, "reviewed") == 0
+                    && !File.Exists(SharePath(fixture, loose))
+                    && !File.Exists(SharePath(fixture, organized))
+                    && Directory.GetFiles(folder).Length == 1
+                    && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes)
+                    && ReviewItems(fixture).Length == 0
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
+                "The first computer finds its move done and leaves one file: "
+                    + MoveLines(result)
+                    + " | "
+                    + String.Join(", ", Directory.GetFiles(folder).Select(Path.GetFileName))
+            );
+        }
+    }
+
+    // Try Again on a move of a file no record names, left for review because another file has its new name, looks the
+    // name up as the queue does: while that file is there the move is not queued again and the review stays. A rename
+    // or an archive of that other file is then about that file, and Commit moves its bytes. Once the name is free, Try
+    // Again queues the move and Commit does it.
+    private static void RunShareMoveUnrecordedRetryNameTaken(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smu-retry-taken");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string renamed = OrganizeCyber + OrganizeName("Loose"),
+                renamedTarget = OrganizeTraining + OrganizeName("Loose"),
+                renamedAway = OrganizeTraining + OrganizeName("Other"),
+                archived = OrganizeCyber + OrganizeName("Kept"),
+                archivedTarget = OrganizeTraining + OrganizeName("Kept"),
+                archivedAway = TodayArchive(fixture, archivedTarget);
+            byte[] renamedBytes = AddSharedFile(fixture, renamed, "unrecorded, its name is taken"),
+                archivedBytes = AddSharedFile(fixture, archived, "unrecorded, its name is taken too");
+            foreach (string source in new[] { renamed, archived })
+                Assert(Equals(Organize(fixture, source, "DTA Training")["queued"], true), "Queued: " + source);
+            byte[] renamedOther = AddSharedFile(fixture, renamedTarget, "another file took the first name"),
+                archivedOther = AddSharedFile(fixture, archivedTarget, "another file took the second name");
+            Dictionary<string, object> result = Publish(fixture);
+            Assert(
+                MoveCount(result, "applied") == 0
+                    && MoveCount(result, "reviewed") == 2
+                    && (string)ReviewOf(fixture, renamed)["reason"] == "name taken on the system folder"
+                    && (string)ReviewOf(fixture, archived)["reason"] == "name taken on the system folder",
+                "Each move is left for review with its name taken: " + MoveLines(result)
+            );
+            string[] refused = null;
+            Dictionary<string, object> rename = null,
+                archive = null;
+            string[] touches = Touches(
+                () =>
+                {
+                    refused = new[] { renamed, archived }
+                        .Select(source => RefusalMessage(() => PostReview(fixture, "retry", source, source)))
+                        .ToArray();
+                    rename = Rename(fixture, renamedTarget, OrganizeName("Other"));
+                    archive = Decode(fixture.Storage.ArchiveEvidence(fixture.SystemId, archivedTarget));
+                },
+                fixture.Shared
+            );
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                refused[0] == RetryNameTakenRefusal(renamedTarget)
+                    && refused[1] == RetryNameTakenRefusal(archivedTarget)
+                    && ReviewItems(fixture).Length == 2
+                    && ShareWrites(touches).Length == 0
+                    && Equals(rename["queued"], true)
+                    && (string)rename["renamed"] == renamedAway
+                    && Equals(archive["queued"], true)
+                    && (string)archive["archived"] == archivedAway
+                    && LedgerCount(map) == 2
+                    && (string)map[renamedAway]["shareSource"] == renamedTarget
+                    && (string)map[archivedAway]["shareSource"] == archivedTarget,
+                "Try Again is refused while another file has the name, and a request about that file is about it: "
+                    + String.Join(" | ", refused)
+                    + " | "
+                    + Json.Serialize(new object[] { rename, archive })
+                    + " | "
+                    + Json.Serialize(map)
+                    + " "
+                    + String.Join(", ", touches)
+            );
+            result = Publish(fixture);
+            Assert(
+                MoveCount(result, "applied") == 2
+                    && MoveCount(result, "reviewed") == 0
+                    && File.ReadAllBytes(SharePath(fixture, renamedAway)).SequenceEqual(renamedOther)
+                    && File.ReadAllBytes(SharePath(fixture, archivedAway)).SequenceEqual(archivedOther)
+                    && File.ReadAllBytes(SharePath(fixture, renamed)).SequenceEqual(renamedBytes)
+                    && File.ReadAllBytes(SharePath(fixture, archived)).SequenceEqual(archivedBytes)
+                    && !File.Exists(SharePath(fixture, renamedTarget))
+                    && !File.Exists(SharePath(fixture, archivedTarget))
+                    && ReviewItems(fixture).Length == 2,
+                "Commit moves the bytes of the other files, and the two files stay for review: " + MoveLines(result)
+            );
+            Dictionary<string, object> retried = PostReview(fixture, "retry", renamed, renamed);
+            PostReview(fixture, "retry", archived, archived);
+            result = Publish(fixture);
+            Assert(
+                Equals(retried["retried"], true)
+                    && (string)retried["to"] == renamedTarget
+                    && MoveCount(result, "applied") == 2
+                    && MoveCount(result, "reviewed") == 0
+                    && File.ReadAllBytes(SharePath(fixture, renamedTarget)).SequenceEqual(renamedBytes)
+                    && File.ReadAllBytes(SharePath(fixture, archivedTarget)).SequenceEqual(archivedBytes)
+                    && !File.Exists(SharePath(fixture, renamed))
+                    && !File.Exists(SharePath(fixture, archived))
+                    && ReviewItems(fixture).Length == 0,
+                "With the name free, Try Again queues the move and Commit does it: "
+                    + Json.Serialize(retried)
+                    + " | "
+                    + MoveLines(result)
+            );
+        }
+    }
+
+    private static string RetryNameTakenRefusal(string name)
+    {
+        return "InvalidDataException: Another file has the name "
+            + name
+            + " on the system folder. Try again once that file has been renamed or moved; a rename or move made here"
+            + " is done at Commit.";
     }
 
     // A file no record names changed while its move waited, and Commit left the move for review. Try Again reads the

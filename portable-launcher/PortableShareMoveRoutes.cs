@@ -7,8 +7,9 @@ using System.Linq;
 // What the move ledger (PortableShareMoves.cs) changes for routes: names a waiting move holds, which sessions may
 // read the local copy, reads of a moved file, Open File Location, and the Archive and Organize routes for a file
 // whose move waits for Commit (Rename's is in PortableShareMovesOrganize.cs). The name checks never open the system
-// folder, except to look up the new name of a file no record names (IsTakenOnSystemFolder); queueing reads it only to
-// check a file that nothing has checked yet (ValidateRenamedSource). Also what share-move-review lists.
+// folder, except to look up the new name of a file no record names, and to read a file there that has the size of the
+// file to move (IsTakenOnSystemFolder); queueing reads it only to check a file that nothing has checked yet
+// (ValidateRenamedSource). Also what share-move-review lists.
 internal sealed partial class PortableStorage
 {
 #if RAPTOR_E2E
@@ -266,22 +267,6 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // The queue reads a file no record names on the system folder (PortableShareMoveSource.cs), so its new name is
-    // looked up there too: one lookup, never a read. A file that has the name is a collision at once, as before PR 9a,
-    // and no later request about that file is taken for the waiting move. A name too long to look up is not taken:
-    // the queue refuses it.
-    private bool IsTakenOnSystemFolder(string systemId, string relative)
-    {
-        try
-        {
-            return File.Exists(SafeRelativePath(Root(systemId), relative));
-        }
-        catch (PathTooLongException)
-        {
-            return false;
-        }
-    }
-
     // The new name of a move chained onto a waiting one: taken by local knowledge, or, for a move that Commit applies
     // with no record, on the system folder.
     private bool IsTakenForWaitingMove(
@@ -291,8 +276,17 @@ internal sealed partial class PortableStorage
         string canonical
     )
     {
+        long length;
         return IsOccupiedLocally(systemId, canonical, LocallyOccupiedPaths(systemId, records))
-            || (AppliesWithoutRecord(entry) && IsTakenOnSystemFolder(systemId, canonical));
+            || (
+                AppliesWithoutRecord(entry)
+                && IsTakenOnSystemFolder(
+                    systemId,
+                    canonical,
+                    MapField(entry, "shareMoveSha256"),
+                    TryReceiptNumber(entry, ShareMoveLengthField, out length) ? length : -1
+                )
+            );
     }
 
     // Organize of a file whose move waits for Commit. Null when relative names no waiting move.

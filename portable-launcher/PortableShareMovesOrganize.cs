@@ -12,7 +12,9 @@ using System.IO;
 // collision, as the routes report it today. For a file that a record names nothing else is checked: a name taken only
 // on the system folder is found at Commit and left for review, with the records put back to the old path and
 // filename. For a file no record names, the name is looked up on the system folder as well (IsTakenOnSystemFolder),
-// so a file that has it is a collision at once, as before PR 9a; one that takes it later is found at Commit. An
+// so another file that has it is a collision at once, as before PR 9a; one that takes it later is found at Commit. A
+// file there with the same bytes is the file to move (a copy that a stopped Commit of another computer made, or a
+// duplicate): the move is queued, and Commit finishes it by removing the file at the old name. An
 // organize or rename of a file whose move waits chains onto it (OrganizeWaitingShareMove, RenameWaitingShareMove), so
 // an organize and then a normalize in one Sync leave a single move P to R. Inside a Full Rescan run they still move at
 // once, until the run's own moves are queued (PR 9e). Files that are not in an organization's folder under
@@ -154,7 +156,7 @@ internal sealed partial class PortableStorage
         var result = new Dictionary<string, object>();
         if (
             IsOccupiedLocally(systemId, canonical, LocallyOccupiedPaths(systemId, records))
-            || (!named && IsTakenOnSystemFolder(systemId, canonical))
+            || (!named && IsTakenOnSystemFolder(systemId, canonical, expected, QueuedLength(stamp, expected)))
         )
         {
             result[resultKey] = source;

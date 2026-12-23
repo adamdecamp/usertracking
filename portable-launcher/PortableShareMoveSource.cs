@@ -7,8 +7,9 @@ using System.IO;
 // are the bytes that are checked. The file's size and time are kept
 // with the move (shareMoveSourceLength, shareMoveSourceTicks), so a Commit that finds both unchanged does not read the
 // whole file again, as it trusts a publication receipt; the copy it makes is still verified by hash. They are stored
-// only beside a hash of the file itself, never beside a recorded one, which can be that of the PDF inside a ZIP. The
-// path length of a queued move is checked in PortablePathLength.cs.
+// only beside a hash of the file itself, never beside a recorded one, which can be that of the PDF inside a ZIP. Also
+// the lookup of the new name of a file no record names on the system folder (IsTakenOnSystemFolder). The path length
+// of a queued move is checked in PortablePathLength.cs.
 internal sealed partial class PortableStorage
 {
     private const string ShareMoveLengthField = "shareMoveSourceLength";
@@ -91,6 +92,48 @@ internal sealed partial class PortableStorage
         {
             return known;
         }
+    }
+
+    // The queue reads a file no record names on the system folder (HashShareMoveSource), so its new name is looked up
+    // there too, by the queue and by Try Again. Another file that has the name is a collision at once, as before
+    // PR 9a, and no later request about that file is taken for the waiting move. A file with the bytes of the file to
+    // move (sha256) is that file: the copy that a Commit of another computer made before it stopped, or a duplicate.
+    // It does not have the name taken, and Commit finishes the move without a copy (ClassifyShareMove). The file at
+    // the name is read only when it has the size of the file to move (length; -1 when that is not known), in one
+    // attempt, and is never written; one that cannot be read now has the name taken. A name too long to look up is
+    // not taken: the queue refuses it.
+    private bool IsTakenOnSystemFolder(string systemId, string relative, string sha256, long length)
+    {
+        try
+        {
+            string path = SafeRelativePath(Root(systemId), relative);
+            var info = new FileInfo(path);
+            if (!info.Exists)
+                return false;
+            if (length < 0 ? info.Length > EvidenceLimit : info.Length != length)
+                return true;
+            ShareTouchProbe.Record("hash", path);
+            using (Stream input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                return !SamePath(Sha256Stream(input), sha256);
+        }
+        catch (PathTooLongException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    // The size a file had when the queue or Try Again read it for the hash its move has (SetShareMoveStamp), else -1.
+    private static long QueuedLength(ShareMoveStamp stamp, string sha256)
+    {
+        return stamp != null && SamePath(stamp.Sha256, sha256) ? stamp.Length : -1;
     }
 
     private static ShareMoveStamp StampOf(string path)

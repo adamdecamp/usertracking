@@ -1007,6 +1007,16 @@ internal static partial class PortableStorageTests
                     throw run.Broken("sweep", "Try Again was not refused for the path's length: " + refusal);
                 continue;
             }
+            if (retry && SweepNameTaken(run, item))
+            {
+                string refusal = RefusalMessage(() => PostReview(run.Fixture, "retry", (string)item["key"], path));
+                if (
+                    refusal == null
+                    || !refusal.StartsWith("InvalidDataException: Another file has the name ", StringComparison.Ordinal)
+                )
+                    throw run.Broken("sweep", "Try Again was not refused for the name another file has: " + refusal);
+                continue;
+            }
             any = true;
             Dictionary<string, object> answer = PostReview(
                 run.Fixture,
@@ -1041,6 +1051,20 @@ internal static partial class PortableStorageTests
                     PointArtifact(artifact.Value, (string)answer["to"]);
         }
         return any;
+    }
+
+    // Try Again on an organize or rename of the released file is refused while another file has the new name on the
+    // system folder, and the move stays for review.
+    private static bool SweepNameTaken(SweepRun run, Dictionary<string, object> item)
+    {
+        string action = (string)item["action"],
+            intended = (string)item["intended"],
+            path = SharePath(run.Fixture, intended);
+        return (action == "organize" || action == "rename")
+            && run.Documents.Any(document => !document.Recorded && SweepSame(document.Source, (string)item["key"]))
+            && run.Foreign.ContainsKey(intended)
+            && File.Exists(path)
+            && Sha256(File.ReadAllBytes(path)) == run.Foreign[intended];
     }
 
     // A second operator opens the system while this computer does not have it, commits and leaves.
@@ -1541,7 +1565,7 @@ internal static partial class PortableStorageTests
     // The organizes and renames made through the routes, each once with a scenario that shows it: a name taken on the
     // system folder only, a changed file, a second waiting move, new files waiting for the same Commit, a local ZIP
     // that is another container than the published one, a name taken after the Commit stopped, and the released file, moved
-    // and with its new name taken.
+    // (organized, renamed, and both in turn) and with its new name taken.
     private static readonly string[][] SweepShippedOrganizes =
     {
         new[] { "taken", "organize-normalize" },
@@ -1552,6 +1576,7 @@ internal static partial class PortableStorageTests
         new[] { "late-taken", "rename-sync" },
         new[] { "released", "organize-sync" },
         new[] { "released", "rename-sync" },
+        new[] { "released", "organize-normalize" },
         new[] { "released-taken", "organize-normalize" },
     };
 
@@ -1619,6 +1644,20 @@ internal static partial class PortableStorageTests
                 SweepRecordedStyles.Contains(item.Style)
                 && (item.Stop == "move-retire#1" || item.Stop == "move-retire-map-written#1")
                     ? item.Style + " " + item.Stop
+                    : "",
+                // The second operator asks for the same organize or rename of the released file while the copy of this
+                // computer's stopped Commit is at the new name, and the file is still at its old name.
+                item.Other == "same"
+                && item.Stop == "publication-evidence-verified#1"
+                && SweepsAgain(item.Scenario, item.Kind)
+                    ? "other same, copy made, " + item.Kind + " " + item.Style
+                    : "",
+                // Try Again on the released file's organize or rename while another file has its new name.
+                item.Scenario.Name == "released-taken"
+                && item.Style == "retry"
+                && item.Kind != "rename-archive"
+                && SweepReleasedOrganizes.Concat(SweepReleasedRenames).Contains(item.Kind)
+                    ? "retry with the name taken"
                     : "",
                 // The old copy is gone and the Commit sent again stopped too.
                 item.SecondStop != null
