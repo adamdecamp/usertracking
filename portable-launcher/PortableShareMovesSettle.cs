@@ -108,9 +108,9 @@ internal sealed partial class PortableStorage
     // Commit of this computer that stopped after the records file did it, or another operator. Its records stay at the
     // new name and so does its entry; a waiting move's old copy is left for the next Commit, which removes it only when
     // the file at the new name holds the same Document. A move no record follows is done when a stopped Commit of this
-    // computer had written its records (IsFinishedByStoppedCommit). Such a move may also bring a file back to
-    // the name of a missing one, which the records give before the move is done, so it counts as done only with the file
-    // at the new name.
+    // computer had written its records (IsFinishedByStoppedCommit). A move may also bring a file back to the name of a
+    // missing one, which the records give before the move is done. So a move no record follows, and a move to a name
+    // that the starting point's records already gave this Document, count as done only with the file at the new name.
     private void SettleCommittedMoves(string systemId, LocalWorkspaceState state, Dictionary<string, object> shared)
     {
         if (state == null || (state.PendingMoveCount == 0 && state.MoveReviewCount == 0))
@@ -145,7 +145,12 @@ internal sealed partial class PortableStorage
             if (NamesOwnFile(shared, source, identity))
                 continue;
             bool recorded = NamesOwnFile(shared, destination, identity);
-            if (recorded && waiting && AppliesWithoutRecord(entry) && !HasFileAtNewName(systemId, entry))
+            if (
+                recorded
+                && waiting
+                && (AppliesWithoutRecord(entry) || before == null || NamesOwnFile(before, destination, identity))
+                && !HasFileAtNewName(systemId, entry)
+            )
                 continue;
             if (!recorded)
             {

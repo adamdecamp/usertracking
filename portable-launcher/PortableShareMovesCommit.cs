@@ -250,8 +250,9 @@ internal sealed partial class PortableStorage
                     // A file that is locked, denied or too large, or whose path is too long, is a review item, as at
                     // copy (step 5); an unreachable system folder still stops the Commit. Once the records file is
                     // written the move is committed and is never turned back: the error stops this Commit, and the same
-                    // one can run again.
-                    if (!baseCurrent || !IsShareMoveReviewError(systemId, error))
+                    // one can run again. So does a move that a stopped Commit did and that left the records file as it
+                    // was (DoneEarlier): its old file may be gone, and a review would name it there.
+                    if (!baseCurrent || IsMoveIn(plan.DoneEarlier, entry) || !IsShareMoveReviewError(systemId, error))
                         throw;
                     item.Reason = "could not be read on the system folder: " + ShareMoveErrorText(error);
                 }

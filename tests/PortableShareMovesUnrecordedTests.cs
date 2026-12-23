@@ -20,7 +20,9 @@ internal static partial class PortableStorageTests
         RunShareMoveUnrecordedRecords(parent);
         RunShareMoveUnrecordedStopped(parent, false);
         RunShareMoveUnrecordedStopped(parent, true);
-        RunShareMoveUnrecordedReplacesMissing(parent);
+        RunShareMoveUnrecordedReplacesMissing(parent, false);
+        RunShareMoveUnrecordedReplacesMissing(parent, true);
+        RunShareMoveUnrecordedStoppedLocked(parent);
         RunShareMoveUnrecordedStoppedAgain(parent);
         RunShareMoveUnrecordedStoppedMany(parent);
         RunShareMoveUnrecordedChains(parent);
@@ -438,10 +440,11 @@ internal static partial class PortableStorageTests
 
     // The file of a record is gone from the system folder; the record is dropped, a copy that no record names is renamed to
     // its name and recorded there, all before a Commit. The records in the system folder still name that file, which does
-    // not show that the move is done: opening the system leaves it waiting, and Commit does it.
-    private static void RunShareMoveUnrecordedReplacesMissing(string parent)
+    // not show that the move is done: opening the system leaves it waiting, and Commit does it. pointed: the record is
+    // not dropped; it is pointed at the copy and saved, so the rename is of a file the local records name.
+    private static void RunShareMoveUnrecordedReplacesMissing(string parent, bool pointed)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded-missing");
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded-" + (pointed ? "pointed" : "missing"));
         using (fixture.Storage)
         {
             CommitDocument(fixture, "Recorded");
@@ -452,13 +455,19 @@ internal static partial class PortableStorageTests
             Publish(fixture);
             File.Move(SharePath(fixture, recorded), SharePath(fixture, loose));
             fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
-            fixture.Artifacts.Remove(dropped);
+            if (pointed)
+                PointArtifact(dropped, loose);
+            else
+                fixture.Artifacts.Remove(dropped);
             fixture.Storage.SaveSystemState(fixture.SystemId, MoveRequest(fixture));
             Assert(
                 Equals(Rename(fixture, loose, OrganizeName("Missing"))["queued"], true),
                 "The copy is renamed to the name of the missing file."
             );
-            AddRecord(fixture, recorded, Sha256(bytes));
+            if (pointed)
+                PointArtifact(dropped, recorded);
+            else
+                AddRecord(fixture, recorded, Sha256(bytes));
             fixture.Storage.SaveSystemState(fixture.SystemId, MoveRequest(fixture));
             fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
             Assert(
@@ -472,8 +481,54 @@ internal static partial class PortableStorageTests
                 MoveCount(result, "applied") == 1
                     && MoveLines(result) == ""
                     && File.ReadAllBytes(SharePath(fixture, recorded)).SequenceEqual(bytes)
-                    && !File.Exists(SharePath(fixture, loose)),
+                    && !File.Exists(SharePath(fixture, loose))
+                    && Logged(fixture, "COMMIT FILE MOVE ALREADY DONE") == 0,
                 "Commit puts the copy at the recorded name: " + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // The Commit sent again after that stop finds the file at its new name locked by another program. The old file is
+    // gone, so the move is not turned back to the old name for review: the Commit stops, and the same one sent again
+    // once the file is free finishes it.
+    private static void RunShareMoveUnrecordedStoppedLocked(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-unrecorded-locked");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string loose = OrganizeCyber + OrganizeName("Loose"),
+                target = OrganizeTraining + OrganizeName("Loose");
+            byte[] bytes = AddSharedFile(fixture, loose, "unrecorded stopped, then locked");
+            Organize(fixture, loose, "DTA Training");
+            string stopped = PublishStoppedAt(fixture, "move-retire", true),
+                locked;
+            fixture.Revision--;
+            using (Lock(fixture, target))
+                locked = RefusalMessage(() => Publish(fixture));
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                stopped != null
+                    && stopped.Contains("Synthetic stop")
+                    && !File.Exists(SharePath(fixture, loose))
+                    && locked != null
+                    && LedgerCount(map) == 1
+                    && map.ContainsKey(target)
+                    && ReviewOf(fixture, loose) == null,
+                "A move the stopped Commit did is not left for review at its old name: "
+                    + locked
+                    + " | "
+                    + Json.Serialize(map)
+            );
+            fixture.Revision--;
+            Dictionary<string, object> result = Publish(fixture);
+            Assert(
+                MoveCount(result, "reviewed") == 0
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                    && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes)
+                    && fixture.Storage.ReadRelativeFile(fixture.SystemId, target).SequenceEqual(bytes)
+                    && Logged(fixture, "COMMIT FILE MOVE REVIEW") == 0,
+                "The same Commit sent again finishes the move: " + MoveLines(result) + " | " + LoggedMoves(fixture)
             );
         }
     }
