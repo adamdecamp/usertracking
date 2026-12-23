@@ -50,9 +50,12 @@ internal static partial class PortableStorageTests
         AddRecord(fixture, path, Sha256(File.ReadAllBytes(LocalEvidenceFile(fixture.Storage, fixture.SystemId, path))));
     }
 
+    // sha256 null: the record gives no hash, as the page records a file that Sync found on the system folder.
     private static Dictionary<string, object> AddRecord(MoveFixture fixture, string path, string sha256)
     {
-        var artifact = new Dictionary<string, object> { { "kind", "DoD Cyber Cert" }, { "sha256", sha256 } };
+        var artifact = new Dictionary<string, object> { { "kind", "DoD Cyber Cert" } };
+        if (sha256 != null)
+            artifact["sha256"] = sha256;
         PointArtifact(artifact, path);
         fixture.Artifacts.Add(artifact);
         return artifact;

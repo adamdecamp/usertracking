@@ -126,11 +126,20 @@ internal static partial class PortableStorageTests
     // of another move. recorded-same sends the record with the next Commit; recorded-reopen saves it and opens the
     // system first; recorded-resend sends it, opens the system and sends the same request again, as a background job
     // does. The record cancels a move that was not done, and the file stays. A move that was done is never turned
-    // back: the record follows the file (PortableShareMovesNames.cs).
-    private static readonly string[] SweepRecordedStyles = { "recorded-same", "recorded-reopen", "recorded-resend" };
+    // back: the record follows the file (PortableShareMovesNames.cs). found- is the same with a record that gives no
+    // hash, as the page makes for a file that Sync found.
+    private static readonly string[] SweepRecordedStyles =
+    {
+        "recorded-same",
+        "recorded-reopen",
+        "recorded-resend",
+        "found-same",
+        "found-reopen",
+        "found-resend",
+    };
 
-    // Where the Commit that has the new record stops before the system is opened (recorded-resend): as
-    // SweepSecondStops, and after it wrote the records.
+    // Where the Commit that has the new record stops before the system is opened (recorded-resend and found-resend):
+    // as SweepSecondStops, and after it wrote the records.
     private static readonly string[] SweepRecordedStops =
     {
         "moves-staging",
@@ -1235,7 +1244,7 @@ internal static partial class PortableStorageTests
         MoveFixture fixture = run.Fixture;
         SweepDocument document = run.Main;
         string style = run.Case.Style;
-        bool resend = style == "recorded-resend";
+        bool resend = style.EndsWith("-resend", StringComparison.Ordinal);
         // The Commit sent again as it was stops too, before the record is made.
         if (run.Case.SecondStop != null && !resend)
             SweepStopAgain(run);
@@ -1243,11 +1252,13 @@ internal static partial class PortableStorageTests
             run.Page,
             document.Name,
             document.Source,
-            SweepShareFiles(run).First(file => file.Value.Value == document.Pdf).Value.Key
+            style.StartsWith("found-", StringComparison.Ordinal)
+                ? null
+                : SweepShareFiles(run).First(file => file.Value.Value == document.Pdf).Value.Key
         );
         document.Recorded = true;
         run.Request = SweepRequest(run.Page);
-        if (style == "recorded-same")
+        if (style.EndsWith("-same", StringComparison.Ordinal))
             SweepCommitOrReopen(run);
         else if (resend)
         {
@@ -1447,7 +1458,7 @@ internal static partial class PortableStorageTests
             from kill in new[] { false, true }
             from style in SweepAgainStyles.Concat(SweepRecordedStyles)
             from second in new string[] { null }.Concat(
-                style == "recorded-resend" ? SweepRecordedStops : SweepSecondStops
+                style.EndsWith("-resend", StringComparison.Ordinal) ? SweepRecordedStops : SweepSecondStops
             )
             select new SweepCase
             {

@@ -18,7 +18,8 @@ using System.Text.RegularExpressions;
 // A file that was changed or removed on the system folder by somebody else, with no other copy there, is the one
 // exception to I1, I2 and I7: its record stays at P, as design section 3 (step 3c) says. A record made at the old name
 // of the released file after the stop (SweepRecordedStyles) is checked as any other; a move it cancels has that one
-// line, and the file is then at its old name only.
+// line, and the file is then at its old name only. Only the found- styles make a record that gives no hash, for that
+// file; a hash that a record gives is always checked.
 internal static partial class PortableStorageTests
 {
     private const string SweepFolder = "Organizations/GOV/GOV DoD Cyber Cert/";
@@ -40,9 +41,12 @@ internal static partial class PortableStorageTests
         return (Dictionary<string, object>)((object[])SweepUser(database, id)["artifacts"]).Single();
     }
 
+    // sha256 null: the record gives no hash.
     private static void SweepRecord(Dictionary<string, object> database, string id, string path, string sha256)
     {
-        var artifact = new Dictionary<string, object> { { "kind", "DoD Cyber Cert" }, { "sha256", sha256 } };
+        var artifact = new Dictionary<string, object> { { "kind", "DoD Cyber Cert" } };
+        if (sha256 != null)
+            artifact["sha256"] = sha256;
         PointArtifact(artifact, path);
         SweepUser(database, id)["artifacts"] = new object[] { artifact };
     }
@@ -291,7 +295,11 @@ internal static partial class PortableStorageTests
         foreach (KeyValuePair<string, Dictionary<string, object>> item in SweepArtifacts(database))
         {
             string path = (string)item.Value["path"],
-                hash = (string)item.Value["sha256"];
+                hash = item.Value.ContainsKey("sha256") ? (string)item.Value["sha256"] : null;
+            bool bare =
+                hash == null
+                && item.Key == run.Main.Name
+                && run.Case.Style.StartsWith("found-", StringComparison.Ordinal);
             if (named.ContainsKey(path))
                 throw run.Broken("I1", "two records name " + path + state);
             named[path] = item.Key;
@@ -302,7 +310,7 @@ internal static partial class PortableStorageTests
                 !files.ContainsKey(path)
                 || (document != null && files[path].Value != document.Pdf)
                 || (document == null && !run.Foreign.ContainsKey(path))
-                || (hash != files[path].Key && hash != files[path].Value)
+                || (!bare && hash != files[path].Key && hash != files[path].Value)
                 || Path.GetFileName(path) != (string)item.Value["filename"]
             )
                 throw run.Broken("I1", path + " does not hold " + item.Key + " as recorded" + state);

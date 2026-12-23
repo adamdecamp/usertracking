@@ -34,11 +34,15 @@ internal sealed partial class PortableStorage
         // The request of this Commit still had the old name or hash.
         public bool Used;
 
-        // The file itself was at From on the system folder until Commit moved it to To. A record at From stays there
-        // when a file of the Document is at From again and is not the old copy (HashesOfFileBackAt). The file never
-        // had the other names: a file there may be a copy that a stopped Commit left, and it keeps a record only
-        // while no file is at To (MovedToName).
+        // No record named the file when Commit moved it from From to To. A record made at From since follows the
+        // file, unless a file that is not the old copy is at From by now (RecordsOfFileBackAt). At every other name
+        // a file may be a copy that a stopped Commit left, or the old copy of a file the records named: it keeps a
+        // record only while no file is at To (MovedToName).
         public bool Moved;
+
+        // The operator answered the review of the old copy at From with Keep Where It Is (KeepOldCopy): the local
+        // evidence map no longer tracks that file, and it is the old copy still.
+        public bool OldCopyKept;
     }
 
     private static string ShareMoveNamesPath(string workspaceRoot)
@@ -126,6 +130,7 @@ internal sealed partial class PortableStorage
             Sha256 = MapField(item, "sha256"),
             PdfSha256 = MapField(item, "pdfSha256"),
             Moved = MapFlag(item, "moved"),
+            OldCopyKept = MapFlag(item, "oldCopyKept"),
         };
         if (
             name.Identity.Length == 0
@@ -165,6 +170,7 @@ internal sealed partial class PortableStorage
                                         { "sha256", name.Sha256 },
                                         { "pdfSha256", name.PdfSha256 },
                                         { "moved", name.Moved },
+                                        { "oldCopyKept", name.OldCopyKept },
                                     }
                             )
                             .ToArray()
@@ -177,8 +183,8 @@ internal sealed partial class PortableStorage
     // Points this Document's own artifacts in an older request at what was committed (or kept). A name that is this
     // Document's by now is left alone: an entry or a waiting move has it, or the committed records give it. When those
     // cannot be read, the records follow only to a file that is on the system folder. A record whose file was moved to
-    // that name outside Commit is left alone as well, and so is one whose file is at the old name of a moved file
-    // again, with the file at the new name still there (MovedToName).
+    // that name outside Commit is left alone as well (MovedToName), and so is one of a file put at the old name of a
+    // file that no record named when it was moved (RecordsOfFileBackAt).
     private static void FollowShareMoveNames(
         ShareMovePlan plan,
         string sharedRoot,
@@ -200,16 +206,20 @@ internal sealed partial class PortableStorage
                             ? !ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, name.To))
                             : NamesOwnFile(plan.Committed, name.From, identity)
                     )
-                    || MovedToName(
-                        sharedRoot,
-                        name.From,
-                        name.To,
-                        identity,
-                        name.Moved ? HashesOfFileBackAt(records, database, name.From, identity) : null
-                    )
+                    || MovedToName(sharedRoot, name.From, name.To, identity)
                 )
                     continue;
-                name.Used |= RetargetRecordPaths(database, name.From, name.To, renamed, identity);
+                bool tracked = name.OldCopyKept || TracksOldCopy(records, name.From);
+                name.Used |= RetargetRecordPaths(
+                    database,
+                    name.From,
+                    name.To,
+                    renamed,
+                    identity,
+                    name.Moved
+                        ? RecordsOfFileBackAt(sharedRoot, database, name.From, identity, tracked, plan.Replaced)
+                        : null
+                );
             }
             if (name.Sha256 == null)
                 continue;
@@ -323,8 +333,8 @@ internal sealed partial class PortableStorage
     // record of this Document may still name it, else null. This Commit pointed one there at the new name (a move a
     // stopped Commit had done) and the same request sent again still names it; or no record named the file when it
     // was moved (AppliesWithoutRecord), and one made at its old name since, in the working records or in a request
-    // that is sent again, belongs at the new name. It is kept also when no record names the file now. Only this name
-    // is one the file itself had on the system folder (ShareMoveName.Moved).
+    // that is sent again, belongs at the new name. It is kept also when no record names the file now, and only this
+    // second kind is marked (ShareMoveName.Moved).
     private static void AddShareMoveNames(
         List<ShareMoveName> names,
         Dictionary<string, object> entry,
@@ -368,7 +378,7 @@ internal sealed partial class PortableStorage
                     Identity = identity.ToArray(),
                     Sha256 = uploaded,
                     PdfSha256 = uploaded == null ? null : uploadedPdf,
-                    Moved = SamePath(from, followed),
+                    Moved = SamePath(from, followed) && AppliesWithoutRecord(entry),
                 }
             );
         }

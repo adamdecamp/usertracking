@@ -126,7 +126,8 @@ internal sealed partial class PortableStorage
 
     // Step 10: removes the old copies (this Commit's moves and old copies earlier Commits could not remove), then
     // step 11 finishes every moved entry: no move fields, the receipt describes Q, and P leaves the aliases. Each line
-    // is kept before the map write (PortableShareMovesAudit.cs).
+    // is kept before the map write (PortableShareMovesAudit.cs). An old name that holds another file by now, with a
+    // record of that file (IsReplaced), has no old copy left: it counts as removed, and the file is not touched.
     private void RetireShareMoves(
         ShareMovePlan plan,
         string systemId,
@@ -149,20 +150,22 @@ internal sealed partial class PortableStorage
             )
             {
                 string oldCopy = MapField(holder, "retireSource"),
-                    status = RetireOldCopy(
-                        sharedRoot,
-                        oldCopy,
-                        holder,
-                        MapField(holder, "retireSha256")
-                            ?? MapField(entry, "publishedSha256")
-                            ?? MapField(entry, "sha256"),
-                        MapField(entry, "destination"),
-                        false,
-                        named,
-                        records,
-                        requireLease,
-                        out reason
-                    );
+                    status = IsReplaced(plan, oldCopy, entry)
+                        ? "retired"
+                        : RetireOldCopy(
+                            sharedRoot,
+                            oldCopy,
+                            holder,
+                            MapField(holder, "retireSha256")
+                                ?? MapField(entry, "publishedSha256")
+                                ?? MapField(entry, "sha256"),
+                            MapField(entry, "destination"),
+                            false,
+                            named,
+                            records,
+                            requireLease,
+                            out reason
+                        );
                 int attempts = holder.ContainsKey("retireAttempts")
                     ? Convert.ToInt32(holder["retireAttempts"], CultureInfo.InvariantCulture) + 1
                     : 1;
@@ -204,8 +207,9 @@ internal sealed partial class PortableStorage
         foreach (ShareMoveItem item in plan.Moves)
         {
             changed = true;
-            string status = item.LeftChangedSource
-                ? "old-copy-left"
+            string status =
+                IsReplaced(plan, item.Source, item.Entry) ? "retired"
+                : item.LeftChangedSource ? "old-copy-left"
                 : RetireOldCopy(
                     sharedRoot,
                     item.Source,
@@ -347,7 +351,7 @@ internal sealed partial class PortableStorage
                 dismissed =
                     holder == entry && ShareMoveActions.Contains(action, StringComparer.Ordinal)
                         ? DismissShareMove(systemId, records, entry, key, fields)
-                        : new Dictionary<string, object> { { "dismissed", true }, { "key", key } };
+                        : KeepOldCopy(systemId, key, ReviewedPath(holder, key));
             holder.Remove("shareMoveReview");
             SetOldCopies(entry, OldCopyHolders(entry).Skip(1));
             // Try Again queues a move-only entry anew, so one that tracks nothing else goes either way.
