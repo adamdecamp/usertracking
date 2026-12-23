@@ -8,8 +8,8 @@ using System.Linq;
 // background job always sends its saved request again, and the page keeps its records when a Commit fails after the
 // local evidence map was written, or until a dismissed review reaches them. Such a request still names the planned
 // archive name Commit replaced, an earlier name of a chained move, the intended name of a dismissed move, the old name
-// of a move that a stopped Commit had done and whose record the next Commit pointed at the new name, or the hash the
-// file had before Commit uploaded the local copy. Published as it is, it would name another Document's file or none.
+// of a file that no record named when it was moved and that got a record there since, or the hash the file had
+// before Commit uploaded the local copy. Published as it is, it would name another Document's file or none.
 //
 // Each change is kept in a protected file in the local copy, written before the local evidence map write that drops the
 // ledger fields. PlanShareMoves applies it to this Document's own artifacts before the records hash is computed. Once a
@@ -324,16 +324,18 @@ internal sealed partial class PortableStorage
                 item.Uploaded ? item.Sha256 : null,
                 item.UploadedPdf,
                 database,
-                item.Followed ? item.Source : null
+                item.Followed || AppliesWithoutRecord(item.Entry) ? item.Source : null
             );
         if (names.Count > 0 || plan.Names.Count > 0)
             WriteShareMoveNames(workspaceRoot, names);
         FailAfter("move-names-kept");
     }
 
-    // uploaded: the new recorded hash when Commit uploaded the local copy, else null. followed: the old name, when this
-    // Commit pointed a record there at the new one (a move a stopped Commit had done): the same request sent again
-    // still names it.
+    // uploaded: the new recorded hash when Commit uploaded the local copy, else null. followed: the old name, when a
+    // record of this Document may still name it, else null. This Commit pointed one there at the new name (a move a
+    // stopped Commit had done) and the same request sent again still names it; or no record named the file when it
+    // was moved (AppliesWithoutRecord), and one made at its old name since, in the working records or in a request
+    // that is sent again, belongs at the new name. It is kept also when no record names the file now.
     private static void AddShareMoveNames(
         List<ShareMoveName> names,
         Dictionary<string, object> entry,
@@ -355,8 +357,8 @@ internal sealed partial class PortableStorage
             name.Sha256 = uploaded ?? name.Sha256;
             name.PdfSha256 = uploaded == null ? name.PdfSha256 : uploadedPdf;
         }
-        // No record names the file: there is nothing to point anywhere.
-        if (!NamesOwnFile(database, destination, identity))
+        // No record names the file: there is nothing to point anywhere, unless one may name its old path (followed).
+        if (followed == null && !NamesOwnFile(database, destination, identity))
             return;
         foreach (
             string from in Aliases(entry)

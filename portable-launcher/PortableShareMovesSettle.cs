@@ -6,8 +6,8 @@ using System.Linq;
 // A waiting move that is done already, because a Commit of this computer stopped after it, or another operator made the
 // same move. The records in the system folder show it for a recorded file. They never name a file that no record names
 // (an archive, organize or rename), so for that one the stopped Commit's own journal shows it:
-// - opening the system finishes the entry at its new name (SettleCommittedMoves), and leaves the old copy to the next
-//   Commit;
+// - opening the system finishes the entry at its new name (SettleCommittedMoves), leaves the old copy to the next
+//   Commit, and keeps the old name for a record made there since, which that Commit points at the new name;
 // - until then the move is not changed or cancelled (RefuseMoveOfStoppedCommit): the new move would no longer cover the
 //   copy that Commit made, which would stay on the system folder with nothing listing it;
 // - a Commit sent before the system is opened finishes it, also when a record now names the old path (PlanShareMoves).
@@ -112,6 +112,9 @@ internal sealed partial class PortableStorage
     // computer had written its records (IsFinishedByStoppedCommit). A move may also bring a file back to the name of a
     // missing one, which the records give before the move is done. So a move no record follows, and a move to a name
     // that the starting point's records already gave this Document, count as done only with the file at the new name.
+    // A file that no record named (AppliesWithoutRecord) may be gone from its old name by now, and a record may have
+    // been made there since, in the working records or in a Commit request that is sent again. Neither is changed
+    // here: the old name is kept (AddShareMoveNames), and the next Commit points that record at the new name.
     private void SettleCommittedMoves(string systemId, LocalWorkspaceState state, Dictionary<string, object> shared)
     {
         if (state == null || (state.PendingMoveCount == 0 && state.MoveReviewCount == 0))
@@ -180,7 +183,8 @@ internal sealed partial class PortableStorage
                     identity,
                     local,
                     MapField(entry, "pdfSha256"),
-                    shared
+                    shared,
+                    AppliesWithoutRecord(entry) ? source : null
                 );
                 // A Commit that stopped between its lines and the map kept a line for it already.
                 plan.Settled.Add(ShareMoveAppliedKey + MapField(entry, "shareMoveId"));

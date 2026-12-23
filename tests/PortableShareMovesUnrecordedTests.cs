@@ -35,6 +35,21 @@ internal static partial class PortableStorageTests
             false,
             "move-retire-map-written"
         );
+        RunShareMoveUnrecordedStoppedThenRecorded(parent, "move-retire-map-written", false, null);
+        RunShareMoveUnrecordedStoppedThenRecorded(parent, "move-retire-map-written", false, null, true);
+        RunShareMoveUnrecordedStoppedThenRecorded(parent, "move-retire", false, null, true);
+        RunShareMoveUnrecordedStoppedThenRecorded(parent, "publication-manifest-committed", false, null, true);
+        RunShareMoveUnrecordedStoppedThenRecorded(parent, "publication-manifest-committed", true, null, true);
+        foreach (
+            string again in new[]
+            {
+                "moves-staging",
+                "publication-prepared",
+                "publication-manifest-committed",
+                "move-retire",
+            }
+        )
+            RunShareMoveUnrecordedStoppedThenRecorded(parent, "move-retire", false, again, true);
         RunShareMoveUnrecordedReservedFolder(parent);
         RunShareMoveUnrecordedChains(parent);
         RunShareMoveUnrecordedStamps(parent);
@@ -613,21 +628,31 @@ internal static partial class PortableStorageTests
     }
 
     // A Commit that changed no record did the move and stopped: at move-retire the old file is gone, at
-    // publication-manifest-committed both files are there. A record is then made at the old name and Commit is sent
-    // without opening the system. The move is done, so it is not cancelled: this Document's record follows the file to
-    // its new name and the old file is removed, also when the page sends the old name again. other: the record has
-    // another Document's hash; it stays at the old name, the old file is left for it and listed as an old copy. again:
-    // that Commit stops there too, after it wrote the records, and the same request sent again finishes it.
-    private static void RunShareMoveUnrecordedStoppedThenRecorded(string parent, string stage, bool other, string again)
+    // publication-manifest-committed both files are there, at move-retire-map-written the move has left the local
+    // evidence map too. A record is then made at the old name and Commit is sent without opening the system. The move
+    // is done, so it is not cancelled: this Document's record follows the file to its new name and the old file is
+    // removed, also when the page sends the old name again. other: the record has another Document's hash; it stays at
+    // the old name, the old file is left for it and listed as an old copy. again: that Commit stops there too, and the
+    // same request sent again finishes it. reopened: the system is opened before the last Commit, after the page saved
+    // the record or after the Commit that stopped again. Opening finishes a move that still waits and leaves the
+    // records as they are; the request, which still names the old path, follows the file.
+    private static void RunShareMoveUnrecordedStoppedThenRecorded(
+        string parent,
+        string stage,
+        bool other,
+        string again,
+        bool reopened = false
+    )
     {
         MoveFixture fixture = NewMoveFixture(
             parent,
-            "smu-recorded-"
+            (reopened ? "smu-reopen-" : "smu-recorded-")
                 + stage.Split('-').Last()
                 + (
                     other ? "-other"
-                    : again != null ? "-again"
-                    : ""
+                    : again == null ? ""
+                    : reopened ? "-" + again.Split('-').Last()
+                    : "-again"
                 )
         );
         using (fixture.Storage)
@@ -640,22 +665,30 @@ internal static partial class PortableStorageTests
             string stopped = PublishStoppedAt(fixture, stage, true);
             AddRecord(fixture, loose, Sha256(other ? Encoding.UTF8.GetBytes("another Document") : bytes));
             if (again != null)
-            {
                 stopped = stopped + PublishStoppedAt(fixture, again);
+            else if (reopened)
+                fixture.Storage.SaveSystemState(fixture.SystemId, MoveRequest(fixture));
+            if (again != null || reopened)
                 fixture.Revision--;
-            }
+            if (reopened)
+                fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
             Dictionary<string, object> result = Publish(fixture);
             string[] published = ReadOnlyPaths(fixture);
             string kept = other ? loose : target;
+            // The Commit applies a move that still waits; opening the system had found it done.
+            bool applies = !reopened && again != "move-retire-map-written" && stage != "move-retire-map-written",
+                settled = reopened && stage != "move-retire-map-written";
             Assert(
                 stopped != null
                     && stopped.Split(new[] { "Synthetic stop" }, StringSplitOptions.None).Length
                         == (again == null ? 2 : 3)
-                    && MoveCount(result, "applied") == (again == "move-retire-map-written" ? 0 : 1)
+                    && MoveCount(result, "applied") == (applies ? 1 : 0)
                     && MoveCount(result, "reviewed") == 0
                     && Logged(fixture, "COMMIT FILE MOVE CANCELLED") == 0
+                    && Logged(fixture, "COMMIT FILE MOVE ALREADY DONE") == (settled ? 1 : 0)
                     && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes)
                     && File.Exists(SharePath(fixture, loose)) == other
+                    && published.All(path => File.Exists(SharePath(fixture, path)))
                     && published.Contains(kept)
                     && published.Contains(other ? target : loose) == false
                     && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
@@ -663,6 +696,8 @@ internal static partial class PortableStorageTests
                     && MoveLines(result).Contains("left in place: still referenced") == other,
                 "A move the stopped Commit did is not cancelled by a record at its old name after a stop at "
                     + stage
+                    + (again == null ? "" : " and at " + again)
+                    + (reopened ? ", with the system opened again" : "")
                     + ": "
                     + MoveLines(result)
                     + " | "
@@ -682,6 +717,8 @@ internal static partial class PortableStorageTests
                     && published.Contains(other ? target : loose) == false,
                 "The next Commit keeps the record with the file after a stop at "
                     + stage
+                    + (again == null ? "" : " and at " + again)
+                    + (reopened ? ", with the system opened again" : "")
                     + ": "
                     + MoveLines(result)
                     + " | "

@@ -16,7 +16,9 @@ using System.Text.RegularExpressions;
 //  I6  nothing is left over that is not listed for the operator;
 //  I7  a Read-Only session at any stop point finds a file at each recorded path.
 // A file that was changed or removed on the system folder by somebody else, with no other copy there, is the one
-// exception to I1, I2 and I7: its record stays at P, as design section 3 (step 3c) says.
+// exception to I1, I2 and I7: its record stays at P, as design section 3 (step 3c) says. A record made at the old name
+// of the released file after the stop (SweepRecordedStyles) is checked as any other; a move it cancels has that one
+// line, and the file is then at its old name only.
 internal static partial class PortableStorageTests
 {
     private const string SweepFolder = "Organizations/GOV/GOV DoD Cyber Cert/";
@@ -148,7 +150,7 @@ internal static partial class PortableStorageTests
             var database = (Dictionary<string, object>)Json.DeserializeObject(Database("sweep@example.test"));
             string user = Json.Serialize(((object[])database["users"])[0]);
             database["users"] = documents
-                .Concat(new[] { "New", "Note", "Second" })
+                .Concat(new[] { "New", "Note", "Second", "Released" })
                 .Select(id =>
                 {
                     Dictionary<string, object> item = Decode(user);
@@ -337,7 +339,7 @@ internal static partial class PortableStorageTests
                 !files.ContainsKey(document.Source)
                 || files[document.Source].Value != document.Pdf
                 || (
-                    run.Base.Documents.Any(item => item.Name == document.Name)
+                    run.Base.Documents.Any(item => item.Name == document.Name && item.Recorded)
                     && document.Recorded
                     && Json.Serialize(SweepArtifact(database, document.Name))
                         != Json.Serialize(SweepArtifact(Decode(run.Base.Database), document.Name))
@@ -382,7 +384,11 @@ internal static partial class PortableStorageTests
         );
         string released = run.Document("Released").Pdf,
             extra = files.Keys.Where(path => !known.Contains(path) && files[path].Value != released).FirstOrDefault();
-        if (files.Count(file => file.Value.Value == released && !known.Contains(file.Key)) > 1)
+        // Once a record names the released file, no other copy of it is left.
+        if (
+            files.Count(file => file.Value.Value == released && !known.Contains(file.Key))
+            > (run.Document("Released").Recorded ? 0 : 1)
+        )
             extra = "a second released file";
         if (extra != null)
             throw run.Broken("I6", extra + " is left over" + state);
@@ -470,7 +476,7 @@ internal static partial class PortableStorageTests
         }
         if (done == 0 && restored != healed)
             throw run.Broken("I5", restored + " restored for " + healed + state);
-        if (applied + done != moved || lines.Any(line => line.Contains("CANCELLED")))
+        if (applied + done != moved || lines.Count(line => line.Contains("CANCELLED")) != (run.Cancelled ? 1 : 0))
             throw run.Broken("I5", applied + " applied and " + done + " already done for " + moved + " moved" + state);
     }
 }
