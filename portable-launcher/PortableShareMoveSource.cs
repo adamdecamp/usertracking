@@ -8,8 +8,9 @@ using System.IO;
 // with the move (shareMoveSourceLength, shareMoveSourceTicks), so a Commit that finds both unchanged does not read the
 // whole file again, as it trusts a publication receipt; the copy it makes is still verified by hash. They are stored
 // only beside a hash of the file itself, never beside a recorded one, which can be that of the PDF inside a ZIP. Also
-// the lookup of the new name of a file no record names on the system folder (IsTakenOnSystemFolder). The path length
-// of a queued move is checked in PortablePathLength.cs.
+// the lookup of the new name of a file no record names on the system folder (IsTakenOnSystemFolder), and of the new
+// name of its waiting move before that move is changed (RefuseChangeOfMoveInPlace). The path length of a queued move
+// is checked in PortablePathLength.cs.
 internal sealed partial class PortableStorage
 {
     private const string ShareMoveLengthField = "shareMoveSourceLength";
@@ -104,30 +105,84 @@ internal sealed partial class PortableStorage
     // not taken: the queue refuses it.
     private bool IsTakenOnSystemFolder(string systemId, string relative, string sha256, long length)
     {
+        NewNameFile found = FileAtNewName(systemId, relative, sha256, length);
+        return found == NewNameFile.Other || found == NewNameFile.Unread;
+    }
+
+    // What the system folder has at a name of a file no record names, whose bytes are sha256: no file (or the name is
+    // too long to look up), that file, another file, or a file of its size that cannot be read now.
+    private enum NewNameFile
+    {
+        None,
+        Same,
+        Other,
+        Unread,
+    }
+
+    private NewNameFile FileAtNewName(string systemId, string relative, string sha256, long length)
+    {
         try
         {
             string path = SafeRelativePath(Root(systemId), relative);
             var info = new FileInfo(path);
             if (!info.Exists)
-                return false;
+                return NewNameFile.None;
             if (length < 0 ? info.Length > EvidenceLimit : info.Length != length)
-                return true;
+                return NewNameFile.Other;
             ShareTouchProbe.Record("hash", path);
             using (Stream input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                return !SamePath(Sha256Stream(input), sha256);
+                return SamePath(Sha256Stream(input), sha256) ? NewNameFile.Same : NewNameFile.Other;
         }
         catch (PathTooLongException)
         {
-            return false;
+            return NewNameFile.None;
         }
         catch (IOException)
         {
-            return true;
+            return NewNameFile.Unread;
         }
         catch (UnauthorizedAccessException)
         {
-            return true;
+            return NewNameFile.Unread;
         }
+    }
+
+    // Before a waiting move that Commit applies with no record is chained or cancelled (QueueHashedShareMove). While
+    // the system folder already has the file at the move's new name (the same move committed by another operator,
+    // the copy that another computer's Commit made before it stopped, or a duplicate), the move stays as it is,
+    // and the next Commit finishes it there. Chained to another name, the move would leave that file behind with
+    // nothing listing it; cancelled, the answer would say that the file is still at its old name, where it may not
+    // be. Not refused for the copy that a Commit of this computer made before it stopped, while the old file is
+    // still there: the journal of that Commit lists the copy, and the next Commit removes it (IsRedundantCopy).
+    // Decided from the files and that journal each time, with the one read the queue makes of such a name; a file
+    // of the same size that cannot be read now counts as that file. Never a write.
+    private void RefuseChangeOfMoveInPlace(string systemId, Dictionary<string, object> entry)
+    {
+        if (!AppliesWithoutRecord(entry))
+            return;
+        long length;
+        string key = MapField(entry, "destination");
+        NewNameFile found = FileAtNewName(
+            systemId,
+            key,
+            MapField(entry, "shareMoveSha256"),
+            TryReceiptNumber(entry, ShareMoveLengthField, out length) ? length : -1
+        );
+        if (found != NewNameFile.Same && found != NewNameFile.Unread)
+            return;
+        if (
+            MovesOfStoppedCommit(LocalWorkspaceRoot(systemId))
+                .Exists(move =>
+                    MapField(move, "moveId") == MapField(entry, "shareMoveId")
+                    && SamePath(MapField(move, "destination"), key)
+                ) && File.Exists(SafeRelativePath(Root(systemId), MapField(entry, "shareSource")))
+        )
+            return;
+        throw new InvalidDataException(
+            "A file is already at "
+                + key
+                + " on the system folder, where this file moves at the next Commit. Commit first, then change it again."
+        );
     }
 
     // The size a file had when the queue or Try Again read it for the hash its move has (SetShareMoveStamp), else -1.

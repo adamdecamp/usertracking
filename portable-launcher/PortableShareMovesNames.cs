@@ -34,10 +34,12 @@ internal sealed partial class PortableStorage
         // The request of this Commit still had the old name or hash.
         public bool Used;
 
-        // No record named the file when Commit moved it from From to To. A record made at From since follows the
-        // file, unless a file that is not the old copy is at From by now (RecordsOfFileBackAt). At every other name
-        // a file may be a copy that a stopped Commit left, or the old copy of a file the records named: it keeps a
-        // record only while no file is at To (MovedToName).
+        // No record named the file when Commit moved it to To, and From is its old name, or a name that the move of
+        // a file with no local copy had before it was chained to To, where Commit never put the file. A record
+        // made at From since follows the file, unless a file that is not the old copy is at From by now
+        // (RecordsOfFileBackAt). At every other name a file may be a copy that a stopped Commit left, the old copy
+        // of a file the records named, or the file under a name the local copy had for it: it keeps a record only
+        // while no file is at To (MovedToName).
         public bool Moved;
 
         // The operator answered the review of the old copy at From with Keep Where It Is (KeepOldCopy): the local
@@ -332,7 +334,9 @@ internal sealed partial class PortableStorage
     // stopped Commit had done) and the same request sent again still names it; or no record named the file when it
     // was moved (AppliesWithoutRecord), and one made at its old name since, in the working records or in a request
     // that is sent again, belongs at the new name. It is kept also when no record names the file now, and only this
-    // second kind is marked (ShareMoveName.Moved).
+    // second kind is marked (ShareMoveName.Moved), together with the names such a move had before it was chained.
+    // Those are told from the other names of the entry only when it has no local copy: its only other names are
+    // the old name and the names of its chain.
     private static void AddShareMoveNames(
         List<ShareMoveName> names,
         Dictionary<string, object> entry,
@@ -357,9 +361,9 @@ internal sealed partial class PortableStorage
         // No record names the file: there is nothing to point anywhere, unless one may name its old path (followed).
         if (followed == null && !NamesOwnFile(database, destination, identity))
             return;
+        string[] chained = Aliases(entry).Where(alias => !SamePath(alias, source)).ToArray();
         foreach (
-            string from in Aliases(entry)
-                .Where(alias => !SamePath(alias, source))
+            string from in chained
                 .Concat(new[] { MapField(entry, "shareMoveReservedFrom"), uploaded == null ? null : destination })
                 .Concat(new[] { followed })
                 .Where(name => name != null)
@@ -376,7 +380,12 @@ internal sealed partial class PortableStorage
                     Identity = identity.ToArray(),
                     Sha256 = uploaded,
                     PdfSha256 = uploaded == null ? null : uploadedPdf,
-                    Moved = SamePath(from, followed) && AppliesWithoutRecord(entry),
+                    Moved =
+                        AppliesWithoutRecord(entry)
+                        && (
+                            SamePath(from, followed)
+                            || (IsMoveOnlyEntry(entry) && chained.Contains(from, StringComparer.OrdinalIgnoreCase))
+                        ),
                 }
             );
         }

@@ -1098,6 +1098,8 @@ internal static partial class PortableStorageTests
                     SweepQueue(run, main);
                     if (main.Recorded)
                         PointArtifact(SweepArtifact(run.Page, main.Name), main.Target);
+                    else if (SweepsAgain(run.Case.Scenario, run.Case.Kind) && SweepIsAtTarget(run))
+                        SweepRefusesChange(run);
                     run.OtherMoved = true;
                 }
                 else if (
@@ -1156,6 +1158,7 @@ internal static partial class PortableStorageTests
         MoveFixture fixture = run.Fixture;
         string style = run.Case.Style;
         run.Where = "resume";
+        SweepKeepsMoveDoneElsewhere(run);
         if (SweepAgainStyles.Contains(style))
         {
             SweepAgain(run);
@@ -1235,6 +1238,54 @@ internal static partial class PortableStorageTests
         SweepReadOnly(run);
     }
 
+    // The system folder has the released file at the new name of its waiting move: the copy of the Commit that
+    // stopped on the first computer, or the file as that Commit left it.
+    private static bool SweepIsAtTarget(SweepRun run)
+    {
+        string path = SharePath(run.Fixture, run.Main.Target);
+        return File.Exists(path) && SweepPdfHash(File.ReadAllBytes(path)) == run.Main.Pdf;
+    }
+
+    // While it is there, the second operator's waiting move is not given another name and not cancelled: the file at
+    // the new name would be left behind under a name nothing lists, or the answer would say the file is still at its
+    // old name.
+    private static void SweepRefusesChange(SweepRun run)
+    {
+        string target = run.Main.Target;
+        foreach (string style in new[] { "rename", "cancel" })
+        {
+            string refusal = RefusalMessage(() => SweepAgainMove(run, style));
+            if (refusal == null || !refusal.Contains("A file is already at " + target + MoveInPlaceRefusal))
+                throw run.Broken("I6", "a move whose new name has the file was changed (" + style + "): " + refusal);
+        }
+    }
+
+    // The second operator did the same move of the released file: it is at its new name and gone from its old one. A
+    // move back that this computer asks for while its own move still waits is refused, not answered as a cancel, which
+    // would say that the file is still at its old name.
+    private static void SweepKeepsMoveDoneElsewhere(SweepRun run)
+    {
+        SweepDocument main = run.Main;
+        if (
+            !run.OtherMoved
+            || !SweepsAgain(run.Case.Scenario, run.Case.Kind)
+            || File.Exists(SharePath(run.Fixture, main.Source))
+            || !SweepIsAtTarget(run)
+            || !MoveLedgerMap(run.Fixture.Storage, run.Fixture.SystemId)
+                .Any(item => SweepSame(item.Key, main.Target) && item.Value.ContainsKey("shareSource"))
+        )
+            return;
+        string refusal = RefusalMessage(() => SweepAgainMove(run, "cancel"));
+        if (
+            refusal == null
+            || !(
+                refusal.Contains("A file is already at " + main.Target + MoveInPlaceRefusal)
+                || refusal.Contains("The last Commit stopped while it moved this file.")
+            )
+        )
+            throw run.Broken("I5", "a move that the second operator had done was cancelled: " + refusal);
+    }
+
     // SweepAgainStyles. A move the stopped Commit may have done already is refused until the next Commit or until the
     // system is opened, never lost.
     private static void SweepAgain(SweepRun run)
@@ -1257,7 +1308,8 @@ internal static partial class PortableStorageTests
                 throw run.Broken("I3", "opening the system lost the edit");
             SweepNewRequest(run);
         }
-        string refusal = RefusalMessage(() => SweepAgainMove(run));
+        string again = run.Case.Style.Substring(run.Case.Style.IndexOf('-') + 1),
+            refusal = RefusalMessage(() => SweepAgainMove(run, again));
         if (refusal != null)
         {
             if (
@@ -1267,7 +1319,7 @@ internal static partial class PortableStorageTests
             )
                 throw run.Broken("I4", "the file cannot be moved again: " + refusal);
             SweepCommit(run);
-            SweepAgainMove(run);
+            SweepAgainMove(run, again);
         }
         // No record changed, so the page sends the records it has.
         SweepCommitOrReopen(run);
@@ -1356,12 +1408,11 @@ internal static partial class PortableStorageTests
             document.Target = null;
     }
 
-    private static void SweepAgainMove(SweepRun run)
+    private static void SweepAgainMove(SweepRun run, string style)
     {
         MoveFixture fixture = run.Fixture;
         SweepDocument document = run.Main;
-        string style = run.Case.Style.Substring(run.Case.Style.IndexOf('-') + 1),
-            path = document.Target,
+        string path = document.Target,
             name = Path.GetFileName(path);
         bool finished =
                 !MoveLedgerMap(fixture.Storage, fixture.SystemId)

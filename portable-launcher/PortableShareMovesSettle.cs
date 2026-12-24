@@ -11,7 +11,10 @@ using System.Linq;
 //   there since, which that Commit points at the new name, unless the file at the old name is not the old copy by
 //   then and the record is that file's (RecordsOfFileBackAt);
 // - until then the move is not changed or cancelled (RefuseMoveOfStoppedCommit): the new move would no longer cover the
-//   copy that Commit made, which would stay on the system folder with nothing listing it;
+//   copy that Commit made, which would stay on the system folder with nothing listing it. For the same reason no
+//   waiting move of such a file is changed or cancelled while the system folder has the file at the new name and no
+//   journal of this computer lists it as a copy beside the old file (RefuseChangeOfMoveInPlace in
+//   PortableShareMoveSource.cs);
 // - a Commit sent before the system is opened finishes it, also when a record now names the old path (PlanShareMoves,
 //   FollowMoveOfStoppedCommit).
 // Whether the file at an old name is the old copy still is decided from the two files each time it matters (IsOldCopy):

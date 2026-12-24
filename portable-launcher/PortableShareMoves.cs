@@ -162,9 +162,10 @@ internal sealed partial class PortableStorage
     }
 
     // The one helper for every ledger change: queue, idempotent hit, chain (rekey) and cancel (move back to P). Local
-    // only: it reads and writes the local evidence map and never opens the system folder. Returns the file's logical
-    // path after the move. destination may be null only for an idempotent hit. sha256 is the expected hash H when the
-    // entry has no publishedSha256.
+    // only: it reads and writes the local evidence map and never opens the system folder, except to look for the
+    // file at the new name of a waiting move of a file no record names before that move is chained or cancelled
+    // (RefuseChangeOfMoveInPlace). Returns the file's logical path after the move. destination may be null only for
+    // an idempotent hit. sha256 is the expected hash H when the entry has no publishedSha256.
     private string QueueShareMove(
         string systemId,
         string source,
@@ -212,6 +213,7 @@ internal sealed partial class PortableStorage
                     return key;
                 }
                 RefuseMoveOfStoppedCommit(workspace, entry);
+                RefuseChangeOfMoveInPlace(systemId, entry);
                 records.Remove(key);
                 if (SamePath(destination, shareSource))
                 {

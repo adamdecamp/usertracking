@@ -79,6 +79,19 @@ internal static partial class PortableStorageTests
         RunShareMoveUnrecordedNameTaken(parent);
         RunShareMoveUnrecordedSameFileAtNewName(parent);
         RunShareMoveUnrecordedSecondOperator(parent);
+        foreach (bool second in new[] { false, true })
+            RunShareMoveUnrecordedFileAtNewName(parent, second);
+        RunShareMoveUnrecordedOwnCopyChained(parent);
+        foreach (string kind in new[] { "rename", "organize", "both" })
+        foreach (bool stopped in new[] { false, true })
+            RunShareMoveUnrecordedDoneElsewhere(parent, kind, stopped);
+        foreach (bool put in new[] { false, true })
+            RunShareMoveUnrecordedEarlierName(parent, put);
+        foreach (string again in new[] { null, "publication-prepared", "move-names-kept" })
+            RunShareMoveUnrecordedNameRecordedElsewhere(parent, again);
+        foreach (string again in new[] { null, "publication-prepared", "move-names-kept" })
+            RunShareMoveUnrecordedReviewKeepsOwnRecord(parent, false, again);
+        RunShareMoveUnrecordedReviewKeepsOwnRecord(parent, true, null);
         RunShareMoveUnrecordedRetryReadsAgain(parent);
         RunShareMoveUnrecordedRetryNameTaken(parent);
         RunShareMoveUnrecordedChains(parent);
@@ -1987,6 +2000,458 @@ internal static partial class PortableStorageTests
                     + " | "
                     + String.Join(", ", published)
             );
+        }
+    }
+
+    private const string MoveInPlaceRefusal = " on the system folder, where this file moves at the next Commit.";
+
+    // How many files under Organizations on the system folder hold these bytes.
+    private static int SharedCopies(MoveFixture fixture, byte[] bytes)
+    {
+        return Directory
+            .GetFiles(Path.Combine(fixture.Shared, "Organizations"), "*", SearchOption.AllDirectories)
+            .Count(path => File.ReadAllBytes(path).SequenceEqual(bytes));
+    }
+
+    // The system folder already has the file at the new name of a waiting move of a file no record names: the copy that
+    // the first computer's Commit made before it stopped (second), or a duplicate. The organize is queued. A rename or
+    // an archive chained onto it, and its cancel, are refused while the file is there, and nothing changes: chained,
+    // the move would leave that file behind under a name that nothing lists. Commit finishes the move; the rename is
+    // then a move of its own, and the file is at one name. The first computer, opened again, is told that its file
+    // is not at its old name any more.
+    private static void RunShareMoveUnrecordedFileAtNewName(string parent, bool second)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smu-in-place" + (second ? "-2" : ""));
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string loose = OrganizeCyber + OrganizeName("Loose"),
+                organized = OrganizeTraining + OrganizeName("Loose"),
+                renamed = OrganizeTraining + OrganizeName("Norm");
+            byte[] bytes = AddSharedFile(fixture, loose, "unrecorded, already at its new name");
+            Action<MoveFixture> moves = at =>
+            {
+                Dictionary<string, object> first = Organize(at, loose, "DTA Training");
+                string before = Json.Serialize(MoveLedgerMap(at.Storage, at.SystemId));
+                string[] refusals = null;
+                string[] touches = Touches(
+                    () =>
+                        refusals = new[]
+                        {
+                            RefusalMessage(() => Rename(at, organized, OrganizeName("Norm"))),
+                            RefusalMessage(() => at.Storage.ArchiveEvidence(at.SystemId, organized)),
+                            RefusalMessage(() => Organize(at, organized, "DoD Cyber Cert")),
+                        },
+                    at.Shared
+                );
+                Assert(
+                    Equals(first["queued"], true)
+                        && Equals(first["unrecorded"], true)
+                        && (string)first["organized"] == organized
+                        && refusals.All(refusal =>
+                            refusal
+                            == "InvalidDataException: A file is already at "
+                                + organized
+                                + MoveInPlaceRefusal
+                                + " Commit first, then change it again."
+                        )
+                        && ShareWrites(touches).Length == 0
+                        && Json.Serialize(MoveLedgerMap(at.Storage, at.SystemId)) == before,
+                    "A move whose new name already has the file is not chained or cancelled: "
+                        + Json.Serialize(first)
+                        + " | "
+                        + String.Join(" | ", refusals)
+                        + " | "
+                        + String.Join(", ", touches)
+                );
+                Dictionary<string, object> result = Publish(at);
+                Assert(
+                    MoveCount(result, "applied") == 1
+                        && MoveCount(result, "reviewed") == 0
+                        && !File.Exists(SharePath(at, loose))
+                        && File.ReadAllBytes(SharePath(at, organized)).SequenceEqual(bytes)
+                        && SharedCopies(at, bytes) == 1,
+                    "Commit finishes the move at the name that has the file: " + MoveLines(result)
+                );
+                Dictionary<string, object> again = Rename(at, organized, OrganizeName("Norm"));
+                result = Publish(at);
+                Assert(
+                    Equals(again["queued"], true)
+                        && (string)again["renamed"] == renamed
+                        && MoveCount(result, "applied") == 1
+                        && !File.Exists(SharePath(at, organized))
+                        && File.ReadAllBytes(SharePath(at, renamed)).SequenceEqual(bytes)
+                        && SharedCopies(at, bytes) == 1
+                        && LedgerCount(MoveLedgerMap(at.Storage, at.SystemId)) == 0,
+                    "The rename is then a move of its own, and the file is at one name: "
+                        + Json.Serialize(again)
+                        + " | "
+                        + MoveLines(result)
+                );
+            };
+            if (!second)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(SharePath(fixture, organized)));
+                File.WriteAllBytes(SharePath(fixture, organized), bytes);
+                moves(fixture);
+                return;
+            }
+            Organize(fixture, loose, "DTA Training");
+            string stopped = PublishStoppedAt(fixture, "publication-evidence-verified", true);
+            Assert(
+                stopped != null
+                    && stopped.Contains("Synthetic stop")
+                    && File.ReadAllBytes(SharePath(fixture, loose)).SequenceEqual(bytes)
+                    && File.ReadAllBytes(SharePath(fixture, organized)).SequenceEqual(bytes),
+                "The first Commit stopped with its copy at the new name and the file at its old name: " + stopped
+            );
+            OtherOperator(fixture, parent, moves);
+            Dictionary<string, object> last = Publish(fixture);
+            Assert(
+                MoveCount(last, "applied") == 0
+                    && MoveCount(last, "reviewed") == 1
+                    && MoveLines(last).Contains("(organize) not moved: missing on the system folder")
+                    && SharedCopies(fixture, bytes) == 1
+                    && File.ReadAllBytes(SharePath(fixture, renamed)).SequenceEqual(bytes)
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
+                "The first computer is told that its file is gone from its old name, and one file is left: "
+                    + MoveLines(last)
+                    + " | "
+                    + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // The file at the new name is this computer's own copy: its Commit made it and stopped before the records, and the
+    // old file is still there. The move can be given another name: the next Commit removes the copy, which its journal
+    // lists, and moves the file, which is then at one name.
+    private static void RunShareMoveUnrecordedOwnCopyChained(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smu-own-copy");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string loose = OrganizeCyber + OrganizeName("Loose"),
+                organized = OrganizeTraining + OrganizeName("Loose"),
+                renamed = OrganizeTraining + OrganizeName("Norm");
+            byte[] bytes = AddSharedFile(fixture, loose, "unrecorded, copied by a Commit that stopped");
+            Organize(fixture, loose, "DTA Training");
+            string stopped = PublishStoppedAt(fixture, "publication-evidence-verified", true);
+            bool copied = File.Exists(SharePath(fixture, organized)) && File.Exists(SharePath(fixture, loose));
+            Dictionary<string, object> again = Rename(fixture, organized, OrganizeName("Norm"));
+            Dictionary<string, object> result = Publish(fixture);
+            Assert(
+                stopped != null
+                    && stopped.Contains("Synthetic stop")
+                    && copied
+                    && Equals(again["queued"], true)
+                    && (string)again["renamed"] == renamed
+                    && MoveCount(result, "applied") == 1
+                    && MoveCount(result, "reviewed") == 0
+                    && File.ReadAllBytes(SharePath(fixture, renamed)).SequenceEqual(bytes)
+                    && SharedCopies(fixture, bytes) == 1
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
+                "A move whose copy this computer's stopped Commit made is renamed, and the copy goes: "
+                    + stopped
+                    + " | "
+                    + Json.Serialize(again)
+                    + " | "
+                    + MoveLines(result)
+            );
+        }
+    }
+
+    // Two operators queue the same rename, organize, or both, of a file no record names, and the other one commits
+    // first: the file is at the new name, and nothing tells this computer so when it opens the system. Moving it back
+    // to its old name is then not a cancel: the file is not at the old name, so the answer would be false and the
+    // move back would be dropped. It is refused; Commit finds the move done, and the move back is then a move of its
+    // own.
+    // stopped: a Commit of this computer had made its copy at the new name and stopped before the records. The old
+    // file is gone all the same, so the move back is refused as well.
+    private static void RunShareMoveUnrecordedDoneElsewhere(string parent, string kind, bool stopped)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smu-elsewhere-" + kind.Substring(0, 1) + (stopped ? "-s" : ""));
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string loose = OrganizeCyber + OrganizeName("Loose"),
+                between = OrganizeTraining + OrganizeName("Loose"),
+                target = kind == "rename" ? OrganizeCyber + OrganizeName("LooseA")
+                : kind == "organize" ? between
+                : OrganizeTraining + OrganizeName("LooseA"),
+                field = kind == "organize" ? "organized" : "renamed";
+            byte[] bytes = AddSharedFile(fixture, loose, "unrecorded, moved by another operator first");
+            // The move back of "both" starts with its organize, which is a move to another name still, not a cancel.
+            Func<MoveFixture, bool, Dictionary<string, object>> move = (at, reversed) =>
+            {
+                if (kind == "rename")
+                    return Rename(at, reversed ? target : loose, OrganizeName(reversed ? "Loose" : "LooseA"));
+                Dictionary<string, object> organized = Organize(
+                    at,
+                    reversed ? target : loose,
+                    reversed ? "DoD Cyber Cert" : "DTA Training"
+                );
+                return kind == "organize"
+                    ? organized
+                    : Rename(at, (string)organized["organized"], OrganizeName(reversed ? "Loose" : "LooseA"));
+            };
+            Dictionary<string, object> queued = move(fixture, false);
+            string failure = stopped ? PublishStoppedAt(fixture, "publication-evidence-verified", true) : null;
+            Assert(
+                !stopped
+                    || (
+                        failure != null
+                        && failure.Contains("Synthetic stop")
+                        && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes)
+                    ),
+                "The Commit stops with its copy at the new name: " + failure
+            );
+            OtherOperator(
+                fixture,
+                parent,
+                elsewhere =>
+                {
+                    Dictionary<string, object> same = move(elsewhere, false),
+                        done = Publish(elsewhere);
+                    Assert(
+                        Equals(same["queued"], true)
+                            && MoveCount(done, "applied") == 1
+                            && !File.Exists(SharePath(elsewhere, loose))
+                            && File.ReadAllBytes(SharePath(elsewhere, target)).SequenceEqual(bytes),
+                        "The other operator commits the same move first: " + MoveLines(done)
+                    );
+                }
+            );
+            string refusal = RefusalMessage(() => move(fixture, true));
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                Equals(queued["queued"], true)
+                    && refusal != null
+                    && refusal.StartsWith(
+                        "InvalidDataException: A file is already at " + target + MoveInPlaceRefusal,
+                        StringComparison.Ordinal
+                    )
+                    && LedgerCount(map) == 1
+                    && (string)map[target]["shareSource"] == loose,
+                "A move back to an old name that has no file is not answered as a cancel: "
+                    + refusal
+                    + " | "
+                    + Json.Serialize(map)
+            );
+            Dictionary<string, object> result = Publish(fixture);
+            Assert(
+                MoveCount(result, "applied") == 1
+                    && MoveCount(result, "reviewed") == 0
+                    && !File.Exists(SharePath(fixture, loose))
+                    && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes)
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
+                "Commit finds the move done: " + MoveLines(result)
+            );
+            Dictionary<string, object> back = move(fixture, true);
+            result = Publish(fixture);
+            Assert(
+                Equals(back["queued"], true)
+                    && !back.ContainsKey("cancelled")
+                    && (string)back[field] == loose
+                    && MoveCount(result, "applied") == 1
+                    && !File.Exists(SharePath(fixture, target))
+                    && File.ReadAllBytes(SharePath(fixture, loose)).SequenceEqual(bytes)
+                    && SharedCopies(fixture, bytes) == 1
+                    && ReviewItems(fixture).Length == 0,
+                "The move back is a move of its own, and Commit does it: "
+                    + Json.Serialize(back)
+                    + " | "
+                    + MoveLines(result)
+            );
+        }
+    }
+
+    // An organize and a rename of a file no record names are chained into one move, and Commit does it. The name
+    // between the two never had the file on the system folder. A record with no hash that a request still has there
+    // follows the file to its final name. Once another file is at that name (put), the record is that file's and
+    // stays with it.
+    private static void RunShareMoveUnrecordedEarlierName(string parent, bool put)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smu-earlier" + (put ? "-put" : ""));
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string loose = OrganizeCyber + OrganizeName("Loose"),
+                organized = OrganizeTraining + OrganizeName("Loose"),
+                renamed = OrganizeTraining + OrganizeName("Norm");
+            byte[] bytes = AddSharedFile(fixture, loose, "unrecorded, organized and renamed in one move"),
+                other = null;
+            Organize(fixture, loose, "DTA Training");
+            Rename(fixture, organized, OrganizeName("Norm"));
+            Dictionary<string, object> result = Publish(fixture);
+            Assert(
+                MoveCount(result, "applied") == 1
+                    && !File.Exists(SharePath(fixture, loose))
+                    && !File.Exists(SharePath(fixture, organized))
+                    && File.ReadAllBytes(SharePath(fixture, renamed)).SequenceEqual(bytes),
+                "Commit does the chained move: " + MoveLines(result)
+            );
+            if (put)
+                other = AddSharedFile(fixture, organized, "another file at the name between");
+            AddRecord(fixture, organized, null);
+            for (int commit = 1; commit <= 2; commit++)
+            {
+                result = Publish(fixture);
+                string[] published = ReadOnlyPaths(fixture);
+                Assert(
+                    published.Count(path => path == (put ? organized : renamed)) == 1
+                        && !published.Contains(put ? renamed : organized)
+                        && (!put || File.ReadAllBytes(SharePath(fixture, organized)).SequenceEqual(other))
+                        && File.ReadAllBytes(SharePath(fixture, renamed)).SequenceEqual(bytes)
+                        && ReviewItems(fixture).Length == 0
+                        && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
+                    (
+                        put
+                            ? "A record of another file put at a name the move had before stays with that file"
+                            : "A record that a request still has at a name the move had before follows the file"
+                    )
+                        + " (Commit "
+                        + commit
+                        + "): "
+                        + MoveLines(result)
+                        + " | "
+                        + String.Join(", ", published)
+                );
+            }
+        }
+    }
+
+    // A rename of a file no record names waits here. Another operator renames another file to the same name, records
+    // it there with no hash and commits. This computer's move is left for review, and the other operator's record
+    // stays with their file: it is not pointed at this computer's file, the review line does not say that the
+    // records keep that file, and Keep Where It Is changes nothing either. again: where the Commit that leaves the
+    // move for review stops; the same request sent again finishes it and decides the same.
+    private static void RunShareMoveUnrecordedNameRecordedElsewhere(string parent, string again)
+    {
+        MoveFixture fixture = NewMoveFixture(
+            parent,
+            "smu-rec-else" + (again == null ? "" : "-" + again.Split('-').Last())
+        );
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string loose = OrganizeCyber + OrganizeName("Loose"),
+                theirs = OrganizeCyber + OrganizeName("Theirs"),
+                target = OrganizeCyber + OrganizeName("LooseA"),
+                line =
+                    "COMMIT FILE MOVE REVIEW: "
+                    + loose
+                    + " → "
+                    + target
+                    + " (rename) not moved: name taken on the system folder";
+            byte[] bytes = AddSharedFile(fixture, loose, "unrecorded, its new name recorded by another operator"),
+                other = AddSharedFile(fixture, theirs, "the other operator's file");
+            Dictionary<string, object> queued = Rename(fixture, loose, OrganizeName("LooseA"));
+            OtherOperator(
+                fixture,
+                parent,
+                elsewhere =>
+                {
+                    Rename(elsewhere, theirs, OrganizeName("LooseA"));
+                    AddRecord(elsewhere, target, null);
+                    Dictionary<string, object> done = Publish(elsewhere);
+                    Assert(
+                        MoveCount(done, "applied") == 1
+                            && File.ReadAllBytes(SharePath(elsewhere, target)).SequenceEqual(other)
+                            && ReadOnlyPaths(elsewhere).Contains(target),
+                        "The other operator's file is committed under that name: " + MoveLines(done)
+                    );
+                }
+            );
+            string failure = again == null ? null : PublishStoppedAt(fixture, again);
+            if (again != null)
+                fixture.Revision--;
+            for (int commit = 1; commit <= 3; commit++)
+            {
+                Dictionary<string, object> kept = commit < 3 ? null : PostReview(fixture, "dismiss", loose, loose);
+                Dictionary<string, object> result = Publish(fixture);
+                string[] published = ReadOnlyPaths(fixture);
+                Assert(
+                    Equals(queued["queued"], true)
+                        && (again == null || (failure != null && failure.Contains("Synthetic stop")))
+                        && Logged(fixture, "COMMIT FILE MOVE REVIEW") == 1
+                        && Logged(fixture, line + "; line ") == 1
+                        && (kept == null || !kept.ContainsKey("from"))
+                        && published.Count(path => path == target) == 1
+                        && !published.Contains(loose)
+                        && File.ReadAllBytes(SharePath(fixture, loose)).SequenceEqual(bytes)
+                        && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(other)
+                        && (ReviewOf(fixture, loose) != null) == (commit < 3),
+                    "A record that another operator committed at the new name stays with their file (Commit "
+                        + commit
+                        + (again == null ? "" : ", sent again after a stop at " + again)
+                        + "): "
+                        + LoggedMoves(fixture)
+                        + " | "
+                        + Json.Serialize(kept)
+                        + " | "
+                        + String.Join(", ", published)
+                );
+            }
+        }
+    }
+
+    // A file no record names is renamed and, in the same session, recorded under its new name with no hash, as the page
+    // records a file that Sync found. Another file has that name on the system folder at Commit: the move is left for
+    // review, and the record goes back to the old name with the file. stopped: the first Commit wrote its records with
+    // the move done and stopped, the copy at the new name was then overwritten by hand, and the system was opened, as
+    // the same request sent again is refused then; the record that this computer's own Commit wrote at the new name
+    // goes back as well. again: where the Commit that leaves the move for review stops; the same request sent again
+    // finishes it.
+    private static void RunShareMoveUnrecordedReviewKeepsOwnRecord(string parent, bool stopped, string again)
+    {
+        MoveFixture fixture = NewMoveFixture(
+            parent,
+            "smu-rev-own" + (stopped ? "-s" : "") + (again == null ? "" : "-" + again.Split('-').Last())
+        );
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string loose = OrganizeCyber + OrganizeName("Loose"),
+                target = OrganizeCyber + OrganizeName("LooseA"),
+                failure = null;
+            byte[] bytes = AddSharedFile(fixture, loose, "unrecorded, recorded under its new name"),
+                other = OtherZipFor(target, "another file at the new name");
+            Rename(fixture, loose, OrganizeName("LooseA"));
+            AddRecord(fixture, target, null);
+            if (stopped)
+                failure = PublishStoppedAt(fixture, "move-names-kept");
+            File.WriteAllBytes(SharePath(fixture, target), other);
+            if (stopped)
+                fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+            if (again != null)
+            {
+                failure = PublishStoppedAt(fixture, again);
+                fixture.Revision--;
+            }
+            for (int commit = 1; commit <= 2; commit++)
+            {
+                Dictionary<string, object> result = Publish(fixture);
+                string[] published = ReadOnlyPaths(fixture);
+                Assert(
+                    ((!stopped && again == null) || (failure != null && failure.Contains("Synthetic stop")))
+                        && Logged(fixture, "COMMIT FILE MOVE REVIEW") == 1
+                        && LoggedMoves(fixture).Contains("name taken on the system folder; records keep " + loose)
+                        && published.Count(path => path == loose) == 1
+                        && !published.Contains(target)
+                        && File.ReadAllBytes(SharePath(fixture, loose)).SequenceEqual(bytes)
+                        && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(other)
+                        && ReviewOf(fixture, loose) != null,
+                    "The record made under the new name goes back to the old name with the file (Commit "
+                        + commit
+                        + (stopped ? ", after a Commit that stopped with its records written" : "")
+                        + (again == null ? "" : ", sent again after a stop at " + again)
+                        + "): "
+                        + LoggedMoves(fixture)
+                        + " | "
+                        + String.Join(", ", published)
+                );
+            }
         }
     }
 }

@@ -335,6 +335,10 @@ internal sealed partial class PortableStorage
 
     // Step 6: review items go back to P in the records (path, filename, CSV) and in the map, which is written first.
     // Their audit lines are kept before that map write (PortableShareMovesAudit.cs), so they survive a later stop.
+    // For a move that Commit applies with no record, the records at the new name stay when the last committed records
+    // already gave this file that name, as they stay from then on (KeepReviewedRecordsAtSource): another operator
+    // committed a record of the file that has the name, and a record with no hash cannot be told from this file's.
+    // Not when a stopped Commit of this computer wrote that record with this move (DoneEarlier).
     private void ApplyShareMoveReviews(
         string systemId,
         ShareMovePlan plan,
@@ -345,13 +349,14 @@ internal sealed partial class PortableStorage
     {
         foreach (ShareMoveItem item in plan.Reviews)
         {
-            RetargetRecordPaths(
-                database,
-                item.Destination,
-                item.Source,
-                renamed,
-                ShareMoveIdentity(item.Entry, plan.Committed, item.Source, item.Sha256)
-            );
+            HashSet<string> identity = ShareMoveIdentity(item.Entry, plan.Committed, item.Source, item.Sha256);
+            if (
+                !AppliesWithoutRecord(item.Entry)
+                || IsMoveIn(plan.DoneEarlier, item.Entry)
+                || plan.Committed == null
+                || !NamesOwnFile(plan.Committed, item.Destination, identity)
+            )
+                RetargetRecordPaths(database, item.Destination, item.Source, renamed, identity);
             RevertLedgerEntry(records, item.Entry, item.Action, item.Reason);
             plan.Audit(
                 "move:" + item.Source,
