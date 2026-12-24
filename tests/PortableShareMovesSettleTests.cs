@@ -59,6 +59,9 @@ internal static partial class PortableStorageTests
         RunShareMoveSettleOldNameLocked(parent);
         foreach (bool hashed in new[] { false, true })
             RunShareMoveSettleRecordedElsewhere(parent, hashed);
+        foreach (string state in new[] { "same", "bare", "changed", "locked", "loose" })
+            RunShareMoveSettleReviewDoneElsewhere(parent, state);
+        RunShareMoveSettleReviewOfOtherFile(parent);
     }
 
     private static byte[] OtherZipFor(string relative, string tag)
@@ -950,6 +953,173 @@ internal static partial class PortableStorageTests
                     + " | "
                     + LoggedMoves(fixture)
             );
+        }
+    }
+
+    // A rename left for review here is then done by another operator, whose record gives no hash. Opening the system
+    // finds that move done and drops the review, with one line. state: "same", a file that a record with no hash
+    // names, as after a Sync, which was locked at this computer's Commit; "bare", the same with review data that does
+    // not say whether a record named the file; "changed", that file was changed by hand, so its hash is not the one
+    // this computer knows; "locked", the file at the new name cannot be read when the system is opened, so the review
+    // stays through a Commit and goes the next time the system is opened; "loose", a file no record named.
+    private static void RunShareMoveSettleReviewDoneElsewhere(string parent, string state)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "sms-rev-" + state);
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string source = OrganizeCyber + OrganizeName("Found"),
+                target = OrganizeCyber + OrganizeName("FoundA");
+            byte[] bytes = AddSharedFile(fixture, source, "found, its rename left for review");
+            Dictionary<string, object> record = state == "loose" ? null : AddRecord(fixture, source, null);
+            if (record != null)
+                Publish(fixture);
+            Rename(fixture, source, OrganizeName("FoundA"));
+            if (record != null)
+                PointArtifact(record, target);
+            if (state == "changed")
+            {
+                bytes = OtherZipFor(source, "changed by hand");
+                File.WriteAllBytes(SharePath(fixture, source), bytes);
+                Publish(fixture);
+            }
+            else
+                using (Lock(fixture, source))
+                    Publish(fixture);
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            Assert(
+                map.ContainsKey(source)
+                    && Equals(ReviewOf(fixture, source)["recordsNamedSource"], record != null)
+                    && ReadOnlyPaths(fixture).Contains(source) == (record != null),
+                "The rename is left for review: " + LoggedMoves(fixture)
+            );
+            if (state == "bare")
+            {
+                ((Dictionary<string, object>)map[source]["shareMoveReview"]).Remove("recordsNamedSource");
+                InvokePrivate(fixture.Storage, "WriteLocalEvidenceMap", fixture.SystemId, map);
+            }
+            FileStream locked = null;
+            try
+            {
+                OtherOperator(
+                    fixture,
+                    parent,
+                    elsewhere =>
+                    {
+                        Rename(elsewhere, source, OrganizeName("FoundA"));
+                        if (record != null)
+                            PointArtifact(record, target);
+                        else
+                            record = AddRecord(elsewhere, target, null);
+                        Publish(elsewhere);
+                        Assert(
+                            ReadOnlyPaths(elsewhere).Contains(target)
+                                && !File.Exists(SharePath(elsewhere, source))
+                                && File.ReadAllBytes(SharePath(elsewhere, target)).SequenceEqual(bytes),
+                            "The other operator does the rename: " + LoggedMoves(elsewhere)
+                        );
+                        if (state == "locked")
+                            locked = Lock(elsewhere, target);
+                    }
+                );
+            }
+            finally
+            {
+                if (locked != null)
+                    locked.Dispose();
+            }
+            if (state == "locked")
+            {
+                Assert(
+                    ReviewOf(fixture, source) != null,
+                    "A review whose new name holds a file that cannot be read stays: "
+                        + Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId))
+                );
+                Publish(fixture);
+                Assert(
+                    ReviewOf(fixture, source) != null && ReadOnlyPaths(fixture).Contains(target),
+                    "A Commit made while that review stays keeps the record at the new name: "
+                        + String.Join(", ", ReadOnlyPaths(fixture))
+                );
+                fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+            }
+            Assert(
+                ReviewItems(fixture).Length == 0,
+                "Opening the system drops the review of a move that another operator did ("
+                    + state
+                    + "): "
+                    + Json.Serialize(ReviewItems(fixture))
+            );
+            Dictionary<string, object> result = Publish(fixture);
+            string[] published = ReadOnlyPaths(fixture);
+            Assert(
+                published.Count(path => path == target) == 1
+                    && !published.Contains(source)
+                    && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(bytes)
+                    && Logged(fixture, "COMMIT FILE MOVE ALREADY DONE") == 1
+                    && ReviewItems(fixture).Length == 0
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
+                "The next Commit keeps the record with the file, and one line says that the move was done ("
+                    + state
+                    + "): "
+                    + MoveLines(result)
+                    + " | "
+                    + LoggedMoves(fixture)
+                    + " | "
+                    + String.Join(", ", published)
+            );
+        }
+    }
+
+    // A rename of a recorded file is left for review here because the file was locked. Another operator puts another
+    // file at the new name and records that one with no hash instead of this file, which stays where it is. Opening the
+    // system does not take that record for this move: the review stays, and no line says that the move was done.
+    private static void RunShareMoveSettleReviewOfOtherFile(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "sms-rev-other");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Recorded");
+            string source = OrganizeCyber + OrganizeName("Found"),
+                target = OrganizeCyber + OrganizeName("FoundA");
+            byte[] bytes = AddSharedFile(fixture, source, "found, its rename left for review"),
+                other = null;
+            Dictionary<string, object> record = AddRecord(fixture, source, null);
+            Publish(fixture);
+            Rename(fixture, source, OrganizeName("FoundA"));
+            PointArtifact(record, target);
+            using (Lock(fixture, source))
+                Publish(fixture);
+            OtherOperator(
+                fixture,
+                parent,
+                elsewhere =>
+                {
+                    other = AddSharedFile(elsewhere, target, "another operator's file at the new name");
+                    PointArtifact(record, target);
+                    Publish(elsewhere);
+                }
+            );
+            for (int commit = 0; commit <= 1; commit++)
+            {
+                if (commit == 1)
+                    Publish(fixture);
+                string[] published = ReadOnlyPaths(fixture);
+                Assert(
+                    ReviewOf(fixture, source) != null
+                        && Logged(fixture, "COMMIT FILE MOVE ALREADY DONE") == 0
+                        && published.Count(path => path == target) == 1
+                        && !published.Contains(source)
+                        && File.ReadAllBytes(SharePath(fixture, source)).SequenceEqual(bytes)
+                        && File.ReadAllBytes(SharePath(fixture, target)).SequenceEqual(other),
+                    "A record of another file at the new name does not end the review (Commit "
+                        + commit
+                        + "): "
+                        + LoggedMoves(fixture)
+                        + " | "
+                        + String.Join(", ", published)
+                );
+            }
         }
     }
 }

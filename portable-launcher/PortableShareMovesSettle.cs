@@ -231,22 +231,30 @@ internal sealed partial class PortableStorage
     // True when the file at the new name holds what the move puts there, as Commit tests it (ClassifyShareMove): the
     // bytes a stopped Commit's journal lists for this move to that name, or one of hashes, as the file's own hash or
     // that of the PDF in it. Any other file took the name since, and the move is not done. False also when the file
-    // cannot be read now, or another program has it open: the move is then not settled and waits for the next Commit,
-    // and the system still opens.
+    // cannot be read now, or another program has it open: the move is then not settled and stays as it is, and the
+    // system still opens. destination: the new name of a move left for review, which its entry no longer has; no
+    // journal lists such a move. followed: the old name of one that follows a record, else null. Its file may have
+    // been changed before another operator moved it: with no file at the old name any more, the file at the new name
+    // is taken for it, whatever its bytes.
     private bool HasMovedFileAtNewName(
         string systemId,
         Dictionary<string, object> entry,
         List<Dictionary<string, object>> journal,
-        IEnumerable<string> hashes
+        IEnumerable<string> hashes,
+        string destination = null,
+        string followed = null
     )
     {
         try
         {
-            string destination = MapField(entry, "destination"),
-                path = RecordedPathUnder(Root(systemId), destination);
+            destination = destination ?? MapField(entry, "destination");
+            string root = Root(systemId),
+                path = RecordedPathUnder(root, destination);
             if (path == null || !File.Exists(path))
                 return false;
             string hash = ShareHash(path);
+            if (followed != null && !ShareFileExists(root, SafeRelativePath(root, followed)))
+                return true;
             return journal.Any(move =>
                     MapField(move, "moveId") == MapField(entry, "shareMoveId")
                     && SamePath(MapField(move, "destination"), destination)
@@ -286,6 +294,11 @@ internal sealed partial class PortableStorage
     // that the starting point's records already gave this Document, count as done only while the file at the new name
     // holds the Document (HasMovedFileAtNewName). With any other file there the move stays waiting, and the next
     // Commit decides it as it does without the system being opened (ClassifyShareMove).
+    // A move left for review is done on the records alone only when it follows a record and they give its new name
+    // one of the Document's hashes. A record with no hash may be that of another file that has the name, and a move
+    // no record follows is left for review with such a record still at its new name (ApplyShareMoveReviews): for
+    // these the file at the new name has to hold the Document as well, or, for a move that follows a record, no file
+    // is at the old name any more. Else the review stays, and is looked at again the next time the system is opened.
     // A file that no record named (AppliesWithoutRecord) may be gone from its old name by now, and a record may have
     // been made there since, in the working records or in a Commit request that is sent again. Neither is changed
     // here: the old name is kept (AddShareMoveNames), and the next Commit points that record at the new name, or leaves
@@ -320,6 +333,11 @@ internal sealed partial class PortableStorage
                 destination = waiting ? MapField(entry, "destination") : MapField(review, "intended"),
                 action = waiting ? MapField(entry, "shareMoveAction") : MapField(review, "action");
             string done = destination;
+            // The old name of a review that follows a record. One without the field is taken for one, as Try Again does.
+            string followed =
+                !waiting && (!review.ContainsKey("recordsNamedSource") || MapFlag(review, "recordsNamedSource"))
+                    ? source
+                    : null;
             HashSet<string> identity = ShareMoveIdentity(entry, before, source);
             if (NamesOwnFile(shared, source, identity))
                 continue;
@@ -329,18 +347,19 @@ internal sealed partial class PortableStorage
             // The records alone do not show these moves done: the file at the new name has to hold the Document.
             if (
                 waiting
-                && (
-                    !recorded
-                    || AppliesWithoutRecord(entry)
-                    || before == null
-                    || NamesOwnFile(before, destination, identity)
-                )
+                    ? !recorded
+                        || AppliesWithoutRecord(entry)
+                        || before == null
+                        || NamesOwnFile(before, destination, identity)
+                    : followed == null
+                        || !ArtifactsAt(shared, destination)
+                            .Any(item => identity.Contains(MapField(item, "sha256") ?? ""))
             )
             {
                 stopped = stopped ?? MovesOfStoppedCommit(LocalWorkspaceRoot(systemId));
                 if (
                     recorded
-                        ? !HasMovedFileAtNewName(systemId, entry, stopped, identity)
+                        ? !HasMovedFileAtNewName(systemId, entry, stopped, identity, destination, followed)
                         : !IsFinishedByStoppedCommit(systemId, entry, stopped)
                 )
                     continue;

@@ -7,6 +7,13 @@ using System.Text.RegularExpressions;
 // Commit's move copies (step 5) and review items (step 6), planned in PortableShareMovesCommit.cs: the journal with
 // every final name, each copy verified by hash before the records file, and a move that cannot be done turned back to
 // P in the records and the map. Old copies are removed after the records file (PortableShareMovesRetire.cs).
+//
+// A known limit of step 6, for a move that Commit applies with no record. A Commit of this computer wrote a record
+// at the new name and stopped, the file there was replaced by hand, and the system was opened. The next Commit leaves
+// the move for review and takes that record back to the old name, because the journal lists the move as done. When it
+// stops too, after its own journal and before the records file, that list is gone: the Commit after it leaves the
+// record at the new name, with the file that is there now, and a review line kept before that stop may still say that
+// the records keep the old name. No file is changed or removed; the operator can point the record back again.
 internal sealed partial class PortableStorage
 {
     private static bool IsPerFileShareError(Exception error)

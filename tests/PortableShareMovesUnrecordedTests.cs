@@ -81,14 +81,25 @@ internal static partial class PortableStorageTests
         RunShareMoveUnrecordedSecondOperator(parent);
         foreach (bool second in new[] { false, true })
             RunShareMoveUnrecordedFileAtNewName(parent, second);
-        RunShareMoveUnrecordedOwnCopyChained(parent);
+        foreach (bool pinned in new[] { false, true })
+            RunShareMoveUnrecordedOwnCopyChained(parent, pinned);
         foreach (string kind in new[] { "rename", "organize", "both" })
         foreach (bool stopped in new[] { false, true })
             RunShareMoveUnrecordedDoneElsewhere(parent, kind, stopped);
-        foreach (bool put in new[] { false, true })
+        foreach (string put in new[] { null, "before", "after" })
             RunShareMoveUnrecordedEarlierName(parent, put);
-        foreach (string again in new[] { null, "publication-prepared", "move-names-kept" })
-            RunShareMoveUnrecordedNameRecordedElsewhere(parent, again);
+        foreach (bool opened in new[] { false, true })
+        foreach (
+            string again in new[]
+            {
+                null,
+                "moves-staging",
+                "publication-prepared",
+                "publication-manifest-committed",
+                "move-names-kept",
+            }
+        )
+            RunShareMoveUnrecordedNameRecordedElsewhere(parent, again, opened);
         foreach (string again in new[] { null, "publication-prepared", "move-names-kept" })
             RunShareMoveUnrecordedReviewKeepsOwnRecord(parent, false, again);
         RunShareMoveUnrecordedReviewKeepsOwnRecord(parent, true, null);
@@ -2125,9 +2136,12 @@ internal static partial class PortableStorageTests
     // The file at the new name is this computer's own copy: its Commit made it and stopped before the records, and the
     // old file is still there. The move can be given another name: the next Commit removes the copy, which its journal
     // lists, and moves the file, which is then at one name.
-    private static void RunShareMoveUnrecordedOwnCopyChained(string parent)
+    // pinned: another program has the copy open during that Commit, so it cannot be removed, and a request still has a
+    // record with no hash at the copy's name. That record follows the file to its final name, at that Commit and at
+    // the next one, and never names the copy that was left.
+    private static void RunShareMoveUnrecordedOwnCopyChained(string parent, bool pinned)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "smu-own-copy");
+        MoveFixture fixture = NewMoveFixture(parent, "smu-own-copy" + (pinned ? "-pin" : ""));
         using (fixture.Storage)
         {
             CommitDocument(fixture, "Recorded");
@@ -2139,7 +2153,11 @@ internal static partial class PortableStorageTests
             string stopped = PublishStoppedAt(fixture, "publication-evidence-verified", true);
             bool copied = File.Exists(SharePath(fixture, organized)) && File.Exists(SharePath(fixture, loose));
             Dictionary<string, object> again = Rename(fixture, organized, OrganizeName("Norm"));
-            Dictionary<string, object> result = Publish(fixture);
+            Dictionary<string, object> result;
+            if (pinned)
+                AddRecord(fixture, organized, null);
+            using (pinned ? Pin(fixture, organized) : null)
+                result = Publish(fixture);
             Assert(
                 stopped != null
                     && stopped.Contains("Synthetic stop")
@@ -2149,15 +2167,34 @@ internal static partial class PortableStorageTests
                     && MoveCount(result, "applied") == 1
                     && MoveCount(result, "reviewed") == 0
                     && File.ReadAllBytes(SharePath(fixture, renamed)).SequenceEqual(bytes)
-                    && SharedCopies(fixture, bytes) == 1
+                    && SharedCopies(fixture, bytes) == (pinned ? 2 : 1)
+                    && File.Exists(SharePath(fixture, organized)) == pinned
                     && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
-                "A move whose copy this computer's stopped Commit made is renamed, and the copy goes: "
+                "A move whose copy this computer's stopped Commit made is renamed, and the copy goes when it can: "
                     + stopped
                     + " | "
                     + Json.Serialize(again)
                     + " | "
                     + MoveLines(result)
             );
+            for (int commit = 1; pinned && commit <= 2; commit++)
+            {
+                if (commit == 2)
+                    result = Publish(fixture);
+                string[] published = ReadOnlyPaths(fixture);
+                Assert(
+                    published.Count(path => path == renamed) == 1
+                        && !published.Contains(organized)
+                        && File.ReadAllBytes(SharePath(fixture, renamed)).SequenceEqual(bytes)
+                        && ReviewItems(fixture).Length == 0,
+                    "A record at the name of the copy that could not be removed follows the file (Commit "
+                        + commit
+                        + "): "
+                        + MoveLines(result)
+                        + " | "
+                        + String.Join(", ", published)
+                );
+            }
         }
     }
 
@@ -2266,13 +2303,16 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // An organize and a rename of a file no record names are chained into one move, and Commit does it. The name
-    // between the two never had the file on the system folder. A record with no hash that a request still has there
-    // follows the file to its final name. Once another file is at that name (put), the record is that file's and
-    // stays with it.
-    private static void RunShareMoveUnrecordedEarlierName(string parent, bool put)
+    // An organize and a rename of a file no record names are chained into one move, and Commit does it. A record with
+    // no hash that a request has at the name between the two follows the file to its final name. put: another file is
+    // at the name between: "before", another operator put it there, recorded it with no hash and committed before
+    // the move is committed here; "after", it was put there by hand once the move was committed. A record with no
+    // hash at a name of the chain cannot be told from the moving file's and is taken for it in both: it follows that
+    // file, and the file at the name between is not changed and has no record. The Commit that does the move and the
+    // Commits after it publish that record at the same path.
+    private static void RunShareMoveUnrecordedEarlierName(string parent, string put)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "smu-earlier" + (put ? "-put" : ""));
+        MoveFixture fixture = NewMoveFixture(parent, "smu-earlier" + (put == null ? "" : "-" + put));
         using (fixture.Storage)
         {
             CommitDocument(fixture, "Recorded");
@@ -2283,36 +2323,48 @@ internal static partial class PortableStorageTests
                 other = null;
             Organize(fixture, loose, "DTA Training");
             Rename(fixture, organized, OrganizeName("Norm"));
+            if (put == "before")
+                OtherOperator(
+                    fixture,
+                    parent,
+                    elsewhere =>
+                    {
+                        other = AddSharedFile(elsewhere, organized, "another file at the name between");
+                        AddRecord(elsewhere, organized, null);
+                        Publish(elsewhere);
+                        Assert(
+                            ReadOnlyPaths(elsewhere).Contains(organized),
+                            "The other operator records a file at the name between."
+                        );
+                    }
+                );
             Dictionary<string, object> result = Publish(fixture);
             Assert(
                 MoveCount(result, "applied") == 1
                     && !File.Exists(SharePath(fixture, loose))
-                    && !File.Exists(SharePath(fixture, organized))
+                    && File.Exists(SharePath(fixture, organized)) == (put == "before")
                     && File.ReadAllBytes(SharePath(fixture, renamed)).SequenceEqual(bytes),
                 "Commit does the chained move: " + MoveLines(result)
             );
-            if (put)
+            if (put == "after")
                 other = AddSharedFile(fixture, organized, "another file at the name between");
-            AddRecord(fixture, organized, null);
-            for (int commit = 1; commit <= 2; commit++)
+            if (put != "before")
+                AddRecord(fixture, organized, null);
+            for (int commit = put == "before" ? 0 : 1; commit <= 2; commit++)
             {
-                result = Publish(fixture);
+                if (commit > 0)
+                    result = Publish(fixture);
                 string[] published = ReadOnlyPaths(fixture);
                 Assert(
-                    published.Count(path => path == (put ? organized : renamed)) == 1
-                        && !published.Contains(put ? renamed : organized)
-                        && (!put || File.ReadAllBytes(SharePath(fixture, organized)).SequenceEqual(other))
+                    published.Count(path => path == renamed) == 1
+                        && !published.Contains(organized)
+                        && (other == null || File.ReadAllBytes(SharePath(fixture, organized)).SequenceEqual(other))
                         && File.ReadAllBytes(SharePath(fixture, renamed)).SequenceEqual(bytes)
                         && ReviewItems(fixture).Length == 0
                         && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
-                    (
-                        put
-                            ? "A record of another file put at a name the move had before stays with that file"
-                            : "A record that a request still has at a name the move had before follows the file"
-                    )
-                        + " (Commit "
-                        + commit
-                        + "): "
+                    "A record with no hash at a name the move had before follows the file"
+                        + (put == null ? "" : ", also with another file at that name (" + put + ")")
+                        + (commit == 0 ? " (the Commit that does the move): " : " (Commit " + commit + " after it): ")
                         + MoveLines(result)
                         + " | "
                         + String.Join(", ", published)
@@ -2325,12 +2377,15 @@ internal static partial class PortableStorageTests
     // it there with no hash and commits. This computer's move is left for review, and the other operator's record
     // stays with their file: it is not pointed at this computer's file, the review line does not say that the
     // records keep that file, and Keep Where It Is changes nothing either. again: where the Commit that leaves the
-    // move for review stops; the same request sent again finishes it and decides the same.
-    private static void RunShareMoveUnrecordedNameRecordedElsewhere(string parent, string again)
+    // move for review stops; the same request sent again finishes it and decides the same. opened: the system is
+    // opened after the Commit that leaves the move for review, or after it stopped, instead of sending it again.
+    // The review stays: the file at the new name is not this computer's, so that record does not show the move done.
+    // After a stop before the review was written, the move still waits and is not taken for done either.
+    private static void RunShareMoveUnrecordedNameRecordedElsewhere(string parent, string again, bool opened)
     {
         MoveFixture fixture = NewMoveFixture(
             parent,
-            "smu-rec-else" + (again == null ? "" : "-" + again.Split('-').Last())
+            "smu-rec-else" + (again == null ? "" : "-" + again.Split('-').Last()) + (opened ? "-o" : "")
         );
         using (fixture.Storage)
         {
@@ -2364,10 +2419,22 @@ internal static partial class PortableStorageTests
                 }
             );
             string failure = again == null ? null : PublishStoppedAt(fixture, again);
-            if (again != null)
+            if (again != null && !opened)
                 fixture.Revision--;
             for (int commit = 1; commit <= 3; commit++)
             {
+                if (opened && commit == (again == null ? 2 : 1))
+                {
+                    fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+                    var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+                    Assert(
+                        again == "moves-staging"
+                            ? map.ContainsKey(target) && (string)map[target]["shareSource"] == loose
+                            : ReviewOf(fixture, loose) != null && !map.ContainsKey(target),
+                        "Opening the system keeps a review whose new name holds another operator's file: "
+                            + Json.Serialize(map)
+                    );
+                }
                 Dictionary<string, object> kept = commit < 3 ? null : PostReview(fixture, "dismiss", loose, loose);
                 Dictionary<string, object> result = Publish(fixture);
                 string[] published = ReadOnlyPaths(fixture);
@@ -2376,6 +2443,7 @@ internal static partial class PortableStorageTests
                         && (again == null || (failure != null && failure.Contains("Synthetic stop")))
                         && Logged(fixture, "COMMIT FILE MOVE REVIEW") == 1
                         && Logged(fixture, line + "; line ") == 1
+                        && Logged(fixture, "COMMIT FILE MOVE ALREADY DONE") == 0
                         && (kept == null || !kept.ContainsKey("from"))
                         && published.Count(path => path == target) == 1
                         && !published.Contains(loose)
@@ -2384,7 +2452,12 @@ internal static partial class PortableStorageTests
                         && (ReviewOf(fixture, loose) != null) == (commit < 3),
                     "A record that another operator committed at the new name stays with their file (Commit "
                         + commit
-                        + (again == null ? "" : ", sent again after a stop at " + again)
+                        + (
+                            again == null
+                                ? ""
+                                : (opened ? ", after a stop at " : ", sent again after a stop at ") + again
+                        )
+                        + (opened ? ", the system opened after the review" : "")
                         + "): "
                         + LoggedMoves(fixture)
                         + " | "
