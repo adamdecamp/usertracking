@@ -40,6 +40,17 @@ internal static partial class PortableStorageTests
         foreach (string stop in new[] { null, "publication-prepared", "move-names-kept", "move-retire-map-written" })
             RunShareMoveNameUsedByReviewed(parent, stop);
         RunShareMoveNameUsedByReviewed(parent, "publication-local-finalize");
+        foreach (string stop in new[] { null, "move-retire-map-written", "publication-local-finalize" })
+        foreach (bool recorded in new[] { false, true })
+            RunShareMoveNameOfOlderReview(parent, stop, recorded);
+        foreach (string stop in new[] { "publication-prepared", "publication-local-finalize" })
+        foreach (string then in new[] { "renamed", "archived", "removed" })
+        foreach (bool recorded in new[] { false, true })
+            RunShareMoveNameOfNewerReview(parent, stop, then, recorded);
+        foreach (
+            string stop in new[] { "publication-prepared", "move-retire-map-written", "publication-local-finalize" }
+        )
+            RunShareMoveTwoKeptNames(parent, stop);
         foreach (bool organized in new[] { false, true })
             RunShareMoveUndoAtRecordedName(parent, organized);
         RunShareMoveUndoTakenName(parent);
@@ -323,6 +334,207 @@ internal static partial class PortableStorageTests
                     "The record of a file whose move is left for review goes back with it ("
                         + stop
                         + ", Commit "
+                        + commit
+                        + "): "
+                        + failure
+                        + " | "
+                        + LoggedMoves(fixture)
+                        + " | "
+                        + String.Join(", ", published)
+                );
+            }
+        }
+    }
+
+    // The rename of a file to Bb was left for review long ago. Another file, recorded with no hash, is renamed to Bb and
+    // then to Cc, and the page saved its record at Bb only. The Commit points that record at Cc, and so does the same
+    // request sent again, after that Commit stopped (stop) or finished: the older review does not take the record.
+    // recorded: the file left for review has a record with no hash as well.
+    private static void RunShareMoveNameOfOlderReview(string parent, string stop, bool recorded)
+    {
+        MoveFixture fixture = NewMoveFixture(
+            parent,
+            "smo-older-review" + (stop == null ? "" : "-" + stop.Split('-').Last()) + (recorded ? "-r" : "")
+        );
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Aa");
+            string first = OrganizeCyber + OrganizeName("First"),
+                second = OrganizeCyber + OrganizeName("Xx"),
+                between = OrganizeCyber + OrganizeName("Bb"),
+                last = OrganizeCyber + OrganizeName("Cc");
+            byte[] one = AddSharedFile(fixture, first, "the file renamed twice"),
+                two = AddSharedFile(fixture, second, "the file left for review");
+            Dictionary<string, object> record = AddRecord(fixture, first, null),
+                reviewed = recorded ? AddRecord(fixture, second, null) : null;
+            Publish(fixture);
+            Rename(fixture, second, OrganizeName("Bb"));
+            if (recorded)
+                PointArtifact(reviewed, between);
+            using (Lock(fixture, second))
+                Publish(fixture);
+            if (recorded)
+                PointArtifact(reviewed, second);
+            Rename(fixture, first, OrganizeName("Bb"));
+            PointArtifact(record, between);
+            Rename(fixture, between, OrganizeName("Cc"));
+            string stopped = stop == null ? null : PublishStoppedAt(fixture, stop);
+            if (stop == null)
+                Publish(fixture);
+            else
+                fixture.Revision--;
+            for (int commit = 1; commit <= 2; commit++)
+            {
+                string failure = RefusalMessage(() => Publish(fixture));
+                string[] published = ReadOnlyPaths(fixture);
+                Assert(
+                    (stop == null || (stopped != null && stopped.Contains("Synthetic stop")))
+                        && failure == null
+                        && published.Count(path => path == last) == 1
+                        && published.Count(path => path == second) == (recorded ? 1 : 0)
+                        && !published.Contains(between)
+                        && File.ReadAllBytes(SharePath(fixture, last)).SequenceEqual(one)
+                        && File.ReadAllBytes(SharePath(fixture, second)).SequenceEqual(two)
+                        && ReviewOf(fixture, second) != null,
+                    "An older review does not take the record of a file that had the name since ("
+                        + stop
+                        + (recorded ? ", recorded" : "")
+                        + ", sent again "
+                        + commit
+                        + "): "
+                        + failure
+                        + " | "
+                        + LoggedMoves(fixture)
+                        + " | "
+                        + String.Join(", ", published)
+                );
+            }
+        }
+    }
+
+    // A file was renamed to Bb and then to Cc, and is recorded at Cc. A second file, recorded with no hash, is renamed
+    // to Bb and recorded there, but is locked: its rename is left for review and that Commit stops (stop). Before the
+    // next Commit the first file moves on (then), so it has no record at Cc either. The record at Bb is still the
+    // second file's and goes back to its old name. The first file is moved to Cc by the Commit that stops, or, for a stop
+    // before the records are written, by one before it. recorded: it had a record before it was renamed.
+    private static void RunShareMoveNameOfNewerReview(string parent, string stop, string then, bool recorded)
+    {
+        MoveFixture fixture = NewMoveFixture(
+            parent,
+            "smo-newer-" + then + "-" + stop.Split('-').Last() + (recorded ? "-r" : "")
+        );
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Aa");
+            string first = OrganizeCyber + OrganizeName("First"),
+                second = OrganizeCyber + OrganizeName("Xx"),
+                between = OrganizeCyber + OrganizeName("Bb"),
+                last = OrganizeCyber + OrganizeName("Cc"),
+                now = last;
+            byte[] one = AddSharedFile(fixture, first, "the file that moves on"),
+                two = AddSharedFile(fixture, second, "the locked file");
+            Dictionary<string, object> reviewed = AddRecord(fixture, second, null),
+                record = recorded ? AddRecord(fixture, first, null) : null;
+            Publish(fixture);
+            Rename(fixture, first, OrganizeName("Bb"));
+            Rename(fixture, between, OrganizeName("Cc"));
+            if (recorded)
+                PointArtifact(record, last);
+            else
+                record = AddRecord(fixture, last, null);
+            if (stop == "publication-prepared")
+                Publish(fixture);
+            Rename(fixture, second, OrganizeName("Bb"));
+            PointArtifact(reviewed, between);
+            string stopped;
+            using (Lock(fixture, second))
+                stopped = PublishStoppedAt(fixture, stop);
+            fixture.Revision--;
+            if (then == "renamed")
+            {
+                now = OrganizeCyber + OrganizeName("Dd");
+                Rename(fixture, last, OrganizeName("Dd"));
+            }
+            if (then == "archived")
+                now = (string)Decode(fixture.Storage.ArchiveEvidence(fixture.SystemId, last))["archived"];
+            if (then == "removed")
+                fixture.Artifacts.Remove(record);
+            else
+                PointArtifact(record, now);
+            string failure = RefusalMessage(() => Publish(fixture));
+            string[] published = ReadOnlyPaths(fixture);
+            Assert(
+                stopped != null
+                    && stopped.Contains("Synthetic stop")
+                    && failure == null
+                    && published.Count(path => path == second) == 1
+                    && !published.Contains(between)
+                    && published.Count(path => path == now) == (then == "removed" ? 0 : 1)
+                    && File.ReadAllBytes(SharePath(fixture, now)).SequenceEqual(one)
+                    && File.ReadAllBytes(SharePath(fixture, second)).SequenceEqual(two)
+                    && ReviewItems(fixture).Length == 1
+                    && ReviewOf(fixture, second) != null,
+                "The record of a file left for review goes back with it when the file that gave the name up moved on ("
+                    + stop
+                    + ", "
+                    + then
+                    + (recorded ? ", recorded" : "")
+                    + "): "
+                    + failure
+                    + " | "
+                    + LoggedMoves(fixture)
+                    + " | "
+                    + String.Join(", ", published)
+            );
+        }
+    }
+
+    // A file is renamed to Bb, to Dd and to Cc, and the page saved its record at Dd only. A second file, recorded with no
+    // hash, is renamed to Bb and recorded there, but is locked. The Commit stops, and the same request is sent again
+    // twice: each time the first record goes to Cc and the second one back to its old name.
+    private static void RunShareMoveTwoKeptNames(string parent, string stop)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smo-two-kept-" + stop.Split('-').Last());
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Aa");
+            string first = OrganizeCyber + OrganizeName("First"),
+                second = OrganizeCyber + OrganizeName("Xx"),
+                between = OrganizeCyber + OrganizeName("Bb"),
+                later = OrganizeCyber + OrganizeName("Dd"),
+                last = OrganizeCyber + OrganizeName("Cc");
+            byte[] one = AddSharedFile(fixture, first, "the file renamed three times"),
+                two = AddSharedFile(fixture, second, "the locked file");
+            Dictionary<string, object> record = AddRecord(fixture, first, null),
+                reviewed = AddRecord(fixture, second, null);
+            Publish(fixture);
+            Rename(fixture, first, OrganizeName("Bb"));
+            Rename(fixture, between, OrganizeName("Dd"));
+            PointArtifact(record, later);
+            Rename(fixture, later, OrganizeName("Cc"));
+            Rename(fixture, second, OrganizeName("Bb"));
+            PointArtifact(reviewed, between);
+            string stopped;
+            using (Lock(fixture, second))
+                stopped = PublishStoppedAt(fixture, stop);
+            fixture.Revision--;
+            for (int commit = 1; commit <= 2; commit++)
+            {
+                string failure = RefusalMessage(() => Publish(fixture));
+                string[] published = ReadOnlyPaths(fixture);
+                Assert(
+                    stopped != null
+                        && stopped.Contains("Synthetic stop")
+                        && failure == null
+                        && published.Count(path => path == last) == 1
+                        && published.Count(path => path == second) == 1
+                        && !published.Contains(between)
+                        && !published.Contains(later)
+                        && File.ReadAllBytes(SharePath(fixture, last)).SequenceEqual(one)
+                        && File.ReadAllBytes(SharePath(fixture, second)).SequenceEqual(two),
+                    "Two kept names of one file do not take the record of a file left for review ("
+                        + stop
+                        + ", sent again "
                         + commit
                         + "): "
                         + failure

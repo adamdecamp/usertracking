@@ -202,7 +202,13 @@ internal sealed partial class PortableStorage
             {
                 if (
                     !NamesOwnFile(database, name.From, identity)
-                    || IsNameClaimed(records, database, name.From, identity, null)
+                    || IsNameClaimed(
+                        records,
+                        database,
+                        name.From,
+                        identity,
+                        IsOlderThanMove(plan, records, database, name, identity) ? "" : null
+                    )
                     || (
                         plan.Committed == null
                             ? !ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, name.To))

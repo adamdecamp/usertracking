@@ -23,7 +23,7 @@ internal sealed partial class PortableStorage
     // reviewedAt: for the new name of a move left for review, when that was. A waiting move that was last changed before
     // then had given the name up to it, and a request that still has the name has it for the reviewed file. For any other
     // name (null), a move left for review that was to get it claims it: its own records go back first
-    // (KeepReviewedRecordsAtSource).
+    // (KeepReviewedRecordsAtSource). Empty: it does not, as the record there is the moved Document's (IsOlderThanMove).
     private static bool IsNameClaimed(
         Dictionary<string, Dictionary<string, object>> records,
         Dictionary<string, object> database,
@@ -47,6 +47,33 @@ internal sealed partial class PortableStorage
             .ToArray();
         return owners.Any(entry => ShareMoveIdentity(entry, null, null).Overlaps(identity))
             || (owners.Length > 0 && ArtifactsAt(database, path).Any(GivesNoHash));
+    }
+
+    // For a kept name that a move left for review was to get as well: true when a record the request has there is the
+    // moved Document's, as the request is older than its move. The records in the system folder then have it at its new
+    // name and the request does not, nor at the name a waiting move takes it to from there. A file left for review
+    // that lost the record it had at its own name in the same way has it at the kept name, so that one comes first.
+    private static bool IsOlderThanMove(
+        ShareMovePlan plan,
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> database,
+        ShareMoveName name,
+        HashSet<string> identity
+    )
+    {
+        Dictionary<string, object> written = plan.Published == null ? plan.Committed : plan.Published.Value;
+        Func<string, HashSet<string>, bool> lost = (path, own) =>
+            written != null && NamesOwnFile(written, path, own) && !NamesOwnFile(database, path, own);
+        return lost(name.To, identity)
+            && !records.Values.Any(entry =>
+                HasPendingShareMove(entry)
+                && SamePath(MapField(entry, "shareSource"), name.To)
+                && NamesOwnFile(database, MapField(entry, "destination"), identity)
+            )
+            && !records.Any(pair =>
+                WasToGet(pair.Value, name.From)
+                && lost(pair.Key, ShareMoveIdentity(pair.Value, plan.Committed, pair.Key))
+            );
     }
 
     // Both times are UTC in the round-trip format, which sorts as text.
