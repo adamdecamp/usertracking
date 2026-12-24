@@ -57,6 +57,9 @@ internal sealed partial class PortableStorage
         // The last committed records, or null when they cannot be read (ShareMoveIdentity).
         public Dictionary<string, object> Committed;
 
+        // The records in the system folder when they changed since the starting point, else null (PublishedRecords).
+        public Lazy<Dictionary<string, object>> Published;
+
         // The moves an earlier Commit of this computer did before it stopped (CommittedMoveMarkers).
         public HashSet<string> DoneEarlier = new HashSet<string>();
 
@@ -169,7 +172,12 @@ internal sealed partial class PortableStorage
         PublicationHashCache hashCache
     )
     {
-        var plan = new ShareMovePlan { SystemId = systemId, Names = ReadShareMoveNames(workspaceRoot) };
+        var plan = new ShareMovePlan
+        {
+            SystemId = systemId,
+            Names = ReadShareMoveNames(workspaceRoot),
+            Published = baseCurrent ? null : PublishedRecords(systemId),
+        };
         List<Dictionary<string, object>> previous = PreviousJournalMoves(workspaceRoot);
         string committedHash;
         if (
@@ -181,7 +189,7 @@ internal sealed partial class PortableStorage
         )
             plan.Committed = null;
         FollowShareMoveNames(plan, sharedRoot, records, database, renamed);
-        KeepReviewedRecordsAtSource(sharedRoot, records, database, renamed, plan.Committed);
+        KeepReviewedRecordsAtSource(plan, sharedRoot, records, database, renamed);
         List<Dictionary<string, object>> entries = records.Values.Where(HasPendingShareMove).ToList();
         if (entries.Count == 0 && previous.Count == 0)
             return plan;
@@ -203,18 +211,27 @@ internal sealed partial class PortableStorage
             };
             // 3a. The records about to be published are the truth; the ledger never moves a file they name at P.
             // A request built before the queue (or before an archive took a free _N) may name an old name of this
-            // Document; only this Document's own artifacts follow (PortableShareMovesRecords.cs).
+            // Document; only this Document's own artifacts follow (PortableShareMovesRecords.cs), not those of another
+            // Document that has the name by now (RecordsHeldAt).
             bool sourceNamed = named.Contains(item.Source),
                 destinationNamed = named.Contains(item.Destination);
             HashSet<string> identity = ShareMoveIdentity(entry, plan.Committed, item.Source);
+            string reserved = MapField(entry, "shareMoveReservedFrom");
             if (!sourceNamed && !destinationNamed)
                 foreach (
                     string alias in Aliases(entry)
-                        .Concat(new[] { MapField(entry, "shareMoveReservedFrom") })
+                        .Concat(new[] { reserved })
                         .Where(alias => alias != null && named.Contains(alias))
                         .ToArray()
                 )
-                    destinationNamed |= RetargetRecordPaths(database, alias, item.Destination, renamed, identity);
+                    destinationNamed |= RetargetRecordPaths(
+                        database,
+                        alias,
+                        item.Destination,
+                        renamed,
+                        identity,
+                        RecordsHeldAt(records, plan.Committed, alias, SamePath(alias, reserved))
+                    );
             // A move that a stopped Commit did after it wrote its records (DoneEarlier) has its file at Q, and P may be
             // gone: a record at P does not cancel it or turn it back. This Document's records follow the file to Q;
             // a record of another Document or of another file at P stays, and P is then left in place for it.
@@ -326,7 +343,7 @@ internal sealed partial class PortableStorage
                 return;
             if (item.Action != "archive")
             {
-                item.Reason = "name taken on the system folder";
+                item.Reason = ShareMoveNameTakenReason;
                 return;
             }
             // The name is free now, or it holds the copy a stopped Commit made under it: either way, look again.

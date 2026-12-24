@@ -268,7 +268,8 @@ internal sealed partial class PortableStorage
     }
 
     // The new name of a move chained onto a waiting one: taken by local knowledge, or, for a move that Commit applies
-    // with no record, on the system folder.
+    // with no record, on the system folder. A name the move had before is not taken by its own records
+    // (IsOwnEarlierName); it is then looked up on the system folder for every move.
     private bool IsTakenForWaitingMove(
         string systemId,
         Dictionary<string, Dictionary<string, object>> records,
@@ -277,9 +278,11 @@ internal sealed partial class PortableStorage
     )
     {
         long length;
-        return IsOccupiedLocally(systemId, canonical, LocallyOccupiedPaths(systemId, records))
+        bool occupied = IsOccupiedLocally(systemId, canonical, LocallyOccupiedPaths(systemId, records)),
+            own = occupied && IsOwnEarlierName(systemId, records, entry, canonical);
+        return (occupied && !own)
             || (
-                AppliesWithoutRecord(entry)
+                (own || AppliesWithoutRecord(entry))
                 && IsTakenOnSystemFolder(
                     systemId,
                     canonical,

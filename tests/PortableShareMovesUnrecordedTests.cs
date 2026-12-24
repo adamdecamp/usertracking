@@ -87,7 +87,8 @@ internal static partial class PortableStorageTests
         foreach (bool stopped in new[] { false, true })
             RunShareMoveUnrecordedDoneElsewhere(parent, kind, stopped);
         foreach (string put in new[] { null, "before", "after" })
-            RunShareMoveUnrecordedEarlierName(parent, put);
+            RunShareMoveUnrecordedEarlierName(parent, put, null);
+        RunShareMoveUnrecordedEarlierName(parent, "before", "move-retire-map-written");
         foreach (bool opened in new[] { false, true })
         foreach (
             string again in new[]
@@ -2306,13 +2307,15 @@ internal static partial class PortableStorageTests
     // An organize and a rename of a file no record names are chained into one move, and Commit does it. A record with
     // no hash that a request has at the name between the two follows the file to its final name. put: another file is
     // at the name between: "before", another operator put it there, recorded it with no hash and committed before
-    // the move is committed here; "after", it was put there by hand once the move was committed. A record with no
-    // hash at a name of the chain cannot be told from the moving file's and is taken for it in both: it follows that
-    // file, and the file at the name between is not changed and has no record. The Commit that does the move and the
-    // Commits after it publish that record at the same path.
-    private static void RunShareMoveUnrecordedEarlierName(string parent, string put)
+    // the move is committed here; "after", it was put there by hand once the move was committed. The record is then
+    // that file's and stays with it, in the Commit that does the move and in those after it. stop: the Commit that does
+    // the move stops there, and the same request is sent again.
+    private static void RunShareMoveUnrecordedEarlierName(string parent, string put, string stop)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "smu-earlier" + (put == null ? "" : "-" + put));
+        MoveFixture fixture = NewMoveFixture(
+            parent,
+            "smu-earlier" + (put == null ? "" : "-" + put) + (stop == null ? "" : "-" + stop.Split('-').Last())
+        );
         using (fixture.Storage)
         {
             CommitDocument(fixture, "Recorded");
@@ -2338,9 +2341,9 @@ internal static partial class PortableStorageTests
                         );
                     }
                 );
-            Dictionary<string, object> result = Publish(fixture);
+            Dictionary<string, object> result = PublishAgain(fixture, stop, false);
             Assert(
-                MoveCount(result, "applied") == 1
+                (stop != null || MoveCount(result, "applied") == 1)
                     && !File.Exists(SharePath(fixture, loose))
                     && File.Exists(SharePath(fixture, organized)) == (put == "before")
                     && File.ReadAllBytes(SharePath(fixture, renamed)).SequenceEqual(bytes),
@@ -2356,14 +2359,17 @@ internal static partial class PortableStorageTests
                     result = Publish(fixture);
                 string[] published = ReadOnlyPaths(fixture);
                 Assert(
-                    published.Count(path => path == renamed) == 1
-                        && !published.Contains(organized)
+                    published.Count(path => path == (put == null ? renamed : organized)) == 1
+                        && !published.Contains(put == null ? organized : renamed)
                         && (other == null || File.ReadAllBytes(SharePath(fixture, organized)).SequenceEqual(other))
                         && File.ReadAllBytes(SharePath(fixture, renamed)).SequenceEqual(bytes)
                         && ReviewItems(fixture).Length == 0
                         && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
-                    "A record with no hash at a name the move had before follows the file"
-                        + (put == null ? "" : ", also with another file at that name (" + put + ")")
+                    (
+                        put == null
+                            ? "A record with no hash at a name the move had before follows the file"
+                            : "A record of another file at a name the move had before stays with it (" + put + ")"
+                    )
                         + (commit == 0 ? " (the Commit that does the move): " : " (Commit " + commit + " after it): ")
                         + MoveLines(result)
                         + " | "

@@ -249,7 +249,7 @@ internal sealed partial class PortableStorage
         HashSet<string> identity = ShareMoveIdentity(item.Entry, plan.Committed, item.Source, item.Sha256);
         if (NamedByOtherDocument(database, item.Destination, identity))
         {
-            item.Reason = "name taken on the system folder";
+            item.Reason = ShareMoveNameTakenReason;
             return false;
         }
         var taken = new HashSet<string>(RecordPaths(database), StringComparer.OrdinalIgnoreCase);

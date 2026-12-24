@@ -323,7 +323,7 @@ internal sealed partial class PortableStorage
                     return;
                 if (item.Action != "archive" || attempt > 0)
                 {
-                    item.Reason = "name taken on the system folder";
+                    item.Reason = ShareMoveNameTakenReason;
                     return;
                 }
                 if (
