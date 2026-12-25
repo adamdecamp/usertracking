@@ -28,6 +28,9 @@ internal static partial class PortableStorageTests
         RunShareMoveReworkNamesTaken(parent);
         RunShareMoveReworkReviewed(parent);
         RunShareMoveReworkStopped(parent);
+        foreach (string other in new[] { "rework", "organize", "archive" })
+        foreach (bool saved in new[] { false, true })
+            RunShareMoveReworkOvertaken(parent, other, saved);
         RunShareMoveReworkReservedFolder(parent);
         RunShareMoveReworkLongPath(parent);
     }
@@ -715,6 +718,81 @@ internal static partial class PortableStorageTests
                     stage + ": each file is at one name: " + ShareSnapshot(fixture)
                 );
             }
+        }
+    }
+
+    // Another operator commits first: the same rework, an organize or an archive of the file, which is then not at its old
+    // name any more. The rework that waits here stays with the opening of the system, and Commit decides it from the
+    // files: done already, or missing and left for review. The rework here is of the file or, when the other operator
+    // organized it, of the same organize, and the page saved its records just before (saved) or not at all. The record
+    // the other operator committed keeps its path, and none names a file that is not there.
+    private static void RunShareMoveReworkOvertaken(string parent, string other, bool saved)
+    {
+        // A record changed here and there needs the operator first.
+        if (other == "archive" && saved)
+            return;
+        MoveFixture fixture = NewMoveFixture(parent, "smr-overtaken-" + other + (saved ? "-s" : ""));
+        using (fixture.Storage)
+        {
+            string source = AddSharedPdf(fixture, "Overtaken"),
+                path = source,
+                moved = null;
+            Dictionary<string, object> artifact = RecordFile(fixture, source, SharedSha256(fixture, source));
+            Publish(fixture);
+            if (other == "organize")
+                path = (string)Organize(fixture, source, "DTA Training")["organized"];
+            if (saved)
+            {
+                if (other == "organize")
+                    PointArtifact(artifact, path);
+                else
+                    fixture.Artifacts.Clear();
+                SaveRecords(fixture);
+                // The other operator's records are then the same.
+                fixture.Revision--;
+            }
+            string target = (string)ReworkBatch(fixture, path, false)["reworked"];
+            OtherOperator(
+                fixture,
+                parent,
+                there =>
+                {
+                    if (other == "rework")
+                    {
+                        moved = (string)ReworkBatch(there, source, false)["reworked"];
+                        there.Artifacts.Clear();
+                    }
+                    else
+                    {
+                        moved =
+                            other == "organize"
+                                ? (string)Organize(there, source, "DTA Training")["organized"]
+                                : (string)Decode(there.Storage.ArchiveEvidence(there.SystemId, source))["archived"];
+                        PointArtifact(artifact, moved);
+                    }
+                    Publish(there);
+                }
+            );
+            Dictionary<string, object> result = Publish(fixture);
+            string[] files = Directory
+                .GetFiles(SharePath(fixture, "Organizations"), "*.pdf", SearchOption.AllDirectories)
+                .Select(file => file.Substring(fixture.Shared.Length + 1).Replace('\\', '/'))
+                .ToArray();
+            Assert(
+                files.SequenceEqual(new[] { moved })
+                    && ReadOnlyPaths(fixture).SequenceEqual(other == "rework" ? new string[0] : new[] { moved })
+                    && MoveCount(result, "applied") == (other == "rework" ? 1 : 0)
+                    && (ReviewOf(fixture, source) != null) == (other != "rework")
+                    && target == ReworkMarked("Overtaken"),
+                other
+                    + (saved ? ", saved" : "")
+                    + ": the file is where the other operator left it, and the records say so: "
+                    + String.Join(", ", files)
+                    + " | "
+                    + String.Join(", ", ReadOnlyPaths(fixture))
+                    + " | "
+                    + LoggedMoves(fixture)
+            );
         }
     }
 

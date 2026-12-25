@@ -410,7 +410,7 @@ internal static partial class PortableStorageTests
 
     // Chains in both directions: a relabel of a waiting organize, a rename of a waiting relabel (then asked again from
     // P, then back to P, which cancels), an archive of a waiting rename. An organize or rename of an archived file is
-    // refused, as on the system folder, and Rework still refuses a waiting move.
+    // refused, as on the system folder, and Rework in a Full Rescan run refuses a waiting move.
     private static void RunShareMoveOrganizeChains(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-organize-chain");
@@ -490,7 +490,7 @@ internal static partial class PortableStorageTests
             {
                 RefusalMessage(() => Rename(fixture, cArchived, OrganizeName("ChainC3"))),
                 RefusalMessage(() => fixture.Storage.OrganizeEvidence(fixture.SystemId, cSource, "SAAR")),
-                RefusalMessage(() => fixture.Storage.MoveEvidenceToRework(fixture.SystemId, aTarget)),
+                RefusalMessage(() => fixture.Storage.MoveEvidenceToRework(fixture.SystemId, aTarget, true)),
             };
             map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
             Assert(
@@ -504,7 +504,7 @@ internal static partial class PortableStorageTests
                         == "InvalidDataException: Only active evidence or corrected REWORK-marked evidence can be organized by document type."
                     && refusals[2]
                         == "InvalidDataException: This file moves at the next Commit. Commit first, then change it again.",
-                "A rename back to P cancels; an archived file is not organized or renamed; Rework refuses: "
+                "A rename back to P cancels; an archived file is not organized or renamed; Rework in a run refuses: "
                     + Json.Serialize(cancel)
                     + " "
                     + String.Join(" | ", refusals)

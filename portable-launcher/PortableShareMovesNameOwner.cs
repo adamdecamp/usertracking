@@ -91,8 +91,9 @@ internal sealed partial class PortableStorage
     }
 
     // For a move that waits (PlanShareMoves): the records at name, one it had before, that are not the moving Document's
-    // to take. Those of the entry that has the name now, and one with no hash when the last committed records have one
-    // there: another operator's, as this move was not committed under that name. reserved: name is the planned archive
+    // to take. Those of the entry that has the name now, and those the last committed records have there, by hash or with
+    // none: another operator's, as this move was not committed under that name. That operator may have moved this very
+    // Document to it, which is then there and not where this move starts. reserved: name is the planned archive
     // name the move gave up because another file has it, which those records may give for that file; only an entry's
     // records stay then.
     private static Func<Dictionary<string, object>, bool> RecordsHeldAt(
@@ -108,8 +109,11 @@ internal sealed partial class PortableStorage
             HashSet<string> own = ShareMoveIdentity(owner, null, null);
             return artifact => OwnArtifact(artifact, own);
         }
-        bool recorded = !reserved && committed != null && ArtifactsAt(committed, name).Any(GivesNoHash);
-        return artifact => recorded && GivesNoHash(artifact);
+        string[] recorded =
+            reserved || committed == null
+                ? new string[0]
+                : ArtifactsAt(committed, name).Select(artifact => MapField(artifact, "sha256") ?? "").ToArray();
+        return artifact => recorded.Contains(MapField(artifact, "sha256") ?? "", StringComparer.OrdinalIgnoreCase);
     }
 
     // For a move that was done or is left for review: the Document is at to, and database has a record at from. Which

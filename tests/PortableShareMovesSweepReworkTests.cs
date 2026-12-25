@@ -76,6 +76,16 @@ internal static partial class PortableStorageTests
         }
     }
 
+    // Try Again reads a PDF that no record names once more, so one that was changed is reworked as it is by now.
+    private static void SweepReadAgain(SweepRun run, string path)
+    {
+        SweepDocument document = run.Documents.FirstOrDefault(item => SweepSame(item.Source, path) && !item.Recorded);
+        if (document == null || !document.Damaged || !IsSweepPdf(path) || !File.Exists(SharePath(run.Fixture, path)))
+            return;
+        document.Pdf = SharedSha256(run.Fixture, path);
+        document.Damaged = false;
+    }
+
     private static void SweepRework(SweepRun run, SweepDocument document)
     {
         MoveFixture fixture = run.Fixture;

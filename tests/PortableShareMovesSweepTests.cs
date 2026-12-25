@@ -1039,7 +1039,10 @@ internal static partial class PortableStorageTests
                 path
             );
             if (retry)
+            {
                 run.Retries++;
+                SweepReadAgain(run, path);
+            }
             else
                 run.Dismissed.Add(path);
             if (!answer.ContainsKey("from"))
