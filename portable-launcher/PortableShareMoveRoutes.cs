@@ -152,8 +152,9 @@ internal sealed partial class PortableStorage
         return SafeRelativePath(evidenceRoot, MapField(entry, "shareSource") ?? key);
     }
 
-    // A read of an old name of a committed Document (an alias kept by publication recovery) reads that Document.
-    // Otherwise returns path, the system-folder file the map resolution chose.
+    // A read of an old name of a committed Document (an alias kept by publication recovery or a chained move) reads
+    // that Document, unless another file has the name by now (IsNameOfAnotherFile). Otherwise returns path, the
+    // system-folder file the map resolution chose.
     private string CommittedAliasReadPath(
         string systemId,
         string relative,
@@ -166,7 +167,9 @@ internal sealed partial class PortableStorage
         Dictionary<string, object> entry = records.ContainsKey(wanted)
             ? null
             : records.Values.FirstOrDefault(item =>
-                !Convert.ToBoolean(item["pending"], CultureInfo.InvariantCulture) && HasAlias(item, wanted)
+                !Convert.ToBoolean(item["pending"], CultureInfo.InvariantCulture)
+                && HasAlias(item, wanted)
+                && !IsNameOfAnotherFile(systemId, item, wanted)
             );
         if (entry != null)
             return CommittedEntryReadPath(systemId, entry, records, out evidenceRoot);
@@ -200,7 +203,7 @@ internal sealed partial class PortableStorage
     )
     {
         var records = ReadLocalEvidenceMap(systemId);
-        Dictionary<string, object> entry = FindShareMoveEntry(records, relative);
+        Dictionary<string, object> entry = FindShareMoveEntry(systemId, records, relative);
         if (entry == null)
             return null;
         if (!allowReworkSource && IsOrganizationReworkEvidencePath(MapField(entry, "destination")))
@@ -303,7 +306,7 @@ internal sealed partial class PortableStorage
     private string OrganizeWaitingShareMove(string systemId, string relative, string folder)
     {
         var records = ReadLocalEvidenceMap(systemId);
-        Dictionary<string, object> entry = FindShareMoveEntry(records, relative);
+        Dictionary<string, object> entry = FindShareMoveEntry(systemId, records, relative);
         if (entry == null)
             return null;
         string safeFolder = SafePart(folder, 60),

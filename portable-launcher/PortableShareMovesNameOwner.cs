@@ -326,6 +326,60 @@ internal sealed partial class PortableStorage
         }
     }
 
+    // For an alias of entry, a name its file had or was to get before: true when another file has the name by now, so
+    // that name no longer stands for this one. The records decide first:
+    // - one that gives this Document's hash is its own, unless the last committed records have it there;
+    // - any other record the last committed records have there is another file's, as this Document is not committed
+    //   under that name, and so is one that gives another hash;
+    // - one with no hash that is not committed yet (a Full Rescan run renames at once) is decided as at Commit
+    //   (RecordsOfAnotherFileAt).
+    // With no record there, a file on the system folder that does not hold this Document has the name. False while the
+    // system folder cannot be read.
+    private bool IsNameOfAnotherFile(string systemId, Dictionary<string, object> entry, string name)
+    {
+        string workspace = LocalWorkspaceRoot(systemId),
+            destination = MapField(entry, "destination"),
+            source = MapField(entry, "shareSource") ?? destination,
+            committedHash;
+        Dictionary<string, object> committed,
+            working = null;
+        TryReadLocalWorkspaceBaseDatabase(workspace, out committed, out committedHash);
+        try
+        {
+            working = ReadLocalWorkspaceDatabase(workspace);
+        }
+        catch (Exception)
+        {
+            // Without readable working records the committed ones and the files decide.
+        }
+        HashSet<string> identity = ShareMoveIdentity(entry, committed, source);
+        Func<Dictionary<string, object>, bool> givesOwnHash = database =>
+            database != null
+            && ArtifactsAt(database, name).Any(artifact => identity.Contains(MapField(artifact, "sha256") ?? ""));
+        if (givesOwnHash(working) && !givesOwnHash(committed))
+            return false;
+        if (
+            (committed != null && ArtifactsAt(committed, name).Any())
+            || (working != null && NamedByOtherDocument(working, name, identity))
+        )
+            return true;
+        try
+        {
+            if (working == null || !ArtifactsAt(working, name).Any())
+                return HoldsAnotherFile(Root(systemId), name, source, identity);
+            string own = NamesOwnFile(working, destination, identity) ? destination : source;
+            return RecordsOfAnotherFileAt(Root(systemId), working, committed, null, name, own, identity, false) != null;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     // True when name is one that this waiting move had before and only its own Document still has: the working records may
     // name the file there until the page points them at its new name, or when it could not save them and gives the file
     // its name back. False while anything else has the name: another entry, a local file, or a record that is in the

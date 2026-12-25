@@ -124,11 +124,13 @@ internal sealed partial class PortableStorage
             string name = Relative(root, path).Replace(Path.DirectorySeparatorChar, '/');
             return !SamePath(name, own)
                 && (
-                    FindShareMoveEntry(records, name) != null
-                    || IsLedgerOccupied(records, name)
+                    IsLedgerOccupied(records, name)
                     || records.Values.Any(item =>
-                        item.ContainsKey("shareMoveReview")
-                        && SamePath(MapField(ObjectDictionary(item["shareMoveReview"]), "intended"), name)
+                        (HasPendingShareMove(item) && HasAlias(item, name))
+                        || (
+                            item.ContainsKey("shareMoveReview")
+                            && SamePath(MapField(ObjectDictionary(item["shareMoveReview"]), "intended"), name)
+                        )
                     )
                     || (!File.Exists(path) && occupied.Contains(name))
                 );

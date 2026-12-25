@@ -68,7 +68,7 @@ internal sealed partial class PortableStorage
         // One read of the local evidence map serves both the path lookup and the committed-copy check.
         var records = ReadLocalEvidenceMap(systemId);
         // A file whose move waits for Commit: Q, P and its other old names read the same bytes.
-        Dictionary<string, object> moving = FindShareMoveEntry(records, relative);
+        Dictionary<string, object> moving = FindShareMoveEntry(systemId, records, relative);
         if (moving != null)
             return CommittedEntryReadPath(systemId, moving, records, out evidenceRoot);
         string path = ResolveEvidencePathFromMap(systemId, relative, records, out evidenceRoot);

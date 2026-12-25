@@ -556,7 +556,8 @@ internal static partial class PortableStorageTests
 
     // The REWORK name is taken by a local file, a waiting move, another file on the system folder, and a second file of
     // the same name: each gets the next free number, as on the system folder. A file there with the same bytes is the
-    // one that is reworked. A name the waiting move had before, with another file there now, is refused.
+    // one that is reworked. Another file that no record names is put at a name the waiting move had before: Rework by
+    // that name is for that file, and the waiting move stays.
     private static void RunShareMoveReworkNamesTaken(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "smr-taken");
@@ -592,16 +593,23 @@ internal static partial class PortableStorageTests
                 "A REWORK name that is taken gets the next number: " + Json.Serialize(answers)
             );
             AddSharedPdf(fixture, "a later file", middle);
-            string refused = RefusalMessage(() => fixture.Storage.MoveEvidenceToRework(fixture.SystemId, middle));
-            Assert(refused == ReworkWaitingRefusal, "A name the move had, with another file there now: " + refused);
+            string waiting = Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId)[targets[5]]);
+            Dictionary<string, object> later = ReworkBatch(fixture, middle, false);
+            Assert(
+                IsQueuedRework(later, ReworkMarked("Chain", "_2"))
+                    && Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId)[targets[5]]) == waiting,
+                "A name the move had, with another file there now: " + Json.Serialize(later)
+            );
             Dictionary<string, object> result = Publish(fixture);
             Assert(
-                MoveCount(result, "applied") == targets.Length
+                MoveCount(result, "applied") == targets.Length + 1
                     && MoveCount(result, "reviewed") == 0
                     && targets.All(target => File.Exists(SharePath(fixture, target)))
                     && SharedSha256(fixture, targets[1]) == Sha256(TaggedPdf("rework Second"))
                     && SharedSha256(fixture, ReworkMarked("Shared")) == Sha256(TaggedPdf("rework somebody else's"))
-                    && SharedSha256(fixture, middle) == Sha256(TaggedPdf("rework a later file"))
+                    && SharedSha256(fixture, targets[5]) == Sha256(TaggedPdf("rework Chain"))
+                    && SharedSha256(fixture, ReworkMarked("Chain", "_2")) == Sha256(TaggedPdf("rework a later file"))
+                    && !File.Exists(SharePath(fixture, middle))
                     && !File.Exists(SharePath(fixture, same)),
                 "Commit gives each its name and changes no other file: " + MoveLines(result)
             );

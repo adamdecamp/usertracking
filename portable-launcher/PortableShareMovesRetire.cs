@@ -317,7 +317,8 @@ internal sealed partial class PortableStorage
     // rework is refused, with the review kept, while another file has the new name on the system folder. dismiss keeps
     // the file where it is and, for a move, returns where the records go back to. An answer that names a path gives the
     // Document's hashes (sha256); alsoFrom names a second path the page points the same way. The page points only that
-    // Document's records. path picks an old copy parked in oldCopies.
+    // Document's records. path picks an old copy parked in oldCopies. The move that is queued again keeps the earlier
+    // names of the file that no other file has by now (IsNameOfAnotherFile).
     public string ShareMoveReview(string systemId, string method, byte[] body)
     {
         lock (RootLock(systemId))
@@ -362,6 +363,9 @@ internal sealed partial class PortableStorage
                     holder == entry && ShareMoveActions.Contains(action, StringComparer.Ordinal)
                         ? DismissShareMove(systemId, records, entry, key, fields)
                         : KeepOldCopy(systemId, key, ReviewedPath(holder, key));
+            string[] earlier = Aliases(entry).ToArray();
+            if (retry)
+                SetAliases(entry, earlier.Where(alias => !IsNameOfAnotherFile(systemId, entry, alias)));
             holder.Remove("shareMoveReview");
             SetOldCopies(entry, OldCopyHolders(entry).Skip(1));
             // Try Again queues a move-only entry anew, so one that tracks nothing else goes either way.
@@ -405,6 +409,7 @@ internal sealed partial class PortableStorage
             catch
             {
                 entry["shareMoveReview"] = review;
+                SetAliases(entry, earlier);
                 records[key] = entry;
                 WriteLocalEvidenceMap(systemId, records);
                 throw;

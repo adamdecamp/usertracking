@@ -42,7 +42,7 @@ internal sealed partial class PortableStorage
         string source = (relative ?? "").Replace('\\', '/'),
             root;
         var records = ReadLocalEvidenceMap(systemId);
-        Dictionary<string, object> entry = FindShareMoveEntry(records, source);
+        Dictionary<string, object> entry = FindShareMoveEntry(systemId, records, source);
         if (entry != null)
             return ReworkWaitingShareMove(systemId, records, entry, source);
         try
@@ -153,8 +153,8 @@ internal sealed partial class PortableStorage
         string key = MapField(entry, "destination"),
             shareSource = MapField(entry, "shareSource");
         // The local copy may have a file of its own at any of these names (a new one, which daily Sync lists there),
-        // and the system folder one at a name in between. That file is then the one that was asked for, and the name is
-        // the waiting move's until the next Commit.
+        // and the system folder one at a name in between that is still the waiting file's (IsNameOfAnotherFile). That
+        // file is then the one that was asked for, and the name is the waiting move's until the next Commit.
         string other =
             SamePath(relative, key) || SamePath(relative, shareSource)
                 ? null

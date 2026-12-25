@@ -159,8 +159,10 @@ internal sealed partial class PortableStorage
                 .Any(value => SamePath(Convert.ToString(value, CultureInfo.InvariantCulture), relative));
     }
 
-    // The entry whose move waits for Commit and that relative names: its key Q, its shareSource P or an alias.
-    private static Dictionary<string, object> FindShareMoveEntry(
+    // The entry whose move waits for Commit and that relative names: its key Q, its shareSource P or an alias that no
+    // other file has by now (IsNameOfAnotherFile).
+    private Dictionary<string, object> FindShareMoveEntry(
+        string systemId,
         Dictionary<string, Dictionary<string, object>> records,
         string relative
     )
@@ -170,16 +172,17 @@ internal sealed partial class PortableStorage
         // An entry keyed at relative owns that name: another entry's old name never shadows it.
         if (records.TryGetValue(wanted, out entry))
             return HasPendingShareMove(entry) ? entry : null;
-        return records.Values.FirstOrDefault(item =>
-            HasPendingShareMove(item) && (SamePath(MapField(item, "shareSource"), wanted) || HasAlias(item, wanted))
-        );
+        return records.Values.FirstOrDefault(item => SamePath(MapField(item, "shareSource"), wanted))
+            ?? records.Values.FirstOrDefault(item =>
+                HasPendingShareMove(item) && HasAlias(item, wanted) && !IsNameOfAnotherFile(systemId, item, wanted)
+            );
     }
 
     // Every move route calls this first. It uses the local evidence map only, never ResolveEvidencePath, so a moved
     // file cannot take the local-intake branch for its '<Org> Complete' copy.
     private Dictionary<string, object> TryLedgerEntry(string systemId, string relative)
     {
-        return FindShareMoveEntry(ReadLocalEvidenceMap(systemId), relative);
+        return FindShareMoveEntry(systemId, ReadLocalEvidenceMap(systemId), relative);
     }
 
     // The one helper for every ledger change: queue, idempotent hit, chain (rekey) and cancel (move back to P). Local
@@ -223,7 +226,7 @@ internal sealed partial class PortableStorage
             if (destination != null)
                 destination = LedgerPath(workspace, destination);
             var records = ReadLocalEvidenceMap(systemId);
-            Dictionary<string, object> entry = FindShareMoveEntry(records, source);
+            Dictionary<string, object> entry = FindShareMoveEntry(systemId, records, source);
             if (entry != null)
             {
                 string key = MapField(entry, "destination"),
