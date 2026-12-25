@@ -178,18 +178,20 @@ internal sealed partial class PortableStorage
             );
     }
 
-    // Every move route calls this first. It uses the local evidence map only, never ResolveEvidencePath, so a moved
-    // file cannot take the local-intake branch for its '<Org> Complete' copy.
+    // Every move route calls this first. It uses the local evidence map (and for an alias the records and the file with
+    // that name), never ResolveEvidencePath, so a moved file cannot take the local-intake branch for its
+    // '<Org> Complete' copy.
     private Dictionary<string, object> TryLedgerEntry(string systemId, string relative)
     {
         return FindShareMoveEntry(systemId, ReadLocalEvidenceMap(systemId), relative);
     }
 
     // The one helper for every ledger change: queue, idempotent hit, chain (rekey) and cancel (move back to P). Local
-    // only: it reads and writes the local evidence map and never opens the system folder, except to look for the
-    // file at the new name of a waiting move of a file no record names before that move is chained or cancelled
-    // (RefuseChangeOfMoveInPlace). Returns the file's logical path after the move. destination may be null only for
-    // an idempotent hit. sha256 is the expected hash H when the entry has no publishedSha256.
+    // only: it reads and writes the local evidence map and never opens the system folder, except to look for the file
+    // at the new name of a waiting move of a file no record names before that move is chained or cancelled
+    // (RefuseChangeOfMoveInPlace), and for another file at an alias it is asked for by (IsNameOfAnotherFile). Returns
+    // the file's logical path after the move. destination may be null only for an idempotent hit. sha256 is the
+    // expected hash H when the entry has no publishedSha256.
     private string QueueShareMove(
         string systemId,
         string source,

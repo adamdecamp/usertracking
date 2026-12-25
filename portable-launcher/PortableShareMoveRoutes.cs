@@ -8,7 +8,8 @@ using System.Linq;
 // read the local copy, reads of a moved file, Open File Location, and the Archive and Organize routes for a file
 // whose move waits for Commit (Rename's is in PortableShareMovesOrganize.cs). The name checks never open the system
 // folder, except to look up the new name of a file no record names, and to read a file there that has the size of the
-// file to move (IsTakenOnSystemFolder); queueing reads it only to check a file that nothing has checked yet
+// file to move (IsTakenOnSystemFolder), and to look for another file at an earlier name of a moved file that no record
+// tells apart (IsNameOfAnotherFile); queueing reads it only to check a file that nothing has checked yet
 // (ValidateRenamedSource). Also what share-move-review lists.
 internal sealed partial class PortableStorage
 {
