@@ -4,14 +4,16 @@ using System.IO;
 using System.Linq;
 
 // Rework (local-first PR 9b) when the local copy and the move ledger want one name: a REWORK PDF made in the local copy
-// takes no name that a waiting or reviewed move has, and Rework by a name of a waiting move at which the local copy has
-// a file of its own is refused. Also a PDF over the evidence limit. The other cases are in
+// takes no name that a waiting or reviewed move or a record has, and Rework by a name of a waiting move at which the
+// local copy has a file of its own is refused. Also a PDF over the evidence limit. The other cases are in
 // PortableShareMovesReworkTests.cs, the fixture in PortableShareMovesCommitTests.cs; all names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     private static void RunShareMoveReworkNames(string parent)
     {
         WithoutRetryDelay(() => RunShareMoveReworkLocalNames(parent));
+        RunShareMoveReworkZipAgain(parent);
+        RunShareMoveReworkRecordedName(parent);
         RunShareMoveReworkLocalFile(parent);
         RunShareMoveReworkTooLarge(parent);
     }
@@ -112,6 +114,116 @@ internal static partial class PortableStorageTests
                     + String.Join(", ", recorded)
                     + " | "
                     + MoveLines(result)
+            );
+        }
+    }
+
+    // ZIPs marked REWORK again after the Commit gave the REWORK name of the first PDF free: a daily Sync lists a local
+    // intake ZIP again, as Rework keeps it. The PDF that has a number is used again, also when a file with another PDF
+    // has the number before it, and there is no second copy.
+    private static void RunShareMoveReworkZipAgain(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smr-again");
+        using (fixture.Storage)
+        {
+            string[] tags =  { "Zip", "IntakeZip" },
+                sources = tags.Select(tag => AddSharedPdf(fixture, tag)).ToArray(),
+                seconds =  { sources[0] + ".zip", ReworkRoot + ReworkPdfName(tags[1]) + ".zip" },
+                expected =  { ReworkMarked(tags[0], "_1"), ReworkMarked(tags[1], "_2") };
+            byte[][] good = tags.Select(tag => TaggedPdf("correct " + tag)).ToArray();
+            byte[] another = TaggedPdf("another file");
+            string numbered = ReworkMarked(tags[1], "_1"),
+                between = LocalOrganizationFile(fixture, numbered);
+            CommitDocument(fixture, "Other");
+            File.WriteAllBytes(SharePath(fixture, seconds[0]), EvidenceZip(ReworkPdfName(tags[0]), good[0]));
+            File.WriteAllBytes(
+                LocalOrganizationFile(fixture, seconds[1]),
+                EvidenceZip(ReworkPdfName(tags[1]), good[1])
+            );
+            File.WriteAllBytes(between, another);
+            foreach (string source in sources)
+                ReworkBatch(fixture, source, false);
+            string[] first = seconds
+                .Select(second => (string)ReworkBatch(fixture, second, false)["reworked"])
+                .ToArray();
+            Dictionary<string, object> result = Publish(fixture);
+            string[] again = seconds
+                    .Select(second => (string)ReworkBatch(fixture, second, false)["reworked"])
+                    .ToArray(),
+                local = Directory
+                    .GetFiles(Path.GetDirectoryName(between), "REWORK_*")
+                    .Select(file => ReworkRoot + Path.GetFileName(file))
+                    .ToArray();
+            Assert(
+                MoveCount(result, "applied") == tags.Length
+                    && first.SequenceEqual(expected)
+                    && again.SequenceEqual(expected)
+                    && new HashSet<string>(local).SetEquals(expected.Concat(new[] { numbered }))
+                    && File.ReadAllBytes(between).SequenceEqual(another)
+                    && expected
+                        .Select(
+                            (path, index) =>
+                                fixture.Storage.ReadRelativeFile(fixture.SystemId, path).SequenceEqual(good[index])
+                        )
+                        .All(same => same),
+                "A ZIP marked REWORK again after the Commit makes no second PDF: "
+                    + String.Join(", ", first.Concat(again))
+                    + " | "
+                    + String.Join(", ", local)
+            );
+        }
+    }
+
+    // A record names a REWORK PDF that is only on the system folder, with no waiting move and no local copy: two that
+    // a Commit published and two the page has only saved. A local PDF and a local ZIP of the same name get the next
+    // number, and the recorded name still gives the recorded file.
+    private static void RunShareMoveReworkRecordedName(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smr-named");
+        using (fixture.Storage)
+        {
+            string[] tags =  { "Published", "PublishedZip", "Saved", "SavedZip" },
+                recorded = tags.Select(tag => AddSharedPdf(fixture, tag, ReworkMarked(tag))).ToArray();
+            byte[][] good = tags.Select(tag => TaggedPdf("correct " + tag)).ToArray();
+            CommitDocument(fixture, "Other");
+            for (int index = 0; index < tags.Length; index++)
+            {
+                RecordFile(fixture, recorded[index], SharedSha256(fixture, recorded[index]));
+                if (index == 1)
+                    Publish(fixture);
+            }
+            SaveRecords(fixture);
+            int waiting = LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId));
+            var answers = new List<string>();
+            for (int index = 0; index < tags.Length; index++)
+            {
+                bool zip = tags[index].EndsWith("Zip", StringComparison.Ordinal);
+                string intake = ReworkRoot + ReworkPdfName(tags[index]) + (zip ? ".zip" : "");
+                File.WriteAllBytes(
+                    LocalOrganizationFile(fixture, intake),
+                    zip ? EvidenceZip(ReworkPdfName(tags[index]), good[index]) : good[index]
+                );
+                answers.Add((string)ReworkBatch(fixture, intake, false)["reworked"]);
+            }
+            Assert(
+                waiting == 0
+                    && answers.SequenceEqual(tags.Select(tag => ReworkMarked(tag, "_1")))
+                    && !recorded.Any(path => File.Exists(LocalOrganizationFile(fixture, path)))
+                    && answers
+                        .Select(
+                            (path, index) =>
+                                fixture.Storage.ReadRelativeFile(fixture.SystemId, path).SequenceEqual(good[index])
+                        )
+                        .All(same => same)
+                    && recorded
+                        .Select(
+                            (path, index) =>
+                                fixture
+                                    .Storage.ReadRelativeFile(fixture.SystemId, path)
+                                    .SequenceEqual(TaggedPdf("rework " + tags[index]))
+                        )
+                        .All(same => same),
+                "A PDF reworked in the local copy takes no name that a record has: " + String.Join(", ", answers)
             );
         }
     }

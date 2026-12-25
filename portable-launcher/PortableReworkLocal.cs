@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 // Rework of a ZIP on the system folder in the local copy only (local-first PR 8f; ZIPs no record names since PR 9b).
 // Outside a Full Rescan run it changes nothing on the system folder: the PDF is extracted with the REWORK marker into
@@ -135,8 +136,9 @@ internal sealed partial class PortableStorage
     }
 
     // Where ExtractEvidenceZip puts the PDF: filename, or filename with _1, _2 and so on. A file there with the same
-    // PDF is used again (extracted). With held (LocalNamesHeld) a name it holds is passed over, and a numbered file is
-    // used again as well, so a Rework asked twice makes one PDF.
+    // PDF is used again (extracted). Without held only filename itself is used again. With held (LocalNamesHeld) every
+    // name it holds is passed over, and a numbered file with the same PDF is used again before a free name is taken,
+    // so Rework of one ZIP asked twice makes one PDF, also when a Commit has given a lower name free in between.
     private static string ExtractedPdfPath(
         string directory,
         string filename,
@@ -148,22 +150,49 @@ internal sealed partial class PortableStorage
         string stem = Path.GetFileNameWithoutExtension(filename),
             extension = Path.GetExtension(filename),
             error;
-        for (int index = 0; ; index++)
-        {
-            string path = Path.Combine(
+        Func<int, string> named = index =>
+            Path.Combine(
                 directory,
                 index == 0 ? filename : stem + "_" + index.ToString(CultureInfo.InvariantCulture) + extension
             );
-            if (held != null && held(path))
-                continue;
-            extracted =
+        Func<string, bool> taken = path => held != null && held(path);
+        foreach (int index in held == null ? new[] { 0 } : UsedNumbers(directory, stem, extension))
+        {
+            string path = named(index);
+            if (
                 File.Exists(path)
-                && (index == 0 || held != null)
+                && !taken(path)
                 && TryValidateEvidenceFile(path, out error)
-                && SamePath(pdfSha256, EvidencePdfSha256(path));
-            if (extracted || !File.Exists(path))
+                && SamePath(pdfSha256, EvidencePdfSha256(path))
+            )
+            {
+                extracted = true;
                 return path;
+            }
         }
+        extracted = false;
+        int free = 0;
+        while (File.Exists(named(free)) || taken(named(free)))
+            free++;
+        return named(free);
+    }
+
+    // The numbers of the files in directory that are named stem (0), stem_1, stem_2 and so on, lowest first.
+    private static int[] UsedNumbers(string directory, string stem, string extension)
+    {
+        var numbered = new Regex(
+            "^" + Regex.Escape(stem) + "(?:_([1-9][0-9]{0,8}))?" + Regex.Escape(extension) + "$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
+        );
+        return Directory
+            .EnumerateFiles(directory)
+            .Select(file => numbered.Match(Path.GetFileName(file)))
+            .Where(match => match.Success)
+            .Select(match =>
+                match.Groups[1].Success ? Int32.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) : 0
+            )
+            .OrderBy(number => number)
+            .ToArray();
     }
 }
 
