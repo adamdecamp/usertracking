@@ -369,6 +369,8 @@ internal sealed partial class PortableStorage
             )
                 RetargetRecordPaths(database, item.Destination, item.Source, renamed, identity);
             RevertLedgerEntry(records, item.Entry, item.Action, item.Reason);
+            // A record at a name in between stayed there while another file's record has the new name.
+            SendReviewedRecordsBack(plan, Root(systemId), records, database, renamed, item.Entry, item.Source, true);
             plan.Audit(
                 "move:" + item.Source,
                 ShareMoveReviewLine(

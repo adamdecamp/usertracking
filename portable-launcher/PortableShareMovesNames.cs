@@ -255,68 +255,6 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // A move left for review keeps its records at P. A request built before the review (a resumed Commit, a background
-    // job's saved request) may still name the intended path, or the planned archive name Commit gave up for it
-    // (reservedFrom); those go back to P too, unless that name is the Document's by now (IsNameClaimed) or its file was
-    // moved there outside Commit (MovedToName), or the record is that of another file there (RecordsOfAnotherFileAt).
-    // Records already committed at the intended path stay there (another operator did the move; SettleCommittedMoves).
-    // When the committed records cannot be read, they go back only to a P that is on the system folder.
-    private static void KeepReviewedRecordsAtSource(
-        ShareMovePlan plan,
-        string sharedRoot,
-        Dictionary<string, Dictionary<string, object>> records,
-        Dictionary<string, object> database,
-        Dictionary<string, string> renamed
-    )
-    {
-        Dictionary<string, object> committed = plan.Committed;
-        foreach (KeyValuePair<string, Dictionary<string, object>> pair in records.ToArray())
-        {
-            if (!pair.Value.ContainsKey("shareMoveReview"))
-                continue;
-            Dictionary<string, object> review = ObjectDictionary(pair.Value["shareMoveReview"]);
-            HashSet<string> identity = ShareMoveIdentity(pair.Value, committed, pair.Key);
-            if (!ShareMoveActions.Contains(MapField(review, "action"), StringComparer.Ordinal))
-                continue;
-            foreach (string intended in ReviewedNames(review))
-                if (
-                    !IsNameClaimed(records, database, intended, identity, MapField(review, "atUtc") ?? "")
-                    && NamesOwnFile(database, intended, identity)
-                    && (
-                        committed == null
-                            ? ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, pair.Key))
-                            : !NamesOwnFile(committed, intended, identity)
-                    )
-                    && !MovedToName(sharedRoot, intended, pair.Key, identity)
-                )
-                    RetargetRecordPaths(
-                        database,
-                        intended,
-                        pair.Key,
-                        renamed,
-                        identity,
-                        RecordsOfAnotherFileAt(
-                            sharedRoot,
-                            database,
-                            committed,
-                            plan.Published,
-                            intended,
-                            pair.Key,
-                            identity,
-                            IsTakenName(review, intended)
-                        )
-                    );
-        }
-    }
-
-    // The names a request may give a move left for review: the intended name, then the planned one it replaced.
-    private static string[] ReviewedNames(Dictionary<string, object> review)
-    {
-        return new[] { MapField(review, "intended"), MapField(review, "reservedFrom") }
-            .Where(name => name != null)
-            .ToArray();
-    }
-
     // The records file is written and the ledger fields of this Commit's moves are about to go.
     private void RecordShareMoveNames(string workspaceRoot, ShareMovePlan plan, Dictionary<string, object> database)
     {
@@ -395,7 +333,8 @@ internal sealed partial class PortableStorage
 
     // Keep Where It Is on a move: after a Commit that failed, the page may still name the intended path, or the planned
     // archive name Commit gave up for it. Returns what the page needs to point its records back (from, alsoFrom for the
-    // second name, to and the Document's hashes); Commit does the same for a request that still names either.
+    // second name, to and the Document's hashes); Commit does the same for a request that still names either. A name in
+    // between (NamesInBetween) is treated alike, though the page is told no more than two names.
     private Dictionary<string, object> DismissShareMove(
         string systemId,
         Dictionary<string, Dictionary<string, object>> records,
@@ -410,8 +349,8 @@ internal sealed partial class PortableStorage
         TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out committed, out committedHash);
         HashSet<string> identity = ShareMoveIdentity(entry, committed, key);
         List<ShareMoveName> names = ReadShareMoveNames(workspaceRoot);
-        string[] intended = ReviewedNames(review);
-        foreach (string from in intended)
+        string[] given = ReviewedNames(review).Concat(NamesInBetween(entry, key, review)).ToArray();
+        foreach (string from in given)
         {
             names.RemoveAll(name => SamePath(name.From, from) && name.Identity.Any(identity.Contains));
             names.Add(
@@ -426,7 +365,7 @@ internal sealed partial class PortableStorage
         WriteShareMoveNames(workspaceRoot, names);
         var result = new Dictionary<string, object> { { "dismissed", true }, { "key", key } };
         // The same rule as at Commit. The system folder is read only when a record with no hash has such a name.
-        string[] back = intended
+        string[] back = given
             .Where(from =>
                 !records.ContainsKey(from)
                 && committed != null

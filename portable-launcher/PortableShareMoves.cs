@@ -200,7 +200,8 @@ internal sealed partial class PortableStorage
         return QueueHashedShareMove(systemId, source, destination, action, bucket, sha256, recordsNamedSource, null);
     }
 
-    // stamp: P's size and time when sha256 was read from P itself (HashShareMoveSource), else null.
+    // stamp: P's size and time when sha256 was read from P itself (HashShareMoveSource), else null. earlier: names that
+    // the records may give the file, of the move left for review that Try Again queues.
     private string QueueHashedShareMove(
         string systemId,
         string source,
@@ -209,7 +210,8 @@ internal sealed partial class PortableStorage
         string bucket,
         string sha256,
         bool recordsNamedSource,
-        ShareMoveStamp stamp
+        ShareMoveStamp stamp,
+        IEnumerable<string> earlier = null
     )
     {
         if (!ShareMoveActions.Contains(action ?? "", StringComparer.Ordinal))
@@ -309,7 +311,10 @@ internal sealed partial class PortableStorage
             SetShareMoveAction(committed, action, bucket);
             SetAliases(
                 committed,
-                Aliases(committed).Concat(new[] { source }).Where(alias => !SamePath(alias, destination))
+                Aliases(committed)
+                    .Concat(earlier ?? new string[0])
+                    .Concat(new[] { source })
+                    .Where(alias => !SamePath(alias, destination))
             );
             committed["destination"] = destination;
             records[destination] = committed;

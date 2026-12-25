@@ -5,7 +5,8 @@ using System.Linq;
 
 // Rework (local-first PR 9b) when the local copy and the move ledger want one name: a REWORK PDF made in the local copy
 // takes no name that a waiting or reviewed move or a record has, and Rework by a name of a waiting move at which the
-// local copy has a file of its own is refused. Also a PDF over the evidence limit. The other cases are in
+// local copy has a file of its own is refused. Also a PDF over the evidence limit, a system folder that cannot be read
+// while the new name is looked up, and a name in between of a move left for review. The other cases are in
 // PortableShareMovesReworkTests.cs, the fixture in PortableShareMovesCommitTests.cs; all names and files are synthetic.
 internal static partial class PortableStorageTests
 {
@@ -16,6 +17,9 @@ internal static partial class PortableStorageTests
         RunShareMoveReworkRecordedName(parent);
         RunShareMoveReworkLocalFile(parent);
         RunShareMoveReworkTooLarge(parent);
+        RunShareMoveReworkUnreadable(parent);
+        RunShareMoveReviewedMiddleName(parent);
+        RunShareMoveReviewedMiddleNameOfOther(parent);
     }
 
     // A PDF on the system folder is reworked first and holds its REWORK name in the ledger only; one was left for
@@ -331,6 +335,209 @@ internal static partial class PortableStorageTests
                     && File.Exists(SharePath(fixture, ReworkMarked("Large"))),
                 "A Full Rescan run marks it at once."
             );
+        }
+    }
+
+    // The system folder cannot be read once the new name is looked up there, or the folder of the new name is a junction
+    // by then, for a file with and without a waiting move: Rework ends with that error, and nothing is queued. A file
+    // that is only locked at the name has it, and the next number is used.
+    private static void RunShareMoveReworkUnreadable(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smr-unread");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Other");
+            string waiting = AddSharedPdf(fixture, "Waiting"),
+                loose = AddSharedPdf(fixture, "Loose"),
+                middle = (string)Organize(fixture, waiting, "DTA Training")["organized"],
+                before = Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId));
+            foreach (bool junction in new[] { false, true })
+            foreach (string path in new[] { middle, loose })
+            {
+                int probes = 0;
+                string source = path == middle ? waiting : loose,
+                    refused = null;
+                bool read = path == middle;
+                try
+                {
+                    // The first check of the root after the read of the loose file is that of its new name. Reads work
+                    // again after 50 checks, so a lookup that goes on to the next number ends.
+                    PortableStorage.ReparseTagOverrideForTests = checkedPath =>
+                    {
+                        if (SamePathText(checkedPath, SharePath(fixture, source)))
+                            read = true;
+                        else if (read && SamePathText(checkedPath, fixture.Shared) && ++probes <= 50)
+                        {
+                            if (junction)
+                                return 0xA0000003u;
+                            throw new IOException("The network path was not found.");
+                        }
+                        return null;
+                    };
+                    refused = RefusalMessage(() => fixture.Storage.MoveEvidenceToRework(fixture.SystemId, path));
+                }
+                finally
+                {
+                    PortableStorage.ReparseTagOverrideForTests = null;
+                }
+                Assert(
+                    refused
+                        == (
+                            junction
+                                ? "UnauthorizedAccessException: The requested path crosses a symbolic link or junction and is not allowed."
+                                : "IOException: The network path was not found."
+                        )
+                        && probes <= 5
+                        && Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == before,
+                    path + ": the lookup of the REWORK name ends with the error: " + refused + ", " + probes
+                );
+            }
+            string[] targets = { ReworkMarked("Waiting"), ReworkMarked("Loose") };
+            foreach (string target in targets)
+                File.WriteAllBytes(SharePath(fixture, target), new byte[TaggedPdf("rework Loose").Length]);
+            File.WriteAllBytes(SharePath(fixture, targets[0]), new byte[TaggedPdf("rework Waiting").Length]);
+            using (Lock(fixture, targets[0]))
+            using (Lock(fixture, targets[1]))
+                Assert(
+                    IsQueuedRework(ReworkBatch(fixture, middle, false), ReworkMarked("Waiting", "_1"))
+                        && IsQueuedRework(ReworkBatch(fixture, loose, false), ReworkMarked("Loose", "_1")),
+                    "A locked file at the REWORK name has that name."
+                );
+        }
+    }
+
+    private static bool SamePathText(string left, string right)
+    {
+        return String.Equals(left.TrimEnd('\\'), right.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+    }
+
+    // No record names two files that are organized and then reworked, and another file has each REWORK name: both are left
+    // for review, and one is kept where it is. A file that somebody puts at the name in between, recorded with no hash,
+    // keeps its record, as does its Document while the review waits and after it was answered.
+    private static void RunShareMoveReviewedMiddleNameOfOther(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smr-mid-other");
+        using (fixture.Storage)
+        {
+            CommitDocument(fixture, "Other");
+            string[] sources = new[] { "Waits", "Kept" }.Select(tag => AddSharedPdf(fixture, tag)).ToArray(),
+                middles = sources
+                    .Select(source => (string)Organize(fixture, source, "DTA Training")["organized"])
+                    .ToArray();
+            foreach (string middle in middles)
+                AddSharedPdf(fixture, "somebody else's", (string)ReworkBatch(fixture, middle, false)["reworked"]);
+            Publish(fixture);
+            Assert(
+                sources.All(source => ReviewOf(fixture, source) != null),
+                "Both reworks are left for review: " + LoggedMoves(fixture)
+            );
+            foreach (string middle in middles)
+            {
+                AddSharedPdf(fixture, "put at " + middle, middle);
+                RecordFile(fixture, middle, null);
+            }
+            Dictionary<string, object> answer = PostReview(fixture, "dismiss", sources[1], sources[1]);
+            for (int commit = 0; commit < 2; commit++)
+            {
+                Publish(fixture);
+                Assert(
+                    ReadOnlyPaths(fixture).Skip(1).SequenceEqual(middles)
+                        && middles.All(middle =>
+                            SharedSha256(fixture, middle) == Sha256(TaggedPdf("rework put at " + middle))
+                        )
+                        && sources.All(source => File.Exists(SharePath(fixture, source)))
+                        && ReviewOf(fixture, sources[0]) != null,
+                    "A record of another file at a name in between stays there: "
+                        + String.Join(", ", ReadOnlyPaths(fixture))
+                        + " | "
+                        + Json.Serialize(answer)
+                );
+            }
+        }
+    }
+
+    // A recorded PDF is organized, which the page saved, and then reworked or renamed, which it did not. Another file
+    // takes the last name, so Commit leaves the move for review and stops before it writes the records. The records
+    // still have the name in between, and no file ever had it: sent again, after Keep Where It Is or Try Again, with and
+    // without a hash, each Commit publishes a name where the file is.
+    private static void RunShareMoveReviewedMiddleName(string parent)
+    {
+        string[][] cases =
+        {
+            new[] { "rework", "publication-prepared", "resend", "hash" },
+            new[] { "rename", "publication-evidence-verified", "resend", "none" },
+            new[] { "rework", "publication-evidence-verified", "dismiss", "none" },
+            new[] { "rename", "publication-prepared", "dismiss", "hash" },
+            new[] { "rework", "publication-prepared", "retry", "hash" },
+            new[] { "rename", "publication-prepared", "retry", "none" },
+        };
+        for (int index = 0; index < cases.Length; index++)
+        {
+            string action = cases[index][0],
+                then = cases[index][2],
+                where = String.Join(", ", cases[index]) + ": ";
+            MoveFixture fixture = NewMoveFixture(parent, "smr-mid-" + index);
+            using (fixture.Storage)
+            {
+                string source = AddSharedPdf(fixture, "Mid"),
+                    sha256 = SharedSha256(fixture, source);
+                Dictionary<string, object> artifact = RecordFile(
+                    fixture,
+                    source,
+                    cases[index][3] == "hash" ? sha256 : null
+                );
+                Publish(fixture);
+                string middle = (string)Organize(fixture, source, "DTA Training")["organized"];
+                PointArtifact(artifact, middle);
+                SaveRecords(fixture);
+                string target =
+                    action == "rework"
+                        ? (string)ReworkBatch(fixture, middle, false)["reworked"]
+                        : (string)Rename(fixture, middle, "Renamed_" + ReworkPdfName("Mid"))["renamed"];
+                AddSharedPdf(fixture, "somebody else's", target);
+                string stopped = PublishStoppedAt(fixture, cases[index][1]);
+                Assert(
+                    stopped != null && stopped.Contains("Synthetic stop") && ReviewOf(fixture, source) != null,
+                    where + "the move is left for review and the Commit stops: " + stopped
+                );
+                fixture.Revision--;
+                if (then == "retry")
+                    File.Delete(SharePath(fixture, target));
+                Dictionary<string, object> answer = then == "resend" ? null : PostReview(fixture, then, source, source);
+                bool readable = fixture
+                    .Storage.ReadRelativeFile(fixture.SystemId, then == "dismiss" ? (string)answer["to"] : middle)
+                    .SequenceEqual(TaggedPdf("rework Mid"));
+                for (int commit = 0; commit < 2; commit++)
+                {
+                    string expected = then == "retry" ? target : source;
+                    // The page has the records of the first Commit by the second one.
+                    if (commit > 0)
+                        PointArtifact(artifact, expected);
+                    Publish(fixture);
+                    Assert(
+                        readable
+                            && ReadOnlyPaths(fixture).SequenceEqual(new[] { expected })
+                            && File.Exists(SharePath(fixture, expected))
+                            && SharedSha256(fixture, expected) == sha256
+                            && (then != "dismiss" || (string)answer["alsoFrom"] == middle),
+                        where
+                            + "the record names the file where it is: "
+                            + String.Join(", ", ReadOnlyPaths(fixture))
+                            + " | "
+                            + Json.Serialize(answer)
+                    );
+                }
+                if (then != "resend")
+                    continue;
+                // Another file has the name in between by now, with a record of its own that may give no hash.
+                AddSharedPdf(fixture, "a later file", middle);
+                RecordFile(fixture, middle, cases[index][3] == "hash" ? SharedSha256(fixture, middle) : null);
+                Publish(fixture);
+                Assert(
+                    ReviewOf(fixture, source) != null && ReadOnlyPaths(fixture).SequenceEqual(new[] { source, middle }),
+                    where + "the record of another file keeps the name: " + String.Join(", ", ReadOnlyPaths(fixture))
+                );
+            }
         }
     }
 }

@@ -16,8 +16,9 @@ using System.Linq;
 //
 // The page can stop before it has saved that it dropped the record. The records then name the old path still, and
 // Commit cancels the move; or they give a name the waiting move had, and Commit points them at the new one. Either way
-// they name the file. A file reworked back to the name it has on the system folder has no waiting move any more, so the
-// names the records may still give it are kept for the next Commit (KeepNamesOfCancelledRework).
+// they name the file, also when Commit leaves the move for review (KeepReviewedRecordsAtSource). A file reworked back to
+// the name it has on the system folder has no waiting move any more, so the names the records may still give it are kept
+// for the next Commit (KeepNamesOfCancelledRework).
 //
 // A move left for review is answered in the Recovery Center first. A name of a waiting move at which the local copy has
 // a file of its own is refused, and so is a PDF over the evidence limit, which Commit could not copy. Files outside
@@ -31,6 +32,7 @@ internal sealed partial class PortableStorage
     private const string ReservedFolderReworkRefusal =
         "A record names this file, and its folder under Organizations is not an organization's folder. Mark it REWORK in"
         + " a Full Rescan.";
+    private const int ReworkNumberLimit = 1000;
     private const string ReworkTooLargeRefusal =
         "The file exceeds the 100 MB evidence limit, so a Commit cannot move it. Mark it REWORK in a Full Rescan.";
 
@@ -126,6 +128,7 @@ internal sealed partial class PortableStorage
         }
         HashSet<string> occupied = LocallyOccupiedPaths(systemId, records);
         string destination = FreeReworkPath(
+            systemId,
             source,
             name =>
                 IsOccupiedLocally(systemId, name, occupied)
@@ -180,6 +183,7 @@ internal sealed partial class PortableStorage
             return ReworkAnswer(key, "queued", "alreadyCompleted");
         }
         string destination = FreeReworkPath(
+            systemId,
             key,
             name => !SamePath(name, shareSource) && IsTakenForWaitingMove(systemId, records, entry, name)
         );
@@ -223,14 +227,24 @@ internal sealed partial class PortableStorage
             + extension;
     }
 
-    private static string FreeReworkPath(string source, Func<string, bool> taken)
+    // The first REWORK name that is not taken. A name also counts as taken when the system folder cannot be read
+    // (FileAtNewName), as every name then does, so the folder is looked at again before the next number: Rework ends with
+    // that error, and nothing is queued. Only a file that is there but cannot be read now has the name.
+    private string FreeReworkPath(string systemId, string source, Func<string, bool> taken)
     {
-        for (int index = 0; ; index++)
+        string root = Root(systemId);
+        for (int index = 0; index < ReworkNumberLimit; index++)
         {
             string name = ReworkPath(source, index);
             if (!taken(name))
                 return name;
+            string path = RecordedPathUnder(root, name);
+            if (path != null)
+                ShareFileExists(root, path);
         }
+        throw new InvalidDataException(
+            "Too many files are already named " + Path.GetFileName(ReworkPath(source, 0)) + " with a number."
+        );
     }
 
     // Rework drops the file from the records on purpose, so from here on its move needs none.

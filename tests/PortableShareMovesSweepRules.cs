@@ -19,8 +19,9 @@ using System.Text.RegularExpressions;
 // exception to I1, I2 and I7: its record stays at P, as design section 3 (step 3c) says. A record made at the old name
 // of the released file after the stop (SweepRecordedStyles) is checked as any other; a move it cancels has that one
 // line, and the file is then at its old name only. Only the found- and put- styles make a record that gives no hash,
-// for that file or for the other file put at its old name; a hash that a record gives is always checked. A file
-// that is nobody's here is never listed as an old copy.
+// for that file or for the other file put at its old name; a hash that a record gives is always checked, except that
+// of a PDF changed on the system folder and moved by Try Again, whose record the page saved before (rework-unsaved). A
+// file that is nobody's here is never listed as an old copy.
 internal static partial class PortableStorageTests
 {
     private const string SweepFolder = "Organizations/GOV/GOV DoD Cyber Cert/";
@@ -315,10 +316,11 @@ internal static partial class PortableStorageTests
                             ? put || run.Case.Style.StartsWith("found-", StringComparison.Ordinal)
                             : put && item.Key == "Second"
                     );
+            SweepDocument document = run.Documents.FirstOrDefault(known => known.Name == item.Key);
+            bare |= document != null && document.ReadAgain;
             if (named.ContainsKey(path))
                 throw run.Broken("I1", "two records name " + path + state);
             named[path] = item.Key;
-            SweepDocument document = run.Documents.FirstOrDefault(known => known.Name == item.Key);
             if (document != null && document.Damaged && SweepSame(path, document.Source))
                 continue;
             if (

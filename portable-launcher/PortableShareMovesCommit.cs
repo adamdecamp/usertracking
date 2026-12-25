@@ -217,7 +217,7 @@ internal sealed partial class PortableStorage
                 destinationNamed = named.Contains(item.Destination);
             HashSet<string> identity = ShareMoveIdentity(entry, plan.Committed, item.Source);
             string reserved = MapField(entry, "shareMoveReservedFrom");
-            if (!sourceNamed && !destinationNamed)
+            if (!sourceNamed && !NamesOwnFile(database, item.Destination, identity))
                 foreach (
                     string alias in Aliases(entry)
                         .Concat(new[] { reserved })

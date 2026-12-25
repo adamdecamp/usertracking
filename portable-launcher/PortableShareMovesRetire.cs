@@ -398,7 +398,8 @@ internal sealed partial class PortableStorage
                     MapField(fields, "bucket"),
                     sha256,
                     named,
-                    stamp
+                    stamp,
+                    Aliases(entry)
                 );
             }
             catch
