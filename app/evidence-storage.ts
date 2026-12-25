@@ -88,6 +88,7 @@ import {
   decodeUnarchiveBatchResult,
   directoryEntries,
   evidenceBatchPath,
+  reworkBatchPath,
   type UnarchiveBatchResult
 } from './evidence-storage-helpers';
 import {relabelArtifactsForUserIdentity} from './application/user-information-edit';
@@ -649,9 +650,9 @@ export async function browserPermanentSaarArchiveDirectory(root: FileSystemDirec
 let fullRescanRunOpen = false;
 /**
  * page.tsx opens a Full Rescan run for its scan and for the Clean Up and Apply that follow it. Inside a run the
- * launcher still archives, relabels, organizes and renames a system-folder file at once, and Rework extracts a
- * committed ZIP's PDF onto the system folder, because the run lists the system folder again; outside a run it queues
- * the move for the next Commit, and Rework extracts the PDF in the local copy only.
+ * launcher still archives, relabels, organizes, renames and reworks a system-folder file at once, because the run lists
+ * the system folder again; outside a run it queues the move for the next Commit, and Rework of a ZIP extracts its PDF
+ * in the local copy only.
  */
 export function setFullRescanRun(open: boolean) {
   fullRescanRunOpen = open;
@@ -2109,22 +2110,29 @@ export async function archiveEvidenceBatch(
     signal
   );
 }
+/** queued gets the path of each candidate whose REWORK name on the system folder waits for the next Commit. */
 export async function reworkEvidenceBatch(
   root: StorageRoot,
   candidates: ReworkCandidate[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  queued?: Set<string>
 ): Promise<EvidenceMoveOutcome<string>[]> {
   if (!isPortableRoot(root)) return settleEach(candidates, candidate => moveEvidenceToRework(root, candidate, signal));
-  return evidenceActionBatch(
-    root,
-    candidates.map(candidate => ({
-      action: 'rework',
-      path: candidate.path,
-      ...(fullRescanRunOpen ? {fullRescanRun: true} : {})
-    })),
-    evidenceBatchPath('reworked', 'Evidence rework'),
-    signal
-  );
+  const waiting = new Set<string>(),
+    outcomes = await evidenceActionBatch(
+      root,
+      candidates.map(candidate => ({
+        action: 'rework',
+        path: candidate.path,
+        ...(fullRescanRunOpen ? {fullRescanRun: true} : {})
+      })),
+      reworkBatchPath(waiting),
+      signal
+    );
+  outcomes.forEach((outcome, index) => {
+    if (outcome.ok && waiting.has(outcome.value)) queued?.add(itemAt(candidates, index).path);
+  });
+  return outcomes;
 }
 export async function compressEvidenceBatch(
   root: StorageRoot,

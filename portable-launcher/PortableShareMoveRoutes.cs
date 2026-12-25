@@ -192,12 +192,19 @@ internal sealed partial class PortableStorage
 
     // Archive of a file whose move waits for Commit: an idempotent hit for an archive, else a chain to the archive
     // name worked out from local knowledge. Null when relative names no waiting move.
-    private string ArchiveWaitingShareMove(string systemId, string relative, string requestedFilename)
+    private string ArchiveWaitingShareMove(
+        string systemId,
+        string relative,
+        string requestedFilename,
+        bool allowReworkSource
+    )
     {
         var records = ReadLocalEvidenceMap(systemId);
         Dictionary<string, object> entry = FindShareMoveEntry(records, relative);
         if (entry == null)
             return null;
+        if (!allowReworkSource && IsOrganizationReworkEvidencePath(MapField(entry, "destination")))
+            throw new InvalidDataException(ArchiveManagedRefusal);
         string destination = null,
             bucket = null;
         if (MapField(entry, "shareMoveAction") != "archive")
@@ -344,13 +351,13 @@ internal sealed partial class PortableStorage
         return json.Serialize(result);
     }
 
-    // An organize refuses an invalid file. A rename does not check one, so when the waiting move is a rename of a file
-    // with no recorded hash, its bytes are checked here, with one read of the file where it still is.
+    // An organize refuses an invalid file. A rename or a rework does not check one, so when the waiting move is one of
+    // those, of a file with no recorded hash, its bytes are checked here, with one read of the file where it still is.
     private void ValidateRenamedSource(string systemId, Dictionary<string, object> entry, string canonical)
     {
         if (
             !IsMoveOnlyEntry(entry)
-            || MapField(entry, "shareMoveAction") != "rename"
+            || !new[] { "rename", "rework" }.Contains(MapField(entry, "shareMoveAction"), StringComparer.Ordinal)
             || (MapFlag(entry, "shareMoveRecordsNamedSource") && !entry.ContainsKey(ShareMoveTicksField))
         )
             return;
@@ -369,10 +376,8 @@ internal sealed partial class PortableStorage
     }
 
     // A relabel of a file whose waiting move it cannot chain onto (a restore-saar) refuses a file whose move waits, so
-    // it is never moved on the system folder ahead of the ledger. Rework refuses one too, though since PR 8f it reworks
-    // a committed ZIP in the local copy only: it drops the file from the records, so the waiting move would have no
-    // record left to follow and Commit could only leave it for review, and the Sync listing that offered Rework may
-    // name the old path the records no longer hold. Inside a Full Rescan run Rework still writes the system folder.
+    // it is never moved on the system folder ahead of the ledger. So does Rework inside a Full Rescan run, which still
+    // writes the system folder; outside one it changes the waiting move (ReworkWaitingShareMove).
     private void RefuseWaitingShareMove(string systemId, string relative)
     {
         if (TryLedgerEntry(systemId, relative) != null)

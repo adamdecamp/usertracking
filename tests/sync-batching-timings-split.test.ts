@@ -164,7 +164,7 @@ test('Sync organizes and renames through the batch endpoints', () => {
 
 test('Clean Up, Unarchive, and Session Commit archive files in batches through one allowlisted endpoint', () => {
   for (const helper of [
-    'reworkEvidenceBatch(pendingSync.handle,batch,signal)',
+    'reworkEvidenceBatch(pendingSync.handle,batch,signal,queuedRework)',
     'compressEvidenceBatch(pendingSync.handle,batch,signal)',
     'archiveEvidenceBatch(pendingSync.handle,batch.map(cleanUpArchiveRequest),signal,false,queuedArchives)',
     'unarchiveEvidenceBatch(root,batch.map(item=>item.path))',

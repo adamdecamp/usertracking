@@ -141,9 +141,9 @@ export function portableNormalizeAction(path: string, filename: string, fullResc
 }
 
 /**
- * Rework of one correction file. Outside a Full Rescan run the launcher extracts a committed ZIP's PDF in the local copy
- * only and leaves the system folder unchanged; fullRescanRun asks for the system-folder extraction a Full Rescan run
- * still makes.
+ * Rework of one correction file. Outside a Full Rescan run the launcher leaves the system folder unchanged: it extracts a
+ * ZIP's PDF in the local copy only and queues the REWORK name of a PDF for the next Commit; fullRescanRun asks for the
+ * immediate change a Full Rescan run still makes.
  */
 export function portableReworkAction(path: string, fullRescanRun = false) {
   return `rework?path=${encodeURIComponent(path)}${fullRescanRun ? '&fullRescan=1' : ''}`;

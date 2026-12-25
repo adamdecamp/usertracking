@@ -237,7 +237,7 @@ internal sealed partial class PortableStorage
             };
             if (bucket != null)
                 review["bucket"] = bucket;
-            if (reserved != null && !SamePath(reserved, key))
+            if (reserved != null && action == "archive" && !SamePath(reserved, key))
                 review["reservedFrom"] = reserved;
             entry["shareMoveReview"] = review;
         }
@@ -272,6 +272,9 @@ internal sealed partial class PortableStorage
                 destination = MapField(entry, "destination"),
                 action = MapField(entry, "shareMoveAction");
             if (!before.Contains(source) || after.Contains(source))
+                continue;
+            // A rework needs no record of the file, so Commit decides it from the files alone.
+            if (action == "rework" && AppliesWithoutRecord(entry))
                 continue;
             RetargetRecordPaths(merged, destination, source, renamed, ShareMoveIdentity(entry, baseDatabase, source));
             RevertLedgerEntry(records, entry, action, "changed by another Commit");

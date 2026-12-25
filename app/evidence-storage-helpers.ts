@@ -53,6 +53,16 @@ export function archiveBatchPath(queued?: Set<string>) {
   };
 }
 
+/** Reads a rework batch item's path; that of a PDF whose REWORK name waits for Commit goes into queued. */
+export function reworkBatchPath(queued: Set<string>) {
+  return (value: Record<string, unknown>) => {
+    const context = 'Evidence rework',
+      path = evidenceBatchPath('reworked', context)(value);
+    if (optionalBoolean(value, 'queued', context) && !optionalBoolean(value, 'cancelled', context)) queued.add(path);
+    return path;
+  };
+}
+
 /**
  * Clean Up's archive request. Apply drops a superseded file (a candidate for a user whose recorded filename differs)
  * from that user's artifacts and records no archive name, the same test as Apply's archivedForUser filter.

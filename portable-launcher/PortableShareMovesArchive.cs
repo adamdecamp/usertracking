@@ -14,6 +14,8 @@ using System.Linq;
 internal sealed partial class PortableStorage
 {
     private const string LegacyHashAuditKey = "legacy-hash:";
+    private const string ArchiveManagedRefusal =
+        "Only active evidence files can be moved to an organization Archive folder. Collision cleanup may move a verified REWORK-marked file.";
 
     // Null when the local copy holds the file (a pending Document or a local intake file): the local branch archives it.
     private string QueueCommittedArchive(
@@ -42,9 +44,7 @@ internal sealed partial class PortableStorage
         if (!source.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase))
             return null;
         if (IsOrganizationReworkEvidencePath(source) ? !allowReworkSource : ContainsManagedStorageDirectory(source))
-            throw new InvalidDataException(
-                "Only active evidence files can be moved to an organization Archive folder. Collision cleanup may move a verified REWORK-marked file."
-            );
+            throw new InvalidDataException(ArchiveManagedRefusal);
         var records = ReadLocalEvidenceMap(systemId);
         Dictionary<string, object> entry;
         if (!records.TryGetValue(source, out entry))

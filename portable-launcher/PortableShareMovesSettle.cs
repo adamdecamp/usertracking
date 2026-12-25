@@ -5,7 +5,7 @@ using System.Linq;
 
 // A waiting move that is done already, because a Commit of this computer stopped after it, or another operator made the
 // same move. The records in the system folder show it for a recorded file. They never name a file that no record names
-// (an archive, organize or rename), so for that one the stopped Commit's own journal shows it:
+// (an archive, organize, rename or rework), so for that one the stopped Commit's own journal shows it:
 // - opening the system finishes the entry at its new name (SettleCommittedMoves) when the file there still holds the
 //   bytes that Commit put there, leaves the old copy to the next Commit, and keeps the old name for a record made
 //   there since, which that Commit points at the new name, unless the file at the old name is not the old copy by
@@ -22,7 +22,8 @@ using System.Linq;
 internal sealed partial class PortableStorage
 {
     // A relabel or a restored SAAR belongs to a user's record, so Commit leaves one that no record names for review. It
-    // archives, organizes or renames a file that no record was known to name, with neither name in the records.
+    // archives, organizes or renames a file that no record was known to name, with neither name in the records, and
+    // reworks one, which was dropped from the records on purpose.
     private static bool AppliesWithoutRecord(Dictionary<string, object> entry)
     {
         string action = MapField(entry, "shareMoveAction");

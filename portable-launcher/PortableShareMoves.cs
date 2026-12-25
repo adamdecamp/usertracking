@@ -9,11 +9,19 @@ using System.Linq;
 // the system folder changes. Read routes see the logical state: Q reads the verified local copy, or the system-folder
 // file still at P. Commit applies the moves (PortableShareMovesCommit.cs, PortableShareMovesStage.cs and
 // PortableShareMovesRetire.cs). New moves are queued by the Archive route (PortableShareMovesArchive.cs), the relabel
-// route (PortableShareMovesRelabel.cs), the organize and normalize routes (PortableShareMovesOrganize.cs) and Try
-// Again on a move left for review. A Full Rescan is refused while moves wait.
+// route (PortableShareMovesRelabel.cs), the organize and normalize routes (PortableShareMovesOrganize.cs), the Rework
+// route (PortableShareMovesRework.cs) and Try Again on a move left for review. A Full Rescan is refused while moves wait.
 internal sealed partial class PortableStorage
 {
-    private static readonly string[] ShareMoveActions = { "archive", "relabel", "organize", "rename", "restore-saar" };
+    private static readonly string[] ShareMoveActions =
+    {
+        "archive",
+        "relabel",
+        "organize",
+        "rename",
+        "restore-saar",
+        "rework",
+    };
     private static readonly string[] ShareMoveFields =
     {
         "shareSource",
@@ -70,10 +78,22 @@ internal sealed partial class PortableStorage
     }
 
     // Version 2 while any ledger field is present, so an older launcher refuses the map instead of publishing records
-    // that name Q without moving the file; version 1 otherwise.
+    // that name Q without moving the file; version 3 while a rework waits or is left for review, which a launcher from
+    // before PR 9b does not know; version 1 otherwise.
     private static int LocalEvidenceMapVersion(Dictionary<string, Dictionary<string, object>> records)
     {
+        if (records.Values.Any(IsRework))
+            return 3;
         return records.Values.Any(HasShareLedgerFields) ? 2 : 1;
+    }
+
+    private static bool IsRework(Dictionary<string, object> item)
+    {
+        return MapField(item, "shareMoveAction") == "rework"
+            || (
+                item.ContainsKey("shareMoveReview")
+                && MapField(ObjectDictionary(item["shareMoveReview"]), "action") == "rework"
+            );
     }
 
     private static void CountShareMoves(
@@ -212,6 +232,8 @@ internal sealed partial class PortableStorage
                         throw new InvalidDataException("The file move has no destination.");
                     return key;
                 }
+                if (action == "rework")
+                    SetReworkAction(entry);
                 RefuseMoveOfStoppedCommit(workspace, entry);
                 RefuseChangeOfMoveInPlace(systemId, entry);
                 records.Remove(key);
@@ -298,9 +320,13 @@ internal sealed partial class PortableStorage
     private static void SetShareMoveAction(Dictionary<string, object> entry, string action, string bucket)
     {
         // An organize or rename chained onto a waiting relabel or restore-saar keeps that action: the file still changes
-        // organization or leaves the archive, Commit makes a relabel's organization folders, and the audit names it.
+        // organization or leaves the archive, Commit makes a relabel's organization folders, and the audit names it. One
+        // chained onto a rework keeps that action: the file was dropped from the records on purpose.
         string waiting = MapField(entry, "shareMoveAction");
-        if ((action == "organize" || action == "rename") && (waiting == "relabel" || waiting == "restore-saar"))
+        if (
+            (action == "organize" || action == "rename")
+            && (waiting == "relabel" || waiting == "restore-saar" || waiting == "rework")
+        )
             action = waiting;
         entry["shareMoveAction"] = action;
         entry["shareMoveRequestedUtc"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);

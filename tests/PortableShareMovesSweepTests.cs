@@ -22,8 +22,9 @@ using System.Text.RegularExpressions;
 // whose name starts with that text (archive-user, archive-panel, archive-file and archive-deleted are archives;
 // relabel-user, restore-saar, relabel-matched, relabel-collision and archive-relabel are relabels; organize-sync,
 // organize-normalize and organize-relabel are organizes; rename-sync, relabel-rename and rename-archive are renames;
-// archive-unarchive and unarchive-relabel unarchive the archived file (PortableShareMovesSweepUnarchiveTests.cs); all
-// made through the launcher's routes). All names and files are synthetic.
+// archive-unarchive and unarchive-relabel unarchive the archived file (PortableShareMovesSweepUnarchiveTests.cs);
+// rework-pdf, rework-chain, rework-zip-waiting and rework-zip-relabel are reworks
+// (PortableShareMovesSweepReworkTests.cs); all made through the launcher's routes). All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     private const string SweepStop = "Sweep stop";
@@ -447,7 +448,7 @@ internal static partial class PortableStorageTests
 
         public SweepDocument Main
         {
-            get { return Document(Case.Scenario.Main); }
+            get { return Document(SweepMovers(Case)[0]); }
         }
 
         public SweepDocument Document(string name)
@@ -533,7 +534,7 @@ internal static partial class PortableStorageTests
         MoveFixture fixture = run.Fixture;
         SweepScenario scenario = item.Scenario;
         fixture.Storage = SweepOpen(fixture);
-        foreach (string name in scenario.Second ? new[] { scenario.Main, "Beta" } : new[] { scenario.Main })
+        foreach (string name in SweepMovers(item))
         {
             SweepDocument document = run.Document(name);
             document.Target = SweepTarget(fixture, item.Kind, document.Source);
@@ -578,7 +579,15 @@ internal static partial class PortableStorageTests
         Dictionary<string, object> entry = map[document.Target];
         map.Remove(document.Target);
         string folder = document.Target.Substring(0, document.Target.LastIndexOf('/') + 1);
-        document.Target = folder + PathLengthName(fixture.Shared.Length, folder, 262, "DoD_Cyber_Cert");
+        document.Target =
+            folder
+            + PathLengthName(
+                fixture.Shared.Length,
+                folder,
+                262,
+                "DoD_Cyber_Cert",
+                IsSweepPdf(document.Target) ? ".pdf" : ".pdf.zip"
+            );
         entry["destination"] = document.Target;
         map[document.Target] = entry;
         InvokePrivate(fixture.Storage, "WriteLocalEvidenceMap", fixture.SystemId, map);
@@ -597,6 +606,11 @@ internal static partial class PortableStorageTests
         if (SweepRecordedUnarchives.Contains(kind))
         {
             SweepUnarchive(run, document);
+            return;
+        }
+        if (SweepReworks.Contains(kind))
+        {
+            SweepRework(run, document);
             return;
         }
         if (SweepRecordedRelabels.Contains(kind) && kind != "relabel")
@@ -1053,14 +1067,14 @@ internal static partial class PortableStorageTests
         return any;
     }
 
-    // Try Again on an organize or rename of the released file is refused while another file has the new name on the
+    // Try Again on an organize, a rename or a rework of a file no record names is refused while another file has the new name on the
     // system folder, and the move stays for review.
     private static bool SweepNameTaken(SweepRun run, Dictionary<string, object> item)
     {
         string action = (string)item["action"],
             intended = (string)item["intended"],
             path = SharePath(run.Fixture, intended);
-        return (action == "organize" || action == "rename")
+        return (action == "organize" || action == "rename" || action == "rework")
             && run.Documents.Any(document => !document.Recorded && SweepSame(document.Source, (string)item["key"]))
             && run.Foreign.ContainsKey(intended)
             && File.Exists(path)
@@ -1243,7 +1257,7 @@ internal static partial class PortableStorageTests
     private static bool SweepIsAtTarget(SweepRun run)
     {
         string path = SharePath(run.Fixture, run.Main.Target);
-        return File.Exists(path) && SweepPdfHash(File.ReadAllBytes(path)) == run.Main.Pdf;
+        return File.Exists(path) && SweepPdfHash(File.ReadAllBytes(path), path) == run.Main.Pdf;
     }
 
     // While it is there, the second operator's waiting move is not given another name and not cancelled: the file at
@@ -1445,7 +1459,7 @@ internal static partial class PortableStorageTests
             if (!SweepSame(name, Path.GetFileName(document.Source)))
                 move("renamed", Path.GetFileName(document.Source));
         }
-        if (SweepPdfHash(fixture.Storage.ReadRelativeFile(fixture.SystemId, path)) != document.Pdf)
+        if (SweepPdfHash(fixture.Storage.ReadRelativeFile(fixture.SystemId, path), path) != document.Pdf)
             throw run.Broken("I2", "the file cannot be read as " + path);
         // The old copy still has the name until the next Commit.
         if (SweepSame(path, document.Target))
@@ -1551,6 +1565,7 @@ internal static partial class PortableStorageTests
             && (
                 SweepReleasedOrganizes.Contains(kind)
                 || (SweepReleasedRenames.Contains(kind) && kind != "rename-archive")
+                || kind == "rework-pdf"
             );
     }
 
@@ -1584,7 +1599,7 @@ internal static partial class PortableStorageTests
             };
     }
 
-    // A released file is archived, organized or renamed; a relabel of it is left for review.
+    // A released file is archived, organized, renamed or reworked; a relabel of it is left for review.
     private static IEnumerable<KeyValuePair<SweepScenario, string>> SweepPairs()
     {
         return SweepScenarios.SelectMany(scenario =>
@@ -1598,6 +1613,7 @@ internal static partial class PortableStorageTests
                     : new[] { kind }
                 )
                 .Concat(scenario.Main != "Released" ? SweepRecordedUnarchives : new string[0])
+                .Concat(SweepReworkKinds(scenario))
                 .Select(kind => new KeyValuePair<SweepScenario, string>(scenario, kind))
         );
     }
@@ -1653,7 +1669,12 @@ internal static partial class PortableStorageTests
             if (kind == "archive-file")
                 yield return new KeyValuePair<SweepScenario, string>(scenario, "archive-deleted");
         }
-        foreach (string[] pair in SweepShippedRelabels.Concat(SweepShippedOrganizes).Concat(SweepShippedUnarchives))
+        foreach (
+            string[] pair in SweepShippedRelabels
+                .Concat(SweepShippedOrganizes)
+                .Concat(SweepShippedUnarchives)
+                .Concat(SweepShippedReworks)
+        )
             yield return new KeyValuePair<SweepScenario, string>(
                 SweepScenarios.Single(scenario => scenario.Name == pair[0]),
                 pair[1]

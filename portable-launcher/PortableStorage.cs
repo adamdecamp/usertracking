@@ -4751,7 +4751,7 @@ internal sealed partial class PortableStorage : IDisposable
     {
         lock (RootLock(systemId))
         {
-            string waitingMove = ArchiveWaitingShareMove(systemId, relative, requestedFilename);
+            string waitingMove = ArchiveWaitingShareMove(systemId, relative, requestedFilename, allowReworkSource);
             if (waitingMove != null)
                 return waitingMove;
             // Outside a Full Rescan run, a file on the system folder is archived at Commit (PortableShareMovesArchive.cs).
@@ -5739,11 +5739,11 @@ internal sealed partial class PortableStorage : IDisposable
     {
         lock (RootLock(systemId))
         {
+            // Outside a Full Rescan run, Rework changes nothing on the system folder (PortableShareMovesRework.cs).
+            string atCommit = fullRescanRun ? null : ReworkOutsideFullRescan(systemId, relative);
+            if (atCommit != null)
+                return atCommit;
             RefuseWaitingShareMove(systemId, relative);
-            // Outside a Full Rescan run, a committed ZIP is reworked in the local copy only (PortableReworkLocal.cs).
-            string reworkedLocally = fullRescanRun ? null : ReworkCommittedLocally(systemId, relative);
-            if (reworkedLocally != null)
-                return reworkedLocally;
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
             RecoverTransactions(root);
@@ -9626,7 +9626,7 @@ internal sealed partial class PortableStorage : IDisposable
             json.DeserializeObject(ReadProtectedLocalJson(path, "workspace-evidence", ManifestLimit))
         );
         int version = Convert.ToInt32(envelope["version"], CultureInfo.InvariantCulture);
-        if (version != 1 && version != 2)
+        if (version < 1 || version > 3)
             throw new InvalidDataException("The local evidence map version is unsupported.");
         foreach (object value in ObjectArray(envelope["items"]))
         {

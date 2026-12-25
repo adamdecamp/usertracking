@@ -422,6 +422,54 @@ internal static partial class PortableStorageTests
                     );
                 },
             },
+            // Files that Rework drops from the records: a PDF, renamed at Commit, and a ZIP whose relabel waited, which goes
+            // on to its new name. Both kinds of Commit apply the moves with neither name in the records.
+            new ParityRow
+            {
+                Name = "rework-pdf",
+                Arrange = (fixture, state) =>
+                {
+                    Dictionary<string, object> zip = ParityDocument(fixture, state, "ParityZip"),
+                        pdf = RecordFile(
+                            fixture,
+                            AddSharedPdf(fixture, "ParityPdf"),
+                            Sha256(TaggedPdf("rework ParityPdf"))
+                        );
+                    state.Sources["ParityPdf"] = (string)pdf["path"];
+                    state.Tags[(string)pdf["sha256"]] = "ParityPdf";
+                    Publish(fixture);
+                    string relabeled = (string)
+                        Relabel(fixture, state.Sources["ParityZip"], "GOV", RelabeledName("ParityMoved", "GOV"), null)[
+                            "path"
+                        ];
+                    Assert(
+                        IsQueuedRework(
+                            ReworkBatch(fixture, state.Sources["ParityPdf"], false),
+                            ReworkMarked("ParityPdf")
+                        ) && Equals(ReworkBatch(fixture, relabeled, false)["extracted"], true),
+                        "Both files are reworked for Commit."
+                    );
+                    fixture.Artifacts.Clear();
+                    SaveRecords(fixture);
+                    return null;
+                },
+                Check = (fixture, state, again) =>
+                {
+                    string snapshot = ParitySnapshot(fixture, state);
+                    Assert(
+                        ReadOnlyPaths(fixture).Length == 0
+                            && snapshot.Contains("file " + ReworkMarked("ParityPdf") + " = ParityPdf")
+                            && snapshot.Contains(
+                                "file " + OrganizeCyber + RelabeledName("ParityMoved", "GOV") + " = ParityZip"
+                            )
+                            && state.Sources.Values.All(source => !File.Exists(SharePath(fixture, source)))
+                            && Logged(fixture, "COMMIT FILE MOVES APPLIED: 2 ") == 1
+                            && Logged(fixture, "COMMIT FILE MOVE REVIEW: ") == 0
+                            && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
+                        "rework-pdf: both files moved with no record: " + snapshot
+                    );
+                },
+            },
             // A released file (archive-file, with the hash its release kept) and a deleted user's file
             // (archive-deleted-user, no hash): no record names either; the deleted user's old copy cannot be removed
             // (pinned), so it waits as an old copy for the next Commit.

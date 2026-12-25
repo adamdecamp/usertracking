@@ -313,8 +313,8 @@ internal sealed partial class PortableStorage
     // share-move-review (Full Access, local copy only). GET lists the moves left for review, old copies left on the
     // system folder and old copies waiting to be removed. POST {"operation":"retry"|"dismiss","key":...,"path":...}:
     // retry arms the move again for the next Commit (with the bucket, records flag and planned name the review kept) and
-    // returns the new path; a file no record names is read again first (RetrySha256), and its organize or rename is
-    // refused, with the review kept, while another file has the new name on the system folder. dismiss keeps the file
+    // returns the new path; a file no record names is read again first (RetrySha256), and its organize, rename or
+    // rework is refused, with the review kept, while another file has the new name on the system folder. dismiss keeps the file
     // where it is and, for a move, returns where the records go back to.
     // An answer that names a path gives the Document's hashes (sha256); alsoFrom names a second path the page points the
     // same way. The page points only that Document's records. path picks an old copy parked in oldCopies.
@@ -381,7 +381,7 @@ internal sealed partial class PortableStorage
                 // another file at the new name the move would wait under that file's name.
                 if (
                     !named
-                    && (action == "organize" || action == "rename")
+                    && (action == "organize" || action == "rename" || action == "rework")
                     && IsTakenOnSystemFolder(systemId, intended, sha256, QueuedLength(stamp, sha256))
                 )
                     throw new InvalidDataException(

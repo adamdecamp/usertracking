@@ -98,8 +98,11 @@ internal static partial class PortableStorageTests
         return Equals(SweepUser(Decode(text), "Note")["middle"], SweepUser(run.Page, "Note")["middle"]);
     }
 
-    private static string SweepPdfHash(byte[] bytes)
+    // path: the file's name; a PDF is its own.
+    private static string SweepPdfHash(byte[] bytes, string path)
     {
+        if (IsSweepPdf(path))
+            return Sha256(bytes);
         using (var archive = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read))
         using (Stream input = archive.Entries.Single().Open())
         using (var copy = new MemoryStream())
@@ -156,6 +159,7 @@ internal static partial class PortableStorageTests
             string user = Json.Serialize(((object[])database["users"])[0]);
             database["users"] = documents
                 .Concat(new[] { "New", "Note", "Second", "Released" })
+                .Concat(SweepPdfDocuments)
                 .Select(id =>
                 {
                     Dictionary<string, object> item = Decode(user);
@@ -169,20 +173,24 @@ internal static partial class PortableStorageTests
             foreach (string tag in documents)
                 SweepLocalDocument(fixture, database, tag);
             AddSharedFile(fixture, DocumentPath("Gamma"), "sweep Gamma");
+            SweepAddPdfs(fixture, database);
             database =
                 (Dictionary<string, object>)
                     Decode(fixture.Storage.PublishWorkspace(fixture.SystemId, SweepRequest(database)))["manifest"];
             AddSharedFile(fixture, DocumentPath("Released"), "sweep Released");
-            foreach (string tag in documents.Concat(new[] { "Released" }))
+            foreach (string tag in documents.Concat(new[] { "Released" }).Concat(SweepPdfDocuments))
+            {
+                string source = SweepPdfDocuments.Contains(tag) ? SweepPdfPath(tag) : DocumentPath(tag);
                 result.Documents.Add(
                     new SweepDocument
                     {
                         Name = tag,
-                        Source = DocumentPath(tag),
-                        Pdf = SweepPdfHash(File.ReadAllBytes(SharePath(fixture, DocumentPath(tag)))),
-                        Recorded = tag != "Released",
+                        Source = source,
+                        Pdf = SweepPdfHash(File.ReadAllBytes(SharePath(fixture, source)), source),
+                        Recorded = tag != "Released" && tag != "Loose",
                     }
                 );
+            }
             result.Database = Json.Serialize(database);
         }
         SweepCopy(result.Live, result.Saved);
@@ -222,19 +230,19 @@ internal static partial class PortableStorageTests
         };
     }
 
-    // Every file under Organizations on the system folder, with its own hash and that of its PDF. An unarchived PDF is
-    // checked on its own (SweepCheckUnarchived).
+    // Every file under Organizations on the system folder, with its own hash and that of its PDF. Any PDF that is not one
+    // of the sweep's own Documents is checked in SweepCheckUnarchived.
     private static Dictionary<string, KeyValuePair<string, string>> SweepShareFiles(SweepRun run)
     {
         return Directory
             .GetFiles(Path.Combine(run.Fixture.Shared, "Organizations"), "*", SearchOption.AllDirectories)
-            .Where(path => !path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+            .Where(path => !IsSweepPdf(path) || IsSweepPdfDocument(path))
             .ToDictionary(
                 path => path.Substring(run.Fixture.Shared.Length + 1).Replace('\\', '/'),
                 path =>
                 {
                     byte[] bytes = File.ReadAllBytes(path);
-                    return new KeyValuePair<string, string>(Sha256(bytes), SweepPdfHash(bytes));
+                    return new KeyValuePair<string, string>(Sha256(bytes), SweepPdfHash(bytes, path));
                 },
                 StringComparer.OrdinalIgnoreCase
             );
@@ -364,7 +372,7 @@ internal static partial class PortableStorageTests
             throw run.Broken("I3", document.Name + " was changed" + state);
     }
 
-    // P, Q or a free archive name next to Q.
+    // P, Q or a free name next to Q.
     private static bool SweepOwnName(SweepDocument document, string path)
     {
         return path != null && (SweepSame(path, document.Source) || SweepAtTarget(document, path));
@@ -372,16 +380,19 @@ internal static partial class PortableStorageTests
 
     private static bool SweepAtTarget(SweepDocument document, string path)
     {
-        return document.Target != null
-            && Regex.IsMatch(
-                path,
-                "^" + Regex.Escape(document.Target.Replace(".pdf.zip", "")) + "(_[0-9]+)?\\.pdf\\.zip$",
-                RegexOptions.IgnoreCase
-            );
+        if (document.Target == null)
+            return false;
+        string extension = IsSweepPdf(document.Target) ? ".pdf" : ".pdf.zip";
+        return Regex.IsMatch(
+            path,
+            "^" + Regex.Escape(document.Target.Replace(extension, "")) + "(_[0-9]+)?" + Regex.Escape(extension) + "$",
+            RegexOptions.IgnoreCase
+        );
     }
 
-    // I6: every file on the system folder is recorded, somebody else's, the released file once, or listed for the
-    // operator (or was, until they dismissed it); and no state of the Commit is left behind.
+    // I6: every file on the system folder is recorded, somebody else's, a file no record names once (the released file,
+    // the loose PDF and a reworked file), or listed for the operator (or was, until they dismissed it); and no state of
+    // the Commit is left behind.
     private static void SweepCheckLeftovers(
         SweepRun run,
         Dictionary<string, KeyValuePair<string, string>> files,
@@ -403,14 +414,21 @@ internal static partial class PortableStorageTests
             .FirstOrDefault(run.Foreign.ContainsKey);
         if (listed != null)
             throw run.Broken("I6", listed + ", which is nobody's here, is listed as an old copy" + state);
-        string released = run.Document("Released").Pdf,
-            extra = files.Keys.Where(path => !known.Contains(path) && files[path].Value != released).FirstOrDefault();
-        // Once a record names the released file, no other copy of it is left.
-        if (
-            files.Count(file => file.Value.Value == released && !known.Contains(file.Key))
-            > (run.Document("Released").Recorded ? 0 : 1)
-        )
-            extra = "a second released file";
+        // Once a record names such a file, no other copy of it is left. (A record made since is that of a style.)
+        SweepDocument[] loose = run
+            .Documents.Where(document =>
+                !document.Recorded || run.Base.Documents.Any(item => item.Name == document.Name && !item.Recorded)
+            )
+            .ToArray();
+        string extra = files
+            .Keys.Where(path => !known.Contains(path) && loose.All(document => files[path].Value != document.Pdf))
+            .FirstOrDefault();
+        foreach (SweepDocument document in loose)
+            if (
+                files.Count(file => file.Value.Value == document.Pdf && !known.Contains(file.Key))
+                > (document.Recorded ? 0 : 1)
+            )
+                extra = "a second " + document.Name;
         if (extra != null)
             throw run.Broken("I6", extra + " is left over" + state);
         var map = MoveLedgerMap(run.Fixture.Storage, run.Fixture.SystemId);
@@ -429,7 +447,10 @@ internal static partial class PortableStorageTests
         string stray = map
             .Values.Where(entry => !entry.ContainsKey("shareMoveOnly"))
             .Select(entry => (string)entry["destination"])
-            .FirstOrDefault(path => !named.ContainsKey(path));
+            .FirstOrDefault(path =>
+                !named.ContainsKey(path)
+                && !run.Documents.Any(document => !document.Recorded && SweepOwnName(document, path))
+            );
         if (stray != null)
             throw run.Broken("I6", "the local copy of " + stray + " belongs to no record" + state);
     }
