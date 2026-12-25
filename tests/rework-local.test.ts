@@ -60,6 +60,9 @@ test('the launcher reworks a ZIP locally and queues a PDF, and never writes the 
   );
   assert.match(rework, /bytes = ReadAllBytesWithRetry\(zip, EvidenceLimit\);/);
   // The PDF is named after the Document's current name (the entry's destination), not the local copy's filename.
-  assert.match(rework, /ExtractReworkCopy\(localRoot, readPath, Path\.GetFileName\(source\), directory\);/);
+  assert.match(
+    rework,
+    /ExtractReworkCopy\(localRoot, readPath, Path\.GetFileName\(source\), directory, LocalNamesHeld\(systemId, localRoot, null\)\);/
+  );
   assert.doesNotMatch(rework, /QueueShareMove|ForgetLocalEvidence|File\.Move|File\.Delete|AtomicWrite/);
 });
