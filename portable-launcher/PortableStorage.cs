@@ -5759,6 +5759,7 @@ internal sealed partial class PortableStorage : IDisposable
             Tuple<string, string> organization = OrganizationStorageLocation(root, source);
             string directory = organization.Item1,
                 filename = WithReworkMarker(Path.GetFileName(source));
+            Func<string, bool> held = LocalNamesHeld(systemId, root, source);
             Directory.CreateDirectory(directory);
             if (sourceIsZip)
             {
@@ -5768,7 +5769,9 @@ internal sealed partial class PortableStorage : IDisposable
                     directory,
                     "rework-extract",
                     "Rework",
-                    ReworkMarker
+                    ReworkMarker,
+                    0,
+                    held
                 );
                 if (IsLocalWorkspaceRoot(systemId, root))
                     ForgetLocalEvidence(systemId, source);
@@ -5802,7 +5805,7 @@ internal sealed partial class PortableStorage : IDisposable
                         { "alreadyCompleted", true },
                     }
                 );
-            for (int index = 1; File.Exists(destination); index++)
+            for (int index = 1; File.Exists(destination) || (held != null && held(destination)); index++)
                 destination = Path.Combine(
                     directory,
                     stem + "_" + index.ToString(CultureInfo.InvariantCulture) + extension
@@ -5950,7 +5953,8 @@ internal sealed partial class PortableStorage : IDisposable
         string operation,
         string label,
         string marker = null,
-        int noteLength = 0
+        int noteLength = 0,
+        Func<string, bool> held = null
     )
     {
         string validationError;
@@ -5972,14 +5976,8 @@ internal sealed partial class PortableStorage : IDisposable
             filename = SafePart(Path.GetFileNameWithoutExtension(filename), 175) + ".pdf";
         if (marker != null)
             filename = WithReworkMarker(filename);
-        string exactDestination = Path.Combine(directory, filename),
-            sourcePdfHash = EvidencePdfSha256(source);
-        string existingError;
-        bool extracted =
-            File.Exists(exactDestination)
-            && TryValidateEvidenceFile(exactDestination, out existingError)
-            && String.Equals(sourcePdfHash, EvidencePdfSha256(exactDestination), StringComparison.OrdinalIgnoreCase);
-        string destination = extracted ? exactDestination : UniqueDestination(directory, filename);
+        bool extracted;
+        string destination = ExtractedPdfPath(directory, filename, EvidencePdfSha256(source), held, out extracted);
         RequireExtractedPdfFits(root, destination, noteLength);
         if (extracted)
             return destination;

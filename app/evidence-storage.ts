@@ -88,6 +88,7 @@ import {
   decodeUnarchiveBatchResult,
   directoryEntries,
   evidenceBatchPath,
+  queuedReworkPaths,
   reworkBatchPath,
   type UnarchiveBatchResult
 } from './evidence-storage-helpers';
@@ -2129,9 +2130,7 @@ export async function reworkEvidenceBatch(
       reworkBatchPath(waiting),
       signal
     );
-  outcomes.forEach((outcome, index) => {
-    if (outcome.ok && waiting.has(outcome.value)) queued?.add(itemAt(candidates, index).path);
-  });
+  queuedReworkPaths(candidates, outcomes, waiting).forEach(path => queued?.add(path));
   return outcomes;
 }
 export async function compressEvidenceBatch(

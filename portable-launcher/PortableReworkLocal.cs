@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Linq;
 
 // Rework of a ZIP on the system folder in the local copy only (local-first PR 8f; ZIPs no record names since PR 9b).
 // Outside a Full Rescan run it changes nothing on the system folder: the PDF is extracted with the REWORK marker into
@@ -29,7 +31,13 @@ internal sealed partial class PortableStorage
                 : CommittedEntryReadPath(systemId, entry, records, out readRoot);
         string directory = LocalOrganizationFolder(localRoot, source);
         Directory.CreateDirectory(directory);
-        string extracted = ExtractReworkCopy(localRoot, readPath, Path.GetFileName(source), directory);
+        string extracted = ExtractReworkCopy(
+            localRoot,
+            readPath,
+            Path.GetFileName(source),
+            directory,
+            LocalNamesHeld(systemId, localRoot, null)
+        );
         return json.Serialize(
             new Dictionary<string, object>
             {
@@ -47,7 +55,13 @@ internal sealed partial class PortableStorage
     // Document, even when the local copy kept an older name. The copy is removed once the extraction finished; after a failure it
     // stays, so the extraction's storage transaction can still be completed, and the next Rework of a ZIP on the
     // system folder (every one outside a Full Rescan run comes through here) removes it after recovering transactions.
-    private string ExtractReworkCopy(string localRoot, string zip, string filename, string directory)
+    private string ExtractReworkCopy(
+        string localRoot,
+        string zip,
+        string filename,
+        string directory,
+        Func<string, bool> held
+    )
     {
         string scratch = SupportDirectoryPath(localRoot, "Rework Sources");
         if (Directory.Exists(scratch))
@@ -71,7 +85,16 @@ internal sealed partial class PortableStorage
             throw new FileNotFoundException("The selected correction evidence no longer exists.");
         }
         File.WriteAllBytes(copy, bytes);
-        string extracted = ExtractEvidenceZip(localRoot, copy, directory, "rework-extract", "Rework", ReworkMarker);
+        string extracted = ExtractEvidenceZip(
+            localRoot,
+            copy,
+            directory,
+            "rework-extract",
+            "Rework",
+            ReworkMarker,
+            0,
+            held
+        );
         try
         {
             Directory.Delete(folder, true);
@@ -79,6 +102,68 @@ internal sealed partial class PortableStorage
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
         return extracted;
+    }
+
+    // The names that Rework gives no file of the local copy, beside those a local file has: the names the ledger holds
+    // (the new, the old and every earlier name of a waiting move; both names of a move left for review, which Try Again
+    // queues again; an old copy), and those of the evidence map and the working records where the local copy has no
+    // file. A PDF's REWORK name has no file anywhere until Commit, and every route asks the ledger first, so a local
+    // file with such a name would be taken for the other Document. source: the file that is renamed, whose own name is
+    // free for it, or null. The answer takes full paths. It is null for the system folder, where a Full Rescan run
+    // still looks at the files only.
+    private Func<string, bool> LocalNamesHeld(string systemId, string root, string source)
+    {
+        if (!IsLocalWorkspaceRoot(systemId, root))
+            return null;
+        var records = ReadLocalEvidenceMap(systemId);
+        HashSet<string> occupied = LocallyOccupiedPaths(systemId, records);
+        string own = source == null ? null : LocalPublicEvidencePath(systemId, source);
+        return path =>
+        {
+            string name = Relative(root, path).Replace(Path.DirectorySeparatorChar, '/');
+            return !SamePath(name, own)
+                && (
+                    FindShareMoveEntry(records, name) != null
+                    || IsLedgerOccupied(records, name)
+                    || records.Values.Any(item =>
+                        item.ContainsKey("shareMoveReview")
+                        && SamePath(MapField(ObjectDictionary(item["shareMoveReview"]), "intended"), name)
+                    )
+                    || (!File.Exists(path) && occupied.Contains(name))
+                );
+        };
+    }
+
+    // Where ExtractEvidenceZip puts the PDF: filename, or filename with _1, _2 and so on. A file there with the same
+    // PDF is used again (extracted). With held (LocalNamesHeld) a name it holds is passed over, and a numbered file is
+    // used again as well, so a Rework asked twice makes one PDF.
+    private static string ExtractedPdfPath(
+        string directory,
+        string filename,
+        string pdfSha256,
+        Func<string, bool> held,
+        out bool extracted
+    )
+    {
+        string stem = Path.GetFileNameWithoutExtension(filename),
+            extension = Path.GetExtension(filename),
+            error;
+        for (int index = 0; ; index++)
+        {
+            string path = Path.Combine(
+                directory,
+                index == 0 ? filename : stem + "_" + index.ToString(CultureInfo.InvariantCulture) + extension
+            );
+            if (held != null && held(path))
+                continue;
+            extracted =
+                File.Exists(path)
+                && (index == 0 || held != null)
+                && TryValidateEvidenceFile(path, out error)
+                && SamePath(pdfSha256, EvidencePdfSha256(path));
+            if (extracted || !File.Exists(path))
+                return path;
+        }
     }
 }
 

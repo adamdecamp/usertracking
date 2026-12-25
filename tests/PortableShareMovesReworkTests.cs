@@ -28,11 +28,28 @@ internal static partial class PortableStorageTests
         RunShareMoveReworkNamesTaken(parent);
         RunShareMoveReworkReviewed(parent);
         RunShareMoveReworkStopped(parent);
+        WithoutRetryDelay(() => RunShareMoveReworkLockedAfterStop(parent));
         foreach (string other in new[] { "rework", "organize", "archive" })
         foreach (bool saved in new[] { false, true })
             RunShareMoveReworkOvertaken(parent, other, saved);
         RunShareMoveReworkReservedFolder(parent);
         RunShareMoveReworkLongPath(parent);
+        RunShareMoveReworkNames(parent);
+    }
+
+    // The files the test locks stay locked through every retry, so a wait between retries changes nothing.
+    private static void WithoutRetryDelay(Action test)
+    {
+        Func<int, int> delay = PortableStorage.NetworkRetryDelayForTests;
+        PortableStorage.NetworkRetryDelayForTests = milliseconds => 0;
+        try
+        {
+            test();
+        }
+        finally
+        {
+            PortableStorage.NetworkRetryDelayForTests = delay;
+        }
     }
 
     private static string ReworkPdfName(string tag)
@@ -271,7 +288,10 @@ internal static partial class PortableStorageTests
         using (fixture.Storage)
         {
             string[] tags =  { "AtOld", "Held", "Chained", "Named" },
-                sources = tags.Select(tag => AddSharedPdf(fixture, tag)).ToArray();
+                sources = tags.Select(tag =>
+                        AddSharedPdf(fixture, tag, tag == "Named" ? ReworkRoot + ReworkPdfName(tag) : null)
+                    )
+                    .ToArray();
             Dictionary<string, object>[] artifacts = sources
                 .Select(source => RecordFile(fixture, source, SharedSha256(fixture, source)))
                 .ToArray();
@@ -279,7 +299,6 @@ internal static partial class PortableStorageTests
             string held = (string)Organize(fixture, sources[1], "DTA Training")["organized"],
                 chained = (string)Organize(fixture, sources[2], "DTA Training")["organized"],
                 named = (string)Rename(fixture, sources[3], "REWORK_" + ReworkPdfName("Named"))["renamed"];
-            named = named.Replace("REWORK_", "") == sources[3] ? named : null;
             PointArtifact(artifacts[2], chained);
             PointArtifact(artifacts[3], named);
             // The page saved the organize of the third and the rename of the fourth, not those of the second.
@@ -290,6 +309,10 @@ internal static partial class PortableStorageTests
             var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
             Assert(
                 answers.Zip(targets, IsQueuedRework).All(queued => queued)
+                    && named == targets[3]
+                    && answers
+                        .Select(answer => answer.ContainsKey("alreadyCompleted"))
+                        .SequenceEqual(new[] { false, false, false, true })
                     && targets.All(target =>
                         (string)map[target]["shareMoveAction"] == "rework"
                         && Equals(map[target]["shareMoveRecordsNamedSource"], false)
@@ -586,9 +609,10 @@ internal static partial class PortableStorageTests
     }
 
     // The name is taken after the rework was queued: Commit leaves it for review with no record, and the map keeps
-    // version 3. Rework is refused until that is answered, Try Again is refused while the other file is there, and moves the
-    // file as it is by then once it is gone. Another file keeps where it is. The planned name that an archive gave up,
-    // before a relabel was chained onto it, does not make the map unreadable once that relabel is left for review.
+    // version 3. Rework is refused until that is answered, Try Again is refused while the other file is there, and
+    // moves the file as it is by then once it is gone. Another file keeps where it is. The planned name that an archive
+    // gave up, before a relabel was chained onto it, does not make the map unreadable once that relabel is left for
+    // review.
     private static void RunShareMoveReworkReviewed(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "smr-review");
@@ -718,6 +742,56 @@ internal static partial class PortableStorageTests
                     stage + ": each file is at one name: " + ShareSnapshot(fixture)
                 );
             }
+        }
+    }
+
+    // A locked PDF is left for review by a Commit that then stops with its records written. Try Again while it is still
+    // locked, and the next Commit asks to open the system again, as for any change made after a stop; it does not only
+    // name the lock. Opened again, Commit applies the rework.
+    private static void RunShareMoveReworkLockedAfterStop(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smr-stop-locked");
+        using (fixture.Storage)
+        {
+            string first = AddSharedPdf(fixture, "First"),
+                second = AddSharedPdf(fixture, "Second");
+            CommitDocument(fixture, "Other");
+            ReworkBatch(fixture, first, false);
+            ReworkBatch(fixture, second, false);
+            File.SetLastWriteTimeUtc(SharePath(fixture, second), DateTime.UtcNow.AddMinutes(-5));
+            string stopped,
+                refused;
+            using (Lock(fixture, second))
+            {
+                PortableStorage.FailAfterStageForTests = "publication-manifest-committed";
+                stopped = CommitFailure(fixture);
+                PortableStorage.FailAfterStageForTests = null;
+                fixture.Revision--;
+                PostReview(fixture, "retry", second, second);
+                refused = CommitFailure(fixture);
+            }
+            Assert(
+                stopped != null
+                    && refused != null
+                    && refused.Contains("The records file in the system folder changed during this session.")
+                    && File.Exists(SharePath(fixture, second)),
+                "A file still locked at the Commit after a stopped one: " + stopped + " | " + refused
+            );
+            fixture.Storage.ReleaseLease(fixture.SystemId, fixture.SystemId + "-session");
+            Assert(
+                fixture.Storage.MapForFullSession(fixture.SystemId, fixture.Shared, fixture.SystemId + "-session"),
+                "The system is opened again."
+            );
+            fixture.Storage.VerifyLatest(fixture.SystemId, "system-1");
+            Publish(fixture);
+            Assert(
+                File.Exists(SharePath(fixture, ReworkMarked("First")))
+                    && File.Exists(SharePath(fixture, ReworkMarked("Second")))
+                    && !File.Exists(SharePath(fixture, first))
+                    && !File.Exists(SharePath(fixture, second))
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
+                "Opened again, both files are reworked: " + ShareSnapshot(fixture)
+            );
         }
     }
 

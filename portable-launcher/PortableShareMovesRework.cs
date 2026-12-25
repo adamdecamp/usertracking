@@ -19,16 +19,20 @@ using System.Linq;
 // they name the file. A file reworked back to the name it has on the system folder has no waiting move any more, so the
 // names the records may still give it are kept for the next Commit (KeepNamesOfCancelledRework).
 //
-// A move left for review is answered in the Recovery Center first. Files outside Organizations/ (older layouts), and
-// ones in a folder there whose name is not an organization's, are reworked at once as before; a PDF in such a folder
-// that a record names is refused, because the records that Read-Only reads would give a path with no file until the
-// next Commit. Inside a Full Rescan run every Rework is done at once until the run's own moves are queued (PR 9e).
+// A move left for review is answered in the Recovery Center first. A name of a waiting move at which the local copy has
+// a file of its own is refused, and so is a PDF over the evidence limit, which Commit could not copy. Files outside
+// Organizations/ (older layouts), and ones in a folder there whose name is not an organization's, are reworked at once
+// as before; a PDF in such a folder that a record names is refused, because the records that Read-Only reads would give
+// a path with no file until the next Commit. Inside a Full Rescan run every Rework is done at once until the run's own
+// moves are queued (PR 9e).
 internal sealed partial class PortableStorage
 {
     private const string ReworkMissing = "The selected correction evidence no longer exists.";
     private const string ReservedFolderReworkRefusal =
         "A record names this file, and its folder under Organizations is not an organization's folder. Mark it REWORK in"
         + " a Full Rescan.";
+    private const string ReworkTooLargeRefusal =
+        "The file exceeds the 100 MB evidence limit, so a Commit cannot move it. Mark it REWORK in a Full Rescan.";
 
     // Null when the local copy holds the file or the route's own branch reworks it (see the header).
     private string ReworkOutsideFullRescan(string systemId, string relative)
@@ -89,8 +93,9 @@ internal sealed partial class PortableStorage
     }
 
     // The move of a PDF that only the system folder holds. Rework is for a file that needs correcting, which may not
-    // hold the bytes the records give, so the file is read once here whatever they say, and moved as it is now. An
-    // invalid one is accepted, as before.
+    // hold the bytes the records give, so the file is read once here whatever they say, and moved as it is now. One
+    // that is not a valid PDF is accepted, as before. One over the evidence limit is refused, because Commit reads and
+    // copies no such file; a Full Rescan run, which renames it in place, still marks it.
     private string QueueRework(
         string systemId,
         Dictionary<string, Dictionary<string, object>> records,
@@ -102,10 +107,13 @@ internal sealed partial class PortableStorage
             workspace = LocalWorkspaceRoot(systemId),
             sha256;
         // Asked first: the read below tries a file that is not there several times.
-        if (!File.Exists(SafeRelativePath(Root(systemId), source)))
+        var info = new FileInfo(SafeRelativePath(Root(systemId), source));
+        if (!info.Exists)
             throw new FileNotFoundException(ReworkMissing);
         if (SamePath(marked, source))
             return ReworkAnswer(source, "alreadyCompleted");
+        if (info.Length > EvidenceLimit)
+            throw new InvalidDataException(ReworkTooLargeRefusal);
         ShareMoveStamp stamp;
         try
         {
@@ -141,14 +149,15 @@ internal sealed partial class PortableStorage
     {
         string key = MapField(entry, "destination"),
             shareSource = MapField(entry, "shareSource");
-        // The system folder may have another file at a name in between, which is then the one that was asked for. That
-        // name is the waiting move's until the next Commit.
-        if (!SamePath(relative, key) && !SamePath(relative, shareSource))
-        {
-            string other = RecordedPathUnder(Root(systemId), relative);
-            if (other != null && File.Exists(other))
-                RefuseWaitingShareMove(systemId, relative);
-        }
+        // The local copy may have a file of its own at any of these names (a new one, which daily Sync lists there),
+        // and the system folder one at a name in between. That file is then the one that was asked for, and the name is
+        // the waiting move's until the next Commit.
+        string other =
+            SamePath(relative, key) || SamePath(relative, shareSource)
+                ? null
+                : RecordedPathUnder(Root(systemId), relative);
+        if (HasNewLocalFile(systemId, records, relative) || (other != null && File.Exists(other)))
+            RefuseWaitingShareMove(systemId, relative);
         if (ContainsManagedStorageDirectory(key))
             throw new InvalidDataException(ReworkManagedRefusal);
         if (!IsPdfOrZip(key))
@@ -180,6 +189,22 @@ internal sealed partial class PortableStorage
             KeepNamesOfCancelledRework(systemId, entry, key, shareSource);
         destination = QueueShareMove(systemId, key, destination, "rework", null, null, false);
         return back ? ReworkAnswer(destination, "queued", "cancelled") : ReworkAnswer(destination, "queued");
+    }
+
+    // The local copy has a file at relative that no Commit has published yet. The local copy of a committed Document,
+    // which is asked for by the Document's name, does not count.
+    private bool HasNewLocalFile(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> records,
+        string relative
+    )
+    {
+        string path = RecordedPathUnder(LocalWorkspaceRoot(systemId), relative);
+        return path != null
+            && File.Exists(path)
+            && !records.Values.Any(item =>
+                !IsMoveOnlyEntry(item) && !MapFlag(item, "pending") && SamePath(MapField(item, "localPath"), relative)
+            );
     }
 
     // The REWORK name of a file in its organization's folder, with _1, _2 and so on for index 1 and up, as Rework in a

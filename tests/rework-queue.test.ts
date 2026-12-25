@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {evidenceMoveOutcomes} from '../app/application/evidence-move-batch.ts';
 import {queuedAtCommit, reworkHistory} from '../app/application/rework-queue.ts';
-import {reworkBatchPath} from '../app/evidence-storage-helpers.ts';
+import {queuedReworkPaths, reworkBatchPath} from '../app/evidence-storage-helpers.ts';
 import {RuntimeDecodeError} from '../app/infrastructure/runtime-decoders.ts';
 import {readSource} from './support/read-source.ts';
 
@@ -30,6 +30,30 @@ test('the rework batch notes the PDFs whose new name waits for Commit', () => {
   // A cancelled move leaves the file at the REWORK name it already has on the system folder.
   assert.deepEqual([...queued], ['Organizations/GOV/REWORK_a.pdf']);
   assert.throws(() => reworkBatchPath(new Set())({}), RuntimeDecodeError);
+});
+
+test('a queued rework is noted by the path the file had, which its dropped record names', () => {
+  const candidates = [{path: 'Organizations/GOV/a.pdf'}, {path: 'Organizations/GOV/b.pdf.zip'}, {path: 'c.pdf'}],
+    waiting = new Set<string>(),
+    outcomes = evidenceMoveOutcomes(
+      [
+        {ok: true, result: {reworked: 'Organizations/GOV/REWORK_a.pdf', queued: true}},
+        {ok: true, result: {reworked: 'Organizations/GOV/REWORK_b.pdf', extracted: true}},
+        {ok: false, error: 'Missing.'}
+      ],
+      3,
+      reworkBatchPath(waiting)
+    ),
+    queued = queuedReworkPaths(candidates, outcomes, waiting);
+  assert.deepEqual(queued, ['Organizations/GOV/a.pdf']);
+  assert.match(
+    reworkHistory(candidates.slice(0, 1), new Set(queued), path => path),
+    /\(queued for the system folder at Commit\)\.$/
+  );
+  assert.match(
+    read('../app/evidence-storage.ts'),
+    /queuedReworkPaths\(candidates,outcomes,waiting\)\.forEach\(path=>queued\?\.add\(path\)\);return outcomes/
+  );
 });
 
 test('the change history and the Apply line say which files are only queued', () => {
