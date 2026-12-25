@@ -8,8 +8,7 @@ using System.Linq;
 // - an entry's records are found by path and by the Document's identity (its hashes), so an artifact of another
 //   Document that names the same path is never pointed elsewhere;
 // - a move that is not done goes back to its old name with a review that keeps what Try Again needs, also when a rebase
-//   finds that another Commit overtook it;
-// - a move the records in the system folder already hold is done and is never turned back, whoever committed it;
+//   finds that another Commit overtook it (a move that is done already is settled first: PortableShareMovesSettle.cs);
 // - old copies left on the system folder: the entry's retireSource (with retireAttempts and retireSha256) or its
 //   old-copy review describes one. When a later move of the same entry leaves another, the earlier one is parked in
 //   the entry's oldCopies list with the same fields, so it is still retried, listed and dismissed on its own.
@@ -101,20 +100,49 @@ internal sealed partial class PortableStorage
             && ArtifactsAt(database, path).Any(artifact => !identity.Contains(MapField(artifact, "sha256") ?? ""));
     }
 
+    // True when the Document's file is at name and not at the name a record would be pointed at instead (other): it was
+    // moved there outside Commit (the immediate archive, relabel, organize, rework and restore branches, which do not
+    // change the move ledger), so the record that names it is right. Hashes a file only when other is missing. A name
+    // that is too long for the system folder, as that of a move left for review for its length, holds no file, unless its
+    // folder lists one (reached before by a shorter path): then the Commit stops with the length.
+    private static bool MovedToName(string sharedRoot, string name, string other, HashSet<string> identity)
+    {
+        if (ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, other)))
+            return false;
+        string path = RecordedPathUnder(sharedRoot, name);
+        if (path == null && MayHoldLongName(sharedRoot, name))
+            throw PathLengthError(sharedRoot, name);
+        if (path == null || !ShareFileExists(sharedRoot, path))
+            return false;
+        if (identity.Contains(ShareHash(path)))
+            return true;
+        try
+        {
+            return path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                && identity.Contains(EvidencePdfSha256(path));
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+    }
+
     // Points the entry's own artifacts that name from at to (path and filename), and records the filename change for
-    // the CSV. Artifacts of another Document at from are left alone.
+    // the CSV. Artifacts of another Document at from are left alone, and so are the entry's own that stays picks
+    // (RecordsOfFileBackAt).
     private static bool RetargetRecordPaths(
         Dictionary<string, object> database,
         string from,
         string to,
         Dictionary<string, string> renamed,
-        HashSet<string> identity
+        HashSet<string> identity,
+        Func<Dictionary<string, object>, bool> stays = null
     )
     {
         bool changed = false;
         foreach (Dictionary<string, object> artifact in ArtifactsAt(database, from).ToArray())
         {
-            if (!OwnArtifact(artifact, identity))
+            if (!OwnArtifact(artifact, identity) || (stays != null && stays(artifact)))
                 continue;
             artifact["path"] = to;
             artifact["filename"] = Path.GetFileName(to);
@@ -216,112 +244,6 @@ internal sealed partial class PortableStorage
         records[source] = entry;
     }
 
-    // When the system is opened, before the local copy's starting point is replaced by shared (the records in the system
-    // folder): a move, waiting or left for review, whose new name those records already give this Document is done. A
-    // Commit of this computer that stopped after the records file did it, or another operator. Its records stay at the
-    // new name and so does its entry; a waiting move's old copy is left for the next Commit, which removes it only when
-    // the file at the new name holds the same Document.
-    private void SettleCommittedMoves(string systemId, LocalWorkspaceState state, Dictionary<string, object> shared)
-    {
-        if (state == null || (state.PendingMoveCount == 0 && state.MoveReviewCount == 0))
-            return;
-        Dictionary<string, Dictionary<string, object>> records;
-        try
-        {
-            records = ReadLocalEvidenceMap(systemId);
-        }
-        catch (InvalidDataException)
-        {
-            // A damaged map stops the Commit, which says so; it does not stop opening the system.
-            return;
-        }
-        Dictionary<string, object> before;
-        string beforeHash;
-        TryReadLocalWorkspaceBaseDatabase(LocalWorkspaceRoot(systemId), out before, out beforeHash);
-        var plan = new ShareMovePlan();
-        List<ShareMoveName> names = null;
-        foreach (Dictionary<string, object> entry in records.Values.ToArray())
-        {
-            bool waiting = HasPendingShareMove(entry);
-            if (!waiting && (!entry.ContainsKey("shareMoveReview") || IsOldCopyReview(entry)))
-                continue;
-            Dictionary<string, object> review = waiting ? null : ObjectDictionary(entry["shareMoveReview"]);
-            string source = MapField(entry, waiting ? "shareSource" : "destination"),
-                destination = waiting ? MapField(entry, "destination") : MapField(review, "intended"),
-                action = waiting ? MapField(entry, "shareMoveAction") : MapField(review, "action");
-            string done = destination;
-            HashSet<string> identity = ShareMoveIdentity(entry, before, source);
-            if (!NamesOwnFile(shared, destination, identity) || NamesOwnFile(shared, source, identity))
-                continue;
-            if (waiting)
-            {
-                string expected = MapField(entry, "shareMoveSha256"),
-                    local = entry.ContainsKey("publishedSha256") ? MapField(entry, "sha256") : null;
-                // That Commit uploaded the local copy when the records give its hash instead of the expected one.
-                if (
-                    SamePath(local, expected)
-                    || !ArtifactsAt(shared, destination).Any(item => SamePath(MapField(item, "sha256"), local))
-                )
-                    local = null;
-                names = names ?? ReadShareMoveNames(LocalWorkspaceRoot(systemId));
-                AddShareMoveNames(
-                    names,
-                    entry,
-                    source,
-                    destination,
-                    identity,
-                    local,
-                    MapField(entry, "pdfSha256"),
-                    shared
-                );
-                // A Commit that stopped between its lines and the map kept a line for it already.
-                plan.Settled.Add(ShareMoveAppliedKey + MapField(entry, "shareMoveId"));
-                foreach (string field in ShareMoveFields)
-                    entry.Remove(field);
-                SetAliases(entry, Aliases(entry).Where(alias => !SamePath(alias, source)));
-                ParkOldCopy(entry, true, false);
-                entry["retireSource"] = source;
-                entry["retireAttempts"] = 0;
-                entry["retireSha256"] = expected;
-            }
-            else
-            {
-                entry.Remove("shareMoveReview");
-                records.Remove(source);
-                // Another entry may have the new name by now; this one then stays at the old name, which no record gives.
-                if (records.ContainsKey(destination) || IsLedgerOccupied(records, destination))
-                    destination = source;
-                entry["destination"] = destination;
-                if (!IsMoveOnlyEntry(entry) || HasShareLedgerFields(entry))
-                    records[destination] = entry;
-            }
-            // The receipt described the old name. The new name may hold the local ZIP (ApplyShareMoveReviews).
-            ForgetReceiptStamps(entry);
-            if (
-                entry.ContainsKey("publishedSha256")
-                && ArtifactsAt(shared, destination)
-                    .Any(artifact => SamePath(MapField(artifact, "sha256"), MapField(entry, "sha256")))
-            )
-                entry["publishedSha256"] = entry["sha256"];
-            plan.Audit(
-                "move:" + source,
-                "COMMIT FILE MOVE ALREADY DONE: "
-                    + source
-                    + " → "
-                    + done
-                    + " ("
-                    + action
-                    + "): the records in the system folder name the new path"
-            );
-        }
-        if (plan.AuditLines.Count == 0)
-            return;
-        RecordShareMoveAudit(LocalWorkspaceRoot(systemId), plan);
-        if (names != null)
-            WriteShareMoveNames(LocalWorkspaceRoot(systemId), names);
-        WriteLocalEvidenceMap(systemId, records);
-    }
-
     // The size and time of the local and system-folder copies; without them a read checks the files themselves.
     private static void ForgetReceiptStamps(Dictionary<string, object> entry)
     {
@@ -353,7 +275,16 @@ internal sealed partial class PortableStorage
                 continue;
             RetargetRecordPaths(merged, destination, source, renamed, ShareMoveIdentity(entry, baseDatabase, source));
             RevertLedgerEntry(records, entry, action, "changed by another Commit");
-            plan.Audit("move:" + source, ShareMoveReviewLine(source, destination, action, "changed by another Commit"));
+            plan.Audit(
+                "move:" + source,
+                ShareMoveReviewLine(
+                    source,
+                    destination,
+                    action,
+                    "changed by another Commit",
+                    ArtifactsAt(merged, source).Any()
+                )
+            );
         }
         if (plan.AuditLines.Count == 0)
             return;
@@ -377,6 +308,40 @@ internal sealed partial class PortableStorage
             .Where(source => !String.IsNullOrEmpty(source));
     }
 
+    // True when the local evidence map tracks path as the old copy of a move: the old name of a move that waits, an old
+    // copy that waits to be removed, or one left in place and listed for review (the entry's own or a parked one).
+    private static bool TracksOldCopy(Dictionary<string, Dictionary<string, object>> records, string path)
+    {
+        return records.Values.Any(entry =>
+            SamePath(MapField(entry, "shareSource"), path)
+            || OldCopyHolders(entry)
+                .Any(holder =>
+                    SamePath(MapField(holder, "retireSource"), path)
+                    || (IsOldCopyReview(holder) && SamePath(ReviewedPath(holder, null), path))
+                )
+        );
+    }
+
+    // Keep Where It Is on an old copy left in place: the local evidence map stops tracking the file, and it stays. The
+    // kept old name of that move says so from then on (ShareMoveName.OldCopyKept), so a record made there follows the
+    // moved file as it did while the old copy was listed. Local only; nothing is read when no name is kept.
+    private Dictionary<string, object> KeepOldCopy(string systemId, string key, string oldCopy)
+    {
+        string workspaceRoot = LocalWorkspaceRoot(systemId);
+        if (File.Exists(ShareMoveNamesPath(workspaceRoot)))
+        {
+            List<ShareMoveName> names = ReadShareMoveNames(workspaceRoot);
+            ShareMoveName[] moved = names
+                .Where(name => name.Moved && SamePath(name.From, oldCopy) && SamePath(name.To, key))
+                .ToArray();
+            foreach (ShareMoveName name in moved)
+                name.OldCopyKept = true;
+            if (moved.Length > 0)
+                WriteShareMoveNames(workspaceRoot, names);
+        }
+        return new Dictionary<string, object> { { "dismissed", true }, { "key", key } };
+    }
+
     private static bool IsOldCopyReview(Dictionary<string, object> holder)
     {
         return holder.ContainsKey("shareMoveReview")
@@ -384,6 +349,13 @@ internal sealed partial class PortableStorage
                 MapField(ObjectDictionary(holder["shareMoveReview"]), "action"),
                 StringComparer.Ordinal
             );
+    }
+
+    private static void ClearRetire(Dictionary<string, object> entry)
+    {
+        entry.Remove("retireSource");
+        entry.Remove("retireAttempts");
+        entry.Remove("retireSha256");
     }
 
     // Before the entry takes a new old copy (retire) or a new review (review): the one it tracks moves to oldCopies.

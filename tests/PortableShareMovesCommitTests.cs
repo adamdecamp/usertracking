@@ -731,34 +731,40 @@ internal static partial class PortableStorageTests
                 "A later move of the entry still removes its waiting old copy: " + MoveLines(result)
             );
 
-            // Retire skips a P the written records still name.
-            string reason = null;
-            object[] arguments =
+            // Retire skips a P the written records still name while it holds the old copy. A P they name that holds
+            // another file has no old copy left: it counts as removed, and the file is not touched.
+            foreach (bool oldCopy in new[] { true, false })
             {
-                fixture.Shared,
-                againRelabel,
-                new Dictionary<string, object>(),
-                new string('0', 64),
-                null,
-                false,
-                new HashSet<string>(new[] { againRelabel }, StringComparer.OrdinalIgnoreCase),
-                MoveLedgerMap(fixture.Storage, fixture.SystemId),
-                (Action)(() => { }),
-                reason,
-            };
-            string status = (string)
-                typeof(PortableStorage)
-                    .GetMethod(
-                        "RetireOldCopy",
-                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
-                    )
-                    .Invoke(fixture.Storage, arguments);
-            Assert(
-                status == "retire-skipped"
-                    && (string)arguments[9] == "still referenced"
-                    && File.Exists(SharePath(fixture, againRelabel)),
-                "Retire skips an old copy the written records still name."
-            );
+                string reason = null;
+                object[] arguments =
+                {
+                    fixture.Shared,
+                    againRelabel,
+                    new Dictionary<string, object>(),
+                    oldCopy ? Sha256(File.ReadAllBytes(SharePath(fixture, againRelabel))) : new string('0', 64),
+                    againArchive,
+                    false,
+                    false,
+                    new HashSet<string>(new[] { againRelabel }, StringComparer.OrdinalIgnoreCase),
+                    MoveLedgerMap(fixture.Storage, fixture.SystemId),
+                    (Action)(() => { }),
+                    reason,
+                };
+                string status = (string)
+                    typeof(PortableStorage)
+                        .GetMethod(
+                            "RetireOldCopy",
+                            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
+                        )
+                        .Invoke(fixture.Storage, arguments);
+                Assert(
+                    status == (oldCopy ? "retire-skipped" : "retired")
+                        && (string)arguments[10] == (oldCopy ? "still referenced" : null)
+                        && File.Exists(SharePath(fixture, againRelabel)),
+                    "Retire skips an old copy the written records still name, and leaves another file they name: "
+                        + status
+                );
+            }
         }
     }
 

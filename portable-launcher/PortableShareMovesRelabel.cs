@@ -84,11 +84,12 @@ internal sealed partial class PortableStorage
         // The map, the working records, the last committed records, then the request: restore-saar sends no hash.
         string expected = ArchiveExpectedSha256(workspace, entry, source, requestSha256, out named);
         bool legacy = !IsSha256(expected);
+        ShareMoveStamp stamp = null;
         if (legacy)
             try
             {
                 // Old records with no hash: one counted read of the system folder, never a write.
-                expected = FileHashWithRetry(SafeRelativePath(Root(systemId), source), EvidenceLimit);
+                expected = HashShareMoveSource(systemId, source, null, false, out stamp);
             }
             catch (FileNotFoundException)
             {
@@ -103,7 +104,8 @@ internal sealed partial class PortableStorage
             kind,
             filename,
             expected,
-            named
+            named,
+            stamp
         );
         if (legacy && result.ContainsKey("queued"))
         {
@@ -159,7 +161,8 @@ internal sealed partial class PortableStorage
         string kind,
         string filename,
         string expected,
-        bool named
+        bool named,
+        ShareMoveStamp stamp = null
     )
     {
         string safeName = SafePart(filename, 180),
@@ -205,7 +208,7 @@ internal sealed partial class PortableStorage
         {
             RequireNewDocumentPathFits(systemId, destination, CommitMoveNameLength);
             LocalIntakeDirectory(systemId, ValidOrganizationName(organization));
-            key = QueueShareMove(systemId, key, destination, "relabel", null, expected, named);
+            key = QueueHashedShareMove(systemId, key, destination, "relabel", null, expected, named, stamp);
             result["queued"] = true;
         }
         result["path"] = key;

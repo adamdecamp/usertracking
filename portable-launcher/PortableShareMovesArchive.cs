@@ -9,7 +9,8 @@ using System.Linq;
 // here, so the Commit requests archive-user, archive-file and archive-deleted-user, Clean Up and Sync archives are
 // all queued, on any computer, with or without a local copy. A Full Rescan run still moves at once until PR 9,
 // because the run lists the system folder again and checks what it finds there. Files outside Organizations/ (older
-// layouts the ledger does not hold) also move at once. Relabels are in PortableShareMovesRelabel.cs.
+// layouts the ledger does not hold) also move at once. Relabels are in PortableShareMovesRelabel.cs. Also the free _N
+// name that Commit gives an archive whose name another file has taken (ReserveArchiveName).
 internal sealed partial class PortableStorage
 {
     private const string LegacyHashAuditKey = "legacy-hash:";
@@ -53,12 +54,13 @@ internal sealed partial class PortableStorage
         bool named;
         string expected = ArchiveExpectedSha256(workspace, entry, source, requestSha256, out named);
         bool legacy = !IsSha256(expected);
+        ShareMoveStamp stamp = null;
         if (legacy)
         {
             // Old records with no hash, or a file no record names: one counted read of the system folder, never a write.
             try
             {
-                expected = FileHashWithRetry(SafeRelativePath(Root(systemId), source), EvidenceLimit);
+                expected = HashShareMoveSource(systemId, source, null, false, out stamp);
             }
             catch (FileNotFoundException)
             {
@@ -78,7 +80,16 @@ internal sealed partial class PortableStorage
         {
             {
                 "archived",
-                QueueShareMove(systemId, source, destination, "archive", bucket, expected, named && !dropFromRecords)
+                QueueHashedShareMove(
+                    systemId,
+                    source,
+                    destination,
+                    "archive",
+                    bucket,
+                    expected,
+                    named && !dropFromRecords,
+                    stamp
+                )
             },
             { "queued", true },
         };
@@ -214,5 +225,74 @@ internal sealed partial class PortableStorage
             NewShareMoveAuditLine(key, "LEGACY HASH: " + source + " hashed from the system folder to queue " + action)
         );
         WriteShareMoveAudit(workspace, stored);
+    }
+
+    // An archive name taken on the system folder by another file: the next free _N against the system folder, the
+    // ledger, the records and every file this Commit stages, shortened when _N makes it too long (ArchiveName). This
+    // Document's records and the map follow the new name. When the records give the name to another Document as well,
+    // that file is someone's: the move is left for review and those records are not touched. The planned name is kept
+    // in shareMoveReservedFrom (not as an alias, so a read of the other file never resolves to this one) for a request
+    // built before the reservation. A copy that a stopped Commit already made for this move under such a name (earlier,
+    // from its journal) is used again. False: review.
+    private bool ReserveArchiveName(
+        ShareMovePlan plan,
+        ShareMoveItem item,
+        string sharedRoot,
+        string workspaceRoot,
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> database,
+        List<PublicationEvidence> staged,
+        Dictionary<string, string> renamed,
+        List<Dictionary<string, object>> earlier
+    )
+    {
+        HashSet<string> identity = ShareMoveIdentity(item.Entry, plan.Committed, item.Source, item.Sha256);
+        if (NamedByOtherDocument(database, item.Destination, identity))
+        {
+            item.Reason = ShareMoveNameTakenReason;
+            return false;
+        }
+        var taken = new HashSet<string>(RecordPaths(database), StringComparer.OrdinalIgnoreCase);
+        foreach (Dictionary<string, object> entry in records.Values)
+        {
+            foreach (string key in new[] { "destination", "shareSource" })
+                if (MapField(entry, key) != null)
+                    taken.Add(MapField(entry, key));
+            taken.UnionWith(OldCopySources(entry));
+        }
+        taken.UnionWith(staged.Select(evidence => evidence.Relative));
+        taken.UnionWith(plan.Moves.Select(move => move.Destination));
+        string name = Path.GetFileName(item.Destination),
+            folder = item.Destination.Substring(0, item.Destination.Length - name.Length),
+            extension = name.EndsWith(".pdf.zip", StringComparison.OrdinalIgnoreCase)
+                ? ".pdf.zip"
+                : Path.GetExtension(name),
+            stem = name.Substring(0, name.Length - extension.Length),
+            copied =
+                EarlierArchiveCopy(sharedRoot, earlier, folder + stem, extension, taken)
+                ?? EarlierArchiveCopy(
+                    sharedRoot,
+                    earlier,
+                    NumberedArchiveStart(sharedRoot, workspaceRoot, item.Destination, extension),
+                    extension,
+                    taken
+                ),
+            candidate = copied ?? item.Destination;
+        for (
+            int index = 1;
+            copied == null
+                && (taken.Contains(candidate) || ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, candidate)));
+            index++
+        )
+            candidate = folder + ArchiveName(sharedRoot, workspaceRoot, folder, name, extension, index);
+        RetargetRecordPaths(database, item.Destination, candidate, renamed, identity);
+        records.Remove(item.Destination);
+        if (!item.Entry.ContainsKey("shareMoveReservedFrom"))
+            item.Entry["shareMoveReservedFrom"] = item.Destination;
+        item.Entry["destination"] = candidate;
+        records[candidate] = item.Entry;
+        item.Destination = candidate;
+        plan.MapChanged = true;
+        return true;
     }
 }

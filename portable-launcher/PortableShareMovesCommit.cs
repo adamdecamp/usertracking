@@ -32,6 +32,13 @@ internal sealed partial class PortableStorage
         public string UploadedPdf;
         public bool LeftChangedSource;
         public bool RetireFailed;
+
+        // This Commit pointed a record at P to Q, for a move that a stopped Commit had done (PlanShareMoves).
+        public bool Followed;
+
+        // A stopped Commit did this move, and the file it put at Q is not there any more (IsDoneWithAnotherFile):
+        // what its line says is at Q now.
+        public string Changed;
     }
 
     private sealed class ShareMovePlan
@@ -49,6 +56,14 @@ internal sealed partial class PortableStorage
 
         // The last committed records, or null when they cannot be read (ShareMoveIdentity).
         public Dictionary<string, object> Committed;
+
+        // The records in the system folder when they changed since the starting point, else null (PublishedRecords).
+        public Lazy<Dictionary<string, object>> Published;
+
+        // The moves an earlier Commit of this computer did before it stopped (CommittedMoveMarkers).
+        public HashSet<string> DoneEarlier = new HashSet<string>();
+
+        public string SystemId;
         public bool Active;
         public bool MapChanged;
         public int Retired;
@@ -132,6 +147,8 @@ internal sealed partial class PortableStorage
         string path = LocalWorkspacePublicationPath(workspaceRoot);
         if (!File.Exists(path))
             return new List<Dictionary<string, object>>();
+        // A local file: tests check that opening the system reads it once.
+        ShareTouchProbe.Record("journal", path);
         Dictionary<string, object> journal = ObjectDictionary(
             json.DeserializeObject(ReadProtectedLocalJson(path, "workspace-publication", JournalLimit))
         );
@@ -144,6 +161,7 @@ internal sealed partial class PortableStorage
     // false when the records file changed since the local copy's starting point: usually a Commit of this computer that
     // stopped after it wrote that file.
     private ShareMovePlan PlanShareMoves(
+        string systemId,
         string sharedRoot,
         string workspaceRoot,
         bool baseCurrent,
@@ -154,22 +172,29 @@ internal sealed partial class PortableStorage
         PublicationHashCache hashCache
     )
     {
-        var plan = new ShareMovePlan { Names = ReadShareMoveNames(workspaceRoot) };
+        var plan = new ShareMovePlan
+        {
+            SystemId = systemId,
+            Names = ReadShareMoveNames(workspaceRoot),
+            Published = baseCurrent ? null : PublishedRecords(systemId),
+        };
+        List<Dictionary<string, object>> previous = PreviousJournalMoves(workspaceRoot);
         string committedHash;
         if (
             (
                 plan.Names.Count > 0
+                || previous.Count > 0
                 || records.Values.Any(item => HasPendingShareMove(item) || item.ContainsKey("shareMoveReview"))
             ) && !TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out plan.Committed, out committedHash)
         )
             plan.Committed = null;
         FollowShareMoveNames(plan, sharedRoot, records, database, renamed);
-        KeepReviewedRecordsAtSource(sharedRoot, records, database, renamed, plan.Committed);
-        List<Dictionary<string, object>> previous = PreviousJournalMoves(workspaceRoot);
+        KeepReviewedRecordsAtSource(plan, sharedRoot, records, database, renamed);
         List<Dictionary<string, object>> entries = records.Values.Where(HasPendingShareMove).ToList();
         if (entries.Count == 0 && previous.Count == 0)
             return plan;
         plan.Active = true;
+        plan.DoneEarlier = CommittedMoveMarkers(previous);
         if (entries.Count > 0)
             RecoverTransactions(sharedRoot);
         HashSet<string> named = RecordPaths(database);
@@ -184,15 +209,18 @@ internal sealed partial class PortableStorage
                 Action = MapField(entry, "shareMoveAction"),
                 Expected = MapField(entry, "shareMoveSha256"),
             };
-            // 3a. The records about to be published are the truth; the ledger never moves a file they do not name.
+            // 3a. The records about to be published are the truth; the ledger never moves a file they name at P.
             // A request built before the queue (or before an archive took a free _N) may name an old name of this
-            // Document; only this Document's own artifacts follow (PortableShareMovesRecords.cs).
+            // Document; only this Document's own artifacts follow (PortableShareMovesRecords.cs), not those of another
+            // Document that has the name by now (RecordsHeldAt).
             bool sourceNamed = named.Contains(item.Source),
                 destinationNamed = named.Contains(item.Destination);
+            HashSet<string> identity = ShareMoveIdentity(entry, plan.Committed, item.Source);
+            string reserved = MapField(entry, "shareMoveReservedFrom");
             if (!sourceNamed && !destinationNamed)
                 foreach (
                     string alias in Aliases(entry)
-                        .Concat(new[] { MapField(entry, "shareMoveReservedFrom") })
+                        .Concat(new[] { reserved })
                         .Where(alias => alias != null && named.Contains(alias))
                         .ToArray()
                 )
@@ -201,8 +229,19 @@ internal sealed partial class PortableStorage
                         alias,
                         item.Destination,
                         renamed,
-                        ShareMoveIdentity(entry, plan.Committed, item.Source)
+                        identity,
+                        RecordsHeldAt(records, plan.Committed, alias, SamePath(alias, reserved))
                     );
+            // A move that a stopped Commit did after it wrote its records (DoneEarlier) has its file at Q, and P may be
+            // gone: a record at P does not cancel it or turn it back. This Document's records follow the file to Q;
+            // a record of another Document or of another file at P stays, and P is then left in place for it.
+            if (sourceNamed && IsMoveIn(plan.DoneEarlier, entry))
+            {
+                item.Followed = FollowMoveOfStoppedCommit(sharedRoot, database, item, renamed, identity);
+                destinationNamed |= item.Followed;
+                sourceNamed = false;
+                named = RecordPaths(database);
+            }
             if (sourceNamed && !destinationNamed)
             {
                 RevertLedgerEntry(records, entry, null, null);
@@ -214,8 +253,11 @@ internal sealed partial class PortableStorage
                 item.Reason = "records still name the old path";
             else if (!destinationNamed && MapFlag(entry, "shareMoveRecordsNamedSource"))
                 item.Reason = ShareMoveUnnamedReason;
-            else if (!destinationNamed && item.Action != "archive")
+            else if (!destinationNamed && !AppliesWithoutRecord(entry))
                 item.Reason = ShareMoveNeverNamedReason;
+            List<Dictionary<string, object>> earlier = previous
+                .Where(move => MapField(move, "moveId") == item.MoveId)
+                .ToList();
             if (item.Reason == null)
                 try
                 {
@@ -229,7 +271,7 @@ internal sealed partial class PortableStorage
                         staged,
                         renamed,
                         hashCache,
-                        previous.Where(move => MapField(move, "moveId") == item.MoveId).ToList()
+                        earlier
                     );
                 }
                 catch (PublicationLeaseLostException)
@@ -238,21 +280,22 @@ internal sealed partial class PortableStorage
                 }
                 catch (Exception error)
                 {
-                    // A file that is locked, denied or too large is a review item, as at copy (step 5); an unreachable
-                    // system folder still stops the Commit. Once the records file is written the move is committed and
-                    // is never turned back: the error stops this Commit, and the same one can run again.
-                    if (!baseCurrent || (!IsPerFileShareError(error) && !(error is InvalidDataException)))
+                    // A file that is locked, denied or too large, or whose path is too long, is a review item, as at
+                    // copy (step 5); an unreachable system folder still stops the Commit. Once the records file is
+                    // written the move is committed and is never turned back: the error stops this Commit, and the same
+                    // one can run again. So does a move that a stopped Commit did and that left the records file as it
+                    // was (DoneEarlier): its old file may be gone, and a review would name it there. Such a move is
+                    // never turned back once its old file is gone (IsDoneWithAnotherFile).
+                    if (!baseCurrent || IsMoveIn(plan.DoneEarlier, entry) || !IsShareMoveReviewError(systemId, error))
                         throw;
-                    item.Reason = "could not be read on the system folder: " + CleanLine(error.Message, 200);
+                    item.Reason = "could not be read on the system folder: " + ShareMoveErrorText(error);
                 }
             (item.Reason == null ? plan.Moves : plan.Reviews).Add(item);
         }
-        var current = new HashSet<string>(
-            plan.Moves.Select(item => item.MoveId + "\n" + item.Destination.ToUpperInvariant())
-        );
+        var current = new HashSet<string>(plan.Moves.Select(item => ShareMoveMarker(item.MoveId, item.Destination)));
         foreach (Dictionary<string, object> move in previous)
         {
-            string marker = MapField(move, "moveId") + "\n" + (MapField(move, "destination") ?? "").ToUpperInvariant();
+            string marker = ShareMoveMarker(MapField(move, "moveId"), MapField(move, "destination"));
             // The records of a committed move are in the system folder, so its copy is never a leftover.
             if (current.Contains(marker) || MapFlag(move, "committed"))
                 continue;
@@ -263,7 +306,8 @@ internal sealed partial class PortableStorage
     }
 
     // 3c. What the system folder holds decides how the move is done, or whether it becomes a review item. earlier: what
-    // a stopped Commit's journal says about this move.
+    // a stopped Commit's journal says about this move. A move that such a Commit did, and whose old file is gone, is
+    // never a review item (IsDoneWithAnotherFile).
     private void ClassifyShareMove(
         ShareMovePlan plan,
         ShareMoveItem item,
@@ -295,9 +339,11 @@ internal sealed partial class PortableStorage
                     item.UploadedPdf = EvidencePdfSha256(destination);
                 return;
             }
+            if (IsDoneWithAnotherFile(plan, item, sharedRoot, workspaceRoot, database, hashCache, earlier, true))
+                return;
             if (item.Action != "archive")
             {
-                item.Reason = "name taken on the system folder";
+                item.Reason = ShareMoveNameTakenReason;
                 return;
             }
             // The name is free now, or it holds the copy a stopped Commit made under it: either way, look again.
@@ -322,16 +368,13 @@ internal sealed partial class PortableStorage
             item.SourceLength = info.Length;
             item.SourceTicks = info.LastWriteTimeUtc.Ticks;
             string published = MapField(item.Entry, "publishedSha256");
-            object length,
-                ticks;
-            bool receipt =
-                IsSha256(published)
-                && item.Entry.TryGetValue("sharedLength", out length)
-                && item.Entry.TryGetValue("sharedLastWriteUtcTicks", out ticks)
-                && Convert.ToInt64(length, CultureInfo.InvariantCulture) == info.Length
-                && Convert.ToInt64(ticks, CultureInfo.InvariantCulture) == info.LastWriteTimeUtc.Ticks;
-            string hash = receipt ? published.ToLowerInvariant() : ShareHash(source);
-            if (receipt || MatchesExpected(source, hash, item.Expected))
+            bool receipt = IsSha256(published) && SameAsReceipt(item.Entry, info),
+                queued = !receipt && SameAsQueued(item.Entry, info);
+            string hash =
+                receipt ? published.ToLowerInvariant()
+                : queued ? item.Expected.ToLowerInvariant()
+                : ShareHash(source);
+            if (receipt || queued || MatchesExpected(source, hash, item.Expected))
             {
                 item.Mode = "server-copy";
                 item.Sha256 = hash;
@@ -351,7 +394,8 @@ internal sealed partial class PortableStorage
             item.LocalCopy = earlier.Count > 0 ? MatchingLocalCopy(workspaceRoot, item, hashCache) : null;
             if (item.LocalCopy == null)
             {
-                item.Reason = "missing on the system folder";
+                if (!IsDoneWithAnotherFile(plan, item, sharedRoot, workspaceRoot, database, hashCache, earlier, false))
+                    item.Reason = "missing on the system folder";
                 return;
             }
         }
@@ -361,72 +405,43 @@ internal sealed partial class PortableStorage
         item.UploadedPdf = EvidencePdfSha256(item.LocalCopy);
     }
 
-    // An archive name taken on the system folder by another file: the next free _N against the system folder, the
-    // ledger, the records and every file this Commit stages, shortened when _N makes it too long (ArchiveName). This
-    // Document's records and the map follow the new name. When the records give the name to another Document as well,
-    // that file is someone's: the move is left for review and those records are not touched. The planned name is kept
-    // in shareMoveReservedFrom (not as an alias, so a read of the other file never resolves to this one) for a request
-    // built before the reservation. A copy that a stopped Commit already made for this move under such a name (earlier,
-    // from its journal) is used again. False: review.
-    private bool ReserveArchiveName(
+    // A move that a stopped Commit did, and whose old file is gone, is never turned back to its old name, whatever its
+    // new name holds by now: that Commit put the file there, and a review would give the records a path with no file.
+    // Asked when the file it put there is not there any more: the name holds another file (taken), or none, and the
+    // local copy cannot put the file back at that name. True for such a move, which is then finished as it is: the
+    // records keep the new name with the file that has it, nothing is copied or removed, and one line says so
+    // (AuditAppliedShareMoves). False for any other move, and for an archive that the local copy can put back under a
+    // free _N (ReserveArchiveName), which no record of another Document prevents.
+    private bool IsDoneWithAnotherFile(
         ShareMovePlan plan,
         ShareMoveItem item,
         string sharedRoot,
         string workspaceRoot,
-        Dictionary<string, Dictionary<string, object>> records,
         Dictionary<string, object> database,
-        List<PublicationEvidence> staged,
-        Dictionary<string, string> renamed,
-        List<Dictionary<string, object>> earlier
+        PublicationHashCache hashCache,
+        List<Dictionary<string, object>> earlier,
+        bool taken
     )
     {
-        HashSet<string> identity = ShareMoveIdentity(item.Entry, plan.Committed, item.Source, item.Sha256);
-        if (NamedByOtherDocument(database, item.Destination, identity))
-        {
-            item.Reason = "name taken on the system folder";
-            return false;
-        }
-        var taken = new HashSet<string>(RecordPaths(database), StringComparer.OrdinalIgnoreCase);
-        foreach (Dictionary<string, object> entry in records.Values)
-        {
-            foreach (string key in new[] { "destination", "shareSource" })
-                if (MapField(entry, key) != null)
-                    taken.Add(MapField(entry, key));
-            taken.UnionWith(OldCopySources(entry));
-        }
-        taken.UnionWith(staged.Select(evidence => evidence.Relative));
-        taken.UnionWith(plan.Moves.Select(move => move.Destination));
-        string name = Path.GetFileName(item.Destination),
-            folder = item.Destination.Substring(0, item.Destination.Length - name.Length),
-            extension = name.EndsWith(".pdf.zip", StringComparison.OrdinalIgnoreCase)
-                ? ".pdf.zip"
-                : Path.GetExtension(name),
-            stem = name.Substring(0, name.Length - extension.Length),
-            copied =
-                EarlierArchiveCopy(sharedRoot, earlier, folder + stem, extension, taken)
-                ?? EarlierArchiveCopy(
-                    sharedRoot,
-                    earlier,
-                    NumberedArchiveStart(sharedRoot, workspaceRoot, item.Destination, extension),
-                    extension,
-                    taken
-                ),
-            candidate = copied ?? item.Destination;
-        for (
-            int index = 1;
-            copied == null
-                && (taken.Contains(candidate) || ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, candidate)));
-            index++
+        if (
+            !plan.DoneEarlier.Contains(ShareMoveMarker(item.MoveId, item.Destination))
+            || ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, item.Source))
         )
-            candidate = folder + ArchiveName(sharedRoot, workspaceRoot, folder, name, extension, index);
-        RetargetRecordPaths(database, item.Destination, candidate, renamed, identity);
-        records.Remove(item.Destination);
-        if (!item.Entry.ContainsKey("shareMoveReservedFrom"))
-            item.Entry["shareMoveReservedFrom"] = item.Destination;
-        item.Entry["destination"] = candidate;
-        records[candidate] = item.Entry;
-        item.Destination = candidate;
-        plan.MapChanged = true;
+            return false;
+        HashSet<string> identity = ShareMoveIdentity(item.Entry, plan.Committed, item.Source);
+        if (
+            taken
+            && item.Action == "archive"
+            && MatchingLocalCopy(workspaceRoot, item, hashCache) != null
+            && !NamedByOtherDocument(database, item.Destination, identity)
+        )
+            return false;
+        Dictionary<string, object> written = earlier.First(move =>
+            MapFlag(move, "committed") && SamePath(MapField(move, "destination"), item.Destination)
+        );
+        item.Mode = "copied";
+        item.Sha256 = MapField(written, "sha256");
+        item.Changed = taken ? "another file has that name now" : "no file has that name now";
         return true;
     }
 }

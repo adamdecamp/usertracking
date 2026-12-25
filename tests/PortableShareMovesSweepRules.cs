@@ -16,7 +16,11 @@ using System.Text.RegularExpressions;
 //  I6  nothing is left over that is not listed for the operator;
 //  I7  a Read-Only session at any stop point finds a file at each recorded path.
 // A file that was changed or removed on the system folder by somebody else, with no other copy there, is the one
-// exception to I1, I2 and I7: its record stays at P, as design section 3 (step 3c) says.
+// exception to I1, I2 and I7: its record stays at P, as design section 3 (step 3c) says. A record made at the old name
+// of the released file after the stop (SweepRecordedStyles) is checked as any other; a move it cancels has that one
+// line, and the file is then at its old name only. Only the found- and put- styles make a record that gives no hash,
+// for that file or for the other file put at its old name; a hash that a record gives is always checked. A file
+// that is nobody's here is never listed as an old copy.
 internal static partial class PortableStorageTests
 {
     private const string SweepFolder = "Organizations/GOV/GOV DoD Cyber Cert/";
@@ -38,9 +42,12 @@ internal static partial class PortableStorageTests
         return (Dictionary<string, object>)((object[])SweepUser(database, id)["artifacts"]).Single();
     }
 
+    // sha256 null: the record gives no hash.
     private static void SweepRecord(Dictionary<string, object> database, string id, string path, string sha256)
     {
-        var artifact = new Dictionary<string, object> { { "kind", "DoD Cyber Cert" }, { "sha256", sha256 } };
+        var artifact = new Dictionary<string, object> { { "kind", "DoD Cyber Cert" } };
+        if (sha256 != null)
+            artifact["sha256"] = sha256;
         PointArtifact(artifact, path);
         SweepUser(database, id)["artifacts"] = new object[] { artifact };
     }
@@ -148,7 +155,7 @@ internal static partial class PortableStorageTests
             var database = (Dictionary<string, object>)Json.DeserializeObject(Database("sweep@example.test"));
             string user = Json.Serialize(((object[])database["users"])[0]);
             database["users"] = documents
-                .Concat(new[] { "New", "Note", "Second" })
+                .Concat(new[] { "New", "Note", "Second", "Released" })
                 .Select(id =>
                 {
                     Dictionary<string, object> item = Decode(user);
@@ -162,8 +169,9 @@ internal static partial class PortableStorageTests
             foreach (string tag in documents)
                 SweepLocalDocument(fixture, database, tag);
             AddSharedFile(fixture, DocumentPath("Gamma"), "sweep Gamma");
-            database = (Dictionary<string, object>)
-                Decode(fixture.Storage.PublishWorkspace(fixture.SystemId, SweepRequest(database)))["manifest"];
+            database =
+                (Dictionary<string, object>)
+                    Decode(fixture.Storage.PublishWorkspace(fixture.SystemId, SweepRequest(database)))["manifest"];
             AddSharedFile(fixture, DocumentPath("Released"), "sweep Released");
             foreach (string tag in documents.Concat(new[] { "Released" }))
                 result.Documents.Add(
@@ -288,7 +296,17 @@ internal static partial class PortableStorageTests
         foreach (KeyValuePair<string, Dictionary<string, object>> item in SweepArtifacts(database))
         {
             string path = (string)item.Value["path"],
-                hash = (string)item.Value["sha256"];
+                hash = item.Value.ContainsKey("sha256") ? (string)item.Value["sha256"] : null;
+            // The found- and put- styles record the released file with no hash, and the put- styles the other file
+            // they put at its old name, for the user Second.
+            bool put = run.Case.Style.StartsWith("put-", StringComparison.Ordinal),
+                bare =
+                    hash == null
+                    && (
+                        item.Key == run.Main.Name
+                            ? put || run.Case.Style.StartsWith("found-", StringComparison.Ordinal)
+                            : put && item.Key == "Second"
+                    );
             if (named.ContainsKey(path))
                 throw run.Broken("I1", "two records name " + path + state);
             named[path] = item.Key;
@@ -299,7 +317,7 @@ internal static partial class PortableStorageTests
                 !files.ContainsKey(path)
                 || (document != null && files[path].Value != document.Pdf)
                 || (document == null && !run.Foreign.ContainsKey(path))
-                || (hash != files[path].Key && hash != files[path].Value)
+                || (!bare && hash != files[path].Key && hash != files[path].Value)
                 || Path.GetFileName(path) != (string)item.Value["filename"]
             )
                 throw run.Broken("I1", path + " does not hold " + item.Key + " as recorded" + state);
@@ -336,7 +354,7 @@ internal static partial class PortableStorageTests
                 !files.ContainsKey(document.Source)
                 || files[document.Source].Value != document.Pdf
                 || (
-                    run.Base.Documents.Any(item => item.Name == document.Name)
+                    run.Base.Documents.Any(item => item.Name == document.Name && item.Recorded)
                     && document.Recorded
                     && Json.Serialize(SweepArtifact(database, document.Name))
                         != Json.Serialize(SweepArtifact(Decode(run.Base.Database), document.Name))
@@ -379,9 +397,19 @@ internal static partial class PortableStorageTests
                 .Concat(reviews.Select(item => (string)item["path"])),
             StringComparer.OrdinalIgnoreCase
         );
+        string listed = reviews
+            .Where(item => (string)item["kind"] != "move")
+            .Select(item => (string)item["path"])
+            .FirstOrDefault(run.Foreign.ContainsKey);
+        if (listed != null)
+            throw run.Broken("I6", listed + ", which is nobody's here, is listed as an old copy" + state);
         string released = run.Document("Released").Pdf,
             extra = files.Keys.Where(path => !known.Contains(path) && files[path].Value != released).FirstOrDefault();
-        if (files.Count(file => file.Value.Value == released && !known.Contains(file.Key)) > 1)
+        // Once a record names the released file, no other copy of it is left.
+        if (
+            files.Count(file => file.Value.Value == released && !known.Contains(file.Key))
+            > (run.Document("Released").Recorded ? 0 : 1)
+        )
             extra = "a second released file";
         if (extra != null)
             throw run.Broken("I6", extra + " is left over" + state);
@@ -398,7 +426,8 @@ internal static partial class PortableStorageTests
             )
         )
             throw run.Broken("I6", "a finished Commit left a waiting move or temporary files" + state);
-        string stray = map.Values.Where(entry => !entry.ContainsKey("shareMoveOnly"))
+        string stray = map
+            .Values.Where(entry => !entry.ContainsKey("shareMoveOnly"))
             .Select(entry => (string)entry["destination"])
             .FirstOrDefault(path => !named.ContainsKey(path));
         if (stray != null)
@@ -436,7 +465,7 @@ internal static partial class PortableStorageTests
             restored = counts.Sum(match => Int32.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture)),
             healed = 0,
             done = lines.Count(line => line.StartsWith("COMMIT FILE MOVE ALREADY DONE: ", StringComparison.Ordinal)),
-            moved = run.OtherMoved ? 1 : 0;
+            moved = run.MoreMoves + (run.OtherMoved ? 1 : 0);
         foreach (SweepDocument document in run.Documents.Where(item => item.Target != null))
         {
             Func<string, int> count = text => lines.Count(line => line.StartsWith(text, StringComparison.Ordinal));
@@ -453,12 +482,24 @@ internal static partial class PortableStorageTests
                 throw run.Broken("I5", review + " review lines for " + document.Name + state);
             if (atTarget && review > 0 && run.Retries == 0 && !run.OtherMoved)
                 throw run.Broken("I5", "a review line for " + document.Name + ", which was moved" + state);
-            if (left > 1 || (atTarget && left == 0 && files.ContainsKey(document.Source)))
+            // Only a file that a record names is kept by the records. A line that fills its 460 characters, before
+            // its identifier, is cut and may not say so.
+            if (
+                lines.Any(line =>
+                    line.StartsWith("COMMIT FILE MOVE REVIEW: " + document.Source + " ", StringComparison.Ordinal)
+                    && line.Contains("; records keep ") != document.Recorded
+                    && !(document.Recorded && line.IndexOf("; line ", StringComparison.Ordinal) == 460)
+                )
+            )
+                throw run.Broken("I5", "a review line that is wrong about the records of " + document.Name + state);
+            // A file that somebody put at the old name since is not an old copy: no line says it was left in place.
+            bool other = run.Foreign.ContainsKey(document.Source);
+            if (left > (other ? 0 : 1) || (atTarget && left == 0 && !other && files.ContainsKey(document.Source)))
                 throw run.Broken("I5", left + " old copy lines for " + document.Name + state);
         }
         if (done == 0 && restored != healed)
             throw run.Broken("I5", restored + " restored for " + healed + state);
-        if (applied + done != moved || lines.Any(line => line.Contains("CANCELLED")))
+        if (applied + done != moved || lines.Count(line => line.Contains("CANCELLED")) != (run.Cancelled ? 1 : 0))
             throw run.Broken("I5", applied + " applied and " + done + " already done for " + moved + " moved" + state);
     }
 }

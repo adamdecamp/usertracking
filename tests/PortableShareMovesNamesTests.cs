@@ -16,6 +16,7 @@ internal static partial class PortableStorageTests
         RunShareMoveResentAfterReopen(parent);
         RunShareMoveNamesOfOthers(parent);
         RunShareMoveDismissedAfterFailure(parent);
+        RunShareMoveDismissedCopyLeft(parent);
         RunShareMoveDismissedNameOfOther(parent);
         RunShareMoveIntendedNameTaken(parent);
         RunShareMoveReservedCopyReused(parent);
@@ -229,6 +230,42 @@ internal static partial class PortableStorageTests
                     action + ": the same move queued again later is applied."
                 );
             }
+        }
+    }
+
+    // A Commit that stopped had copied the file to its new name. The next one leaves the move for review, because the
+    // records name the old path as well, and the copy stays, because a record named it. After Keep Where It Is a
+    // request that still names the intended path is published at the old name, where the Document is kept: the file
+    // never had the intended name, so the copy there does not keep the record (ShareMoveName.Moved).
+    private static void RunShareMoveDismissedCopyLeft(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-dismissed-copy");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitDocument(fixture, "DismissedCopy");
+            string source = (string)artifact["path"],
+                intended = DocumentPath("DismissedCopyRenamed");
+            Queue(fixture, source, intended, "relabel", null);
+            PointArtifact(artifact, intended);
+            string stopped = PublishStoppedAt(fixture, "move-copy");
+            Dictionary<string, object> second = AddRecord(fixture, source, (string)artifact["sha256"]);
+            Publish(fixture);
+            Assert(
+                stopped != null
+                    && stopped.Contains("Synthetic stop")
+                    && ReviewOf(fixture, source) != null
+                    && File.Exists(SharePath(fixture, source))
+                    && File.Exists(SharePath(fixture, intended)),
+                "The move is left for review with the stopped Commit's copy at the intended name: " + stopped
+            );
+            fixture.Artifacts.Remove(second);
+            PostReview(fixture, "dismiss", source, source);
+            Publish(fixture);
+            Assert(
+                ReadOnlyPaths(fixture).SequenceEqual(new[] { source }) && File.Exists(SharePath(fixture, source)),
+                "After Keep Where It Is the record goes back, also with a copy at the intended name: "
+                    + String.Join(", ", ReadOnlyPaths(fixture))
+            );
         }
     }
 

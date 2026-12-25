@@ -88,6 +88,7 @@ internal sealed partial class PortableStorage
             action = MapField(item, "shareMoveAction"),
             bucket = MapField(item, "shareMoveBucket");
         Guid moveId;
+        ValidateShareMoveStamp(item, source != null);
         if (source != null)
         {
             if (
@@ -103,7 +104,7 @@ internal sealed partial class PortableStorage
             if (SamePath(source, MapField(item, "destination")))
                 throw InvalidShareMove("file move");
             item["shareSource"] = source;
-            // The name an archive was planned under before Commit chose a free _N (PortableShareMovesCommit.cs).
+            // The name an archive was planned under before Commit chose a free _N (ReserveArchiveName).
             if (item.ContainsKey("shareMoveReservedFrom"))
                 item["shareMoveReservedFrom"] = LedgerPath(root, MapField(item, "shareMoveReservedFrom"));
         }

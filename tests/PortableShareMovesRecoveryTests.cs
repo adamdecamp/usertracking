@@ -50,9 +50,12 @@ internal static partial class PortableStorageTests
         AddRecord(fixture, path, Sha256(File.ReadAllBytes(LocalEvidenceFile(fixture.Storage, fixture.SystemId, path))));
     }
 
+    // sha256 null: the record gives no hash, as the page records a file that Sync found on the system folder.
     private static Dictionary<string, object> AddRecord(MoveFixture fixture, string path, string sha256)
     {
-        var artifact = new Dictionary<string, object> { { "kind", "DoD Cyber Cert" }, { "sha256", sha256 } };
+        var artifact = new Dictionary<string, object> { { "kind", "DoD Cyber Cert" } };
+        if (sha256 != null)
+            artifact["sha256"] = sha256;
         PointArtifact(artifact, path);
         fixture.Artifacts.Add(artifact);
         return artifact;
@@ -665,9 +668,9 @@ internal static partial class PortableStorageTests
                             + source
                             + " → "
                             + archived
-                            + " (archive) not moved: changed by another Commit; records keep "
-                            + source,
-                "The next Commit uploads nothing and its audit line names the overtaken move: " + MoveLines(result)
+                            + " (archive) not moved: changed by another Commit",
+                "The next Commit uploads nothing and its audit line names the overtaken move, which no record keeps: "
+                    + MoveLines(result)
             );
         }
     }
@@ -734,8 +737,7 @@ internal static partial class PortableStorageTests
                     && written("COMMIT FILE MOVE CANCELLED: records still name " + cancelledSource) == 1
                     && written("COMMIT FILE MOVE RETIRE: " + healedSource) == 1
                     && written("COMMIT FILE MOVE RETIRE: " + pinnedSource) == 1,
-                "The next run writes the COMMIT line and each move line once: "
-                    + String.Join(" | ", actions.Take(6))
+                "The next run writes the COMMIT line and each move line once: " + String.Join(" | ", actions.Take(6))
             );
         }
     }

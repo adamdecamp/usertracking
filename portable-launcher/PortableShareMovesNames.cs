@@ -7,8 +7,9 @@ using System.Linq;
 // What a file move's Document is called after the move has left the ledger. A Commit request can be older than that: a
 // background job always sends its saved request again, and the page keeps its records when a Commit fails after the
 // local evidence map was written, or until a dismissed review reaches them. Such a request still names the planned
-// archive name Commit replaced, an earlier name of a chained move, the intended name of a dismissed move, or the hash
-// the file had before Commit uploaded the local copy. Published as it is, it would name another Document's file or none.
+// archive name Commit replaced, an earlier name of a chained move, the intended name of a dismissed move, the old name
+// of a file that no record named when it was moved and that got a record there since, or the hash the file had
+// before Commit uploaded the local copy. Published as it is, it would name another Document's file or none.
 //
 // Each change is kept in a protected file in the local copy, written before the local evidence map write that drops the
 // ledger fields. PlanShareMoves applies it to this Document's own artifacts before the records hash is computed. Once a
@@ -32,6 +33,17 @@ internal sealed partial class PortableStorage
 
         // The request of this Commit still had the old name or hash.
         public bool Used;
+
+        // No record named the file when Commit moved it from From to To. A record made at From since follows the
+        // file, unless a file that is not the old copy is at From by now (RecordsOfFileBackAt). At every other name
+        // a file may be a copy that a stopped Commit left, or the old copy of a file the records named: it keeps a
+        // record only while no file is at To (MovedToName), and a record with no hash stays there with a file that is
+        // not such a copy (RecordsOfAnotherFileAt).
+        public bool Moved;
+
+        // The operator answered the review of the old copy at From with Keep Where It Is (KeepOldCopy): the local
+        // evidence map no longer tracks that file, and it is the old copy still.
+        public bool OldCopyKept;
     }
 
     private static string ShareMoveNamesPath(string workspaceRoot)
@@ -118,6 +130,8 @@ internal sealed partial class PortableStorage
                 .ToArray(),
             Sha256 = MapField(item, "sha256"),
             PdfSha256 = MapField(item, "pdfSha256"),
+            Moved = MapFlag(item, "moved"),
+            OldCopyKept = MapFlag(item, "oldCopyKept"),
         };
         if (
             name.Identity.Length == 0
@@ -156,6 +170,8 @@ internal sealed partial class PortableStorage
                                         { "identity", name.Identity },
                                         { "sha256", name.Sha256 },
                                         { "pdfSha256", name.PdfSha256 },
+                                        { "moved", name.Moved },
+                                        { "oldCopyKept", name.OldCopyKept },
                                     }
                             )
                             .ToArray()
@@ -168,7 +184,9 @@ internal sealed partial class PortableStorage
     // Points this Document's own artifacts in an older request at what was committed (or kept). A name that is this
     // Document's by now is left alone: an entry or a waiting move has it, or the committed records give it. When those
     // cannot be read, the records follow only to a file that is on the system folder. A record whose file was moved to
-    // that name outside Commit is left alone as well (MovedToName).
+    // that name outside Commit is left alone as well (MovedToName), and so is one of a file put at the old name of a
+    // file that no record named when it was moved (RecordsOfFileBackAt), or of another file at any other name of a
+    // moved file (RecordsOfAnotherFileAt).
     private static void FollowShareMoveNames(
         ShareMovePlan plan,
         string sharedRoot,
@@ -184,7 +202,13 @@ internal sealed partial class PortableStorage
             {
                 if (
                     !NamesOwnFile(database, name.From, identity)
-                    || IsNameClaimed(records, database, name.From, identity)
+                    || IsNameClaimed(
+                        records,
+                        database,
+                        name.From,
+                        identity,
+                        IsOlderThanMove(plan, records, database, name, identity) ? "" : null
+                    )
                     || (
                         plan.Committed == null
                             ? !ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, name.To))
@@ -193,7 +217,26 @@ internal sealed partial class PortableStorage
                     || MovedToName(sharedRoot, name.From, name.To, identity)
                 )
                     continue;
-                name.Used |= RetargetRecordPaths(database, name.From, name.To, renamed, identity);
+                bool tracked = name.OldCopyKept || TracksOldCopy(records, name.From);
+                name.Used |= RetargetRecordPaths(
+                    database,
+                    name.From,
+                    name.To,
+                    renamed,
+                    identity,
+                    name.Moved
+                        ? RecordsOfFileBackAt(sharedRoot, database, name.From, name.To, identity, tracked)
+                        : RecordsOfAnotherFileAt(
+                            sharedRoot,
+                            database,
+                            plan.Committed,
+                            plan.Published,
+                            name.From,
+                            name.To,
+                            identity,
+                            false
+                        )
+                );
             }
             if (name.Sha256 == null)
                 continue;
@@ -212,66 +255,21 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // True when the Document's file is at name and not at the name a record would be pointed at instead (other): it was
-    // moved there outside Commit (the immediate archive, relabel, organize, rework and restore branches, which do not
-    // change the move ledger), so the record that names it is right. Hashes a file only when other is missing.
-    private static bool MovedToName(string sharedRoot, string name, string other, HashSet<string> identity)
-    {
-        string path = SafeRelativePath(sharedRoot, name);
-        if (ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, other)) || !ShareFileExists(sharedRoot, path))
-            return false;
-        if (identity.Contains(ShareHash(path)))
-            return true;
-        try
-        {
-            return path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-                && identity.Contains(EvidencePdfSha256(path));
-        }
-        catch (InvalidDataException)
-        {
-            return false;
-        }
-    }
-
-    // True when an entry of this Document has the name by now, or a waiting move of it had the name. An entry of another
-    // Document does not count: the hashes keep the two apart, unless a record at that name has none.
-    private static bool IsNameClaimed(
-        Dictionary<string, Dictionary<string, object>> records,
-        Dictionary<string, object> database,
-        string path,
-        HashSet<string> identity
-    )
-    {
-        Dictionary<string, object>[] owners = records
-            .Values.Where(entry =>
-                SamePath(MapField(entry, "destination"), path)
-                || (
-                    HasPendingShareMove(entry)
-                    && (SamePath(MapField(entry, "shareMoveReservedFrom"), path) || HasAlias(entry, path))
-                )
-            )
-            .ToArray();
-        return owners.Any(entry => ShareMoveIdentity(entry, null, null).Overlaps(identity))
-            || (
-                owners.Length > 0
-                && ArtifactsAt(database, path).Any(artifact => String.IsNullOrEmpty(MapField(artifact, "sha256")))
-            );
-    }
-
     // A move left for review keeps its records at P. A request built before the review (a resumed Commit, a background
     // job's saved request) may still name the intended path, or the planned archive name Commit gave up for it
     // (reservedFrom); those go back to P too, unless that name is the Document's by now (IsNameClaimed) or its file was
-    // moved there outside Commit (MovedToName).
+    // moved there outside Commit (MovedToName), or the record is that of another file there (RecordsOfAnotherFileAt).
     // Records already committed at the intended path stay there (another operator did the move; SettleCommittedMoves).
     // When the committed records cannot be read, they go back only to a P that is on the system folder.
     private static void KeepReviewedRecordsAtSource(
+        ShareMovePlan plan,
         string sharedRoot,
         Dictionary<string, Dictionary<string, object>> records,
         Dictionary<string, object> database,
-        Dictionary<string, string> renamed,
-        Dictionary<string, object> committed
+        Dictionary<string, string> renamed
     )
     {
+        Dictionary<string, object> committed = plan.Committed;
         foreach (KeyValuePair<string, Dictionary<string, object>> pair in records.ToArray())
         {
             if (!pair.Value.ContainsKey("shareMoveReview"))
@@ -282,7 +280,7 @@ internal sealed partial class PortableStorage
                 continue;
             foreach (string intended in ReviewedNames(review))
                 if (
-                    !IsNameClaimed(records, database, intended, identity)
+                    !IsNameClaimed(records, database, intended, identity, MapField(review, "atUtc") ?? "")
                     && NamesOwnFile(database, intended, identity)
                     && (
                         committed == null
@@ -291,7 +289,23 @@ internal sealed partial class PortableStorage
                     )
                     && !MovedToName(sharedRoot, intended, pair.Key, identity)
                 )
-                    RetargetRecordPaths(database, intended, pair.Key, renamed, identity);
+                    RetargetRecordPaths(
+                        database,
+                        intended,
+                        pair.Key,
+                        renamed,
+                        identity,
+                        RecordsOfAnotherFileAt(
+                            sharedRoot,
+                            database,
+                            committed,
+                            plan.Published,
+                            intended,
+                            pair.Key,
+                            identity,
+                            IsTakenName(review, intended)
+                        )
+                    );
         }
     }
 
@@ -316,14 +330,20 @@ internal sealed partial class PortableStorage
                 ShareMoveIdentity(item.Entry, plan.Committed, item.Source, item.Sha256),
                 item.Uploaded ? item.Sha256 : null,
                 item.UploadedPdf,
-                database
+                database,
+                item.Followed || AppliesWithoutRecord(item.Entry) ? item.Source : null
             );
         if (names.Count > 0 || plan.Names.Count > 0)
             WriteShareMoveNames(workspaceRoot, names);
         FailAfter("move-names-kept");
     }
 
-    // uploaded: the new recorded hash when Commit uploaded the local copy, else null.
+    // uploaded: the new recorded hash when Commit uploaded the local copy, else null. followed: the old name, when a
+    // record of this Document may still name it, else null. This Commit pointed one there at the new name (a move a
+    // stopped Commit had done) and the same request sent again still names it; or no record named the file when it
+    // was moved (AppliesWithoutRecord), and one made at its old name since, in the working records or in a request
+    // that is sent again, belongs at the new name. It is kept also when no record names the file now, and only this
+    // second kind is marked (ShareMoveName.Moved).
     private static void AddShareMoveNames(
         List<ShareMoveName> names,
         Dictionary<string, object> entry,
@@ -332,7 +352,8 @@ internal sealed partial class PortableStorage
         HashSet<string> identity,
         string uploaded,
         string uploadedPdf,
-        Dictionary<string, object> database
+        Dictionary<string, object> database,
+        string followed = null
     )
     {
         Func<ShareMoveName, bool> same = name => name.Identity.Any(identity.Contains);
@@ -344,13 +365,14 @@ internal sealed partial class PortableStorage
             name.Sha256 = uploaded ?? name.Sha256;
             name.PdfSha256 = uploaded == null ? name.PdfSha256 : uploadedPdf;
         }
-        // No record names the file: there is nothing to point anywhere.
-        if (!NamesOwnFile(database, destination, identity))
+        // No record names the file: there is nothing to point anywhere, unless one may name its old path (followed).
+        if (followed == null && !NamesOwnFile(database, destination, identity))
             return;
         foreach (
             string from in Aliases(entry)
                 .Where(alias => !SamePath(alias, source))
                 .Concat(new[] { MapField(entry, "shareMoveReservedFrom"), uploaded == null ? null : destination })
+                .Concat(new[] { followed })
                 .Where(name => name != null)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray()
@@ -365,6 +387,7 @@ internal sealed partial class PortableStorage
                     Identity = identity.ToArray(),
                     Sha256 = uploaded,
                     PdfSha256 = uploaded == null ? null : uploadedPdf,
+                    Moved = SamePath(from, followed) && AppliesWithoutRecord(entry),
                 }
             );
         }
@@ -402,9 +425,14 @@ internal sealed partial class PortableStorage
         }
         WriteShareMoveNames(workspaceRoot, names);
         var result = new Dictionary<string, object> { { "dismissed", true }, { "key", key } };
-        // The same rule as at Commit, from the local copy alone.
+        // The same rule as at Commit. The system folder is read only when a record with no hash has such a name.
         string[] back = intended
-            .Where(from => !records.ContainsKey(from) && committed != null && !NamesOwnFile(committed, from, identity))
+            .Where(from =>
+                !records.ContainsKey(from)
+                && committed != null
+                && !NamesOwnFile(committed, from, identity)
+                && !KeepsRecordOfAnotherFile(systemId, committed, from, key, identity, IsTakenName(review, from))
+            )
             .ToArray();
         if (back.Length > 0)
         {

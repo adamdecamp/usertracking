@@ -59,7 +59,8 @@ export function DocumentRenamerModal({
   onProcessing: (status: ProcessingStatus) => void;
   /**
    * Points the records at each recorded PDF whose rename the launcher left for the next Commit, and returns the renames
-   * the records now follow (only those can be applied at Commit).
+   * the records now follow. Commit applies the queued rename of a recorded PDF only while the records name the new
+   * path; it applies the queued rename of a PDF no record names as it is.
    */
   onRenamesQueued: (moves: {from: string; to: string}[]) => Promise<readonly {from: string; to: string}[]>;
 }) {
@@ -129,7 +130,14 @@ export function DocumentRenamerModal({
           completed.add(item.id);
           // A queued rename's audit line waits until the records follow it (below).
           if (result.queued)
-            queuedMoves.push({from: item.path, to: result.path, cancelled: result.cancelled, item, ref: result.ref});
+            queuedMoves.push({
+              from: item.path,
+              to: result.path,
+              cancelled: result.cancelled,
+              unrecorded: result.unrecorded,
+              item,
+              ref: result.ref
+            });
           else
             auditActions.push(
               `RENAME PDF WITHOUT CONTENT CHANGE: ${item.path} renamed to ${result.path}${atCommitSuffix(result)}; ${atCommitCheck(result, 'SHA-256 verified')}`
@@ -157,8 +165,8 @@ export function DocumentRenamerModal({
         detail: `${item.filename} → ${target}`
       });
     }
-    // A queued rename is applied at Commit only while the records name the new path (8b's records check), so the
-    // records follow it now, as a Sync's rename does. One they cannot follow is renamed back at once.
+    // Commit applies the queued rename of a recorded PDF only while the records name the new path, so the records follow
+    // it now, as a Sync's rename does. One they cannot follow is renamed back at once. A PDF no record names needs none.
     const settled = await settleQueuedRenames(queuedMoves, onRenamesQueued, async move => {
       const back = await withStorageMutationTimeout(`Restoring ${move.item.filename}`, () =>
         normalizeEvidenceDate(
@@ -512,7 +520,7 @@ export function DocumentRenamerModal({
         Document Renamer reads only loose PDFs whose names do not yet follow the R.A.P.T.O.R. naming rules. Unique
         high-confidence results are renamed automatically. It then confirms where each file is without reading it again.
         File contents are never changed; every rename that moves a file is checked by SHA-256 (now, or at Commit for a
-        committed file), and every rename is recorded in the audit log.
+        file on the system folder), and every rename is recorded in the audit log.
       </p>
       <RecognitionAliasPanel />
       <div className="renamer-summary">

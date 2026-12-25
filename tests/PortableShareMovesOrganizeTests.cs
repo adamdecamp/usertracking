@@ -382,8 +382,8 @@ internal static partial class PortableStorageTests
                     && ReadOnlyPaths(fixture).Contains(second),
                 "A second rename after Commit is queued from the committed name and applied: " + MoveLines(result)
             );
-            // Only the letter case changes: P and R are one file on the system folder, so nothing is queued and the
-            // route's own branch answers as before 8e (a collision with the file itself).
+            // Only the letter case changes: P and R are one file on the system folder, so nothing is queued (a collision
+            // with the file itself).
             string upper = OrganizeCyber + OrganizeName("SAMETWO");
             Dictionary<string, object> caseOnly = Rename(fixture, second, Path.GetFileName(upper));
             Assert(
@@ -393,8 +393,8 @@ internal static partial class PortableStorageTests
                     && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0,
                 "A change of letter case only is not queued: " + Json.Serialize(caseOnly)
             );
-            // The same for a system-folder file no record names, which the route's own branch handles at once (the
-            // guard itself is reached without a local check in RunShareMoveOrganizeLastCommitted).
+            // The same for a system-folder file no record names (RunShareMoveOrganizeLastCommitted has one the last
+            // committed records name).
             string loose = OrganizeCyber + OrganizeName("Loose");
             AddSharedFile(fixture, loose, "case only");
             Dictionary<string, object> looseCase = Rename(fixture, loose, OrganizeName("LOOSE"));

@@ -6,8 +6,8 @@ using System.Linq;
 using System.Text;
 
 // After Commit writes the records file (PortableShareMovesCommit.cs and PortableShareMovesStage.cs did the copies):
-// remove each old copy P and finish the map entries. Also the Recovery Center's list of moves left
-// for review (share-move-review).
+// remove each old copy P and finish the map entries. Also the Recovery Center's route for moves left for review
+// (share-move-review); what it lists is in PortableShareMoveRoutes.cs.
 internal sealed partial class PortableStorage
 {
     private const int ShareMoveRetireAttempts = 5;
@@ -39,25 +39,21 @@ internal sealed partial class PortableStorage
         };
     }
 
-    private static void ClearRetire(Dictionary<string, object> entry)
-    {
-        entry.Remove("retireSource");
-        entry.Remove("retireAttempts");
-        entry.Remove("retireSha256");
-    }
-
     // One old copy: "retired" (removed or already gone), "retire-skipped" (something still names it), "old-copy-left"
     // (it changed, or the file at its new name does not hold the same Document) or "failed" (it could not be removed
-    // now). newName: the file that makes the old copy redundant, checked here before the delete; null when this Commit
-    // verified it already. Never throws for the file itself: the records file is
-    // already written, so a problem here leaves the old copy for the next Commit instead of failing this one.
+    // now). newName: the file that makes the old copy redundant. mine: a move of this Commit, which verified that file
+    // already; else it is checked here before the delete. changed: this Commit found the file at the old name changed
+    // and left it. A name that a record names and that holds no old copy any more (IsOldCopyGone) counts as removed,
+    // and the file there is not touched. Never throws for the file itself: the records file is already written, so a
+    // problem here leaves the old copy for the next Commit instead of failing this one.
     private string RetireOldCopy(
         string sharedRoot,
         string relative,
         Dictionary<string, object> entry,
         string sha256,
         string newName,
-        bool useReceipt,
+        bool mine,
+        bool changed,
         HashSet<string> named,
         Dictionary<string, Dictionary<string, object>> records,
         Action requireLease,
@@ -65,6 +61,14 @@ internal sealed partial class PortableStorage
     )
     {
         reason = null;
+        HashSet<string> known = ShareMoveIdentity(entry, null, null, sha256);
+        if (IsOldCopyGone(sharedRoot, relative, newName, known, named))
+            return "retired";
+        if (changed)
+        {
+            reason = "changed on the system folder; left in place";
+            return "old-copy-left";
+        }
         if (
             named.Contains(relative)
             || records.ContainsKey(relative)
@@ -82,18 +86,12 @@ internal sealed partial class PortableStorage
             if (!ShareFileExists(sharedRoot, path))
                 return "retired";
             var info = new FileInfo(path);
-            object length,
-                ticks;
-            bool sameAsReceipt =
-                useReceipt
-                && entry.TryGetValue("sharedLength", out length)
-                && entry.TryGetValue("sharedLastWriteUtcTicks", out ticks)
-                && Convert.ToInt64(length, CultureInfo.InvariantCulture) == info.Length
-                && Convert.ToInt64(ticks, CultureInfo.InvariantCulture) == info.LastWriteTimeUtc.Ticks;
-            bool same = sameAsReceipt;
+            bool same = mine && (SameAsReceipt(entry, info) || SameAsQueued(entry, info));
             try
             {
-                same = same || MatchesExpected(path, ShareHash(path), sha256);
+                // known has the hash of the file at the new name when this Commit verified it; else that file is read,
+                // and one that cannot be read now fails below, so the old copy is tried again.
+                same = same || IsOldCopy(sharedRoot, ShareHash(path), newName, known, !mine);
             }
             catch (InvalidDataException)
             {
@@ -104,7 +102,7 @@ internal sealed partial class PortableStorage
                 reason = "changed on the system folder";
                 return "old-copy-left";
             }
-            bool redundant = newName == null;
+            bool redundant = mine;
             try
             {
                 string kept = redundant ? null : SafeRelativePath(sharedRoot, newName);
@@ -145,6 +143,7 @@ internal sealed partial class PortableStorage
     )
     {
         HashSet<string> named = RecordPaths(database);
+        RemoveOrphanCopies(plan, sharedRoot, records, named, database, requireLease);
         bool changed = false;
         string reason = null;
         foreach (Dictionary<string, object> entry in records.Values.Where(item => OldCopySources(item).Any()).ToArray())
@@ -164,6 +163,7 @@ internal sealed partial class PortableStorage
                             ?? MapField(entry, "publishedSha256")
                             ?? MapField(entry, "sha256"),
                         MapField(entry, "destination"),
+                        false,
                         false,
                         named,
                         records,
@@ -211,22 +211,24 @@ internal sealed partial class PortableStorage
         foreach (ShareMoveItem item in plan.Moves)
         {
             changed = true;
-            string status = item.LeftChangedSource
-                ? "old-copy-left"
-                : RetireOldCopy(
-                    sharedRoot,
-                    item.Source,
-                    item.Entry,
-                    item.Sha256,
-                    null,
-                    true,
-                    named,
-                    records,
-                    requireLease,
-                    out reason
-                );
-            if (item.LeftChangedSource)
-                reason = "changed on the system folder; left in place";
+            // A move whose file is not at its new name any more (ShareMoveItem.Changed) had no file at its old name
+            // when it was planned. One put there since is not its old copy, and stays.
+            string status =
+                item.Changed != null
+                    ? "retired"
+                    : RetireOldCopy(
+                        sharedRoot,
+                        item.Source,
+                        item.Entry,
+                        item.Sha256,
+                        item.Destination,
+                        true,
+                        item.LeftChangedSource,
+                        named,
+                        records,
+                        requireLease,
+                        out reason
+                    );
             // A P that could not be removed waits for the next Commit even when the entry already waits to remove an
             // older copy: that one is parked (CompleteShareMove), so both are retried.
             item.RetireFailed = status == "failed";
@@ -298,8 +300,11 @@ internal sealed partial class PortableStorage
             return;
         }
         // The receipt now describes Q, read back from the system folder (a copy keeps its write time; checked here).
+        // It describes no file that is not the one Commit put there (ShareMoveItem.Changed).
         var copy = new FileInfo(SafeRelativePath(sharedRoot, item.Destination));
-        if (!copy.Exists)
+        if (item.Changed != null)
+            ForgetReceiptStamps(entry);
+        if (!copy.Exists || item.Changed != null)
             return;
         entry["sharedLength"] = copy.Length;
         entry["sharedLastWriteUtcTicks"] = copy.LastWriteTimeUtc.Ticks;
@@ -308,7 +313,9 @@ internal sealed partial class PortableStorage
     // share-move-review (Full Access, local copy only). GET lists the moves left for review, old copies left on the
     // system folder and old copies waiting to be removed. POST {"operation":"retry"|"dismiss","key":...,"path":...}:
     // retry arms the move again for the next Commit (with the bucket, records flag and planned name the review kept) and
-    // returns the new path; dismiss keeps the file where it is and, for a move, returns where the records go back to.
+    // returns the new path; a file no record names is read again first (RetrySha256), and its organize or rename is
+    // refused, with the review kept, while another file has the new name on the system folder. dismiss keeps the file
+    // where it is and, for a move, returns where the records go back to.
     // An answer that names a path gives the Document's hashes (sha256); alsoFrom names a second path the page points the
     // same way. The page points only that Document's records. path picks an old copy parked in oldCopies.
     public string ShareMoveReview(string systemId, string method, byte[] body)
@@ -354,7 +361,7 @@ internal sealed partial class PortableStorage
                 dismissed =
                     holder == entry && ShareMoveActions.Contains(action, StringComparer.Ordinal)
                         ? DismissShareMove(systemId, records, entry, key, fields)
-                        : new Dictionary<string, object> { { "dismissed", true }, { "key", key } };
+                        : KeepOldCopy(systemId, key, ReviewedPath(holder, key));
             holder.Remove("shareMoveReview");
             SetOldCopies(entry, OldCopyHolders(entry).Skip(1));
             // Try Again queues a move-only entry anew, so one that tracks nothing else goes either way.
@@ -363,17 +370,35 @@ internal sealed partial class PortableStorage
             WriteLocalEvidenceMap(systemId, records);
             if (!retry)
                 return json.Serialize(dismissed);
-            string destination;
+            string destination,
+                sha256;
             try
             {
-                destination = QueueShareMove(
+                bool named = !fields.ContainsKey("recordsNamedSource") || MapFlag(fields, "recordsNamedSource");
+                ShareMoveStamp stamp;
+                sha256 = RetrySha256(systemId, entry, key, intended, action, named, out stamp);
+                // As the queue does for a move that Commit applies with no record (QueueCommittedRelocation): with
+                // another file at the new name the move would wait under that file's name.
+                if (
+                    !named
+                    && (action == "organize" || action == "rename")
+                    && IsTakenOnSystemFolder(systemId, intended, sha256, QueuedLength(stamp, sha256))
+                )
+                    throw new InvalidDataException(
+                        "Another file has the name "
+                            + intended
+                            + " on the system folder. Try again once that file has been renamed or moved; a rename or"
+                            + " move made here is done at Commit."
+                    );
+                destination = QueueHashedShareMove(
                     systemId,
                     key,
                     intended,
                     action,
                     MapField(fields, "bucket"),
-                    MapField(entry, "publishedSha256") ?? MapField(entry, "sha256"),
-                    !fields.ContainsKey("recordsNamedSource") || MapFlag(fields, "recordsNamedSource")
+                    sha256,
+                    named,
+                    stamp
                 );
             }
             catch
@@ -383,6 +408,9 @@ internal sealed partial class PortableStorage
                 WriteLocalEvidenceMap(systemId, records);
                 throw;
             }
+            // The answer gives the hash the move is queued with: for a file that was read again, the one it has now.
+            if (IsMoveOnlyEntry(entry) && IsSha256(sha256))
+                entry["sha256"] = sha256.ToLowerInvariant();
             var retried = new Dictionary<string, object>
             {
                 { "retried", true },
@@ -398,50 +426,5 @@ internal sealed partial class PortableStorage
     private static string ReviewedPath(Dictionary<string, object> holder, string key)
     {
         return MapField(ObjectDictionary(holder["shareMoveReview"]), "source") ?? key;
-    }
-
-    private static object[] ShareMoveReviewItems(Dictionary<string, Dictionary<string, object>> records)
-    {
-        var items = new List<object>();
-        foreach (KeyValuePair<string, Dictionary<string, object>> pair in records)
-        foreach (Dictionary<string, object> holder in OldCopyHolders(pair.Value))
-        {
-            if (holder.ContainsKey("shareMoveReview"))
-            {
-                Dictionary<string, object> review = ObjectDictionary(holder["shareMoveReview"]);
-                bool oldCopy = IsOldCopyReview(holder);
-                items.Add(
-                    new Dictionary<string, object>
-                    {
-                        { "key", pair.Key },
-                        { "kind", oldCopy ? "old-copy" : "move" },
-                        { "path", oldCopy ? ReviewedPath(holder, pair.Key) : pair.Key },
-                        { "intended", MapField(review, "intended") },
-                        { "action", MapField(review, "action") },
-                        { "reason", MapField(review, "reason") },
-                        { "atUtc", MapField(review, "atUtc") },
-                    }
-                );
-            }
-            if (holder.ContainsKey("retireSource"))
-                items.Add(
-                    new Dictionary<string, object>
-                    {
-                        { "key", pair.Key },
-                        { "kind", "retire-pending" },
-                        { "path", MapField(holder, "retireSource") },
-                        { "intended", pair.Key },
-                        { "action", "retire" },
-                        { "reason", "waiting to be removed at the next Commit" },
-                        {
-                            "attempts",
-                            holder.ContainsKey("retireAttempts")
-                                ? Convert.ToInt32(holder["retireAttempts"], CultureInfo.InvariantCulture)
-                                : 0
-                        },
-                    }
-                );
-        }
-        return items.Take(5000).ToArray();
     }
 }

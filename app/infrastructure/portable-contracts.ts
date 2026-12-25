@@ -566,10 +566,12 @@ export type PathMutationResponse = {
   collision?: boolean | undefined;
   existing?: string | undefined;
   missing?: boolean | undefined;
-  /** Organize and normalize: the launcher left the move of a committed file for the next Commit. */
+  /** Organize and normalize: the launcher left the move of a file on the system folder for the next Commit. */
   queued?: boolean | undefined;
   /** Organize and normalize: a waiting move was cancelled (back to the path the file holds on the system folder). */
   cancelled?: boolean | undefined;
+  /** Normalize, with queued: no record was known to name the file, so Commit renames it without one. */
+  unrecorded?: boolean | undefined;
 };
 export function decodePathMutationResponse(field: string, context: string): RuntimeDecoder<PathMutationResponse> {
   return value => {
@@ -580,7 +582,8 @@ export function decodePathMutationResponse(field: string, context: string): Runt
       existing: optionalString(record, 'existing', context),
       missing: optionalBoolean(record, 'missing', context),
       queued: optionalBoolean(record, 'queued', context),
-      cancelled: optionalBoolean(record, 'cancelled', context)
+      cancelled: optionalBoolean(record, 'cancelled', context),
+      unrecorded: optionalBoolean(record, 'unrecorded', context)
     };
   };
 }

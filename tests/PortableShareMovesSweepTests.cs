@@ -79,7 +79,8 @@ internal static partial class PortableStorageTests
     // the file and then normalizes its name, which chains into one move P to R; organize-relabel relabels the file
     // whose organize waits; relabel-rename renames the file whose relabel waits; rename-archive archives the file
     // whose rename waits. Each is queued with no hash in the request: the launcher finds the recorded one. "organize"
-    // and "rename" queue the move directly. A released file (no record) is never organized or renamed.
+    // and "rename" queue the move directly. A released file (no record) is organized and renamed too (PR 9a), with the
+    // hash the launcher reads from the file; a relabel of it stays with "relabel".
     private static readonly string[] SweepRecordedOrganizes =
     {
         "organize",
@@ -94,9 +95,68 @@ internal static partial class PortableStorageTests
         "relabel-rename",
         "rename-archive",
     };
+    private static readonly string[] SweepReleasedOrganizes = { "organize", "organize-sync", "organize-normalize" };
+    private static readonly string[] SweepReleasedRenames = { "rename", "rename-sync", "rename-archive" };
 
     // reopen-stopped: the reopen itself stops once. The last two apply only where a move can be left for review.
     private static readonly string[] SweepStyles = { "same", "reopen", "new", "reopen-stopped", "dismiss", "retry" };
+
+    // What the operator does with the released file's waiting organize or rename after the stop, instead of the next
+    // Commit: gives it another name or folder, or puts it back. No record names the file, so only the stopped Commit's
+    // journal knows whether the move is done (PortableShareMovesSettle.cs). With reopen- the system is opened first, with
+    // edited- after a record was edited, which only the local copy has then.
+    private static readonly string[] SweepAgainStyles =
+    {
+        "reopen-rename",
+        "reopen-organize",
+        "reopen-cancel",
+        "edited-rename",
+        "edited-organize",
+        "edited-cancel",
+        "again-rename",
+        "again-organize",
+        "again-cancel",
+    };
+
+    // Where the Commit sent again after the stop stops as well, before SweepAgainStyles: with its first journal, and with
+    // the one it writes just before the records.
+    private static readonly string[] SweepSecondStops = { "moves-staging", "publication-prepared" };
+
+    // After the stop the released file gets a record at its old name, as from a page that still has that name, instead
+    // of another move. recorded-same sends the record with the next Commit; recorded-reopen saves it and opens the
+    // system first; recorded-resend sends it, opens the system and sends the same request again, as a background job
+    // does. The record cancels a move that was not done, and the file stays. A move that was done is never turned
+    // back: the record follows the file (PortableShareMovesNames.cs). found- is the same with a record that gives no
+    // hash, as the page makes for a file that Sync found. put- is found- while the old file is still at its old name.
+    // Once the stopped Commit has removed it, another file is put at the old name instead and recorded there for
+    // another user with no hash: that file is not the old copy, so its record stays with it, the file is not
+    // touched, and nothing lists it or says it was left in place (PortableShareMovesSettle.cs). put-opened opens the
+    // system first, then puts and records the file, sends the record with a Commit that may stop too, and sends the
+    // same request again.
+    private static readonly string[] SweepRecordedStyles =
+    {
+        "recorded-same",
+        "recorded-reopen",
+        "recorded-resend",
+        "found-same",
+        "found-reopen",
+        "found-resend",
+        "put-same",
+        "put-reopen",
+        "put-resend",
+        "put-opened",
+    };
+
+    // Where the Commit that has the new record stops (the -resend styles, before the system is opened, and put-opened):
+    // as SweepSecondStops, after it wrote the records, and after it dropped the names it kept, with the local
+    // evidence map still as it was.
+    private static readonly string[] SweepRecordedStops =
+    {
+        "moves-staging",
+        "publication-prepared",
+        "publication-manifest-committed",
+        "move-names-kept",
+    };
 
     private sealed class SweepScenario
     {
@@ -112,6 +172,10 @@ internal static partial class PortableStorageTests
         public bool Changed;
         public bool Missing;
         public bool NewFile;
+
+        // The waiting move's new path is too long for the system folder, as one queued by an earlier release, or before
+        // the system folder got a longer path, can be. Try Again is refused for it.
+        public bool TooLong;
 
         // plan: P cannot be read; copy: only from the copy on; pin: P can be read but not removed.
         public string Lock;
@@ -250,6 +314,13 @@ internal static partial class PortableStorageTests
             Late = "taken",
             Reviews = true,
         },
+        new SweepScenario
+        {
+            Name = "path-too-long",
+            TooLong = true,
+            Reviews = true,
+            Shipped = "rename",
+        },
         // The planned name is taken, so an archive reserves _1, and then P cannot be moved: a request that still names
         // the planned name goes back to P as well. A second operator may record the file at the planned name as a
         // Document of their own before Try Again here.
@@ -289,6 +360,13 @@ internal static partial class PortableStorageTests
         public string Style;
         public string Other;
 
+        // The Commit that stops has no change in the records, only the waiting move, so the records file stays as it is and
+        // the next Commit starts over.
+        public bool Unchanged;
+
+        // One of SweepSecondStops or SweepRecordedStops, or null.
+        public string SecondStop;
+
         public override string ToString()
         {
             return Scenario.Name
@@ -300,7 +378,9 @@ internal static partial class PortableStorageTests
                 + (Kill ? "kill" : "throw")
                 + "/"
                 + Style
-                + (Other == null ? "" : "/" + Other);
+                + (Other == null ? "" : "/" + Other)
+                + (Unchanged ? "/unchanged" : "")
+                + (SecondStop == null ? "" : "/" + SecondStop);
         }
     }
 
@@ -355,8 +435,14 @@ internal static partial class PortableStorageTests
         public bool OtherReviewed;
         public int Retries;
 
+        // Moves that were applied, or found done, besides the one that decides where each Document is now.
+        public int MoreMoves;
+
         // The stopped Commit's records are in the system folder.
         public bool Published;
+
+        // A record made at the old name cancelled the move (SweepRecordedStyles).
+        public bool Cancelled;
         public string Where;
 
         public SweepDocument Main
@@ -452,6 +538,8 @@ internal static partial class PortableStorageTests
             SweepDocument document = run.Document(name);
             document.Target = SweepTarget(fixture, item.Kind, document.Source);
             SweepQueue(run, document);
+            if (scenario.TooLong)
+                SweepTooLong(run, document);
             if (document.Recorded)
                 PointArtifact(SweepArtifact(run.Page, name), document.Target);
         }
@@ -465,7 +553,10 @@ internal static partial class PortableStorageTests
         if (scenario.Missing)
             File.Delete(source);
         run.Main.Damaged = scenario.Changed || scenario.Missing;
-        SweepNewRequest(run);
+        if (item.Unchanged)
+            run.Request = SweepRequest(run.Page);
+        else
+            SweepNewRequest(run);
         // As the page does after each edit, so the edits are in the local copy before Commit.
         fixture.Storage.SaveSystemState(fixture.SystemId, run.Request);
         return run;
@@ -477,6 +568,20 @@ internal static partial class PortableStorageTests
         if (run.Fixture.Storage != null)
             run.Fixture.Storage.Dispose();
         run.Fixture.Storage = null;
+    }
+
+    // Gives the waiting move a new path of 262 characters on the system folder.
+    private static void SweepTooLong(SweepRun run, SweepDocument document)
+    {
+        MoveFixture fixture = run.Fixture;
+        var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+        Dictionary<string, object> entry = map[document.Target];
+        map.Remove(document.Target);
+        string folder = document.Target.Substring(0, document.Target.LastIndexOf('/') + 1);
+        document.Target = folder + PathLengthName(fixture.Shared.Length, folder, 262, "DoD_Cyber_Cert");
+        entry["destination"] = document.Target;
+        map[document.Target] = entry;
+        InvokePrivate(fixture.Storage, "WriteLocalEvidenceMap", fixture.SystemId, map);
     }
 
     private static string[] SweepArchiveKinds(SweepScenario scenario)
@@ -724,7 +829,7 @@ internal static partial class PortableStorageTests
     }
 
     // The stop points of a scenario's Commit, in order.
-    private static List<string> SweepStops(SweepBase start, SweepScenario scenario, string kind)
+    private static List<string> SweepStops(SweepBase start, SweepScenario scenario, string kind, bool unchanged = false)
     {
         var stops = new List<string>();
         SweepRun run = NewSweepRun(
@@ -735,6 +840,7 @@ internal static partial class PortableStorageTests
                 Kind = kind,
                 Stop = "completed",
                 Style = "same",
+                Unchanged = unchanged,
             }
         );
         try
@@ -894,6 +1000,23 @@ internal static partial class PortableStorageTests
                 path = (string)item["path"];
             if (kind == "retire-pending" || (retry && kind != "move"))
                 continue;
+            if (retry && run.Case.Scenario.TooLong)
+            {
+                string refusal = RefusalMessage(() => PostReview(run.Fixture, "retry", (string)item["key"], path));
+                if (refusal == null || !refusal.StartsWith("PathTooLongException: ", StringComparison.Ordinal))
+                    throw run.Broken("sweep", "Try Again was not refused for the path's length: " + refusal);
+                continue;
+            }
+            if (retry && SweepNameTaken(run, item))
+            {
+                string refusal = RefusalMessage(() => PostReview(run.Fixture, "retry", (string)item["key"], path));
+                if (
+                    refusal == null
+                    || !refusal.StartsWith("InvalidDataException: Another file has the name ", StringComparison.Ordinal)
+                )
+                    throw run.Broken("sweep", "Try Again was not refused for the name another file has: " + refusal);
+                continue;
+            }
             any = true;
             Dictionary<string, object> answer = PostReview(
                 run.Fixture,
@@ -930,6 +1053,20 @@ internal static partial class PortableStorageTests
         return any;
     }
 
+    // Try Again on an organize or rename of the released file is refused while another file has the new name on the
+    // system folder, and the move stays for review.
+    private static bool SweepNameTaken(SweepRun run, Dictionary<string, object> item)
+    {
+        string action = (string)item["action"],
+            intended = (string)item["intended"],
+            path = SharePath(run.Fixture, intended);
+        return (action == "organize" || action == "rename")
+            && run.Documents.Any(document => !document.Recorded && SweepSame(document.Source, (string)item["key"]))
+            && run.Foreign.ContainsKey(intended)
+            && File.Exists(path)
+            && Sha256(File.ReadAllBytes(path)) == run.Foreign[intended];
+    }
+
     // A second operator opens the system while this computer does not have it, commits and leaves.
     private static void SweepOther(SweepRun run)
     {
@@ -961,6 +1098,8 @@ internal static partial class PortableStorageTests
                     SweepQueue(run, main);
                     if (main.Recorded)
                         PointArtifact(SweepArtifact(run.Page, main.Name), main.Target);
+                    else if (SweepsAgain(run.Case.Scenario, run.Case.Kind) && SweepIsAtTarget(run))
+                        SweepRefusesChange(run);
                     run.OtherMoved = true;
                 }
                 else if (
@@ -1006,8 +1145,7 @@ internal static partial class PortableStorageTests
         if (refusal == null)
             return;
         if (
-            !refusal.Contains("records file in the system folder changed")
-            || (run.Case.Other == null && !run.Published)
+            !refusal.Contains("records file in the system folder changed") || (run.Case.Other == null && !run.Published)
         )
             throw run.Broken("I4", refusal);
         SweepReopen(run, false);
@@ -1020,6 +1158,17 @@ internal static partial class PortableStorageTests
         MoveFixture fixture = run.Fixture;
         string style = run.Case.Style;
         run.Where = "resume";
+        SweepKeepsMoveDoneElsewhere(run);
+        if (SweepAgainStyles.Contains(style))
+        {
+            SweepAgain(run);
+            return;
+        }
+        if (SweepRecordedStyles.Contains(style))
+        {
+            SweepRecorded(run);
+            return;
+        }
         if (style == "reopen" || style == "reopen-stopped")
         {
             SweepReopen(run, style == "reopen-stopped");
@@ -1065,6 +1214,260 @@ internal static partial class PortableStorageTests
             SweepNewRequest(run);
             SweepCommit(run);
         }
+    }
+
+    // The same request again, which stops too. A Commit that had finished its moves may not reach the stop point: it then
+    // completes.
+    private static void SweepStopAgain(SweepRun run)
+    {
+        string failure = null;
+        bool stopped = false;
+        SweepWatch(
+            stage =>
+            {
+                if (stopped || stage != run.Case.SecondStop)
+                    return;
+                stopped = true;
+                throw new IOException(SweepStop);
+            },
+            () =>
+                failure = RefusalMessage(() => run.Fixture.Storage.PublishWorkspace(run.Fixture.SystemId, run.Request))
+        );
+        if (stopped ? failure == null || !failure.Contains(SweepStop) : failure != null)
+            throw run.Broken("I4", "the second Commit did not stop as asked: " + failure);
+        SweepReadOnly(run);
+    }
+
+    // The system folder has the released file at the new name of its waiting move: the copy of the Commit that
+    // stopped on the first computer, or the file as that Commit left it.
+    private static bool SweepIsAtTarget(SweepRun run)
+    {
+        string path = SharePath(run.Fixture, run.Main.Target);
+        return File.Exists(path) && SweepPdfHash(File.ReadAllBytes(path)) == run.Main.Pdf;
+    }
+
+    // While it is there, the second operator's waiting move is not given another name and not cancelled: the file at
+    // the new name would be left behind under a name nothing lists, or the answer would say the file is still at its
+    // old name.
+    private static void SweepRefusesChange(SweepRun run)
+    {
+        string target = run.Main.Target;
+        foreach (string style in new[] { "rename", "cancel" })
+        {
+            string refusal = RefusalMessage(() => SweepAgainMove(run, style));
+            if (refusal == null || !refusal.Contains("A file is already at " + target + MoveInPlaceRefusal))
+                throw run.Broken("I6", "a move whose new name has the file was changed (" + style + "): " + refusal);
+        }
+    }
+
+    // The second operator did the same move of the released file: it is at its new name and gone from its old one. A
+    // move back that this computer asks for while its own move still waits is refused, not answered as a cancel, which
+    // would say that the file is still at its old name.
+    private static void SweepKeepsMoveDoneElsewhere(SweepRun run)
+    {
+        SweepDocument main = run.Main;
+        if (
+            !run.OtherMoved
+            || !SweepsAgain(run.Case.Scenario, run.Case.Kind)
+            || File.Exists(SharePath(run.Fixture, main.Source))
+            || !SweepIsAtTarget(run)
+            || !MoveLedgerMap(run.Fixture.Storage, run.Fixture.SystemId)
+                .Any(item => SweepSame(item.Key, main.Target) && item.Value.ContainsKey("shareSource"))
+        )
+            return;
+        string refusal = RefusalMessage(() => SweepAgainMove(run, "cancel"));
+        if (
+            refusal == null
+            || !(
+                refusal.Contains("A file is already at " + main.Target + MoveInPlaceRefusal)
+                || refusal.Contains("The last Commit stopped while it moved this file.")
+            )
+        )
+            throw run.Broken("I5", "a move that the second operator had done was cancelled: " + refusal);
+    }
+
+    // SweepAgainStyles. A move the stopped Commit may have done already is refused until the next Commit or until the
+    // system is opened, never lost.
+    private static void SweepAgain(SweepRun run)
+    {
+        if (run.Case.SecondStop != null)
+            SweepStopAgain(run);
+        bool edited = run.Case.Style.StartsWith("edited-", StringComparison.Ordinal),
+            opened = edited || run.Case.Style.StartsWith("reopen-", StringComparison.Ordinal);
+        if (edited)
+        {
+            // Not the record that the stopped Commit may have changed in the system folder.
+            SweepUser(run.Page, "Second")["middle"] = "Edited";
+            run.Request = SweepRequest(run.Page);
+            run.Fixture.Storage.SaveSystemState(run.Fixture.SystemId, run.Request);
+        }
+        if (opened)
+        {
+            SweepReopen(run, false);
+            if (edited && !Equals(SweepUser(run.Page, "Second")["middle"], "Edited"))
+                throw run.Broken("I3", "opening the system lost the edit");
+            SweepNewRequest(run);
+        }
+        string again = run.Case.Style.Substring(run.Case.Style.IndexOf('-') + 1),
+            refusal = RefusalMessage(() => SweepAgainMove(run, again));
+        if (refusal != null)
+        {
+            if (
+                opened
+                || run.Case.Stop == "completed"
+                || !refusal.Contains("The last Commit stopped while it moved this file.")
+            )
+                throw run.Broken("I4", "the file cannot be moved again: " + refusal);
+            SweepCommit(run);
+            SweepAgainMove(run, again);
+        }
+        // No record changed, so the page sends the records it has.
+        SweepCommitOrReopen(run);
+    }
+
+    // SweepRecordedStyles. The file is where the stopped Commit left it, at one name only, and the record is with it.
+    private static void SweepRecorded(SweepRun run)
+    {
+        MoveFixture fixture = run.Fixture;
+        SweepDocument document = run.Main;
+        string style = run.Case.Style;
+        bool resend = style.EndsWith("-resend", StringComparison.Ordinal),
+            opened = style.EndsWith("-opened", StringComparison.Ordinal);
+        // The Commit sent again as it was stops too, before the record is made.
+        if (run.Case.SecondStop != null && !resend && !opened)
+            SweepStopAgain(run);
+        if (opened)
+        {
+            SweepReopen(run, false);
+            SweepNewRequest(run);
+        }
+        bool put =
+            style.StartsWith("put-", StringComparison.Ordinal) && !File.Exists(SharePath(fixture, document.Source));
+        if (put)
+        {
+            SweepForeign(run, document.Source);
+            SweepRecord(run.Page, "Second", document.Source, null);
+        }
+        else
+        {
+            SweepRecord(
+                run.Page,
+                document.Name,
+                document.Source,
+                style.StartsWith("recorded-", StringComparison.Ordinal)
+                    ? SweepShareFiles(run).First(file => file.Value.Value == document.Pdf).Value.Key
+                    : null
+            );
+            document.Recorded = true;
+        }
+        run.Request = SweepRequest(run.Page);
+        if (opened)
+        {
+            // Only the Commit that has the record of the other file stops.
+            if (put && run.Case.SecondStop != null)
+                SweepStopAgain(run);
+            SweepCommit(run);
+        }
+        else if (style.EndsWith("-same", StringComparison.Ordinal))
+            SweepCommitOrReopen(run);
+        else if (resend)
+        {
+            byte[] request = run.Request;
+            if (run.Case.SecondStop != null)
+                SweepStopAgain(run);
+            else
+            {
+                string refusal = RefusalMessage(() => SweepCommit(run));
+                if (
+                    refusal != null
+                    && (!refusal.Contains("records file in the system folder changed") || !run.Published)
+                )
+                    throw run.Broken("I4", refusal);
+            }
+            SweepReopen(run, false);
+            run.Request = request;
+            SweepCommit(run);
+        }
+        else
+        {
+            fixture.Storage.SaveSystemState(fixture.SystemId, run.Request);
+            SweepReopen(run, false);
+            if (!SweepArtifacts(run.Page).Any(item => item.Key == (put ? "Second" : document.Name)))
+                throw run.Broken("I3", "opening the system lost the record");
+            SweepNewRequest(run);
+            SweepCommit(run);
+        }
+        run.Cancelled = AuditActions(fixture)
+            .Any(action =>
+                action.StartsWith(
+                    "COMMIT FILE MOVE CANCELLED: records still name " + document.Source,
+                    StringComparison.Ordinal
+                )
+            );
+        if (run.Cancelled)
+            document.Target = null;
+    }
+
+    private static void SweepAgainMove(SweepRun run, string style)
+    {
+        MoveFixture fixture = run.Fixture;
+        SweepDocument document = run.Main;
+        string path = document.Target,
+            name = Path.GetFileName(path);
+        bool finished =
+                !MoveLedgerMap(fixture.Storage, fixture.SystemId)
+                    .Any(item => SweepSame(item.Key, path) && item.Value.ContainsKey("shareSource")),
+            cancelled = false,
+            collision = false;
+        Action<string, string> move = (field, text) =>
+        {
+            if (collision)
+                return;
+            Dictionary<string, object> answer = Decode(
+                field == "organized"
+                    ? fixture.Storage.OrganizeEvidence(fixture.SystemId, path, text)
+                    : fixture.Storage.NormalizeEvidenceFilename(fixture.SystemId, path, text)
+            );
+            path = (string)answer[field];
+            collision = answer.ContainsKey("collision");
+            cancelled = answer.ContainsKey("cancelled");
+            if (!collision && !Equals(answer["queued"], true))
+                throw run.Broken("sweep", "the move was not queued: " + Json.Serialize(answer));
+        };
+        if (style == "rename")
+            move("renamed", "Again_" + name);
+        else if (style == "organize")
+            move("organized", "SAAR");
+        else
+        {
+            if (!SweepSame(Path.GetDirectoryName(path), Path.GetDirectoryName(document.Source)))
+                move("organized", "DoD Cyber Cert");
+            if (!SweepSame(name, Path.GetFileName(document.Source)))
+                move("renamed", Path.GetFileName(document.Source));
+        }
+        if (SweepPdfHash(fixture.Storage.ReadRelativeFile(fixture.SystemId, path)) != document.Pdf)
+            throw run.Broken("I2", "the file cannot be read as " + path);
+        // The old copy still has the name until the next Commit.
+        if (SweepSame(path, document.Target))
+        {
+            if (!collision || !finished)
+                throw run.Broken("sweep", "the move changed nothing");
+            return;
+        }
+        if (cancelled != (!finished && SweepSame(path, document.Source)))
+            throw run.Broken(
+                "sweep",
+                finished ? "a finished move was cancelled" : "the waiting move was not cancelled"
+            );
+        if (finished)
+            run.MoreMoves++;
+        document.Target = path;
+        if (!SweepSame(path, document.Source))
+            return;
+        // Back where it was: it never moved, or it moved twice.
+        document.Target = null;
+        if (finished)
+            run.MoreMoves++;
     }
 
     // Runs one case; null, or the rule it breaks.
@@ -1130,6 +1533,9 @@ internal static partial class PortableStorageTests
             foreach (string style in SweepStyles)
                 if (!(kill && style == "same") && (scenario.Reviews || (style != "dismiss" && style != "retry")))
                     yield return item(style, null);
+            if (SweepsAgain(scenario, kind))
+                foreach (string style in SweepAgainStyles.Concat(SweepRecordedStyles))
+                    yield return item(style, null);
             // With the planned name taken, the second operator records the file there as a Document of their own, and
             // this computer then tries the move left for review again.
             if (scenario.Others)
@@ -1139,17 +1545,56 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // A released file is only ever archived; one other kind shows that the rest are left for review.
+    private static bool SweepsAgain(SweepScenario scenario, string kind)
+    {
+        return scenario.Name == "released"
+            && (
+                SweepReleasedOrganizes.Contains(kind)
+                || (SweepReleasedRenames.Contains(kind) && kind != "rename-archive")
+            );
+    }
+
+    // SweepAgainStyles and SweepRecordedStyles after a Commit with no change in the records, and after the Commit sent
+    // again stopped too.
+    private static IEnumerable<SweepCase> SweepUnchangedCases(
+        SweepScenario scenario,
+        string kind,
+        IEnumerable<string> stops
+    )
+    {
+        return from stop in stops
+            where stop != "completed"
+            from kill in new[] { false, true }
+            from style in SweepAgainStyles.Concat(SweepRecordedStyles)
+            from second in new string[] { null }.Concat(
+                style.EndsWith("-resend", StringComparison.Ordinal)
+                || style.EndsWith("-opened", StringComparison.Ordinal)
+                    ? SweepRecordedStops
+                    : SweepSecondStops
+            )
+            select new SweepCase
+            {
+                Scenario = scenario,
+                Kind = kind,
+                Stop = stop,
+                Kill = kill,
+                Style = style,
+                Unchanged = true,
+                SecondStop = second,
+            };
+    }
+
+    // A released file is archived, organized or renamed; a relabel of it is left for review.
     private static IEnumerable<KeyValuePair<SweepScenario, string>> SweepPairs()
     {
         return SweepScenarios.SelectMany(scenario =>
             SweepKinds
-                .Where(kind => scenario.Main != "Released" || kind == "archive" || kind == "relabel")
                 .SelectMany(kind =>
                     kind == "archive" ? SweepArchiveKinds(scenario)
                     : kind == "relabel" && scenario.Main != "Released" ? SweepRecordedRelabels
-                    : kind == "organize" ? SweepRecordedOrganizes
-                    : kind == "rename" ? SweepRecordedRenames
+                    : kind == "organize"
+                        ? (scenario.Main == "Released" ? SweepReleasedOrganizes : SweepRecordedOrganizes)
+                    : kind == "rename" ? (scenario.Main == "Released" ? SweepReleasedRenames : SweepRecordedRenames)
                     : new[] { kind }
                 )
                 .Concat(scenario.Main != "Released" ? SweepRecordedUnarchives : new string[0])
@@ -1170,7 +1615,8 @@ internal static partial class PortableStorageTests
 
     // The organizes and renames made through the routes, each once with a scenario that shows it: a name taken on the
     // system folder only, a changed file, a second waiting move, new files waiting for the same Commit, a local ZIP
-    // that is another container than the published one, and a name taken after the Commit stopped.
+    // that is another container than the published one, a name taken after the Commit stopped, and the released file, moved
+    // (organized, renamed, and both in turn) and with its new name taken.
     private static readonly string[][] SweepShippedOrganizes =
     {
         new[] { "taken", "organize-normalize" },
@@ -1179,6 +1625,10 @@ internal static partial class PortableStorageTests
         new[] { "new-file", "rename-archive" },
         new[] { "container", "organize-sync" },
         new[] { "late-taken", "rename-sync" },
+        new[] { "released", "organize-sync" },
+        new[] { "released", "rename-sync" },
+        new[] { "released", "organize-normalize" },
+        new[] { "released-taken", "organize-normalize" },
     };
 
     // Each scenario once, with the kinds of move in turn, and an archive's entry points in turn. The released file is
@@ -1215,18 +1665,57 @@ internal static partial class PortableStorageTests
     // is in at least one case.
     private static List<SweepCase> SweepShipped(List<SweepCase> cases)
     {
-        Func<SweepCase, string[]> features = item => new[]
-        {
-            "stop " + item.Stop,
-            "scenario " + item.Scenario.Name,
-            "kind "
-                + item.Kind
-                + (item.Kind.StartsWith("archive-", StringComparison.Ordinal) && item.Scenario.Main == "Released"
-                    ? " released"
-                    : ""),
-            (item.Kill ? "kill " : "throw ") + item.Style,
-            "other " + item.Other + " " + item.Style,
-        };
+        Func<SweepCase, string[]> features = item =>
+            new[]
+            {
+                "stop " + item.Stop,
+                "scenario " + item.Scenario.Name,
+                "kind " + item.Kind + (item.Scenario.Main == "Released" ? " released" : ""),
+                (item.Kill ? "kill " : "throw ") + item.Style,
+                "other " + item.Other + " " + item.Style,
+                // Stopped with the review in the map: the request sent again still names the path that is too long.
+                item.Scenario.TooLong
+                && item.Stop == "local-evidence-map-before-count#1"
+                && item.Style == "same"
+                    ? "request that names a path too long"
+                    : "",
+                // Stopped with the receipts kept, with the records written, with the journal saying so, and with the old
+                // copy removed.
+                SweepAgainStyles.Contains(item.Style)
+                && (
+                    item.Stop == "publication-evidence-verified#1"
+                    || item.Stop == "manifest-write#1"
+                    || item.Stop == "publication-manifest-committed#1"
+                    || item.Stop == "move-retire#1"
+                )
+                    ? item.Style + " " + item.Stop
+                    : "",
+                // A record made at the old name once the old copy is gone, and once the move has left the local
+                // evidence map.
+                SweepRecordedStyles.Contains(item.Style)
+                && (item.Stop == "move-retire#1" || item.Stop == "move-retire-map-written#1")
+                    ? item.Style + " " + item.Stop
+                    : "",
+                // The second operator asks for the same organize or rename of the released file while the copy of this
+                // computer's stopped Commit is at the new name, and the file is still at its old name.
+                item.Other == "same"
+                && item.Stop == "publication-evidence-verified#1"
+                && SweepsAgain(item.Scenario, item.Kind)
+                    ? "other same, copy made, " + item.Kind + " " + item.Style
+                    : "",
+                // Try Again on the released file's organize or rename while another file has its new name.
+                item.Scenario.Name == "released-taken"
+                && item.Style == "retry"
+                && item.Kind != "rename-archive"
+                && SweepReleasedOrganizes.Concat(SweepReleasedRenames).Contains(item.Kind)
+                    ? "retry with the name taken"
+                    : "",
+                // The old copy is gone and the Commit sent again stopped too.
+                item.SecondStop != null
+                && item.Stop == "move-retire#1"
+                    ? item.Style + " " + item.SecondStop
+                    : "",
+            };
         var open = new HashSet<string>(cases.SelectMany(features));
         var chosen = new List<SweepCase>();
         while (open.Count > 0)
@@ -1261,7 +1750,13 @@ internal static partial class PortableStorageTests
                     (text == null || text.StartsWith(pair.Key.Name + "/" + pair.Value, StringComparison.Ordinal))
                     && (!part.Groups[3].Success || pair.Value == part.Groups[3].Value)
                 )
+                {
                     cases.AddRange(SweepCases(pair.Key, pair.Value, SweepStops(start, pair.Key, pair.Value)));
+                    if (SweepsAgain(pair.Key, pair.Value))
+                        cases.AddRange(
+                            SweepUnchangedCases(pair.Key, pair.Value, SweepStops(start, pair.Key, pair.Value, true))
+                        );
+                }
             total = cases.Count;
             foreach (
                 SweepCase item in shipped

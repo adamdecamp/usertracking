@@ -24,6 +24,8 @@ internal sealed partial class PortableStorage
         "shareMoveSha256",
         "shareMoveRecordsNamedSource",
         "shareMoveReservedFrom",
+        ShareMoveLengthField,
+        ShareMoveTicksField,
     };
 
     private static string MapField(Dictionary<string, object> item, string key)
@@ -160,9 +162,10 @@ internal sealed partial class PortableStorage
     }
 
     // The one helper for every ledger change: queue, idempotent hit, chain (rekey) and cancel (move back to P). Local
-    // only: it reads and writes the local evidence map and never opens the system folder. Returns the file's logical
-    // path after the move. destination may be null only for an idempotent hit. sha256 is the expected hash H when the
-    // entry has no publishedSha256.
+    // only: it reads and writes the local evidence map and never opens the system folder, except to look for the
+    // file at the new name of a waiting move of a file no record names before that move is chained or cancelled
+    // (RefuseChangeOfMoveInPlace). Returns the file's logical path after the move. destination may be null only for
+    // an idempotent hit. sha256 is the expected hash H when the entry has no publishedSha256.
     private string QueueShareMove(
         string systemId,
         string source,
@@ -171,6 +174,21 @@ internal sealed partial class PortableStorage
         string bucket,
         string sha256,
         bool recordsNamedSource
+    )
+    {
+        return QueueHashedShareMove(systemId, source, destination, action, bucket, sha256, recordsNamedSource, null);
+    }
+
+    // stamp: P's size and time when sha256 was read from P itself (HashShareMoveSource), else null.
+    private string QueueHashedShareMove(
+        string systemId,
+        string source,
+        string destination,
+        string action,
+        string bucket,
+        string sha256,
+        bool recordsNamedSource,
+        ShareMoveStamp stamp
     )
     {
         if (!ShareMoveActions.Contains(action ?? "", StringComparer.Ordinal))
@@ -194,6 +212,8 @@ internal sealed partial class PortableStorage
                         throw new InvalidDataException("The file move has no destination.");
                     return key;
                 }
+                RefuseMoveOfStoppedCommit(workspace, entry);
+                RefuseChangeOfMoveInPlace(systemId, entry);
                 records.Remove(key);
                 if (SamePath(destination, shareSource))
                 {
@@ -262,6 +282,7 @@ internal sealed partial class PortableStorage
             committed["shareMoveId"] = moveId;
             committed["shareMoveSha256"] = expected.ToLowerInvariant();
             committed["shareMoveRecordsNamedSource"] = recordsNamedSource;
+            SetShareMoveStamp(committed, stamp, expected);
             SetShareMoveAction(committed, action, bucket);
             SetAliases(
                 committed,

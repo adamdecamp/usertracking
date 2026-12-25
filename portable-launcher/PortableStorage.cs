@@ -2059,6 +2059,7 @@ internal sealed partial class PortableStorage : IDisposable
                 StringComparison.OrdinalIgnoreCase
             );
             ShareMovePlan movePlan = PlanShareMoves(
+                systemId,
                 sharedRoot,
                 workspaceRoot,
                 baseCurrent,
@@ -2948,7 +2949,11 @@ internal sealed partial class PortableStorage : IDisposable
                 workspaceRebased = true;
             }
             else
+            {
+                // A Commit that only moved files no record names may have stopped: it leaves the records file as it was.
+                SettleCommittedMoves(systemId, workspaceState, manifestDatabase);
                 manifestDatabase = localDatabase;
+            }
             workspaceResumed = true;
         }
         else
@@ -6036,7 +6041,7 @@ internal sealed partial class PortableStorage : IDisposable
             string waitingMove = OrganizeWaitingShareMove(systemId, relative, folder);
             if (waitingMove != null)
                 return waitingMove;
-            // Outside a Full Rescan run, a system-folder file the records name is organized at Commit
+            // Outside a Full Rescan run, a file on the system folder is organized at Commit
             // (PortableShareMovesOrganize.cs).
             waitingMove = fullRescanRun ? null : QueueCommittedOrganize(systemId, relative, folder);
             if (waitingMove != null)
@@ -6162,7 +6167,7 @@ internal sealed partial class PortableStorage : IDisposable
             string waitingMove = RenameWaitingShareMove(systemId, relative, filename);
             if (waitingMove != null)
                 return waitingMove;
-            // Outside a Full Rescan run, a system-folder file the records name is renamed at Commit
+            // Outside a Full Rescan run, a file on the system folder is renamed at Commit
             // (PortableShareMovesOrganize.cs).
             waitingMove = fullRescanRun ? null : QueueCommittedRename(systemId, relative, filename);
             if (waitingMove != null)

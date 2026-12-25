@@ -7,6 +7,13 @@ using System.Text.RegularExpressions;
 // Commit's move copies (step 5) and review items (step 6), planned in PortableShareMovesCommit.cs: the journal with
 // every final name, each copy verified by hash before the records file, and a move that cannot be done turned back to
 // P in the records and the map. Old copies are removed after the records file (PortableShareMovesRetire.cs).
+//
+// A known limit of step 6, for a move that Commit applies with no record. A Commit of this computer wrote a record
+// at the new name and stopped, the file there was replaced by hand, and the system was opened. The next Commit leaves
+// the move for review and takes that record back to the old name, because the journal lists the move as done. When it
+// stops too, after its own journal and before the records file, that list is gone: the Commit after it leaves the
+// record at the new name, with the file that is there now, and a review line kept before that stop may still say that
+// the records keep the old name. No file is changed or removed; the operator can point the record back again.
 internal sealed partial class PortableStorage
 {
     private static bool IsPerFileShareError(Exception error)
@@ -19,7 +26,8 @@ internal sealed partial class PortableStorage
     }
 
     // committed: the records file in the system folder already holds this Commit's records, so no later Commit may take
-    // these copies for leftovers.
+    // these copies for leftovers. A move that an earlier Commit did keeps that mark when the same Commit is sent again,
+    // whatever this one reaches: it may stop as well, and the old file can be gone already.
     private static object[] ShareMoveJournal(ShareMovePlan plan, bool committed)
     {
         if (plan == null || !plan.Active)
@@ -37,7 +45,10 @@ internal sealed partial class PortableStorage
                         { "mode", item.Uploaded ? "upload-local" : "server-copy" },
                         { "sourceLength", item.SourceLength },
                         { "sourceTicks", item.SourceTicks },
-                        { "committed", committed },
+                        {
+                            "committed",
+                            committed || plan.DoneEarlier.Contains(ShareMoveMarker(item.MoveId, item.Destination))
+                        },
                         { "orphanCandidate", false },
                     }
             )
@@ -91,21 +102,7 @@ internal sealed partial class PortableStorage
             );
         journal();
         FailAfter("moves-staging");
-        HashSet<string> named = RecordPaths(database);
-        // An orphan is a copy an earlier run made for a move that no longer exists. One that could not be removed is
-        // carried forward to the next journal.
-        foreach (Dictionary<string, object> orphan in plan.Orphans.ToArray())
-        {
-            requireLease();
-            if (IsRedundantCopy(orphan, sharedRoot, named, records))
-            {
-                string path = SafeRelativePath(sharedRoot, MapField(orphan, "destination"));
-                TryDelete(path);
-                if (File.Exists(path))
-                    continue;
-            }
-            plan.Orphans.Remove(orphan);
-        }
+        RemoveOrphanCopies(plan, sharedRoot, records, RecordPaths(database), plan.Committed, requireLease);
         int done = 0,
             total = plan.Moves.Count(item => item.Mode != "copied");
         foreach (ShareMoveItem item in plan.Moves.Where(item => item.Mode != "copied").ToArray())
@@ -134,9 +131,9 @@ internal sealed partial class PortableStorage
             }
             catch (Exception error)
             {
-                if (!IsPerFileShareError(error) && !(error is InvalidDataException))
+                if (!IsShareMoveReviewError(plan.SystemId, error))
                     throw;
-                item.Reason = "could not be copied on the system folder: " + CleanLine(error.Message, 200);
+                item.Reason = "could not be copied on the system folder: " + ShareMoveErrorText(error);
             }
             if (item.Reason != null)
             {
@@ -149,14 +146,42 @@ internal sealed partial class PortableStorage
         }
     }
 
+    // An orphan is a copy an earlier run made for a move that no longer exists. One that could not be removed is carried
+    // forward to the next journal. committed: the records in the system folder. A Commit that finds its records already
+    // there changes nothing before it knows that, so it does this with the old copies (RetireShareMoves).
+    private void RemoveOrphanCopies(
+        ShareMovePlan plan,
+        string sharedRoot,
+        Dictionary<string, Dictionary<string, object>> records,
+        HashSet<string> named,
+        Dictionary<string, object> committed,
+        Action requireLease
+    )
+    {
+        foreach (Dictionary<string, object> orphan in plan.Orphans.ToArray())
+        {
+            requireLease();
+            if (IsRedundantCopy(orphan, sharedRoot, named, records, committed))
+            {
+                string path = SafeRelativePath(sharedRoot, MapField(orphan, "destination"));
+                TryDelete(path);
+                if (File.Exists(path))
+                    continue;
+            }
+            plan.Orphans.Remove(orphan);
+        }
+    }
+
     // True only when the copy is proven not needed: nothing names it (records, ledger, receipt), it holds the bytes the
-    // earlier run wrote, and the file it was copied from is still there with the same bytes. When any of this cannot be
-    // read, damaged receipts included, the copy is kept.
+    // earlier run wrote, and the file it was copied from is still there with the same bytes. The receipt that run kept
+    // for the copy itself does not count while the records in the system folder (committed) do not name it. When any of
+    // this cannot be read, damaged receipts included, the copy is kept.
     private bool IsRedundantCopy(
         Dictionary<string, object> orphan,
         string sharedRoot,
         HashSet<string> named,
-        Dictionary<string, Dictionary<string, object>> records
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> committed
     )
     {
         string relative = MapField(orphan, "destination"),
@@ -164,14 +189,25 @@ internal sealed partial class PortableStorage
         if (named.Contains(relative) || records.ContainsKey(relative) || IsLedgerOccupied(records, relative))
             return false;
         var damaged = new List<string>();
-        Dictionary<string, Dictionary<string, object>> references;
+        Dictionary<string, Dictionary<string, object>> references,
+            receipts;
+        Dictionary<string, object> receipt;
         if (
             !TryReadPublishedEvidenceCatalog(
                 Path.Combine(sharedRoot, SystemDirectoryName, PublicationDirectoryName, PublicationIndexFilename),
                 out references
             )
-            || LoadPublishedEvidence(sharedRoot, PublicationOrganization(relative), damaged).ContainsKey(relative)
+            || (receipts = LoadPublishedEvidence(sharedRoot, PublicationOrganization(relative), damaged)) == null
             || damaged.Count > 0
+        )
+            return false;
+        if (
+            receipts.TryGetValue(relative, out receipt)
+            && (
+                MapField(receipt, "operationKey") != MapField(orphan, "operationKey")
+                || committed == null
+                || RecordPaths(committed).Contains(relative)
+            )
         )
             return false;
         try
@@ -287,7 +323,7 @@ internal sealed partial class PortableStorage
                     return;
                 if (item.Action != "archive" || attempt > 0)
                 {
-                    item.Reason = "name taken on the system folder";
+                    item.Reason = ShareMoveNameTakenReason;
                     return;
                 }
                 if (
@@ -306,6 +342,10 @@ internal sealed partial class PortableStorage
 
     // Step 6: review items go back to P in the records (path, filename, CSV) and in the map, which is written first.
     // Their audit lines are kept before that map write (PortableShareMovesAudit.cs), so they survive a later stop.
+    // For a move that Commit applies with no record, the records at the new name stay when the last committed records
+    // already gave this file that name, as they stay from then on (KeepReviewedRecordsAtSource): another operator
+    // committed a record of the file that has the name, and a record with no hash cannot be told from this file's.
+    // Not when a stopped Commit of this computer wrote that record with this move (DoneEarlier).
     private void ApplyShareMoveReviews(
         string systemId,
         ShareMovePlan plan,
@@ -316,17 +356,24 @@ internal sealed partial class PortableStorage
     {
         foreach (ShareMoveItem item in plan.Reviews)
         {
-            RetargetRecordPaths(
-                database,
-                item.Destination,
-                item.Source,
-                renamed,
-                ShareMoveIdentity(item.Entry, plan.Committed, item.Source, item.Sha256)
-            );
+            HashSet<string> identity = ShareMoveIdentity(item.Entry, plan.Committed, item.Source, item.Sha256);
+            if (
+                !AppliesWithoutRecord(item.Entry)
+                || IsMoveIn(plan.DoneEarlier, item.Entry)
+                || plan.Committed == null
+                || !NamesOwnFile(plan.Committed, item.Destination, identity)
+            )
+                RetargetRecordPaths(database, item.Destination, item.Source, renamed, identity);
             RevertLedgerEntry(records, item.Entry, item.Action, item.Reason);
             plan.Audit(
                 "move:" + item.Source,
-                ShareMoveReviewLine(item.Source, item.Destination, item.Action, item.Reason)
+                ShareMoveReviewLine(
+                    item.Source,
+                    item.Destination,
+                    item.Action,
+                    item.Reason,
+                    ArtifactsAt(database, item.Source).Any()
+                )
             );
             plan.MapChanged = true;
         }
@@ -347,13 +394,15 @@ internal sealed partial class PortableStorage
             WriteLocalEvidenceMap(systemId, records);
     }
 
-    // Receipts for each new name, so a later Full Rescan knows the file as committed.
+    // Receipts for each new name, so a later Full Rescan knows the file as committed. None for a file that is not the
+    // one a stopped Commit put there (ShareMoveItem.Changed): the receipt would give it the moved file's hash.
     private static IEnumerable<PublicationEvidence> ShareMoveReceipts(ShareMovePlan plan, string sharedRoot)
     {
         if (plan == null)
             return new PublicationEvidence[0];
         return plan
-            .Moves.Select(item => new PublicationEvidence
+            .Moves.Where(item => item.Changed == null)
+            .Select(item => new PublicationEvidence
             {
                 Destination = SafeRelativePath(sharedRoot, item.Destination),
                 Relative = item.Destination,

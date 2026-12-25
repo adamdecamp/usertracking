@@ -47,7 +47,7 @@ test('every Rework caller sends the Full Rescan run flag, and the launcher honou
 });
 
 test('the launcher reworks locally only a committed ZIP, and never writes the system folder for it', () => {
-  // A ZIP no record names stays on the system-folder branch until PR 9, as Organize and Rename treat one.
+  // A ZIP no record names stays on the system-folder branch until PR 9b.
   assert.match(
     rework,
     /if \(entry == null && !named && !workingUnreadable && !LastCommittedRecordsMayName\(workspace, source, out baseNamed\)\)\s+return null;/
