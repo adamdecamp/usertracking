@@ -285,8 +285,10 @@ internal sealed partial class PortableStorage
                     // written the move is committed and is never turned back: the error stops this Commit, and the same
                     // one can run again. So does a move that a stopped Commit did and that left the records file as it
                     // was (DoneEarlier): its old file may be gone, and a review would name it there. Such a move is
-                    // never turned back once its old file is gone (IsDoneWithAnotherFile).
-                    if (!baseCurrent || IsMoveIn(plan.DoneEarlier, entry) || !IsShareMoveReviewError(systemId, error))
+                    // never turned back once its old file is gone (IsDoneWithAnotherFile). A move the stopped Commit
+                    // did not have (earlier) is not committed; a review of it stops this Commit too (StageShareMoves).
+                    bool committed = baseCurrent ? IsMoveIn(plan.DoneEarlier, entry) : earlier.Count > 0;
+                    if (committed || !IsShareMoveReviewError(systemId, error))
                         throw;
                     item.Reason = "could not be read on the system folder: " + ShareMoveErrorText(error);
                 }
