@@ -10,7 +10,8 @@ using System.Linq;
 // file still at P. Commit applies the moves (PortableShareMovesCommit.cs, PortableShareMovesStage.cs and
 // PortableShareMovesRetire.cs). New moves are queued by the Archive route (PortableShareMovesArchive.cs), the relabel
 // route (PortableShareMovesRelabel.cs), the organize and normalize routes (PortableShareMovesOrganize.cs), the Rework
-// route (PortableShareMovesRework.cs) and Try Again on a move left for review. A Full Rescan is refused while moves wait.
+// route (PortableShareMovesRework.cs) and Try Again on a move left for review. A Full Rescan is refused while moves
+// wait.
 internal sealed partial class PortableStorage
 {
     private static readonly string[] ShareMoveActions =
@@ -320,8 +321,8 @@ internal sealed partial class PortableStorage
     private static void SetShareMoveAction(Dictionary<string, object> entry, string action, string bucket)
     {
         // An organize or rename chained onto a waiting relabel or restore-saar keeps that action: the file still changes
-        // organization or leaves the archive, Commit makes a relabel's organization folders, and the audit names it. One
-        // chained onto a rework keeps that action: the file was dropped from the records on purpose.
+        // organization or leaves the archive, Commit makes a relabel's organization folders, and the audit names it.
+        // One chained onto a rework keeps that action: the file was dropped from the records on purpose.
         string waiting = MapField(entry, "shareMoveAction");
         if (
             (action == "organize" || action == "rename")

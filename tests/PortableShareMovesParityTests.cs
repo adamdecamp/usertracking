@@ -422,8 +422,8 @@ internal static partial class PortableStorageTests
                     );
                 },
             },
-            // Files that Rework drops from the records: a PDF, renamed at Commit, and a ZIP whose relabel waited, which goes
-            // on to its new name. Both kinds of Commit apply the moves with neither name in the records.
+            // Files that Rework drops from the records: a PDF, renamed at Commit, and a ZIP whose relabel waited, which
+            // goes on to its new name. Both kinds of Commit apply the moves with neither name in the records.
             new ParityRow
             {
                 Name = "rework-pdf",

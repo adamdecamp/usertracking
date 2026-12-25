@@ -1070,8 +1070,8 @@ internal static partial class PortableStorageTests
         return any;
     }
 
-    // Try Again on an organize, a rename or a rework of a file no record names is refused while another file has the new name on the
-    // system folder, and the move stays for review.
+    // Try Again on an organize, a rename or a rework of a file no record names is refused while another file has the
+    // new name on the system folder, and the move stays for review.
     private static bool SweepNameTaken(SweepRun run, Dictionary<string, object> item)
     {
         string action = (string)item["action"],

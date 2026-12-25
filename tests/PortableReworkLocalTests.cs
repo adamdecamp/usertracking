@@ -7,7 +7,8 @@ using System.Text;
 // Rework of a ZIP in the local copy only (local-first PR 8f, PortableReworkLocal.cs; ZIPs no record names since PR 9b):
 // the PDF is extracted with the REWORK marker into the local organization folder, from the verified local copy or one
 // read of the system folder, and nothing on the system folder changes; the next daily Sync lists the PDF, and the
-// records drop the artifact as before. PDFs, and files whose move waits, are in PortableShareMovesReworkTests.cs. The fixture is in PortableShareMovesCommitTests.cs; all names and files are synthetic.
+// records drop the artifact as before. PDFs, and files whose move waits, are in PortableShareMovesReworkTests.cs. The
+// fixture is in PortableShareMovesCommitTests.cs; all names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     private const string ReworkCyber = "Organizations/GOV/GOV DoD Cyber Cert/";
@@ -82,9 +83,9 @@ internal static partial class PortableStorageTests
     // Rework of a committed invalid ZIP (the evidence batch, as Clean Up sends it) makes no system-folder write: the
     // REWORK PDF is a local intake file the next daily Sync lists, the ZIP and its evidence map entry stay, and no move
     // is queued. An archive of another Document waiting in the same Commit is applied as before; the records drop the
-    // reworked artifact, and Commit publishes neither the PDF nor anything else for it. A ZIP no record names is extracted
-    // into the local copy as well; a Full Rescan run still extracts onto the system folder at once (until PR 9e). An
-    // archived Document is refused.
+    // reworked artifact, and Commit publishes neither the PDF nor anything else for it. A ZIP no record names is
+    // extracted into the local copy as well; a Full Rescan run still extracts onto the system folder at once (until PR
+    // 9e). An archived Document is refused.
     private static void RunReworkLocalCommitted(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "rework-local");
@@ -157,9 +158,9 @@ internal static partial class PortableStorageTests
                     && ShareSnapshot(fixture) == shareAfter,
                 "Rework refuses an archived Document: " + archived
             );
-            // A ZIP no record names (a loose file on the system folder) is extracted into the local copy, from one read of
-            // it, and the next daily Sync lists the PDF. A Full Rescan run still extracts onto the system folder at once
-            // until its own moves are queued (PR 9e).
+            // A ZIP no record names (a loose file on the system folder) is extracted into the local copy, from one read
+            // of it, and the next daily Sync lists the PDF. A Full Rescan run still extracts onto the system folder at
+            // once until its own moves are queued (PR 9e).
             string stray = ReworkCyber + "Sample Stray GOV Cyber Cert.pdf.zip",
                 strayName = "REWORK_Sample Stray GOV Cyber Cert.pdf";
             AddSharedFile(fixture, stray, "rework stray");

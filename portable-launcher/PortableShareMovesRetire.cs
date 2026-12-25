@@ -314,10 +314,10 @@ internal sealed partial class PortableStorage
     // system folder and old copies waiting to be removed. POST {"operation":"retry"|"dismiss","key":...,"path":...}:
     // retry arms the move again for the next Commit (with the bucket, records flag and planned name the review kept) and
     // returns the new path; a file no record names is read again first (RetrySha256), and its organize, rename or
-    // rework is refused, with the review kept, while another file has the new name on the system folder. dismiss keeps the file
-    // where it is and, for a move, returns where the records go back to.
-    // An answer that names a path gives the Document's hashes (sha256); alsoFrom names a second path the page points the
-    // same way. The page points only that Document's records. path picks an old copy parked in oldCopies.
+    // rework is refused, with the review kept, while another file has the new name on the system folder. dismiss keeps
+    // the file where it is and, for a move, returns where the records go back to. An answer that names a path gives the
+    // Document's hashes (sha256); alsoFrom names a second path the page points the same way. The page points only that
+    // Document's records. path picks an old copy parked in oldCopies.
     public string ShareMoveReview(string systemId, string method, byte[] body)
     {
         lock (RootLock(systemId))

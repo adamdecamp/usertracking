@@ -273,7 +273,8 @@ internal sealed partial class PortableStorage
                 action = MapField(entry, "shareMoveAction");
             if (!before.Contains(source) || after.Contains(source))
                 continue;
-            // A rework needs no record, so Commit decides it from the files alone, unless a record names the file still.
+            // A rework needs no record, so Commit decides it from the files alone, unless a record names the file
+            // still.
             if (
                 action == "rework"
                 && AppliesWithoutRecord(entry)

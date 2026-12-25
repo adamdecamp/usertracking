@@ -269,8 +269,8 @@ internal sealed partial class PortableStorage
     )
     {
         string destination = SafeRelativePath(sharedRoot, item.Destination);
-        // A relabel into an organization gets its document-type folders, as the relabel route made them before PR 8d; so
-        // does one whose file was reworked since (PortableShareMovesRework.cs).
+        // A relabel into an organization gets its document-type folders, as the relabel route made them before PR 8d;
+        // so does one whose file was reworked since (PortableShareMovesRework.cs).
         if (
             item.Action == "relabel"
             || (item.Action == "rework" && !SameOrganizationFolder(item.Source, item.Destination))

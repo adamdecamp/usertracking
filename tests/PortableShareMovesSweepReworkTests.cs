@@ -5,9 +5,9 @@ using System.Linq;
 
 // The file move sweep's reworks (PortableShareMovesSweepTests.cs), made through the launcher's routes as the page calls
 // them (local-first PR 9b). rework-pdf reworks a PDF on the system folder; rework-chain one whose organize waits;
-// rework-zip-waiting and rework-zip-relabel a ZIP whose organize or relabel waits, which is extracted into the local copy
-// and goes on to its new name. The page drops the record of each, so Commit applies the move with no record. The PDFs
-// are Filed and Spare, which records name, and Loose, which none does; the ZIPs are the sweep's other Documents.
+// rework-zip-waiting and rework-zip-relabel a ZIP whose organize or relabel waits, which is extracted into the local
+// copy and goes on to its new name. The page drops the record of each, so Commit applies the move with no record. The
+// PDFs are Filed and Spare, which records name, and Loose, which none does; the ZIPs are the sweep's other Documents.
 internal static partial class PortableStorageTests
 {
     private static readonly string[] SweepPdfReworks = { "rework-pdf", "rework-chain" };

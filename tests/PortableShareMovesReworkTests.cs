@@ -366,9 +366,9 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // A ZIP whose move waits: the PDF is extracted into the local copy, the ZIP goes where its move takes it, and Commit
-    // applies that with no record, whatever the move was. Asked twice there is one PDF. A record the page did not drop yet
-    // names the ZIP at its new name. A ZIP that cannot be extracted keeps the move it has.
+    // A ZIP whose move waits: the PDF is extracted into the local copy, the ZIP goes where its move takes it, and
+    // Commit applies that with no record, whatever the move was. Asked twice there is one PDF. A record the page did
+    // not drop yet names the ZIP at its new name. A ZIP that cannot be extracted keeps the move it has.
     private static void RunShareMoveReworkZips(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-rework-zips");
@@ -458,10 +458,10 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // Rework, then another change before the Commit. The marker cleared and the file organized: back in its old folder the
-    // move is cancelled, elsewhere the record that Sync makes follows it. A matched user's relabel chains on. An archive is
-    // refused for a REWORK file, as for one on the system folder, unless a collision cleanup asks for it; a file whose
-    // archive waits is not reworked. An organize refuses a file that is not a PDF.
+    // Rework, then another change before the Commit. The marker cleared and the file organized: back in its old folder
+    // the move is cancelled, elsewhere the record that Sync makes follows it. A matched user's relabel chains on. An
+    // archive is refused for a REWORK file, as for one on the system folder, unless a collision cleanup asks for it; a
+    // file whose archive waits is not reworked. An organize refuses a file that is not a PDF.
     private static void RunShareMoveReworkThenMoved(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-rework-moved");
@@ -532,8 +532,8 @@ internal static partial class PortableStorageTests
     }
 
     // The REWORK name is taken by a local file, a waiting move, another file on the system folder, and a second file of
-    // the same name: each gets the next free number, as on the system folder. A file there with the same bytes is the one
-    // that is reworked. A name the waiting move had before, with another file there now, is refused.
+    // the same name: each gets the next free number, as on the system folder. A file there with the same bytes is the
+    // one that is reworked. A name the waiting move had before, with another file there now, is refused.
     private static void RunShareMoveReworkNamesTaken(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-rework-taken");
@@ -585,10 +585,10 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // The name is taken after the rework was queued: Commit leaves it for review with no record, and the map stays version
-    // 3. Rework is refused until that is answered, Try Again is refused while the other file is there, and moves the
-    // file as it is by then once it is gone. Another file keeps where it is. The planned name that an archive gave up, before a
-    // relabel was chained onto it, does not make the map unreadable once that relabel is left for review.
+    // The name is taken after the rework was queued: Commit leaves it for review with no record, and the map keeps
+    // version 3. Rework is refused until that is answered, Try Again is refused while the other file is there, and moves the
+    // file as it is by then once it is gone. Another file keeps where it is. The planned name that an archive gave up,
+    // before a relabel was chained onto it, does not make the map unreadable once that relabel is left for review.
     private static void RunShareMoveReworkReviewed(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-rework-review");
@@ -663,8 +663,8 @@ internal static partial class PortableStorageTests
     }
 
     // A Commit of an organize stopped after it wrote the records: the file is done moving, and Rework of it is refused
-    // until the Commit is finished, for a PDF and for a ZIP. A Commit that stopped before the records left a copy, which
-    // the next one removes.
+    // until the Commit is finished, for a PDF and for a ZIP. A Commit that stopped before the records left a copy,
+    // which the next one removes.
     private static void RunShareMoveReworkStopped(string parent)
     {
         foreach (string stage in new[] { "move-copy", "move-retire" })
@@ -721,11 +721,11 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // Another operator commits first: the same rework, an organize or an archive of the file, which is then not at its old
-    // name any more. The rework that waits here stays with the opening of the system, and Commit decides it from the
-    // files: done already, or missing and left for review. The rework here is of the file or, when the other operator
-    // organized it, of the same organize, and the page saved its records just before (saved) or not at all. The record
-    // the other operator committed keeps its path, and none names a file that is not there.
+    // Another operator commits first: the same rework, an organize or an archive of the file, which is then not at its
+    // old name any more. The rework that waits here stays with the opening of the system, and Commit decides it from
+    // the files: done already, or missing and left for review. The rework here is of the file or, when the other
+    // operator organized it, of the same organize, and the page saved its records just before (saved) or not at all.
+    // The record the other operator committed keeps its path, and none names a file that is not there.
     private static void RunShareMoveReworkOvertaken(string parent, string other, bool saved)
     {
         // A record changed here and there needs the operator first.
@@ -830,8 +830,8 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // A REWORK name that is too long for the system folder is refused before the file is read, for a file with and without
-    // a waiting move, and nothing is queued or changed.
+    // A REWORK name that is too long for the system folder is refused before the file is read, for a file with and
+    // without a waiting move, and nothing is queued or changed.
     private static void RunShareMoveReworkLongPath(string parent)
     {
         const string id = "rework-long",

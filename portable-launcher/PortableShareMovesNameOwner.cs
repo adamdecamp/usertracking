@@ -91,9 +91,9 @@ internal sealed partial class PortableStorage
     }
 
     // For a move that waits (PlanShareMoves): the records at name, one it had before, that are not the moving Document's
-    // to take. Those of the entry that has the name now, and those the last committed records have there, by hash or with
-    // none: another operator's, as this move was not committed under that name. That operator may have moved this very
-    // Document to it, which is then there and not where this move starts. reserved: name is the planned archive
+    // to take. Those of the entry that has the name now, and those the last committed records have there, by hash or
+    // with none: another operator's, as this move was not committed under that name. That operator may have moved this
+    // very Document to it, which is then there and not where this move starts. reserved: name is the planned archive
     // name the move gave up because another file has it, which those records may give for that file; only an entry's
     // records stay then.
     private static Func<Dictionary<string, object>, bool> RecordsHeldAt(

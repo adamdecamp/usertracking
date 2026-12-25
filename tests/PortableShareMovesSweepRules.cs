@@ -230,8 +230,8 @@ internal static partial class PortableStorageTests
         };
     }
 
-    // Every file under Organizations on the system folder, with its own hash and that of its PDF. Any PDF that is not one
-    // of the sweep's own Documents is checked in SweepCheckUnarchived.
+    // Every file under Organizations on the system folder, with its own hash and that of its PDF. Any PDF that is not
+    // one of the sweep's own Documents is checked in SweepCheckUnarchived.
     private static Dictionary<string, KeyValuePair<string, string>> SweepShareFiles(SweepRun run)
     {
         return Directory

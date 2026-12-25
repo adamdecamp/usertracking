@@ -541,8 +541,8 @@ internal static partial class PortableStorageTests
                 "Organize back to P's folder cancels the move: " + Json.Serialize(organizedBack)
             );
 
-            // A newer map version is refused, as an older launcher refuses version 2, and one from before PR 9b version 3
-            // (a waiting rework, PortableShareMovesReworkTests.cs).
+            // A newer map version is refused, as an older launcher refuses version 2, and one from before PR 9b version
+            // 3 (a waiting rework, PortableShareMovesReworkTests.cs).
             string mapPath = EvidenceMapPath(storage, systemId),
                 mapText =
                     (string)InvokePrivate(

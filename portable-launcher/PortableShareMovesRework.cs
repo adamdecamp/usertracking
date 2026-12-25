@@ -11,17 +11,18 @@ using System.Linq;
 //   that no record names (shareMoveRecordsNamedSource false), and Commit applies it when the records name neither path;
 // - a ZIP is extracted into the local copy, and the ZIP stays (PortableReworkLocal.cs);
 // - a file whose move waits is reworked too, whatever that move was: a PDF's move goes on to the REWORK name, and a
-//   ZIP's keeps its new name. Either way it is a rework from then on: Commit applies it with no record, also when it was
-//   a relabel or a restored SAAR, which it would otherwise leave for review.
-// The page can stop before it has saved that it dropped the record. The records then name the old path still, and Commit
-// cancels the move; or they name a name the waiting move had, and Commit points them at the new one. Either way they
-// name the file. A file reworked back to the name it has on the system folder has no waiting move any more, so the names
-// the records may still give it are kept for the next Commit (KeepNamesOfCancelledRework).
+//   ZIP's keeps its new name. Either way it is a rework from then on: Commit applies it with no record, also when it
+//   was a relabel or a restored SAAR, which it would otherwise leave for review.
+//
+// The page can stop before it has saved that it dropped the record. The records then name the old path still, and
+// Commit cancels the move; or they give a name the waiting move had, and Commit points them at the new one. Either way
+// they name the file. A file reworked back to the name it has on the system folder has no waiting move any more, so the
+// names the records may still give it are kept for the next Commit (KeepNamesOfCancelledRework).
 //
 // A move left for review is answered in the Recovery Center first. Files outside Organizations/ (older layouts), and
 // ones in a folder there whose name is not an organization's, are reworked at once as before; a PDF in such a folder
-// that a record names is refused, because the records that Read-Only reads would give a path with no file until the next
-// Commit. Inside a Full Rescan run every Rework is done at once until the run's own moves are queued (PR 9e).
+// that a record names is refused, because the records that Read-Only reads would give a path with no file until the
+// next Commit. Inside a Full Rescan run every Rework is done at once until the run's own moves are queued (PR 9e).
 internal sealed partial class PortableStorage
 {
     private const string ReworkMissing = "The selected correction evidence no longer exists.";
@@ -87,9 +88,9 @@ internal sealed partial class PortableStorage
         return named || unreadable || LastCommittedRecordsMayName(workspace, source, out named);
     }
 
-    // The move of a PDF that only the system folder holds. Rework is for a file that needs correcting, which may not hold
-    // the bytes the records give, so the file is read once here whatever they say, and moved as it is now. An invalid
-    // one is accepted, as before.
+    // The move of a PDF that only the system folder holds. Rework is for a file that needs correcting, which may not
+    // hold the bytes the records give, so the file is read once here whatever they say, and moved as it is now. An
+    // invalid one is accepted, as before.
     private string QueueRework(
         string systemId,
         Dictionary<string, Dictionary<string, object>> records,
@@ -229,10 +230,10 @@ internal sealed partial class PortableStorage
         WriteLocalEvidenceMap(systemId, records);
     }
 
-    // The working records may give the file a name its waiting move had, until the page saves them without the file. Such
-    // names are kept like that of a dismissed review (DismissShareMove), before the map write that drops the move: a
-    // Commit whose records still have one points them back at source, where the file is. None is kept that the working
-    // records, when they can be read, do not have.
+    // The working records may give the file a name its waiting move had, until the page saves them without the file.
+    // Such names are kept like that of a dismissed review (DismissShareMove), before the map write that drops the move:
+    // a Commit whose records still have one points them back at source, where the file is. None is kept that the
+    // working records, when they can be read, do not have.
     private void KeepNamesOfCancelledRework(
         string systemId,
         Dictionary<string, object> entry,
