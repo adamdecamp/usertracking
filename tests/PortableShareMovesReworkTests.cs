@@ -99,7 +99,7 @@ internal static partial class PortableStorageTests
     // before. Commit applies the four moves with no record and without reading an old file again.
     private static void RunShareMoveReworkApplied(string parent)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "share-move-rework");
+        MoveFixture fixture = NewMoveFixture(parent, "smr");
         using (fixture.Storage)
         {
             string[] tags = { "Recorded", "Edited", "Loose", "Broken" };
@@ -214,7 +214,7 @@ internal static partial class PortableStorageTests
     // then and at its REWORK name since, and its daily Sync lists neither.
     private static void RunShareMoveReworkElsewhere(string parent)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "share-move-rework-elsewhere");
+        MoveFixture fixture = NewMoveFixture(parent, "smr-else");
         using (fixture.Storage)
         {
             string source = AddSharedPdf(fixture, "Elsewhere"),
@@ -231,7 +231,7 @@ internal static partial class PortableStorageTests
                 fixture.Storage.ReleaseLease(fixture.SystemId, fixture.SystemId + "-session");
                 string cache = Path.Combine(
                     Path.GetDirectoryName(fixture.Shared),
-                    "rework-elsewhere-" + (expected == source ? "a" : "b"),
+                    "smr-else-" + (expected == source ? "a" : "b"),
                     "mappings.json"
                 );
                 using (var other = new PortableStorage("DOMAIN\\other", cache))
@@ -267,7 +267,7 @@ internal static partial class PortableStorageTests
     // goes on or one that another move had already given its REWORK name. Every record names a file that is there.
     private static void RunShareMoveReworkUnsaved(string parent)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "share-move-rework-unsaved");
+        MoveFixture fixture = NewMoveFixture(parent, "smr-unsaved");
         using (fixture.Storage)
         {
             string[] tags =  { "AtOld", "Held", "Chained", "Named" },
@@ -329,7 +329,7 @@ internal static partial class PortableStorageTests
     {
         foreach (bool saved in new[] { false, true })
         {
-            MoveFixture fixture = NewMoveFixture(parent, "share-move-rework-back-" + (saved ? "saved" : "unsaved"));
+            MoveFixture fixture = NewMoveFixture(parent, "smr-back" + (saved ? "-s" : ""));
             using (fixture.Storage)
             {
                 string source = AddSharedPdf(fixture, "Back", ReworkMarked("Back"));
@@ -371,7 +371,7 @@ internal static partial class PortableStorageTests
     // not drop yet names the ZIP at its new name. A ZIP that cannot be extracted keeps the move it has.
     private static void RunShareMoveReworkZips(string parent)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "share-move-rework-zips");
+        MoveFixture fixture = NewMoveFixture(parent, "smr-zips");
         using (fixture.Storage)
         {
             string[] tags = { "ZipOrganize", "ZipRename", "ZipRelabel", "ZipMatched", "ZipKept" };
@@ -464,7 +464,7 @@ internal static partial class PortableStorageTests
     // file whose archive waits is not reworked. An organize refuses a file that is not a PDF.
     private static void RunShareMoveReworkThenMoved(string parent)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "share-move-rework-moved");
+        MoveFixture fixture = NewMoveFixture(parent, "smr-moved");
         using (fixture.Storage)
         {
             string[] tags =  { "Cleared", "Filed", "Matched", "Archived", "Broken" },
@@ -536,7 +536,7 @@ internal static partial class PortableStorageTests
     // one that is reworked. A name the waiting move had before, with another file there now, is refused.
     private static void RunShareMoveReworkNamesTaken(string parent)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "share-move-rework-taken");
+        MoveFixture fixture = NewMoveFixture(parent, "smr-taken");
         using (fixture.Storage)
         {
             CommitDocument(fixture, "Other");
@@ -591,7 +591,7 @@ internal static partial class PortableStorageTests
     // before a relabel was chained onto it, does not make the map unreadable once that relabel is left for review.
     private static void RunShareMoveReworkReviewed(string parent)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "share-move-rework-review");
+        MoveFixture fixture = NewMoveFixture(parent, "smr-review");
         using (fixture.Storage)
         {
             Dictionary<string, object> planned = CommitDocument(fixture, "Planned");
@@ -669,7 +669,7 @@ internal static partial class PortableStorageTests
     {
         foreach (string stage in new[] { "move-copy", "move-retire" })
         {
-            MoveFixture fixture = NewMoveFixture(parent, "share-move-rework-stopped-" + stage);
+            MoveFixture fixture = NewMoveFixture(parent, "smr-stop-" + stage.Split('-').Last());
             using (fixture.Storage)
             {
                 bool done = stage == "move-retire";
@@ -731,7 +731,7 @@ internal static partial class PortableStorageTests
         // A record changed here and there needs the operator first.
         if (other == "archive" && saved)
             return;
-        MoveFixture fixture = NewMoveFixture(parent, "smr-overtaken-" + other + (saved ? "-s" : ""));
+        MoveFixture fixture = NewMoveFixture(parent, "smr-over-" + other.Substring(0, 1) + (saved ? "-s" : ""));
         using (fixture.Storage)
         {
             string source = AddSharedPdf(fixture, "Overtaken"),
@@ -800,7 +800,7 @@ internal static partial class PortableStorageTests
     // one that a record names is refused. Files of older layouts, outside Organizations/, are reworked at once.
     private static void RunShareMoveReworkReservedFolder(string parent)
     {
-        MoveFixture fixture = NewMoveFixture(parent, "share-move-rework-reserved");
+        MoveFixture fixture = NewMoveFixture(parent, "smr-reserved");
         using (fixture.Storage)
         {
             CommitDocument(fixture, "Other");
