@@ -159,7 +159,7 @@ internal static partial class PortableStorageTests
             var database = (Dictionary<string, object>)Json.DeserializeObject(Database("sweep@example.test"));
             string user = Json.Serialize(((object[])database["users"])[0]);
             database["users"] = documents
-                .Concat(new[] { "New", "Note", "Second", "Released" })
+                .Concat(new[] { "New", "Note", "Second", "Released", "Fixed" })
                 .Concat(SweepPdfDocuments)
                 .Select(id =>
                 {

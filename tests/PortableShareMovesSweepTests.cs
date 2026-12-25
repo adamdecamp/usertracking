@@ -23,7 +23,7 @@ using System.Text.RegularExpressions;
 // relabel-user, restore-saar, relabel-matched, relabel-collision and archive-relabel are relabels; organize-sync,
 // organize-normalize and organize-relabel are organizes; rename-sync, relabel-rename and rename-archive are renames;
 // archive-unarchive and unarchive-relabel unarchive the archived file (PortableShareMovesSweepUnarchiveTests.cs);
-// rework-pdf, rework-chain, rework-unsaved, rework-zip-waiting and rework-zip-relabel are reworks
+// rework-pdf, rework-chain, rework-unsaved, rework-fixed, rework-zip-waiting and rework-zip-relabel are reworks
 // (PortableShareMovesSweepReworkTests.cs); all made through the launcher's routes). All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
@@ -33,8 +33,6 @@ internal static partial class PortableStorageTests
     private static readonly string[] SweepElsewhere =
     {
         "archive-move",
-        "compression-move",
-        "compression-source-delete",
         "organize-move",
         "relabel-user-evidence-move",
         "rename-move",

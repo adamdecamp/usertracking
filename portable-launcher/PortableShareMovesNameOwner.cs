@@ -122,8 +122,9 @@ internal sealed partial class PortableStorage
     // - when a Commit has written its records already and is sent again (published), as those records have it, so it
     //   decides as it did;
     // - else when another file is at from and that record is not the Document's own: the Document has a record at to, or
-    //   had none there in the last committed records. A Document that lost the record it had there has it at from: the
-    //   request is older than the move, or than the review.
+    //   had none there in the last committed records, or had one that this one cannot be (IsNotRecordMovedFrom). Else a
+    //   Document that lost the record it had there has it at from: the request is older than the move, or than the
+    //   review.
     // taken: from had another file when the move was left for review, so without a record at to the record is the
     // Document's.
     private static Func<Dictionary<string, object>, bool> RecordsOfAnotherFileAt(
@@ -145,6 +146,7 @@ internal sealed partial class PortableStorage
                 : (
                     NamesOwnFile(database, to, identity)
                     || (!taken && committed != null && !NamesOwnFile(committed, to, identity))
+                    || IsNotRecordMovedFrom(committed, to, database, from, identity)
                 ) && HoldsAnotherFile(sharedRoot, from, to, identity);
         return stays ? GivesNoHash : (Func<Dictionary<string, object>, bool>)null;
     }
@@ -292,15 +294,16 @@ internal sealed partial class PortableStorage
     }
 
     // For Keep Where It Is, from the working records and with no Commit running: true when a record at from, the new name
-    // the move did not get, stays there, so the page must not point it back to to. Also when the file there cannot be
-    // looked up now: Commit decides then.
+    // the move did not get, stays there, so the page must not point it back to to. unread: the answer when the file
+    // there cannot be looked up now, for the page true, as Commit decides then.
     private bool KeepsRecordOfAnotherFile(
         string systemId,
         Dictionary<string, object> committed,
         string from,
         string to,
         HashSet<string> identity,
-        bool taken
+        bool taken,
+        bool unread = true
     )
     {
         Dictionary<string, object> database;
@@ -318,11 +321,11 @@ internal sealed partial class PortableStorage
         }
         catch (IOException)
         {
-            return true;
+            return unread;
         }
         catch (UnauthorizedAccessException)
         {
-            return true;
+            return unread;
         }
     }
 

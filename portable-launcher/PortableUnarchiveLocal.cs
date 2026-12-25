@@ -333,7 +333,7 @@ internal sealed partial class PortableStorage
             !recursive || folders.Any(folder => path.StartsWith(folder, StringComparison.OrdinalIgnoreCase));
         foreach (string path in candidates.Keys.ToArray())
         {
-            Dictionary<string, object> entry = FindShareMoveEntry(systemId, records, path);
+            Dictionary<string, object> entry = WaitingMoveAt(systemId, records, path);
             if (entry == null || !SamePath(MapField(entry, "shareSource"), path))
                 continue;
             Dictionary<string, object> listed = candidates[path];

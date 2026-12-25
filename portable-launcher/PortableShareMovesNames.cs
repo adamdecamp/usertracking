@@ -334,7 +334,8 @@ internal sealed partial class PortableStorage
     // Keep Where It Is on a move: after a Commit that failed, the page may still name the intended path, or the planned
     // archive name Commit gave up for it. Returns what the page needs to point its records back (from, alsoFrom for the
     // second name, to and the Document's hashes); Commit does the same for a request that still names either. A name in
-    // between (NamesInBetween) is treated alike, though the page is told no more than two names.
+    // between (NamesInBetween) is treated alike, though the page is told no more than two names, and one that
+    // another file may take before the next Commit is not always kept (MayStillGiveName).
     private Dictionary<string, object> DismissShareMove(
         string systemId,
         Dictionary<string, Dictionary<string, object>> records,
@@ -349,9 +350,12 @@ internal sealed partial class PortableStorage
         TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out committed, out committedHash);
         HashSet<string> identity = ShareMoveIdentity(entry, committed, key);
         List<ShareMoveName> names = ReadShareMoveNames(workspaceRoot);
-        string[] given = ReviewedNames(review).Concat(NamesInBetween(entry, key, review)).ToArray();
+        string[] between = NamesInBetween(entry, key, review),
+            given = ReviewedNames(review).Concat(between).ToArray();
         foreach (string from in given)
         {
+            if (between.Contains(from) && !MayStillGiveName(systemId, committed, from, key, identity))
+                continue;
             names.RemoveAll(name => SamePath(name.From, from) && name.Identity.Any(identity.Contains));
             names.Add(
                 new ShareMoveName
@@ -382,5 +386,63 @@ internal sealed partial class PortableStorage
         if (back.Length > 1)
             result["alsoFrom"] = back[1];
         return result;
+    }
+
+    // True when the name in between is kept: a request may still give it to the Document at key. A record of another file
+    // is told apart then when the last committed records give the Document's hash (IsNotRecordMovedFrom). When they give
+    // none, the name is kept only while a Commit has stopped, whose request may be sent again, or the working records
+    // give it to the Document or cannot be read. The page points the records it holds back itself.
+    private bool MayStillGiveName(
+        string systemId,
+        Dictionary<string, object> committed,
+        string name,
+        string key,
+        HashSet<string> identity
+    )
+    {
+        string workspaceRoot = LocalWorkspaceRoot(systemId);
+        Dictionary<string, object> database;
+        if (
+            committed == null
+            || ArtifactsAt(committed, key).Any(artifact => identity.Contains(MapField(artifact, "sha256") ?? ""))
+            || File.Exists(LocalWorkspacePublicationPath(workspaceRoot))
+        )
+            return true;
+        try
+        {
+            database = ReadLocalWorkspaceDatabase(workspaceRoot);
+        }
+        catch (Exception)
+        {
+            return true;
+        }
+        Dictionary<string, object>[] own = ArtifactsAt(database, name)
+            .Where(artifact => OwnArtifact(artifact, identity))
+            .ToArray();
+        return own.Any(artifact => !GivesNoHash(artifact))
+            || (own.Length > 0 && !KeepsRecordOfAnotherFile(systemId, committed, name, key, identity, false, false));
+    }
+
+    // The page keeps the user and the hash of a record that it points elsewhere. True when the last committed records
+    // have the Document at to, but with a hash or for another user than each record with no hash at from.
+    private static bool IsNotRecordMovedFrom(
+        Dictionary<string, object> committed,
+        string to,
+        Dictionary<string, object> database,
+        string from,
+        HashSet<string> identity
+    )
+    {
+        if (committed == null || !NamesOwnFile(committed, to, identity))
+            return false;
+        Func<Dictionary<string, object>, string, IEnumerable<string>> users = (records, path) =>
+            ObjectArray(records["users"])
+                .Select(ObjectDictionary)
+                .Where(user =>
+                    ArtifactsAt(new Dictionary<string, object> { { "users", new object[] { user } } }, path)
+                        .Any(GivesNoHash)
+                )
+                .Select(user => MapField(user, "id"));
+        return !users(committed, to).Intersect(users(database, from)).Any();
     }
 }

@@ -85,17 +85,21 @@ internal sealed partial class PortableStorage
 
     // A local file never takes a name another Document holds (Fact 4): a committed or pending name in the evidence map,
     // a name the move ledger holds on the system folder, or a path in the working records, even with no local file
-    // there. previous, the file's own name, is not a clash with itself.
+    // there. previous, the file's own name, is not a clash with itself, unless the ledger holds it too (HasNewLocalFile).
     private bool LocalNameTaken(string systemId, bool local, string relative, string previous)
     {
-        return local
-            && !SamePath(relative, previous)
-            && IsOccupiedLocally(systemId, relative, LocallyOccupiedPaths(systemId, ReadLocalEvidenceMap(systemId)));
+        if (!local)
+            return false;
+        var records = ReadLocalEvidenceMap(systemId);
+        return SamePath(relative, previous)
+            ? IsLedgerOccupied(records, relative)
+            : IsOccupiedLocally(systemId, relative, LocallyOccupiedPaths(systemId, records));
     }
 
     // The backstop for every local registration (RegisterLocalEvidenceInMap): a local file never takes a name the
     // ledger holds and never replaces a ledger entry, so no local branch can overwrite or shadow a waiting move, a
-    // review entry or an old copy.
+    // review entry or an old copy. A new file that had such a name in the local copy gives no previous name here
+    // (RegisterNewLocalEvidence).
     private static void RefuseLedgerOverwrite(
         Dictionary<string, Dictionary<string, object>> records,
         string localPath,
@@ -385,8 +389,11 @@ internal sealed partial class PortableStorage
     private void RefuseWaitingShareMove(string systemId, string relative)
     {
         if (TryLedgerEntry(systemId, relative) != null)
-            throw new InvalidDataException("This file moves at the next Commit. Commit first, then change it again.");
+            throw new InvalidDataException(WaitingShareMoveRefusal);
     }
+
+    private const string WaitingShareMoveRefusal =
+        "This file moves at the next Commit. Commit first, then change it again.";
 
     // The items share-move-review lists (ShareMoveReview in PortableShareMovesRetire.cs).
     private static object[] ShareMoveReviewItems(Dictionary<string, Dictionary<string, object>> records)

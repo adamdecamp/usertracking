@@ -2653,6 +2653,7 @@ internal sealed partial class PortableStorage : IDisposable
                         filename.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
                         && byPath.TryGetValue(path + ".zip", out matches)
                     )
+                    && (matches = PublishedRework(byPath, artifact, path)) == null
                 )
                     continue;
                 string expected = artifact.ContainsKey("sha256")
@@ -9389,6 +9390,8 @@ internal sealed partial class PortableStorage : IDisposable
                     // receipt. This lets an idempotent Session Commit verify and drain a
                     // duplicate that was added after the original evidence was published.
                     string source = found.Path ?? MappedPublicationSource(records, root, zipCanonical, lookup);
+                    if (recordedPdf && (String.IsNullOrWhiteSpace(source) || !File.Exists(source)))
+                        source = ZipOfRecordedPdf(records, root, lookup, expected);
                     // A record that names a New SAARs file never makes it a Commit source.
                     if (
                         String.IsNullOrWhiteSpace(source)
@@ -9464,7 +9467,11 @@ internal sealed partial class PortableStorage : IDisposable
                     string zipFilename = Path.GetFileName(zipCanonical);
                     hashCache.Invalidate(zip);
                     string zipHash = hashCache.Container(zip);
-                    RegisterLocalEvidenceInMap(records, root, zip, zipCanonical, lookup, zipHash);
+                    // The records may give a new local file by a name that a waiting move has as well.
+                    if (new[] { lookup, lookup + ".zip" }.Any(name => SamePath(RecordedPathUnder(root, name), zip)))
+                        RegisterNewLocalEvidence(records, root, zip, zipCanonical, lookup, zipHash);
+                    else
+                        RegisterLocalEvidenceInMap(records, root, zip, zipCanonical, lookup, zipHash);
                     skips.Unread.Remove(zipCanonical);
                     recordsChanged = true;
                     if (compressedSource)
@@ -9756,7 +9763,7 @@ internal sealed partial class PortableStorage : IDisposable
         if (!IsSha256(hash))
             throw new IOException("The locally prepared evidence failed SHA-256 verification.");
         var records = ReadLocalEvidenceMap(systemId);
-        RegisterLocalEvidenceInMap(records, root, physicalPath, destination, previousDestination, hash);
+        RegisterNewLocalEvidence(records, root, physicalPath, destination, previousDestination, hash);
         WriteLocalEvidenceMap(systemId, records);
     }
 

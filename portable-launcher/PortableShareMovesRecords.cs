@@ -273,15 +273,18 @@ internal sealed partial class PortableStorage
                 action = MapField(entry, "shareMoveAction");
             if (!before.Contains(source) || after.Contains(source))
                 continue;
+            HashSet<string> identity = ShareMoveIdentity(entry, baseDatabase, source);
             // A rework needs no record, so Commit decides it from the files alone, unless a record names the file
-            // still.
+            // still. One with another hash, or of a new local file with that name, does not.
             if (
                 action == "rework"
                 && AppliesWithoutRecord(entry)
-                && !Aliases(entry).Concat(new[] { destination }).Any(name => ArtifactsAt(merged, name).Any())
+                && !Aliases(entry)
+                    .Concat(new[] { destination })
+                    .Any(name => NamesOwnFile(merged, name, identity) && !HasNewLocalFile(systemId, records, name))
             )
                 continue;
-            RetargetRecordPaths(merged, destination, source, renamed, ShareMoveIdentity(entry, baseDatabase, source));
+            RetargetRecordPaths(merged, destination, source, renamed, identity);
             RevertLedgerEntry(records, entry, action, "changed by another Commit");
             plan.Audit(
                 "move:" + source,

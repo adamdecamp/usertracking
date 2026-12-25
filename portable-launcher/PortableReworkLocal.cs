@@ -108,8 +108,8 @@ internal sealed partial class PortableStorage
     // The names that Rework gives no file of the local copy, beside those a local file has: the names the ledger holds
     // (the new, the old and every earlier name of a waiting move; both names of a move left for review, which Try Again
     // queues again; an old copy), and those of the evidence map and the working records where the local copy has no
-    // file. A PDF's REWORK name has no file anywhere until Commit, and every route asks the ledger first, so a local
-    // file with such a name would be taken for the other Document. source: the file that is renamed, whose own name is
+    // file. A PDF's REWORK name has no file anywhere until Commit, and a local file with such a name would hide the
+    // other Document from every route (HasNewLocalFile). source: the file that is renamed, whose own name is
     // free for it, or null. The answer takes full paths. It is null for the system folder, where a Full Rescan run
     // still looks at the files only.
     private Func<string, bool> LocalNamesHeld(string systemId, string root, string source)
@@ -135,6 +135,55 @@ internal sealed partial class PortableStorage
                     || (!File.Exists(path) && occupied.Contains(name))
                 );
         };
+    }
+
+    // For a record of a local PDF at lookup that is not there: the ZIP beside it, which a Commit made before it stopped,
+    // when no record or entry had it yet. Only for a name that the ledger holds, or one with the REWORK marker: the
+    // record would else name the file that a rework moves, or moved, to lookup. The hash decides; a record without one
+    // gets the ZIP only while the ledger holds the name.
+    private static string ZipOfRecordedPdf(
+        Dictionary<string, Dictionary<string, object>> records,
+        string root,
+        string lookup,
+        string expected
+    )
+    {
+        string zip = RecordedPathUnder(root, lookup + ".zip");
+        bool held = IsLedgerOccupied(records, lookup),
+            hashed = IsSha256(expected);
+        if (zip == null || !File.Exists(zip) || !(held || (hashed && IsOrganizationReworkEvidencePath(lookup))))
+            return null;
+        return !hashed || LocalPublicationCandidateMatches(zip, expected) ? zip : null;
+    }
+
+    // A request that is sent again after its Commit published a local PDF recorded under its REWORK name: that Commit
+    // put its ZIP in a document-type folder of the organization. That ZIP, by the record's hash, else null.
+    private static List<PublicationEvidence> PublishedRework(
+        Dictionary<string, List<PublicationEvidence>> byPath,
+        Dictionary<string, object> artifact,
+        string path
+    )
+    {
+        string expected = MapField(artifact, "sha256");
+        string[] parts = path.Split('/');
+        if (
+            parts.Length != 3
+            || !path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
+            || !IsSha256(expected)
+            || !IsOrganizationReworkEvidencePath(path)
+        )
+            return null;
+        List<PublicationEvidence> found = byPath
+            .Where(pair =>
+                pair.Key.Split('/').Length == 4
+                && pair.Key.StartsWith(parts[0] + "/" + parts[1] + "/", StringComparison.OrdinalIgnoreCase)
+                && pair.Key.EndsWith("/" + parts[2] + ".zip", StringComparison.OrdinalIgnoreCase)
+                && !ContainsManagedStorageDirectory(pair.Key)
+            )
+            .SelectMany(pair => pair.Value)
+            .Where(item => SamePath(item.PdfSha256, expected))
+            .ToList();
+        return found.Count > 0 ? found : null;
     }
 
     // Where ExtractEvidenceZip puts the PDF: filename, or filename with _1, _2 and so on. A file there with the same

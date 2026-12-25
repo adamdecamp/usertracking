@@ -159,9 +159,22 @@ internal sealed partial class PortableStorage
                 .Any(value => SamePath(Convert.ToString(value, CultureInfo.InvariantCulture), relative));
     }
 
-    // The entry whose move waits for Commit and that relative names: its key Q, its shareSource P or an alias that no
-    // other file has by now (IsNameOfAnotherFile).
+    // The entry whose move waits for Commit and that a request for relative means (WaitingMoveAt). Null while the local
+    // copy has a new file with that name (HasNewLocalFile): that file was asked for, such as the corrected copy of a file
+    // that was marked REWORK.
     private Dictionary<string, object> FindShareMoveEntry(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> records,
+        string relative
+    )
+    {
+        Dictionary<string, object> entry = WaitingMoveAt(systemId, records, relative);
+        return entry != null && HasNewLocalFile(systemId, records, relative) ? null : entry;
+    }
+
+    // The entry whose move waits for Commit and that relative names: its key Q, its shareSource P or an alias that no
+    // other file has by now (IsNameOfAnotherFile). The local copy may have a new file with that name as well.
+    private Dictionary<string, object> WaitingMoveAt(
         string systemId,
         Dictionary<string, Dictionary<string, object>> records,
         string relative
@@ -178,9 +191,9 @@ internal sealed partial class PortableStorage
             );
     }
 
-    // Every move route calls this first. It uses the local evidence map (and for an alias the records and the file with
-    // that name), never ResolveEvidencePath, so a moved file cannot take the local-intake branch for its
-    // '<Org> Complete' copy.
+    // Every move route calls this first. It uses the local evidence map (for an alias also the records and the file with
+    // that name, and for any name a waiting move has the local copy's new files), never ResolveEvidencePath, so a moved
+    // file cannot take the local-intake branch for its '<Org> Complete' copy.
     private Dictionary<string, object> TryLedgerEntry(string systemId, string relative)
     {
         return FindShareMoveEntry(systemId, ReadLocalEvidenceMap(systemId), relative);
@@ -228,7 +241,7 @@ internal sealed partial class PortableStorage
             if (destination != null)
                 destination = LedgerPath(workspace, destination);
             var records = ReadLocalEvidenceMap(systemId);
-            Dictionary<string, object> entry = FindShareMoveEntry(systemId, records, source);
+            Dictionary<string, object> entry = WaitingMoveAt(systemId, records, source);
             if (entry != null)
             {
                 string key = MapField(entry, "destination"),

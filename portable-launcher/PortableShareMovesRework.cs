@@ -42,7 +42,7 @@ internal sealed partial class PortableStorage
         string source = (relative ?? "").Replace('\\', '/'),
             root;
         var records = ReadLocalEvidenceMap(systemId);
-        Dictionary<string, object> entry = FindShareMoveEntry(systemId, records, source);
+        Dictionary<string, object> entry = WaitingMoveAt(systemId, records, source);
         if (entry != null)
             return ReworkWaitingShareMove(systemId, records, entry, source);
         try
@@ -160,7 +160,7 @@ internal sealed partial class PortableStorage
                 ? null
                 : RecordedPathUnder(Root(systemId), relative);
         if (HasNewLocalFile(systemId, records, relative) || (other != null && File.Exists(other)))
-            RefuseWaitingShareMove(systemId, relative);
+            throw new InvalidDataException(WaitingShareMoveRefusal);
         if (ContainsManagedStorageDirectory(key))
             throw new InvalidDataException(ReworkManagedRefusal);
         if (!IsPdfOrZip(key))
@@ -195,20 +195,51 @@ internal sealed partial class PortableStorage
         return back ? ReworkAnswer(destination, "queued", "cancelled") : ReworkAnswer(destination, "queued");
     }
 
-    // The local copy has a file at relative that no Commit has published yet. The local copy of a committed Document,
-    // which is asked for by the Document's name, does not count.
+    // The local copy has a file that no Commit has published yet and that relative stands for: it is there, or it waits
+    // for Commit and had that name before, as the routes look a local file up (ResolveLocalEvidencePathFromMap). The
+    // local copy of a committed Document, which is asked for by the Document's name, does not count.
     private bool HasNewLocalFile(
         string systemId,
         Dictionary<string, Dictionary<string, object>> records,
         string relative
     )
     {
-        string path = RecordedPathUnder(LocalWorkspaceRoot(systemId), relative);
-        return path != null
-            && File.Exists(path)
-            && !records.Values.Any(item =>
-                !IsMoveOnlyEntry(item) && !MapFlag(item, "pending") && SamePath(MapField(item, "localPath"), relative)
+        relative = relative.Replace('\\', '/');
+        string root = LocalWorkspaceRoot(systemId),
+            path = RecordedPathUnder(root, relative);
+        return (
+                path != null
+                && File.Exists(path)
+                && !records.Values.Any(item =>
+                    !IsMoveOnlyEntry(item)
+                    && !MapFlag(item, "pending")
+                    && SamePath(MapField(item, "localPath"), relative)
+                )
+            )
+            || records.Values.Any(item =>
+                MapFlag(item, "pending")
+                && HasAlias(item, relative)
+                && File.Exists(RecordedPathUnder(root, MapField(item, "localPath")))
             );
+    }
+
+    // Registers a file of the local copy that had previousDestination there. The ledger may hold that name as well
+    // (HasNewLocalFile): its entry is another Document's and stays, and the file keeps the name as an alias.
+    private static void RegisterNewLocalEvidence(
+        Dictionary<string, Dictionary<string, object>> records,
+        string root,
+        string physicalPath,
+        string destination,
+        string previousDestination,
+        string hash
+    )
+    {
+        string previous = (previousDestination ?? "").Replace('\\', '/');
+        Dictionary<string, object> held;
+        bool own = !records.TryGetValue(previous, out held) || !HasShareLedgerFields(held);
+        RegisterLocalEvidenceInMap(records, root, physicalPath, destination, own ? previousDestination : null, hash);
+        if (!own)
+            SetAliases(records[destination.Replace('\\', '/')], new[] { previous });
     }
 
     // The REWORK name of a file in its organization's folder, with _1, _2 and so on for index 1 and up, as Rework in a

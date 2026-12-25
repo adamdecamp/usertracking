@@ -8,16 +8,24 @@ using System.Linq;
 // rework-zip-waiting and rework-zip-relabel a ZIP whose organize or relabel waits, which is extracted into the local
 // copy and goes on to its new name. The page drops the record of each, so Commit applies the move with no record.
 // rework-unsaved is rework-chain by a page that saved the organize and stopped before it saved the rework: its records
-// have the name in between, which no file ever has, and Commit points them at the file. The PDFs are Filed and Spare,
-// which records name, and Loose, which none does; the ZIPs are the sweep's other Documents.
+// have the name in between, which no file ever has, and Commit points them at the file. rework-fixed is rework-pdf and
+// then the corrected PDF in the local copy, under the REWORK name and recorded there: a new Document. The PDFs are Filed
+// and Spare, which records name, and Loose, which none does; the ZIPs are the sweep's other Documents.
 internal static partial class PortableStorageTests
 {
-    private static readonly string[] SweepPdfReworks = { "rework-pdf", "rework-chain", "rework-unsaved" };
+    private static readonly string[] SweepPdfReworks =
+    {
+        "rework-pdf",
+        "rework-chain",
+        "rework-unsaved",
+        "rework-fixed",
+    };
     private static readonly string[] SweepReworks =
     {
         "rework-pdf",
         "rework-chain",
         "rework-unsaved",
+        "rework-fixed",
         "rework-zip-waiting",
         "rework-zip-relabel",
     };
@@ -28,7 +36,7 @@ internal static partial class PortableStorageTests
     // taken, by a file and by another operator's Document.
     private static readonly string[][] SweepShippedReworks =
     {
-        new[] { "plain", "rework-pdf" },
+        new[] { "plain", "rework-fixed" },
         new[] { "taken", "rework-chain" },
         new[] { "taken", "rework-unsaved" },
         new[] { "plain", "rework-unsaved" },
@@ -104,7 +112,7 @@ internal static partial class PortableStorageTests
         MoveFixture fixture = run.Fixture;
         string kind = run.Case.Kind,
             path = document.Source;
-        if (kind != "rework-pdf")
+        if (kind != "rework-pdf" && kind != "rework-fixed")
         {
             Dictionary<string, object> first =
                 kind == "rework-zip-relabel"
@@ -132,5 +140,20 @@ internal static partial class PortableStorageTests
         // As the page does with the files it reworked.
         SweepUser(run.Page, document.Name)["artifacts"] = new object[0];
         document.Recorded = false;
+        // Once, and not by the second operator, who does not have that file.
+        if (kind != "rework-fixed" || run.Documents.Any(item => item.Name == "Fixed"))
+            return;
+        byte[] correct = TaggedPdf("sweep corrected");
+        File.WriteAllBytes(LocalOrganizationFile(fixture, document.Target), correct);
+        SweepRecord(run.Page, "Fixed", document.Target, Sha256(correct));
+        run.Documents.Add(
+            new SweepDocument
+            {
+                Name = "Fixed",
+                Source = SweepFolder + Path.GetFileName(document.Target) + ".zip",
+                Pdf = Sha256(correct),
+                Recorded = true,
+            }
+        );
     }
 }

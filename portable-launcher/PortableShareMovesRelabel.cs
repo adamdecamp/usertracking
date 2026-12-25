@@ -65,12 +65,13 @@ internal sealed partial class PortableStorage
             if (!source.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase))
                 return null;
             // A file whose move waits is chained as a relabel of its waiting name is (RelabelChainActions).
-            if (FindShareMoveEntry(systemId, records, source) != null)
+            entry = WaitingMoveAt(systemId, records, source);
+            if (entry != null)
             {
-                string chained = RelabelWaitingShareMove(systemId, source, organization, kind, filename);
+                string chained = RelabelWaitingShareMove(systemId, records, entry, organization, kind, filename);
                 if (chained != null)
                     return chained;
-                RefuseWaitingShareMove(systemId, source);
+                throw new InvalidDataException(WaitingShareMoveRefusal);
             }
             entry = CommittedMapEntry(records, source);
         }
@@ -129,6 +130,18 @@ internal sealed partial class PortableStorage
     {
         var records = ReadLocalEvidenceMap(systemId);
         Dictionary<string, object> entry = FindShareMoveEntry(systemId, records, relative);
+        return RelabelWaitingShareMove(systemId, records, entry, organization, kind, filename);
+    }
+
+    private string RelabelWaitingShareMove(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> entry,
+        string organization,
+        string kind,
+        string filename
+    )
+    {
         if (
             entry == null
             || !RelabelChainActions.Contains(MapField(entry, "shareMoveAction") ?? "", StringComparer.Ordinal)

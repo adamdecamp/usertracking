@@ -23,6 +23,8 @@ internal static partial class PortableStorageTests
         RunShareMoveReviewedMiddleNameOfOther(parent);
         RunShareMoveMiddleNameOfOther(parent);
         RunShareMoveMiddleNameAfterFullRescan(parent);
+        RunShareMoveMiddleNameLeft(parent);
+        RunShareMoveReworkIntake(parent);
     }
 
     // A PDF on the system folder is reworked first and holds its REWORK name in the ledger only; one was left for
@@ -723,6 +725,116 @@ internal static partial class PortableStorageTests
                     && !File.Exists(SharePath(fixture, source)),
                 "The record of a file that a Full Rescan run moved to a name in between stays with it: "
                     + String.Join(", ", ReadOnlyPaths(fixture))
+                    + " | "
+                    + LoggedMoves(fixture)
+            );
+        }
+    }
+
+    // Recorded PDFs are organized and renamed, and are left for review because they are locked. A Full Rescan run then
+    // gives each name in between to another file, whose record gives no hash. The first file's record leaves its old
+    // name before the next Commit, while the review waits (Waits) or after Keep Where It Is: archived, reworked, renamed
+    // or reworked in the run, or dropped, once a record with no hash (Bare). The record of each other file stays with
+    // its file.
+    private static void RunShareMoveMiddleNameLeft(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "smr-left");
+        using (fixture.Storage)
+        {
+            string[] tags =  { "Archive", "Rework", "RunRename", "RunRework", "Bare", "Waits" },
+                sources = tags.Select(tag => AddSharedPdf(fixture, tag)).ToArray(),
+                others = tags.Select(tag =>
+                        AddSharedPdf(
+                            fixture,
+                            "other " + tag,
+                            "Organizations/GOV/GOV User Agreement/" + ReworkPdfName(tag)
+                        )
+                    )
+                    .ToArray();
+            Dictionary<string, object>[] first = tags.Select(
+                        (tag, index) =>
+                            RecordFile(
+                                fixture,
+                                sources[index],
+                                tag == "Bare" ? null : SharedSha256(fixture, sources[index])
+                            )
+                    )
+                    .ToArray(),
+                second = others.Select(other => RecordFile(fixture, other, null)).ToArray();
+            Publish(fixture);
+            string[] middles = sources
+                .Select(source => (string)Organize(fixture, source, "DTA Training")["organized"])
+                .ToArray();
+            for (int index = 0; index < tags.Length; index++)
+                PointArtifact(first[index], middles[index]);
+            SaveRecords(fixture);
+            for (int index = 0; index < tags.Length; index++)
+                PointArtifact(
+                    first[index],
+                    (string)Rename(fixture, middles[index], "Renamed_" + ReworkPdfName(tags[index]))["renamed"]
+                );
+            FileStream[] locks = sources.Select(source => Lock(fixture, source)).ToArray();
+            WithoutRetryDelay(() => Publish(fixture));
+            foreach (FileStream held in locks)
+                held.Dispose();
+            for (int index = 0; index < tags.Length; index++)
+            {
+                string source = sources[index];
+                Assert(ReviewOf(fixture, source) != null, source + " is left for review.");
+                PointArtifact(first[index], source);
+                if (tags[index] != "Waits")
+                    FollowReviewAnswer(fixture, PostReview(fixture, "dismiss", source, source));
+                PointArtifact(
+                    second[index],
+                    (string)
+                        Decode(fixture.Storage.OrganizeEvidence(fixture.SystemId, others[index], "DTA Training", true))[
+                            "organized"
+                        ]
+                );
+            }
+            SaveRecords(fixture);
+            for (int index = 0; index < tags.Length; index++)
+            {
+                string source = sources[index],
+                    tag = tags[index];
+                if (tag == "Archive")
+                    PointArtifact(
+                        first[index],
+                        (string)Decode(fixture.Storage.ArchiveEvidence(fixture.SystemId, source))["archived"]
+                    );
+                else if (tag == "RunRename")
+                    PointArtifact(
+                        first[index],
+                        (string)
+                            Decode(
+                                fixture.Storage.NormalizeEvidenceFilename(
+                                    fixture.SystemId,
+                                    source,
+                                    "Again_" + ReworkPdfName(tag),
+                                    true
+                                )
+                            )["renamed"]
+                    );
+                else
+                {
+                    if (tag.EndsWith("Rework", StringComparison.Ordinal))
+                        ReworkBatch(fixture, source, tag == "RunRework");
+                    fixture.Artifacts.Remove(first[index]);
+                }
+            }
+            Publish(fixture);
+            string[] paths = ReadOnlyPaths(fixture);
+            Assert(
+                second.Select(other => (string)other["path"]).SequenceEqual(middles)
+                    && paths.SequenceEqual(fixture.Artifacts.Select(item => (string)item["path"]))
+                    && paths.All(path => File.Exists(SharePath(fixture, path)))
+                    && tags.Select(
+                            (tag, index) =>
+                                SharedSha256(fixture, middles[index]) == Sha256(TaggedPdf("rework other " + tag))
+                        )
+                        .All(same => same),
+                "The records at the names in between stay with their files: "
+                    + String.Join(", ", paths)
                     + " | "
                     + LoggedMoves(fixture)
             );

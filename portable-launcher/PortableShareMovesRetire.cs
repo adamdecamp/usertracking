@@ -69,13 +69,8 @@ internal sealed partial class PortableStorage
             reason = "changed on the system folder; left in place";
             return "old-copy-left";
         }
-        if (
-            named.Contains(relative)
-            || records.ContainsKey(relative)
-            || records.Values.Any(other =>
-                Convert.ToBoolean(other["pending"], CultureInfo.InvariantCulture) && HasAlias(other, relative)
-            )
-        )
+        // A file that waits in the local copy and had this name there (an alias) is another one, with its own bytes.
+        if (named.Contains(relative) || records.ContainsKey(relative))
         {
             reason = "still referenced";
             return "retire-skipped";
