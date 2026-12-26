@@ -534,18 +534,24 @@ internal static partial class PortableStorageTests
 
     // The routes that move a file, asked for the recorded file by its name while another file has that name in the local
     // copy: with no hash in the record they refuse as they do with one, so the record is never pointed at the other file.
+    // moved: the recorded file gets that name at the next Commit.
     private static void RunLocalFileRoutes(string parent)
     {
         ReferenceFixture fixture = NewReferenceFixture(parent, "rl-routes", false);
         using (fixture.Storage)
         {
             LocalFileCase other = NewLocalFileCase(fixture, "there", ""),
-                same = NewLocalFileCase(fixture, "same", "");
-            foreach (LocalFileCase item in new[] { other, same })
+                same = NewLocalFileCase(fixture, "same", ""),
+                moved = NewLocalFileCase(fixture, "moved", "");
+            foreach (LocalFileCase item in new[] { other, same, moved })
                 PrepareLocalFileCase(fixture, item);
             PublishReferences(fixture);
             foreach (LocalFileCase item in new[] { other, same })
                 PutLocalFileCase(fixture, item);
+            string waits = (string)Decode(RenameReference(fixture, moved.Item))["renamed"];
+            PointArtifact(moved.Item.Own, waits);
+            fixture.Storage.SaveSystemState(fixture.Id, ReferenceRequest(fixture));
+            byte[] put = PutLocalFile(fixture, waits, "other " + moved.Item.Tag);
             string expected =
                 "InvalidDataException: " + PortableStorage.WaitingUnderRecordedName(other.Item.Zip, false);
             string[] answers =
@@ -559,8 +565,14 @@ internal static partial class PortableStorageTests
                     && File.ReadAllBytes(LocalCopyFile(fixture, other.Left)).SequenceEqual(other.LeftBytes),
                 "The recorded file is not taken for the one in the local copy: " + Json.Serialize(answers)
             );
-            string renamed = RefusalMessage(() => RenameReference(fixture, same.Item));
+            string renamed = RefusalMessage(() => RenameReference(fixture, same.Item)),
+                again = RefusalMessage(() => fixture.Storage.OrganizeEvidence(fixture.Id, waits, "DTA Training"));
             Assert(renamed == null, "A local copy of the recorded Document is renamed: " + renamed);
+            Assert(
+                again == "InvalidDataException: " + PortableStorage.WaitingUnderRecordedName(waits, false)
+                    && File.ReadAllBytes(LocalCopyFile(fixture, waits)).SequenceEqual(put),
+                "A recorded file that waits to be renamed is not taken for the one in the local copy: " + again
+            );
         }
     }
 

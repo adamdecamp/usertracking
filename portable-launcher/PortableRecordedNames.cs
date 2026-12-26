@@ -55,25 +55,15 @@ internal sealed partial class PortableStorage
         throw new InvalidDataException(WaitingUnderRecordedName(path, saved.Any(isLocal)));
     }
 
-    // For a record with no hash at path: true when the system folder has a file with its name, and source is neither that
-    // Document nor the copy of a committed file.
+    // For a record with no hash at path: true when the system folder has a file with its name, or one that gets it at
+    // Commit, and source is neither that Document nor the copy of a committed file.
     private bool HidesFileWithoutHash(string systemId, string path, string source)
     {
-        string root = Root(systemId),
-            workspace = LocalWorkspaceRoot(systemId);
-        if (
-            ReadLocalEvidenceMap(systemId)
-                .Values.Any(item =>
-                    item.ContainsKey("publishedSha256")
-                    && !MapFlag(item, "pending")
-                    && SamePath(RecordedPathUnder(workspace, MapField(item, "localPath")), source)
-                )
-        )
+        var records = ReadLocalEvidenceMap(systemId);
+        Dictionary<string, object> entry = EntryOfFile(records, LocalWorkspaceRoot(systemId), source);
+        if (entry != null && !MapFlag(entry, "pending"))
             return false;
-        string[] stored = NamesWithZip(WithoutZip(path))
-            .Select(name => RecordedPathUnder(root, name))
-            .Where(file => file != null && ShareFileExists(root, file))
-            .ToArray();
+        string[] stored = StoredFilesNamed(Root(systemId), records, path);
         return stored.Length > 0 && !stored.Any(file => HoldsSameDocument(file, source, new PublicationHashCache()));
     }
 

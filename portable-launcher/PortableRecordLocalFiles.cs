@@ -205,20 +205,8 @@ internal sealed partial class PortableStorage
     {
         if (waiting && !IsPdfPath(file))
             return;
-        string root = Root(systemId);
-        string[] names = NamesWithZip(WithoutZip(recorded));
-        string same = names
-            .Concat(
-                records
-                    .Values.Where(item =>
-                        HasPendingShareMove(item) && names.Any(name => SamePath(MapField(item, "destination"), name))
-                    )
-                    .Select(item => MapField(item, "shareSource"))
-            )
-            .Select(path => RecordedPathUnder(root, path))
-            .FirstOrDefault(path =>
-                path != null && ShareFileExists(root, path) && HoldsSameDocument(path, file, hashCache)
-            );
+        string same = StoredFilesNamed(Root(systemId), records, recorded)
+            .FirstOrDefault(path => HoldsSameDocument(path, file, hashCache));
         if (same == null)
             SkipChangedRecordedEvidence(
                 organization,
@@ -229,6 +217,28 @@ internal sealed partial class PortableStorage
             );
         if (same == null || IsPdfPath(same) || IsPdfPath(file))
             skips.PassedOver.Add(Path.GetFullPath(file));
+    }
+
+    // The files on the system folder that the name of path stands for: those that have it, and the one that a waiting move
+    // gives it to at Commit.
+    private static string[] StoredFilesNamed(
+        string sharedRoot,
+        Dictionary<string, Dictionary<string, object>> records,
+        string path
+    )
+    {
+        string[] names = NamesWithZip(WithoutZip(path));
+        return names
+            .Concat(
+                records
+                    .Values.Where(item =>
+                        HasPendingShareMove(item) && names.Any(name => SamePath(MapField(item, "destination"), name))
+                    )
+                    .Select(item => MapField(item, "shareSource"))
+            )
+            .Select(name => RecordedPathUnder(sharedRoot, name))
+            .Where(file => file != null && ShareFileExists(sharedRoot, file))
+            .ToArray();
     }
 
     // A record whose path is too long for the local copy has no recorded place there. A file with its name in another
