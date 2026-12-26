@@ -15,7 +15,8 @@ internal static partial class PortableStorageTests
     // recorded at the top of the organization folder. Arch and Pack: a new PDF and a new ZIP are archived on the day the
     // archive of a ZIP of that name waits. Long: a new PDF is filed and recorded where a ZIP of that name goes. Own: the
     // local copy has a second copy of a ZIP whose organize waits, and the record stays with the ZIP. A Commit that stopped
-    // with the records written and the moves done is sent again and gives each file the same name.
+    // with the records written and the moves done is sent again and gives each file the same name. So does the request when
+    // it is sent once more after that Commit finished, still with the names from before it (FollowStoredFiles).
     private static void RunShareMoveReworkZipNames(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "smr-zn");
@@ -133,6 +134,8 @@ internal static partial class PortableStorageTests
                 stopped != null && stopped.Contains("Synthetic stop") && missing.Length == 0,
                 "The Commit stops, and Read-Only finds each file: " + stopped + " " + String.Join(", ", missing)
             );
+            Publish(fixture);
+            fixture.Revision--;
             Publish(fixture);
             string[] recorded = ReadOnlyPaths(fixture);
             Func<string, string> free = path =>
