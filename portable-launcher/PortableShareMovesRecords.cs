@@ -157,7 +157,8 @@ internal sealed partial class PortableStorage
     // An archive that had given up its planned name for a free _N keeps that name, so a request that still names it
     // follows the move (PlanShareMoves). The page points its records there at the move too (alsoFrom), unless the
     // committed records cannot be read, or a record of another Document (or one with no hash) has that name in them or
-    // in the local copy.
+    // in the local copy. For a file that no record named, a record at the old name can be that of a new local file with the
+    // same bytes, also once a Commit has stored that file; the answer then gives the page no other name to point from.
     private void AnswerShareMoveRetry(
         string systemId,
         Dictionary<string, object> reviewed,
@@ -175,6 +176,13 @@ internal sealed partial class PortableStorage
         HashSet<string> identity = ShareMoveIdentity(reviewed, committed, (string)response["from"]);
         response["sha256"] = identity.ToArray();
         var records = ReadLocalEvidenceMap(systemId);
+        string source = (string)response["from"];
+        if (
+            review.ContainsKey("recordsNamedSource")
+            && !MapFlag(review, "recordsNamedSource")
+            && (HasNewLocalFile(systemId, records, source) || StoredZipOf(records, source, identity) != null)
+        )
+            response["from"] = destination;
         if (
             reserved == null
             || SamePath(reserved, destination)
@@ -237,7 +245,7 @@ internal sealed partial class PortableStorage
             };
             if (bucket != null)
                 review["bucket"] = bucket;
-            if (reserved != null && !SamePath(reserved, key))
+            if (reserved != null && action == "archive" && !SamePath(reserved, key))
                 review["reservedFrom"] = reserved;
             entry["shareMoveReview"] = review;
         }
@@ -266,6 +274,7 @@ internal sealed partial class PortableStorage
             after = RecordPaths(latestShared);
         var renamed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var plan = new ShareMovePlan();
+        string root = LocalWorkspaceRoot(systemId);
         foreach (Dictionary<string, object> entry in records.Values.Where(HasPendingShareMove).ToArray())
         {
             string source = MapField(entry, "shareSource"),
@@ -273,7 +282,25 @@ internal sealed partial class PortableStorage
                 action = MapField(entry, "shareMoveAction");
             if (!before.Contains(source) || after.Contains(source))
                 continue;
-            RetargetRecordPaths(merged, destination, source, renamed, ShareMoveIdentity(entry, baseDatabase, source));
+            HashSet<string> identity = ShareMoveIdentity(entry, baseDatabase, source);
+            // A rework needs no record, so Commit decides it from the files alone, unless a record names the file
+            // still. One with another hash, or of a new local file with that name, does not, also when a Commit that
+            // stopped had made that file's ZIP already (ZipOfRecordedPdf).
+            if (
+                action == "rework"
+                && AppliesWithoutRecord(entry)
+                && !Aliases(entry)
+                    .Concat(new[] { destination })
+                    .Any(name =>
+                        ArtifactsAt(merged, name)
+                            .Any(artifact =>
+                                OwnArtifact(artifact, identity)
+                                && ZipOfRecordedPdf(records, root, name, MapField(artifact, "sha256")) == null
+                            ) && !HasNewLocalFile(systemId, records, name)
+                    )
+            )
+                continue;
+            RetargetRecordPaths(merged, destination, source, renamed, identity);
             RevertLedgerEntry(records, entry, action, "changed by another Commit");
             plan.Audit(
                 "move:" + source,
@@ -288,7 +315,7 @@ internal sealed partial class PortableStorage
         }
         if (plan.AuditLines.Count == 0)
             return;
-        RecordShareMoveAudit(LocalWorkspaceRoot(systemId), plan);
+        RecordShareMoveAudit(root, plan);
         WriteLocalEvidenceMap(systemId, records);
     }
 

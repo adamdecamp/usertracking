@@ -168,7 +168,8 @@ internal sealed partial class PortableStorage
         if (!source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Only a ZIP containing exactly one PDF can be unarchived.");
         var records = ReadLocalEvidenceMap(systemId);
-        Dictionary<string, object> entry = FindShareMoveEntry(records, source) ?? CommittedMapEntry(records, source);
+        Dictionary<string, object> entry =
+            FindShareMoveEntry(systemId, records, source) ?? CommittedMapEntry(records, source);
         // An old name (alias) is trusted only while the system folder has no file at that name: another computer may
         // have put a file there, and then that file is the one to unarchive (a read only).
         if (
@@ -332,7 +333,7 @@ internal sealed partial class PortableStorage
             !recursive || folders.Any(folder => path.StartsWith(folder, StringComparison.OrdinalIgnoreCase));
         foreach (string path in candidates.Keys.ToArray())
         {
-            Dictionary<string, object> entry = FindShareMoveEntry(records, path);
+            Dictionary<string, object> entry = WaitingMoveAt(systemId, records, path);
             if (entry == null || !SamePath(MapField(entry, "shareSource"), path))
                 continue;
             Dictionary<string, object> listed = candidates[path];

@@ -70,7 +70,7 @@ test('batch path converters return exactly what the old casts returned for launc
     );
   assert.throws(() => evidenceBatchPath('archived', 'Evidence archive')({}), RuntimeDecodeError);
   assert.match(source, /archiveBatchPath\(queued\)/);
-  assert.match(source, /evidenceBatchPath\('reworked','Evidence rework'\)/);
+  assert.match(source, /reworkBatchPath\(waiting\)/);
   assert.match(source, /evidenceBatchPath\('compressed','Evidence compression'\)/);
 });
 

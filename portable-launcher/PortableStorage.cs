@@ -1958,7 +1958,14 @@ internal sealed partial class PortableStorage : IDisposable
                     throw new InvalidDataException(
                         "A locally prepared evidence file changed before Commit. The local changes were preserved."
                     );
-                relative = CanonicalPublicationRelative(requestedDatabase, relative, Path.GetFileName(source));
+                relative = CanonicalPublicationRelative(
+                    requestedDatabase,
+                    relative,
+                    Path.GetFileName(HasFreeZipName(relative) ? relative : source)
+                );
+                // A name that the ledger holds is another Document's.
+                if (IsLedgerOccupied(localEvidence, relative))
+                    relative = originalRelative;
                 PublicationEvidence publication = PreparePublicationDestination(
                     sharedRoot,
                     workspaceRoot,
@@ -2027,7 +2034,11 @@ internal sealed partial class PortableStorage : IDisposable
                         preparationWarnings.Add(Path.GetFileName(localFile) + ": " + CleanLine(error.Message, 240));
                         continue;
                     }
-                    if (IsLeftAsRecorded(systemId, requestedDatabase, relative, localFile, hashCache, skips))
+                    // No record names a file here whose name the ledger holds: it stays in the local copy.
+                    if (
+                        IsLedgerOccupied(localEvidence, relative)
+                        || IsLeftAsRecorded(systemId, requestedDatabase, relative, localFile, hashCache, skips)
+                    )
                         continue;
                     string sourceHash = hashCache.Container(localFile);
                     if (!IsSha256(sourceHash))
@@ -2051,6 +2062,7 @@ internal sealed partial class PortableStorage : IDisposable
             // well as this publication's plan. Local and shared ZIP hashes may
             // differ even when their validated PDF payloads are identical.
             var reconciledNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            FollowStoredFiles(systemId, localEvidence, requestedDatabase, reconciledNames);
             // File moves waiting for Commit: plan them, copy each to its new name, and turn a move that cannot be done
             // into a review item (records and map back at P) before the records hash below is final.
             bool baseCurrent = String.Equals(
@@ -2653,6 +2665,7 @@ internal sealed partial class PortableStorage : IDisposable
                         filename.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
                         && byPath.TryGetValue(path + ".zip", out matches)
                     )
+                    && (matches = PublishedRework(byPath, artifact, path)) == null
                 )
                     continue;
                 string expected = artifact.ContainsKey("sha256")
@@ -4751,7 +4764,7 @@ internal sealed partial class PortableStorage : IDisposable
     {
         lock (RootLock(systemId))
         {
-            string waitingMove = ArchiveWaitingShareMove(systemId, relative, requestedFilename);
+            string waitingMove = ArchiveWaitingShareMove(systemId, relative, requestedFilename, allowReworkSource);
             if (waitingMove != null)
                 return waitingMove;
             // Outside a Full Rescan run, a file on the system folder is archived at Commit (PortableShareMovesArchive.cs).
@@ -5739,11 +5752,11 @@ internal sealed partial class PortableStorage : IDisposable
     {
         lock (RootLock(systemId))
         {
+            // Outside a Full Rescan run, Rework changes nothing on the system folder (PortableShareMovesRework.cs).
+            string atCommit = fullRescanRun ? null : ReworkOutsideFullRescan(systemId, relative);
+            if (atCommit != null)
+                return atCommit;
             RefuseWaitingShareMove(systemId, relative);
-            // Outside a Full Rescan run, a committed ZIP is reworked in the local copy only (PortableReworkLocal.cs).
-            string reworkedLocally = fullRescanRun ? null : ReworkCommittedLocally(systemId, relative);
-            if (reworkedLocally != null)
-                return reworkedLocally;
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
             RecoverTransactions(root);
@@ -5759,6 +5772,7 @@ internal sealed partial class PortableStorage : IDisposable
             Tuple<string, string> organization = OrganizationStorageLocation(root, source);
             string directory = organization.Item1,
                 filename = WithReworkMarker(Path.GetFileName(source));
+            Func<string, bool> held = LocalNamesHeld(systemId, root, source);
             Directory.CreateDirectory(directory);
             if (sourceIsZip)
             {
@@ -5768,7 +5782,9 @@ internal sealed partial class PortableStorage : IDisposable
                     directory,
                     "rework-extract",
                     "Rework",
-                    ReworkMarker
+                    ReworkMarker,
+                    0,
+                    held
                 );
                 if (IsLocalWorkspaceRoot(systemId, root))
                     ForgetLocalEvidence(systemId, source);
@@ -5802,7 +5818,7 @@ internal sealed partial class PortableStorage : IDisposable
                         { "alreadyCompleted", true },
                     }
                 );
-            for (int index = 1; File.Exists(destination); index++)
+            for (int index = 1; File.Exists(destination) || (held != null && held(destination)); index++)
                 destination = Path.Combine(
                     directory,
                     stem + "_" + index.ToString(CultureInfo.InvariantCulture) + extension
@@ -5950,7 +5966,8 @@ internal sealed partial class PortableStorage : IDisposable
         string operation,
         string label,
         string marker = null,
-        int noteLength = 0
+        int noteLength = 0,
+        Func<string, bool> held = null
     )
     {
         string validationError;
@@ -5972,14 +5989,8 @@ internal sealed partial class PortableStorage : IDisposable
             filename = SafePart(Path.GetFileNameWithoutExtension(filename), 175) + ".pdf";
         if (marker != null)
             filename = WithReworkMarker(filename);
-        string exactDestination = Path.Combine(directory, filename),
-            sourcePdfHash = EvidencePdfSha256(source);
-        string existingError;
-        bool extracted =
-            File.Exists(exactDestination)
-            && TryValidateEvidenceFile(exactDestination, out existingError)
-            && String.Equals(sourcePdfHash, EvidencePdfSha256(exactDestination), StringComparison.OrdinalIgnoreCase);
-        string destination = extracted ? exactDestination : UniqueDestination(directory, filename);
+        bool extracted;
+        string destination = ExtractedPdfPath(directory, filename, EvidencePdfSha256(source), held, out extracted);
         RequireExtractedPdfFits(root, destination, noteLength);
         if (extracted)
             return destination;
@@ -6456,13 +6467,22 @@ internal sealed partial class PortableStorage : IDisposable
                     previous.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase)
                     && !IsOrganizationIncomingEvidencePath(previous)
                     && !IsOrganizationReworkEvidencePath(previous);
+            string zipName = previous + ".zip";
+            if (registers)
+                zipName = LocalZipName(
+                    systemId,
+                    ReadLocalEvidenceMap(systemId),
+                    zipName,
+                    previous,
+                    File.Exists(source) ? source : source + ".zip"
+                );
             if (File.Exists(source))
-                RequireDestinationFits(systemId, root, registers, previous + ".zip", previous);
+                RequireDestinationFits(systemId, root, registers, zipName, previous);
             string destination = CompressEvidenceFile(systemId, root, source, false, out alreadyCompleted),
                 compressed = Relative(root, destination).Replace(Path.DirectorySeparatorChar, '/');
             if (registers)
             {
-                compressed = previous + ".zip";
+                compressed = zipName;
                 RegisterLocalEvidence(systemId, destination, compressed, previous);
             }
             if (alreadyCompleted)
@@ -9341,6 +9361,8 @@ internal sealed partial class PortableStorage : IDisposable
                 skips
             );
             bool recordsChanged = false;
+            HashSet<string> held = LedgerNames(records);
+            Dictionary<string, object>[] freeNamed = WaitingFreeNamedZips(records);
             foreach (object userValue in ObjectArray(database["users"]))
             {
                 Dictionary<string, object> user = ObjectDictionary(userValue);
@@ -9358,39 +9380,28 @@ internal sealed partial class PortableStorage : IDisposable
                     string previous = artifact.ContainsKey("path")
                             ? Convert.ToString(artifact["path"], CultureInfo.InvariantCulture).Replace('\\', '/')
                             : "",
-                        canonical = previous,
+                        canonical = CommitEvidencePath(artifact, organization),
                         expected = artifact.ContainsKey("sha256")
                             ? Convert.ToString(artifact["sha256"], CultureInfo.InvariantCulture)
                             : "";
-                    if (
-                        String.IsNullOrWhiteSpace(canonical)
-                        || IsOrganizationIncomingEvidencePath(canonical)
-                        || IsOrganizationReworkEvidencePath(canonical)
-                        || canonical.Split('/').Any(IsCompleteStorageDirectory)
-                        || canonical.Split('/').Any(IsNewSaarsDirectory)
-                        || !canonical.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase)
-                    )
-                        canonical = Path.Combine(
-                                "Organizations",
-                                organization,
-                                OrganizationArtifactStorageFolder(
-                                    ArtifactStorageFolder(
-                                        Convert.ToString(artifact["kind"], CultureInfo.InvariantCulture)
-                                    ),
-                                    organization
-                                ),
-                                filename
-                            )
-                            .Replace(Path.DirectorySeparatorChar, '/');
-                    string zipCanonical = canonical.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
-                            ? canonical
-                            : canonical + ".zip",
-                        lookup = String.IsNullOrWhiteSpace(previous) ? canonical : previous;
+                    string zipCanonical = ZipPathOf(canonical),
+                        place =
+                            held.Count + freeNamed.Length == 0
+                                ? zipCanonical
+                                : CommitZipPlace(artifact, organization, zipCanonical),
+                        lookup = String.IsNullOrWhiteSpace(previous) ? canonical : previous,
+                        waitingName = WaitingZipName(freeNamed, root, place, lookup, expected);
+                    zipCanonical = waitingName ?? zipCanonical;
+                    // The entry of a name that the ledger holds is the moved Document's (PortableShareMovesZipNames.cs).
+                    string mappedName = held.Contains(zipCanonical) ? lookup : zipCanonical;
+                    bool nameHeld = waitingName == null && (held.Contains(zipCanonical) || held.Contains(place));
                     LocalPublicationSource found = FindLocalPublicationSource(root, organization, filename, expected);
                     // Prefer a newly staged Incoming copy over an older Published Evidence
                     // receipt. This lets an idempotent Session Commit verify and drain a
                     // duplicate that was added after the original evidence was published.
-                    string source = found.Path ?? MappedPublicationSource(records, root, zipCanonical, lookup);
+                    string source = found.Path ?? MappedPublicationSource(records, root, mappedName, lookup);
+                    if (recordedPdf && (String.IsNullOrWhiteSpace(source) || !File.Exists(source)))
+                        source = ZipOfRecordedPdf(records, root, lookup, expected, nameHeld);
                     // A record that names a New SAARs file never makes it a Commit source.
                     if (
                         String.IsNullOrWhiteSpace(source)
@@ -9414,7 +9425,7 @@ internal sealed partial class PortableStorage : IDisposable
                     {
                         // The only same-named file differs from the record; a mapped copy
                         // or the recorded location may still hold the recorded version.
-                        string mappedSource = TryMappedPublicationSource(records, root, zipCanonical, lookup);
+                        string mappedSource = TryMappedPublicationSource(records, root, mappedName, lookup);
                         if (
                             !String.IsNullOrWhiteSpace(mappedSource)
                             && !String.Equals(mappedSource, source, StringComparison.OrdinalIgnoreCase)
@@ -9442,6 +9453,13 @@ internal sealed partial class PortableStorage : IDisposable
                         SkipChangedRecordedEvidence(organization, filename, found, source, skips);
                         continue;
                     }
+                    // The record is the moved Document's own: it stays, and so does the local file.
+                    if (
+                        held.Contains(lookup)
+                        && (SamePath(lookup, zipCanonical) || !IsFileOf(root, lookup, source))
+                        && IsRecordOfLedgerEntry(systemId, records, artifact, lookup)
+                    )
+                        continue;
                     bool waiting = new[] { lookup, zipCanonical }.Any(name =>
                         records.ContainsKey(name) && MapFlag(records[name], "pending")
                     );
@@ -9454,6 +9472,8 @@ internal sealed partial class PortableStorage : IDisposable
                     bool compressedSource = source.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
                     if (compressedSource)
                     {
+                        if (nameHeld)
+                            zipCanonical = FreeZipName(systemId, records, place, hashCache.Container(source));
                         RequireCommitZipFits(systemId, source, zipCanonical, hashCache.Container(source), hashCache);
                         zip = CompressEvidenceFile(systemId, root, source, true);
                         compressed++;
@@ -9463,10 +9483,13 @@ internal sealed partial class PortableStorage : IDisposable
                         throw new InvalidDataException(
                             "The prepared Commit ZIP failed validation: " + validationError
                         );
-                    string zipFilename = Path.GetFileName(zipCanonical);
                     hashCache.Invalidate(zip);
+                    if (nameHeld && !compressedSource)
+                        zipCanonical = FreeZipName(systemId, records, place, hashCache.Pdf(zip));
+                    string zipFilename = Path.GetFileName(zipCanonical);
                     string zipHash = hashCache.Container(zip);
-                    RegisterLocalEvidenceInMap(records, root, zip, zipCanonical, lookup, zipHash);
+                    // The records may give a new local file by a name that a waiting move has as well.
+                    RegisterNewLocalEvidence(records, root, zip, zipCanonical, lookup, zipHash);
                     skips.Unread.Remove(zipCanonical);
                     recordsChanged = true;
                     if (compressedSource)
@@ -9514,24 +9537,24 @@ internal sealed partial class PortableStorage : IDisposable
                     throw new InvalidDataException(
                         "A retained local PDF changed before Commit: " + Path.GetFileName(source)
                     );
-                RequireCommitZipFits(systemId, source, destination + ".zip", expected, hashCache);
+                string stored = LocalZipName(
+                    systemId,
+                    records,
+                    destination + ".zip",
+                    destination,
+                    File.Exists(source) ? source : source + ".zip"
+                );
+                RequireCommitZipFits(systemId, source, stored, expected, hashCache);
                 bool alreadyCompleted;
                 string zip = CompressEvidenceFile(systemId, root, source, true, out alreadyCompleted);
                 hashCache.Invalidate(zip);
                 if (!alreadyCompleted)
                     compressed++;
-                RegisterLocalEvidenceInMap(
-                    records,
-                    root,
-                    zip,
-                    destination + ".zip",
-                    destination,
-                    hashCache.Container(zip)
-                );
+                RegisterLocalEvidenceInMap(records, root, zip, stored, destination, hashCache.Container(zip));
                 recordsChanged = true;
                 WriteLocalEvidenceMap(systemId, records);
                 recordsChanged = false;
-                renamed[Path.GetFileName(destination)] = Path.GetFileName(destination) + ".zip";
+                renamed[Path.GetFileName(destination)] = Path.GetFileName(stored);
             }
             if (recordsChanged)
                 WriteLocalEvidenceMap(systemId, records);
@@ -9626,7 +9649,7 @@ internal sealed partial class PortableStorage : IDisposable
             json.DeserializeObject(ReadProtectedLocalJson(path, "workspace-evidence", ManifestLimit))
         );
         int version = Convert.ToInt32(envelope["version"], CultureInfo.InvariantCulture);
-        if (version != 1 && version != 2)
+        if (version < 1 || version > 3)
             throw new InvalidDataException("The local evidence map version is unsupported.");
         foreach (object value in ObjectArray(envelope["items"]))
         {
@@ -9758,7 +9781,7 @@ internal sealed partial class PortableStorage : IDisposable
         if (!IsSha256(hash))
             throw new IOException("The locally prepared evidence failed SHA-256 verification.");
         var records = ReadLocalEvidenceMap(systemId);
-        RegisterLocalEvidenceInMap(records, root, physicalPath, destination, previousDestination, hash);
+        RegisterNewLocalEvidence(records, root, physicalPath, destination, previousDestination, hash);
         WriteLocalEvidenceMap(systemId, records);
     }
 
@@ -9897,6 +9920,8 @@ internal sealed partial class PortableStorage : IDisposable
                 Path.GetFileName(destination)
             )
             .Replace(Path.DirectorySeparatorChar, '/');
+        if (sharedRelative.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            sharedRelative = LocalZipName(systemId, ReadLocalEvidenceMap(systemId), sharedRelative, previous, source);
         RequireDestinationFits(systemId, root, true, sharedRelative, previous);
         Directory.CreateDirectory(directory);
         string transaction = BeginTransaction(root, "archive", source, destination, hash, "");

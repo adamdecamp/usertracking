@@ -4,10 +4,11 @@ using System.IO;
 using System.Linq;
 using System.Text;
 
-// Rework of a committed Document in the local copy only (local-first PR 8f, PortableReworkLocal.cs): the PDF is
-// extracted with the REWORK marker into the local organization folder, from the verified local copy or one read of the
-// system folder, and nothing on the system folder changes; the next daily Sync lists the PDF, and the records drop the
-// artifact as before. The fixture is in PortableShareMovesCommitTests.cs; all names and files are synthetic.
+// Rework of a ZIP in the local copy only (local-first PR 8f, PortableReworkLocal.cs; ZIPs no record names since PR 9b):
+// the PDF is extracted with the REWORK marker into the local organization folder, from the verified local copy or one
+// read of the system folder, and nothing on the system folder changes; the next daily Sync lists the PDF, and the
+// records drop the artifact as before. PDFs, and files whose move waits, are in PortableShareMovesReworkTests.cs. The
+// fixture is in PortableShareMovesCommitTests.cs; all names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     private const string ReworkCyber = "Organizations/GOV/GOV DoD Cyber Cert/";
@@ -17,6 +18,7 @@ internal static partial class PortableStorageTests
         RunReworkLocalCommitted(parent);
         RunReworkLocalShareRead(parent);
         RunReworkLocalCases(parent);
+        RunShareMoveRework(parent);
     }
 
     // A committed ZIP with a name Sync cannot use (no date): a Document published by a Commit, with its local copy.
@@ -81,8 +83,9 @@ internal static partial class PortableStorageTests
     // Rework of a committed invalid ZIP (the evidence batch, as Clean Up sends it) makes no system-folder write: the
     // REWORK PDF is a local intake file the next daily Sync lists, the ZIP and its evidence map entry stay, and no move
     // is queued. An archive of another Document waiting in the same Commit is applied as before; the records drop the
-    // reworked artifact, and Commit publishes neither the PDF nor anything else for it. A Full Rescan run, and a ZIP no
-    // record names, still extract onto the system folder at once (PR 9 scope); an archived Document is refused.
+    // reworked artifact, and Commit publishes neither the PDF nor anything else for it. A ZIP no record names is
+    // extracted into the local copy as well; a Full Rescan run still extracts onto the system folder at once (until PR
+    // 9e). An archived Document is refused.
     private static void RunReworkLocalCommitted(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "rework-local");
@@ -155,20 +158,39 @@ internal static partial class PortableStorageTests
                     && ShareSnapshot(fixture) == shareAfter,
                 "Rework refuses an archived Document: " + archived
             );
-            // A ZIP no record names (a loose file on the system folder) still extracts onto the system folder at once
-            // until PR 9b, and a Full Rescan run until its own moves are queued (PR 9e).
-            string stray = ReworkCyber + "Sample Stray GOV Cyber Cert.pdf.zip";
+            // A ZIP no record names (a loose file on the system folder) is extracted into the local copy, from one read
+            // of it, and the next daily Sync lists the PDF. A Full Rescan run still extracts onto the system folder at
+            // once until its own moves are queued (PR 9e).
+            string stray = ReworkCyber + "Sample Stray GOV Cyber Cert.pdf.zip",
+                strayName = "REWORK_Sample Stray GOV Cyber Cert.pdf";
             AddSharedFile(fixture, stray, "rework stray");
-            Dictionary<string, object> unrecorded = ReworkBatch(fixture, stray, false),
-                fullRescan = ReworkBatch(fixture, source, true);
+            shareAfter = ShareSnapshot(fixture);
+            Dictionary<string, object> unrecorded = null;
+            touches = Touches(() => unrecorded = ReworkBatch(fixture, stray, false), fixture.Shared);
+            daily = (object[])
+                Decode(fixture.Storage.ScanWithJournal(fixture.SystemId, "rework-local-rules", false))["items"];
             Assert(
-                (string)unrecorded["reworked"] == "Organizations/GOV/REWORK_Sample Stray GOV Cyber Cert.pdf"
-                    && File.Exists(SharePath(fixture, (string)unrecorded["reworked"]))
-                    && File.Exists(SharePath(fixture, stray))
-                    && (string)fullRescan["reworked"] == relative
+                (string)unrecorded["reworked"] == "Organizations/GOV/" + strayName
+                    && Equals(unrecorded["extracted"], true)
+                    && Equals(unrecorded["sourcePreserved"], true)
+                    && !unrecorded.ContainsKey("queued")
+                    && ShareWrites(touches).Length == 0
+                    && FullReads(fixture, touches, stray) == 1
+                    && ShareSnapshot(fixture) == shareAfter
+                    && Convert.ToString(ItemNamed(daily, strayName)["path"]) == "Organizations/GOV/" + strayName
+                    && LedgerCount(MoveLedgerMap(fixture.Storage, fixture.SystemId)) == 0
+                    && File.ReadAllBytes(LocalOrganizationFile(fixture, "Organizations/GOV/" + strayName))
+                        .SequenceEqual(TaggedPdf("rework stray")),
+                "A ZIP no record names is extracted into the local copy: "
+                    + Json.Serialize(unrecorded)
+                    + " "
+                    + String.Join(", ", touches)
+            );
+            Dictionary<string, object> fullRescan = ReworkBatch(fixture, source, true);
+            Assert(
+                (string)fullRescan["reworked"] == relative
                     && File.ReadAllBytes(SharePath(fixture, relative)).SequenceEqual(TaggedPdf("rework local Invalid")),
-                "An unrecorded ZIP and a Full Rescan run extract onto the system folder: "
-                    + Json.Serialize(new object[] { unrecorded, fullRescan })
+                "A Full Rescan run extracts onto the system folder: " + Json.Serialize(fullRescan)
             );
         }
     }

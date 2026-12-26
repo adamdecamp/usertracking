@@ -8,12 +8,12 @@ using System.Linq;
 // (PortableShareMoves.cs) for a file that only the system folder holds, and changes nothing there; Commit applies it
 // (PortableShareMovesCommit.cs). A name that is taken only on the system folder is found at Commit and left for
 // review, with the records put back to the old path and filename. A relabel of a file whose archive, relabel,
-// organize or rename waits chains the move. A Full Rescan run and files outside Organizations/ (older layouts the
-// ledger does not hold) still move at once until PR 9.
+// organize, rename or rework waits chains the move. A Full Rescan run and files outside Organizations/ (older layouts
+// the ledger does not hold) still move at once until PR 9.
 internal sealed partial class PortableStorage
 {
-    // Waiting moves a relabel chains onto (organize and rename since PR 8e). Any other is refused.
-    private static readonly string[] RelabelChainActions = { "archive", "relabel", "organize", "rename" };
+    // Waiting moves a relabel chains onto (organize and rename since PR 8e, rework since PR 9b). Any other is refused.
+    private static readonly string[] RelabelChainActions = { "archive", "relabel", "organize", "rename", "rework" };
 
     // Null when the local copy holds the file or the file is outside Organizations/: the route's own branch relabels it.
     private string QueueCommittedRelabel(
@@ -64,13 +64,14 @@ internal sealed partial class PortableStorage
             source = Relative(root, found).Replace(Path.DirectorySeparatorChar, '/');
             if (!source.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase))
                 return null;
-            // A file whose archive, relabel, organize or rename waits is chained as a relabel of its waiting name is.
-            if (FindShareMoveEntry(records, source) != null)
+            // A file whose move waits is chained as a relabel of its waiting name is (RelabelChainActions).
+            entry = WaitingMoveAt(systemId, records, source);
+            if (entry != null)
             {
-                string chained = RelabelWaitingShareMove(systemId, source, organization, kind, filename);
+                string chained = RelabelWaitingShareMove(systemId, records, entry, organization, kind, filename);
                 if (chained != null)
                     return chained;
-                RefuseWaitingShareMove(systemId, source);
+                throw new InvalidDataException(WaitingShareMoveRefusal);
             }
             entry = CommittedMapEntry(records, source);
         }
@@ -128,7 +129,19 @@ internal sealed partial class PortableStorage
     )
     {
         var records = ReadLocalEvidenceMap(systemId);
-        Dictionary<string, object> entry = FindShareMoveEntry(records, relative);
+        Dictionary<string, object> entry = FindShareMoveEntry(systemId, records, relative);
+        return RelabelWaitingShareMove(systemId, records, entry, organization, kind, filename);
+    }
+
+    private string RelabelWaitingShareMove(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> entry,
+        string organization,
+        string kind,
+        string filename
+    )
+    {
         if (
             entry == null
             || !RelabelChainActions.Contains(MapField(entry, "shareMoveAction") ?? "", StringComparer.Ordinal)

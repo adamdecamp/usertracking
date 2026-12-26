@@ -9,11 +9,20 @@ using System.Linq;
 // the system folder changes. Read routes see the logical state: Q reads the verified local copy, or the system-folder
 // file still at P. Commit applies the moves (PortableShareMovesCommit.cs, PortableShareMovesStage.cs and
 // PortableShareMovesRetire.cs). New moves are queued by the Archive route (PortableShareMovesArchive.cs), the relabel
-// route (PortableShareMovesRelabel.cs), the organize and normalize routes (PortableShareMovesOrganize.cs) and Try
-// Again on a move left for review. A Full Rescan is refused while moves wait.
+// route (PortableShareMovesRelabel.cs), the organize and normalize routes (PortableShareMovesOrganize.cs), the Rework
+// route (PortableShareMovesRework.cs) and Try Again on a move left for review. A Full Rescan is refused while moves
+// wait.
 internal sealed partial class PortableStorage
 {
-    private static readonly string[] ShareMoveActions = { "archive", "relabel", "organize", "rename", "restore-saar" };
+    private static readonly string[] ShareMoveActions =
+    {
+        "archive",
+        "relabel",
+        "organize",
+        "rename",
+        "restore-saar",
+        "rework",
+    };
     private static readonly string[] ShareMoveFields =
     {
         "shareSource",
@@ -70,10 +79,22 @@ internal sealed partial class PortableStorage
     }
 
     // Version 2 while any ledger field is present, so an older launcher refuses the map instead of publishing records
-    // that name Q without moving the file; version 1 otherwise.
+    // that name Q without moving the file; version 3 while a rework waits or is left for review, which a launcher from
+    // before PR 9b does not know; version 1 otherwise.
     private static int LocalEvidenceMapVersion(Dictionary<string, Dictionary<string, object>> records)
     {
+        if (records.Values.Any(IsRework))
+            return 3;
         return records.Values.Any(HasShareLedgerFields) ? 2 : 1;
+    }
+
+    private static bool IsRework(Dictionary<string, object> item)
+    {
+        return MapField(item, "shareMoveAction") == "rework"
+            || (
+                item.ContainsKey("shareMoveReview")
+                && MapField(ObjectDictionary(item["shareMoveReview"]), "action") == "rework"
+            );
     }
 
     private static void CountShareMoves(
@@ -138,8 +159,23 @@ internal sealed partial class PortableStorage
                 .Any(value => SamePath(Convert.ToString(value, CultureInfo.InvariantCulture), relative));
     }
 
-    // The entry whose move waits for Commit and that relative names: its key Q, its shareSource P or an alias.
-    private static Dictionary<string, object> FindShareMoveEntry(
+    // The entry whose move waits for Commit and that a request for relative means (WaitingMoveAt). Null while the local
+    // copy has a new file with that name (HasNewLocalFile): that file was asked for, such as the corrected copy of a file
+    // that was marked REWORK.
+    private Dictionary<string, object> FindShareMoveEntry(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> records,
+        string relative
+    )
+    {
+        Dictionary<string, object> entry = WaitingMoveAt(systemId, records, relative);
+        return entry != null && HasNewLocalFile(systemId, records, relative) ? null : entry;
+    }
+
+    // The entry whose move waits for Commit and that relative names: its key Q, its shareSource P or an alias that no
+    // other file has by now (IsNameOfAnotherFile). The local copy may have a new file with that name as well.
+    private Dictionary<string, object> WaitingMoveAt(
+        string systemId,
         Dictionary<string, Dictionary<string, object>> records,
         string relative
     )
@@ -149,23 +185,26 @@ internal sealed partial class PortableStorage
         // An entry keyed at relative owns that name: another entry's old name never shadows it.
         if (records.TryGetValue(wanted, out entry))
             return HasPendingShareMove(entry) ? entry : null;
-        return records.Values.FirstOrDefault(item =>
-            HasPendingShareMove(item) && (SamePath(MapField(item, "shareSource"), wanted) || HasAlias(item, wanted))
-        );
+        return records.Values.FirstOrDefault(item => SamePath(MapField(item, "shareSource"), wanted))
+            ?? records.Values.FirstOrDefault(item =>
+                HasPendingShareMove(item) && HasAlias(item, wanted) && !IsNameOfAnotherFile(systemId, item, wanted)
+            );
     }
 
-    // Every move route calls this first. It uses the local evidence map only, never ResolveEvidencePath, so a moved
+    // Every move route calls this first. It uses the local evidence map (for an alias also the records and the file with
+    // that name, and for any name a waiting move has the local copy's new files), never ResolveEvidencePath, so a moved
     // file cannot take the local-intake branch for its '<Org> Complete' copy.
     private Dictionary<string, object> TryLedgerEntry(string systemId, string relative)
     {
-        return FindShareMoveEntry(ReadLocalEvidenceMap(systemId), relative);
+        return FindShareMoveEntry(systemId, ReadLocalEvidenceMap(systemId), relative);
     }
 
     // The one helper for every ledger change: queue, idempotent hit, chain (rekey) and cancel (move back to P). Local
-    // only: it reads and writes the local evidence map and never opens the system folder, except to look for the
-    // file at the new name of a waiting move of a file no record names before that move is chained or cancelled
-    // (RefuseChangeOfMoveInPlace). Returns the file's logical path after the move. destination may be null only for
-    // an idempotent hit. sha256 is the expected hash H when the entry has no publishedSha256.
+    // only: it reads and writes the local evidence map and never opens the system folder, except to look for the file
+    // at the new name of a waiting move of a file no record names before that move is chained or cancelled
+    // (RefuseChangeOfMoveInPlace), and for another file at an alias it is asked for by (IsNameOfAnotherFile). Returns
+    // the file's logical path after the move. destination may be null only for an idempotent hit. sha256 is the
+    // expected hash H when the entry has no publishedSha256.
     private string QueueShareMove(
         string systemId,
         string source,
@@ -179,7 +218,8 @@ internal sealed partial class PortableStorage
         return QueueHashedShareMove(systemId, source, destination, action, bucket, sha256, recordsNamedSource, null);
     }
 
-    // stamp: P's size and time when sha256 was read from P itself (HashShareMoveSource), else null.
+    // stamp: P's size and time when sha256 was read from P itself (HashShareMoveSource), else null. earlier: names that
+    // the records may give the file, of the move left for review that Try Again queues.
     private string QueueHashedShareMove(
         string systemId,
         string source,
@@ -188,7 +228,8 @@ internal sealed partial class PortableStorage
         string bucket,
         string sha256,
         bool recordsNamedSource,
-        ShareMoveStamp stamp
+        ShareMoveStamp stamp,
+        IEnumerable<string> earlier = null
     )
     {
         if (!ShareMoveActions.Contains(action ?? "", StringComparer.Ordinal))
@@ -200,7 +241,7 @@ internal sealed partial class PortableStorage
             if (destination != null)
                 destination = LedgerPath(workspace, destination);
             var records = ReadLocalEvidenceMap(systemId);
-            Dictionary<string, object> entry = FindShareMoveEntry(records, source);
+            Dictionary<string, object> entry = WaitingMoveAt(systemId, records, source);
             if (entry != null)
             {
                 string key = MapField(entry, "destination"),
@@ -212,6 +253,8 @@ internal sealed partial class PortableStorage
                         throw new InvalidDataException("The file move has no destination.");
                     return key;
                 }
+                if (action == "rework")
+                    SetReworkAction(entry);
                 RefuseMoveOfStoppedCommit(workspace, entry);
                 RefuseChangeOfMoveInPlace(systemId, entry);
                 records.Remove(key);
@@ -286,7 +329,10 @@ internal sealed partial class PortableStorage
             SetShareMoveAction(committed, action, bucket);
             SetAliases(
                 committed,
-                Aliases(committed).Concat(new[] { source }).Where(alias => !SamePath(alias, destination))
+                Aliases(committed)
+                    .Concat(earlier ?? new string[0])
+                    .Concat(new[] { source })
+                    .Where(alias => !SamePath(alias, destination))
             );
             committed["destination"] = destination;
             records[destination] = committed;
@@ -299,8 +345,12 @@ internal sealed partial class PortableStorage
     {
         // An organize or rename chained onto a waiting relabel or restore-saar keeps that action: the file still changes
         // organization or leaves the archive, Commit makes a relabel's organization folders, and the audit names it.
+        // One chained onto a rework keeps that action: the file was dropped from the records on purpose.
         string waiting = MapField(entry, "shareMoveAction");
-        if ((action == "organize" || action == "rename") && (waiting == "relabel" || waiting == "restore-saar"))
+        if (
+            (action == "organize" || action == "rename")
+            && (waiting == "relabel" || waiting == "restore-saar" || waiting == "rework")
+        )
             action = waiting;
         entry["shareMoveAction"] = action;
         entry["shareMoveRequestedUtc"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);

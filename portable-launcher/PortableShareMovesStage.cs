@@ -269,8 +269,12 @@ internal sealed partial class PortableStorage
     )
     {
         string destination = SafeRelativePath(sharedRoot, item.Destination);
-        // A relabel into an organization gets its document-type folders, as the relabel route made them before PR 8d.
-        if (item.Action == "relabel")
+        // A relabel into an organization gets its document-type folders, as the relabel route made them before PR 8d;
+        // so does one whose file was reworked since (PortableShareMovesRework.cs).
+        if (
+            item.Action == "relabel"
+            || (item.Action == "rework" && !SameOrganizationFolder(item.Source, item.Destination))
+        )
         {
             string organization = item.Destination.Split('/')[1];
             EnsureOrganizationDocumentFolders(
@@ -365,6 +369,8 @@ internal sealed partial class PortableStorage
             )
                 RetargetRecordPaths(database, item.Destination, item.Source, renamed, identity);
             RevertLedgerEntry(records, item.Entry, item.Action, item.Reason);
+            // A record at a name in between stayed there while another file's record has the new name.
+            SendReviewedRecordsBack(plan, Root(systemId), records, database, renamed, item.Entry, item.Source, true);
             plan.Audit(
                 "move:" + item.Source,
                 ShareMoveReviewLine(

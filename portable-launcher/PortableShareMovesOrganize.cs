@@ -210,7 +210,7 @@ internal sealed partial class PortableStorage
     private string RenameWaitingShareMove(string systemId, string relative, string filename)
     {
         var records = ReadLocalEvidenceMap(systemId);
-        Dictionary<string, object> entry = FindShareMoveEntry(records, relative);
+        Dictionary<string, object> entry = FindShareMoveEntry(systemId, records, relative);
         if (entry == null)
             return null;
         string key = MapField(entry, "destination"),

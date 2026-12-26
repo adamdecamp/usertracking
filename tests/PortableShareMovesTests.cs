@@ -264,13 +264,13 @@ internal static partial class PortableStorageTests
                 "The local status reports the waiting move as evidence work."
             );
 
-            // Rework refuses a file whose move waits (RefuseWaitingShareMove), on Q and on P; Normalize refuses
-            // the archived name as it refuses any archived file. Neither changes anything. A relabel of a waiting
-            // archive is chained instead (PortableShareMovesArchiveCasesTests.cs).
-            const string waitingRefusal =
-                    "InvalidDataException: This file moves at the next Commit. Commit first, then change it again.",
-                archivedRefusal =
-                    "InvalidDataException: Only active evidence or REWORK-marked evidence can be normalized.";
+            // Rework refuses a file whose archive waits, on Q and on P, as it refuses any archived file, and inside a
+            // Full Rescan run any file whose move waits (RefuseWaitingShareMove); Normalize refuses the archived
+            // name. None changes anything. A relabel of a waiting archive is chained instead
+            // (PortableShareMovesArchiveCasesTests.cs), and so is Rework of a file with any other waiting move
+            // (PortableShareMovesReworkTests.cs).
+            const string archivedRefusal =
+                "InvalidDataException: Only active evidence or REWORK-marked evidence can be normalized.";
             string otherName = "Sample_Pat_Other_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf.zip",
                 entryBefore = Json.Serialize(MoveLedgerMap(storage, systemId)[archived]);
             string[] waitingRefusals = new[] { archived, source }
@@ -279,17 +279,25 @@ internal static partial class PortableStorageTests
                     {
                         RefusalMessage(() => storage.NormalizeEvidenceFilename(systemId, target, otherName)),
                         RefusalMessage(() => storage.MoveEvidenceToRework(systemId, target)),
+                        RefusalMessage(() => storage.MoveEvidenceToRework(systemId, target, true)),
                     }
                 )
                 .ToArray();
             Assert(
-                waitingRefusals.Where((message, index) => index % 2 == 0).All(message => message == archivedRefusal)
-                    && waitingRefusals
-                        .Where((message, index) => index % 2 == 1)
-                        .All(message => message == waitingRefusal)
+                waitingRefusals.SequenceEqual(
+                    new[]
+                    {
+                        archivedRefusal,
+                        ReworkArchivedRefusal,
+                        ReworkWaitingRefusal,
+                        archivedRefusal,
+                        ReworkArchivedRefusal,
+                        ReworkWaitingRefusal,
+                    }
+                )
                     && File.ReadAllBytes(sharedSource).SequenceEqual(committed)
                     && Json.Serialize(MoveLedgerMap(storage, systemId)[archived]) == entryBefore,
-                "Normalize refuses the archived name and Rework refuses a file whose move waits: "
+                "Normalize and Rework refuse the archived name, and Rework in a run a file whose move waits: "
                     + String.Join(" | ", waitingRefusals)
             );
 
@@ -533,7 +541,8 @@ internal static partial class PortableStorageTests
                 "Organize back to P's folder cancels the move: " + Json.Serialize(organizedBack)
             );
 
-            // A newer map version is refused, as an older launcher refuses version 2.
+            // A newer map version is refused, as an older launcher refuses version 2, and one from before PR 9b version
+            // 3 (a waiting rework, PortableShareMovesReworkTests.cs).
             string mapPath = EvidenceMapPath(storage, systemId),
                 mapText =
                     (string)InvokePrivate(
@@ -548,7 +557,7 @@ internal static partial class PortableStorageTests
                 "WriteProtectedLocalJson",
                 mapPath,
                 "workspace-evidence",
-                "{\"version\":3,\"items\":[]}"
+                "{\"version\":4,\"items\":[]}"
             );
             failure = RefusalMessage(() => MoveLedgerMap(storage, systemId));
             InvokePrivate(storage, "WriteProtectedLocalJson", mapPath, "workspace-evidence", mapText);

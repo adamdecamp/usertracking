@@ -34,6 +34,7 @@ import {
 import {fullAccessLostWarning} from './application/full-access-watch';
 import {useRecoveryCenter} from './components/useRecoveryCenter';
 import {atCommitCheck, atCommitSuffix, retargetArtifactPath, retargetInSystem} from './application/move-review';
+import {queuedAtCommit, reworkHistory} from './application/rework-queue';
 import {retargetQueuedRenames} from './application/queued-renames';
 import {AccessModeGate, OperatorIdentityGate, SessionLock} from './components/SessionPanels';
 import {LastLogonNotice} from './components/LastLogonNotice';
@@ -5703,12 +5704,13 @@ export default function Home() {
       if (collisionAudits.length) warnAuditFailure(await appendAudits(collisionAudits, pendingSync.systemId));
       const reworked: string[] = [],
         reworkedIds = new Set<string>(),
+        queuedRework = new Set<string>(),
         reworkFailures: string[] = [];
       await runEvidenceMoveBatches(
         selectedRework,
         batch =>
           withStorageBatchTimeout(`Marking ${batch.length} file${batch.length === 1 ? '' : 's'} REWORK`, signal =>
-            reworkEvidenceBatch(pendingSync.handle, batch, signal)
+            reworkEvidenceBatch(pendingSync.handle, batch, signal, queuedRework)
           ),
         async (candidate, outcome) => {
           try {
@@ -5803,6 +5805,7 @@ export default function Home() {
       const successfulArchives = selectedArchives.filter(candidate => archivedIds.has(candidate.id)),
         successfulRework = selectedRework.filter(candidate => reworkedIds.has(candidate.id)),
         reworkedPathKeys = new Set(successfulRework.map(candidate => scanPathKey(candidate.path))),
+        queuedReworkKeys = new Set([...queuedRework].map(scanPathKey)),
         baseUsers = [
           ...pendingSync.users,
           ...newDiscoveries.map(item =>
@@ -5834,7 +5837,7 @@ export default function Home() {
                     timestamp: new Date().toISOString(),
                     actor: currentActor(),
                     action: 'Mark Invalid Evidence REWORK',
-                    description: `Removed ${removed.length} evidence association${removed.length === 1 ? '' : 's'} after the source was marked REWORK, or extracted to a REWORK PDF, for correction.`,
+                    description: reworkHistory(removed, queuedReworkKeys, scanPathKey),
                     rolesBefore: [...user.roles],
                     rolesAfter: [...user.roles],
                     files: removed.map(artifact => artifact.filename)
@@ -6239,7 +6242,7 @@ export default function Home() {
       ).length;
       warnAuditFailure(
         await appendAudit(
-          `${syncModeLabel(pendingSync.mode).toUpperCase()} APPLY: applied ${appliedCandidateCount} independently verified artifact updates, ${appliedExistingMatchCount} operator-confirmed existing profile matches, and ${appliedNewUserCount} discovered users; ${missingEmailUsers} successfully committed discovered user${missingEmailUsers === 1 ? ' requires' : 's require'} manual Official Email entry; deferred ${remainingUpdateCount} update${remainingUpdateCount === 1 ? '' : 's'} after per-file verification failure; operator approved ${successfulReactivationIds.size} account reactivation${successfulReactivationIds.size === 1 ? '' : 's'} backed by a newer verified active SAAR; resolved ${collisionResolvedIds.size} evidence filename collisions; applied ${pendingSync.disabledStatusUpdates.length} disabled account status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'} from the newest dated SAAR; moved ${reworked.length} correction evidence file${reworked.length === 1 ? '' : 's'} to REWORK filenames in their organization folders, extracting invalid ZIPs to loose PDFs; compressed ${compressed.length} verified loose PDFs selected by the operator or required for database ingestion and removed their source PDFs after ZIP verification; moved ${moved.length} operator-selected duplicate or superseded files to organization Archive folders${queuedArchives.size ? ` (${queuedArchives.size} committed file${queuedArchives.size === 1 ? '' : 's'} on the system folder at Commit)` : ''}; automatically re-evaluated first-scan evidence after user ingestion; deferred ${remainingCount} cleanup actions; ${pendingSync.unmatched.length} unmatched and ${pendingSync.rejected.length} rejected evidence files; scanned ${pendingSync.scanned} files in ${pendingSync.scanDurationMs} milliseconds`,
+          `${syncModeLabel(pendingSync.mode).toUpperCase()} APPLY: applied ${appliedCandidateCount} independently verified artifact updates, ${appliedExistingMatchCount} operator-confirmed existing profile matches, and ${appliedNewUserCount} discovered users; ${missingEmailUsers} successfully committed discovered user${missingEmailUsers === 1 ? ' requires' : 's require'} manual Official Email entry; deferred ${remainingUpdateCount} update${remainingUpdateCount === 1 ? '' : 's'} after per-file verification failure; operator approved ${successfulReactivationIds.size} account reactivation${successfulReactivationIds.size === 1 ? '' : 's'} backed by a newer verified active SAAR; resolved ${collisionResolvedIds.size} evidence filename collisions; applied ${pendingSync.disabledStatusUpdates.length} disabled account status update${pendingSync.disabledStatusUpdates.length === 1 ? '' : 's'} from the newest dated SAAR; moved ${reworked.length} correction evidence file${reworked.length === 1 ? '' : 's'} to REWORK filenames in their organization folders${queuedAtCommit(queuedRework.size, reworked.length)}, extracting invalid ZIPs to loose PDFs; compressed ${compressed.length} verified loose PDFs selected by the operator or required for database ingestion and removed their source PDFs after ZIP verification; moved ${moved.length} operator-selected duplicate or superseded files to organization Archive folders${queuedArchives.size ? ` (${queuedArchives.size} committed file${queuedArchives.size === 1 ? '' : 's'} on the system folder at Commit)` : ''}; automatically re-evaluated first-scan evidence after user ingestion; deferred ${remainingCount} cleanup actions; ${pendingSync.unmatched.length} unmatched and ${pendingSync.rejected.length} rejected evidence files; scanned ${pendingSync.scanned} files in ${pendingSync.scanDurationMs} milliseconds`,
           pendingSync.systemId
         )
       );

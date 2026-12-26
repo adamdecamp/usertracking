@@ -1,6 +1,7 @@
 // Small typed helpers for app/evidence-storage.ts: folder listing in the browser and the launcher's evidence batch
 // results. Kept apart so node tests can import them (evidence-storage.ts itself cannot be loaded by node tests).
 import {booleanValue, objectValue, optionalBoolean, stringValue} from './infrastructure/runtime-decoders.ts';
+import type {EvidenceMoveOutcome} from './application/evidence-move-batch.ts';
 import type {ArchiveCandidate} from './tracker-workflow-types.ts';
 
 /** A folder entry from the File System Access API: every entry is either a file or a folder. */
@@ -50,6 +51,31 @@ export function archiveBatchPath(queued?: Set<string>) {
     const result = decodeArchiveResult(value);
     if (result.queued) queued?.add(result.path);
     return result.path;
+  };
+}
+
+/**
+ * The paths the candidates had, of the rework outcomes whose new name (in waiting, from reworkBatchPath) waits for
+ * Commit. The records that Rework drops still have those paths.
+ */
+export function queuedReworkPaths(
+  candidates: readonly {path: string}[],
+  outcomes: readonly EvidenceMoveOutcome<string>[],
+  waiting: ReadonlySet<string>
+): string[] {
+  return candidates.flatMap((candidate, index) => {
+    const outcome = outcomes[index];
+    return outcome?.ok && waiting.has(outcome.value) ? [candidate.path] : [];
+  });
+}
+
+/** Reads a rework batch item's path; that of a PDF whose REWORK name waits for Commit goes into queued. */
+export function reworkBatchPath(queued: Set<string>) {
+  return (value: Record<string, unknown>) => {
+    const context = 'Evidence rework',
+      path = evidenceBatchPath('reworked', context)(value);
+    if (optionalBoolean(value, 'queued', context) && !optionalBoolean(value, 'cancelled', context)) queued.add(path);
+    return path;
   };
 }
 

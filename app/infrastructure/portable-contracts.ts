@@ -566,9 +566,9 @@ export type PathMutationResponse = {
   collision?: boolean | undefined;
   existing?: string | undefined;
   missing?: boolean | undefined;
-  /** Organize and normalize: the launcher left the move of a file on the system folder for the next Commit. */
+  /** Organize, normalize and rework: the launcher left the move of a file on the system folder for the next Commit. */
   queued?: boolean | undefined;
-  /** Organize and normalize: a waiting move was cancelled (back to the path the file holds on the system folder). */
+  /** Organize, normalize and rework: a waiting move was cancelled (back to the path the file holds on the system folder). */
   cancelled?: boolean | undefined;
   /** Normalize, with queued: no record was known to name the file, so Commit renames it without one. */
   unrecorded?: boolean | undefined;

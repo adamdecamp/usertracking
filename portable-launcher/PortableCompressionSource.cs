@@ -36,8 +36,13 @@ internal sealed partial class PortableStorage
         }
         catch (FileNotFoundException) { }
         catch (PathTooLongException) { }
-        Dictionary<string, object> zipped;
-        if (ReadLocalEvidenceMap(systemId).TryGetValue(relative.Replace('\\', '/') + ".zip", out zipped))
+        Dictionary<string, object> zipped = null;
+        var records = ReadLocalEvidenceMap(systemId);
+        // An entry whose name the move ledger holds is another Document's. The ZIP of this PDF then waits under a free
+        // name (PortableShareMovesZipNames.cs), and the resolver finds it.
+        if (IsLedgerOccupied(records, relative.Replace('\\', '/') + ".zip"))
+            receipt = live != null && live.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? live : null;
+        else if (records.TryGetValue(relative.Replace('\\', '/') + ".zip", out zipped))
             receipt = SafeRelativePath(
                 localRoot,
                 Convert.ToString(zipped["localPath"], CultureInfo.InvariantCulture)

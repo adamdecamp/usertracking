@@ -60,11 +60,12 @@ internal static partial class PortableStorageTests
         document.Unarchived = true;
     }
 
-    // Every PDF under Organizations on the system folder, with its SHA-256.
+    // Every PDF under Organizations on the system folder but the sweep's own Documents, with its SHA-256.
     private static Dictionary<string, string> SweepSharePdfs(SweepRun run)
     {
         return Directory
             .GetFiles(Path.Combine(run.Fixture.Shared, "Organizations"), "*.pdf", SearchOption.AllDirectories)
+            .Where(path => !IsSweepPdfDocument(path))
             .ToDictionary(
                 path => path.Substring(run.Fixture.Shared.Length + 1).Replace('\\', '/'),
                 path => Sha256(File.ReadAllBytes(path)),

@@ -69,13 +69,8 @@ internal sealed partial class PortableStorage
             reason = "changed on the system folder; left in place";
             return "old-copy-left";
         }
-        if (
-            named.Contains(relative)
-            || records.ContainsKey(relative)
-            || records.Values.Any(other =>
-                Convert.ToBoolean(other["pending"], CultureInfo.InvariantCulture) && HasAlias(other, relative)
-            )
-        )
+        // A file that waits in the local copy and had this name there (an alias) is another one, with its own bytes.
+        if (named.Contains(relative) || records.ContainsKey(relative))
         {
             reason = "still referenced";
             return "retire-skipped";
@@ -313,11 +308,12 @@ internal sealed partial class PortableStorage
     // share-move-review (Full Access, local copy only). GET lists the moves left for review, old copies left on the
     // system folder and old copies waiting to be removed. POST {"operation":"retry"|"dismiss","key":...,"path":...}:
     // retry arms the move again for the next Commit (with the bucket, records flag and planned name the review kept) and
-    // returns the new path; a file no record names is read again first (RetrySha256), and its organize or rename is
-    // refused, with the review kept, while another file has the new name on the system folder. dismiss keeps the file
-    // where it is and, for a move, returns where the records go back to.
-    // An answer that names a path gives the Document's hashes (sha256); alsoFrom names a second path the page points the
-    // same way. The page points only that Document's records. path picks an old copy parked in oldCopies.
+    // returns the new path; a file no record names is read again first (RetrySha256), and its organize, rename or
+    // rework is refused, with the review kept, while another file has the new name on the system folder. dismiss keeps
+    // the file where it is and, for a move, returns where the records go back to. An answer that names a path gives the
+    // Document's hashes (sha256); alsoFrom names a second path the page points the same way. The page points only that
+    // Document's records. path picks an old copy parked in oldCopies. The move that is queued again keeps the earlier
+    // names of the file that no other file has by now (IsNameOfAnotherFile).
     public string ShareMoveReview(string systemId, string method, byte[] body)
     {
         lock (RootLock(systemId))
@@ -362,6 +358,9 @@ internal sealed partial class PortableStorage
                     holder == entry && ShareMoveActions.Contains(action, StringComparer.Ordinal)
                         ? DismissShareMove(systemId, records, entry, key, fields)
                         : KeepOldCopy(systemId, key, ReviewedPath(holder, key));
+            string[] earlier = Aliases(entry).ToArray();
+            if (retry)
+                SetAliases(entry, earlier.Where(alias => !IsNameOfAnotherFile(systemId, entry, alias)));
             holder.Remove("shareMoveReview");
             SetOldCopies(entry, OldCopyHolders(entry).Skip(1));
             // Try Again queues a move-only entry anew, so one that tracks nothing else goes either way.
@@ -381,7 +380,7 @@ internal sealed partial class PortableStorage
                 // another file at the new name the move would wait under that file's name.
                 if (
                     !named
-                    && (action == "organize" || action == "rename")
+                    && (action == "organize" || action == "rename" || action == "rework")
                     && IsTakenOnSystemFolder(systemId, intended, sha256, QueuedLength(stamp, sha256))
                 )
                     throw new InvalidDataException(
@@ -398,12 +397,14 @@ internal sealed partial class PortableStorage
                     MapField(fields, "bucket"),
                     sha256,
                     named,
-                    stamp
+                    stamp,
+                    Aliases(entry)
                 );
             }
             catch
             {
                 entry["shareMoveReview"] = review;
+                SetAliases(entry, earlier);
                 records[key] = entry;
                 WriteLocalEvidenceMap(systemId, records);
                 throw;

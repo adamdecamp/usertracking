@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
-// Rework of a committed Document, the cases around the local-only branch (PortableReworkLocal.cs): the PDF is named
+// Rework of a ZIP, the cases around the local-only branch (PortableReworkLocal.cs): the PDF is named
 // after the Document's current name, a ZIP the records name without an evidence map entry (or while the working
 // records cannot be read) stays local, a move left for review is refused, and an old name with a different file on the
 // system folder reworks that file. The fixture is in PortableShareMovesCommitTests.cs; all names and files are synthetic.
@@ -199,9 +199,9 @@ internal static partial class PortableStorageTests
             string relative = (string)reworked["reworked"];
             Assert(
                 relative == "Organizations/GOV/REWORK_Sample AliasQ GOV Cyber Cert.pdf"
-                    && File.Exists(SharePath(fixture, relative))
-                    && File.ReadAllBytes(SharePath(fixture, relative)).SequenceEqual(TaggedPdf("rework alias other"))
-                    && !File.Exists(LocalOrganizationFile(fixture, relative)),
+                    && !File.Exists(SharePath(fixture, relative))
+                    && File.ReadAllBytes(LocalOrganizationFile(fixture, relative))
+                        .SequenceEqual(TaggedPdf("rework alias other")),
                 "Rework through an old name reworks the file the system folder holds there: " + Json.Serialize(reworked)
             );
         }
