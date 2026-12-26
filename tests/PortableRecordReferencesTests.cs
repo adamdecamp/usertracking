@@ -347,8 +347,7 @@ internal static partial class PortableStorageTests
 
     internal static void RunRecordReferences(string parent)
     {
-        RunReferenceKinds(parent, ReferenceKinds, false);
-        RunReferenceKinds(parent, new[] { "taken", "taken-before", "moved", "loose" }, true);
+        RunReferenceKinds(parent);
         RunReferenceStops(parent, ReferenceStopKinds.Concat(new[] { "kept" }).ToArray(), ReferenceStops, false);
         RunReferenceStops(parent, ReferenceStopKinds, ReferenceStops.Take(1).ToArray(), true);
         RunReferenceWaitingZip(parent);
@@ -357,12 +356,12 @@ internal static partial class PortableStorageTests
     }
 
     // The kinds in one Commit, then a Commit with the records of the answer and an edit.
-    private static void RunReferenceKinds(string parent, string[] kinds, bool otherFirst)
+    private static void RunReferenceKinds(string parent)
     {
-        ReferenceFixture fixture = NewReferenceFixture(parent, otherFirst ? "rr-o" : "rr-r", otherFirst);
+        ReferenceFixture fixture = NewReferenceFixture(parent, "rr-r", false);
         using (fixture.Storage)
         {
-            AddReferenceCases(fixture, kinds);
+            AddReferenceCases(fixture, ReferenceKinds);
             string[] warnings = Strings(PublishReferences(fixture)["completionErrors"]);
             Assert(warnings.Length == 0, "No file was left out: " + String.Join(" | ", warnings));
             AssertReferences(fixture, "first Commit");
@@ -379,7 +378,8 @@ internal static partial class PortableStorageTests
 
     // The Commit stops once at each of the stop points and is sent again, by the page or by the background job. Before the
     // page sends it again, the files of kept and kept-pdf get another time. Their records follow the ones that were written
-    // with a hash, so the Commit is finished instead of refused as changed.
+    // with a hash, so the Commit is finished instead of refused as changed. The other user comes first here, unlike in
+    // RunReferenceKinds, and the records are checked at the stop as well.
     private static void RunReferenceStops(string parent, string[] kinds, string[] stops, bool job)
     {
         ReferenceFixture fixture = NewReferenceFixture(parent, "rr-stop" + (job ? "-job" : ""), true);
@@ -400,6 +400,7 @@ internal static partial class PortableStorageTests
                         if (stage != stops[index] || stopped)
                             return;
                         stopped = true;
+                        AssertReferences(fixture, "stopped at " + stage);
                         throw new IOException("Synthetic stop");
                     },
                     () =>

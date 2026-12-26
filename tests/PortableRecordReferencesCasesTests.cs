@@ -5,15 +5,16 @@ using System.Linq;
 using System.Text;
 
 // More cases of Commit's reference step, with the fixture of PortableRecordReferencesTests.cs: a queued move of a
-// Document whose record has no hash, when nothing else was edited; the routes that move a file, asked for a recorded one
-// while another file waits under its name (PortableRecordedNames.cs); and a changed local file of a record while another
-// record's file waits for the same name. All names and files are synthetic.
+// Document whose record has no hash, when nothing else was edited; a file that has its first name again; the routes that
+// move a file, asked for a recorded one while another file has its name in the local copy (PortableRecordedNames.cs); and
+// a changed local file of a record while another record's file waits for the same name. All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     internal static void RunRecordReferenceCases(string parent)
     {
         RunReferenceMoves(parent);
         RunReferenceWaitingNames(parent);
+        RunReferenceArchivedWaiting(parent);
     }
 
     // As ReferenceRequest, with nothing edited but the Documents.
@@ -25,7 +26,8 @@ internal static partial class PortableStorageTests
 
     // A rename, an organize and an archive wait for Commit, and the request has no other change. Taking such a request
     // for one that was committed already would undo the moves. The records have no hash since an earlier Commit; the sweep
-    // has one that lost it in the request (no-hash). The Commit stops once and is sent again.
+    // has one that lost it in the request (no-hash). The Commit stops once and is sent again. The first names are then used
+    // again (ReuseFirstNames).
     private static void RunReferenceMoves(string parent)
     {
         ReferenceFixture fixture = NewReferenceFixture(parent, "rr-moves", false);
@@ -59,7 +61,73 @@ internal static partial class PortableStorageTests
                     && fixture.Cases.All(item => !File.Exists(SharePath(fixture.Move, item.Zip))),
                 "The moves of a request with no other change are applied: " + Json.Serialize(result)
             );
+            ReuseFirstNames(fixture, parent);
         }
+    }
+
+    // The Documents were moved, so their receipts on this computer have two names, and then a first name is in use again. The
+    // record that names it stays there. First a Full Rescan run gives the renamed file its name back at once, then another
+    // file gets the first name of the organized one at Commit, and its record names that file now. These Commits have no
+    // other edit. At last another operator renames a file with a recorded hash back, and this computer commits an edit.
+    private static void ReuseFirstNames(ReferenceFixture fixture, string parent)
+    {
+        ReferenceCase renamed = fixture.Cases[0],
+            organized = fixture.Cases[1];
+        string moved = organized.OwnPath,
+            added = organized.Zip.Replace("Sample_", "Sample_New_");
+        // With another time than in their receipts, the files give their records no hash.
+        foreach (ReferenceCase item in fixture.Cases.Skip(1))
+            File.SetLastWriteTimeUtc(
+                SharePath(fixture.Move, item.OwnPath),
+                new DateTime(2026, 1, 5, 0, 0, 0, DateTimeKind.Utc)
+            );
+        GiveFirstName(fixture, renamed, renamed.OwnPath, true);
+        fixture.Storage.PublishWorkspace(fixture.Id, UneditedReferenceRequest(fixture));
+        AssertReferences(fixture, "renamed back in a Full Rescan run");
+        AddSharedFile(fixture.Move, added, "new " + organized.Tag);
+        GiveFirstName(fixture, organized, added, false);
+        fixture.Storage.PublishWorkspace(fixture.Id, UneditedReferenceRequest(fixture));
+        AssertReferences(fixture, "the first name is another file's now");
+        Assert(
+            ZipHoldsPdf(SharePath(fixture.Move, organized.Zip), TaggedPdf("new " + organized.Tag))
+                && File.Exists(SharePath(fixture.Move, moved)),
+            "Both files are on the system folder."
+        );
+        fixture.Cases = fixture.Cases.Take(1).ToList();
+        KeepOwnReference(fixture, renamed, renamed.Zip, true);
+        PublishReferences(fixture);
+        AssertReferences(fixture, "recorded with its hash");
+        renamed.OwnPath = (string)Decode(RenameReference(fixture, renamed, "Again"))["renamed"];
+        PointArtifact(renamed.Own, renamed.OwnPath);
+        PublishReferences(fixture);
+        AssertReferences(fixture, "renamed with its hash");
+        OtherOperator(
+            fixture.Move,
+            parent,
+            other =>
+            {
+                GiveFirstName(fixture, renamed, renamed.OwnPath, false);
+                PublishReferences(fixture);
+            }
+        );
+        AssertReferences(fixture, "renamed back by another operator");
+        string[] warnings = Strings(PublishReferences(fixture)["completionErrors"]);
+        AssertReferences(fixture, "an edit after another operator renamed the file back");
+        Assert(warnings.Length == 0, "No file was left out: " + String.Join(" | ", warnings));
+    }
+
+    // The file at path gets the first name of the case, at once in a Full Rescan run, and the record names it.
+    private static void GiveFirstName(ReferenceFixture fixture, ReferenceCase item, string path, bool run)
+    {
+        Dictionary<string, object> answer = Decode(
+            fixture.Storage.NormalizeEvidenceFilename(fixture.Id, path, Path.GetFileName(item.Zip), run)
+        );
+        Assert(
+            (string)answer["renamed"] == item.Zip && answer.ContainsKey("queued") != run,
+            "The file gets the first name: " + Json.Serialize(answer)
+        );
+        PointArtifact(item.Own, item.Zip);
+        item.OwnPath = item.Zip;
     }
 
     private static void QueueReferenceMove(ReferenceFixture fixture, ReferenceCase item)
@@ -79,21 +147,22 @@ internal static partial class PortableStorageTests
         PointArtifact(item.Own, item.OwnPath);
     }
 
-    private static string RenameReference(ReferenceFixture fixture, ReferenceCase item)
+    private static string RenameReference(ReferenceFixture fixture, ReferenceCase item, string mark = "Moved")
     {
         return fixture.Storage.NormalizeEvidenceFilename(
             fixture.Id,
             item.Zip,
-            "Sample_" + item.Tag + "_Moved_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf.zip"
+            "Sample_" + item.Tag + "_" + mark + "_(GOV)_DoD_Cyber_Cert_02JAN2026.pdf.zip"
         );
     }
 
-    // Another file waits under the name of a recorded one. A route that is asked for the recorded file by that name would
-    // move the waiting one, and the record would follow a file that is not its own, so the route refuses and changes
-    // nothing. waiting: no record names the waiting file, which Commit leaves out. taken: another user's record does, and
-    // the refusal ends with the next Commit.
+    // Another file has the name of a recorded one in the local copy. A route that is asked for the recorded file by that
+    // name would move the other one, and the record would follow a file that is not its own, so the route refuses and
+    // changes nothing. waiting: no record names the waiting file, which Commit leaves out. taken: another user's record
+    // does, and the refusal ends with the next Commit. dropped: the file was put there by hand (DropChangedReferences), so
+    // the local evidence map does not have it.
     //
-    // The same Commits have records with a changed local file (DropChangedReferences).
+    // The same Commits have two more records with such a file, while another user's file waits for that name.
     private static void RunReferenceWaitingNames(string parent)
     {
         ReferenceFixture fixture = NewReferenceFixture(parent, "rr-names", false);
@@ -103,7 +172,8 @@ internal static partial class PortableStorageTests
             MakeReferenceRecords(fixture);
             ReferenceCase waiting = fixture.Cases[0],
                 taken = fixture.Cases[1];
-            ReferenceCase[] changed = fixture.Cases.Skip(4).ToArray();
+            ReferenceCase[] changed = fixture.Cases.Skip(3).ToArray();
+            ReferenceCase dropped = changed[0];
             Action<int, string[], ReferenceCase[]> left = DropChangedReferences(fixture, changed);
             Dictionary<string, object> stored = StoreReferencePdf(fixture, waiting, "waiting");
             fixture.Storage.SaveSystemState(fixture.Id, ReferenceRequest(fixture));
@@ -148,7 +218,9 @@ internal static partial class PortableStorageTests
                     Assert(
                         answers.All(text => text == expected)
                             && Json.Serialize(MoveLedgerMap(fixture.Storage, fixture.Id)) == map
-                            && File.Exists(LocalEvidenceFile(fixture.Storage, fixture.Id, item.Zip)),
+                            && (
+                                item == dropped || File.Exists(LocalEvidenceFile(fixture.Storage, fixture.Id, item.Zip))
+                            ),
                         "The recorded file is not taken for the one that waits ("
                             + reason
                             + "): "
@@ -158,10 +230,12 @@ internal static partial class PortableStorageTests
             };
             refused(waiting, "record");
             refused(taken, "commit");
+            refused(dropped, "record");
             string[] warnings = Strings(PublishReferences(fixture)["completionErrors"]);
             left(1, warnings, changed.Concat(new[] { waiting }).ToArray());
             AssertReferences(fixture, "after the refusals");
             refused(waiting, "record");
+            refused(dropped, "record");
             // The other user's file has its own name now, so the recorded one can be renamed.
             foreach (ReferenceCase item in fixture.Cases.Where(item => item.Other != null))
                 item.Other = new Dictionary<string, object>(WrittenReference(fixture, "user-2", item.Tag));
@@ -183,10 +257,57 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // A changed file with the recorded name is in the local copy while another user's file waits for that name. The other
-    // user's file is stored, and the changed one is left as recorded, with its warning and audit line at each Commit.
-    // taken: the record names a ZIP. loose: it names a PDF. The answer checks a Commit: its number, its warnings and the
-    // cases that must have one.
+    // An archive that gives the hash of the file in the local copy means that file, as Sync's archive of a flattened SAAR
+    // does after it compressed the PDF: it is done, and the recorded file and its record stay as they are. The first file was
+    // compressed; the second one, for a Full Rescan run, is a ZIP that was put there by hand.
+    private static void RunReferenceArchivedWaiting(string parent)
+    {
+        ReferenceFixture fixture = NewReferenceFixture(parent, "rr-archive", false);
+        using (fixture.Storage)
+        {
+            AddReferenceCases(fixture, new[] { "waiting" });
+            ReferenceCase item = fixture.Cases[0];
+            fixture.Storage.SaveSystemState(fixture.Id, ReferenceRequest(fixture));
+            string local = Path.Combine(
+                fixture.Storage.LocalWorkspacePath(fixture.Id),
+                item.Pdf.Replace('/', Path.DirectorySeparatorChar)
+            );
+            Directory.CreateDirectory(Path.GetDirectoryName(local));
+            for (int file = 0; file < 2; file++)
+            {
+                byte[] pdf = TaggedPdf("archived " + file);
+                if (file == 1)
+                    File.WriteAllBytes(local + ".zip", TimestampedEvidenceZip(Path.GetFileName(item.Pdf), pdf, 5));
+                else
+                {
+                    File.WriteAllBytes(local, pdf);
+                    fixture.Storage.CompressEvidence(fixture.Id, item.Pdf);
+                }
+                string hash = Sha256(File.ReadAllBytes(local + ".zip")),
+                    refusal = RefusalMessage(() =>
+                        fixture.Storage.ArchiveEvidence(fixture.Id, item.Zip, null, false, null, file == 1)
+                    );
+                Dictionary<string, object> answer = Decode(
+                    fixture.Storage.ArchiveEvidence(fixture.Id, item.Zip, null, false, hash, file == 1)
+                );
+                string[] warnings = Strings(PublishReferences(fixture)["completionErrors"]);
+                Assert(
+                    refusal == "InvalidDataException: " + PortableStorage.WaitingUnderRecordedName(item.Zip, false)
+                        && warnings.Length == 0
+                        && !answer.ContainsKey("queued")
+                        && ShareHoldsPdf(fixture.Move.Shared, pdf),
+                    "The file in the local copy is archived: "
+                        + String.Join(" | ", warnings.Concat(new[] { refusal, Json.Serialize(answer) }))
+                );
+                AssertReferences(fixture, "another file with the name was archived");
+            }
+        }
+    }
+
+    // A changed file with the recorded name is in the local copy, for two of the cases while another user's file waits for
+    // that name. The other user's file is stored, and the changed one is left as recorded, with its warning and audit line
+    // at each Commit. waiting, taken: the record names a ZIP. loose: it names a PDF. The answer checks a Commit: its number,
+    // its warnings and the cases that must have one.
     private static Action<int, string[], ReferenceCase[]> DropChangedReferences(
         ReferenceFixture fixture,
         ReferenceCase[] changed
@@ -204,7 +325,7 @@ internal static partial class PortableStorageTests
         {
             byte[] pdf = TaggedPdf("dropped " + item.Tag);
             string path = Path.Combine(folder, (string)item.Own["filename"]);
-            dropped[path] = item.Kind == "taken" ? TimestampedEvidenceZip(Path.GetFileName(item.Pdf), pdf, 5) : pdf;
+            dropped[path] = item.Kind != "loose" ? TimestampedEvidenceZip(Path.GetFileName(item.Pdf), pdf, 5) : pdf;
             File.WriteAllBytes(path, dropped[path]);
         }
         return (commit, warnings, left) =>

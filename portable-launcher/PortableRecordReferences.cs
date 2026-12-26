@@ -17,6 +17,10 @@ using System.Linq;
 // Else the record stays as it is. In a Commit that is sent again, such a record becomes what the first one wrote
 // (FollowWrittenRecords, PortableWrittenRecords.cs).
 //
+// A record with a hash follows a receipt also by the name the file had first, unless the file is gone from the place in
+// the receipt and the system folder has one at the record's own path (IsGoneFrom): another operator, or a Full Rescan
+// run, gave the file its name back.
+//
 // A record with a hash whose name is that of a new local ZIP with other content stops the Commit, unless another record
 // claims the ZIP by its hash, or the record's own file is still on the system folder. The ZIP then stays in the local
 // copy, and the record keeps its version with the warning for a changed file.
@@ -76,7 +80,7 @@ internal sealed partial class PortableStorage
             {
                 record.Match = record.Found.LastOrDefault(item =>
                     GivesHashOf(record, item)
-                    && !(item.Source == null && IsGoneZip(sharedRoot, record.Path, item.Relative))
+                    && !(item.Source == null && IsGoneFrom(sharedRoot, item.Relative, record.Path))
                 );
                 record.Sha256 = record.Match == null ? null : record.Match.Sha256;
             }
@@ -122,6 +126,7 @@ internal sealed partial class PortableStorage
                 renamed[record.Filename] = resolvedName;
         }
         FollowWrittenRecords(
+            sharedRoot,
             named.Where(record => !IsSha256(record.Expected)).ToArray(),
             plan,
             plan.Published ?? LastCommittedRecords(workspaceRoot),
@@ -319,16 +324,19 @@ internal sealed partial class PortableStorage
         return info.Exists && SameAsReceipt(item.Receipt, info);
     }
 
-    // True when the ZIP of the PDF at path, which this computer has a receipt for, is not on the system folder any more
-    // and the PDF is: a record of the PDF is right as it is. Also asked by FollowStoredFiles.
-    private static bool IsGoneZip(string sharedRoot, string path, string zip)
+    // True when the system folder has no file any more at stored, where this computer has a receipt for one, and has one
+    // at path, the record's own: the file was moved back, or only the PDF of a ZIP is left. The record is then right as
+    // it is. False when a path is too long to look up, or the record gives none. Also asked by IsEarlierName and
+    // FollowStoredFiles.
+    private static bool IsGoneFrom(string sharedRoot, string stored, string path)
     {
-        if (!IsPdfPath(path) || !SamePath(zip, path + ".zip"))
+        if (String.IsNullOrWhiteSpace(path) || SamePath(stored, path))
             return false;
-        string stored = RecordedPathUnder(sharedRoot, zip);
-        return stored != null
-            && !ShareFileExists(sharedRoot, stored)
-            && ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, path));
+        string storedFile = RecordedPathUnder(sharedRoot, stored);
+        if (storedFile == null || ShareFileExists(sharedRoot, storedFile))
+            return false;
+        string file = RecordedPathUnder(sharedRoot, path);
+        return file != null && ShareFileExists(sharedRoot, file);
     }
 
     // True when the system folder has the record's own file at the recorded path, and the changed local files hold another

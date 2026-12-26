@@ -40,6 +40,20 @@ test('the archive request carries the recorded hash and the Full Rescan run only
   assert.equal(dropped.get('dropFromRecords'), '1');
 });
 
+test('the archive of a flattened SAAR gives the hash of the ZIP, compressed just before or found as one', () => {
+  // Another file with a recorded name waits in the local copy after the compression, and the launcher refuses its archive
+  // without the hash (PortableRecordedNames.cs).
+  const step = evidence.slice(
+      evidence.indexOf('export async function archiveFlattenedSaars('),
+      evidence.indexOf('export async function storeComplianceReport(')
+    ),
+    compressed = step.indexOf('compressLooseEvidence('),
+    hashed = step.indexOf('sha256=isPortableRoot(root)?await hashEvidenceContainer(ref,filename,signal):undefined,'),
+    archived = step.indexOf('archiveEvidence(root,');
+  assert.ok(compressed > 0 && hashed > compressed && archived > hashed);
+  assert.match(step.slice(archived), /kind:'SAAR',filename,path,currentFilename:'',sha256,ref\}/);
+});
+
 test('every archive caller sends the recorded hash it has', () => {
   // The single route, the batch, archive-user (archiveArtifactsBatch), the queued moves' single archive
   // (commit-preparation.ts) and archive-deleted-user.

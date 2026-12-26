@@ -96,9 +96,9 @@ export function portableActionLabel(action: string) {
 }
 
 /**
- * sha256 is the recorded hash, which lets the launcher queue the archive of a committed file without reading it from
- * the system folder. fullRescanRun asks for the immediate move a Full Rescan run still makes. dropFromRecords says the
- * caller drops the file from the records (ArchiveCandidate.dropFromRecords).
+ * sha256 is the hash of the file (ArchiveCandidate.sha256), which lets the launcher queue the archive of a committed
+ * file without reading it from the system folder. fullRescanRun asks for the immediate move a Full Rescan run still
+ * makes. dropFromRecords says the caller drops the file from the records (ArchiveCandidate.dropFromRecords).
  */
 export function portableArchiveAction(
   path: string,

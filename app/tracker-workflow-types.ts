@@ -73,7 +73,10 @@ export type ArchiveCandidate = {
   retentionDisposition?: 'Archive' | 'Superseded' | undefined;
   reason?: string | undefined;
   archiveFilename?: string | undefined;
-  /** The recorded SHA-256, sent so the launcher can queue a committed file's archive without reading it. */
+  /**
+   * The recorded SHA-256, or that of the file itself, sent so the launcher can queue a committed file's archive without
+   * reading it, and knows which file is meant when another one waits in the local copy with the same name.
+   */
   sha256?: string | undefined;
   /**
    * The caller drops this file from the records and records no archive name (Clean Up's superseded archive, the

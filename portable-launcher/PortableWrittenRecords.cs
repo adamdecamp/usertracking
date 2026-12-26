@@ -24,9 +24,10 @@ internal sealed partial class PortableStorage
     // whole request equal to them, a Commit wrote this request already: it stopped, or its answer was lost. The records
     // then stay as that Commit wrote them, also when a file got another time since. Else nothing changes.
     // A record that has another path there counts only when the request gives an earlier name of the file that is at that
-    // path now (IsEarlierName). Else the request is a new one that asks for the new path, such as a queued rename or
-    // archive with no other change.
+    // path now (IsEarlierName). Else the request is a new one that asks for its own path, such as a queued rename or
+    // archive with no other change, or a rename that a Full Rescan run did at once.
     private void FollowWrittenRecords(
+        string sharedRoot,
         RecordReference[] records,
         ShareMovePlan plan,
         Lazy<Dictionary<string, object>> written,
@@ -43,7 +44,7 @@ internal sealed partial class PortableStorage
             Dictionary<string, object> other = WrittenRecord(record, users);
             if (
                 other == null
-                || !IsEarlierName(record, ReferencePath(other, record.Organization), plan)
+                || !IsEarlierName(sharedRoot, record, ReferencePath(other, record.Organization), plan)
                 || new[] { "path", "filename", "sha256" }.All(field =>
                     MapField(other, field) == MapField(record.Artifact, field)
                 )
@@ -74,14 +75,16 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // True when written is the record's own path, or a file with the record's name is there now. A name that a move of this
-    // Commit gives is never an earlier one.
-    private static bool IsEarlierName(RecordReference record, string written, ShareMovePlan plan)
+    // True when written is the record's own path, or this computer has a receipt there for a file that had the record's
+    // name first. A name that a move of this Commit gives is never an earlier one, and neither is one that the file was
+    // given back since (IsGoneFrom).
+    private static bool IsEarlierName(string sharedRoot, RecordReference record, string written, ShareMovePlan plan)
     {
         return SamePath(written, record.Path)
             || (
                 record.Found.Any(item => SamePath(item.Relative, written))
                 && !plan.Moves.Any(move => SamePath(move.Destination, record.Path))
+                && !IsGoneFrom(sharedRoot, written, record.Path)
             );
     }
 

@@ -217,7 +217,7 @@ internal sealed partial class PortableStorage
     // had: points the records that still give a file's name of then at the ZIP that Commit stored of it. The file may have
     // the bytes of the one whose move has or had that name, such as a PDF marked REWORK that is put back as it was, and the
     // record would be taken for that one's. A ZIP that another record names stays with that record, and one that is not
-    // on the system folder any more is not followed while the recorded PDF is there (IsGoneZip).
+    // on the system folder any more is not followed while a file is at the recorded path (IsGoneFrom).
     private void FollowStoredFiles(
         string systemId,
         Dictionary<string, Dictionary<string, object>> records,
@@ -243,7 +243,7 @@ internal sealed partial class PortableStorage
             if (
                 stored == null
                 || ArtifactsAt(database, MapField(stored, "destination")).Any()
-                || IsGoneZip(Root(systemId), path, MapField(stored, "destination"))
+                || IsGoneFrom(Root(systemId), MapField(stored, "destination"), path)
             )
                 continue;
             string filename = Path.GetFileName(MapField(stored, "destination"));

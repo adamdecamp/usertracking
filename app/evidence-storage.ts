@@ -1886,16 +1886,28 @@ export async function archiveFlattenedSaars(
             handle: await ref.parent.getFileHandle(compressedName)
           };
       }
-      const archived = await withStorageMutationTimeout(
-        `Permanently archiving flattened SAAR ${filename}`,
-        operationSignal =>
-          archiveEvidence(
-            root,
-            {id: `flattened-saar:${path}`, userId: '', kind: 'SAAR', filename, path, currentFilename: '', ref},
-            operationSignal
-          ),
-        signal
-      );
+      // A recorded file on the system folder can have the name of this one in the local copy. The launcher then archives
+      // only the file that the request gives the hash of.
+      const sha256 = isPortableRoot(root) ? await hashEvidenceContainer(ref, filename, signal) : undefined,
+        archived = await withStorageMutationTimeout(
+          `Permanently archiving flattened SAAR ${filename}`,
+          operationSignal =>
+            archiveEvidence(
+              root,
+              {
+                id: `flattened-saar:${path}`,
+                userId: '',
+                kind: 'SAAR',
+                filename,
+                path,
+                currentFilename: '',
+                sha256,
+                ref
+              },
+              operationSignal
+            ),
+          signal
+        );
       result.archived.push({source: original.path, archived});
       result.removedPaths.add(scanPathKey(original.path));
     } catch (error) {
