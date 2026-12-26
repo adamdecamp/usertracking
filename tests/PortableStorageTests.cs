@@ -4772,9 +4772,15 @@ internal static partial class PortableStorageTests
         }
     }
 
-    private static string PublicationCsv(string organization, string filename, string status = "Current")
+    private static string PublicationCsv(
+        string organization,
+        string filename,
+        string status = "Current",
+        string email = ""
+    )
     {
         string[] cells = Enumerable.Repeat("", 17).ToArray();
+        cells[2] = email;
         cells[3] = organization;
         cells[11] = status;
         cells[12] = filename;

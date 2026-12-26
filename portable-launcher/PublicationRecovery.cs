@@ -288,6 +288,7 @@ internal sealed partial class PortableStorage
     )
     {
         string sharedRoot = Root(systemId);
+        Lazy<Dictionary<string, object>> committed = LastCommittedRecords(workspaceRoot);
         bool changed = false;
         foreach (
             KeyValuePair<string, Dictionary<string, object>> pair in records
@@ -398,7 +399,14 @@ internal sealed partial class PortableStorage
                 warnings.Add(unread);
                 continue;
             }
-            int removedReferences = RemoveMissingDatabaseEvidence(database, item, isolatedEvidenceFilenames);
+            int keptReferences,
+                removedReferences = RemoveMissingDatabaseEvidence(
+                    database,
+                    item,
+                    isolatedEvidenceFilenames,
+                    (artifact, path) => NamesAnotherFile(sharedRoot, artifact, path, item, committed, hashCache),
+                    out keptReferences
+                );
             records.Remove(pair.Key);
             changed = true;
             string filename = Path.GetFileName(pair.Key),
@@ -416,12 +424,19 @@ internal sealed partial class PortableStorage
                         + ". "
                         + removedReferences.ToString(CultureInfo.InvariantCulture)
                         + " user-record reference(s) were isolated as Missing; unrelated publication work continued."
-                    : filename
-                        + ": a stale unreferenced publication entry was removed because no file existed at "
+                : keptReferences > 0
+                    ? filename
+                        + ": the publication entry of a waiting file was removed because the file was absent at "
                         + localRelative
-                        + " or the expected system folder location "
-                        + expectedShared
-                        + "."
+                        + ". "
+                        + keptReferences.ToString(CultureInfo.InvariantCulture)
+                        + " user-record reference(s) to that name are to another file and stay as they are."
+                : filename
+                    + ": a stale unreferenced publication entry was removed because no file existed at "
+                    + localRelative
+                    + " or the expected system folder location "
+                    + expectedShared
+                    + "."
             );
         }
         if (changed)
@@ -652,12 +667,16 @@ internal sealed partial class PortableStorage
         }
     }
 
+    // Removes the records of a waiting file that is gone. One that has its path but names another file stays (kept).
     private static int RemoveMissingDatabaseEvidence(
         Dictionary<string, object> database,
         Dictionary<string, object> item,
-        HashSet<string> isolatedEvidenceFilenames
+        HashSet<string> isolatedEvidenceFilenames,
+        Func<Dictionary<string, object>, string, bool> namesAnotherFile,
+        out int kept
     )
     {
+        kept = 0;
         var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string value in EvidenceEntryRelativePaths(item))
             AddEvidenceReferenceVariants(references, value);
@@ -703,8 +722,17 @@ internal sealed partial class PortableStorage
                             expected,
                             StringComparison.OrdinalIgnoreCase
                         );
+                if (pathMatch && !filenameHashMatch && namesAnotherFile(artifact, path))
+                {
+                    kept++;
+                    pathMatch = false;
+                }
                 if (pathMatch || filenameHashMatch)
                 {
+                    // PublicationCsvFilenames looks for the second one when the row has no e-mail address.
+                    isolatedEvidenceFilenames.Add(
+                        organization + "\0" + (MapField(user, "email") ?? "").Trim() + "\0" + filename
+                    );
                     isolatedEvidenceFilenames.Add(organization + "\0" + filename);
                     removed++;
                     continue;

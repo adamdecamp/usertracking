@@ -1874,6 +1874,7 @@ internal sealed partial class PortableStorage : IDisposable
             );
         requestEnvelope["csv"] = PublicationCsvFilenames(
             Convert.ToString(requestEnvelope["csv"], CultureInfo.InvariantCulture) ?? "",
+            requestedDatabase,
             renamedPdfs,
             isolatedEvidenceFilenames
         );
@@ -2116,6 +2117,7 @@ internal sealed partial class PortableStorage : IDisposable
             );
             requestEnvelope["csv"] = PublicationCsvFilenames(
                 Convert.ToString(requestEnvelope["csv"], CultureInfo.InvariantCulture) ?? "",
+                requestedDatabase,
                 reconciledNames,
                 isolatedEvidenceFilenames
             );
@@ -9489,8 +9491,11 @@ internal sealed partial class PortableStorage : IDisposable
         return renamed;
     }
 
+    // Two users can have a record of the same name, and only one of them was changed, so the e-mail address tells whose
+    // row it is. A row without one is changed by its filename.
     private static string PublicationCsvFilenames(
         string csv,
+        Dictionary<string, object> database,
         Dictionary<string, string> renamed,
         HashSet<string> isolatedEvidenceFilenames = null
     )
@@ -9523,17 +9528,23 @@ internal sealed partial class PortableStorage : IDisposable
             if (cells.Count > 12)
             {
                 string organization = CsvCellValue(cells[3]),
+                    email = CsvCellValue(cells[2]).Trim(),
                     filename = CsvCellValue(cells[12]),
                     replacement;
                 if (
                     isolatedEvidenceFilenames != null
-                    && isolatedEvidenceFilenames.Contains(organization + "\0" + filename)
+                    && isolatedEvidenceFilenames.Contains(
+                        organization + "\0" + (email.Length == 0 ? "" : email + "\0") + filename
+                    )
                 )
                 {
                     cells[11] = CsvCell("Missing");
                     cells[12] = CsvCell("");
                 }
-                else if (renamed.TryGetValue(filename, out replacement))
+                else if (
+                    renamed.TryGetValue(filename, out replacement)
+                    && !KeepsFilename(database, email, filename, replacement)
+                )
                     cells[12] = CsvCell(replacement);
             }
             output.Append(String.Join(",", cells));

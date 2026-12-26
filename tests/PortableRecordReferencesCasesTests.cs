@@ -7,7 +7,8 @@ using System.Text;
 // More cases of Commit's reference step, with the fixture of PortableRecordReferencesTests.cs: a queued move of a
 // Document whose record has no hash, when nothing else was edited; a file that has its first name again; the routes that
 // move a file, asked for a recorded one while another file has its name in the local copy (PortableRecordedNames.cs); and
-// a changed local file of a record while another record's file waits for the same name. All names and files are synthetic.
+// a changed local file of a record while another record's file waits for the same name; and a waiting file that is
+// deleted before a Commit stored it. All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     internal static void RunRecordReferenceCases(string parent)
@@ -15,6 +16,7 @@ internal static partial class PortableStorageTests
         RunReferenceMoves(parent);
         RunReferenceWaitingNames(parent);
         RunReferenceArchivedWaiting(parent);
+        RunReferenceWaitingGone(parent);
     }
 
     // As ReferenceRequest, with nothing edited but the Documents.
@@ -301,6 +303,64 @@ internal static partial class PortableStorageTests
                 );
                 AssertReferences(fixture, "another file with the name was archived");
             }
+        }
+    }
+
+    // A file that waits for the name of a recorded one is deleted in the local copy, as the warning of the Commit that left
+    // it out invites to. The recorded file is another one, so its record stays. waiting, waiting-loose: no record names the
+    // deleted file. unclaimed: the same, and the recorded file was changed by hand, which stopped the Commit before.
+    // taken: another user's record names the deleted file, by the hash of the PDF in it, and only that record is removed.
+    // The other record at the name is one that no Commit wrote yet; its file is on the system folder.
+    private static void RunReferenceWaitingGone(string parent)
+    {
+        ReferenceFixture fixture = NewReferenceFixture(parent, "rr-gone", false);
+        using (fixture.Storage)
+        {
+            PrepareReferenceCases(fixture, new[] { "waiting", "waiting-loose", "unclaimed", "taken" }, "");
+            ReferenceCase unclaimed = fixture.Cases[2],
+                taken = fixture.Cases[3];
+            foreach (ReferenceCase item in fixture.Cases.Take(2))
+                StoreReferencePdf(fixture, item, "waiting");
+            Dictionary<string, object> own = taken.Own;
+            taken.Own = null;
+            string[] left = Strings(PublishReferences(fixture)["completionErrors"]);
+            taken.Own = own;
+            MakeReferenceRecords(fixture);
+            taken.Other["sha256"] = Sha256(TaggedPdf("other " + taken.Tag));
+            string recorded = SharePath(fixture.Move, unclaimed.Zip);
+            byte[] bytes = File.ReadAllBytes(recorded);
+            AddSharedFile(fixture.Move, unclaimed.Zip, "changed by hand");
+            string refusal = RefusalMessage(() => PublishReferences(fixture));
+            foreach (ReferenceCase item in fixture.Cases)
+                File.Delete(LocalEvidenceFile(fixture.Storage, fixture.Id, item.Zip));
+            string[] warnings = Strings(PublishReferences(fixture)["completionErrors"]);
+            File.WriteAllBytes(recorded, bytes);
+            taken.OtherPath = null;
+            AssertReferences(fixture, "the waiting files were deleted");
+            AssertReferenceCsv(fixture, "the waiting files were deleted", "sam@example.test");
+            Assert(
+                left.Length == 2
+                    && refusal != null
+                    && warnings.Length == fixture.Cases.Count
+                    && fixture.Cases.All(item =>
+                        warnings.Count(warning =>
+                            warning.StartsWith(Path.GetFileName(item.Zip) + ": ", StringComparison.Ordinal)
+                            && warning.Contains(
+                                item == taken
+                                    ? "1 user-record reference(s) were isolated as Missing"
+                                    : "1 user-record reference(s) to that name are to another file"
+                            )
+                        ) == 1
+                    )
+                    && !MoveLedgerMap(fixture.Storage, fixture.Id).Values.Any(entry => Equals(entry["pending"], true)),
+                "Only the records of the deleted files are removed: "
+                    + String.Join(" | ", left.Concat(new[] { refusal }).Concat(warnings))
+            );
+            // Nothing waits any more, so the next Commit has no warning.
+            taken.Other = null;
+            warnings = Strings(PublishReferences(fixture)["completionErrors"]);
+            AssertReferences(fixture, "after the waiting files were deleted");
+            Assert(warnings.Length == 0, "The next Commit has no warning: " + String.Join(" | ", warnings));
         }
     }
 

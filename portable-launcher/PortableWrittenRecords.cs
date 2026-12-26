@@ -5,6 +5,8 @@ using System.Linq;
 // The records that Commit's reference step compares a request with (PortableRecordReferences.cs): a request can be sent
 // again after its Commit wrote the records and stopped, or its answer was lost. A record with no hash then becomes what
 // that Commit wrote.
+// The last committed records also tell whose file is gone when a waiting one was deleted (NamesAnotherFile), and the
+// records of a user which rows of the CSV get a new filename (KeepsFilename).
 internal sealed partial class PortableStorage
 {
     private Lazy<Dictionary<string, object>> LastCommittedRecords(string workspaceRoot)
@@ -86,6 +88,54 @@ internal sealed partial class PortableStorage
                 && !plan.Moves.Any(move => SamePath(move.Destination, record.Path))
                 && !IsGoneFrom(sharedRoot, written, record.Path)
             );
+    }
+
+    // For a record at the path of a waiting file whose local file is gone (missing: its entry). True when the record names
+    // another file: it gives another hash, and it was committed as it is, or the system folder has the recorded file at
+    // path. A hash alone does not tell: a record can give that of the PDF in a waiting ZIP, and the entry has only the
+    // hash of the ZIP.
+    private static bool NamesAnotherFile(
+        string sharedRoot,
+        Dictionary<string, object> artifact,
+        string path,
+        Dictionary<string, object> missing,
+        Lazy<Dictionary<string, object>> committed,
+        PublicationHashCache hashCache
+    )
+    {
+        string expected = MapField(artifact, "sha256");
+        if (!IsSha256(expected) || SamePath(expected, MapField(missing, "sha256")))
+            return false;
+        if (
+            committed.Value != null
+            && ArtifactsAt(committed.Value, path).Any(record => SamePath(MapField(record, "sha256"), expected))
+        )
+            return true;
+        string file = RecordedPathUnder(sharedRoot, path);
+        return file != null
+            && ShareFileExists(sharedRoot, file)
+            && MatchesExpected(file, hashCache.Container(file), expected);
+    }
+
+    // True when the user with this e-mail address has a record that still has the name, and none with the new one: the
+    // file that got the new name is another user's.
+    private static bool KeepsFilename(
+        Dictionary<string, object> database,
+        string email,
+        string filename,
+        string replacement
+    )
+    {
+        if (email.Length == 0)
+            return false;
+        string[] names = ObjectArray(database["users"])
+            .Select(ObjectDictionary)
+            .Where(user => SamePath((MapField(user, "email") ?? "").Trim(), email))
+            .SelectMany(user => ObjectArray(user["artifacts"]).Select(ObjectDictionary))
+            .Select(artifact => MapField(artifact, "filename"))
+            .ToArray();
+        return names.Contains(filename, StringComparer.OrdinalIgnoreCase)
+            && !names.Contains(replacement, StringComparer.OrdinalIgnoreCase);
     }
 
     // The record of the same user and kind, at the same place among them, in the written records, else null.

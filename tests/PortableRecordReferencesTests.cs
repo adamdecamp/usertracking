@@ -152,7 +152,59 @@ internal static partial class PortableStorageTests
         other["artifacts"] = records(item => item.Other);
         database["users"] = fixture.OtherFirst ? new object[] { other, own } : new object[] { own, other };
         return Encoding.UTF8.GetBytes(
-            Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", "references" } })
+            Json.Serialize(
+                new Dictionary<string, object>
+                {
+                    { "database", database },
+                    { "csv", String.Join("\n", ReferenceCsvRows((object[])database["users"])) },
+                }
+            )
+        );
+    }
+
+    // A row for each record, with the e-mail address of its user.
+    private static string[] ReferenceCsvRows(object[] users)
+    {
+        return users
+            .Cast<Dictionary<string, object>>()
+            .SelectMany(user =>
+                ((object[])user["artifacts"])
+                    .Cast<Dictionary<string, object>>()
+                    .Select(record =>
+                        PublicationCsv("GOV", (string)record["filename"], "Current", (string)user["email"])
+                    )
+            )
+            .ToArray();
+    }
+
+    // The CSV backup has the rows of the records that were written, and a Missing row for each user in missing, whose
+    // record was removed.
+    private static void AssertReferenceCsv(ReferenceFixture fixture, string when, params string[] missing)
+    {
+        fixture.Storage.FinalizeMappedBackups();
+        string[] rows = File.ReadAllText(
+                    Path.Combine(
+                        fixture.Move.Shared,
+                        "System",
+                        "backup",
+                        "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv"
+                    )
+                )
+                .Split('\n')
+                .OrderBy(row => row, StringComparer.Ordinal)
+                .ToArray(),
+            expected = ReferenceCsvRows((object[])Decode(fixture.Storage.ReadManifest(fixture.Id))["users"])
+                .Concat(missing.Select(email => PublicationCsv("GOV", "", "Missing", email)))
+                .OrderBy(row => row, StringComparer.Ordinal)
+                .ToArray();
+        Assert(
+            rows.SequenceEqual(expected),
+            "The CSV backup has the names in the records ("
+                + when
+                + "): "
+                + String.Join(" | ", rows.Except(expected))
+                + " instead of "
+                + String.Join(" | ", expected.Except(rows))
         );
     }
 
@@ -365,6 +417,7 @@ internal static partial class PortableStorageTests
             string[] warnings = Strings(PublishReferences(fixture)["completionErrors"]);
             Assert(warnings.Length == 0, "No file was left out: " + String.Join(" | ", warnings));
             AssertReferences(fixture, "first Commit");
+            AssertReferenceCsv(fixture, "first Commit");
             foreach (ReferenceCase item in fixture.Cases)
             {
                 item.Own = new Dictionary<string, object>(WrittenReference(fixture, "user-1", item.Tag));
@@ -373,6 +426,7 @@ internal static partial class PortableStorageTests
             }
             PublishReferences(fixture);
             AssertReferences(fixture, "second Commit");
+            AssertReferenceCsv(fixture, "second Commit");
         }
     }
 
