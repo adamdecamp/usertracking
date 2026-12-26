@@ -15,7 +15,7 @@ using System.Linq;
 //   while the file has the size and time of the receipt;
 // - never the ZIP while the system folder has a loose PDF at the record's own path.
 // Else the record stays as it is. In a Commit that is sent again, such a record becomes what the first one wrote
-// (FollowWrittenRecords).
+// (FollowWrittenRecords, PortableWrittenRecords.cs).
 //
 // A record with a hash whose name is that of a new local ZIP with other content stops the Commit, unless another record
 // claims the ZIP by its hash, or the record's own file is still on the system folder. The ZIP then stays in the local
@@ -123,6 +123,7 @@ internal sealed partial class PortableStorage
         }
         FollowWrittenRecords(
             named.Where(record => !IsSha256(record.Expected)).ToArray(),
+            plan,
             plan.Published ?? LastCommittedRecords(workspaceRoot),
             database,
             renamed
@@ -190,7 +191,21 @@ internal sealed partial class PortableStorage
         return byPath;
     }
 
-    // Every Document record with its path, or the one in its document-type folder when it has none.
+    // The record's path, or the one in its document-type folder when it has none.
+    private static string ReferencePath(Dictionary<string, object> artifact, string organization)
+    {
+        string path = (MapField(artifact, "path") ?? "").Replace('\\', '/');
+        if (!String.IsNullOrWhiteSpace(path))
+            return path;
+        return Path.Combine(
+                "Organizations",
+                ValidOrganizationName(organization),
+                OrganizationArtifactStorageFolder(ArtifactStorageFolder(MapField(artifact, "kind")), organization),
+                MapField(artifact, "filename")
+            )
+            .Replace(Path.DirectorySeparatorChar, '/');
+    }
+
     private static List<RecordReference> RecordReferences(
         Dictionary<string, object> database,
         Dictionary<string, List<PublicationEvidence>> byPath
@@ -205,15 +220,7 @@ internal sealed partial class PortableStorage
                 string organization = Convert.ToString(user["organization"], CultureInfo.InvariantCulture),
                     kind = Convert.ToString(artifact["kind"], CultureInfo.InvariantCulture),
                     filename = Convert.ToString(artifact["filename"], CultureInfo.InvariantCulture),
-                    path = (MapField(artifact, "path") ?? "").Replace('\\', '/');
-                if (String.IsNullOrWhiteSpace(path))
-                    path = Path.Combine(
-                            "Organizations",
-                            ValidOrganizationName(organization),
-                            OrganizationArtifactStorageFolder(ArtifactStorageFolder(kind), organization),
-                            filename
-                        )
-                        .Replace(Path.DirectorySeparatorChar, '/');
+                    path = ReferencePath(artifact, organization);
                 int position;
                 kinds.TryGetValue(kind, out position);
                 kinds[kind] = position + 1;
@@ -322,88 +329,6 @@ internal sealed partial class PortableStorage
         return stored != null
             && !ShareFileExists(sharedRoot, stored)
             && ShareFileExists(sharedRoot, SafeRelativePath(sharedRoot, path));
-    }
-
-    private Lazy<Dictionary<string, object>> LastCommittedRecords(string workspaceRoot)
-    {
-        return new Lazy<Dictionary<string, object>>(() =>
-        {
-            string committedHash;
-            Dictionary<string, object> committed;
-            return TryReadLocalWorkspaceBaseDatabase(workspaceRoot, out committed, out committedHash)
-                ? committed
-                : null;
-        });
-    }
-
-    // records: those with no hash that a file was found for. written: the records in the system folder when they changed
-    // since the local copy's starting point, else the last committed ones. When each such record as it is there makes the
-    // whole request equal to them, a Commit wrote this request already: it stopped, or its answer was lost. The records
-    // then stay as that Commit wrote them, also when a file has moved, or got another time, since. Else nothing changes.
-    private void FollowWrittenRecords(
-        RecordReference[] records,
-        Lazy<Dictionary<string, object>> written,
-        Dictionary<string, object> database,
-        Dictionary<string, string> renamed
-    )
-    {
-        if (records.Length == 0 || written.Value == null)
-            return;
-        Dictionary<string, Dictionary<string, object>> users = UsersById(written.Value);
-        var before = new Dictionary<RecordReference, Dictionary<string, object>>();
-        foreach (RecordReference record in records)
-        {
-            Dictionary<string, object> other = WrittenRecord(record, users);
-            if (
-                other == null
-                || new[] { "path", "filename", "sha256" }.All(field =>
-                    MapField(other, field) == MapField(record.Artifact, field)
-                )
-            )
-                continue;
-            before.Add(record, new Dictionary<string, object>(record.Artifact));
-            foreach (string field in new[] { "filename", "path", "sha256" })
-                if (MapField(other, field) == null)
-                    record.Artifact.Remove(field);
-                else
-                    record.Artifact[field] = other[field];
-        }
-        if (before.Count == 0)
-            return;
-        bool same = StateHash(database) == StateHash(written.Value);
-        foreach (KeyValuePair<RecordReference, Dictionary<string, object>> pair in before)
-        {
-            Dictionary<string, object> artifact = pair.Key.Artifact;
-            string filename = MapField(artifact, "filename");
-            if (!same)
-            {
-                artifact.Clear();
-                foreach (KeyValuePair<string, object> field in pair.Value)
-                    artifact.Add(field.Key, field.Value);
-            }
-            else if (!String.Equals(pair.Key.Filename, filename, StringComparison.Ordinal))
-                renamed[pair.Key.Filename] = filename;
-        }
-    }
-
-    // The record of the same user and kind, at the same place among them, in the written records, else null.
-    private static Dictionary<string, object> WrittenRecord(
-        RecordReference record,
-        Dictionary<string, Dictionary<string, object>> users
-    )
-    {
-        Dictionary<string, object> user;
-        return !users.TryGetValue(record.UserId, out user)
-            ? null
-            : ObjectArray(user["artifacts"])
-                .Select(ObjectDictionary)
-                .Where(artifact => MapField(artifact, "kind") == MapField(record.Artifact, "kind"))
-                .ElementAtOrDefault(record.Position);
-    }
-
-    private static Dictionary<string, Dictionary<string, object>> UsersById(Dictionary<string, object> database)
-    {
-        return ObjectArray(database["users"]).Select(ObjectDictionary).ToDictionary(user => MapField(user, "id"));
     }
 
     // True when the system folder has the record's own file at the recorded path, and the changed local files hold another

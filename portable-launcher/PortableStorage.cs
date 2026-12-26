@@ -4718,6 +4718,7 @@ internal sealed partial class PortableStorage : IDisposable
             string normalized = Relative(root, source);
             if (IsLocalWorkspaceRoot(systemId, root))
             {
+                RefuseWaitingUnderRecordedName(systemId, relative, source, sha256);
                 string currentDestination = LocalPublicEvidencePath(systemId, source);
                 if (
                     IsArchiveEvidencePath(currentDestination)
@@ -5980,6 +5981,8 @@ internal sealed partial class PortableStorage : IDisposable
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
             RecoverTransactions(root);
+            if (IsLocalWorkspaceRoot(systemId, root))
+                RefuseWaitingUnderRecordedName(systemId, relative, source);
             string normalized = Relative(root, source),
                 safeFolder = SafePart(folder, 60);
             if (
@@ -6106,6 +6109,8 @@ internal sealed partial class PortableStorage : IDisposable
             string root,
                 source = ResolveEvidencePath(systemId, relative, out root);
             RecoverTransactions(root);
+            if (IsLocalWorkspaceRoot(systemId, root))
+                RefuseWaitingUnderRecordedName(systemId, relative, source);
             string normalized = Relative(root, source);
             if (ContainsManagedStorageDirectory(normalized) && !IsOrganizationReworkEvidencePath(normalized))
                 throw new InvalidDataException("Only active evidence or REWORK-marked evidence can be normalized.");
@@ -6243,6 +6248,8 @@ internal sealed partial class PortableStorage : IDisposable
                 return json.Serialize(new Dictionary<string, object> { { "path", relative }, { "missing", true } });
             }
             RecoverTransactions(root);
+            if (IsLocalWorkspaceRoot(systemId, root))
+                RefuseWaitingUnderRecordedName(systemId, relative, source, expectedSha256);
             string normalized = Relative(root, source);
             if (!File.Exists(source))
                 throw new FileNotFoundException("The selected evidence file no longer exists.");

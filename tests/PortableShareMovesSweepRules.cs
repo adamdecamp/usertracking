@@ -43,13 +43,13 @@ internal static partial class PortableStorageTests
         return (Dictionary<string, object>)((object[])SweepUser(database, id)["artifacts"]).Single();
     }
 
-    // sha256 null: the record gives no hash.
+    // sha256 null: the record gives no hash. It is the last field, where Commit adds one.
     private static void SweepRecord(Dictionary<string, object> database, string id, string path, string sha256)
     {
         var artifact = new Dictionary<string, object> { { "kind", "DoD Cyber Cert" } };
+        PointArtifact(artifact, path);
         if (sha256 != null)
             artifact["sha256"] = sha256;
-        PointArtifact(artifact, path);
         SweepUser(database, id)["artifacts"] = new object[] { artifact };
     }
 
@@ -96,7 +96,13 @@ internal static partial class PortableStorageTests
             return true;
         if (failure != null)
             throw run.Broken("I4", "the records cannot be read: " + failure);
-        return Equals(SweepUser(Decode(text), "Note")["middle"], SweepUser(run.Page, "Note")["middle"]);
+        Dictionary<string, object> database = Decode(text);
+        return Equals(SweepUser(database, "Note")["middle"], SweepUser(run.Page, "Note")["middle"])
+            // With no other change (SweepScenario.NoHash) the new name tells.
+            && (
+                !run.Case.Scenario.NoHash
+                || SweepSame((string)SweepArtifact(database, run.Main.Name)["path"], run.Main.Target)
+            );
     }
 
     // path: the file's name; a PDF is its own.

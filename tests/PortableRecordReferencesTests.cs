@@ -211,6 +211,7 @@ internal static partial class PortableStorageTests
 
     // What the cases have before the Commit that is tested, with two Commits for them all. waiting, waiting-loose and
     // unclaimed (not in ReferenceKinds) are taken and loose with another waiting file, or with one that has no record.
+    // rename, organize and archive are for RunReferenceMoves.
     private static void PrepareReferenceCases(ReferenceFixture fixture, string[] kinds, params string[] suffixes)
     {
         fixture.Cases = suffixes.SelectMany(suffix => kinds.Select(kind => NewReferenceCase(kind, suffix))).ToList();
@@ -221,7 +222,7 @@ internal static partial class PortableStorageTests
                 Directory.CreateDirectory(Path.GetDirectoryName(SharePath(fixture.Move, item.Pdf)));
                 File.WriteAllBytes(SharePath(fixture.Move, item.Pdf), TaggedPdf("own " + item.Tag));
             }
-            else if (!item.Is("moved", "kept", "kept-pdf", "replaced", "touched"))
+            else if (!item.Is("moved", "kept", "kept-pdf", "replaced", "touched", "rename", "organize", "archive"))
                 AddSharedFile(fixture.Move, item.Zip, "own " + item.Tag);
             if (item.Is("taken", "gone", "waiting", "unclaimed"))
                 KeepOwnReference(fixture, item, item.Zip, true);
@@ -347,12 +348,10 @@ internal static partial class PortableStorageTests
     internal static void RunRecordReferences(string parent)
     {
         RunReferenceKinds(parent, ReferenceKinds, false);
-        RunReferenceKinds(parent, new[] { "taken", "taken-before", "moved", "loose", "gone" }, true);
-        RunReferenceStops(parent, ReferenceStopKinds, ReferenceStops, false);
+        RunReferenceKinds(parent, new[] { "taken", "taken-before", "moved", "loose" }, true);
+        RunReferenceStops(parent, ReferenceStopKinds.Concat(new[] { "kept" }).ToArray(), ReferenceStops, false);
         RunReferenceStops(parent, ReferenceStopKinds, ReferenceStops.Take(1).ToArray(), true);
-        RunReferenceTouchedAfterStop(parent);
-        RunReferenceWaitingZip(parent, false);
-        RunReferenceWaitingZip(parent, true);
+        RunReferenceWaitingZip(parent);
         RunReferenceUnclaimedZip(parent);
         RunReferenceStep(parent);
     }
@@ -378,7 +377,9 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // The Commit stops once at each of the stop points and is sent again, by the page or by the background job.
+    // The Commit stops once at each of the stop points and is sent again, by the page or by the background job. Before the
+    // page sends it again, the files of kept and kept-pdf get another time. Their records follow the ones that were written
+    // with a hash, so the Commit is finished instead of refused as changed.
     private static void RunReferenceStops(string parent, string[] kinds, string[] stops, bool job)
     {
         ReferenceFixture fixture = NewReferenceFixture(parent, "rr-stop" + (job ? "-job" : ""), true);
@@ -407,8 +408,19 @@ internal static partial class PortableStorageTests
                             : RefusalMessage(() => fixture.Storage.PublishWorkspace(fixture.Id, request))
                                 + " then "
                                 + (
-                                    RefusalMessage(() => fixture.Storage.PublishWorkspace(fixture.Id, request))
-                                    ?? "Completed"
+                                    RefusalMessage(() =>
+                                    {
+                                        foreach (
+                                            ReferenceCase item in fixture.Cases.Where(item =>
+                                                item.Is("kept", "kept-pdf")
+                                            )
+                                        )
+                                            File.SetLastWriteTimeUtc(
+                                                SharePath(fixture.Move, item.Zip),
+                                                new DateTime(2026, 1, 5, 0, 0, 0, DateTimeKind.Utc)
+                                            );
+                                        fixture.Storage.PublishWorkspace(fixture.Id, request);
+                                    }) ?? "Completed"
                                 )
                 );
                 Assert(
@@ -461,81 +473,59 @@ internal static partial class PortableStorageTests
         return outcomes;
     }
 
-    // The Commit wrote the records with a hash and stopped, and the file got another time before the same request is sent
-    // again. The record follows the one that was written, so the Commit is finished instead of refused as changed.
-    private static void RunReferenceTouchedAfterStop(string parent)
-    {
-        ReferenceFixture fixture = NewReferenceFixture(parent, "rr-touch", false);
-        using (fixture.Storage)
-        {
-            AddReferenceCases(fixture, new[] { "kept", "kept-pdf" });
-            byte[] request = ReferenceRequest(fixture);
-            PortableStorage.FailAfterStageForTests = "publication-manifest-committed";
-            string stopped = RefusalMessage(() => fixture.Storage.PublishWorkspace(fixture.Id, request));
-            foreach (ReferenceCase item in fixture.Cases)
-                File.SetLastWriteTimeUtc(
-                    SharePath(fixture.Move, item.Zip),
-                    new DateTime(2026, 1, 5, 0, 0, 0, DateTimeKind.Utc)
-                );
-            string again = RefusalMessage(() => fixture.Storage.PublishWorkspace(fixture.Id, request));
-            Assert(stopped != null && again == null, "The Commit is finished: " + stopped + " | " + again);
-            AssertReferences(fixture, "sent again after the file got another time");
-        }
-    }
-
     // A PDF with a recorded name and other content is dropped in the organization folder, and only the ZIP step of its
     // Sync row is applied. The recorded file is on the system folder, so the ZIP waits in the local copy, the record keeps
-    // its version, and everything else is committed, with the warning each time. loose: the record names a PDF, and the
-    // ZIP is one that was stored for a user who was not saved.
-    private static void RunReferenceWaitingZip(string parent, bool loose)
+    // its version, and everything else is committed, with the warning each time. waiting-loose: the record names a PDF, and
+    // the ZIP is one that was stored for a user who was not saved.
+    private static void RunReferenceWaitingZip(string parent)
     {
-        ReferenceFixture fixture = NewReferenceFixture(parent, "rr-wait" + (loose ? "-pdf" : ""), false);
+        ReferenceFixture fixture = NewReferenceFixture(parent, "rr-wait", false);
         using (fixture.Storage)
         {
-            AddReferenceCases(fixture, new[] { loose ? "waiting-loose" : "waiting", "taken" });
+            AddReferenceCases(fixture, new[] { "waiting", "waiting-loose", "taken" });
             ReferenceCase waiting = fixture.Cases[0];
+            ReferenceCase[] left = fixture.Cases.Take(2).ToArray();
             string filename = Path.GetFileName(waiting.Pdf);
-            byte[] pdf = TaggedPdf("waiting " + waiting.Tag);
-            if (loose)
-                StoreReferencePdf(fixture, waiting, "waiting");
-            else
-            {
-                File.WriteAllBytes(
-                    Path.Combine(fixture.Storage.LocalWorkspacePath(fixture.Id), "Organizations", "GOV", filename),
-                    pdf
-                );
-                fixture.Storage.OrganizeEvidence(fixture.Id, "Organizations/GOV/" + filename, "DoD Cyber Cert");
-                fixture.Storage.CompressEvidence(fixture.Id, waiting.Pdf);
-            }
-            string warning = PortableStorage.ChangedRecordedEvidenceWarning("GOV", (string)waiting.Own["filename"]),
-                local = LocalEvidenceFile(fixture.Storage, fixture.Id, waiting.Zip),
+            File.WriteAllBytes(
+                Path.Combine(fixture.Storage.LocalWorkspacePath(fixture.Id), "Organizations", "GOV", filename),
+                TaggedPdf("waiting " + waiting.Tag)
+            );
+            fixture.Storage.OrganizeEvidence(fixture.Id, "Organizations/GOV/" + filename, "DoD Cyber Cert");
+            fixture.Storage.CompressEvidence(fixture.Id, waiting.Pdf);
+            StoreReferencePdf(fixture, left[1], "waiting");
+            string local = LocalEvidenceFile(fixture.Storage, fixture.Id, waiting.Zip),
                 recorded = SharePath(fixture.Move, waiting.OwnPath);
             byte[] bytes = File.ReadAllBytes(recorded);
             for (int commit = 1; commit <= 2; commit++)
             {
-                Dictionary<string, object> result = PublishReferences(fixture),
-                    entry = MoveLedgerMap(fixture.Storage, fixture.Id)[waiting.Zip];
-                string[] warnings = Strings(result["completionErrors"]);
+                Dictionary<string, object> result = PublishReferences(fixture);
+                Dictionary<string, Dictionary<string, object>> map = MoveLedgerMap(fixture.Storage, fixture.Id);
+                string[] warnings = Strings(result["completionErrors"]),
+                    audit = AuditActions(fixture.Move);
                 Assert(
-                    warnings.Length == 1
-                        && warnings[0] == warning
+                    warnings.Length == left.Length
                         && Convert.ToInt32(result["publishedFiles"]) == (commit == 1 ? 1 : 0)
-                        && Equals(entry["pending"], true)
-                        && ZipHoldsPdf(local, pdf)
-                        && !ShareHoldsPdf(fixture.Move.Shared, pdf)
-                        && AuditActions(fixture.Move)
-                            .Count(action =>
+                        && left.All(item =>
+                            warnings.Contains(
+                                PortableStorage.ChangedRecordedEvidenceWarning("GOV", (string)item.Own["filename"])
+                            )
+                            && Equals(map[item.Zip]["pending"], true)
+                            && ZipHoldsPdf(
+                                LocalEvidenceFile(fixture.Storage, fixture.Id, item.Zip),
+                                TaggedPdf("waiting " + item.Tag)
+                            )
+                            && !ShareHoldsPdf(fixture.Move.Shared, TaggedPdf("waiting " + item.Tag))
+                            && audit.Count(action =>
                                 action.StartsWith(
-                                    "COMMIT EVIDENCE LEFT AS RECORDED: " + waiting.Own["filename"] + " (GOV)",
+                                    "COMMIT EVIDENCE LEFT AS RECORDED: " + item.Own["filename"] + " (GOV)",
                                     StringComparison.Ordinal
                                 )
-                            ) == commit,
-                    "The waiting ZIP is left out of Commit " + commit + ": " + String.Join(" | ", warnings)
+                            ) == commit
+                        ),
+                    "The waiting ZIPs are left out of Commit " + commit + ": " + String.Join(" | ", warnings)
                 );
-                AssertReferences(fixture, "a waiting ZIP with other content, Commit " + commit);
+                AssertReferences(fixture, "waiting ZIPs with other content, Commit " + commit);
             }
-            if (loose)
-                return;
             // The next Commit writes its records and stops, and the recorded file is changed by hand before the request is
             // sent again. The stopped Commit left the ZIP out, so this one does too.
             byte[] request = ReferenceRequest(fixture);
@@ -548,11 +538,12 @@ internal static partial class PortableStorageTests
                 stopped != null && again == null,
                 "The Commit that left the ZIP out is finished: " + stopped + " | " + again
             );
-            // The ZIP is recorded for the other user: it is published, and nothing is left to warn about.
+            // The ZIP is recorded for the other user: it is published, and the warning about it ends.
             waiting.OtherHash = Sha256(File.ReadAllBytes(local));
             waiting.Other = ReferenceRecord(waiting.Zip, waiting.OtherHash);
-            waiting.OtherPath = ConflictPath(waiting.Zip, pdf);
-            PublishReferences(fixture);
+            waiting.OtherPath = ConflictPath(waiting.Zip, TaggedPdf("waiting " + waiting.Tag));
+            string[] rest = Strings(PublishReferences(fixture)["completionErrors"]);
+            Assert(rest.Length == 1, "Only the other ZIP is left out: " + String.Join(" | ", rest));
             AssertReferences(fixture, "the ZIP recorded for another user");
         }
     }
@@ -641,6 +632,28 @@ internal static partial class PortableStorageTests
                 check("A loose PDF is at the record's path", pdf, null, null, zip, zip, false);
                 check("A loose PDF beside the ZIP that the record names", zip, null, null, zip, zip, true);
                 File.Delete(loose);
+                // The recorded file, a ZIP that holds the PDF whose hash the record gives, is in place, and so does the
+                // waiting one: it is not another Document's, so the Commit stops.
+                string inside = Sha256(TaggedPdf("inside"));
+                File.WriteAllBytes(loose + ".zip", TimestampedEvidenceZip(name, TaggedPdf("inside"), 5));
+                Dictionary<string, object> named = ReferenceRecord(zip, inside);
+                Exception stop = null;
+                try
+                {
+                    ReconcileReferences(storage, shared, named, null, otherFirst, zip, conflict, hash);
+                }
+                catch (TargetInvocationException error)
+                {
+                    stop = error.InnerException;
+                }
+                Assert(
+                    stop is InvalidDataException
+                        && stop.Message == "A recorded local ZIP changed before Commit: " + name + ".zip"
+                        && (string)named["path"] == zip
+                        && HashOf(named) == inside,
+                    "A waiting ZIP that holds the recorded PDF stops the Commit: " + stop
+                );
+                File.Delete(loose + ".zip");
             }
     }
 
@@ -697,7 +710,7 @@ internal static partial class PortableStorageTests
                     staged,
                     Activator.CreateInstance(nested("ShareMovePlan"), true),
                     new Dictionary<string, string>(),
-                    null,
+                    Activator.CreateInstance(nested("PublicationHashCache"), true),
                     Activator.CreateInstance(nested("ChangedEvidenceSkips"), true),
                 }
             );

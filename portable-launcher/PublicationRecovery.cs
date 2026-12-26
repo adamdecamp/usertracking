@@ -796,7 +796,8 @@ internal sealed partial class PortableStorage
     // What FindLocalPublicationSource saw for one recorded artifact. Path is the
     // verified same-named file, or, as before, the only same-named file (the caller
     // still checks it against the record). SameNamedFilesDiffer is true when the
-    // record has a SHA-256, same-named files exist, and none of them matches it.
+    // record has a SHA-256, same-named files exist, and none of them matches it. Unmatched
+    // has the files that do not match a recorded PDF, or, when there are several, a recorded ZIP.
     private sealed class LocalPublicationSource
     {
         public string Path;
@@ -858,6 +859,12 @@ internal sealed partial class PortableStorage
         }
         if (IsSha256(expectedHash))
         {
+            // For the warning, should the record be left as recorded: another record's file can be among them
+            // (ForgetClaimedFile).
+            if (filename.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                result.Unmatched.AddRange(
+                    candidates.Where(candidate => !LocalPublicationCandidateMatches(candidate, expectedHash))
+                );
             string[] verified = candidates
                 .Where(candidate =>
                     String.Equals(
