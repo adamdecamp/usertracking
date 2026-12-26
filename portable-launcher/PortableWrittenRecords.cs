@@ -93,7 +93,8 @@ internal sealed partial class PortableStorage
     // For a record at the path of a waiting file whose local file is gone (missing: its entry). True when the record names
     // another file: it gives another hash, and it was committed as it is, or the system folder has the recorded file at
     // path. A hash alone does not tell: a record can give that of the PDF in a waiting ZIP, and the entry has only the
-    // hash of the ZIP.
+    // hash of the ZIP. A record with no hash never means a waiting file while the system folder has one with its name
+    // (LocalFileOfRecordWithoutHash).
     private static bool NamesAnotherFile(
         string sharedRoot,
         Dictionary<string, object> artifact,
@@ -104,7 +105,9 @@ internal sealed partial class PortableStorage
     )
     {
         string expected = MapField(artifact, "sha256");
-        if (!IsSha256(expected) || SamePath(expected, MapField(missing, "sha256")))
+        if (!IsSha256(expected))
+            return NamesWithZip(WithoutZip(path)).Any(name => HasFileAt(sharedRoot, name));
+        if (SamePath(expected, MapField(missing, "sha256")))
             return false;
         if (
             committed.Value != null

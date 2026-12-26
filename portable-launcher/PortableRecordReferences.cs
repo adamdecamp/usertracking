@@ -26,7 +26,8 @@ using System.Linq;
 // copy, and the record keeps its version with the warning for a changed file.
 //
 // A local file that Commit prepared for a record has given it the file's hash before this step
-// (PrepareLocalPublicationEvidence). For a record with no hash that still goes by the name.
+// (PrepareLocalPublicationEvidence). For a record with no hash that is only the record's own new file
+// (PortableRecordLocalFiles.cs).
 internal sealed partial class PortableStorage
 {
     private sealed class RecordReference

@@ -192,14 +192,20 @@ internal sealed partial class PortableStorage
     }
 
     // True when a file named like a recorded artifact sits where Commit would look for it,
-    // so the evidence fast path must not skip the full check. Root and Incoming are matched
-    // on every recorded name. Document-type folders are matched only on recorded .pdf names
-    // that have a SHA-256: those are the files Commit can judge as matching or changed, and
-    // leaving .pdf.zip names out keeps the fast path for already published local ZIPs.
+    // so the evidence fast path must not skip the full check. For a record with a SHA-256,
+    // root and Incoming are matched on every recorded name, and document-type folders only
+    // on recorded .pdf names: those are the files Commit can judge as matching or changed,
+    // and leaving .pdf.zip names out keeps the fast path for already published local ZIPs.
+    // A recorded .pdf name also stands for the ZIP beside it, which a stopped Commit made.
+    // For a record without a SHA-256, Commit takes no file from another folder
+    // (LocalFileOfRecordWithoutHash), so root and Incoming are matched on the recorded
+    // place only, unless its ZIP has a name too long for the local copy: a file with that
+    // name is then compared with the recorded one.
     private static bool HasUnindexedAssociatedLocalEvidence(string workspaceRoot, Dictionary<string, object> database)
     {
         var filenames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var hashedPdfFilenames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var places = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (object userValue in ObjectArray(database["users"]))
         {
             Dictionary<string, object> user = ObjectDictionary(userValue);
@@ -207,23 +213,29 @@ internal sealed partial class PortableStorage
             {
                 Dictionary<string, object> artifact = ObjectDictionary(artifactValue);
                 string filename = Convert.ToString(artifact["filename"], CultureInfo.InvariantCulture);
-                if (!String.IsNullOrWhiteSpace(filename))
+                if (String.IsNullOrWhiteSpace(filename))
+                    continue;
+                bool hashed = IsSha256(MapField(artifact, "sha256"));
+                string recorded = (MapField(artifact, "path") ?? "").Replace('\\', '/');
+                if (!hashed && recorded.Length > 0 && PathOver(workspaceRoot, ZipPathOf(recorded)) <= 0)
                 {
-                    filenames.Add(filename);
-                    if (filename.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
-                    {
-                        filenames.Add(filename + ".zip");
-                        object sha256;
-                        if (
-                            artifact.TryGetValue("sha256", out sha256)
-                            && IsSha256(Convert.ToString(sha256, CultureInfo.InvariantCulture))
-                        )
-                            hashedPdfFilenames.Add(filename);
-                    }
+                    places.UnionWith(
+                        RecordedPlaces(recorded).Select(place => place.Replace('/', Path.DirectorySeparatorChar))
+                    );
+                    continue;
                 }
+                string[] matching = NamesWithZip(filename);
+                filenames.UnionWith(matching);
+                if (hashed && matching.Length > 1)
+                    hashedPdfFilenames.UnionWith(matching);
             }
         }
-        if (filenames.Count == 0)
+        Func<DirectoryScanEntry, bool> matches = entry =>
+            !entry.IsDirectory
+            && (
+                filenames.Contains(Path.GetFileName(entry.Path)) || places.Contains(Relative(workspaceRoot, entry.Path))
+            );
+        if (filenames.Count + places.Count == 0)
             return false;
         string organizations = Path.Combine(workspaceRoot, "Organizations");
         if (!Directory.Exists(organizations))
@@ -236,7 +248,7 @@ internal sealed partial class PortableStorage
             string organizationDirectory = organizationEntry.Path;
             DirectoryScanEntry[] organizationEntries = EnumerateDirectoryEntries(workspaceRoot, organizationDirectory);
             foreach (DirectoryScanEntry entry in organizationEntries)
-                if (!entry.IsDirectory && filenames.Contains(Path.GetFileName(entry.Path)))
+                if (matches(entry))
                     return true;
             string organization = Path.GetFileName(organizationDirectory),
                 incoming = Path.Combine(organizationDirectory, organization + " Incoming");
@@ -244,7 +256,7 @@ internal sealed partial class PortableStorage
             {
                 EnsureReparseSafePath(workspaceRoot, incoming);
                 foreach (DirectoryScanEntry entry in EnumerateDirectoryEntries(workspaceRoot, incoming))
-                    if (!entry.IsDirectory && filenames.Contains(Path.GetFileName(entry.Path)))
+                    if (matches(entry))
                         return true;
             }
             if (hashedPdfFilenames.Count == 0)
@@ -1049,6 +1061,10 @@ internal sealed partial class PortableStorage
 
         // The changed local files that each warning is about.
         public readonly Dictionary<string, HashSet<string>> Files = new Dictionary<string, HashSet<string>>();
+
+        // Full paths of local files at the recorded place of a record with no hash that are not taken for its file
+        // (LeaveLocalFile). They stay local and unpublished; the ones with a warning are in Sources too.
+        public readonly HashSet<string> PassedOver = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // Recorded paths of Documents that need no work although a local copy is here (StaysAsRecorded).
         public readonly HashSet<string> Kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

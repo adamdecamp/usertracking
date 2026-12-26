@@ -245,6 +245,7 @@ internal sealed partial class PortableStorage
                 string hash = MapField(artifact, "sha256");
                 if (
                     !OwnArtifact(artifact, identity)
+                    || !MayGetHash(database, artifact, name.To)
                     || SamePath(hash, name.Sha256)
                     || (hash != null && SamePath(hash, name.PdfSha256))
                 )
