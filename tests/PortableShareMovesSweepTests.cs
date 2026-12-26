@@ -23,8 +23,9 @@ using System.Text.RegularExpressions;
 // relabel-user, restore-saar, relabel-matched, relabel-collision and archive-relabel are relabels; organize-sync,
 // organize-normalize and organize-relabel are organizes; rename-sync, relabel-rename and rename-archive are renames;
 // archive-unarchive and unarchive-relabel unarchive the archived file (PortableShareMovesSweepUnarchiveTests.cs);
-// rework-pdf, rework-chain, rework-unsaved, rework-fixed, rework-zip-waiting and rework-zip-relabel are reworks
-// (PortableShareMovesSweepReworkTests.cs); all made through the launcher's routes). All names and files are synthetic.
+// rework-pdf, rework-chain, rework-unsaved, rework-fixed, rework-same, rework-same-back, rework-zip-waiting,
+// rework-zip-relabel, rework-zip-fixed and rework-zip-back are reworks (PortableShareMovesSweepReworkTests.cs); all made
+// through the launcher's routes). All names and files are synthetic.
 internal static partial class PortableStorageTests
 {
     private const string SweepStop = "Sweep stop";
@@ -390,6 +391,9 @@ internal static partial class PortableStorageTests
 
         // The planned name of its move, or null.
         public string Target;
+
+        // The name a new Document has instead of Source when no waiting move had it any more, or null.
+        public string Plain;
 
         // The name before Target that the page saved in its records, when it stopped before it saved the last one.
         public string Middle;
@@ -1739,6 +1743,13 @@ internal static partial class PortableStorageTests
                 && item.Stop == "moves-staging#1"
                 && item.Other == "take"
                     ? "name in between, last name taken by a record"
+                    : "",
+                // Stopped with the corrected copy a ZIP that no record has yet, and another operator marks the file too.
+                item.Kind == "rework-same"
+                && item.Stop == "compression-source-delete#1"
+                && item.Other == "same"
+                && item.Style == "reopen"
+                    ? "corrected copy compressed, other same"
                     : "",
                 // Stopped with the receipts kept, with the records written, with the journal saying so, and with the old
                 // copy removed.

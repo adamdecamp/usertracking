@@ -1,0 +1,311 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+
+// The name of a local file's ZIP when the move ledger holds the one it would have. Commit stores a PDF as its ZIP, so a
+// new PDF can be filed beside a ZIP of that name whose move waits, such as the corrected copy of a ZIP that was marked
+// REWORK: the PDF's own name is free, and only its ZIP's is not. A record can also give a new local ZIP the name itself.
+// The ZIP then waits for Commit under the name with _CONFLICT_ and the hash of its PDF, as a name taken on the system
+// folder gives (PreparePublicationDestination), and its record follows it. Nothing is kept about it but the entry in the
+// evidence map, which has the name asked for as an alias. So a Commit sent again finds the ZIP by that entry, and once
+// the entry is a committed one, by the name that the hash gives (FollowStoredFiles).
+internal sealed partial class PortableStorage
+{
+    private static readonly int[] ZipNameHashLengths = { 8, 16, 32, 64 };
+
+    // A record's own path, or the one in its document-type folder when it has none that Commit can use.
+    private static string CommitEvidencePath(Dictionary<string, object> artifact, string organization)
+    {
+        string path = (MapField(artifact, "path") ?? "").Replace('\\', '/');
+        if (
+            !String.IsNullOrWhiteSpace(path)
+            && !IsOrganizationIncomingEvidencePath(path)
+            && !IsOrganizationReworkEvidencePath(path)
+            && !path.Split('/').Any(IsCompleteStorageDirectory)
+            && !path.Split('/').Any(IsNewSaarsDirectory)
+            && path.StartsWith("Organizations/", StringComparison.OrdinalIgnoreCase)
+        )
+            return path;
+        return Path.Combine(
+                "Organizations",
+                organization,
+                OrganizationArtifactStorageFolder(
+                    ArtifactStorageFolder(Convert.ToString(artifact["kind"], CultureInfo.InvariantCulture)),
+                    organization
+                ),
+                Convert.ToString(artifact["filename"], CultureInfo.InvariantCulture)
+            )
+            .Replace(Path.DirectorySeparatorChar, '/');
+    }
+
+    private static string ZipPathOf(string path)
+    {
+        return path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? path : path + ".zip";
+    }
+
+    // True when file is the local file at relative, or the ZIP that Commit made of it.
+    private static bool IsFileOf(string root, string relative, string file)
+    {
+        return SamePath(RecordedPathUnder(root, relative), file)
+            || SamePath(RecordedPathUnder(root, relative + ".zip"), file);
+    }
+
+    // Where Commit puts zip, the ZIP of a record's file (CommitEvidencePath): the folder of the record's kind, unless it
+    // is archived (CanonicalPublicationRelative). A record of an unknown kind has no such folder.
+    private static string CommitZipPlace(Dictionary<string, object> artifact, string organization, string zip)
+    {
+        string[] parts = zip.Split('/');
+        if (IsArchiveEvidencePath(zip) || parts.Length < 3 || !SamePath(parts[1], organization))
+            return zip;
+        try
+        {
+            string folder = OrganizationArtifactStorageFolder(
+                ArtifactStorageFolder(MapField(artifact, "kind")),
+                organization
+            );
+            return "Organizations/" + organization + "/" + folder + "/" + parts[parts.Length - 1];
+        }
+        catch (InvalidDataException)
+        {
+            return zip;
+        }
+    }
+
+    // Every name IsLedgerOccupied is true for.
+    private static HashSet<string> LedgerNames(Dictionary<string, Dictionary<string, object>> records)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Dictionary<string, object> item in records.Values.Where(HasShareLedgerFields))
+        {
+            names.Add(MapField(item, "destination"));
+            if (HasPendingShareMove(item))
+                names.Add(MapField(item, "shareSource"));
+            names.UnionWith(OldCopySources(item));
+        }
+        return names;
+    }
+
+    private static bool HasFreeZipName(string relative)
+    {
+        string extension = ArchiveExtension(relative);
+        return extension.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+            && ConflictSuffix.IsMatch(relative.Substring(0, relative.Length - extension.Length));
+    }
+
+    // The ZIPs that wait for Commit under such a name.
+    private static Dictionary<string, object>[] WaitingFreeNamedZips(
+        Dictionary<string, Dictionary<string, object>> records
+    )
+    {
+        return records
+            .Values.Where(item => MapFlag(item, "pending") && HasFreeZipName(MapField(item, "destination")))
+            .ToArray();
+    }
+
+    // The name that the ZIP asked for as wanted has already, from a Commit that stopped or an answer the page did not
+    // get, else null. asked: the name its file had then. expected: the hash of the file or its PDF; when there is none,
+    // the name decides.
+    private static string WaitingZipName(
+        Dictionary<string, object>[] waiting,
+        string root,
+        string wanted,
+        string asked,
+        string expected
+    )
+    {
+        return waiting
+            .Where(item =>
+                HasAlias(item, asked)
+                && SamePath(FolderOf(MapField(item, "destination")), FolderOf(wanted))
+                && (
+                    !IsSha256(expected)
+                    || LocalPublicationCandidateMatches(RecordedPathUnder(root, MapField(item, "localPath")), expected)
+                )
+            )
+            .Select(item => MapField(item, "destination"))
+            .FirstOrDefault();
+    }
+
+    // A free name beside wanted. Free in the evidence map, the ledger and the working records; when the system folder has
+    // another file there, PreparePublicationDestination takes a longer hash.
+    private string FreeZipName(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> records,
+        string wanted,
+        string pdfSha256
+    )
+    {
+        HashSet<string> occupied = LocallyOccupiedPaths(systemId, records);
+        string name = ZipNameHashLengths
+            .Select(length => ZipNameWithHash(systemId, wanted, pdfSha256, length))
+            .FirstOrDefault(item => !occupied.Contains(item));
+        if (name == null)
+            throw new InvalidDataException("Another file already has the name of " + Path.GetFileName(wanted) + ".");
+        return name;
+    }
+
+    // The name for the ZIP of file, a local PDF or ZIP that no record is at hand for: wanted, unless the ledger holds it.
+    // A ZIP that has a free name already keeps it.
+    private string LocalZipName(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> records,
+        string wanted,
+        string asked,
+        string file
+    )
+    {
+        Dictionary<string, object>[] waiting = WaitingFreeNamedZips(records);
+        if (!File.Exists(file) || (waiting.Length == 0 && !IsLedgerOccupied(records, wanted)))
+            return wanted;
+        string pdf = EvidencePdfSha256(file);
+        return WaitingZipName(waiting, LocalWorkspaceRoot(systemId), wanted, asked, pdf)
+            ?? (IsLedgerOccupied(records, wanted) ? FreeZipName(systemId, records, wanted, pdf) : wanted);
+    }
+
+    // As PreparePublicationDestination makes it, short enough for both sides.
+    private string ZipNameWithHash(string systemId, string wanted, string pdfSha256, int length)
+    {
+        string folder = FolderOf(wanted),
+            extension = ArchiveExtension(wanted),
+            filename = wanted.Substring(folder.Length),
+            stem = ConflictSuffix.Replace(filename.Substring(0, filename.Length - extension.Length), "");
+        return folder
+            + ConflictFilename(
+                Path.Combine(Root(systemId), folder.TrimEnd('/').Replace('/', Path.DirectorySeparatorChar)),
+                LocalWorkspaceRoot(systemId),
+                wanted,
+                stem + "_CONFLICT_" + pdfSha256.Substring(0, length).ToUpperInvariant() + extension,
+                extension,
+                new PublicationEvidence { PdfSha256 = pdfSha256 },
+                new PublicationHashCache()
+            );
+    }
+
+    // True when the record at name, which the ledger holds, is that of the Document the entry is about, by its hash or
+    // with none. A local file that matches it is another copy of that Document, or cannot be told from it, so the record
+    // stays with the Document and the file stays in the local copy.
+    private bool IsRecordOfLedgerEntry(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> artifact,
+        string name
+    )
+    {
+        string committedHash;
+        Dictionary<string, object> committed;
+        TryReadLocalWorkspaceBaseDatabase(LocalWorkspaceRoot(systemId), out committed, out committedHash);
+        return records
+            .Values.Where(item =>
+                HasShareLedgerFields(item)
+                && (
+                    SamePath(MapField(item, "destination"), name)
+                    || SamePath(MapField(item, "shareSource"), name)
+                    || OldCopySources(item).Any(source => SamePath(source, name))
+                )
+            )
+            .Any(item =>
+                OwnArtifact(
+                    artifact,
+                    ShareMoveIdentity(item, committed, MapField(item, "shareSource") ?? MapField(item, "destination"))
+                )
+            );
+    }
+
+    // Before Commit looks at its file moves, for a request that is sent again after its Commit finished the new files it
+    // had: points the records that still give a file's name of then at the ZIP that Commit stored of it. The file may have
+    // the bytes of the one whose move has or had that name, such as a PDF marked REWORK that is put back as it was, and the
+    // record would be taken for that one's. A ZIP that another record names stays with that record.
+    private void FollowStoredFiles(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> database,
+        Dictionary<string, string> renamed
+    )
+    {
+        Dictionary<string, object>[] freeNamed = records
+            .Values.Where(item =>
+                item.ContainsKey("publishedSha256") && HasFreeZipName(MapField(item, "publicationSourceDestination"))
+            )
+            .ToArray();
+        foreach (Dictionary<string, object> user in ObjectArray(database["users"]).Select(ObjectDictionary))
+        foreach (Dictionary<string, object> artifact in ObjectArray(user["artifacts"]).Select(ObjectDictionary))
+        {
+            string path = (MapField(artifact, "path") ?? "").Replace('\\', '/'),
+                expected = MapField(artifact, "sha256");
+            if (!IsSha256(expected))
+                continue;
+            Dictionary<string, object> stored =
+                StoredUnderFreeName(systemId, freeNamed, artifact, user)
+                ?? StoredZipOf(records, path, new[] { expected });
+            if (stored == null || ArtifactsAt(database, MapField(stored, "destination")).Any())
+                continue;
+            string filename = Path.GetFileName(MapField(stored, "destination"));
+            renamed[MapField(artifact, "filename")] = filename;
+            artifact["path"] = MapField(stored, "destination");
+            artifact["filename"] = filename;
+            artifact["sha256"] = MapField(stored, "publishedSha256");
+        }
+    }
+
+    // The committed entry of the ZIP that a Commit stored of the local PDF recorded at path: beside it, or, for one with
+    // the REWORK marker, in a document-type folder. The ZIP's PDF has one of hashes. Null when there is none.
+    private static Dictionary<string, object> StoredZipOf(
+        Dictionary<string, Dictionary<string, object>> records,
+        string path,
+        ICollection<string> hashes
+    )
+    {
+        Dictionary<string, object> beside;
+        if (!path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+            return null;
+        Func<Dictionary<string, object>, bool> holds = item =>
+            item.ContainsKey("publishedSha256")
+            && hashes.Contains(MapField(item, "pdfSha256"), StringComparer.OrdinalIgnoreCase);
+        return records.TryGetValue(path + ".zip", out beside) && holds(beside) ? beside
+            : IsLocalReworkPdf(path)
+                ? records.Values.FirstOrDefault(item =>
+                    IsReworkZipOf(MapField(item, "destination"), path) && holds(item)
+                )
+            : null;
+    }
+
+    // The committed entry of the ZIP that a Commit stored under a free name for the record's file, by the record's hash.
+    // Null when there is none, or when the system folder has the recorded file at the record's own path. freeNamed: the
+    // committed entries of ZIPs that were given such a name.
+    private Dictionary<string, object> StoredUnderFreeName(
+        string systemId,
+        Dictionary<string, object>[] freeNamed,
+        Dictionary<string, object> artifact,
+        Dictionary<string, object> user
+    )
+    {
+        string expected = MapField(artifact, "sha256");
+        Dictionary<string, object>[] stored = freeNamed
+            .Where(item =>
+                new[] { "sha256", "publishedSha256", "pdfSha256" }.Any(field =>
+                    SamePath(MapField(item, field), expected)
+                )
+            )
+            .ToArray();
+        if (stored.Length == 0)
+            return null;
+        string organization = ValidOrganizationName(MapField(user, "organization")),
+            recorded = CommitEvidencePath(artifact, organization),
+            wanted = CommitZipPlace(artifact, organization, ZipPathOf(recorded)),
+            root = Root(systemId);
+        Dictionary<string, object> found = stored.FirstOrDefault(item =>
+            ZipNameHashLengths.Any(length =>
+                SamePath(
+                    ZipNameWithHash(systemId, wanted, MapField(item, "pdfSha256"), length),
+                    MapField(item, "publicationSourceDestination")
+                )
+            )
+        );
+        string path = found == null ? null : RecordedPathUnder(root, recorded);
+        return path != null && ShareFileExists(root, path) && MatchesExpected(path, ShareHash(path), expected)
+            ? null
+            : found;
+    }
+}

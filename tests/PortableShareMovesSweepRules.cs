@@ -352,6 +352,8 @@ internal static partial class PortableStorageTests
     )
     {
         string recorded = named.FirstOrDefault(item => item.Value == document.Name).Key;
+        if (document.Plain != null && SweepSame(recorded, document.Plain))
+            document.Source = document.Plain;
         bool held = files.Any(file =>
             file.Value.Value == document.Pdf && (document.Recorded || SweepOwnName(document, file.Key))
         );

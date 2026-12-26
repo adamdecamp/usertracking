@@ -86,6 +86,7 @@ internal sealed partial class PortableStorage
     // A local file never takes a name another Document holds (Fact 4): a committed or pending name in the evidence map,
     // a name the move ledger holds on the system folder, or a path in the working records, even with no local file
     // there. previous, the file's own name, is not a clash with itself, unless the ledger holds it too (HasNewLocalFile).
+    // A PDF whose ZIP would have such a name is accepted: the ZIP gets another one (PortableShareMovesZipNames.cs).
     private bool LocalNameTaken(string systemId, bool local, string relative, string previous)
     {
         if (!local)

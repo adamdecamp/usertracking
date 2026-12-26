@@ -307,7 +307,14 @@ internal sealed partial class PortableStorage
 
             string recoveredComplete = FindVerifiedMovedLocalEvidence(workspaceRoot, item, hashCache, true);
             string recoveredShared = FindVerifiedSharedEvidence(sharedRoot, item, hashCache, recoveredComplete);
-            if (!String.IsNullOrWhiteSpace(recoveredShared))
+            // A file at a name that the ledger holds is another Document's, also when it has the same PDF.
+            if (
+                !String.IsNullOrWhiteSpace(recoveredShared)
+                && !IsLedgerOccupied(
+                    records,
+                    Relative(sharedRoot, recoveredShared).Replace(Path.DirectorySeparatorChar, '/')
+                )
+            )
             {
                 string relative = Relative(sharedRoot, recoveredShared).Replace(Path.DirectorySeparatorChar, '/'),
                     sharedHash = hashCache.Container(recoveredShared),
@@ -367,7 +374,7 @@ internal sealed partial class PortableStorage
                     recoveredLocal.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
                     && destination.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
                 )
-                    destination += ".zip";
+                    destination = LocalZipName(systemId, records, destination + ".zip", pair.Key, recoveredLocal);
                 RegisterLocalEvidenceInMap(
                     records,
                     workspaceRoot,

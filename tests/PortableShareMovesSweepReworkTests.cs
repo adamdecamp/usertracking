@@ -9,8 +9,11 @@ using System.Linq;
 // copy and goes on to its new name. The page drops the record of each, so Commit applies the move with no record.
 // rework-unsaved is rework-chain by a page that saved the organize and stopped before it saved the rework: its records
 // have the name in between, which no file ever has, and Commit points them at the file. rework-fixed is rework-pdf and
-// then the corrected PDF in the local copy, under the REWORK name and recorded there: a new Document. The PDFs are Filed
-// and Spare, which records name, and Loose, which none does; the ZIPs are the sweep's other Documents.
+// then the corrected PDF in the local copy, under the REWORK name and recorded there: a new Document; in rework-same that
+// PDF has the bytes of the marked one, and in rework-same-back it is put at the old name. rework-zip-fixed is
+// rework-zip-waiting and then the corrected PDF, filed and recorded in the folder the ZIP moves to; in rework-zip-back it
+// goes to the folder the ZIP is in. Commit would store it under a name the ZIP has, so it gets another one. The PDFs are
+// Filed and Spare, which records name, and Loose, which none does; the ZIPs are the sweep's other Documents.
 internal static partial class PortableStorageTests
 {
     private static readonly string[] SweepPdfReworks =
@@ -19,6 +22,8 @@ internal static partial class PortableStorageTests
         "rework-chain",
         "rework-unsaved",
         "rework-fixed",
+        "rework-same",
+        "rework-same-back",
     };
     private static readonly string[] SweepReworks =
     {
@@ -26,8 +31,12 @@ internal static partial class PortableStorageTests
         "rework-chain",
         "rework-unsaved",
         "rework-fixed",
+        "rework-same",
+        "rework-same-back",
         "rework-zip-waiting",
         "rework-zip-relabel",
+        "rework-zip-fixed",
+        "rework-zip-back",
     };
     private static readonly string[] SweepPdfDocuments = { "Filed", "Spare", "Loose" };
 
@@ -37,10 +46,11 @@ internal static partial class PortableStorageTests
     private static readonly string[][] SweepShippedReworks =
     {
         new[] { "plain", "rework-fixed" },
+        new[] { "plain", "rework-same" },
         new[] { "taken", "rework-chain" },
         new[] { "taken", "rework-unsaved" },
         new[] { "plain", "rework-unsaved" },
-        new[] { "two", "rework-zip-waiting" },
+        new[] { "two", "rework-zip-fixed" },
         new[] { "changed", "rework-zip-relabel" },
         new[] { "released", "rework-pdf" },
     };
@@ -112,7 +122,7 @@ internal static partial class PortableStorageTests
         MoveFixture fixture = run.Fixture;
         string kind = run.Case.Kind,
             path = document.Source;
-        if (kind != "rework-pdf" && kind != "rework-fixed")
+        if (kind != "rework-pdf" && kind != "rework-fixed" && !kind.StartsWith("rework-same", StringComparison.Ordinal))
         {
             Dictionary<string, object> first =
                 kind == "rework-zip-relabel"
@@ -141,19 +151,75 @@ internal static partial class PortableStorageTests
         SweepUser(run.Page, document.Name)["artifacts"] = new object[0];
         document.Recorded = false;
         // Once, and not by the second operator, who does not have that file.
-        if (kind != "rework-fixed" || run.Documents.Any(item => item.Name == "Fixed"))
+        if (
+            !new[]
+            {
+                "rework-fixed",
+                "rework-same",
+                "rework-same-back",
+                "rework-zip-fixed",
+                "rework-zip-back",
+            }.Contains(kind) || run.Documents.Any(item => item.Name == "Fixed")
+        )
             return;
-        byte[] correct = TaggedPdf("sweep corrected");
-        File.WriteAllBytes(LocalOrganizationFile(fixture, document.Target), correct);
-        SweepRecord(run.Page, "Fixed", document.Target, Sha256(correct));
+        byte[] correct = kind.StartsWith("rework-same", StringComparison.Ordinal)
+            ? File.ReadAllBytes(SharePath(fixture, document.Source))
+            : TaggedPdf("sweep corrected");
+        if (kind.StartsWith("rework-zip", StringComparison.Ordinal))
+        {
+            SweepFixedPdf(run, (string)answer["reworked"], correct);
+            return;
+        }
+        string place = kind == "rework-same-back" ? document.Source : document.Target;
+        Directory.CreateDirectory(Path.GetDirectoryName(LocalOrganizationFile(fixture, place)));
+        File.WriteAllBytes(LocalOrganizationFile(fixture, place), correct);
+        SweepRecord(run.Page, "Fixed", place, Sha256(correct));
         run.Documents.Add(
             new SweepDocument
             {
                 Name = "Fixed",
-                Source = SweepFolder + Path.GetFileName(document.Target) + ".zip",
+                Source = SweepFolder + Path.GetFileName(place) + ".zip",
                 Pdf = Sha256(correct),
                 Recorded = true,
             }
         );
+    }
+
+    // The corrected PDF saved over the extracted one: Sync clears its marker and organizes it.
+    private static void SweepFixedPdf(SweepRun run, string extracted, byte[] correct)
+    {
+        MoveFixture fixture = run.Fixture;
+        string kind = run.Case.Kind == "rework-zip-back" ? "DoD Cyber Cert" : "DTA Training";
+        File.WriteAllBytes(LocalOrganizationFile(fixture, extracted), correct);
+        Dictionary<string, object> renamed = Rename(
+                fixture,
+                extracted,
+                Path.GetFileName(extracted).Substring("REWORK_".Length)
+            ),
+            organized = Organize(fixture, (string)renamed["renamed"], kind);
+        if (renamed.ContainsKey("collision") || organized.ContainsKey("collision"))
+            throw run.Broken("sweep", "the corrected PDF was not filed: " + Json.Serialize(organized));
+        string path = (string)organized["organized"];
+        SweepRecord(run.Page, "Fixed", path, Sha256(correct));
+        SweepArtifact(run.Page, "Fixed")["kind"] = kind;
+        run.Documents.Add(
+            new SweepDocument
+            {
+                Name = "Fixed",
+                Source = FreeZipNameOf(path, correct),
+                Plain = path + ".zip",
+                Pdf = Sha256(correct),
+                Recorded = true,
+            }
+        );
+    }
+
+    // The name Commit gives the ZIP of the PDF at path while a waiting move has the plain one.
+    private static string FreeZipNameOf(string path, byte[] pdf)
+    {
+        return path.Substring(0, path.Length - ".pdf".Length)
+            + "_CONFLICT_"
+            + Sha256(pdf).Substring(0, 8).ToUpperInvariant()
+            + ".pdf.zip";
     }
 }

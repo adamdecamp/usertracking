@@ -294,8 +294,9 @@ internal sealed partial class PortableStorage
     }
 
     // For Keep Where It Is, from the working records and with no Commit running: true when a record at from, the new name
-    // the move did not get, stays there, so the page must not point it back to to. unread: the answer when the file
-    // there cannot be looked up now, for the page true, as Commit decides then.
+    // the move did not get, stays there, so the page must not point it back to to. The page may also have a record there
+    // of a corrected copy with the same bytes that a Commit has stored since (FollowStoredFiles). unread: the answer
+    // when the file there cannot be looked up now, for the page true, as Commit decides then.
     private bool KeepsRecordOfAnotherFile(
         string systemId,
         Dictionary<string, object> committed,
@@ -307,6 +308,8 @@ internal sealed partial class PortableStorage
     )
     {
         Dictionary<string, object> database;
+        if (StoredZipOf(ReadLocalEvidenceMap(systemId), from, identity) != null)
+            return true;
         try
         {
             database = ReadLocalWorkspaceDatabase(LocalWorkspaceRoot(systemId));

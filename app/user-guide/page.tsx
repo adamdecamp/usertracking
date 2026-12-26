@@ -236,7 +236,9 @@ export default function Guide() {
             Fix the file and its name in place. You may keep the <code>REWORK_</code> prefix: every Sync rechecks REWORK
             files, and once the rest of the name passes every storage rule, Sync removes the prefix and files the
             document normally. While the old file still has the name without the prefix and moves at the next Commit,
-            the prefix stays until a Sync after that Commit.
+            the prefix stays until a Sync after that Commit. When the old file is a ZIP that still waits to move, and
+            the corrected copy goes to the folder it is in or moves to, the corrected copy is stored with{' '}
+            <code>_CONFLICT_</code> and a short code at the end of its name, and the record follows it.
           </li>
           <li>
             Rework folders are no longer created or scanned. Files already in an existing Rework folder are left alone;

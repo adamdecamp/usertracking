@@ -25,6 +25,7 @@ internal static partial class PortableStorageTests
         RunShareMoveMiddleNameAfterFullRescan(parent);
         RunShareMoveMiddleNameLeft(parent);
         RunShareMoveReworkIntake(parent);
+        RunShareMoveReworkZipNames(parent);
     }
 
     // A PDF on the system folder is reworked first and holds its REWORK name in the ledger only; one was left for
