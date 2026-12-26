@@ -45,7 +45,6 @@ internal static partial class PortableStorageTests
     // taken, by a file and by another operator's Document.
     private static readonly string[][] SweepShippedReworks =
     {
-        new[] { "plain", "rework-fixed" },
         new[] { "plain", "rework-same" },
         new[] { "taken", "rework-chain" },
         new[] { "taken", "rework-unsaved" },

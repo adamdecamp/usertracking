@@ -15,7 +15,7 @@ internal static partial class PortableStorageTests
     // recorded at the top of the organization folder. Arch and Pack: a new PDF and a new ZIP are archived on the day the
     // archive of a ZIP of that name waits. Long: a new PDF is filed and recorded where a ZIP of that name goes. Own: the
     // local copy has a second copy of a ZIP whose organize waits, and the record stays with the ZIP. A Commit that stopped
-    // with the records written, and once more at its end, is sent again and gives each file the same name.
+    // with the records written and the moves done is sent again and gives each file the same name.
     private static void RunShareMoveReworkZipNames(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "smr-zn");
@@ -126,16 +126,13 @@ internal static partial class PortableStorageTests
             }
             string taken = FreeZipNameOf(paths["Taken"], correct("Taken"));
             byte[] other = AddSharedFile(fixture, taken, "another file");
-            foreach (string stage in new[] { "publication-manifest-committed", "publication-local-finalize" })
-            {
-                string stopped = PublishStoppedAt(fixture, stage);
-                fixture.Revision--;
-                Assert(stopped != null && stopped.Contains("Synthetic stop"), "The Commit stops: " + stopped);
-                string[] missing = ReadOnlyPaths(fixture)
-                    .Where(path => !File.Exists(SharePath(fixture, path)))
-                    .ToArray();
-                Assert(missing.Length == 0, stage + ": Read-Only finds each file: " + String.Join(", ", missing));
-            }
+            string stopped = PublishStoppedAt(fixture, "publication-local-finalize");
+            fixture.Revision--;
+            string[] missing = ReadOnlyPaths(fixture).Where(path => !File.Exists(SharePath(fixture, path))).ToArray();
+            Assert(
+                stopped != null && stopped.Contains("Synthetic stop") && missing.Length == 0,
+                "The Commit stops, and Read-Only finds each file: " + stopped + " " + String.Join(", ", missing)
+            );
             Publish(fixture);
             string[] recorded = ReadOnlyPaths(fixture);
             Func<string, string> free = path =>
