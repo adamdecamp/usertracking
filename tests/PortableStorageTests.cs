@@ -4772,9 +4772,15 @@ internal static partial class PortableStorageTests
         }
     }
 
-    private static string PublicationCsv(string organization, string filename, string status = "Current")
+    private static string PublicationCsv(
+        string organization,
+        string filename,
+        string status = "Current",
+        string email = ""
+    )
     {
         string[] cells = Enumerable.Repeat("", 17).ToArray();
+        cells[2] = email;
         cells[3] = organization;
         cells[11] = status;
         cells[12] = filename;
@@ -8676,6 +8682,8 @@ internal static partial class PortableStorageTests
         RunUnarchiveLocal(Path.GetDirectoryName(root));
         RunUnarchiveCases(Path.GetDirectoryName(root));
         RunReworkLocal(Path.GetDirectoryName(root));
+        RunRecordReferences(Path.GetDirectoryName(root));
+        RunRecordReferenceCases(Path.GetDirectoryName(root));
         RunPathLength(Path.GetDirectoryName(root), args[1]);
         RunLongNames(Path.GetDirectoryName(root));
         RunLocalCopyPlace(Path.GetDirectoryName(root));

@@ -55,12 +55,14 @@ internal static partial class PortableStorageTests
     };
 
     // A PDF has no container of its own, so the scenarios about one do not have the PDF kinds. The page has no record of
-    // a released file to save.
+    // a released file to save. Only the page that did not save the rework still has a record of the file that could lose
+    // its hash.
     private static IEnumerable<string> SweepReworkKinds(SweepScenario scenario)
     {
         return SweepReworks.Where(kind =>
             (scenario.Main != "Gamma" || !SweepPdfReworks.Contains(kind))
             && (scenario.Main != "Released" || kind != "rework-unsaved")
+            && (!scenario.NoHash || kind == "rework-unsaved")
         );
     }
 

@@ -190,6 +190,10 @@ internal static partial class PortableStorageTests
         // A second operator can commit in between.
         public bool Others;
 
+        // The page's record of the moved Document lost its hash, and nothing else was edited: the Commit has no change in the
+        // records but the new name.
+        public bool NoHash;
+
         // The kind the shipped part runs, when only one kind shows what the scenario is for.
         public string Shipped;
     }
@@ -342,6 +346,13 @@ internal static partial class PortableStorageTests
             NewFile = true,
             Reviews = true,
             Shipped = "archive",
+        },
+        new SweepScenario
+        {
+            Name = "no-hash",
+            NoHash = true,
+            Others = true,
+            Shipped = "rename-sync",
         },
     };
 
@@ -562,7 +573,9 @@ internal static partial class PortableStorageTests
         if (scenario.Missing)
             File.Delete(source);
         run.Main.Damaged = scenario.Changed || scenario.Missing;
-        if (item.Unchanged)
+        if (scenario.NoHash)
+            SweepArtifact(run.Page, run.Main.Name).Remove("sha256");
+        if (item.Unchanged || scenario.NoHash)
             run.Request = SweepRequest(run.Page);
         else
             SweepNewRequest(run);
@@ -1580,14 +1593,18 @@ internal static partial class PortableStorageTests
     // The page that did not save the rework (rework-unsaved) has a record with one name in the local copy, and the
     // records in the system folder give the last one: after the second operator's same move, or, when another Document
     // moves too, after this computer's own, which Try Again has overtaken. Opening the system then asks the operator to
-    // reconcile the two, as after any other edit of the local copy.
+    // reconcile the two, as after any other edit of the local copy. So does a record without the hash that it has after the
+    // second operator's same move (no-hash).
     private static bool SweepNeedsReconciling(SweepScenario scenario, string kind, string style, string other)
     {
-        return kind == "rework-unsaved"
-            && (
-                other == "same"
-                    ? style == "reopen" || scenario.Second
-                    : other == null && scenario.Second && style == "retry"
+        return (scenario.NoHash && other == "same")
+            || (
+                kind == "rework-unsaved"
+                && (
+                    other == "same"
+                        ? style == "reopen" || scenario.Second
+                        : other == null && scenario.Second && style == "retry"
+                )
             );
     }
 

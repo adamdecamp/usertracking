@@ -288,6 +288,7 @@ internal sealed partial class PortableStorage
     )
     {
         string sharedRoot = Root(systemId);
+        Lazy<Dictionary<string, object>> committed = LastCommittedRecords(workspaceRoot);
         bool changed = false;
         foreach (
             KeyValuePair<string, Dictionary<string, object>> pair in records
@@ -398,7 +399,14 @@ internal sealed partial class PortableStorage
                 warnings.Add(unread);
                 continue;
             }
-            int removedReferences = RemoveMissingDatabaseEvidence(database, item, isolatedEvidenceFilenames);
+            int keptReferences,
+                removedReferences = RemoveMissingDatabaseEvidence(
+                    database,
+                    item,
+                    isolatedEvidenceFilenames,
+                    (artifact, path) => NamesAnotherFile(sharedRoot, artifact, path, item, committed, hashCache),
+                    out keptReferences
+                );
             records.Remove(pair.Key);
             changed = true;
             string filename = Path.GetFileName(pair.Key),
@@ -416,12 +424,19 @@ internal sealed partial class PortableStorage
                         + ". "
                         + removedReferences.ToString(CultureInfo.InvariantCulture)
                         + " user-record reference(s) were isolated as Missing; unrelated publication work continued."
-                    : filename
-                        + ": a stale unreferenced publication entry was removed because no file existed at "
+                : keptReferences > 0
+                    ? filename
+                        + ": the publication entry of a waiting file was removed because the file was absent at "
                         + localRelative
-                        + " or the expected system folder location "
-                        + expectedShared
-                        + "."
+                        + ". "
+                        + keptReferences.ToString(CultureInfo.InvariantCulture)
+                        + " user-record reference(s) to that name are to another file and stay as they are."
+                : filename
+                    + ": a stale unreferenced publication entry was removed because no file existed at "
+                    + localRelative
+                    + " or the expected system folder location "
+                    + expectedShared
+                    + "."
             );
         }
         if (changed)
@@ -652,12 +667,16 @@ internal sealed partial class PortableStorage
         }
     }
 
+    // Removes the records of a waiting file that is gone. One that has its path but names another file stays (kept).
     private static int RemoveMissingDatabaseEvidence(
         Dictionary<string, object> database,
         Dictionary<string, object> item,
-        HashSet<string> isolatedEvidenceFilenames
+        HashSet<string> isolatedEvidenceFilenames,
+        Func<Dictionary<string, object>, string, bool> namesAnotherFile,
+        out int kept
     )
     {
+        kept = 0;
         var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string value in EvidenceEntryRelativePaths(item))
             AddEvidenceReferenceVariants(references, value);
@@ -703,8 +722,17 @@ internal sealed partial class PortableStorage
                             expected,
                             StringComparison.OrdinalIgnoreCase
                         );
+                if (pathMatch && !filenameHashMatch && namesAnotherFile(artifact, path))
+                {
+                    kept++;
+                    pathMatch = false;
+                }
                 if (pathMatch || filenameHashMatch)
                 {
+                    // PublicationCsvFilenames looks for the second one when the row has no e-mail address.
+                    isolatedEvidenceFilenames.Add(
+                        organization + "\0" + (MapField(user, "email") ?? "").Trim() + "\0" + filename
+                    );
                     isolatedEvidenceFilenames.Add(organization + "\0" + filename);
                     removed++;
                     continue;
@@ -796,7 +824,8 @@ internal sealed partial class PortableStorage
     // What FindLocalPublicationSource saw for one recorded artifact. Path is the
     // verified same-named file, or, as before, the only same-named file (the caller
     // still checks it against the record). SameNamedFilesDiffer is true when the
-    // record has a SHA-256, same-named files exist, and none of them matches it.
+    // record has a SHA-256, same-named files exist, and none of them matches it. Unmatched
+    // has the files that do not match a recorded PDF, or, when there are several, a recorded ZIP.
     private sealed class LocalPublicationSource
     {
         public string Path;
@@ -858,6 +887,12 @@ internal sealed partial class PortableStorage
         }
         if (IsSha256(expectedHash))
         {
+            // For the warning, should the record be left as recorded: another record's file can be among them
+            // (ForgetClaimedFile).
+            if (filename.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                result.Unmatched.AddRange(
+                    candidates.Where(candidate => !LocalPublicationCandidateMatches(candidate, expectedHash))
+                );
             string[] verified = candidates
                 .Where(candidate =>
                     String.Equals(
@@ -979,14 +1014,20 @@ internal sealed partial class PortableStorage
         ChangedEvidenceSkips skips
     )
     {
-        if (!String.IsNullOrWhiteSpace(changedSource))
-            skips.Sources.Add(Path.GetFullPath(changedSource));
-        foreach (string candidate in found.Unmatched)
-            skips.Sources.Add(Path.GetFullPath(candidate));
+        string[] files = found
+            .Unmatched.Concat(new[] { changedSource })
+            .Where(path => !String.IsNullOrWhiteSpace(path))
+            .Select(Path.GetFullPath)
+            .ToArray();
+        skips.Sources.UnionWith(files);
         string warning = ChangedRecordedEvidenceWarning(organization, filename);
         if (skips.Warnings.Contains(warning))
+        {
+            skips.Files[warning].UnionWith(files);
             return;
+        }
         skips.Warnings.Add(warning);
+        skips.Files[warning] = new HashSet<string>(files, StringComparer.OrdinalIgnoreCase);
         skips.AuditLines.Add(
             "COMMIT EVIDENCE LEFT AS RECORDED: "
                 + CleanLine(filename, ChangedEvidenceFilenameLimit)
@@ -1001,8 +1042,13 @@ internal sealed partial class PortableStorage
     {
         // Full paths of the changed local files. They stay local and unpublished.
         public readonly HashSet<string> Sources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // One audit line for each warning, in the same order.
         public readonly List<string> Warnings = new List<string>();
         public readonly List<string> AuditLines = new List<string>();
+
+        // The changed local files that each warning is about.
+        public readonly Dictionary<string, HashSet<string>> Files = new Dictionary<string, HashSet<string>>();
 
         // Recorded paths of Documents that need no work although a local copy is here (StaysAsRecorded).
         public readonly HashSet<string> Kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
