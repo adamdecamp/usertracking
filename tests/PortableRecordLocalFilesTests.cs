@@ -90,6 +90,7 @@ internal static partial class PortableStorageTests
         RunOwnNewFiles(parent);
         RunTwoRecordsOfOneLocalFile(parent);
         RunLocalFileStops(parent);
+        RunLocalFileOfMovedName(parent);
         RunLocalFileFastPath(parent);
         RunLocalFileRoutes(parent);
         RunLocalFileGone(parent);
@@ -487,6 +488,51 @@ internal static partial class PortableStorageTests
         return !stopped ? "\n  " + item.Kind + " did not stop"
             : again != null ? "\n  " + item.Kind + ": " + again
             : LocalFileFault(fixture, item, Strings(result["completionErrors"]));
+    }
+
+    // A ZIP on the system folder waits to be moved, and a new PDF has its name in the local copy, recorded with no hash. The
+    // record can mean either, so the PDF is left out with the warning. The Commit moves the ZIP and stops, and the name is
+    // free when it is sent again: it leaves the PDF out again, and is finished. The next Commit stores the PDF.
+    private static void RunLocalFileOfMovedName(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "rl-held");
+        using (fixture.Storage)
+        {
+            string pdf = OrganizeCyber + ReworkPdfName("Held"),
+                local = LocalOrganizationFile(fixture, pdf);
+            AddSharedFile(fixture, pdf + ".zip", "moved away");
+            Publish(fixture);
+            Assert(
+                Equals(Organize(fixture, pdf + ".zip", "DTA Training")["queued"], true),
+                "The ZIP waits to be moved."
+            );
+            Directory.CreateDirectory(Path.GetDirectoryName(local));
+            File.WriteAllBytes(local, TaggedPdf("new"));
+            RecordFile(fixture, pdf, null);
+            string stopped = PublishStoppedAt(fixture, "move-retire-map-written");
+            fixture.Revision--;
+            Dictionary<string, object> result = null;
+            string again = RefusalMessage(() => result = Publish(fixture));
+            string[] first = ReadOnlyPaths(fixture);
+            Assert(
+                stopped != null
+                    && stopped.Contains("Synthetic stop")
+                    && again == null
+                    && first.SequenceEqual(new[] { pdf })
+                    && !File.Exists(SharePath(fixture, pdf + ".zip"))
+                    && File.ReadAllBytes(local).SequenceEqual(TaggedPdf("new"))
+                    && Strings(result["completionErrors"])
+                        .Contains(PortableStorage.ChangedRecordedEvidenceWarning("GOV", Path.GetFileName(pdf))),
+                "The Commit sent again leaves the PDF out as the stopped one did: "
+                    + Json.Serialize(new object[] { stopped, again, first, result })
+            );
+            Publish(fixture);
+            Assert(
+                ReadOnlyPaths(fixture).SequenceEqual(new[] { pdf + ".zip" })
+                    && ZipHoldsPdf(SharePath(fixture, pdf + ".zip"), TaggedPdf("new")),
+                "The next Commit stores the PDF: " + ShareSnapshot(fixture)
+            );
+        }
     }
 
     // A file in the Incoming folder that has the name of a record with no hash is no work for Commit, so a Commit with no

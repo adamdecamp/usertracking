@@ -9,7 +9,9 @@ using System.Linq;
 // - no other record has that name;
 // - the system folder has no file with it, and no file move that waits gives or takes it;
 // - the file is at the recorded place in the local copy, or it is the one of the entry that waits for Commit under that
-//   name, with the bytes the entry gives.
+//   name, with the bytes the entry gives;
+// - no Commit that stopped has written the record without the file already. The name can have been free since then,
+//   because that Commit moved the file that had it, and the same request must give the same records.
 // Else the record stays as it is. A file in the Incoming or the organization folder waits for Sync. A ZIP that waits for
 // Commit is stored as any other, with a _CONFLICT_ name when another file has the name; the reference step then says
 // whether the record can mean it (PortableRecordReferences.cs). Any other local file at the recorded place stays in the
@@ -45,7 +47,7 @@ internal sealed partial class PortableStorage
     }
 
     // The local file of the record, or null. recorded: the record's path; zip: where Commit puts its ZIP; held: the names
-    // that the move ledger holds (LedgerNames).
+    // that the move ledger holds (LedgerNames); written: RecordsOfStoppedCommit.
     private string LocalFileOfRecordWithoutHash(
         string systemId,
         Dictionary<string, object> artifact,
@@ -55,6 +57,7 @@ internal sealed partial class PortableStorage
         Dictionary<string, Dictionary<string, object>> records,
         HashSet<string> held,
         ILookup<string, RecordedName> names,
+        Lazy<Dictionary<string, object>> written,
         PublicationHashCache hashCache,
         ChangedEvidenceSkips skips
     )
@@ -90,7 +93,11 @@ internal sealed partial class PortableStorage
             .Select(item => item.Artifact)
             .Where(item => !Object.ReferenceEquals(item, artifact))
             .ToArray();
-        if (others.Length == 0 && !HasFileOrMoveAt(systemId, held, name))
+        if (
+            others.Length == 0
+            && !HasFileOrMoveAt(systemId, held, name)
+            && (written.Value == null || !ArtifactsAt(written.Value, recorded).Any(GivesNoHash))
+        )
             return file;
         // The file of a record that gives its hash is that record's.
         if (
@@ -100,6 +107,23 @@ internal sealed partial class PortableStorage
         )
             LeaveLocalFile(systemId, records, organization, recorded, file, waiting, hashCache, skips);
         return null;
+    }
+
+    // The records in the system folder when they changed since the local copy's starting point, else null: a Commit of this
+    // computer that stopped has written them, or this Commit will be refused.
+    private Lazy<Dictionary<string, object>> RecordsOfStoppedCommit(string systemId)
+    {
+        return new Lazy<Dictionary<string, object>>(() =>
+        {
+            LocalWorkspaceState state = ReadLocalWorkspaceState(LocalWorkspaceRoot(systemId));
+            string manifest = SystemFile(Root(systemId), ManifestFilename);
+            return
+                state == null
+                || !File.Exists(manifest)
+                || SamePath(ReadManifestChecksumHash(manifest, false), state.BaseSharedSha256)
+                ? null
+                : PublishedRecords(systemId).Value;
+        });
     }
 
     // The entry that waits for Commit under the recorded name, or under zip with the recorded name as an earlier one, as

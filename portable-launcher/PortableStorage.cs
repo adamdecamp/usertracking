@@ -9306,6 +9306,7 @@ internal sealed partial class PortableStorage : IDisposable
             HashSet<string> held = LedgerNames(records);
             Dictionary<string, object>[] freeNamed = WaitingFreeNamedZips(records);
             ILookup<string, RecordedName> names = RecordedNames(database);
+            Lazy<Dictionary<string, object>> written = RecordsOfStoppedCommit(systemId);
             foreach (object userValue in ObjectArray(database["users"]))
             {
                 Dictionary<string, object> user = ObjectDictionary(userValue);
@@ -9352,6 +9353,7 @@ internal sealed partial class PortableStorage : IDisposable
                                 records,
                                 held,
                                 names,
+                                written,
                                 hashCache,
                                 skips
                             ),
