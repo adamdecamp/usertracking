@@ -361,6 +361,12 @@ internal sealed partial class PortableStorage : IDisposable
         public string PdfSha256;
         public string OperationKey;
         public bool Reused;
+
+        // Stored under a _CONFLICT_ name, because another file has the one asked for (PreparePublicationDestination).
+        public bool HasConflictName;
+
+        // The local evidence map's entry of a file that an earlier Commit stored, else null.
+        public Dictionary<string, object> Receipt;
     }
 
     private sealed class PublicationHashCache
@@ -2095,27 +2101,19 @@ internal sealed partial class PortableStorage : IDisposable
                 requireLease
             );
             ApplyShareMoveReviews(systemId, movePlan, localEvidence, requestedDatabase, reconciledNames);
-            var references = localEvidence
-                .Values.Where(item =>
-                    !Convert.ToBoolean(item["pending"], CultureInfo.InvariantCulture)
-                    && item.ContainsKey("publishedSha256")
-                    && !IsMoveOnlyEntry(item)
-                )
-                .Select(item => new PublicationEvidence
-                {
-                    OriginalRelative = item.ContainsKey("publicationSourceDestination")
-                        ? Convert.ToString(item["publicationSourceDestination"], CultureInfo.InvariantCulture)
-                        : Convert.ToString(item["destination"], CultureInfo.InvariantCulture),
-                    Relative = Convert.ToString(item["destination"], CultureInfo.InvariantCulture),
-                    SourceSha256 = Convert.ToString(item["sha256"], CultureInfo.InvariantCulture),
-                    Sha256 = Convert.ToString(item["publishedSha256"], CultureInfo.InvariantCulture),
-                    PdfSha256 = Convert.ToString(item["pdfSha256"], CultureInfo.InvariantCulture),
-                })
-                .Concat(staged)
-                .ToArray();
             // A skipped artifact may still be pointed at an already-published copy of its
             // recorded version (same PDF SHA-256); its changed local file stays unpublished.
-            ReconcilePublicationReferences(requestedDatabase, references, reconciledNames);
+            ReconcilePublicationReferences(
+                sharedRoot,
+                workspaceRoot,
+                requestedDatabase,
+                localEvidence,
+                staged,
+                movePlan,
+                reconciledNames,
+                hashCache,
+                skips
+            );
             requestEnvelope["csv"] = PublicationCsvFilenames(
                 Convert.ToString(requestEnvelope["csv"], CultureInfo.InvariantCulture) ?? "",
                 reconciledNames,
@@ -2551,6 +2549,7 @@ internal sealed partial class PortableStorage : IDisposable
             stem = filename.Substring(0, filename.Length - extension.Length),
             directory = Path.GetDirectoryName(item.Destination);
         stem = ConflictSuffix.Replace(stem, "");
+        item.HasConflictName = true;
         foreach (int hashLength in new[] { 8, 16, 32, 64 })
         {
             string conflict = ConflictFilename(
@@ -2613,85 +2612,6 @@ internal sealed partial class PortableStorage : IDisposable
         item.Sha256 = sharedHash;
         item.Reused = true;
         return true;
-    }
-
-    private static void ReconcilePublicationReferences(
-        Dictionary<string, object> database,
-        PublicationEvidence[] evidence,
-        Dictionary<string, string> renamed
-    )
-    {
-        var byPath = new Dictionary<string, List<PublicationEvidence>>(StringComparer.OrdinalIgnoreCase);
-        foreach (PublicationEvidence item in evidence)
-        {
-            foreach (
-                string key in new[] { item.OriginalRelative, item.Relative }.Distinct(StringComparer.OrdinalIgnoreCase)
-            )
-            {
-                List<PublicationEvidence> items;
-                if (!byPath.TryGetValue(key, out items))
-                {
-                    items = new List<PublicationEvidence>();
-                    byPath[key] = items;
-                }
-                items.Add(item);
-            }
-        }
-        foreach (object userValue in ObjectArray(database["users"]))
-        {
-            Dictionary<string, object> user = ObjectDictionary(userValue);
-            foreach (object artifactValue in ObjectArray(user["artifacts"]))
-            {
-                Dictionary<string, object> artifact = ObjectDictionary(artifactValue);
-                string filename = Convert.ToString(artifact["filename"], CultureInfo.InvariantCulture),
-                    path = artifact.ContainsKey("path")
-                        ? Convert.ToString(artifact["path"], CultureInfo.InvariantCulture).Replace('\\', '/')
-                        : "";
-                if (String.IsNullOrWhiteSpace(path))
-                    path = Path.Combine(
-                            "Organizations",
-                            ValidOrganizationName(Convert.ToString(user["organization"], CultureInfo.InvariantCulture)),
-                            OrganizationArtifactStorageFolder(
-                                ArtifactStorageFolder(Convert.ToString(artifact["kind"], CultureInfo.InvariantCulture)),
-                                Convert.ToString(user["organization"], CultureInfo.InvariantCulture)
-                            ),
-                            filename
-                        )
-                        .Replace(Path.DirectorySeparatorChar, '/');
-                List<PublicationEvidence> matches;
-                if (
-                    !byPath.TryGetValue(path, out matches)
-                    && !(
-                        filename.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
-                        && byPath.TryGetValue(path + ".zip", out matches)
-                    )
-                    && (matches = PublishedRework(byPath, artifact, path)) == null
-                )
-                    continue;
-                string expected = artifact.ContainsKey("sha256")
-                    ? Convert.ToString(artifact["sha256"], CultureInfo.InvariantCulture)
-                    : "";
-                PublicationEvidence match = matches.LastOrDefault(item =>
-                    String.Equals(expected, item.SourceSha256, StringComparison.OrdinalIgnoreCase)
-                    || String.Equals(expected, item.Sha256, StringComparison.OrdinalIgnoreCase)
-                    || filename.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
-                        && String.Equals(expected, item.PdfSha256, StringComparison.OrdinalIgnoreCase)
-                    || !IsSha256(expected)
-                );
-                if (match == null)
-                {
-                    if (matches.Any(item => item.Source != null))
-                        throw new InvalidDataException("A recorded local ZIP changed before Commit: " + filename);
-                    continue;
-                }
-                string resolvedName = Path.GetFileName(match.Relative);
-                artifact["filename"] = resolvedName;
-                artifact["path"] = match.Relative;
-                artifact["sha256"] = match.Sha256;
-                if (!String.Equals(filename, resolvedName, StringComparison.Ordinal))
-                    renamed[filename] = resolvedName;
-            }
-        }
     }
 
     public string ListBackups(string systemId, string logicalSystemId)

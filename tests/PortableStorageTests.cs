@@ -8676,6 +8676,7 @@ internal static partial class PortableStorageTests
         RunUnarchiveLocal(Path.GetDirectoryName(root));
         RunUnarchiveCases(Path.GetDirectoryName(root));
         RunReworkLocal(Path.GetDirectoryName(root));
+        RunRecordReferences(Path.GetDirectoryName(root));
         RunPathLength(Path.GetDirectoryName(root), args[1]);
         RunLongNames(Path.GetDirectoryName(root));
         RunLocalCopyPlace(Path.GetDirectoryName(root));

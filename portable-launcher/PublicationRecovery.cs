@@ -979,14 +979,20 @@ internal sealed partial class PortableStorage
         ChangedEvidenceSkips skips
     )
     {
-        if (!String.IsNullOrWhiteSpace(changedSource))
-            skips.Sources.Add(Path.GetFullPath(changedSource));
-        foreach (string candidate in found.Unmatched)
-            skips.Sources.Add(Path.GetFullPath(candidate));
+        string[] files = found
+            .Unmatched.Concat(new[] { changedSource })
+            .Where(path => !String.IsNullOrWhiteSpace(path))
+            .Select(Path.GetFullPath)
+            .ToArray();
+        skips.Sources.UnionWith(files);
         string warning = ChangedRecordedEvidenceWarning(organization, filename);
         if (skips.Warnings.Contains(warning))
+        {
+            skips.Files[warning].UnionWith(files);
             return;
+        }
         skips.Warnings.Add(warning);
+        skips.Files[warning] = new HashSet<string>(files, StringComparer.OrdinalIgnoreCase);
         skips.AuditLines.Add(
             "COMMIT EVIDENCE LEFT AS RECORDED: "
                 + CleanLine(filename, ChangedEvidenceFilenameLimit)
@@ -1001,8 +1007,13 @@ internal sealed partial class PortableStorage
     {
         // Full paths of the changed local files. They stay local and unpublished.
         public readonly HashSet<string> Sources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // One audit line for each warning, in the same order.
         public readonly List<string> Warnings = new List<string>();
         public readonly List<string> AuditLines = new List<string>();
+
+        // The changed local files that each warning is about.
+        public readonly Dictionary<string, HashSet<string>> Files = new Dictionary<string, HashSet<string>>();
 
         // Recorded paths of Documents that need no work although a local copy is here (StaysAsRecorded).
         public readonly HashSet<string> Kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
