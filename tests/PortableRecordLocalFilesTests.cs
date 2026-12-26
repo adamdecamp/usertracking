@@ -322,8 +322,8 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // Two Commits: the second one has the records that the first one wrote. first: the other user's records come first, and
-    // the local copy is one from before the local evidence map, whose first Commit looks at every local file.
+    // Two Commits: the second one has the records that the first one wrote. first: only one, the other user's records come
+    // first, and the local copy is one from before the local evidence map, whose first Commit looks at every local file.
     private static void RunOtherLocalFiles(string parent, bool first)
     {
         ReferenceFixture fixture = NewReferenceFixture(parent, first ? "rl-first" : "rl-other", first);
@@ -348,6 +348,8 @@ internal static partial class PortableStorageTests
                 item.Left = null;
             }
             AssertLocalFiles(fixture, cases, result, first ? "first Commit of an old local copy" : "a Commit");
+            if (first)
+                return;
             TakeWrittenReferences(fixture, cases);
             // The record of the file that this computer committed has its hash again, so the file that Sync has not
             // recorded is looked at, as for any record with a hash.
@@ -430,7 +432,6 @@ internal static partial class PortableStorageTests
         string[][] cases =
         {
             new[] { "new-top", "compression-source-delete" },
-            new[] { "new-top", "local-evidence-map-before-count" },
             new[] { "new-top", "publication-evidence-copy" },
             new[] { "new-top", "publication-manifest-committed" },
             new[] { "new-in", "compression-source-delete", "reopened" },

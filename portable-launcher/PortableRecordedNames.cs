@@ -16,8 +16,8 @@ using System.Linq;
 // Rework is not refused: the page drops the record of a file it marks REWORK, so no record follows the file in the local copy.
 internal sealed partial class PortableStorage
 {
-    // The hashes that one version of the saved records gives for each path, "" for a record with none. A Sync moves its new files one by one, so the
-    // records are not read again for each of them.
+    // The hashes that one version of the saved records gives for each path, "" for a record with none. A Sync moves its new
+    // files one by one, so the records are not read again for each of them.
     private sealed class SavedHashes
     {
         public string Version;
