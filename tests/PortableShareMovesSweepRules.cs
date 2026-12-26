@@ -313,13 +313,16 @@ internal static partial class PortableStorageTests
             string path = (string)item.Value["path"],
                 hash = item.Value.ContainsKey("sha256") ? (string)item.Value["sha256"] : null;
             // The found- and put- styles record the released file with no hash, and the put- styles the other file
-            // they put at its old name, for the user Second.
+            // they put at its old name, for the user Second. A record that lost its hash (NoHash) gets it back from the
+            // receipt that this computer has of the file, and it has none of the PDF of rework-unsaved.
             bool put = run.Case.Style.StartsWith("put-", StringComparison.Ordinal),
                 bare =
                     hash == null
                     && (
                         item.Key == run.Main.Name
-                            ? put || run.Case.Style.StartsWith("found-", StringComparison.Ordinal)
+                            ? put
+                                || run.Case.Style.StartsWith("found-", StringComparison.Ordinal)
+                                || (run.Case.Scenario.NoHash && run.Case.Kind == "rework-unsaved")
                             : put && item.Key == "Second"
                     );
             SweepDocument document = run.Documents.FirstOrDefault(known => known.Name == item.Key);
