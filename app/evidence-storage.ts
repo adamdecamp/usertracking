@@ -1444,6 +1444,8 @@ export type EvidenceRenameResult = {
   cancelled?: boolean | undefined;
   /** A queued rename of a file no record names: Commit applies it without one. */
   unrecorded?: boolean | undefined;
+  /** The hashes of the file whose rename waits, by which its own records are told from another Document's. */
+  hashes?: string[] | undefined;
 };
 export function applyEvidenceRename(candidate: ScannedEvidence, result: EvidenceRenameResult) {
   if (result.collisionPath) return;
@@ -1553,6 +1555,7 @@ export async function normalizeEvidenceDate(
       queued: result.queued,
       cancelled: result.cancelled,
       unrecorded: result.unrecorded,
+      hashes: result.sha256,
       ref: result.collision
         ? undefined
         : {

@@ -84,6 +84,11 @@ export const decodeMoveDismiss: RuntimeDecoder<MoveRetargetResponse | undefined>
 const samePath = (left: string | undefined, right: string) =>
   (left ?? '').replaceAll('\\', '/').toLowerCase() === right.replaceAll('\\', '/').toLowerCase();
 
+/** Whether the artifact is recorded at `path` and is the Document's: with `hashes`, one with another hash is not. */
+export const isOwnRecordAt = (artifact: Artifact, path: string, hashes?: readonly string[]) =>
+  samePath(artifact.path, path) &&
+  (!hashes || !artifact.sha256 || hashes.some(hash => hash.toLowerCase() === artifact.sha256?.toLowerCase()));
+
 /**
  * Points every artifact recorded at `from` (one path or several) at `to` (path and filename). With `hashes`, an
  * artifact recorded with another hash belongs to another Document and is left alone. Returns the same array when
@@ -97,10 +102,7 @@ export function retargetArtifactPath<T extends {artifacts: Artifact[]}>(
 ): T[] {
   const filename = to.split('/').pop() ?? to,
     sources = typeof from === 'string' ? [from] : from,
-    own = new Set(hashes?.map(hash => hash.toLowerCase())),
-    matches = (artifact: Artifact) =>
-      sources.some(source => samePath(artifact.path, source)) &&
-      (!hashes || !artifact.sha256 || own.has(artifact.sha256.toLowerCase()));
+    matches = (artifact: Artifact) => sources.some(source => isOwnRecordAt(artifact, source, hashes));
   let changed = false;
   const next = users.map(user => {
     if (!user.artifacts.some(matches)) return user;
@@ -170,5 +172,5 @@ export function retargetInSystem<T extends {systemId: string}>(
 /** retargetArtifactPath for several moves in turn (the Document Renamer's queued renames). */
 export const retargetArtifactPaths = <T extends {artifacts: Artifact[]}>(
   users: T[],
-  moves: readonly {from: string; to: string}[]
-): T[] => moves.reduce((current, move) => retargetArtifactPath(current, move.from, move.to), users);
+  moves: readonly {from: string; to: string; hashes?: string[] | undefined}[]
+): T[] => moves.reduce((current, move) => retargetArtifactPath(current, move.from, move.to, move.hashes), users);

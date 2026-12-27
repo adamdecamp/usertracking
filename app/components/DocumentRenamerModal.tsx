@@ -62,7 +62,9 @@ export function DocumentRenamerModal({
    * the records now follow. Commit applies the queued rename of a recorded PDF only while the records name the new
    * path; it applies the queued rename of a PDF no record names as it is.
    */
-  onRenamesQueued: (moves: {from: string; to: string}[]) => Promise<readonly {from: string; to: string}[]>;
+  onRenamesQueued: (
+    moves: Pick<QueuedRename, 'from' | 'to' | 'hashes'>[]
+  ) => Promise<readonly {from: string; to: string}[]>;
 }) {
   const bridge = recognitionAliasSnapshot(),
     aliases = bridge.aliases.filter(alias => alias.systemId === system.id),
@@ -135,6 +137,7 @@ export function DocumentRenamerModal({
               to: result.path,
               cancelled: result.cancelled,
               unrecorded: result.unrecorded,
+              hashes: result.hashes,
               item,
               ref: result.ref
             });

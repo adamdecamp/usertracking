@@ -57,10 +57,11 @@ internal sealed partial class PortableStorage
         ShareMoveStamp stamp = null;
         if (legacy)
         {
-            // Old records with no hash, or a file no record names: one counted read of the system folder, never a write.
+            // Records with no hash or different ones, or a file none names: one counted read of the system folder,
+            // never a write.
             try
             {
-                expected = HashShareMoveSource(systemId, source, null, false, out stamp);
+                expected = QueuedSourceSha256(systemId, source, null, false, named, out stamp);
             }
             catch (FileNotFoundException)
             {
@@ -123,7 +124,9 @@ internal sealed partial class PortableStorage
     }
 
     // The expected hash H, first match wins (design 2.3): the entry's published hash, the working records, the last
-    // committed records, then the hash the request carries. named: the working records name the file now.
+    // committed records, then the hash the request carries. named: the working records name the file now. Null when the
+    // entry has no published hash and the working records give the path different hashes: they do not say which is the
+    // file's, and the request's may be another Document's, so the caller reads the file (QueuedSourceSha256).
     private string ArchiveExpectedSha256(
         string workspace,
         Dictionary<string, object> entry,
@@ -161,7 +164,18 @@ internal sealed partial class PortableStorage
         }
         string working = RecordedArtifactSha256(database, source, out named);
         if (!IsSha256(expected))
+        {
+            if (
+                working != null
+                && NamedByOtherDocument(
+                    database,
+                    source,
+                    new HashSet<string>(StringComparer.OrdinalIgnoreCase) { working }
+                )
+            )
+                return null;
             expected = working;
+        }
         string baseHash;
         bool baseNamed;
         if (!IsSha256(expected) && TryReadLocalWorkspaceBaseDatabase(workspace, out database, out baseHash))

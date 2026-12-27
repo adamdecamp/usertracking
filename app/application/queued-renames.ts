@@ -1,6 +1,6 @@
 import type {Artifact} from '../domain/tracker-models.ts';
 import {errorAuditAction, errorDetail} from '../error-utils.ts';
-import {atCommitCheck, atCommitSuffix, retargetArtifactPaths, retargetInSystem} from './move-review.ts';
+import {atCommitCheck, atCommitSuffix, isOwnRecordAt, retargetArtifactPaths, retargetInSystem} from './move-review.ts';
 
 /**
  * The Document Renamer's renames of PDFs on the system folder, which the launcher leaves for the next Commit (queued).
@@ -15,24 +15,28 @@ export type QueuedRename = {
   to: string;
   cancelled?: boolean | undefined;
   unrecorded?: boolean | undefined;
+  /** The Document's hashes, from the launcher's answer: a record with another hash at the old path stays as it is. */
+  hashes?: string[] | undefined;
 };
+type RecordMove = Pick<QueuedRename, 'from' | 'to' | 'hashes'>;
 
 const sameMovePath = (left: string | undefined, right: string) =>
   (left ?? '').replaceAll('\\', '/').toLowerCase() === right.replaceAll('\\', '/').toLowerCase();
 
 /**
- * Points the records of one system at each queued rename whose old path a record names. Returns the renames the
+ * Points the Document's records in one system at each queued rename whose old path they name. Returns the renames the
  * records now follow (a repeat of a waiting rename the records already follow included), and the users (the same array
  * when nothing changed, so nothing needs saving).
  */
 export function retargetQueuedRenames<T extends {systemId: string; artifacts: Artifact[]}>(
   users: T[],
   systemId: string,
-  moves: readonly {from: string; to: string}[]
+  moves: readonly RecordMove[]
 ) {
   const own = users.filter(user => user.systemId === systemId),
-    recorded = (path: string) => own.some(user => user.artifacts.some(item => sameMovePath(item.path, path))),
-    named = moves.filter(move => recorded(move.from) || recorded(move.to));
+    recorded = (path: string, {hashes}: RecordMove) =>
+      own.some(user => user.artifacts.some(item => isOwnRecordAt(item, path, hashes))),
+    named = moves.filter(move => recorded(move.from, move) || recorded(move.to, move));
   return {named, users: retargetInSystem(users, systemId, records => retargetArtifactPaths(records, named))};
 }
 
@@ -55,14 +59,14 @@ export type QueuedRenameOutcome<T extends QueuedRename> = {
  */
 export async function settleQueuedRenames<T extends QueuedRename>(
   moves: readonly T[],
-  pointRecords: (moves: {from: string; to: string}[]) => Promise<readonly {from: string; to: string}[]>,
+  pointRecords: (moves: RecordMove[]) => Promise<readonly {from: string; to: string}[]>,
   undo: (move: T) => Promise<void>
 ): Promise<QueuedRenameOutcome<T>> {
   if (!moves.length) return {kept: [], dropped: []};
   let named: readonly {from: string; to: string}[] = [],
     recordsError: string | undefined;
   try {
-    named = await pointRecords(moves.map(move => ({from: move.from, to: move.to})));
+    named = await pointRecords(moves.map(move => ({from: move.from, to: move.to, hashes: move.hashes})));
   } catch (error) {
     recordsError = errorDetail(error, 'The records could not be saved.');
   }
