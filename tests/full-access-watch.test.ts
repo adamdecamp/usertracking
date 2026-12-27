@@ -48,7 +48,7 @@ test('the way out the warning names is real: a refused Commit at Log Off keeps t
   assert.match(logOff, /'The Commit at Log Off failed\. Your changes are kept in the local copy\.'/);
   assert.match(
     storage,
-    /if \(workspaceState != null && workspaceState\.Dirty\)[\s\S]*?manifestDatabase = MergeLocalWorkspaceDatabase\(baseDatabase, localDatabase, latestSharedDatabase\);/
+    /if \(workspaceState != null && workspaceState\.Dirty\)[\s\S]*?manifestDatabase = MergeLocalWorkspaceDatabase\(\s*baseDatabase,\s*localDatabase,\s*latestSharedDatabase,\s*\(path, sha256, local\) => IsMergedFile\(systemId, path, sha256, local\)\s*\);/
   );
   assert.match(reconcile, /if \(conflicts\.Count > 0\)\s*throw new InvalidDataException\(/);
 });

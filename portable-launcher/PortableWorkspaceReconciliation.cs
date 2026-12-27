@@ -156,7 +156,8 @@ internal sealed partial class PortableStorage
     private Dictionary<string, object> MergeLocalWorkspaceDatabase(
         Dictionary<string, object> baseDatabase,
         Dictionary<string, object> localDatabase,
-        Dictionary<string, object> sharedDatabase
+        Dictionary<string, object> sharedDatabase,
+        Func<string, string, bool, bool> isFileOf
     )
     {
         ValidateDatabaseObject(baseDatabase);
@@ -168,14 +169,16 @@ internal sealed partial class PortableStorage
                 ObjectArray(baseDatabase["systems"]),
                 ObjectArray(localDatabase["systems"]),
                 ObjectArray(sharedDatabase["systems"]),
-                conflicts
+                conflicts,
+                isFileOf
             ),
             mergedUsers = MergeRecordArray(
                 "user",
                 ObjectArray(baseDatabase["users"]),
                 ObjectArray(localDatabase["users"]),
                 ObjectArray(sharedDatabase["users"]),
-                conflicts
+                conflicts,
+                isFileOf
             );
         if (conflicts.Count > 0)
             throw new InvalidDataException(
@@ -204,7 +207,8 @@ internal sealed partial class PortableStorage
         object[] baseItems,
         object[] localItems,
         object[] sharedItems,
-        List<string> conflicts
+        List<string> conflicts,
+        Func<string, string, bool, bool> isFileOf
     )
     {
         Dictionary<string, Dictionary<string, object>> baseline = RecordsById(baseItems, label),
@@ -222,24 +226,16 @@ internal sealed partial class PortableStorage
             baseline.TryGetValue(id, out baseItem);
             local.TryGetValue(id, out localItem);
             shared.TryGetValue(id, out sharedItem);
-            // A hash that one side added to a Document that had none is no edit (PortableMergedRecordHashes.cs).
-            ShareAddedHashes(ref baseItem, ref localItem, ref sharedItem);
-            // Compliance history is recorded automatically on both computers, so it never counts as a conflicting edit:
-            // records are compared without it, and the two histories are combined afterward.
-            Dictionary<string, object> baseCore = WithoutComplianceLog(baseItem),
-                localCore = WithoutComplianceLog(localItem),
-                sharedCore = WithoutComplianceLog(sharedItem);
             Dictionary<string, object> selected;
-            if (RecordsEqual(localCore, baseCore))
-                selected = sharedItem;
-            else if (RecordsEqual(sharedCore, baseCore))
-                selected = localItem;
-            else if (RecordsEqual(localCore, sharedCore))
-                selected = localItem;
-            else
+            if (!TryMergeRecord(baseItem, localItem, sharedItem, out selected))
             {
-                conflicts.Add(label + " " + id);
-                continue;
+                // A hash that one side added to a Document that had none is no edit (PortableMergedRecordHashes.cs).
+                ShareAddedHashes(ref baseItem, ref localItem, ref sharedItem, isFileOf);
+                if (!TryMergeRecord(baseItem, localItem, sharedItem, out selected))
+                {
+                    conflicts.Add(label + " " + id);
+                    continue;
+                }
             }
             if (selected == null)
                 continue;
@@ -251,6 +247,24 @@ internal sealed partial class PortableStorage
             merged.Add(copy);
         }
         return merged.ToArray();
+    }
+
+    // The record of the side that changed it, or of both when they made the same change; false when they differ. Compliance
+    // history is recorded automatically on both computers, so it never counts as a conflicting edit: records are compared
+    // without it, and the two histories are combined afterward.
+    private bool TryMergeRecord(
+        Dictionary<string, object> baseItem,
+        Dictionary<string, object> localItem,
+        Dictionary<string, object> sharedItem,
+        out Dictionary<string, object> selected
+    )
+    {
+        Dictionary<string, object> baseCore = WithoutComplianceLog(baseItem),
+            localCore = WithoutComplianceLog(localItem),
+            sharedCore = WithoutComplianceLog(sharedItem);
+        bool localUnchanged = RecordsEqual(localCore, baseCore);
+        selected = localUnchanged ? sharedItem : localItem;
+        return localUnchanged || RecordsEqual(sharedCore, baseCore) || RecordsEqual(localCore, sharedCore);
     }
 
     private static Dictionary<string, object> WithoutComplianceLog(Dictionary<string, object> record)

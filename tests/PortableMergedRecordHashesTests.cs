@@ -147,8 +147,9 @@ internal static partial class PortableStorageTests
         );
     }
 
-    // The merged records, or null when the merge asks the operator to reconcile them.
-    private static string MergeOf(PortableStorage storage, Dictionary<string, object>[] sides)
+    // The merged records, or null when the merge asks the operator to reconcile them. isFile: whether the file that a
+    // record with no hash means is the one with the added hash (RunMergedFileHashes has the real files).
+    private static string MergeOf(PortableStorage storage, Dictionary<string, object>[] sides, bool isFile = true)
     {
         Func<string[]> documents = () =>
             sides
@@ -159,7 +160,14 @@ internal static partial class PortableStorageTests
             refusal = RefusalMessage(() =>
                 merged = MergeText(
                     (Dictionary<string, object>)
-                        InvokePrivate(storage, "MergeLocalWorkspaceDatabase", sides[0], sides[1], sides[2])
+                        InvokePrivate(
+                            storage,
+                            "MergeLocalWorkspaceDatabase",
+                            sides[0],
+                            sides[1],
+                            sides[2],
+                            new Func<string, string, bool, bool>((path, sha256, local) => isFile)
+                        )
                 )
             );
         Assert(
@@ -185,6 +193,7 @@ internal static partial class PortableStorageTests
     {
         string[] adding = { "hash", "other-value", "hash-email", "hash-rename", "replaced-hash" };
         var merges = new HashSet<string>(StringComparer.Ordinal);
+        var otherFile = new HashSet<string>(StringComparer.Ordinal);
         var wrong = new List<string>();
         using (var storage = new PortableStorage("DOMAIN\\merge", Path.Combine(parent, "merge", "mappings.json")))
             foreach (string records in new[] { "one", "two", "hashed" })
@@ -219,6 +228,21 @@ internal static partial class PortableStorageTests
                         continue;
                     }
                     merges.Add(pair);
+                    // Only one side's record gives the hash, and the other one can mean another file.
+                    if (
+                        !plain
+                        && MergeOf(
+                            storage,
+                            new[]
+                            {
+                                MergeRecords(records).Database,
+                                MergeRecords(records, local).Database,
+                                MergeRecords(records, shared).Database,
+                            },
+                            false
+                        ) != null
+                    )
+                        otherFile.Add(pair);
                     string both = MergeText(MergeRecords(records, local, shared).Database);
                     if (
                         local == shared
@@ -261,6 +285,16 @@ internal static partial class PortableStorageTests
         expect("two", "email review-flag add-document add-same-type second-hash hash-email", true, "hash");
         expect("two", "rename organize archive other-value stored-again", false, "hash");
         expect("hashed", "email rename hash-gone other-value", false, "hash");
+        // For another file, only a record with the path that the system folder's records give the hash with gets it.
+        foreach (string edit in "email review-flag rename organize archive".Split(' '))
+        {
+            if (otherFile.Contains("one: hash | " + edit))
+                wrong.Add("one: hash | " + edit + " gave the hash to another file");
+            if (otherFile.Contains("one: " + edit + " | hash") != (edit == "email" || edit == "review-flag"))
+                wrong.Add("one: " + edit + " | hash is wrong for another file");
+        }
+        if (otherFile.Contains("one: hash-rename | rename") || !otherFile.Contains("one: rename | hash-rename"))
+            wrong.Add("one: the same rename on both sides is wrong for another file");
         Assert(wrong.Count == 0, wrong.Count + " merges are wrong: " + String.Join("; ", wrong.Take(60)));
     }
 
