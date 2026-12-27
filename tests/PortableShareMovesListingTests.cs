@@ -23,8 +23,11 @@ internal static partial class PortableStorageTests
         RunListingArchive(parent);
         RunListingOldCopies(parent);
         RunListingStoppedCopy(parent);
+        RunListingStoppedReceipts(parent);
+        RunListingStoppedWithoutSource(parent);
         RunListingPreflight(parent);
         RunListingRecovery(parent);
+        RunListingRecoveryCopies(parent);
     }
 
     // The rows of a scan by path, and those with no path under "". The system folder is not changed.
@@ -385,10 +388,23 @@ internal static partial class PortableStorageTests
                 "A listing of one organization shows a file where its move takes it: " + Json.Serialize(to)
             );
             PointArtifact(artifact, name);
+            // The copy of a stopped Commit: its receipt is still the one in the organization it comes from.
+            StopCommit(fixture, "move-copy");
+            to = ScanRows(fixture, "EXT");
+            all = ScanRows(fixture);
+            Assert(
+                ListsFile(fixture, to, name, name)
+                    && !IsExternal(to, name)
+                    && !IsExternal(all, name)
+                    && !ScanRows(fixture, "GOV").ContainsKey(source),
+                "A listing of one organization knows the published copy of a stopped Commit: " + Json.Serialize(to)
+            );
             Publish(fixture);
+            to = ScanRows(fixture, "EXT");
             Assert(
                 !ScanRows(fixture, "GOV").ContainsKey(source)
-                    && ListsFile(fixture, ScanRows(fixture, "EXT"), name, name),
+                    && ListsFile(fixture, to, name, name)
+                    && !IsExternal(to, name),
                 "The same rows after Commit."
             );
         }

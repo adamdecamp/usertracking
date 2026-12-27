@@ -10,32 +10,60 @@ internal sealed partial class PortableStorage
     // An old copy, or a copy left by a stopped Commit, is listed as any other file unless the next Commit removes it.
     private void AddCopiesThatStay(ShareListing view, List<DirectoryScanEntry> rows)
     {
+        foreach (KeyValuePair<string, ListedOldCopy> pair in view.OldCopies.Where(pair => pair.Value.File != null))
+            AddCopyThatStays(view, pair.Key, pair.Value.File, rows);
+        foreach (KeyValuePair<string, DirectoryScanEntry> pair in view.LeftoverFiles)
+            AddCopyThatStays(view, pair.Key, pair.Value, rows);
+    }
+
+    private void AddCopyThatStays(
+        ShareListing view,
+        string relative,
+        DirectoryScanEntry file,
+        List<DirectoryScanEntry> rows
+    )
+    {
+        if (CommitRemovesCopy(view, relative))
+            view.CopiesLeftOut++;
+        else
+            rows.Add(ListedEntry(file, relative, relative));
+    }
+
+    // relative: the name of an old copy whose File is set, or that of a copy left by a stopped Commit.
+    private bool CommitRemovesCopy(ShareListing view, string relative)
+    {
+        ReadCopyRecords(view);
+        // Without readable working records a record may name the file.
+        if (view.Working == null)
+            return false;
+        ListedOldCopy copy;
+        return view.OldCopies.TryGetValue(relative, out copy)
+            ? IsCopyToRemove(view, relative, copy, view.Working)
+            : IsRedundantCopy(
+                view.Leftovers[relative],
+                view.Root,
+                RecordPaths(view.Working),
+                view.Records,
+                view.Committed
+            );
+    }
+
+    private void ReadCopyRecords(ShareListing view)
+    {
+        if (view.RecordsRead)
+            return;
+        view.RecordsRead = true;
         string workspace = LocalWorkspaceRoot(view.SystemId),
             committedHash;
-        Dictionary<string, object> committed,
-            working = null;
-        TryReadLocalWorkspaceBaseDatabase(workspace, out committed, out committedHash);
+        TryReadLocalWorkspaceBaseDatabase(workspace, out view.Committed, out committedHash);
         try
         {
-            working = ReadLocalWorkspaceDatabase(workspace);
+            view.Working = ReadLocalWorkspaceDatabase(workspace);
         }
         catch (Exception)
         {
-            // Without readable working records a record may name the file, so it is listed.
+            // Working stays null.
         }
-        foreach (KeyValuePair<string, ListedOldCopy> pair in view.OldCopies.Where(pair => pair.Value.File != null))
-            if (working != null && IsCopyToRemove(view, pair.Key, pair.Value, working))
-                view.CopiesLeftOut++;
-            else
-                rows.Add(ListedEntry(pair.Value.File, pair.Key, pair.Key));
-        foreach (KeyValuePair<string, DirectoryScanEntry> pair in view.LeftoverFiles)
-            if (
-                working != null
-                && IsRedundantCopy(view.Leftovers[pair.Key], view.Root, RecordPaths(working), view.Records, committed)
-            )
-                view.CopiesLeftOut++;
-            else
-                rows.Add(ListedEntry(pair.Value, pair.Key, pair.Key));
     }
 
     // The rule of RetireOldCopy: a name that a record or a waiting local file has stays, and so does a file that is not
@@ -128,6 +156,25 @@ internal sealed partial class PortableStorage
             view == null || view.ByName.Count == 0 ? null : WaitingMoveAt(view.SystemId, view.Records, recordedPath);
         string path = entry == null ? null : RecordedPathUnder(view.Root, MapField(entry, "shareSource"));
         return path != null && File.Exists(path);
+    }
+
+    // Archive recovery: an archived file it does not take, because the next Commit moves or removes it. An old copy or a
+    // copy left by a stopped Commit that is the last file of its Document is taken, as Commit would leave it there.
+    private bool StaysInArchive(ShareListing view, string path)
+    {
+        if (view == null)
+            return false;
+        string relative = view.RelativeOf(path);
+        if (view.HoldsWaiting(relative))
+            return true;
+        ListedOldCopy copy;
+        if (view.OldCopies.TryGetValue(relative, out copy))
+        {
+            copy.File = ShareEntry(view.Root, relative);
+            // Gone, or its path is too long to open: recovery says so itself.
+            return copy.File != null && CommitRemovesCopy(view, relative);
+        }
+        return view.Leftovers.ContainsKey(relative) && CommitRemovesCopy(view, relative);
     }
 
     // Archive recovery puts no file at the old or new name of a waiting move, or at that of an old copy. A Document left

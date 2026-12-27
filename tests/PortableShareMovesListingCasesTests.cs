@@ -104,14 +104,7 @@ internal static partial class PortableStorageTests
             CommitDocument(fixture, "Published");
             AddSharedFile(fixture, source, "listing stopped");
             Organize(fixture, source, "DTA Training");
-            SweepWatch(
-                stage =>
-                {
-                    if (stage == "move-copy")
-                        throw new IOException(SweepStop);
-                },
-                () => CommitFailure(fixture)
-            );
+            StopCommit(fixture, "move-copy");
             var rows = ScanRows(fixture);
             Assert(
                 File.Exists(SharePath(fixture, source))
@@ -137,6 +130,114 @@ internal static partial class PortableStorageTests
             Assert(
                 !File.Exists(SharePath(fixture, name)) && ListsFile(fixture, ScanRows(fixture), source, source),
                 "The next Commit removes it."
+            );
+        }
+    }
+
+    private static void StopCommit(MoveFixture fixture, string at)
+    {
+        bool stopped = false;
+        SweepWatch(
+            stage =>
+            {
+                if (stage != at)
+                    return;
+                stopped = true;
+                throw new IOException(SweepStop);
+            },
+            () => CommitFailure(fixture)
+        );
+        Assert(stopped, "The Commit stops at " + at + ".");
+    }
+
+    // A published Document whose Commit stopped is not said to be added outside the app: its receipt is the one at the
+    // old name, or the one at the new name once the Commit wrote that.
+    private static void RunListingStoppedReceipts(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "listing-receipts");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitDocument(fixture, "Receipt");
+            string source = (string)artifact["path"],
+                name = OrganizeTraining + Path.GetFileName(source);
+            Organize(fixture, source, "DTA Training");
+            PointArtifact(artifact, name);
+            StopCommit(fixture, "move-copy");
+            var rows = ScanRows(fixture);
+            Assert(
+                File.Exists(SharePath(fixture, source))
+                    && ListsFile(fixture, rows, name, name)
+                    && !IsExternal(rows, name),
+                "The copy of a stopped Commit has the receipt of the old name: " + Json.Serialize(rows)
+            );
+            // Its copy has another time than the old file, so only the receipt that Commit writes for it describes it.
+            File.SetLastWriteTimeUtc(SharePath(fixture, name), new DateTime(2026, 1, 5, 0, 0, 0, DateTimeKind.Utc));
+            Assert(IsExternal(ScanRows(fixture), name), "No receipt describes the changed time.");
+            StopCommit(fixture, "publication-evidence-verified");
+            rows = ScanRows(fixture);
+            Assert(
+                File.Exists(SharePath(fixture, source))
+                    && ListsFile(fixture, rows, name, name)
+                    && !IsExternal(rows, name),
+                "The copy of a stopped Commit has its own receipt: " + Json.Serialize(rows)
+            );
+            Publish(fixture);
+            rows = ScanRows(fixture);
+            Assert(ListsFile(fixture, rows, name, name) && !IsExternal(rows, name), "The same row after Commit.");
+        }
+    }
+
+    // The old file is gone after a stopped Commit: the file at the new name is listed as Commit takes it.
+    private static void RunListingStoppedWithoutSource(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "listing-stopped-gone");
+        using (fixture.Storage)
+        {
+            // Commit finished the move, and another file took the name since.
+            Dictionary<string, object> artifact = CommitDocument(fixture, "Replaced");
+            string source = (string)artifact["path"],
+                name = OrganizeTraining + Path.GetFileName(source);
+            Organize(fixture, source, "DTA Training");
+            PointArtifact(artifact, name);
+            StopCommit(fixture, "move-retire");
+            fixture.Revision--;
+            AddSharedFile(fixture, name, "listing replaced");
+            var rows = ScanRows(fixture);
+            Assert(
+                !File.Exists(SharePath(fixture, source))
+                    && MoveLedgerMap(fixture.Storage, fixture.SystemId)[name].ContainsKey("shareSource")
+                    && !rows.ContainsKey("")
+                    && !rows.ContainsKey(source)
+                    && ListsFile(fixture, rows, name, name)
+                    && ListsFile(fixture, LocationRows(fixture), name, name),
+                "Another file at the new name of a finished move is listed as any other: " + Json.Serialize(rows)
+            );
+            Publish(fixture);
+            Assert(
+                ReviewOf(fixture, source) == null && ListsFile(fixture, ScanRows(fixture), name, name),
+                "Commit finishes that move with the file at its name."
+            );
+            // The copy has the bytes the journal lists, which the move itself does not expect.
+            source = DocumentPath("Journal");
+            name = OrganizeTraining + Path.GetFileName(source);
+            AddSharedFile(fixture, source, "listing journal");
+            Organize(fixture, source, "DTA Training");
+            StopCommit(fixture, "move-copy");
+            File.Delete(SharePath(fixture, source));
+            var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
+            map[name]["shareMoveSha256"] = new string('b', 64);
+            InvokePrivate(fixture.Storage, "WriteLocalEvidenceMap", fixture.SystemId, map);
+            rows = ScanRows(fixture);
+            Assert(
+                !rows.ContainsKey("")
+                    && ListsFile(fixture, rows, name, name)
+                    && ListsFile(fixture, LocationRows(fixture), name, name),
+                "The file the journal lists is the file of the move: " + Json.Serialize(rows)
+            );
+            Publish(fixture);
+            Assert(
+                ReviewOf(fixture, source) == null && ListsFile(fixture, ScanRows(fixture), name, name),
+                "Commit takes it for the file of the move too."
             );
         }
     }
@@ -185,6 +286,55 @@ internal static partial class PortableStorageTests
                 "The PDF waits for its REWORK name."
             );
             AddSharedFile(fixture, marked + ".zip", "preflight marked");
+            // A file of another type whose REWORK name a waiting move has.
+            const string note = "Organizations/GOV/Sample_Note.docx",
+                noteName = "Organizations/GOV/REWORK_Sample_Note.docx";
+            string first = DocumentPath("First"),
+                second = DocumentPath("Second");
+            File.WriteAllText(SharePath(fixture, note), "preflight note");
+            QueueMove(
+                fixture.Storage,
+                fixture.SystemId,
+                first,
+                noteName,
+                "rename",
+                null,
+                Sha256(AddSharedFile(fixture, first, "preflight first")),
+                false
+            );
+            // A disabled SAAR whose name is too long for the SAAR Archive; a waiting move has the shortened name.
+            string workspace = fixture.Storage.LocalWorkspacePath(fixture.SystemId),
+                disabled = PathLengthName(
+                    Math.Max(workspace.Length, fixture.Shared.Length),
+                    right,
+                    261,
+                    "GEN_SAAR",
+                    "_DISABLED.pdf.zip"
+                );
+            Func<int, string> shortened = index =>
+                right
+                + (string)InvokePrivate(
+                    null,
+                    "ArchiveName",
+                    fixture.Shared,
+                    workspace,
+                    right,
+                    disabled,
+                    ".pdf.zip",
+                    index,
+                    0
+                );
+            AddSharedFile(fixture, "Organizations/GOV/" + disabled, "preflight disabled");
+            QueueMove(
+                fixture.Storage,
+                fixture.SystemId,
+                second,
+                shortened(0),
+                "archive",
+                "Permanent SAAR",
+                Sha256(AddSharedFile(fixture, second, "preflight second")),
+                false
+            );
             HideWaitingMoves(fixture);
             Dictionary<string, object> answer = Decode(
                 fixture.Storage.ProcessReworkRetention(fixture.SystemId, "listing-rules", true)
@@ -193,14 +343,18 @@ internal static partial class PortableStorageTests
                 extracted = marked.Replace(".pdf", "_1.pdf");
             Assert(
                 ((object[])answer["errors"]).Length == 0
-                    && ((object[])answer["moved"]).Length == 2
+                    && ((object[])answer["moved"]).Length == 4
                     && File.Exists(SharePath(fixture, wrong + waiting))
                     && File.Exists(SharePath(fixture, loose))
                     && File.Exists(SharePath(fixture, pdf))
                     && !File.Exists(SharePath(fixture, right + named))
                     && File.Exists(SharePath(fixture, right + numbered))
                     && !File.Exists(SharePath(fixture, marked))
-                    && File.Exists(SharePath(fixture, extracted)),
+                    && File.Exists(SharePath(fixture, extracted))
+                    && !File.Exists(SharePath(fixture, noteName))
+                    && File.Exists(SharePath(fixture, noteName.Replace(".docx", "_1.docx")))
+                    && !File.Exists(SharePath(fixture, shortened(0)))
+                    && File.Exists(SharePath(fixture, shortened(1))),
                 "Archive Preflight leaves waiting files and names alone: " + Json.Serialize(answer)
             );
         }
@@ -253,6 +407,17 @@ internal static partial class PortableStorageTests
                 "Archive recovery leaves a waiting file and its name alone: "
                     + Json.Serialize(new object[] { present, missing })
             );
+            // With its file gone the waiting Document is not present, and the operator is told.
+            byte[] active = File.ReadAllBytes(SharePath(fixture, source));
+            File.Delete(SharePath(fixture, source));
+            missing = RecoverActive(fixture, name, file);
+            File.WriteAllBytes(SharePath(fixture, source), active);
+            Assert(
+                ((object[])missing["restored"]).Length == 0
+                    && ((object[])missing["errors"]).Length == 1
+                    && Json.Serialize(missing["errors"]).Contains("A file move that is not finished has this file"),
+                "Archive recovery reports a waiting Document whose file is gone: " + Json.Serialize(missing)
+            );
             // An archived file that waits to come back is not put back under another record's name.
             string archived = archive + Path.GetFileName(DocumentPath("Back")),
                 restored = OrganizeCyber + "Again_" + Path.GetFileName(archived),
@@ -290,5 +455,82 @@ internal static partial class PortableStorageTests
                 "Archive recovery still puts back the file of a move left for review: " + Json.Serialize(present)
             );
         }
+    }
+
+    // Archive recovery takes no archived copy that the next Commit removes. When it is the last file of its Document,
+    // Commit leaves it, and it is put back.
+    private static void RunListingRecoveryCopies(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "listing-last-copy");
+        using (fixture.Storage)
+        {
+            // An old copy: the Document came back from the Archive, where its file could not be removed.
+            Dictionary<string, object> artifact = CommitDocument(fixture, "Return");
+            string active = (string)artifact["path"],
+                archived = ArchivePath(fixture, artifact),
+                sha256 = (string)artifact["sha256"];
+            byte[] bytes = File.ReadAllBytes(SharePath(fixture, active));
+            Queue(fixture, active, archived, "archive", sha256);
+            PointArtifact(artifact, archived);
+            Publish(fixture);
+            Queue(fixture, archived, active, "restore-saar", sha256);
+            PointArtifact(artifact, active);
+            using (Pin(fixture, archived))
+                Publish(fixture);
+            Assert(
+                (string)MoveLedgerMap(fixture.Storage, fixture.SystemId)[active]["retireSource"] == archived,
+                "The archived file waits to be removed."
+            );
+            AssertLastCopyRestored(fixture, active, archived, bytes);
+            Publish(fixture);
+            Assert(
+                ReviewOf(fixture, active) == null
+                    && !MoveLedgerMap(fixture.Storage, fixture.SystemId)[active].ContainsKey("retireSource")
+                    && File.ReadAllBytes(SharePath(fixture, active)).SequenceEqual(bytes),
+                "The next Commit has nothing left to remove."
+            );
+            // The copy of a stopped Commit whose archive was undone since.
+            artifact = CommitDocument(fixture, "Undone");
+            active = (string)artifact["path"];
+            archived = ArchivePath(fixture, artifact);
+            sha256 = (string)artifact["sha256"];
+            bytes = File.ReadAllBytes(SharePath(fixture, active));
+            Queue(fixture, active, archived, "archive", sha256);
+            PointArtifact(artifact, archived);
+            StopCommit(fixture, "move-copy");
+            Assert(Queue(fixture, archived, active, "archive", sha256) == active, "The archive is undone.");
+            PointArtifact(artifact, active);
+            SaveRecords(fixture);
+            AssertLastCopyRestored(fixture, active, archived, bytes);
+            Publish(fixture);
+            Assert(
+                File.ReadAllBytes(SharePath(fixture, active)).SequenceEqual(bytes),
+                "The next Commit leaves the file that was put back."
+            );
+        }
+    }
+
+    private static void AssertLastCopyRestored(MoveFixture fixture, string active, string archived, byte[] bytes)
+    {
+        string file = Path.GetFileName(active),
+            before = ShareState(fixture);
+        HideWaitingMoves(fixture);
+        // The record names another place, so the Archive is searched while the Document is where it belongs.
+        Dictionary<string, object> kept = RecoverActive(fixture, OrganizeTraining + file, file);
+        Assert(
+            ((object[])kept["restored"]).Length == 0
+                && ((object[])kept["errors"]).Length == 0
+                && ShareState(fixture) == before,
+            "Archive recovery leaves a copy that Commit removes: " + Json.Serialize(kept)
+        );
+        File.Delete(SharePath(fixture, active));
+        Dictionary<string, object> back = RecoverActive(fixture, active, file);
+        Assert(
+            ((object[])back["restored"]).Length == 1
+                && ((object[])back["errors"]).Length == 0
+                && !File.Exists(SharePath(fixture, archived))
+                && File.ReadAllBytes(SharePath(fixture, active)).SequenceEqual(bytes),
+            "Archive recovery puts back the last copy of a Document: " + Json.Serialize(back)
+        );
     }
 }

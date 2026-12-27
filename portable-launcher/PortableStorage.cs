@@ -11097,7 +11097,6 @@ internal sealed partial class PortableStorage : IDisposable
                     if (!archivesByOrganization.TryGetValue(organization, out archivedFiles))
                     {
                         archivedFiles = EnumerateOrganizationArchiveFiles(root, organization);
-                        archivedFiles.RemoveAll(path => view != null && view.Keeps(path));
                         archivesByOrganization[organization] = archivedFiles;
                     }
                     List<string> nameMatches = archivedFiles
@@ -11106,7 +11105,7 @@ internal sealed partial class PortableStorage : IDisposable
                                     filename,
                                     Path.GetFileName(path),
                                     !String.IsNullOrWhiteSpace(expectedHash)
-                                )
+                                ) && !StaysInArchive(view, path)
                             )
                             .ToList(),
                         verified = new List<string>();

@@ -15,10 +15,10 @@ using System.Linq;
 //   the waiting move, and no two rows have the same path. The locations list leaves it out;
 // - an old copy that Commit still has to remove has no row, and neither has the copy that a stopped Commit made for a
 //   move that was changed since, which the next Commit removes.
-// Archive Preflight and Archive recovery in a Full Rescan leave all those files alone and give no other file a name
-// they hold. The local evidence map, the journal of a stopped Commit and, for a copy to remove, the records in the
-// local copy decide; what is asked of the system folder is said at HeldFiles. Nothing is written. A session without
-// Full Access lists the system folder as it is, as it reads it.
+// Archive Preflight in a Full Rescan leaves all those files alone, and Archive recovery those that Commit moves or
+// removes; neither gives another file a name they hold. The local evidence map, the journal of a stopped Commit and, for
+// a copy to remove, the records in the local copy decide; what is asked of the system folder is said at HeldFiles.
+// Nothing is written. A session without Full Access lists the system folder as it is, as it reads it.
 internal sealed partial class PortableStorage
 {
     private const string ShareNameTakenRejection =
@@ -73,6 +73,12 @@ internal sealed partial class PortableStorage
         public int NamesTaken;
         public int CopiesLeftOut;
 
+        // For the copies to remove, read at the first of them (ReadCopyRecords): the working records, null when they
+        // cannot be read, and those of the last Commit.
+        public bool RecordsRead;
+        public Dictionary<string, object> Working;
+        public Dictionary<string, object> Committed;
+
         public bool HoldsNothing
         {
             get { return Finished || (ByName.Count == 0 && OldCopies.Count == 0 && Leftovers.Count == 0); }
@@ -83,7 +89,7 @@ internal sealed partial class PortableStorage
             return new Dictionary<string, T>(StringComparer.OrdinalIgnoreCase);
         }
 
-        private string RelativeOf(string path)
+        public string RelativeOf(string path)
         {
             return Relative(Root, path).Replace(Path.DirectorySeparatorChar, '/');
         }
@@ -116,14 +122,17 @@ internal sealed partial class PortableStorage
             return Storage.HeldFiles(this, published);
         }
 
-        // For Archive Preflight and Archive recovery: a file they leave alone, by its name only.
+        // For Archive Preflight, which leaves such a file alone, and the names Archive recovery gives.
         public bool Keeps(string path)
         {
             string relative = RelativeOf(path);
-            return BySource.ContainsKey(relative)
-                || ByName.ContainsKey(relative)
-                || OldCopies.ContainsKey(relative)
-                || Leftovers.ContainsKey(relative);
+            return HoldsWaiting(relative) || OldCopies.ContainsKey(relative) || Leftovers.ContainsKey(relative);
+        }
+
+        // The old or the new name of a waiting move.
+        public bool HoldsWaiting(string relative)
+        {
+            return BySource.ContainsKey(relative) || ByName.ContainsKey(relative);
         }
 
         // For the names Archive Preflight gives: one that the ledger holds is taken, whether or not a file has it.
@@ -257,6 +266,8 @@ internal sealed partial class PortableStorage
                             move.AtName.Size,
                             move.AtName.LastModifiedUnixMs
                         );
+                    if (!receipt)
+                        AddSourceReceipt(view, move, published);
                     rows.Add(ListedEntry(move.AtName, move.Name, receipt ? move.Name : move.Source));
                     continue;
                 }
@@ -269,8 +280,7 @@ internal sealed partial class PortableStorage
                 view.Missing++;
                 continue;
             }
-            if (published != null && !PathInOrganizationScope(move.Source, view.Organization))
-                AddReceiptOf(published, view.Root, move.Source);
+            AddSourceReceipt(view, move, published);
             rows.Add(ListedEntry(source, move.Name, move.Source));
         }
         if (view.OldCopies.Values.Any(copy => copy.File != null) || view.LeftoverFiles.Count > 0)
@@ -392,10 +402,20 @@ internal sealed partial class PortableStorage
         }
     }
 
-    private void AddReceiptOf(Dictionary<string, Dictionary<string, object>> published, string root, string relative)
+    // The receipt at the old name of a file that comes from another organization than the one that is listed.
+    private void AddSourceReceipt(
+        ShareListing view,
+        ListedMove move,
+        Dictionary<string, Dictionary<string, object>> published
+    )
     {
         Dictionary<string, object> receipt;
-        if (LoadPublishedEvidence(root, PublicationOrganization(relative)).TryGetValue(relative, out receipt))
-            published[relative] = receipt;
+        if (
+            published != null
+            && !PathInOrganizationScope(move.Source, view.Organization)
+            && LoadPublishedEvidence(view.Root, PublicationOrganization(move.Source))
+                .TryGetValue(move.Source, out receipt)
+        )
+            published[move.Source] = receipt;
     }
 }
