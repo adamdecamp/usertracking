@@ -4772,19 +4772,63 @@ internal static partial class PortableStorageTests
         }
     }
 
-    private static string PublicationCsv(
+    // The first row of the CSV that the page sends with a Commit (csvRows in app/csv-utils.ts), which
+    // tests/csv-backup-columns.test.ts compares with this list.
+    private static readonly string[] PublicationCsvHeader =
+    {
+        "Last name",
+        "First name",
+        "Email",
+        "Storage organization",
+        "Affiliated organizations",
+        "Information system",
+        "System status",
+        "User status",
+        "Roles",
+        "Privileged username",
+        "Privileged user type",
+        "Identity source",
+        "Organization source",
+        "Official email source",
+        "Account type source",
+        "Artifact",
+        "Status",
+        "Filename",
+        "Active exception",
+        "Exception through",
+        "Exception approver",
+        "Exception reason",
+    };
+
+    private static string PublicationCsvCells(IEnumerable<string> cells)
+    {
+        return String.Join(",", cells.Select(value => "\"" + value.Replace("\"", "\"\"") + "\""));
+    }
+
+    // One row as the page makes it. The other cells say which column they are, so a change to one of them shows.
+    private static string PublicationCsvRow(
         string organization,
         string filename,
         string status = "Current",
         string email = ""
     )
     {
-        string[] cells = Enumerable.Repeat("", 17).ToArray();
+        string[] cells = PublicationCsvHeader.Select(name => name + ", as sent").ToArray();
         cells[2] = email;
         cells[3] = organization;
-        cells[11] = status;
-        cells[12] = filename;
-        return String.Join(",", cells.Select(value => "\"" + value.Replace("\"", "\"\"") + "\""));
+        cells[16] = status;
+        cells[17] = filename;
+        return PublicationCsvCells(cells);
+    }
+
+    private static string PublicationCsvText(IEnumerable<string> rows)
+    {
+        return String.Join("\n", new[] { PublicationCsvCells(PublicationCsvHeader) }.Concat(rows));
+    }
+
+    private static string PublicationCsv(string organization, string filename)
+    {
+        return PublicationCsvText(new[] { PublicationCsvRow(organization, filename) });
     }
 
     // R.A.P.T.O.R. keeps one information system. A workstation from before that may list several mapped folders.
@@ -5360,8 +5404,7 @@ internal static partial class PortableStorageTests
                     && missingWarnings.Contains(missingName)
                     && missingWarnings.Contains("isolated as Missing")
                     && missingWarnings.Contains("Organizations/GOV/")
-                    && backup.Contains("\"Missing\",\"\"")
-                    && !backup.Contains(missingName),
+                    && backup == PublicationCsvText(new[] { PublicationCsvRow("GOV", "", "Missing") }),
                 "Genuinely absent referenced evidence must be isolated as Missing with its filename and expected local location while unrelated publication continues and the CSV remains consistent."
             );
             storage.ReleaseLease("publication-recovery", "publication-recovery-session");
@@ -5409,10 +5452,7 @@ internal static partial class PortableStorageTests
                     { "sha256", Sha256(localZip) },
                 },
             };
-            string csv = String.Join(
-                ",",
-                Enumerable.Repeat("\"Unchanged, field\"", 12).Concat(new[] { "\"" + filename + "\"" })
-            );
+            string csv = PublicationCsv("GOV", filename);
             byte[] request = Encoding.UTF8.GetBytes(
                 Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", csv } })
             );
@@ -5583,14 +5623,13 @@ internal static partial class PortableStorageTests
                 );
                 Assert(
                     File.ReadAllText(
-                            Path.Combine(
-                                shared,
-                                "System",
-                                "backup",
-                                "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv"
-                            )
+                        Path.Combine(
+                            shared,
+                            "System",
+                            "backup",
+                            "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv"
                         )
-                        .Contains(conflictName),
+                    ) == PublicationCsv("GOV", conflictName),
                     "CSV references must follow the resolved archived evidence filename."
                 );
                 string recoveredHash = Sha256(File.ReadAllBytes(manifest));
@@ -7786,10 +7825,7 @@ internal static partial class PortableStorageTests
                 "Gendell_Mark_(GOV)_PRIV_ADM_SAAR_06SEP2023.pdf"
             );
             File.WriteAllBytes(orphanPdf, PdfBytes());
-            string csv = String.Join(
-                ",",
-                Enumerable.Repeat("\"Unchanged, field\"", 12).Concat(new[] { "\"" + autoPdf + "\"", "\"No\"" })
-            );
+            string csv = PublicationCsv("GOV", autoPdf);
             byte[] publication = Encoding.UTF8.GetBytes(
                 Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", csv } })
             );
@@ -7898,23 +7934,13 @@ internal static partial class PortableStorageTests
             Assert(originalCount == 0, "Successfully compressed source PDFs must not be retained in local Complete.");
             Assert(
                 File.ReadAllText(
-                        Path.Combine(
-                            shared,
-                            "System",
-                            "backup",
-                            "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv"
-                        )
+                    Path.Combine(
+                        shared,
+                        "System",
+                        "backup",
+                        "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv"
                     )
-                    .Contains("\"" + autoPdf + ".zip\"")
-                    && File.ReadAllText(
-                            Path.Combine(
-                                shared,
-                                "System",
-                                "backup",
-                                "user-tracker-" + DateTime.UtcNow.ToString("yyyy-MM-dd") + ".csv"
-                            )
-                        )
-                        .StartsWith("\"Unchanged, field\"", StringComparison.Ordinal),
+                ) == PublicationCsv("GOV", autoPdf + ".zip"),
                 "The CSV backup must update only its Filename field after automatic publication compression."
             );
             string unindexedZipName = "Unindexed_User_(GOV)_DoD_Cyber_Cert_24AUG2026.pdf.zip",
@@ -14395,7 +14421,7 @@ internal static partial class PortableStorageTests
             );
         }
         ((Dictionary<string, object>)((object[])database["users"])[0])["artifacts"] = artifacts.ToArray();
-        string csv = String.Join("\n", fixture.Filenames.Select(name => PublicationCsv("GOV", name)));
+        string csv = PublicationCsvText(fixture.Filenames.Select(name => PublicationCsvRow("GOV", name)));
         fixture.Request = Encoding.UTF8.GetBytes(
             Json.Serialize(new Dictionary<string, object> { { "database", database }, { "csv", csv } })
         );

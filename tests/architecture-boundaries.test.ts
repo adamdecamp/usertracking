@@ -142,6 +142,7 @@ test('architectural size budgets prevent silent monolith growth', () => {
     'PortableUnarchiveCommit.cs',
     'PortableUnarchiveReview.cs',
     'PortableUnarchivePlace.cs',
+    'PortableCsvBackup.cs',
     'PortableReworkLocal.cs',
     'PortableRecordReferences.cs',
     'PortableRecordedNames.cs',
