@@ -113,18 +113,19 @@ internal static partial class PortableStorageTests
         if (before == null)
             return;
         SweepListing after = SweepListNow(run, MoveLedgerMap(run.Fixture.Storage, run.Fixture.SystemId));
-        var pending = new HashSet<string>(
-            ReviewItems(run.Fixture)
-                .Where(item => (string)item["kind"] == "retire-pending")
-                .Select(item => (string)item["path"]),
+        Func<string, HashSet<string>> listed = kind => new HashSet<string>(
+            ReviewItems(run.Fixture).Where(item => (string)item["kind"] == kind).Select(item => (string)item["path"]),
             StringComparer.OrdinalIgnoreCase
         );
+        HashSet<string> pending = listed("retire-pending"),
+            reviewed = listed("move");
         var differ = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        // A move that was left for review or cancelled still has its file at the old name. One whose file had no name
-        // left on the system folder has no row, also when a Commit that stopped before finds its bytes in the local copy.
+        // A cancelled move still has its file at the old name, and one left for review may have none. A file that was at
+        // neither name has no row, also when the Commit after a stopped one finds its bytes in the local copy.
         foreach (KeyValuePair<string, string> move in before.Waiting)
             if (
-                (after.Files.Contains(move.Key) && !pending.Contains(move.Key))
+                reviewed.Contains(move.Key)
+                || (after.Files.Contains(move.Key) && !pending.Contains(move.Key))
                 || (!before.Files.Contains(move.Key) && !before.Files.Contains(move.Value))
             )
                 differ.UnionWith(new[] { move.Key, move.Value });

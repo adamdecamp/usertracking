@@ -66,6 +66,28 @@ internal static partial class PortableStorageTests
                     && ListsFile(fixture, LocationRows(fixture), source, source),
                 "Another file at the old name is listed."
             );
+            // A record made at the old name of a file that no record named follows it at the next Commit, so the old copy
+            // goes all the same. A record of another Document keeps the name.
+            string loose = DocumentPath("Unnamed"),
+                looseName = OrganizeTraining + Path.GetFileName(loose);
+            AddSharedFile(fixture, loose, "listing unnamed");
+            Organize(fixture, loose, "DTA Training");
+            using (new FileStream(SharePath(fixture, loose), FileMode.Open, FileAccess.Read, FileShare.Read))
+                Publish(fixture);
+            Dictionary<string, object> made = RecordFile(fixture, loose, new string('a', 64));
+            fixture.Storage.SaveSystemState(fixture.SystemId, MoveRequest(fixture));
+            bool other = ListsFile(fixture, ScanRows(fixture), loose, loose);
+            made.Remove("sha256");
+            fixture.Storage.SaveSystemState(fixture.SystemId, MoveRequest(fixture));
+            var rows = ScanRows(fixture);
+            Publish(fixture);
+            Assert(
+                other
+                    && !rows.ContainsKey(loose)
+                    && ListsFile(fixture, rows, looseName, looseName)
+                    && !File.Exists(SharePath(fixture, loose)),
+                "An old copy whose new record follows the move is not listed: " + other + " " + Json.Serialize(rows)
+            );
         }
     }
 
@@ -245,6 +267,27 @@ internal static partial class PortableStorageTests
                     && ((object[])missing["errors"]).Length == 0
                     && ShareState(fixture) == before,
                 "Archive recovery does not take the file of a waiting move: " + Json.Serialize(missing)
+            );
+            // A Document whose move was left for review because its file was gone is put back at its own name.
+            Dictionary<string, object> lost = CommitDocument(fixture, "Lost");
+            string place = (string)lost["path"],
+                kept = archive + Path.GetFileName(place);
+            byte[] bytes = File.ReadAllBytes(SharePath(fixture, place));
+            Organize(fixture, place, "DTA Training");
+            File.Delete(SharePath(fixture, place));
+            PointArtifact(lost, OrganizeTraining + Path.GetFileName(place));
+            Publish(fixture);
+            PointArtifact(lost, place);
+            File.WriteAllBytes(SharePath(fixture, kept), bytes);
+            bool reviewed = ReviewOf(fixture, place) != null;
+            HideWaitingMoves(fixture);
+            present = RecoverActive(fixture, place, Path.GetFileName(place));
+            Assert(
+                reviewed
+                    && ((object[])present["errors"]).Length == 0
+                    && ((object[])present["restored"]).Length == 1
+                    && File.ReadAllBytes(SharePath(fixture, place)).SequenceEqual(bytes),
+                "Archive recovery still puts back the file of a move left for review: " + Json.Serialize(present)
             );
         }
     }

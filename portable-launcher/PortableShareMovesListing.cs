@@ -15,8 +15,8 @@ using System.Linq;
 //   the waiting move, and no two rows have the same path. The locations list leaves it out;
 // - an old copy that Commit still has to remove has no row, and neither has the copy that a stopped Commit made for a
 //   move that was changed since, which the next Commit removes.
-// Archive Preflight and Archive recovery in a Full Rescan leave all those files alone and give no file a name that the
-// ledger holds. The local evidence map, the journal of a stopped Commit and, for a copy to remove, the records in the
+// Archive Preflight and Archive recovery in a Full Rescan leave all those files alone and give no other file a name
+// they hold. The local evidence map, the journal of a stopped Commit and, for a copy to remove, the records in the
 // local copy decide; what is asked of the system folder is said at HeldFiles. Nothing is written. A session without
 // Full Access lists the system folder as it is, as it reads it.
 internal sealed partial class PortableStorage
@@ -126,7 +126,7 @@ internal sealed partial class PortableStorage
                 || Leftovers.ContainsKey(relative);
         }
 
-        // For the names those two give a file: one that the ledger holds is taken, whether or not a file has it.
+        // For the names Archive Preflight gives: one that the ledger holds is taken, whether or not a file has it.
         public bool NameHeld(string path)
         {
             return IsLedgerOccupied(Records, RelativeOf(path));
