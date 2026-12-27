@@ -73,11 +73,12 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // Where Commit puts source, a ZIP that waits as relative. One in the organization folder itself is found by the name
-    // its record gives (CanonicalPublicationRelative). When another file has that name on the system folder, Commit gives
-    // the ZIP a _CONFLICT_ name (PreparePublicationDestination), and the records have it before the ZIP leaves the local
-    // copy. If that Commit stops, the ZIP still waits under its first name, which no record gives any more once the
-    // system was opened: it then goes to the _CONFLICT_ name of the one record that is its own (NamesConflictOf).
+    // Where Commit puts source, a ZIP that waits as relative. One in the organization folder itself is found by the
+    // name its record gives (CanonicalPublicationRelative). When another file has that name on the system folder,
+    // Commit gives the ZIP a _CONFLICT_ name (PreparePublicationDestination), and the records have it before the ZIP
+    // leaves the local copy. If that Commit stops, the ZIP still waits under its first name, which no record gives any
+    // more once the system was opened: it then goes to the _CONFLICT_ name of the one record that is its own
+    // (NamesConflictOf).
     private static string CommitPlaceOfWaitingZip(
         Dictionary<string, object> database,
         string relative,
@@ -106,9 +107,10 @@ internal sealed partial class PortableStorage
             );
     }
 
-    // True when the record has a _CONFLICT_ name in a document-type folder of the organization, and is that of the ZIP at
-    // source: it gives the ZIP's hash, or that of its PDF, or its name ends with the first digits of the PDF's hash. The
-    // last is for a file that was on the system folder already: the record has the hash of that ZIP of the same PDF.
+    // True when the record has a _CONFLICT_ name in a document-type folder of the organization, and is that of the ZIP
+    // at source: it gives the ZIP's hash, or that of its PDF, or its name ends with the first digits of the PDF's hash.
+    // The last is for a file that was on the system folder already: the record has the hash of that ZIP of the same
+    // PDF.
     private static bool NamesConflictOf(
         Dictionary<string, object> artifact,
         string organization,

@@ -185,10 +185,11 @@ internal sealed partial class PortableStorage
         );
     }
 
-    // True when source, a local ZIP that a record with another hash (expected) names, is that record's Document still: the
-    // records in the system folder give the hash for a file that is there with it, another ZIP of the same PDF. Commit then
-    // kept the ZIP that was there, and stopped before the local one left the local copy; the record followed that one to
-    // another name since. written: the records of a Commit that stopped, else the last committed ones are read.
+    // True when source, a local ZIP that a record with another hash (expected) names, is that record's Document still:
+    // the records in the system folder give the hash for a file that is there with it, another ZIP of the same PDF.
+    // Commit then kept the ZIP that was there, and stopped before the local one left the local copy; the record
+    // followed that one to another name since. written: the records of a Commit that stopped, else the last committed
+    // ones are read.
     private bool IsCommittedAsAnotherZip(
         string systemId,
         string expected,

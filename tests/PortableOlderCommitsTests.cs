@@ -21,8 +21,8 @@ internal static partial class PortableStorageTests
         RunRenamedAfterCompletionFailure(parent, "DoD Cyber Cert", true);
     }
 
-    // The ZIP of an unarchived PDF was replaced by another one before Commit (PortableUnarchivePlace.cs): the PDF is not
-    // copied beside a ZIP it did not come from, and is listed for review with the reason.
+    // The ZIP of an unarchived PDF was replaced by another one before Commit (PortableUnarchivePlace.cs): the PDF is
+    // not copied beside a ZIP it did not come from, and is listed for review with the reason.
     private static void RunUnarchiveAnotherZip(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "oc-zip");
@@ -157,10 +157,11 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // A new ZIP is recorded in the organization folder, and another file has its name in the document-type folder: Commit
-    // gives it a _CONFLICT_ name, and the records have that name once the Commit stopped. After the system is opened, the
-    // ZIP that still waits under its first name is that record's (CommitPlaceOfWaitingZip). uploaded: another ZIP of the same PDF is on
-    // the system folder already under the _CONFLICT_ name, so the record has the hash of that one.
+    // A new ZIP is recorded in the organization folder, and another file has its name in the document-type folder:
+    // Commit gives it a _CONFLICT_ name, and the records have that name once the Commit stopped. After the system is
+    // opened, the ZIP that still waits under its first name is that record's (CommitPlaceOfWaitingZip). uploaded:
+    // another ZIP of the same PDF is on the system folder already under the _CONFLICT_ name, so the record has the hash
+    // of that one.
     private static void RunRootZipAfterStop(string parent)
     {
         foreach (string stage in new[] { "publication-prepared", "publication-evidence-copy", "uploaded" })
@@ -222,11 +223,11 @@ internal static partial class PortableStorageTests
         return SweepPdfHash(File.ReadAllBytes(path), path);
     }
 
-    // Commit stored a new ZIP and failed to move the local file to Complete, so the local copy still lists it, and it is
-    // renamed there. The next Commit keeps the record (HoldsRecordedFile), or takes the renamed file for its Document
-    // (IsCommittedAsAnotherZip). kind: the document type it was organized as, or "" for a file that stayed in the
-    // organization folder. container: another ZIP of the same PDF was on the system folder, so the record has the hash of
-    // that one, and the page points the record at the new name.
+    // Commit stored a new ZIP and failed to move the local file to Complete, so the local copy still lists it, and it
+    // is renamed there. The next Commit keeps the record (HoldsRecordedFile), or takes the renamed file for its
+    // Document (IsCommittedAsAnotherZip). kind: the document type it was organized as, or "" for a file that stayed in
+    // the organization folder. container: another ZIP of the same PDF was on the system folder, so the record has the
+    // hash of that one, and the page points the record at the new name.
     private static void RunRenamedAfterCompletionFailure(string parent, string kind, bool container)
     {
         MoveFixture fixture = NewMoveFixture(parent, "oc-done" + kind.Length + (container ? "c" : ""));
@@ -287,10 +288,11 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // A rename is left for review because another file has the new name on the system folder, and the Commit stops with the
-    // review in the local copy. The page's record has the new name and lost its hash. The same request sent again puts it
-    // back to the file's old name, as the first Commit did (IsNotRecordMovedFrom). own: that; else the page dropped that
-    // record since and recorded the other file for another user, with no hash: this record stays with its file.
+    // A rename is left for review because another file has the new name on the system folder, and the Commit stops with
+    // the review in the local copy. The page's record has the new name and lost its hash. own: the same request is sent
+    // again, and puts the record back to the file's old name, as the first Commit did (RecordsOfUsersAt). Else the page
+    // dropped that record since and recorded the other file for another user, with no hash: this record stays with its
+    // file.
     private static void RunReviewedRecordWithoutHash(string parent, bool own)
     {
         ReferenceFixture fixture = NewReferenceFixture(parent, "oc-review" + (own ? "" : "-other"), false);

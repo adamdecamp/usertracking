@@ -6,17 +6,19 @@ using System.Linq;
 // ZIP's own move can have given it another name since Unarchive, at this Commit or at one that stopped.
 internal sealed partial class PortableStorage
 {
-    // Where the ZIP is once this Commit's records file is written: the entry that holds it now, found first by the ZIP's
-    // own name (its key, its name, or the old name of a move of it) with the ZIP's or the PDF's SHA-256. When the system
-    // folder still holds the ZIP's bytes at its name, that is its place: an entry that knows the name only as another
-    // name (an alias, an archive name given up for _N, the name of a move left for review) belongs to another file. Else
-    // such an entry with those hashes; else where a Commit that stopped had put the ZIP (KeptNameOfZip): once the system
-    // was opened its move fields are gone, and it may have the bytes of the local copy, not those of the ZIP that was
-    // unarchived; else an entry at the ZIP's own name; else, when the ZIP's move waited at Unarchive and was cancelled,
-    // the entry back at its old name with those hashes; else the entry at the ZIP's name plus _N with the ZIP's SHA-256;
-    // else the same name. another: that name now has a file that is neither the ZIP nor holds its PDF.
+    // Where the ZIP is once this Commit's records file is written: the entry that holds it now, found first by the
+    // ZIP's own name (its key, its name, or the old name of a move of it) with the ZIP's or the PDF's SHA-256. When the
+    // system folder still holds the ZIP's bytes at its name, that is its place: an entry that knows the name only as
+    // another name (an alias, an archive name given up for _N, the name of a move left for review) belongs to another
+    // file. Else such an entry with those hashes; else where a Commit that stopped had put the ZIP (KeptNameOfZip):
+    // once the system was opened its move fields are gone, and it may have the bytes of the local copy, not those of
+    // the ZIP that was unarchived; else an entry at the ZIP's own name; else, when the ZIP's move waited at Unarchive
+    // and was cancelled, the entry back at its old name with those hashes; else the entry at the ZIP's name plus _N
+    // with the ZIP's SHA-256; else the same name. another: that name now has a file that is neither the ZIP nor holds
+    // its PDF.
     //
-    // names: the kept names of moved files, before this Commit drops the ones it no longer needs (RecordShareMoveNames).
+    // names: the kept names of moved files, before this Commit drops the ones it no longer needs
+    // (RecordShareMoveNames).
     private static string FinalUnarchiveZip(
         string sharedRoot,
         string workspaceRoot,
@@ -77,8 +79,8 @@ internal sealed partial class PortableStorage
         return found == null ? item.Zip : MapField(found, "destination");
     }
 
-    // The name that a moved file has now, for one that was to get the ZIP's name, by the ZIP's or the PDF's SHA-256: the
-    // name kept for it, or the one that a move of this Commit takes it to from there. Null when none is kept.
+    // The name that a moved file has now, for one that was to get the ZIP's name, by the ZIP's or the PDF's SHA-256:
+    // the name kept for it, or the one that a move of this Commit takes it to from there. Null when none is kept.
     private static string KeptNameOfZip(
         Dictionary<string, Dictionary<string, object>> records,
         List<ShareMoveName> names,

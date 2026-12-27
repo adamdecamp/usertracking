@@ -98,7 +98,7 @@ test('Unarchive outside a Full Rescan run goes to the local copy, and Commit cop
   );
   const publish = storage.indexOf('PublishCommitFiles('),
     unarchive = storage.indexOf(
-      'PublishUnarchivedPdfs(sharedRoot, workspaceRoot, localEvidence, requireLease, commitFileWarnings);RetireShareMoves('
+      'PublishUnarchivedPdfs(sharedRoot, workspaceRoot, localEvidence, movePlan.Names, requireLease, commitFileWarnings);RetireShareMoves('
     ),
     records = storage.indexOf('SaveSharedSystemState(systemId, bytes, commitFileWarnings)');
   assert.ok(records > 0 && records < publish && publish < unarchive);

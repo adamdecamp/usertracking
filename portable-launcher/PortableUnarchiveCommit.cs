@@ -6,11 +6,11 @@ using System.Linq;
 
 // Commit's part in Unarchive from the local copy (local-first PR 8g, PortableUnarchiveLocal.cs): after the records file
 // is written and before old copies are removed, each PDF waiting in System/Commit Files/Unarchive is copied beside its
-// ZIP's final place (PortableUnarchivePlace.cs) when that place is in an Archive folder and the ZIP is there, else it is
-// set aside in Unarchive Review and listed in the Recovery Center (PortableUnarchiveReview.cs). A copy is recorded in
-// the PDF's sidecar as soon as it is made, so a later Commit only writes its line and cleans up; the place it is copied
-// beside is saved before the copy, so a copy whose record was lost is found there. Each outcome has one audit line,
-// appended with the file move lines.
+// ZIP's final place (PortableUnarchivePlace.cs) when that place is in an Archive folder and the ZIP is there, else it
+// is set aside in Unarchive Review and listed in the Recovery Center (PortableUnarchiveReview.cs). A copy is recorded
+// in the PDF's sidecar as soon as it is made, so a later Commit only writes its line and cleans up; the place it is
+// copied beside is saved before the copy, so a copy whose record was lost is found there. Each outcome has one audit
+// line, appended with the file move lines.
 internal sealed partial class PortableStorage
 {
     // Commit, after the records file: copies each waiting PDF beside its ZIP, or lists it for review. The records are

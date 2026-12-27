@@ -1818,8 +1818,8 @@ internal static partial class PortableStorageTests
                 && SweepsAgain(item.Scenario, item.Kind)
                     ? "other same, copy made, " + item.Kind + " " + item.Style
                     : "",
-                // The archive that got a _1 name and other bytes is only known by the name kept for it once the system is
-                // opened, and the unarchived PDF is copied beside it.
+                // The archive that got a _1 name and other bytes is only known by the name kept for it once the system
+                // is opened, and the unarchived PDF is copied beside it.
                 item.Scenario.Name == "container-changed-taken"
                 && item.Kind == "archive-unarchive"
                 && item.Stop == "publication-manifest-committed#1"

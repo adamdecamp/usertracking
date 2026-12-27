@@ -443,7 +443,7 @@ internal sealed partial class PortableStorage
                         + localRelative
                         + ". "
                         + keptReferences.ToString(CultureInfo.InvariantCulture)
-                        + " user-record reference(s) to that name are to another file, or to its copy in the system folder, and stay as they are."
+                        + " user-record reference(s) to that name are to another file, or to the copy in the system folder, and stay as they are."
                 : filename
                     + ": a stale unreferenced publication entry was removed because no file existed at "
                     + localRelative
@@ -680,9 +680,9 @@ internal sealed partial class PortableStorage
         }
     }
 
-    // Removes the records of a waiting file that is gone. One that has its path but names another file stays (kept), and so
-    // does one that has only its name and hash while the system folder has the file at the record's own path: Commit put it
-    // there, and stopped before the local file left the local copy.
+    // Removes the records of a waiting file that is gone. One that has its path but names another file stays (kept),
+    // and so does one that has only its name and hash while the system folder has the file at the record's own path:
+    // Commit put it there, and stopped before the local file left the local copy.
     private static int RemoveMissingDatabaseEvidence(
         Dictionary<string, object> database,
         Dictionary<string, object> item,
