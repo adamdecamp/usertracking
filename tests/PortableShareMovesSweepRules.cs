@@ -43,6 +43,11 @@ internal static partial class PortableStorageTests
         return (Dictionary<string, object>)((object[])SweepUser(database, id)["artifacts"]).Single();
     }
 
+    private static string SweepHash(Dictionary<string, object> artifact)
+    {
+        return artifact.ContainsKey("sha256") ? (string)artifact["sha256"] : null;
+    }
+
     // sha256 null: the record gives no hash. It is the last field, where Commit adds one.
     private static void SweepRecord(Dictionary<string, object> database, string id, string path, string sha256)
     {
@@ -204,6 +209,31 @@ internal static partial class PortableStorageTests
         return result;
     }
 
+    // A second operator, who has no receipt of Alpha, commits its record without the hash, and this computer opens that.
+    private static void SweepAddBareBase(SweepBase start)
+    {
+        MoveFixture fixture = start.Fixture;
+        string bare = start.Saved + "-bare",
+            folder = Path.Combine(start.Live, "other");
+        SweepDelete(start.Live);
+        SweepCopy(start.Saved, start.Live);
+        using (var other = new PortableStorage("DOMAIN\\other", Path.Combine(folder, "mappings.json")))
+        {
+            SweepTakeAccess(other, fixture);
+            var records =
+                (Dictionary<string, object>)Decode(other.VerifyLatest(fixture.SystemId, "system-1"))["manifest"];
+            SweepArtifact(records, "Alpha").Remove("sha256");
+            other.PublishWorkspace(fixture.SystemId, SweepRequest(records));
+        }
+        SweepDelete(folder);
+        using (PortableStorage own = SweepOpen(fixture))
+            start.BareDatabase = Json.Serialize(Decode(own.VerifyLatest(fixture.SystemId, "system-1"))["manifest"]);
+        if (SweepHash(SweepArtifact(Decode(start.BareDatabase), "Alpha")) != null)
+            throw new Exception("The record of Alpha still gives a hash.");
+        SweepCopy(start.Live, bare);
+        start.Bare = bare;
+    }
+
     // A new Document, a report, an error report and a SAAR copy that wait for the same Commit.
     private static void SweepAddWaitingFiles(SweepRun run)
     {
@@ -311,10 +341,11 @@ internal static partial class PortableStorageTests
         foreach (KeyValuePair<string, Dictionary<string, object>> item in SweepArtifacts(database))
         {
             string path = (string)item.Value["path"],
-                hash = item.Value.ContainsKey("sha256") ? (string)item.Value["sha256"] : null;
+                hash = SweepHash(item.Value);
             // The found- and put- styles record the released file with no hash, and the put- styles the other file
             // they put at its old name, for the user Second. A record that lost its hash (NoHash) gets it back from the
-            // receipt that this computer has of the file, and it has none of the PDF of rework-unsaved.
+            // receipt that this computer has of the file, and it has none of the PDF of rework-unsaved. One that never
+            // had a hash (NeverHash) may stay so once the second operator, who has no receipt, moved the file.
             bool put = run.Case.Style.StartsWith("put-", StringComparison.Ordinal),
                 bare =
                     hash == null
@@ -323,6 +354,7 @@ internal static partial class PortableStorageTests
                             ? put
                                 || run.Case.Style.StartsWith("found-", StringComparison.Ordinal)
                                 || (run.Case.Scenario.NoHash && run.Case.Kind == "rework-unsaved")
+                                || (run.Case.Scenario.NeverHash && run.OtherMoved)
                             : put && item.Key == "Second"
                     );
             SweepDocument document = run.Documents.FirstOrDefault(known => known.Name == item.Key);

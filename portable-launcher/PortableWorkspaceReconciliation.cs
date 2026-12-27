@@ -222,6 +222,8 @@ internal sealed partial class PortableStorage
             baseline.TryGetValue(id, out baseItem);
             local.TryGetValue(id, out localItem);
             shared.TryGetValue(id, out sharedItem);
+            // A hash that one side added to a Document that had none is no edit (PortableMergedRecordHashes.cs).
+            ShareAddedHashes(ref baseItem, ref localItem, ref sharedItem);
             // Compliance history is recorded automatically on both computers, so it never counts as a conflicting edit:
             // records are compared without it, and the two histories are combined afterward.
             Dictionary<string, object> baseCore = WithoutComplianceLog(baseItem),
@@ -307,13 +309,14 @@ internal sealed partial class PortableStorage
         return result;
     }
 
+    // The order of the fields does not count: records read from disk can have another one than the page's.
     private bool RecordsEqual(Dictionary<string, object> left, Dictionary<string, object> right)
     {
         if (left == null || right == null)
             return left == null && right == null;
         return String.Equals(
-            Sha256(json.Serialize(left)),
-            Sha256(json.Serialize(right)),
+            Sha256(json.Serialize(Canonical(left))),
+            Sha256(json.Serialize(Canonical(right))),
             StringComparison.OrdinalIgnoreCase
         );
     }
