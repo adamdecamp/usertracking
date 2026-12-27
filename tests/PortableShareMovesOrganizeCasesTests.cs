@@ -21,6 +21,8 @@ internal static partial class PortableStorageTests
         RunShareMoveSettle(parent);
         RunShareMoveNameOwner(parent);
         RunShareMoveOrganizeLastCommitted(parent);
+        RunShareMoveRenameHashes(parent);
+        RunMissingHashCountAudit(parent);
     }
 
     private const string OrganizeAgreement = "Organizations/GOV/GOV User Agreement/";
@@ -310,6 +312,111 @@ internal static partial class PortableStorageTests
                                 + " (rename) not moved: records no longer name this file"
                         ),
                 "A move of a file the published records dropped is left for review, truthfully: " + MoveLines(result)
+            );
+        }
+    }
+
+    // The answer of a queued rename gives the hashes of the file: those of its receipt (the ZIP and the PDF in it), the
+    // hash the records give a file with no receipt here, or that of the file read. The hash of another record at the
+    // old path is never among them, also when the last committed records have that record. A repeat, a chained rename
+    // and a cancel answer the same; a collision, which changes no record, and an organize give none.
+    private static void RunShareMoveRenameHashes(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-rename-hashes");
+        using (fixture.Storage)
+        {
+            Dictionary<string, object> artifact = CommitDocument(fixture, "Hashes");
+            string source = (string)artifact["path"],
+                hash = (string)artifact["sha256"],
+                loose = OrganizeCyber + OrganizeName("HashLoose"),
+                recorded = OrganizeCyber + OrganizeName("HashRecorded"),
+                pdf = (string)MoveLedgerMap(fixture.Storage, fixture.SystemId)[source]["pdfSha256"];
+            byte[] looseBytes = AddSharedFile(fixture, loose, "rename hash read"),
+                recordedBytes = AddSharedFile(fixture, recorded, "rename hash recorded");
+            // Another Document's record at the same path, first in the records.
+            var other = new Dictionary<string, object>(artifact);
+            other["sha256"] = new string('b', 64);
+            fixture.Artifacts.Insert(0, other);
+            fixture.Artifacts.Add(
+                new Dictionary<string, object>
+                {
+                    { "kind", "DoD Cyber Cert" },
+                    { "filename", Path.GetFileName(recorded) },
+                    { "path", recorded },
+                    { "sha256", Sha256(recordedBytes) },
+                }
+            );
+            Publish(fixture);
+            Assert(
+                ReadOnlyPaths(fixture).Count(path => path == source) == 2,
+                "The committed records name the old path twice: " + String.Join(", ", ReadOnlyPaths(fixture))
+            );
+            var answers = new List<Dictionary<string, object>>();
+            Dictionary<string, object> read = null,
+                fromRecord = null,
+                collision = null,
+                organize = null;
+            string[] touches = Touches(
+                () =>
+                {
+                    answers.Add(NormalizeBatchItem(fixture, source, OrganizeName("Hashes2")));
+                    answers.Add(Rename(fixture, source, OrganizeName("Hashes2")));
+                    answers.Add(Rename(fixture, OrganizeCyber + OrganizeName("Hashes2"), OrganizeName("Hashes3")));
+                    collision = Rename(
+                        fixture,
+                        OrganizeCyber + OrganizeName("Hashes3"),
+                        Path.GetFileName(recorded)
+                    );
+                    answers.Add(Rename(fixture, OrganizeCyber + OrganizeName("Hashes3"), Path.GetFileName(source)));
+                    fromRecord = Rename(fixture, recorded, OrganizeName("HashRecorded2"));
+                    read = Rename(fixture, loose, OrganizeName("HashLoose2"));
+                    organize = Decode(fixture.Storage.OrganizeEvidence(fixture.SystemId, source, "DTA Training"));
+                },
+                fixture.Shared
+            );
+            Assert(
+                IsSha256(pdf)
+                    && pdf != hash
+                    && answers.All(answer =>
+                        Equals(answer["queued"], true)
+                        && answer.ContainsKey("sha256")
+                        && new HashSet<string>(Strings(answer["sha256"])).SetEquals(new[] { hash, pdf })
+                    )
+                    && Equals(answers[1]["alreadyCompleted"], true)
+                    && Equals(answers[3]["cancelled"], true)
+                    && Strings(fromRecord["sha256"]).SequenceEqual(new[] { Sha256(recordedBytes) })
+                    && Equals(read["legacyHash"], true)
+                    && Strings(read["sha256"]).SequenceEqual(new[] { Sha256(looseBytes) })
+                    && Equals(collision["collision"], true)
+                    && !collision.ContainsKey("sha256")
+                    && Equals(organize["queued"], true)
+                    && !organize.ContainsKey("sha256")
+                    && ShareWrites(touches).Length == 0,
+                "A queued rename answers with the hashes of its own file only: "
+                    + String.Join(", ", touches)
+                    + " "
+                    + Json.Serialize(new object[] { answers, fromRecord, read, collision, organize })
+            );
+        }
+    }
+
+    // The page's count of Documents without a saved hash (app/application/record-hashes.ts) at its longest: the audit
+    // log keeps it whole, as one entry, and the chain with it is accepted at the next entry.
+    private static void RunMissingHashCountAudit(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "missing-hash-count");
+        using (fixture.Storage)
+        {
+            string line =
+                "DOCUMENTS WITHOUT A SAVED HASH: 99999999 of 99999999 ("
+                + new string('W', 80)
+                + " Organization); 99999999 at a file Commit published, 99999999 at another file, 99999999 not found,"
+                + " 99999999 sharing a path, 99999999 archived, 99999999 with no path";
+            fixture.Storage.AppendAuditBatchJson(fixture.SystemId, Json.Serialize(new[] { line }));
+            fixture.Storage.AppendAudit(fixture.SystemId, "after the count");
+            Assert(
+                AuditActions(fixture).Reverse().Take(2).SequenceEqual(new[] { "after the count", line }),
+                "The count is one whole audit entry: " + String.Join(" | ", AuditActions(fixture))
             );
         }
     }

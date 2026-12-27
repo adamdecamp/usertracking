@@ -168,6 +168,8 @@ internal sealed partial class PortableStorage
         result["queued"] = true;
         if (!named)
             result["unrecorded"] = true;
+        if (action == "rename")
+            result["sha256"] = RenamedFileHashes(entry, expected);
         if (legacy)
         {
             KeepLegacyHashLine(workspace, source, action);
@@ -250,7 +252,18 @@ internal sealed partial class PortableStorage
         // The rename keeps a waiting relabel or restore-saar, which Commit applies only with a record.
         if (result.ContainsKey("queued") && AppliesWithoutRecord(entry))
             result["unrecorded"] = true;
+        if (result.ContainsKey("queued"))
+            result["sha256"] = RenamedFileHashes(entry, null);
         return json.Serialize(result);
+    }
+
+    // The answer of a queued rename gives the file's hashes, so the page points only the Document's own records at the
+    // new name: those of its entry (null for a file the map did not have) and the hash its move was queued with. Unlike
+    // Try Again's answer it leaves out what the last committed records say of the old path: two of them there with
+    // different hashes would both be the Document's.
+    private static string[] RenamedFileHashes(Dictionary<string, object> entry, string expected)
+    {
+        return ShareMoveIdentity(entry ?? new Dictionary<string, object>(), null, null, expected).ToArray();
     }
 
     // A repeat or a cancel of a waiting move changes only the local records, so its answer carries queued too: the
