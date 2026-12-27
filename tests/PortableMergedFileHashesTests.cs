@@ -120,6 +120,36 @@ internal static partial class PortableStorageTests
             foreach (string tag in new[] { "Waits", "Fresh" })
                 SweepUser(mine, tag)["artifacts"] = SweepUser(unchanged, tag)["artifacts"];
             own.SaveSystemState(id, SweepRequest(mine));
+            // A file that cannot be read now is not shown to be the one with the hash: the operator is asked about its
+            // record, as for any other file, and the next opening reads it again.
+            string proven = SharePath(fixture, SweepTarget(fixture, "rename", DocumentPath("Proven"))),
+                held = null;
+            byte[] content = File.ReadAllBytes(proven);
+            Func<int, int> delay = PortableStorage.NetworkRetryDelayForTests;
+            PortableStorage.NetworkRetryDelayForTests = milliseconds => 0;
+            try
+            {
+                using (new FileStream(proven, FileMode.Open, FileAccess.Read, FileShare.None))
+                    held = RefusalMessage(() => own.VerifyLatest(id, "system-1"));
+            }
+            finally
+            {
+                PortableStorage.NetworkRetryDelayForTests = delay;
+            }
+            // Over the size limit of a Document.
+            using (FileStream file = File.OpenWrite(proven))
+                file.SetLength(110L * 1024 * 1024 + 1);
+            string large = RefusalMessage(() => own.VerifyLatest(id, "system-1"));
+            File.WriteAllBytes(proven, content);
+            Assert(
+                new[] { held, large }.All(message =>
+                    message != null && message.Contains("changed the same 1 record(s): user user-Proven.")
+                ),
+                "A file that another program has open or that is too large asks about its record: "
+                    + held
+                    + " | "
+                    + large
+            );
             page = (Dictionary<string, object>)Decode(own.VerifyLatest(id, "system-1"))["manifest"];
             Assert(
                 SweepHash(SweepArtifact(page, "Waits")) == null

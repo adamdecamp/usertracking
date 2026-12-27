@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 
 // The merge of two operators' records (PortableWorkspaceReconciliation.cs) and the SHA-256 of a Document. Commit adds the
@@ -82,6 +83,8 @@ internal sealed partial class PortableStorage
 
     // True when the file that a record means by path has the hash: the one there on the system folder or, for a record of
     // the local copy, the one that a waiting move takes there. A new local file with that name is another one.
+    // False also when the file on the system folder cannot be read now or is too large for a Document: it is not shown to
+    // be the one with the hash, and the merge asks the operator about the record.
     private bool IsMergedFile(string systemId, string path, string sha256, bool local)
     {
         if (String.IsNullOrWhiteSpace(path))
@@ -99,9 +102,24 @@ internal sealed partial class PortableStorage
                 return SamePath(MapField(move, "shareMoveSha256"), sha256)
                     || SamePath(MapField(move, "publishedSha256"), sha256);
         }
-        string root = Root(systemId),
-            file = RecordedPathUnder(root, path);
-        return file != null && ShareFileExists(root, file) && SamePath(ShareHash(file), sha256);
+        try
+        {
+            string root = Root(systemId),
+                file = RecordedPathUnder(root, path);
+            return file != null && ShareFileExists(root, file) && SamePath(ShareHash(file), sha256);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
     }
 
     // Where each side has the Document of the starting point (the first side), or null when that is not certain.
