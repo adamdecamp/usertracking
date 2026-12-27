@@ -10,8 +10,8 @@ using System.Linq;
 // file still at P. Commit applies the moves (PortableShareMovesCommit.cs, PortableShareMovesStage.cs and
 // PortableShareMovesRetire.cs). New moves are queued by the Archive route (PortableShareMovesArchive.cs), the relabel
 // route (PortableShareMovesRelabel.cs), the organize and normalize routes (PortableShareMovesOrganize.cs), the Rework
-// route (PortableShareMovesRework.cs) and Try Again on a move left for review. A Full Rescan is refused while moves
-// wait.
+// route (PortableShareMovesRework.cs) and Try Again on a move left for review. A Full Rescan does not start while moves
+// wait; its listings show them as done (PortableShareMovesListing.cs).
 internal sealed partial class PortableStorage
 {
     private static readonly string[] ShareMoveActions =
@@ -406,7 +406,8 @@ internal sealed partial class PortableStorage
         return ReadLocalEvidenceMap(systemId).Values.Count(HasPendingShareMove);
     }
 
-    // A Full Rescan reads the system folder, which still shows P, so it is refused when a run starts while moves wait.
+    // A Full Rescan moves files on the system folder at once, so it is refused when a run starts while moves wait. The
+    // listings inside a run are not refused.
     // Old copies not yet removed and review entries never block it.
     private void RefuseFullRescanWhileMovesWait(string systemId)
     {

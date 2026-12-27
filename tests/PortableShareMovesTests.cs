@@ -301,11 +301,11 @@ internal static partial class PortableStorageTests
                     + String.Join(" | ", waitingRefusals)
             );
 
-            // A Full Rescan is refused when a run starts; locations?full=1 inside a run is not.
+            // A Full Rescan is refused when a run starts; scan?full=1 and locations?full=1 inside a run are not, and list
+            // the waiting move as done (PortableShareMovesListingTests.cs).
             const string refusal = "InvalidDataException: Commit the 1 waiting file move before a Full Rescan.";
             string[] refusals =
             {
-                RefusalMessage(() => storage.ScanWithJournal(systemId, "ledger-rules", true)),
                 RefusalMessage(() => storage.RunSyncPipeline(systemId, "ledger-rules", true, null, false)),
                 RefusalMessage(() => storage.ProcessReworkRetention(systemId, "ledger-rules", true)),
                 RefusalMessage(() => storage.RestoreActiveEvidence(systemId, Encoding.UTF8.GetBytes("{\"items\":[]}"))),
@@ -314,7 +314,9 @@ internal static partial class PortableStorageTests
                 refusals.All(message => message == refusal),
                 "Every Full Rescan start is refused while a move waits: " + String.Join(" | ", refusals)
             );
-            failure = RefusalMessage(() => storage.ListEvidenceLocations(systemId, null, true));
+            failure =
+                RefusalMessage(() => storage.ListEvidenceLocations(systemId, null, true))
+                ?? RefusalMessage(() => storage.ScanWithJournal(systemId, "ledger-rules", true));
             Assert(failure == null, "Listing the system folder inside a Full Rescan run is not refused: " + failure);
 
             // A status record without the move counts (an older release saved records next to this map) does not

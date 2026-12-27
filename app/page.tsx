@@ -37,6 +37,7 @@ import {atCommitCheck, atCommitSuffix, retargetArtifactPath, retargetInSystem} f
 import {queuedAtCommit, reworkHistory} from './application/rework-queue';
 import {retargetQueuedRenames} from './application/queued-renames';
 import {compressedRecord, missingHashAudit} from './application/record-hashes';
+import {unusablePathReason} from './application/scan-rejection';
 import {AccessModeGate, OperatorIdentityGate, SessionLock} from './components/SessionPanels';
 import {LastLogonNotice} from './components/LastLogonNotice';
 import {useLastLogonNotice} from './components/useLastLogonNotice';
@@ -3054,7 +3055,7 @@ export default function Home() {
           if (skip) unchanged++;
           else validated++;
           if (!cleanPath || cleanPath.length > 32767) {
-            rejected.push({filename: cleanName, reason: 'The evidence path is invalid or too long.'});
+            rejected.push({filename: cleanName, reason: unusablePathReason(cleanPath, item.error)});
             continue;
           }
           if (item.accepted === false || !acceptsEvidenceExtension(cleanName)) {

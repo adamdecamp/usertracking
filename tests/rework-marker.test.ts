@@ -82,7 +82,7 @@ test('the launcher marks files in place and no longer creates or scans Rework fo
     storage,
     /string directory = organization\.Item1, filename = WithReworkMarker\(Path\.GetFileName\(source\)\);/
   );
-  assert.match(storage, /UniqueDestination\(directory, WithReworkMarker\(Path\.GetFileName\(source\)\)\)/);
+  assert.match(storage, /UniqueDestination\(directory, WithReworkMarker\(Path\.GetFileName\(source\)\), held\)/);
   assert.match(storage, /if \(IsReworkStorageDirectory\(name\)\) continue;/);
   assert.match(
     storage,
