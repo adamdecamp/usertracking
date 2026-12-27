@@ -2,9 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 
-// The one read of a file whose move is queued with no recorded hash (local-first PR 9a): a file no record names, or an
-// old record with no hash; Try Again reads a file no record names once more (RetrySha256). The bytes that are hashed
-// are the bytes that are checked. The file's size and time are kept
+// The one read of a file whose move is queued with no recorded hash (local-first PR 9a): a file no record names, an
+// old record with no hash, or records with different hashes; Try Again reads a file no record names once more
+// (RetrySha256). The bytes that are hashed are the bytes that are checked. The file's size and time are kept
 // with the move (shareMoveSourceLength, shareMoveSourceTicks), so a Commit that finds both unchanged does not read the
 // whole file again, as it trusts a publication receipt; the copy it makes is still verified by hash. They are stored
 // only beside a hash of the file itself, never beside a recorded one, which can be that of the PDF inside a ZIP. Also

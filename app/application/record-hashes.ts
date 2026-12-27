@@ -52,7 +52,8 @@ function scannedFiles(portableScan: unknown, listed: ListedFiles) {
  * The audit line of a Full Rescan that says how many Document records in its scope have no saved hash, each counted
  * under one reason. It reads nothing: users are the records of the whole system, and the files are those the scan
  * listed (portableScan is the launcher's answer). A one-organization run counts the records whose path is in that
- * organization's folder, and those with no path of its users.
+ * organization's folder, and those with no path of its users. A record that fits several reasons is counted under the
+ * first of: no path, archived, sharing a path, then what the scan found at its path.
  *
  * - "At a file Commit published" is an upper limit: the list of published files also has entries that were rebuilt from
  *   the files that were there, and entries of moves by earlier versions.

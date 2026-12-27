@@ -144,7 +144,8 @@ internal sealed partial class PortableStorage
         if (legacy)
             try
             {
-                // No record names the file, or gives its hash: one counted read of the system folder, never a write.
+                // No record names the file or gives its hash, or two give different ones: one counted read of the
+                // system folder, never a write.
                 expected = HashShareMoveSource(systemId, source, canonical, action == "organize", out stamp);
             }
             catch (FileNotFoundException)
@@ -259,8 +260,9 @@ internal sealed partial class PortableStorage
     }
 
     // The answer of a queued rename gives the file's hashes, so the page points only the Document's own records at the
-    // new name: those of its entry (null for a file the map did not have) and the hash its move was queued with. Unlike
-    // Try Again's answer it leaves out what the last committed records say of the old path: two of them there with
+    // new name: those of its entry (null for a file the map did not have) and the hash its move was queued with, which
+    // is read from the file when the records at the old path give different ones (ArchiveExpectedSha256). Unlike Try
+    // Again's answer it leaves out what the last committed records say of the old path: two of them there with
     // different hashes would both be the Document's.
     private static string[] RenamedFileHashes(Dictionary<string, object> entry, string expected)
     {

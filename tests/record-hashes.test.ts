@@ -226,6 +226,14 @@ test('a Full Rescan counts each record with no hash once, by reason', () => {
   );
 });
 
+test('a record is counted under the first reason that fits it: archived comes before sharing a path', () => {
+  const archived = 'Organizations/GOV/GOV Archive/2026-01-02/old.pdf.zip';
+  assert.match(
+    missingHashAudit([user('u1', [at(archived)]), user('u2', [at(archived)])], [], nothing, 'Entire System'),
+    /: 2 of 2 .* 0 not found, 0 sharing a path, 2 archived, 0 with no path$/
+  );
+});
+
 test('a one-organization Full Rescan counts only what it scanned, and still sees every record that shares a path', () => {
   const rows = fullRows.filter(item => item.path.startsWith('Organizations/GOV/'));
   assert.equal(

@@ -22,6 +22,7 @@ internal static partial class PortableStorageTests
         RunShareMoveNameOwner(parent);
         RunShareMoveOrganizeLastCommitted(parent);
         RunShareMoveRenameHashes(parent);
+        RunShareMoveRecordsDisagree(parent);
         RunMissingHashCountAudit(parent);
     }
 
@@ -317,9 +318,9 @@ internal static partial class PortableStorageTests
     }
 
     // The answer of a queued rename gives the hashes of the file: those of its receipt (the ZIP and the PDF in it), the
-    // hash the records give a file with no receipt here, or that of the file read. The hash of another record at the
-    // old path is never among them, also when the last committed records have that record. A repeat, a chained rename
-    // and a cancel answer the same; a collision, which changes no record, and an organize give none.
+    // one hash the records give a file with no receipt here, or that of the file read. The hash of another record at the
+    // path of a file with a receipt is not among them, also when the last committed records have that record. A repeat,
+    // a chained rename and a cancel answer the same; a collision, which changes no record, and an organize give none.
     private static void RunShareMoveRenameHashes(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "share-move-rename-hashes");
@@ -362,11 +363,7 @@ internal static partial class PortableStorageTests
                     answers.Add(NormalizeBatchItem(fixture, source, OrganizeName("Hashes2")));
                     answers.Add(Rename(fixture, source, OrganizeName("Hashes2")));
                     answers.Add(Rename(fixture, OrganizeCyber + OrganizeName("Hashes2"), OrganizeName("Hashes3")));
-                    collision = Rename(
-                        fixture,
-                        OrganizeCyber + OrganizeName("Hashes3"),
-                        Path.GetFileName(recorded)
-                    );
+                    collision = Rename(fixture, OrganizeCyber + OrganizeName("Hashes3"), Path.GetFileName(recorded));
                     answers.Add(Rename(fixture, OrganizeCyber + OrganizeName("Hashes3"), Path.GetFileName(source)));
                     fromRecord = Rename(fixture, recorded, OrganizeName("HashRecorded2"));
                     read = Rename(fixture, loose, OrganizeName("HashLoose2"));
@@ -398,6 +395,90 @@ internal static partial class PortableStorageTests
                     + Json.Serialize(new object[] { answers, fromRecord, read, collision, organize })
             );
         }
+    }
+
+    // Loose PDFs with no receipt here, each named by two records with different hashes, another Document's first: the
+    // records do not say which hash is the file's, so it is read once when its move is queued, and the answer of the
+    // rename, also of one chained onto a waiting organize or relabel, gives that hash alone. Records that give one hash
+    // are believed with no read.
+    private static void RunShareMoveRecordsDisagree(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-records-disagree");
+        using (fixture.Storage)
+        {
+            string[] tags = { "Renamed", "Organized", "Relabeled", "Archived", "Agreed" };
+            string[] paths = tags.Select(tag => OrganizeCyber + LooseName(tag)).ToArray(),
+                hashes = new string[tags.Length];
+            CommitDocument(fixture, "DisagreeFirst");
+            for (int index = 0; index < tags.Length; index++)
+            {
+                byte[] bytes = TaggedPdf("records disagree " + tags[index]);
+                File.WriteAllBytes(SharePath(fixture, paths[index]), bytes);
+                hashes[index] = Sha256(bytes);
+                string first = tags[index] == "Agreed" ? hashes[index].ToUpperInvariant() : new string('b', 64);
+                foreach (string hash in new[] { first, hashes[index] })
+                    fixture.Artifacts.Add(
+                        new Dictionary<string, object>
+                        {
+                            { "kind", "DoD Cyber Cert" },
+                            { "filename", Path.GetFileName(paths[index]) },
+                            { "path", paths[index] },
+                            { "sha256", hash },
+                        }
+                    );
+            }
+            fixture.Storage.SaveSystemState(fixture.SystemId, MoveRequest(fixture));
+            fixture.Revision--;
+            var answers = new List<Dictionary<string, object>>();
+            string[] touches = Touches(
+                () =>
+                {
+                    answers.Add(Rename(fixture, paths[0], LooseName("Renamed2")));
+                    fixture.Storage.OrganizeEvidence(fixture.SystemId, paths[1], "DTA Training");
+                    answers.Add(
+                        Rename(fixture, OrganizeTraining + Path.GetFileName(paths[1]), LooseName("Organized2"))
+                    );
+                    Relabel(fixture, paths[2], "GOV", LooseName("Relabeled2"), new string('b', 64));
+                    answers.Add(Rename(fixture, OrganizeCyber + LooseName("Relabeled2"), LooseName("Relabeled3")));
+                    fixture.Storage.ArchiveEvidence(fixture.SystemId, paths[3]);
+                    answers.Add(Rename(fixture, paths[4], LooseName("Agreed2")));
+                },
+                fixture.Shared
+            );
+            var queued = MoveLedgerMap(fixture.Storage, fixture.SystemId)
+                .Values.Where(entry => entry.ContainsKey("shareSource"))
+                .ToDictionary(entry => (string)entry["shareSource"], entry => (string)entry["shareMoveSha256"]);
+            Assert(
+                answers
+                    .Select(answer => String.Join(",", Strings(answer["sha256"])).ToLowerInvariant())
+                    .SequenceEqual(new[] { hashes[0], hashes[1], hashes[2], hashes[4] })
+                    && queued.Count == paths.Length
+                    && Enumerable.Range(0, paths.Length).All(index => queued[paths[index]] == hashes[index])
+                    && Equals(answers[0]["legacyHash"], true)
+                    && !answers[3].ContainsKey("legacyHash")
+                    && ShareWrites(touches).Length == 0,
+                "A file whose records give different hashes is queued and answered with its own: "
+                    + String.Join(", ", touches)
+                    + " "
+                    + Json.Serialize(new object[] { answers, queued, hashes })
+            );
+            Assert(
+                Enumerable
+                    .Range(0, paths.Length)
+                    .All(index =>
+                        touches.Count(touch =>
+                            !touch.StartsWith("path ", StringComparison.Ordinal)
+                            && touch.Replace('\\', '/').EndsWith(paths[index], StringComparison.OrdinalIgnoreCase)
+                        ) == (tags[index] == "Agreed" ? 0 : 1)
+                    ),
+                "Only a file whose records disagree is read, once: " + String.Join(", ", touches)
+            );
+        }
+    }
+
+    private static string LooseName(string tag)
+    {
+        return Path.GetFileNameWithoutExtension(OrganizeName(tag));
     }
 
     // The page's count of Documents without a saved hash (app/application/record-hashes.ts) at its longest: the audit

@@ -89,7 +89,7 @@ internal sealed partial class PortableStorage
         if (legacy)
             try
             {
-                // Old records with no hash: one counted read of the system folder, never a write.
+                // Records with no hash, or with different ones: one counted read of the system folder, never a write.
                 expected = HashShareMoveSource(systemId, source, null, false, out stamp);
             }
             catch (FileNotFoundException)
