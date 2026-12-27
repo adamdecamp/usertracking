@@ -13,6 +13,7 @@ internal static partial class PortableStorageTests
         RunUnarchiveAnotherZip(parent);
         RunCsvBackupRows();
         RunCsvBackupOfRenamedFile(parent);
+        RunRootZipAfterStop(parent);
     }
 
     // The ZIP of an unarchived PDF was replaced by another one before Commit (PortableUnarchivePlace.cs): the PDF is not
@@ -149,5 +150,70 @@ internal static partial class PortableStorageTests
                 "The CSV backup has the archive name that Commit gave: " + csv
             );
         }
+    }
+
+    // A new ZIP is recorded in the organization folder, and another file has its name in the document-type folder: Commit
+    // gives it a _CONFLICT_ name, and the records have that name once the Commit stopped. After the system is opened, the
+    // ZIP that still waits under its first name is that record's (CommitPlaceOfWaitingZip). uploaded: another ZIP of the same PDF is on
+    // the system folder already under the _CONFLICT_ name, so the record has the hash of that one.
+    private static void RunRootZipAfterStop(string parent)
+    {
+        foreach (string stage in new[] { "publication-prepared", "publication-evidence-copy", "uploaded" })
+        {
+            MoveFixture fixture = NewMoveFixture(parent, "oc-root" + stage.Length);
+            using (fixture.Storage)
+            {
+                CommitDocument(fixture, "Aa");
+                string stored = DocumentPath("Root"),
+                    name = Path.GetFileName(stored),
+                    root = "Organizations/GOV/" + name,
+                    conflict = ConflictPath(stored, TaggedPdf("own Root"));
+                byte[] taken = AddSharedFile(fixture, stored, "a file nobody here recorded"),
+                    zip = TimestampedEvidenceZip(name.Replace(".pdf.zip", ".pdf"), TaggedPdf("own Root"), 7);
+                if (stage == "uploaded")
+                    AddSharedFile(fixture, conflict, "own Root");
+                File.WriteAllBytes(
+                    Path.Combine(fixture.Storage.LocalWorkspacePath(fixture.SystemId), "Organizations", "GOV", name),
+                    zip
+                );
+                Dictionary<string, object> artifact = ReferenceRecord(root, Sha256(zip));
+                fixture.Artifacts.Add(artifact);
+                PortableStorage.FailAfterStageForTests = stage == "uploaded" ? "publication-prepared" : stage;
+                string stopped = CommitFailure(fixture);
+                Assert(stopped != null, "The Commit of a ZIP in the organization folder stops at " + stage + ".");
+                Dictionary<string, object> page = Decode(fixture.Storage.VerifyLatest(fixture.SystemId, "system-1"));
+                Dictionary<string, object> reopened = Decode(Json.Serialize(page["manifest"]));
+                object[] records = (object[])
+                    ((Dictionary<string, object>)((object[])reopened["users"])[0])["artifacts"];
+                fixture.Artifacts.Clear();
+                fixture.Artifacts.AddRange(records.Cast<Dictionary<string, object>>());
+                string[] paths = fixture.Artifacts.Select(item => (string)item["path"]).ToArray(),
+                    published = null;
+                string failure = RefusalMessage(() => Publish(fixture));
+                if (failure == null)
+                    published = ReadOnlyPaths(fixture);
+                Assert(
+                    failure == null
+                        && published.SequenceEqual(new[] { DocumentPath("Aa"), conflict })
+                        && File.ReadAllBytes(SharePath(fixture, stored)).SequenceEqual(taken)
+                        && EvidencePdfOf(SharePath(fixture, conflict)) == Sha256(TaggedPdf("own Root"))
+                        && !MoveLedgerMap(fixture.Storage, fixture.SystemId)
+                            .Values.Any(entry => Equals(entry["pending"], true)),
+                    "A Commit that stopped with a ZIP of the organization folder is finished once the system is opened ("
+                        + stage
+                        + "): "
+                        + failure
+                        + " | opened with "
+                        + String.Join(", ", paths)
+                        + " | published "
+                        + String.Join(", ", published ?? new string[0])
+                );
+            }
+        }
+    }
+
+    private static string EvidencePdfOf(string path)
+    {
+        return SweepPdfHash(File.ReadAllBytes(path), path);
     }
 }

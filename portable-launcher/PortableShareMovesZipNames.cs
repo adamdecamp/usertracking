@@ -73,6 +73,69 @@ internal sealed partial class PortableStorage
         }
     }
 
+    // Where Commit puts source, a ZIP that waits as relative. One in the organization folder itself is found by the name
+    // its record gives (CanonicalPublicationRelative). When another file has that name on the system folder, Commit gives
+    // the ZIP a _CONFLICT_ name (PreparePublicationDestination), and the records have it before the ZIP leaves the local
+    // copy. If that Commit stops, the ZIP still waits under its first name, which no record gives any more once the
+    // system was opened: it then goes to the _CONFLICT_ name of the one record that is its own (NamesConflictOf).
+    private static string CommitPlaceOfWaitingZip(
+        Dictionary<string, object> database,
+        string relative,
+        string source,
+        PublicationHashCache hashCache
+    )
+    {
+        string[] parts = relative.Split('/'),
+            places =
+                parts.Length != 3 || HasFreeZipName(relative) || ArtifactsAt(database, relative).Any()
+                    ? new string[0]
+                    : ObjectArray(database["users"])
+                        .Select(ObjectDictionary)
+                        .Where(user => SamePath(MapField(user, "organization"), parts[1]))
+                        .SelectMany(user => ObjectArray(user["artifacts"]).Select(ObjectDictionary))
+                        .Where(artifact => NamesConflictOf(artifact, parts[1], source, hashCache))
+                        .Select(artifact => MapField(artifact, "path").Replace('\\', '/'))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
+        return places.Length == 1
+            ? places[0]
+            : CanonicalPublicationRelative(
+                database,
+                relative,
+                Path.GetFileName(HasFreeZipName(relative) ? relative : source)
+            );
+    }
+
+    // True when the record has a _CONFLICT_ name in a document-type folder of the organization, and is that of the ZIP at
+    // source: it gives the ZIP's hash, or that of its PDF, or its name ends with the first digits of the PDF's hash. The
+    // last is for a file that was on the system folder already: the record has the hash of that ZIP of the same PDF.
+    private static bool NamesConflictOf(
+        Dictionary<string, object> artifact,
+        string organization,
+        string source,
+        PublicationHashCache hashCache
+    )
+    {
+        string path = (MapField(artifact, "path") ?? "").Replace('\\', '/'),
+            expected = MapField(artifact, "sha256");
+        string[] parts = path.Split('/');
+        if (
+            parts.Length != 4
+            || !SamePath(parts[0], "Organizations")
+            || !SamePath(parts[1], organization)
+            || !IsArtifactStorageDirectory(parts[2])
+            || !HasFreeZipName(path)
+        )
+            return false;
+        string[] suffix = ConflictSuffix
+            .Match(parts[3].Substring(0, parts[3].Length - ArchiveExtension(path).Length))
+            .Value.Split('_');
+        string pdf = hashCache.Pdf(source);
+        return SamePath(expected, hashCache.Container(source))
+            || SamePath(expected, pdf)
+            || pdf.StartsWith(suffix[2], StringComparison.OrdinalIgnoreCase);
+    }
+
     // Every name IsLedgerOccupied is true for.
     private static HashSet<string> LedgerNames(Dictionary<string, Dictionary<string, object>> records)
     {
