@@ -56,7 +56,7 @@ internal sealed partial class PortableStorage
     }
 
     // For a record with no hash at path: true when the system folder has a file with its name, or one that gets it at
-    // Commit, and source is neither that Document nor the copy of a committed file.
+    // Commit (StoredFilesNamed), and source is neither that Document nor the copy of a committed file.
     private bool HidesFileWithoutHash(string systemId, string path, string source)
     {
         var records = ReadLocalEvidenceMap(systemId);

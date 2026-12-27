@@ -37,7 +37,8 @@ internal static partial class PortableStorageTests
     // Sync. incoming-pdf: a PDF there, and the record names a PDF. incoming-gone: as incoming, and the recorded file is on
     // neither side. stored: this computer committed the recorded file, so it has an entry for it. top, top-pdf: in the
     // organization folder, where new files are put. organized: Sync filed that PDF, which waits, and then a record got its
-    // name. compressed: Sync compressed the PDF in the Incoming folder.
+    // name. organized-same: the same, and that PDF is the recorded Document. compressed: Sync compressed the PDF in the
+    // Incoming folder.
     // there, there-pdf: at the recorded place, put there by hand. same, same-pdf: that file is the recorded Document.
     private static readonly string[] OtherLocalFiles =
     {
@@ -48,6 +49,7 @@ internal static partial class PortableStorageTests
         "top",
         "top-pdf",
         "organized",
+        "organized-same",
         "compressed",
         "there",
         "there-pdf",
@@ -57,7 +59,9 @@ internal static partial class PortableStorageTests
 
     // Another file waits for the recorded name with an entry in the local evidence map. waiting: Add User stored it, and no
     // record names it. taken, loose: it is the other user's, and the recorded file is a ZIP or a loose PDF. gone, gone-pdf:
-    // the same, and the recorded file is on neither side. claimed-pdf: the other user's file is a PDF at the recorded place,
+    // the same, and the recorded file is on neither side. gone-place: as gone, and the two records have other names: the
+    // one with no hash names the place in the local copy where the other user's file waits, and the other one, which gives
+    // no hash either, the name that the file waits for. claimed-pdf: the other user's file is a PDF at the recorded place,
     // with no entry.
     private static readonly string[] OtherWaitingFiles =
     {
@@ -66,6 +70,7 @@ internal static partial class PortableStorageTests
         "loose",
         "gone",
         "gone-pdf",
+        "gone-place",
         "claimed-pdf",
     };
 
@@ -95,9 +100,11 @@ internal static partial class PortableStorageTests
                 Action<ReferenceFixture> test in new Action<ReferenceFixture>[]
                 {
                     RunTwoRecordsOfOneLocalFile,
+                    RunArchivedLocalFile,
                     RunLocalFileFastPath,
                     RunLocalFileGone,
                     RunLocalFileRoutes,
+                    RunLocalFileChanged,
                 }
             )
             {
@@ -166,8 +173,11 @@ internal static partial class PortableStorageTests
     private static void PrepareLocalFileCase(ReferenceFixture fixture, LocalFileCase item)
     {
         ReferenceCase names = item.Item;
-        bool pdf = item.Kind.EndsWith("-pdf", StringComparison.Ordinal) || names.Is("loose", "organized");
-        item.OwnPath = pdf ? names.Pdf : names.Zip;
+        bool pdf = item.Kind.EndsWith("-pdf", StringComparison.Ordinal) || names.Is("loose", "organized", "organized-same");
+        item.OwnPath =
+            pdf ? names.Pdf
+            : names.Is("gone-place") ? TopPath(names.Zip)
+            : names.Zip;
         names.Own = ReferenceRecord(item.OwnPath, null);
         if (item.Kind == "claimed-pdf" || item.Kind.Contains("gone"))
             return;
@@ -180,7 +190,7 @@ internal static partial class PortableStorageTests
         else
             PutSharedFile(fixture, item.OwnPath, item.OwnText);
         // Sync files a PDF only while no record has its name.
-        if (item.Kind == "organized")
+        if (names.Is("organized", "organized-same"))
             names.Own = null;
     }
 
@@ -215,7 +225,8 @@ internal static partial class PortableStorageTests
                 put(TopPath(names.Pdf), other, false);
                 break;
             case "organized":
-                put(TopPath(names.Pdf), other, true);
+            case "organized-same":
+                put(TopPath(names.Pdf), names.Is("organized") ? other : item.OwnText, names.Is("organized"));
                 fixture.Storage.OrganizeEvidence(fixture.Id, item.Left, "DoD Cyber Cert");
                 names.Own = ReferenceRecord(names.Pdf, null);
                 break;
@@ -251,6 +262,8 @@ internal static partial class PortableStorageTests
                 names.Other = StoreReferencePdf(fixture, names, "other");
                 item.OtherPath = names.Is("taken") ? ConflictPath(names.Zip, TaggedPdf(other)) : names.Zip;
                 item.OtherText = other;
+                if (names.Is("gone-place"))
+                    names.Other.Remove("sha256");
                 break;
         }
     }
@@ -407,6 +420,8 @@ internal static partial class PortableStorageTests
 
     // Two records with no hash name one local PDF in the organization folder, and nothing on the system folder: neither gets
     // the file, and there is a warning, as nothing else would say that the file was not stored.
+    // Beside: a PDF recorded there with its hash is loose on the system folder, and a ZIP of it is at that place in the
+    // local copy. The record means the loose PDF, so the ZIP is not stored beside it.
     private static void RunTwoRecordsOfOneLocalFile(ReferenceFixture fixture)
     {
         ReferenceCase names = NewLocalFileCase(fixture, "both", "").Item;
@@ -415,6 +430,11 @@ internal static partial class PortableStorageTests
         names.Own = ReferenceRecord(pdf, null);
         names.Other = ReferenceRecord(zip, null);
         byte[] local = PutLocalFile(fixture, pdf, "other " + names.Tag);
+        ReferenceCase beside = NewLocalFileCase(fixture, "zip-beside", "").Item;
+        string besideText = "own " + beside.Tag;
+        PutSharedFile(fixture, TopPath(beside.Pdf), besideText);
+        beside.Own = ReferenceRecord(TopPath(beside.Pdf), Sha256(TaggedPdf(besideText)));
+        byte[] besideZip = PutLocalFile(fixture, TopPath(beside.Zip), besideText);
         string[] warnings = Strings(PublishReferences(fixture)["completionErrors"]),
             expected =  { PortableStorage.ChangedRecordedEvidenceWarning("GOV", Path.GetFileName(names.Pdf)) };
         Dictionary<string, object> own = WrittenReference(fixture, "user-1", names.Tag),
@@ -426,6 +446,80 @@ internal static partial class PortableStorageTests
                 && warnings.SequenceEqual(expected),
             "Neither of two records with no hash gets the local file: "
                 + Json.Serialize(new object[] { own, other, warnings })
+        );
+        own = WrittenReference(fixture, "user-1", beside.Tag);
+        Assert(
+            IsLocalFileRecord(fixture, own, TopPath(beside.Pdf), besideText, true)
+                && !File.Exists(SharePath(fixture.Move, TopPath(beside.Zip)))
+                && !File.Exists(SharePath(fixture.Move, beside.Zip))
+                && File.ReadAllBytes(LocalCopyFile(fixture, TopPath(beside.Zip))).SequenceEqual(besideZip),
+            "The ZIP of a loose recorded PDF is not stored: " + Json.Serialize(own)
+        );
+    }
+
+    // A new PDF that no Commit has stored is archived, and records with no hash name it in the Archive folder. Commit stores
+    // the ZIP of every archived PDF, so there is no warning that the file was left out. taken: the system folder has another
+    // file with the name, so the ZIP gets one of its own. both: two records name the PDF. The records stay as they are.
+    private static void RunArchivedLocalFile(ReferenceFixture fixture)
+    {
+        var archived = new Dictionary<string, string>();
+        foreach (string kind in new[] { "taken", "both" })
+        {
+            ReferenceCase names = NewLocalFileCase(fixture, kind, "Ar").Item;
+            PutLocalFile(fixture, TopPath(names.Pdf), "new " + names.Tag);
+            fixture.Storage.OrganizeEvidence(fixture.Id, TopPath(names.Pdf), "DoD Cyber Cert");
+            string path = (string)Decode(fixture.Storage.ArchiveEvidence(fixture.Id, names.Pdf))["archived"];
+            archived.Add(kind, path);
+            names.Own = ReferenceRecord(path, null);
+            if (kind == "both")
+                names.Other = ReferenceRecord(path, null);
+            else
+                PutSharedFile(fixture, path + ".zip", "own " + names.Tag);
+        }
+        string[] warnings = Strings(PublishReferences(fixture)["completionErrors"]);
+        Func<string, string, string, string> stored = (kind, user, path) =>
+        {
+            ReferenceCase names = fixture.Cases.Single(item => item.Kind == kind);
+            Dictionary<string, object> record = WrittenReference(fixture, user, names.Tag);
+            return (string)record["path"] == archived[kind]
+                && HashOf(record) == null
+                && File.Exists(SharePath(fixture.Move, path))
+                && ZipHoldsPdf(SharePath(fixture.Move, path), TaggedPdf("new " + names.Tag))
+                ? ""
+                : kind + " " + user + ": " + Json.Serialize(record) + "; ";
+        };
+        string faults =
+            stored(
+                "taken",
+                "user-1",
+                ConflictPath(archived["taken"] + ".zip", TaggedPdf("new " + fixture.Cases[0].Tag))
+            )
+            + stored("both", "user-1", archived["both"] + ".zip")
+            + stored("both", "user-2", archived["both"] + ".zip");
+        Assert(
+            faults.Length == 0 && warnings.Length == 0,
+            "An archived new PDF is stored with no warning: " + faults + Json.Serialize(warnings)
+        );
+    }
+
+    // The ZIP that Add User stored for a record with no hash was changed since. It is not taken for the record's file: the
+    // Commit is refused, and nothing is stored.
+    private static void RunLocalFileChanged(ReferenceFixture fixture)
+    {
+        ReferenceCase names = NewLocalFileCase(fixture, "changed", "").Item;
+        names.Own = StoreReferencePdf(fixture, names, "new");
+        names.Own.Remove("sha256");
+        File.WriteAllBytes(
+            LocalEvidenceFile(fixture.Storage, fixture.Id, names.Zip),
+            TimestampedEvidenceZip(Path.GetFileName(names.Pdf), TaggedPdf("other " + names.Tag), 9)
+        );
+        string refused = RefusalMessage(() => PublishReferences(fixture));
+        Assert(
+            refused != null
+                && refused.Contains("A locally prepared evidence file changed before Commit.")
+                && WrittenReference(fixture, "user-1", names.Tag) == null
+                && !ShareHoldsPdf(fixture.Move.Shared, TaggedPdf("other " + names.Tag)),
+            "A changed waiting file is not taken: " + refused
         );
     }
 
@@ -493,49 +587,109 @@ internal static partial class PortableStorageTests
             : LocalFileFault(fixture, item, Strings(result["completionErrors"]));
     }
 
-    // A ZIP on the system folder waits to be moved, and a new PDF has its name in the local copy, recorded with no hash. The
-    // record can mean either, so the PDF is left out with the warning. The Commit moves the ZIP and stops, and the name is
-    // free when it is sent again: it leaves the PDF out again, and is finished. The next Commit stores the PDF.
+    // New PDFs, recorded with no hash, whose names a ZIP on the system folder has. Plain, Moved, Old: the ZIP leaves the
+    // name at this Commit, as a waiting move or as an old copy that waits to be removed. The record would then name no file,
+    // so the PDF is stored under a name of its own. Kept: the ZIP stays, so the PDF is left out with the warning. Plain is
+    // in a Commit that does not stop. The others are in one that stops once the records are written and the ZIPs are gone;
+    // then the kept ZIP is removed by hand. That name is free when the same request is sent again, but the Commit decides
+    // as the stopped one did, and is finished.
     private static void RunLocalFileOfMovedName(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "rl-held");
         using (fixture.Storage)
         {
-            string pdf = OrganizeCyber + ReworkPdfName("Held"),
-                local = LocalOrganizationFile(fixture, pdf);
-            AddSharedFile(fixture, pdf + ".zip", "moved away");
-            Publish(fixture);
-            Assert(
-                Equals(Organize(fixture, pdf + ".zip", "DTA Training")["queued"], true),
-                "The ZIP waits to be moved."
-            );
-            Directory.CreateDirectory(Path.GetDirectoryName(local));
-            File.WriteAllBytes(local, TaggedPdf("new"));
-            RecordFile(fixture, pdf, null);
+            string plain = OrganizeCyber + ReworkPdfName("Plain"),
+                moved = OrganizeCyber + ReworkPdfName("Moved"),
+                old = OrganizeCyber + ReworkPdfName("Old"),
+                kept = OrganizeCyber + ReworkPdfName("Kept");
+            foreach (string pdf in new[] { plain, moved, old, kept })
+                AddSharedFile(fixture, pdf + ".zip", "first " + pdf);
+            Action<string> queue = pdf =>
+                Assert(
+                    Equals(Organize(fixture, pdf + ".zip", "DTA Training")["queued"], true),
+                    "The ZIP waits to be moved: " + pdf
+                );
+            Action<string> put = pdf =>
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(LocalOrganizationFile(fixture, pdf)));
+                File.WriteAllBytes(LocalOrganizationFile(fixture, pdf), TaggedPdf("new " + pdf));
+                RecordFile(fixture, pdf, null);
+            };
+            Func<Dictionary<string, object>, string[]> left = answer =>
+                Strings(answer["completionErrors"]).Where(warning => warning.Contains("no longer matches")).ToArray();
+            queue(old);
+            using (new FileStream(SharePath(fixture, old + ".zip"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Publish(fixture);
+                queue(plain);
+                put(plain);
+                string[] warnings = left(Publish(fixture));
+                Assert(warnings.Length == 0, "No PDF is left out: " + Json.Serialize(warnings));
+                AssertStoredBesideMoved(fixture, new[] { plain }, "no stop");
+            }
+            Assert(File.Exists(SharePath(fixture, old + ".zip")), "The old copy waits to be removed.");
+            fixture.Artifacts.Clear();
+            queue(moved);
+            foreach (string pdf in new[] { moved, old, kept })
+                put(pdf);
+            // The routes do not refuse the PDFs that Commit takes for their records (RefuseWaitingUnderRecordedName).
+            string[] hidden = new[] { moved, old, kept }
+                .Where(pdf =>
+                    (bool)InvokePrivate(
+                        fixture.Storage,
+                        "HidesFileWithoutHash",
+                        fixture.SystemId,
+                        pdf,
+                        LocalOrganizationFile(fixture, pdf)
+                    )
+                )
+                .ToArray();
+            Assert(hidden.SequenceEqual(new[] { kept }), "Only the PDF left out is refused: " + Json.Serialize(hidden));
             string stopped = PublishStoppedAt(fixture, "move-retire-map-written");
+            Assert(stopped != null && stopped.Contains("Synthetic stop"), "The Commit stops: " + stopped);
+            AssertStoredBesideMoved(fixture, new[] { moved, old }, "stopped", kept);
+            File.Delete(SharePath(fixture, kept + ".zip"));
             fixture.Revision--;
             Dictionary<string, object> result = null;
-            string again = RefusalMessage(() => result = Publish(fixture));
-            string[] first = ReadOnlyPaths(fixture);
+            string refused = RefusalMessage(() => result = Publish(fixture));
+            Assert(refused == null, "The Commit is finished: " + refused);
+            AssertStoredBesideMoved(fixture, new[] { moved, old }, "sent again", kept);
             Assert(
-                stopped != null
-                    && stopped.Contains("Synthetic stop")
-                    && again == null
-                    && first.SequenceEqual(new[] { pdf })
-                    && !File.Exists(SharePath(fixture, pdf + ".zip"))
-                    && File.ReadAllBytes(local).SequenceEqual(TaggedPdf("new"))
-                    && Strings(result["completionErrors"])
-                        .Contains(PortableStorage.ChangedRecordedEvidenceWarning("GOV", Path.GetFileName(pdf))),
-                "The Commit sent again leaves the PDF out as the stopped one did: "
-                    + Json.Serialize(new object[] { stopped, again, first, result })
-            );
-            Publish(fixture);
-            Assert(
-                ReadOnlyPaths(fixture).SequenceEqual(new[] { pdf + ".zip" })
-                    && ZipHoldsPdf(SharePath(fixture, pdf + ".zip"), TaggedPdf("new")),
-                "The next Commit stores the PDF: " + ShareSnapshot(fixture)
+                left(result)
+                    .SequenceEqual(
+                        new[] { PortableStorage.ChangedRecordedEvidenceWarning("GOV", Path.GetFileName(kept)) }
+                    ),
+                "Only the PDF that was left out has the warning: " + Json.Serialize(result["completionErrors"])
             );
         }
+    }
+
+    // The records of pdfs have the new files, under names of their own. The one of kept, which comes last, stays at its
+    // PDF's name, and that PDF is in the local copy only.
+    private static void AssertStoredBesideMoved(MoveFixture fixture, string[] pdfs, string when, params string[] kept)
+    {
+        string[] paths = ReadOnlyPaths(fixture),
+            stored = pdfs.Select(pdf => ConflictPath(pdf + ".zip", TaggedPdf("new " + pdf))).ToArray();
+        Assert(
+            paths.SequenceEqual(stored.Concat(kept))
+                && stored
+                    .Select((path, index) =>
+                        File.Exists(SharePath(fixture, path))
+                        && ZipHoldsPdf(SharePath(fixture, path), TaggedPdf("new " + pdfs[index]))
+                        && !File.Exists(SharePath(fixture, pdfs[index] + ".zip"))
+                    )
+                    .All(right => right)
+                && kept.All(pdf =>
+                    !ShareHoldsPdf(fixture.Shared, TaggedPdf("new " + pdf))
+                    && File.ReadAllBytes(LocalOrganizationFile(fixture, pdf)).SequenceEqual(TaggedPdf("new " + pdf))
+                ),
+            "Each record names a file after its name's ZIP is moved away ("
+                + when
+                + "): "
+                + Json.Serialize(paths)
+                + "\n"
+                + ShareSnapshot(fixture)
+        );
     }
 
     // A file in the Incoming folder that has the name of a record with no hash is no work for Commit, so a Commit with no
@@ -614,15 +768,33 @@ internal static partial class PortableStorageTests
     }
 
     // A waiting file that has the name of a recorded one is deleted in the local copy. The record with no hash stays when
-    // the system folder has a file with that name, a ZIP or a loose PDF. Else it is removed, as its file is nowhere.
+    // the system folder has a file at its path, a ZIP (waiting) or a loose PDF (loose). Else it is removed, as its file is
+    // nowhere: gone; also when only the other form of the name is there, which is another file (zip-loose: the record names
+    // the ZIP; pdf-zip: the PDF), unless the record was committed like that (sent-zip).
     private static void RunLocalFileGone(ReferenceFixture fixture)
     {
-        LocalFileCase[] cases = new[] { "waiting", "loose", "gone" }
-            .Select(kind => NewLocalFileCase(fixture, kind, ""))
+        Func<string, LocalFileCase> prepare = kind =>
+        {
+            LocalFileCase item = NewLocalFileCase(fixture, kind, "");
+            if (!item.Item.Is("zip-loose", "pdf-zip", "sent-zip"))
+            {
+                PrepareLocalFileCase(fixture, item);
+                return item;
+            }
+            bool zip = kind == "zip-loose";
+            item.OwnPath = zip ? item.Item.Zip : item.Item.Pdf;
+            item.Item.Own = ReferenceRecord(item.OwnPath, null);
+            PutSharedFile(fixture, zip ? item.Item.Pdf : item.Item.Zip, "own " + item.Item.Tag);
+            return item;
+        };
+        LocalFileCase sent = prepare("sent-zip");
+        PublishReferences(fixture);
+        LocalFileCase[] cases = new[] { "waiting", "loose", "gone", "zip-loose", "pdf-zip" }
+            .Select(prepare)
+            .Concat(new[] { sent })
             .ToArray();
         foreach (LocalFileCase item in cases)
         {
-            PrepareLocalFileCase(fixture, item);
             StoreReferencePdf(fixture, item.Item, "other");
             File.Delete(LocalEvidenceFile(fixture.Storage, fixture.Id, item.Item.Zip));
         }
@@ -635,22 +807,24 @@ internal static partial class PortableStorageTests
                 .Take(2)
                 .Select((item, index) => IsLocalFileRecord(fixture, records[index], item.OwnPath, item.OwnText, false))
                 .All(right => right)
-                && records[2] == null
+                && records.Skip(2).Take(3).All(record => record == null)
+                && IsLocalFileRecord(fixture, records[5], sent.OwnPath, null, false)
                 && warnings.Length == cases.Length,
             "Only the record whose file is nowhere is removed: " + Json.Serialize(new object[] { records, warnings })
         );
     }
 
     // The published index has an entry for the new name of each moved file. It is marked as recovered when nothing proves
-    // the hash: this computer has no receipt for the file, and no record gives its hash. Reviewed: the move was left for
-    // review and tried again. Zipped: the record gives the hash of the PDF in the ZIP. Unnamed: no record names the file.
+    // the hash: this computer has no receipt for the file, and no record gives its hash. Receipt: this computer committed
+    // the file, and no record names it any more. Reviewed: the move was left for review and tried again. Zipped: the record
+    // gives the hash of the PDF in the ZIP. Unnamed: no record names the file.
     private static void RunMoveIndexEntries(string parent)
     {
         MoveFixture fixture = NewMoveFixture(parent, "rl-index");
         using (fixture.Storage)
         {
             Dictionary<string, object> receipt = CommitDocument(fixture, "Receipt");
-            receipt.Remove("sha256");
+            fixture.Artifacts.Remove(receipt);
             var sources = new Dictionary<string, string> { { "Receipt", (string)receipt["path"] } };
             foreach (string tag in new[] { "Bare", "Reviewed", "Hashed", "Zipped", "Unnamed" })
             {
@@ -673,7 +847,7 @@ internal static partial class PortableStorageTests
                 Dictionary<string, object> answer = Organize(fixture, sources[tag], "DTA Training");
                 targets[tag] = (string)answer["organized"];
                 Assert(Equals(answer["queued"], true), tag + " waits for Commit: " + Json.Serialize(answer));
-                if (tag != "Unnamed")
+                if (tag != "Unnamed" && tag != "Receipt")
                     PointArtifact(fixture.Artifacts.Single(item => (string)item["path"] == sources[tag]), targets[tag]);
             }
             AddSharedFile(fixture, targets["Reviewed"], "somebody else's");

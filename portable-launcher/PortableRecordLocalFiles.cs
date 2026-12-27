@@ -7,15 +7,18 @@ using System.Linq;
 // Such a record cannot be told from another one by the file, so a file is never looked for by its name. It is taken only
 // when all of these hold; P.pdf and P.pdf.zip count as one name:
 // - no other record has that name;
-// - the system folder has no file with it, and no file move that waits gives or takes it;
+// - the system folder has no file with it, and no file move that waits gives or takes it. The ZIP of a recorded P.pdf
+//   does not count while it leaves P.pdf.zip at this Commit (NamesThatStay): the record would name no file after it. The
+//   new file is then stored under a name of its own (FreeZipName);
 // - the file is at the recorded place in the local copy, or it is the one of the entry that waits for Commit under that
 //   name, with the bytes the entry gives;
-// - no Commit that stopped has written the record without the file already. The name can have been free since then,
-//   because that Commit moved the file that had it, and the same request must give the same records.
+// - no Commit that stopped has written the record without the file already. The name can have been free since then, when
+//   the file that had it was removed, and the same request must give the same records.
 // Else the record stays as it is. A file in the Incoming or the organization folder waits for Sync. A ZIP that waits for
-// Commit is stored as any other, with a _CONFLICT_ name when another file has the name; the reference step then says
-// whether the record can mean it (PortableRecordReferences.cs). Any other local file at the recorded place stays in the
-// local copy, with the warning for a changed file unless it holds the Document that is on the system folder.
+// Commit, or an archived PDF, which Commit compresses first, is stored as any other, with a _CONFLICT_ name when another
+// file has the name; the reference step then says whether the record can mean it (PortableRecordReferences.cs). Any
+// other local file at the recorded place stays in the local copy, with the warning for a changed file unless it holds the
+// Document that is on the system folder.
 //
 // Also what the hash of a moved file proves: which records may get it, and which entries of the published index are marked
 // as recovered.
@@ -95,7 +98,7 @@ internal sealed partial class PortableStorage
             .ToArray();
         if (
             others.Length == 0
-            && !HasFileOrMoveAt(systemId, held, name)
+            && !HasFileOrMoveAt(systemId, records, held, recorded)
             && (written.Value == null || !ArtifactsAt(written.Value, recorded).Any(GivesNoHash))
         )
             return file;
@@ -105,7 +108,7 @@ internal sealed partial class PortableStorage
                 IsSha256(MapField(item, "sha256")) && LocalPublicationCandidateMatches(file, MapField(item, "sha256"))
             )
         )
-            LeaveLocalFile(systemId, records, organization, recorded, file, waiting, hashCache, skips);
+            LeaveLocalFile(systemId, records, organization, recorded, file, waiting ? entry : null, hashCache, skips);
         return null;
     }
 
@@ -193,12 +196,38 @@ internal sealed partial class PortableStorage
             );
     }
 
-    // True when the system folder has a file with the name, or a waiting move or an old copy has it. A name too long to look
-    // up has one when its folder lists it. name: without .zip after .pdf.
-    private bool HasFileOrMoveAt(string systemId, HashSet<string> held, string name)
+    // True when the system folder has a file with the recorded name, or a waiting move or an old copy has it. A name too
+    // long to look up has one when its folder lists it.
+    private bool HasFileOrMoveAt(
+        string systemId,
+        Dictionary<string, Dictionary<string, object>> records,
+        HashSet<string> held,
+        string recorded
+    )
     {
         string root = Root(systemId);
-        return NamesWithZip(name).Any(held.Contains) || NamesWithZip(name).Any(path => HasFileAt(root, path));
+        string[] names = NamesThatStay(records, recorded);
+        return names.Any(held.Contains) || names.Any(path => HasFileAt(root, path));
+    }
+
+    // The names that recorded stands for. Not the ZIP of a recorded PDF when this Commit takes it away: a waiting move has
+    // it as its old name, or it is an old copy that waits to be removed, and no move gives the name to another file. The
+    // record does not cancel that move, as it names the PDF.
+    private static string[] NamesThatStay(Dictionary<string, Dictionary<string, object>> records, string recorded)
+    {
+        return NamesWithZip(WithoutZip(recorded))
+            .Where(name =>
+                !IsPdfPath(recorded)
+                || SamePath(name, recorded)
+                || !records.Values.Any(item =>
+                    SamePath(MapField(item, "shareSource"), name)
+                    || OldCopySources(item).Any(source => SamePath(source, name))
+                )
+                || records.Values.Any(item =>
+                    HasShareLedgerFields(item) && SamePath(MapField(item, "destination"), name)
+                )
+            )
+            .ToArray();
     }
 
     private static bool HasFileAt(string sharedRoot, string path)
@@ -212,7 +241,8 @@ internal sealed partial class PortableStorage
         return IsPdfPath(name) ? new[] { name, name + ".zip" } : new[] { name };
     }
 
-    // A local file at the recorded place that is not taken stays there. A ZIP that waits for Commit (waiting) is stored as
+    // A local file at the recorded place that is not taken stays there. A ZIP that waits for Commit (waiting: its entry), or
+    // a PDF whose ZIP Commit stores without a record (PrepareLocalPublicationEvidence, for an archived one), is stored as
     // any other. The file is compared with those that the name stands for on the system folder; one that differs from them
     // all, or has none to compare with, gets the warning. A first Commit that looks at every local file passes both kinds
     // by, except a ZIP beside the ZIP of the same Document, which it takes for that one.
@@ -222,12 +252,12 @@ internal sealed partial class PortableStorage
         string organization,
         string recorded,
         string file,
-        bool waiting,
+        Dictionary<string, object> waiting,
         PublicationHashCache hashCache,
         ChangedEvidenceSkips skips
     )
     {
-        if (waiting && !IsPdfPath(file))
+        if (waiting != null && (!IsPdfPath(file) || ContainsManagedStorageDirectory(MapField(waiting, "destination"))))
             return;
         string same = StoredFilesNamed(Root(systemId), records, recorded)
             .FirstOrDefault(path => HoldsSameDocument(path, file, hashCache));
@@ -243,15 +273,15 @@ internal sealed partial class PortableStorage
             skips.PassedOver.Add(Path.GetFullPath(file));
     }
 
-    // The files on the system folder that the name of path stands for: those that have it, and the one that a waiting move
-    // gives it to at Commit.
+    // The files on the system folder that the name of path stands for: those that have it (NamesThatStay), and the one that
+    // a waiting move gives it to at Commit.
     private static string[] StoredFilesNamed(
         string sharedRoot,
         Dictionary<string, Dictionary<string, object>> records,
         string path
     )
     {
-        string[] names = NamesWithZip(WithoutZip(path));
+        string[] names = NamesThatStay(records, path);
         return names
             .Concat(
                 records
