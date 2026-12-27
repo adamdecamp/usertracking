@@ -162,6 +162,29 @@ internal sealed partial class PortableStorage
             && MatchesExpected(file, hashCache.Container(file), MapField(artifact, "sha256"));
     }
 
+    // The records that database has at from for the users who have the Document at to in the last committed records.
+    private static IEnumerable<Dictionary<string, object>> RecordsOfUsersAt(
+        Dictionary<string, object> committed,
+        string to,
+        Dictionary<string, object> database,
+        string from,
+        HashSet<string> identity
+    )
+    {
+        if (committed == null)
+            return new Dictionary<string, object>[0];
+        Func<Dictionary<string, object>, Dictionary<string, object>> alone = user => new Dictionary<string, object>
+        {
+            { "users", new object[] { user } },
+        };
+        var owners = new HashSet<string>(
+            UsersById(committed).Where(user => NamesOwnFile(alone(user.Value), to, identity)).Select(user => user.Key)
+        );
+        return UsersById(database).Where(user => owners.Contains(user.Key)).SelectMany(user =>
+            ArtifactsAt(alone(user.Value), from)
+        );
+    }
+
     // True when source, a local ZIP that a record with another hash (expected) names, is that record's Document still: the
     // records in the system folder give the hash for a file that is there with it, another ZIP of the same PDF. Commit then
     // kept the ZIP that was there, and stopped before the local one left the local copy; the record followed that one to

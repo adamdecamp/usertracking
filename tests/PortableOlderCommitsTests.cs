@@ -14,6 +14,8 @@ internal static partial class PortableStorageTests
         RunCsvBackupRows();
         RunCsvBackupOfRenamedFile(parent);
         RunRootZipAfterStop(parent);
+        RunReviewedRecordWithoutHash(parent, true);
+        RunReviewedRecordWithoutHash(parent, false);
         RunRenamedAfterCompletionFailure(parent, "", false);
         RunRenamedAfterCompletionFailure(parent, "", true);
         RunRenamedAfterCompletionFailure(parent, "DoD Cyber Cert", true);
@@ -281,6 +283,53 @@ internal static partial class PortableStorageTests
                     + String.Join(", ", ReadOnlyPaths(fixture))
                     + " | "
                     + Json.Serialize(result["completionErrors"])
+            );
+        }
+    }
+
+    // A rename is left for review because another file has the new name on the system folder, and the Commit stops with the
+    // review in the local copy. The page's record has the new name and lost its hash. The same request sent again puts it
+    // back to the file's old name, as the first Commit did (IsNotRecordMovedFrom). own: that; else the page dropped that
+    // record since and recorded the other file for another user, with no hash: this record stays with its file.
+    private static void RunReviewedRecordWithoutHash(string parent, bool own)
+    {
+        ReferenceFixture fixture = NewReferenceFixture(parent, "oc-review" + (own ? "" : "-other"), false);
+        using (fixture.Storage)
+        {
+            ReferenceCase item = NewReferenceCase("bare", "");
+            fixture.Cases.Add(item);
+            item.Own = StoreReferencePdf(fixture, item, "own");
+            PublishReferences(fixture);
+            item.Own = new Dictionary<string, object>(WrittenReference(fixture, "user-1", item.Tag));
+            string source = (string)item.Own["path"],
+                target = source.Replace("Sample_", "Renamed_Sample_");
+            Queue(fixture.Move, source, target, "rename", null);
+            byte[] other = AddSharedFile(fixture.Move, target, "the other file");
+            PointArtifact(item.Own, target);
+            item.Own.Remove("sha256");
+            PortableStorage.FailAfterStageForTests = "publication-prepared";
+            string stopped = RefusalMessage(() => PublishReferences(fixture));
+            Assert(
+                stopped != null && ReviewItems(fixture.Move).Length == 1,
+                "The Commit stops with the rename left for review: " + stopped
+            );
+            if (own)
+                fixture.Move.Revision--;
+            else
+            {
+                item.Own = null;
+                item.Other = ReferenceRecord(target, null);
+            }
+            PublishReferences(fixture);
+            Dictionary<string, object> written = WrittenReference(fixture, own ? "user-1" : "user-2", item.Tag);
+            Assert(
+                (string)written["path"] == (own ? source : target)
+                    && File.ReadAllBytes(SharePath(fixture.Move, target)).SequenceEqual(other)
+                    && (!own || HashOf(written) == Sha256(File.ReadAllBytes(SharePath(fixture.Move, source)))),
+                "A record with no hash is published at the name of its own file ("
+                    + (own ? "sent again" : "of the other file")
+                    + "): "
+                    + Json.Serialize(written)
             );
         }
     }

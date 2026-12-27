@@ -126,7 +126,7 @@ internal sealed partial class PortableStorage
     //   Document that lost the record it had there has it at from: the request is older than the move, or than the
     //   review.
     // taken: from had another file when the move was left for review, so without a record at to the record is the
-    // Document's.
+    // Document's, also when the page lost its hash (RecordsOfUsersAt), and only another user's stays.
     private static Func<Dictionary<string, object>, bool> RecordsOfAnotherFileAt(
         string sharedRoot,
         Dictionary<string, object> database,
@@ -148,7 +148,13 @@ internal sealed partial class PortableStorage
                     || (!taken && committed != null && !NamesOwnFile(committed, to, identity))
                     || IsNotRecordMovedFrom(committed, to, database, from, identity)
                 ) && HoldsAnotherFile(sharedRoot, from, to, identity);
-        return stays ? GivesNoHash : (Func<Dictionary<string, object>, bool>)null;
+        if (!stays || !taken || published != null || NamesOwnFile(database, to, identity))
+            return stays ? GivesNoHash : (Func<Dictionary<string, object>, bool>)null;
+        Dictionary<string, object>[] others = ArtifactsAt(database, from)
+            .Where(GivesNoHash)
+            .Except(RecordsOfUsersAt(committed, to, database, from, identity))
+            .ToArray();
+        return others.Length == 0 ? null : (Func<Dictionary<string, object>, bool>)others.Contains;
     }
 
     // True when another file had name when the move was left for review: that is why, or it is the planned archive name
