@@ -9,7 +9,8 @@ using System.Linq;
 // - no other record has that name;
 // - the system folder has no file with it, and no file move that waits gives or takes it. The ZIP of a recorded P.pdf
 //   does not count while it leaves P.pdf.zip at this Commit (NamesThatStay): the record would name no file after it. The
-//   new file is then stored under a name of its own (FreeZipName);
+//   new file is then stored under a name of its own (FreeZipName). Nor does it count once the new file waits under such a
+//   name: a Commit that stopped decided so, and can have left the move for review;
 // - the file is at the recorded place in the local copy, or it is the one of the entry that waits for Commit under that
 //   name, with the bytes the entry gives;
 // - no Commit that stopped has written the record without the file already. The name can have been free since then, when
@@ -212,19 +213,28 @@ internal sealed partial class PortableStorage
 
     // The names that recorded stands for. Not the ZIP of a recorded PDF when this Commit takes it away: a waiting move has
     // it as its old name, or it is an old copy that waits to be removed, and no move gives the name to another file. The
-    // record does not cancel that move, as it names the PDF.
+    // record does not cancel that move, as it names the PDF. Also not when the PDF's own ZIP waits under a free name: it got
+    // that name because another file has this one.
     private static string[] NamesThatStay(Dictionary<string, Dictionary<string, object>> records, string recorded)
     {
-        return NamesWithZip(WithoutZip(recorded))
+        string[] names = NamesWithZip(WithoutZip(recorded));
+        if (!IsPdfPath(recorded))
+            return names;
+        bool waits = WaitingFreeNamedZips(records).Any(item => HasAlias(item, recorded));
+        return names
             .Where(name =>
-                !IsPdfPath(recorded)
-                || SamePath(name, recorded)
-                || !records.Values.Any(item =>
-                    SamePath(MapField(item, "shareSource"), name)
-                    || OldCopySources(item).Any(source => SamePath(source, name))
-                )
-                || records.Values.Any(item =>
-                    HasShareLedgerFields(item) && SamePath(MapField(item, "destination"), name)
+                SamePath(name, recorded)
+                || (
+                    !waits
+                    && (
+                        !records.Values.Any(item =>
+                            SamePath(MapField(item, "shareSource"), name)
+                            || OldCopySources(item).Any(source => SamePath(source, name))
+                        )
+                        || records.Values.Any(item =>
+                            HasShareLedgerFields(item) && SamePath(MapField(item, "destination"), name)
+                        )
+                    )
                 )
             )
             .ToArray();

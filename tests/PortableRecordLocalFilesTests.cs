@@ -94,6 +94,7 @@ internal static partial class PortableStorageTests
         RunOtherLocalFiles(parent, true);
         RunLocalFileStops(parent);
         RunLocalFileOfMovedName(parent);
+        RunLocalFileOfReviewedMove(parent);
         ReferenceFixture fixture = NewReferenceFixture(parent, "rl-few", false);
         using (fixture.Storage)
             foreach (
@@ -626,6 +627,9 @@ internal static partial class PortableStorageTests
                 string[] warnings = left(Publish(fixture));
                 Assert(warnings.Length == 0, "No PDF is left out: " + Json.Serialize(warnings));
                 AssertStoredBesideMoved(fixture, new[] { plain }, "no stop");
+                fixture.Revision--;
+                Publish(fixture);
+                AssertStoredBesideMoved(fixture, new[] { plain }, "answer lost");
             }
             Assert(File.Exists(SharePath(fixture, old + ".zip")), "The old copy waits to be removed.");
             fixture.Artifacts.Clear();
@@ -661,6 +665,70 @@ internal static partial class PortableStorageTests
                     ),
                 "Only the PDF that was left out has the warning: " + Json.Serialize(result["completionErrors"])
             );
+        }
+    }
+
+    // New PDFs, recorded with no hash, whose names ZIPs have that wait to be moved. The Commit stores each PDF under a name
+    // of its own, but leaves the moves for review, as other files have the new names. The ZIPs then keep their names. The
+    // same request still gives the records the new files when it is sent again: after a stop before the records file is
+    // written, after a stop behind that, and after a lost answer. Bare: no record names the ZIP. Named: one with no hash does.
+    // Hashed: this computer stored the ZIP, so its record gives the hash, and Sync filed the PDF.
+    private static void RunLocalFileOfReviewedMove(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "rl-review");
+        using (fixture.Storage)
+        {
+            string named = OrganizeCyber + ReworkPdfName("Named") + ".zip",
+                hashed = (string)CommitDocument(fixture, "Hashed")["path"],
+                bare = OrganizeCyber + ReworkPdfName("Bare") + ".zip";
+            string[] zips = { hashed, named, bare };
+            AddSharedFile(fixture, named, "first " + named);
+            AddSharedFile(fixture, bare, "first " + bare);
+            RecordFile(fixture, named, null);
+            Publish(fixture);
+            string[] first = zips.Select(zip => SharedSha256(fixture, zip)).ToArray(),
+                pdfs = zips.Select(zip => zip.Substring(0, zip.Length - ".zip".Length)).ToArray();
+            for (int index = 0; index < zips.Length; index++)
+            {
+                string target = (string)Organize(fixture, zips[index], "DTA Training")["organized"],
+                    put = index == 0 ? TopPath(pdfs[index]) : pdfs[index],
+                    local = LocalOrganizationFile(fixture, put);
+                if (index < 2)
+                    PointArtifact(fixture.Artifacts[index], target);
+                AddSharedFile(fixture, target, "somebody else's " + target);
+                Directory.CreateDirectory(Path.GetDirectoryName(local));
+                File.WriteAllBytes(local, TaggedPdf("new " + pdfs[index]));
+                if (index == 0)
+                    fixture.Storage.OrganizeEvidence(fixture.SystemId, put, "DoD Cyber Cert");
+            }
+            foreach (string pdf in pdfs)
+                RecordFile(fixture, pdf, null);
+            string[] stored = pdfs.Select(pdf => ConflictPath(pdf + ".zip", TaggedPdf("new " + pdf))).ToArray();
+            string faults = "";
+            foreach (
+                string stop in new[] { "publication-evidence-verified", "publication-manifest-committed", null, null }
+            )
+            {
+                string answer = PublishStoppedAt(fixture, stop);
+                fixture.Revision--;
+                string[] paths = ReadOnlyPaths(fixture);
+                if (
+                    stop == "publication-evidence-verified"
+                        ? answer == null || !answer.Contains("Synthetic stop")
+                        : (stop == null ? answer != null : answer == null || !answer.Contains("Synthetic stop"))
+                            || !paths.SequenceEqual(new[] { hashed, named }.Concat(stored))
+                            || !zips.Select(zip => SharedSha256(fixture, zip)).SequenceEqual(first)
+                            || !stored
+                                .Select((path, index) =>
+                                    File.Exists(SharePath(fixture, path))
+                                    && ZipHoldsPdf(SharePath(fixture, path), TaggedPdf("new " + pdfs[index]))
+                                )
+                                .All(right => right)
+                )
+                    faults += "\n  " + (stop ?? "no stop") + ": " + Json.Serialize(new object[] { answer, paths });
+            }
+            Assert(faults.Length == 0, "The records have their new files when the Commit is sent again:" + faults);
+            Assert(zips.All(zip => ReviewOf(fixture, zip) != null), "The moves are left for review.");
         }
     }
 

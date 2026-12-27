@@ -630,6 +630,8 @@ internal static partial class PortableStorageTests
         }
     }
 
+    private const string StepSystem = "rr-step";
+
     // The step itself, for a record with no hash and a file that this Commit stores. Commit prepares the local files first,
     // which can give such a record the hash of its own file (PrepareLocalPublicationEvidence), so these decisions are asked
     // for directly. asked: the name the file waits for; stored: the one it gets.
@@ -641,12 +643,14 @@ internal static partial class PortableStorageTests
             zip = pdf + ".zip";
         string conflict = ConflictPath(zip, TaggedPdf("step")),
             hash = Sha256(TaggedPdf("step")),
-            shared = Path.Combine(parent, "rr-step"),
+            shared = Path.Combine(parent, StepSystem),
             loose = Path.Combine(shared, pdf.Replace('/', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(loose));
         using (
             var storage = new PortableStorage("DOMAIN\\step", Path.Combine(parent, "rr-step-cache", "mappings.json"))
         )
+        {
+            storage.MapForFullSession(StepSystem, shared, "rr-step-session");
             foreach (bool otherFirst in new[] { false, true })
             {
                 Action<string, string, string, string, string, string, bool> check = (
@@ -708,6 +712,7 @@ internal static partial class PortableStorageTests
                 );
                 File.Delete(loose + ".zip");
             }
+        }
     }
 
     private static void ReconcileReferences(
@@ -756,7 +761,7 @@ internal static partial class PortableStorageTests
                 storage,
                 new[]
                 {
-                    shared,
+                    StepSystem,
                     shared,
                     new Dictionary<string, object> { { "users", users } },
                     new Dictionary<string, Dictionary<string, object>>(),

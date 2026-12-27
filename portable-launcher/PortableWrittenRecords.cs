@@ -21,22 +21,27 @@ internal sealed partial class PortableStorage
         });
     }
 
-    // records: those with no hash that a file was found for. written: the records in the system folder when they changed
-    // since the local copy's starting point, else the last committed ones. When each such record as it is there makes the
-    // whole request equal to them, a Commit wrote this request already: it stopped, or its answer was lost. The records
-    // then stay as that Commit wrote them, also when a file got another time since. Else nothing changes.
+    // records: those with no hash. Only those that a file was found for count, or whose file got a free name (freeNamed:
+    // CommittedFreeNamedZips). written: the records in the system folder when they changed since the local copy's starting
+    // point, else the last committed ones. When each such record as it is there makes the whole request equal to them, a
+    // Commit wrote this request already: it stopped, or its answer was lost. The records then stay as that Commit wrote
+    // them, also when a file got another time since. Else nothing changes.
     // A record that has another path there counts only when the request gives an earlier name of the file that is at that
     // path now (IsEarlierName). Else the request is a new one that asks for its own path, such as a queued rename or
     // archive with no other change, or a rename that a Full Rescan run did at once.
     private void FollowWrittenRecords(
-        string sharedRoot,
-        RecordReference[] records,
+        string systemId,
+        IEnumerable<RecordReference> withoutHash,
+        Dictionary<string, object>[] freeNamed,
         ShareMovePlan plan,
         Lazy<Dictionary<string, object>> written,
         Dictionary<string, object> database,
         Dictionary<string, string> renamed
     )
     {
+        RecordReference[] records = withoutHash
+            .Where(record => record.Found != null || freeNamed.Length > 0)
+            .ToArray();
         if (records.Length == 0 || written.Value == null)
             return;
         Dictionary<string, Dictionary<string, object>> users = UsersById(written.Value);
@@ -46,7 +51,7 @@ internal sealed partial class PortableStorage
             Dictionary<string, object> other = WrittenRecord(record, users);
             if (
                 other == null
-                || !IsEarlierName(sharedRoot, record, ReferencePath(other, record.Organization), plan)
+                || !IsEarlierName(systemId, record, ReferencePath(other, record.Organization), freeNamed, plan)
                 || new[] { "path", "filename", "sha256" }.All(field =>
                     MapField(other, field) == MapField(record.Artifact, field)
                 )
@@ -78,16 +83,37 @@ internal sealed partial class PortableStorage
     }
 
     // True when written is the record's own path, or this computer has a receipt there for a file that had the record's
-    // name first. A name that a move of this Commit gives is never an earlier one, and neither is one that the file was
+    // name first, or that got a free name instead of the record's (IsFreeNameOf): that receipt does not give the first
+    // name. A name that a move of this Commit gives is never an earlier one, and neither is one that the file was
     // given back since (IsGoneFrom).
-    private static bool IsEarlierName(string sharedRoot, RecordReference record, string written, ShareMovePlan plan)
+    private bool IsEarlierName(
+        string systemId,
+        RecordReference record,
+        string written,
+        Dictionary<string, object>[] freeNamed,
+        ShareMovePlan plan
+    )
     {
-        return SamePath(written, record.Path)
-            || (
-                record.Found.Any(item => SamePath(item.Relative, written))
-                && !plan.Moves.Any(move => SamePath(move.Destination, record.Path))
-                && !IsGoneFrom(sharedRoot, written, record.Path)
-            );
+        if (record.Found != null && SamePath(written, record.Path))
+            return true;
+        string organization = ValidOrganizationName(record.Organization);
+        return (
+                (record.Found != null && record.Found.Any(item => SamePath(item.Relative, written)))
+                || freeNamed.Any(item =>
+                    SamePath(MapField(item, "destination"), written)
+                    && IsFreeNameOf(
+                        systemId,
+                        item,
+                        CommitZipPlace(
+                            record.Artifact,
+                            organization,
+                            ZipPathOf(CommitEvidencePath(record.Artifact, organization))
+                        )
+                    )
+                )
+            )
+            && !plan.Moves.Any(move => SamePath(move.Destination, record.Path))
+            && !IsGoneFrom(Root(systemId), written, record.Path);
     }
 
     // For a record at the path of a waiting file whose local file is gone (missing: its entry). True when the record names

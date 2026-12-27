@@ -2116,8 +2116,8 @@ internal sealed partial class PortableStorage : IDisposable
             // A skipped artifact may still be pointed at an already-published copy of its
             // recorded version (same PDF SHA-256); its changed local file stays unpublished.
             ReconcilePublicationReferences(
+                systemId,
                 sharedRoot,
-                workspaceRoot,
                 requestedDatabase,
                 localEvidence,
                 staged,

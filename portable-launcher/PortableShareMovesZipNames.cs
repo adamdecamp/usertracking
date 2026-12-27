@@ -225,11 +225,7 @@ internal sealed partial class PortableStorage
         Dictionary<string, string> renamed
     )
     {
-        Dictionary<string, object>[] freeNamed = records
-            .Values.Where(item =>
-                item.ContainsKey("publishedSha256") && HasFreeZipName(MapField(item, "publicationSourceDestination"))
-            )
-            .ToArray();
+        Dictionary<string, object>[] freeNamed = CommittedFreeNamedZips(records);
         foreach (Dictionary<string, object> user in ObjectArray(database["users"]).Select(ObjectDictionary))
         foreach (Dictionary<string, object> artifact in ObjectArray(user["artifacts"]).Select(ObjectDictionary))
         {
@@ -252,6 +248,31 @@ internal sealed partial class PortableStorage
             artifact["filename"] = filename;
             artifact["sha256"] = MapField(stored, "publishedSha256");
         }
+    }
+
+    // The committed entries of the ZIPs that were given a free name.
+    private static Dictionary<string, object>[] CommittedFreeNamedZips(
+        Dictionary<string, Dictionary<string, object>> records
+    )
+    {
+        return records
+            .Values.Where(item =>
+                item.ContainsKey("publishedSha256") && HasFreeZipName(MapField(item, "publicationSourceDestination"))
+            )
+            .ToArray();
+    }
+
+    // True when the ZIP of stored, a committed entry, was given its free name because wanted was held (FreeZipName).
+    private bool IsFreeNameOf(string systemId, Dictionary<string, object> stored, string wanted)
+    {
+        string pdf = MapField(stored, "pdfSha256");
+        return IsSha256(pdf)
+            && ZipNameHashLengths.Any(length =>
+                SamePath(
+                    ZipNameWithHash(systemId, wanted, pdf, length),
+                    MapField(stored, "publicationSourceDestination")
+                )
+            );
     }
 
     // The committed entry of the ZIP that a Commit stored of the local PDF recorded at path: beside it, or, for one with
@@ -277,8 +298,8 @@ internal sealed partial class PortableStorage
     }
 
     // The committed entry of the ZIP that a Commit stored under a free name for the record's file, by the record's hash.
-    // Null when there is none, or when the system folder has the recorded file at the record's own path. freeNamed: the
-    // committed entries of ZIPs that were given such a name.
+    // Null when there is none, or when the system folder has the recorded file at the record's own path. freeNamed:
+    // CommittedFreeNamedZips.
     private Dictionary<string, object> StoredUnderFreeName(
         string systemId,
         Dictionary<string, object>[] freeNamed,
@@ -300,14 +321,7 @@ internal sealed partial class PortableStorage
             recorded = CommitEvidencePath(artifact, organization),
             wanted = CommitZipPlace(artifact, organization, ZipPathOf(recorded)),
             root = Root(systemId);
-        Dictionary<string, object> found = stored.FirstOrDefault(item =>
-            ZipNameHashLengths.Any(length =>
-                SamePath(
-                    ZipNameWithHash(systemId, wanted, MapField(item, "pdfSha256"), length),
-                    MapField(item, "publicationSourceDestination")
-                )
-            )
-        );
+        Dictionary<string, object> found = stored.FirstOrDefault(item => IsFreeNameOf(systemId, item, wanted));
         string path = found == null ? null : RecordedPathUnder(root, recorded);
         return path != null && ShareFileExists(root, path) && MatchesExpected(path, ShareHash(path), expected)
             ? null

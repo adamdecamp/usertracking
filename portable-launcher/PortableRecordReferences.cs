@@ -51,8 +51,8 @@ internal sealed partial class PortableStorage
     }
 
     private void ReconcilePublicationReferences(
+        string systemId,
         string sharedRoot,
-        string workspaceRoot,
         Dictionary<string, object> database,
         Dictionary<string, Dictionary<string, object>> localEvidence,
         List<PublicationEvidence> staged,
@@ -127,10 +127,11 @@ internal sealed partial class PortableStorage
                 renamed[record.Filename] = resolvedName;
         }
         FollowWrittenRecords(
-            sharedRoot,
-            named.Where(record => !IsSha256(record.Expected)).ToArray(),
+            systemId,
+            records.Where(record => !IsSha256(record.Expected)),
+            CommittedFreeNamedZips(localEvidence),
             plan,
-            plan.Published ?? LastCommittedRecords(workspaceRoot),
+            plan.Published ?? LastCommittedRecords(LocalWorkspaceRoot(systemId)),
             database,
             renamed
         );
