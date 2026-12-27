@@ -4,7 +4,8 @@ using System.IO;
 using System.Linq;
 
 // The other half of the Full Rescan listings while file moves wait (PortableShareMovesListing.cs): which copies the
-// next Commit removes and are therefore not listed, and what Archive recovery asks of the move ledger.
+// next Commit removes and are therefore not listed, and what Archive recovery asks of the move ledger. Commit uses the
+// rule for the records at an earlier name of a waiting move as well (PointRecordsAtMove).
 internal sealed partial class PortableStorage
 {
     // An old copy, or a copy left by a stopped Commit, is listed as any other file unless the next Commit removes it.
@@ -58,7 +59,18 @@ internal sealed partial class PortableStorage
         TryReadLocalWorkspaceBaseDatabase(workspace, out view.Committed, out committedHash);
         try
         {
-            view.Working = ReadLocalWorkspaceDatabase(workspace);
+            Dictionary<string, object> working = ReadLocalWorkspaceDatabase(workspace);
+            HashSet<string> named = RecordPaths(working);
+            foreach (ListedMove move in view.ByName.Values)
+                PointRecordsAtMove(
+                    view.Records,
+                    view.Committed,
+                    working,
+                    move.Entry,
+                    named,
+                    new Dictionary<string, string>()
+                );
+            view.Working = working;
         }
         catch (Exception)
         {
@@ -66,8 +78,47 @@ internal sealed partial class PortableStorage
         }
     }
 
+    // Before Commit removes any copy: this Document's own records at an earlier name of its waiting move (entry), or at
+    // the archive name it gave up, are pointed at its new name, but not those of another Document that has the name by
+    // now (RecordsHeldAt), and none while a record names the file at its old or its new name. named: the paths in the
+    // records (database). True when a record was pointed at the new name.
+    private static bool PointRecordsAtMove(
+        Dictionary<string, Dictionary<string, object>> records,
+        Dictionary<string, object> committed,
+        Dictionary<string, object> database,
+        Dictionary<string, object> entry,
+        HashSet<string> named,
+        Dictionary<string, string> renamed
+    )
+    {
+        string source = MapField(entry, "shareSource"),
+            destination = MapField(entry, "destination"),
+            reserved = MapField(entry, "shareMoveReservedFrom");
+        HashSet<string> identity = ShareMoveIdentity(entry, committed, source);
+        if (named.Contains(source) || NamesOwnFile(database, destination, identity))
+            return false;
+        bool pointed = false;
+        foreach (
+            string name in Aliases(entry)
+                .Concat(new[] { reserved })
+                .Where(name => name != null && named.Contains(name))
+                .ToArray()
+        )
+            pointed |= RetargetRecordPaths(
+                database,
+                name,
+                destination,
+                renamed,
+                identity,
+                RecordsHeldAt(records, committed, name, SamePath(name, reserved))
+            );
+        return pointed;
+    }
+
     // The rule of RetireOldCopy: a name that a record or a waiting local file has stays, and so does a file that is not
-    // the old copy, or whose Document is not at its new name. One that cannot be read now is tried again by Commit.
+    // the old copy, or whose Document is not where its entry says. When a move of the Document waits, it is looked for
+    // at the old name, and at the new one unless Commit turns the move back (EndsAtOldName). One that cannot be read
+    // now is tried again by Commit.
     private bool IsCopyToRemove(
         ShareListing view,
         string relative,
@@ -75,12 +126,42 @@ internal sealed partial class PortableStorage
         Dictionary<string, object> working
     )
     {
-        string place = PlaceOnShare(copy.Entry);
-        if (
-            view.Records.ContainsKey(relative)
-            || (ArtifactsAt(working, relative).Any() && !RecordsFollowMove(view, relative, place, working))
-        )
+        if (view.Records.ContainsKey(relative))
             return false;
+        string[] places = PlacesOnShare(copy.Entry),
+            followed = new string[0];
+        if (ArtifactsAt(working, relative).Any())
+        {
+            followed = places.Where(place => RecordsFollowMove(view, relative, place, working)).ToArray();
+            if (followed.Length == 0)
+                return false;
+        }
+        if (HasPendingShareMove(copy.Entry) && EndsAtOldName(view, copy.Entry, followed, working))
+            places = new[] { MapField(copy.Entry, "shareSource") };
+        return places.Any(place => IsOldCopyOf(view, copy, place));
+    }
+
+    // The records checks of PlanShareMoves: true when Commit cancels the waiting move or leaves it for review because of
+    // what the records name, so its entry goes back to the old name. followed: names that a record at the old copy's
+    // name gets first. A move that a stopped Commit did is never turned back by a record at the old name.
+    private static bool EndsAtOldName(
+        ShareListing view,
+        Dictionary<string, object> entry,
+        string[] followed,
+        Dictionary<string, object> working
+    )
+    {
+        Func<string, bool> named = field =>
+            ArtifactsAt(working, MapField(entry, field)).Any()
+            || followed.Contains(MapField(entry, field), StringComparer.OrdinalIgnoreCase);
+        return named("shareSource")
+            ? !IsMoveIn(CommittedMoveMarkers(view.Journal), entry)
+            : !named("destination") && !AppliesWithoutRecord(entry);
+    }
+
+    // True when copy is the old copy of the Document, and the Document is at place.
+    private static bool IsOldCopyOf(ShareListing view, ListedOldCopy copy, string place)
+    {
         DirectoryScanEntry kept = view.Kept[place] ?? ShareEntry(view.Root, place);
         if (kept == null)
             return false;

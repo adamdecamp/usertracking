@@ -64,7 +64,7 @@ internal sealed partial class PortableStorage
         public readonly Dictionary<string, Dictionary<string, object>> Leftovers = ByPath<Dictionary<string, object>>();
         public readonly Dictionary<string, DirectoryScanEntry> LeftoverFiles = ByPath<DirectoryScanEntry>();
 
-        // Where the Documents of the old copies are now; the file there once the walk has met it, else null.
+        // Where the Documents of the old copies can be now; the file there once the walk has met it, else null.
         public readonly Dictionary<string, DirectoryScanEntry> Kept = ByPath<DirectoryScanEntry>();
 
         // The walk is over and the files it held were given (HeldFiles).
@@ -73,8 +73,9 @@ internal sealed partial class PortableStorage
         public int NamesTaken;
         public int CopiesLeftOut;
 
-        // For the copies to remove, read at the first of them (ReadCopyRecords): the working records, null when they
-        // cannot be read, and those of the last Commit.
+        // For the copies to remove, read at the first of them (ReadCopyRecords): the working records, with those at an
+        // earlier name of a waiting move at its new one (PointRecordsAtMove), null when they cannot be read, and the
+        // records of the last Commit.
         public bool RecordsRead;
         public Dictionary<string, object> Working;
         public Dictionary<string, object> Committed;
@@ -180,7 +181,8 @@ internal sealed partial class PortableStorage
                 if (String.IsNullOrEmpty(oldCopy))
                     continue;
                 view.OldCopies[oldCopy] = new ListedOldCopy { Entry = entry, Holder = holder };
-                view.Kept[PlaceOnShare(entry)] = null;
+                foreach (string place in PlacesOnShare(entry))
+                    view.Kept[place] = null;
             }
         }
         foreach (Dictionary<string, object> move in view.Journal)
@@ -192,10 +194,13 @@ internal sealed partial class PortableStorage
         return view.HoldsNothing && !view.Records.Values.Any(HasShareLedgerFields) ? null : view;
     }
 
-    // Where the file of an entry is on the system folder now.
-    private static string PlaceOnShare(Dictionary<string, object> entry)
+    // Where the file of an entry can be on the system folder now: at the old name of its waiting move, or at the new one
+    // when a stopped Commit or another operator put it there; at its one name when no move waits.
+    private static string[] PlacesOnShare(Dictionary<string, object> entry)
     {
-        return MapField(entry, "shareSource") ?? MapField(entry, "destination");
+        return new[] { MapField(entry, "shareSource"), MapField(entry, "destination") }
+            .Where(place => place != null)
+            .ToArray();
     }
 
     // True when the listing goes to the folder of relative: the folder rules of the two walks (ScanWithJournal in a

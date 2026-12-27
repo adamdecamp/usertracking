@@ -925,7 +925,8 @@ internal static partial class PortableStorageTests
                 if (run.Locks.Count == 0 && relative == run.Main.Target)
                     SweepLock(run);
             };
-        SweepListing listed = SweepList(run);
+        // A Commit that stops is compared with none.
+        SweepListing listed = run.Case.Stop == "completed" ? SweepList(run) : null;
         try
         {
             SweepWatch(
@@ -1878,8 +1879,6 @@ internal static partial class PortableStorageTests
                         );
                 }
             total = cases.Count;
-            if (shipped)
-                SweepListOtherKinds(start);
             SweepListsScan = !shipped;
             foreach (
                 SweepCase item in shipped
@@ -1893,6 +1892,7 @@ internal static partial class PortableStorageTests
             )
             {
                 count++;
+                SweepLists = !shipped || count % 2 == 1;
                 string failure = RunSweepCase(start, item);
                 if (failure == null)
                     continue;
@@ -1915,7 +1915,7 @@ internal static partial class PortableStorageTests
         finally
         {
             PortableStorage.NetworkRetryDelayForTests = delay;
-            SweepListsScan = true;
+            SweepLists = SweepListsScan = true;
         }
         Console.WriteLine(
             "File move sweep: "

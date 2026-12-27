@@ -211,27 +211,11 @@ internal sealed partial class PortableStorage
             };
             // 3a. The records about to be published are the truth; the ledger never moves a file they name at P.
             // A request built before the queue (or before an archive took a free _N) may name an old name of this
-            // Document; only this Document's own artifacts follow (PortableShareMovesRecords.cs), not those of another
-            // Document that has the name by now (RecordsHeldAt).
+            // Document; only this Document's own artifacts follow (PointRecordsAtMove).
             bool sourceNamed = named.Contains(item.Source),
                 destinationNamed = named.Contains(item.Destination);
             HashSet<string> identity = ShareMoveIdentity(entry, plan.Committed, item.Source);
-            string reserved = MapField(entry, "shareMoveReservedFrom");
-            if (!sourceNamed && !NamesOwnFile(database, item.Destination, identity))
-                foreach (
-                    string alias in Aliases(entry)
-                        .Concat(new[] { reserved })
-                        .Where(alias => alias != null && named.Contains(alias))
-                        .ToArray()
-                )
-                    destinationNamed |= RetargetRecordPaths(
-                        database,
-                        alias,
-                        item.Destination,
-                        renamed,
-                        identity,
-                        RecordsHeldAt(records, plan.Committed, alias, SamePath(alias, reserved))
-                    );
+            destinationNamed |= PointRecordsAtMove(records, plan.Committed, database, entry, named, renamed);
             // A move that a stopped Commit did after it wrote its records (DoneEarlier) has its file at Q, and P may be
             // gone: a record at P does not cancel it or turn it back. This Document's records follow the file to Q;
             // a record of another Document or of another file at P stays, and P is then left in place for it.

@@ -22,6 +22,7 @@ internal static partial class PortableStorageTests
         RunListingOrganizations(parent);
         RunListingArchive(parent);
         RunListingOldCopies(parent);
+        RunListingOldCopyOfMove(parent);
         RunListingStoppedCopy(parent);
         RunListingStoppedReceipts(parent);
         RunListingStoppedWithoutSource(parent);

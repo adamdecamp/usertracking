@@ -131,7 +131,155 @@ internal static partial class PortableStorageTests
                 !File.Exists(SharePath(fixture, name)) && ListsFile(fixture, ScanRows(fixture), source, source),
                 "The next Commit removes it."
             );
+            RunListingStoppedChain(fixture);
         }
+    }
+
+    // An old copy whose Document moves again, when the file has left its old name for the new one already: a Commit that
+    // stopped, or another operator, took it there. The next Commit still removes the old copy, so it is not listed; it
+    // is when the records turn that move back, as the file is not at the name the Document then has.
+    private static void RunListingOldCopyOfMove(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "listing-copy-moves");
+        using (fixture.Storage)
+            foreach (string state in new[] { "stopped", "other", "unnamed" })
+            {
+                Dictionary<string, object> artifact = state == "unnamed" ? null : CommitDocument(fixture, state);
+                string first = artifact == null ? DocumentPath(state) : (string)artifact["path"];
+                if (artifact == null)
+                    AddSharedFile(fixture, first, "listing copy unnamed");
+                string second = OrganizeTraining + Path.GetFileName(first),
+                    name = OrganizeTraining + "Renamed_" + Path.GetFileName(first);
+                Organize(fixture, first, "DTA Training");
+                if (artifact != null)
+                    PointArtifact(artifact, second);
+                using (Pin(fixture, first))
+                {
+                    Publish(fixture);
+                    Rename(fixture, second, Path.GetFileName(name));
+                    if (artifact != null)
+                        PointArtifact(artifact, name);
+                    if (state == "stopped")
+                        StopCommit(fixture, "move-retire");
+                    else
+                        File.Move(SharePath(fixture, second), SharePath(fixture, name));
+                }
+                if (state == "stopped")
+                    fixture.Revision--;
+                else
+                    SaveRecords(fixture);
+                var rows = ScanRows(fixture);
+                var places = LocationRows(fixture);
+                Assert(
+                    File.Exists(SharePath(fixture, first))
+                        && !File.Exists(SharePath(fixture, second))
+                        && ListsFile(fixture, rows, name, name)
+                        && ListsFile(fixture, places, name, name)
+                        && !rows.ContainsKey(first)
+                        && !places.ContainsKey(first),
+                    "An old copy whose file is at its next name already is not listed ("
+                        + state
+                        + "): "
+                        + Json.Serialize(rows)
+                );
+                if (state == "other")
+                {
+                    // Another file has the name: the old copy may be the last one, and Commit leaves it.
+                    byte[] bytes = File.ReadAllBytes(SharePath(fixture, name));
+                    AddSharedFile(fixture, name, "listing copy foreign");
+                    Assert(
+                        ListsFile(fixture, ScanRows(fixture), first, first)
+                            && ListsFile(fixture, LocationRows(fixture), first, first),
+                        "An old copy is listed when another file is at the next name."
+                    );
+                    File.WriteAllBytes(SharePath(fixture, name), bytes);
+                    // The records of a page that did not save the new name yet.
+                    PointArtifact(artifact, second);
+                    SaveRecords(fixture);
+                    Assert(
+                        ListsFile(fixture, ScanRows(fixture), first, first),
+                        "An old copy is listed when Commit cancels the next move."
+                    );
+                    PointArtifact(artifact, name);
+                }
+                if (artifact == null)
+                {
+                    // Commit points a record made at the name of the old copy at the name the file had, which cancels
+                    // the next move.
+                    RecordFile(fixture, first, null);
+                    SaveRecords(fixture);
+                    rows = ScanRows(fixture);
+                    places = LocationRows(fixture);
+                    Assert(ListsFile(fixture, rows, first, first), "So the old copy is listed: " + Json.Serialize(rows));
+                }
+                Publish(fixture);
+                AssertSameRows(fixture, rows, places);
+                Assert(
+                    File.Exists(SharePath(fixture, first)) == (state == "unnamed"),
+                    "Commit does with the old copy what the listing says (" + state + ")."
+                );
+            }
+    }
+
+    // The listings after a Commit have the rows they had before it.
+    private static void AssertSameRows(
+        MoveFixture fixture,
+        Dictionary<string, List<Dictionary<string, object>>> rows,
+        Dictionary<string, List<Dictionary<string, object>>> places
+    )
+    {
+        var after = ScanRows(fixture);
+        Assert(
+            new HashSet<string>(rows.Keys, rows.Comparer).SetEquals(after.Keys)
+                && new HashSet<string>(places.Keys, places.Comparer).SetEquals(LocationRows(fixture).Keys),
+            "The listings before a Commit name the files they name after it: "
+                + Json.Serialize(rows)
+                + " "
+                + Json.Serialize(after)
+        );
+    }
+
+    // A Commit stopped after it copied a recorded file to its new name; the file then gets another name while the saved
+    // records still give the one in between. Commit points those records at the last name and removes the copy, so
+    // the copy is not listed. It stays, and is listed, for a record of another Document.
+    private static void RunListingStoppedChain(MoveFixture fixture)
+    {
+        Dictionary<string, object> artifact = CommitDocument(fixture, "Middle");
+        string source = (string)artifact["path"],
+            between = OrganizeTraining + Path.GetFileName(source),
+            name = OrganizeTraining + "Renamed_" + Path.GetFileName(source);
+        Organize(fixture, source, "DTA Training");
+        PointArtifact(artifact, between);
+        SaveRecords(fixture);
+        StopCommit(fixture, "move-copy");
+        Rename(fixture, between, Path.GetFileName(name));
+        var rows = ScanRows(fixture);
+        var places = LocationRows(fixture);
+        Assert(
+            File.Exists(SharePath(fixture, between))
+                && ListsFile(fixture, rows, name, source)
+                && !IsExternal(rows, name)
+                && !rows.ContainsKey(between)
+                && ListsFile(fixture, places, name, source)
+                && !places.ContainsKey(between),
+            "A copy at a name in between is not listed while the saved records give that name: "
+                + Json.Serialize(rows)
+        );
+        Dictionary<string, object> other = RecordFile(fixture, between, new string('a', 64));
+        SaveRecords(fixture);
+        Assert(
+            ListsFile(fixture, ScanRows(fixture), between, between)
+                && ListsFile(fixture, LocationRows(fixture), between, between),
+            "A copy that a record of another Document names is listed."
+        );
+        fixture.Artifacts.Remove(other);
+        SaveRecords(fixture);
+        Publish(fixture);
+        AssertSameRows(fixture, rows, places);
+        Assert(
+            !File.Exists(SharePath(fixture, between)) && !File.Exists(SharePath(fixture, source)),
+            "Commit removes the copy at the name in between."
+        );
     }
 
     private static void StopCommit(MoveFixture fixture, string at)

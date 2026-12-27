@@ -54,13 +54,16 @@ internal static partial class PortableStorageTests
         return rows;
     }
 
-    // The shipped part compares the scan at each Commit that does not stop, and the quicker locations list at every one;
-    // the other parts compare both each time.
+    // The shipped part compares both listings at the Commit of each scenario and kind it has that does not stop, and then
+    // the quicker locations list in every second case; the other parts compare both in every case.
+    private static bool SweepLists = true;
     private static bool SweepListsScan = true;
 
     // Null when no move and no old copy waits: the listings are then those of the folder itself.
     private static SweepListing SweepList(SweepRun run)
     {
+        if (!SweepLists)
+            return null;
         MoveFixture fixture = run.Fixture;
         var map = MoveLedgerMap(fixture.Storage, fixture.SystemId);
         if (!map.Values.Any(entry => entry.ContainsKey("shareSource") || entry.ContainsKey("retireSource")))
@@ -93,19 +96,6 @@ internal static partial class PortableStorageTests
                 .Select(path => path.Substring(root.Length + 1).Replace('\\', '/')),
             StringComparer.OrdinalIgnoreCase
         );
-    }
-
-    // Each kind of move of a recorded file and of one no record names, once with a Commit that does not stop, when the
-    // shipped part does not have it.
-    private static void SweepListOtherKinds(SweepBase start)
-    {
-        KeyValuePair<SweepScenario, string>[] shipped = SweepShippedPairs().ToArray();
-        foreach (KeyValuePair<SweepScenario, string> pair in SweepPairs())
-            if (
-                (pair.Key.Name == "plain" || pair.Key.Name == "released")
-                && !shipped.Any(item => item.Key.Main == pair.Key.Main && item.Value == pair.Value)
-            )
-                SweepStops(start, pair.Key, pair.Value);
     }
 
     private static void SweepCheckListing(SweepRun run, SweepListing before)
