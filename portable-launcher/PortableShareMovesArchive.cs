@@ -57,7 +57,8 @@ internal sealed partial class PortableStorage
         ShareMoveStamp stamp = null;
         if (legacy)
         {
-            // Records with no hash or different ones, or a file none names: one counted read of the system folder, never a write.
+            // Records with no hash or different ones, or a file none names: one counted read of the system folder,
+            // never a write.
             try
             {
                 expected = HashShareMoveSource(systemId, source, null, false, out stamp);

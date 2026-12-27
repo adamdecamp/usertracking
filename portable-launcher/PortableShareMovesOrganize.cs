@@ -3,19 +3,19 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
-// Organize and Rename (Normalize, clear the REWORK marker) of a file on the system folder (local-first PR 8e; files
-// no record names since PR 9a). Outside a Full Rescan run, the organize and normalize routes (a daily-Sync or
-// user-panel call, single or batched) queue a move in the ledger (PortableShareMoves.cs) for a file that only the
-// system folder holds, and change nothing there; Commit applies it (PortableShareMovesCommit.cs), also when no record
-// names the file (such as most loose PDFs). Such a file, like one whose record has no hash, is read once when its
-// move is queued (PortableShareMoveSource.cs), and an organize then refuses an invalid one. The canonical name is
-// checked against local knowledge (IsOccupiedLocally): a name the records, the evidence map or the ledger hold is a
-// collision, as the routes report it today. For a file that a record names nothing else is checked: a name taken only
-// on the system folder is found at Commit and left for review, with the records put back to the old path and
-// filename. For a file no record names, the name is looked up on the system folder as well (IsTakenOnSystemFolder),
-// so another file that has it is a collision at once, as before PR 9a; one that takes it later is found at Commit. A
-// file there with the same bytes is the file to move (a copy that a stopped Commit of another computer made, or a
-// duplicate): the move is queued, and Commit finishes it by removing the file at the old name. An
+// Organize and Rename (Normalize, clear the REWORK marker) of a file on the system folder (local-first PR 8e; files no
+// record names since PR 9a). Outside a Full Rescan run, the organize and normalize routes (a daily-Sync or user-panel
+// call, single or batched) queue a move in the ledger (PortableShareMoves.cs) for a file that only the system folder
+// holds, and change nothing there; Commit applies it (PortableShareMovesCommit.cs), also when no record names the file
+// (such as most loose PDFs). Such a file, like one whose record has no hash or whose records give different ones, is
+// read once when its move is queued (PortableShareMoveSource.cs), and an organize then refuses an invalid one. The
+// canonical name is checked against local knowledge (IsOccupiedLocally): a name the records, the evidence map or the
+// ledger hold is a collision, as the routes report it today. For a file that a record names nothing else is checked: a
+// name taken only on the system folder is found at Commit and left for review, with the records put back to the old
+// path and filename. For a file no record names, the name is looked up on the system folder as well
+// (IsTakenOnSystemFolder), so another file that has it is a collision at once, as before PR 9a; one that takes it later
+// is found at Commit. A file there with the same bytes is the file to move (a copy that a stopped Commit of another
+// computer made, or a duplicate): the move is queued, and Commit finishes it by removing the file at the old name. An
 // organize or rename of a file whose move waits chains onto it (OrganizeWaitingShareMove, RenameWaitingShareMove), so
 // an organize and then a normalize in one Sync leave a single move P to R. Inside a Full Rescan run they still move at
 // once, until the run's own moves are queued (PR 9e). Files that are not in an organization's folder under
