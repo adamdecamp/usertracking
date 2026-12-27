@@ -365,14 +365,14 @@ internal static partial class PortableStorageTests
         }
     }
 
-    // The kinds whose local files a Commit stores or takes, so the first Commit of an old local copy finds new ones. The
-    // files of the other kinds are still in the local copy then.
+    // Some of the kinds whose local files a Commit stores or takes: these get new records, so the first Commit of an old
+    // local copy finds new files. The other such kinds have only files there that were committed before.
     private static readonly string[] FirstCommitFiles = { "stored", "taken", "gone-place", "claimed-pdf" };
 
     // Three Commits. The first one also stores the own new files of other records with no hash, which get the hash
     // (OwnNewFiles). The second one has the records that the first one wrote. The third one is the first Commit of an old
     // local copy, one from before the local evidence map, which looks at every local file: those the others left, and the
-    // ones of more records (FirstCommitFiles). The other user's records come first there.
+    // ones of more records (FirstCommitFiles and one new-zip). The other user's records come first there.
     private static void RunOtherLocalFiles(string parent)
     {
         ReferenceFixture fixture = NewReferenceFixture(parent, "rl-other", false);
