@@ -263,3 +263,4 @@ tests/relabel-at-commit.test.ts
 tests/organize-at-commit.test.ts
 tests/rework-local.test.ts
 tests/rework-queue.test.ts
+tests/record-hashes.test.ts

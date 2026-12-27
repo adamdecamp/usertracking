@@ -36,7 +36,7 @@ test('the launcher queues an organize or rename of a file no record names too, a
   // The file is read once when its move is queued, and an organize checks those bytes.
   assert.match(
     organize,
-    /expected = HashShareMoveSource\(systemId, source, canonical, action == "organize", out stamp\);/
+    /expected = QueuedSourceSha256\(systemId, source, canonical, action == "organize", named && !unreadable, out stamp\);/
   );
   // Commit still leaves a relabel or a restored SAAR of such a file for review, and a rename chained onto one says so.
   assert.match(
@@ -205,7 +205,7 @@ test('the Document Renamer points the records at a recorded PDF whose rename wai
   assert.equal(retargetArtifactPaths(users, []), users);
   assert.match(
     renamer,
-    /if\(result\.queued\)queuedMoves\.push\(\{from:item\.path,to:result\.path,cancelled:result\.cancelled,unrecorded:result\.unrecorded,item,ref:result\.ref\}\);/
+    /if\(result\.queued\)queuedMoves\.push\(\{from:item\.path,to:result\.path,cancelled:result\.cancelled,unrecorded:result\.unrecorded,hashes:result\.hashes,item,ref:result\.ref\}\);/
   );
   assert.match(renamer, /const settled=await settleQueuedRenames\(queuedMoves,onRenamesQueued,/);
   assert.match(
@@ -243,7 +243,8 @@ test('a cancelled waiting move is decoded and its audit wording claims no move a
     missing: undefined,
     queued: true,
     cancelled: true,
-    unrecorded: undefined
+    unrecorded: undefined,
+    sha256: undefined
   });
   assert.equal(
     atCommitSuffix({queued: true, cancelled: true}),

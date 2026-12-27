@@ -36,6 +36,7 @@ import {useRecoveryCenter} from './components/useRecoveryCenter';
 import {atCommitCheck, atCommitSuffix, retargetArtifactPath, retargetInSystem} from './application/move-review';
 import {queuedAtCommit, reworkHistory} from './application/rework-queue';
 import {retargetQueuedRenames} from './application/queued-renames';
+import {compressedRecord, missingHashAudit} from './application/record-hashes';
 import {AccessModeGate, OperatorIdentityGate, SessionLock} from './components/SessionPanels';
 import {LastLogonNotice} from './components/LastLogonNotice';
 import {useLastLogonNotice} from './components/useLastLogonNotice';
@@ -3615,7 +3616,10 @@ export default function Home() {
         portablePipelineScan
       );
       const scanDurationMs = Math.max(0, Math.round(performance.now() - scanStarted)),
-        syncRunIds: string[] = [];
+        syncRunIds: string[] = [],
+        missingHashAudits = forceFull
+          ? [missingHashAudit(sourceUsers, portablePipelineScan, scanResult, scopeLabel, organization)]
+          : [];
       if (scanResult.runId) syncRunIds.push(scanResult.runId);
       if (portablePipelineDiagnostics) console.info('R.A.P.T.O.R. Sync performance', portablePipelineDiagnostics);
       for (const moved of retention.moved)
@@ -3749,7 +3753,7 @@ export default function Home() {
           targetFilename: string;
           targetFolder?: string | undefined;
         }[] = [],
-        normalizationAudits: string[] = [],
+        normalizationAudits: string[] = missingHashAudits,
         normalizationFailures: ScanRejection[] = [],
         renamedForVerification: ScannedEvidence[] = [];
       let renamedDuringSync = 0;
@@ -5822,14 +5826,10 @@ export default function Home() {
             ...user,
             artifacts: user.artifacts
               .filter(artifact => !artifact.path || !reworkedPathKeys.has(scanPathKey(artifact.path)))
-              .map(artifact => {
-                const compressedResult = artifact.path ? compressionResults.get(scanPathKey(artifact.path)) : undefined;
-                return {
-                  ...artifact,
-                  filename: compressedResult?.filename ?? compressionNames.get(artifact.filename) ?? artifact.filename,
-                  path: compressedResult?.path ?? artifact.path
-                };
-              }),
+              .map(artifact => ({
+                ...artifact,
+                ...compressedRecord(artifact, compressionResults, compressionNames)
+              })),
             changes: removed.length
               ? [
                   ...(user.changes ?? []),
@@ -5853,7 +5853,8 @@ export default function Home() {
         for (const artifact of item.record.artifacts) touchedArtifactKeys.add(`${item.record.id}:${artifact.kind}`);
       for (const user of pendingSync.users)
         for (const artifact of user.artifacts)
-          if (compressionNames.has(artifact.filename)) touchedArtifactKeys.add(`${user.id}:${artifact.kind}`);
+          if (compressedRecord(artifact, compressionResults, compressionNames))
+            touchedArtifactKeys.add(`${user.id}:${artifact.kind}`);
       for (const key of collisionWinners.keys()) touchedArtifactKeys.add(key);
       const structuralUsers = baseUsers.map(user => {
         const matches = byUser.get(user.id) ?? [],
