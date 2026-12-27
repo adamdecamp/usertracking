@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 // Organize and Rename (Normalize, clear the REWORK marker) of a file on the system folder (local-first PR 8e; files
 // no record names since PR 9a). Outside a Full Rescan run, the organize and normalize routes (a daily-Sync or
