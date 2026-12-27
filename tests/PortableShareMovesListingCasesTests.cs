@@ -210,7 +210,10 @@ internal static partial class PortableStorageTests
                     SaveRecords(fixture);
                     rows = ScanRows(fixture);
                     places = LocationRows(fixture);
-                    Assert(ListsFile(fixture, rows, first, first), "So the old copy is listed: " + Json.Serialize(rows));
+                    Assert(
+                        ListsFile(fixture, rows, first, first),
+                        "So the old copy is listed: " + Json.Serialize(rows)
+                    );
                 }
                 Publish(fixture);
                 AssertSameRows(fixture, rows, places);
@@ -262,8 +265,7 @@ internal static partial class PortableStorageTests
                 && !rows.ContainsKey(between)
                 && ListsFile(fixture, places, name, source)
                 && !places.ContainsKey(between),
-            "A copy at a name in between is not listed while the saved records give that name: "
-                + Json.Serialize(rows)
+            "A copy at a name in between is not listed while the saved records give that name: " + Json.Serialize(rows)
         );
         Dictionary<string, object> other = RecordFile(fixture, between, new string('a', 64));
         SaveRecords(fixture);
