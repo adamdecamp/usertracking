@@ -23,6 +23,7 @@ internal static partial class PortableStorageTests
         RunShareMoveOrganizeLastCommitted(parent);
         RunShareMoveRenameHashes(parent);
         RunShareMoveRecordsDisagree(parent);
+        RunShareMoveRecordsDisagreeReplaced(parent);
         RunMissingHashCountAudit(parent);
     }
 
@@ -472,6 +473,105 @@ internal static partial class PortableStorageTests
                         ) == (tags[index] == "Agreed" ? 0 : 1)
                     ),
                 "Only a file whose records disagree is read, once: " + String.Join(", ", touches)
+            );
+        }
+    }
+
+    // Files that two published records name with different hashes, replaced by hand before their moves are queued: no
+    // record gives the new bytes, so both records follow the move and Commit still leaves the file for review, with its
+    // records at the old name. A ZIP not replaced, of which one record gives the hash of the PDF inside, is its file:
+    // the move is queued and answered with the hash that record has, and Commit applies it.
+    private static void RunShareMoveRecordsDisagreeReplaced(string parent)
+    {
+        MoveFixture fixture = NewMoveFixture(parent, "share-move-disagree-replaced");
+        using (fixture.Storage)
+        {
+            string[] tags = { "Archived", "Relabeled", "Organized", "Renamed", "Zipped", "Kept" };
+            string[] paths = tags.Select(tag =>
+                    OrganizeCyber
+                    + (tag == "Zipped" || tag == "Kept" ? OrganizeName(tag + "Swap") : LooseName(tag + "Swap"))
+                )
+                .ToArray();
+            CommitDocument(fixture, "ReplacedFirst");
+            string kept = null;
+            for (int index = 0; index < tags.Length; index++)
+            {
+                byte[] pdf = TaggedPdf("records disagree, replaced " + tags[index]),
+                    bytes = paths[index].EndsWith(".zip", StringComparison.Ordinal)
+                        ? EvidenceZip(LooseName(tags[index] + "Swap"), pdf)
+                        : pdf;
+                File.WriteAllBytes(SharePath(fixture, paths[index]), bytes);
+                kept = Sha256(tags[index] == "Kept" ? pdf : bytes);
+                foreach (string hash in new[] { kept, new string('b', 64) })
+                    fixture.Artifacts.Add(
+                        new Dictionary<string, object>
+                        {
+                            { "kind", "DoD Cyber Cert" },
+                            { "filename", Path.GetFileName(paths[index]) },
+                            { "path", paths[index] },
+                            { "sha256", hash },
+                        }
+                    );
+            }
+            Publish(fixture);
+            for (int index = 0; index < 5; index++)
+                File.WriteAllBytes(
+                    SharePath(fixture, paths[index]),
+                    index == 4
+                        ? EvidenceZip(LooseName("ZippedSwap"), TaggedPdf("by hand Zipped"))
+                        : TaggedPdf("by hand " + tags[index])
+                );
+            Dictionary<string, object> answer = null;
+            string[] moved = new string[tags.Length],
+                touches = Touches(
+                    () =>
+                    {
+                        moved[0] = (string)
+                            Decode(fixture.Storage.ArchiveEvidence(fixture.SystemId, paths[0]))["archived"];
+                        Relabel(fixture, paths[1], "GOV", LooseName("RelabeledSwap2"), null);
+                        moved[1] = OrganizeCyber + LooseName("RelabeledSwap2");
+                        fixture.Storage.OrganizeEvidence(fixture.SystemId, paths[2], "DTA Training");
+                        moved[2] = OrganizeTraining + Path.GetFileName(paths[2]);
+                        moved[3] = (string)Rename(fixture, paths[3], LooseName("RenamedSwap2"))["renamed"];
+                        moved[4] = (string)Rename(fixture, paths[4], OrganizeName("ZippedSwap2"))["renamed"];
+                        answer = Rename(fixture, paths[5], OrganizeName("KeptSwap2"));
+                        moved[5] = (string)answer["renamed"];
+                    },
+                    fixture.Shared
+                );
+            foreach (Dictionary<string, object> artifact in fixture.Artifacts)
+            {
+                int index = Array.IndexOf(paths, (string)artifact["path"]);
+                if (index >= 0)
+                    PointArtifact(artifact, moved[index]);
+            }
+            Dictionary<string, object> committed = Publish(fixture);
+            string[] lines = Strings(committed["moveLines"]),
+                recorded = ReadOnlyPaths(fixture);
+            Assert(
+                Enumerable
+                    .Range(0, 5)
+                    .All(index =>
+                        lines.Count(line =>
+                            line.StartsWith("COMMIT FILE MOVE REVIEW: " + paths[index], StringComparison.Ordinal)
+                            && line.Contains("not moved: changed on the system folder")
+                        ) == 1
+                        && File.Exists(SharePath(fixture, paths[index]))
+                        && !File.Exists(SharePath(fixture, moved[index]))
+                        && recorded.Count(path => path == paths[index]) == 2
+                        && !recorded.Contains(moved[index])
+                    )
+                    && ShareWrites(touches).Length == 0,
+                "A file that matches none of its records is left for review: "
+                    + Json.Serialize(new object[] { lines, moved, recorded, touches })
+            );
+            Assert(
+                Strings(answer["sha256"]).SequenceEqual(new[] { kept })
+                    && !File.Exists(SharePath(fixture, paths[5]))
+                    && File.Exists(SharePath(fixture, moved[5]))
+                    && recorded.Count(path => path == moved[5]) == 2,
+                "A ZIP whose PDF a record gives moves, with the hash of that record: "
+                    + Json.Serialize(new object[] { answer, kept, lines, recorded })
             );
         }
     }

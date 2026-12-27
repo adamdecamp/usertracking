@@ -90,7 +90,7 @@ internal sealed partial class PortableStorage
             try
             {
                 // Records with no hash, or with different ones: one counted read of the system folder, never a write.
-                expected = HashShareMoveSource(systemId, source, null, false, out stamp);
+                expected = QueuedSourceSha256(systemId, source, null, false, named, out stamp);
             }
             catch (FileNotFoundException)
             {

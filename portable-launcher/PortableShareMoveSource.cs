@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 // The one read of a file whose move is queued with no recorded hash (local-first PR 9a): a file no record names, an
 // old record with no hash, or records with different hashes; Try Again reads a file no record names once more
-// (RetrySha256). The bytes that are hashed are the bytes that are checked. The file's size and time are kept
+// (RetrySha256). A file that has none of its records' different hashes is still queued with a recorded one
+// (QueuedSourceSha256). The bytes that are hashed are the bytes that are checked. The file's size and time are kept
 // with the move (shareMoveSourceLength, shareMoveSourceTicks), so a Commit that finds both unchanged does not read the
 // whole file again, as it trusts a publication receipt; the copy it makes is still verified by hash. They are stored
 // only beside a hash of the file itself, never beside a recorded one, which can be that of the PDF inside a ZIP. Also
@@ -56,6 +58,36 @@ internal sealed partial class PortableStorage
         else
             stamp.Sha256 = sha256;
         return sha256;
+    }
+
+    // The hash a move is queued with when no recorded one decides (ArchiveExpectedSha256): that of the file, read once.
+    // When the working records name the file (named; false when they cannot be read) and give it different hashes, one
+    // of them must be the file's: a ZIP of which a record gives the hash of the PDF inside (the ZIP is opened again for
+    // that) is queued with that hash, so the record follows the move. A file that has none of their hashes was changed:
+    // its move is queued with a recorded hash, so Commit reads the file and leaves it for review. No size and time are
+    // kept beside a recorded hash.
+    private string QueuedSourceSha256(
+        string systemId,
+        string source,
+        string destination,
+        bool validate,
+        bool named,
+        out ShareMoveStamp stamp
+    )
+    {
+        string read = HashShareMoveSource(systemId, source, destination, validate, out stamp);
+        if (!named)
+            return read;
+        string[] recorded = ArtifactsAt(ReadLocalWorkspaceDatabase(LocalWorkspaceRoot(systemId)), source)
+            .Select(artifact => MapField(artifact, "sha256"))
+            .Where(IsSha256)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (recorded.Length == 0 || recorded.Contains(read, StringComparer.OrdinalIgnoreCase))
+            return read;
+        stamp = null;
+        string path = SafeRelativePath(Root(systemId), source);
+        return recorded.FirstOrDefault(sha256 => MatchesExpected(path, read, sha256)) ?? recorded[0];
     }
 
     // The hash Try Again queues a move with: the one it had. For a move that Commit applies with no record, of a file

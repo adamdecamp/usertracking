@@ -61,7 +61,7 @@ internal sealed partial class PortableStorage
             // never a write.
             try
             {
-                expected = HashShareMoveSource(systemId, source, null, false, out stamp);
+                expected = QueuedSourceSha256(systemId, source, null, false, named, out stamp);
             }
             catch (FileNotFoundException)
             {
@@ -126,7 +126,7 @@ internal sealed partial class PortableStorage
     // The expected hash H, first match wins (design 2.3): the entry's published hash, the working records, the last
     // committed records, then the hash the request carries. named: the working records name the file now. Null when the
     // entry has no published hash and the working records give the path different hashes: they do not say which is the
-    // file's, and the request's may be another Document's, so the caller reads the file.
+    // file's, and the request's may be another Document's, so the caller reads the file (QueuedSourceSha256).
     private string ArchiveExpectedSha256(
         string workspace,
         Dictionary<string, object> entry,

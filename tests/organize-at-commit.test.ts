@@ -36,7 +36,7 @@ test('the launcher queues an organize or rename of a file no record names too, a
   // The file is read once when its move is queued, and an organize checks those bytes.
   assert.match(
     organize,
-    /expected = HashShareMoveSource\(systemId, source, canonical, action == "organize", out stamp\);/
+    /expected = QueuedSourceSha256\(systemId, source, canonical, action == "organize", named && !unreadable, out stamp\);/
   );
   // Commit still leaves a relabel or a restored SAAR of such a file for review, and a rename chained onto one says so.
   assert.match(
