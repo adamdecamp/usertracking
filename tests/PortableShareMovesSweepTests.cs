@@ -194,6 +194,10 @@ internal static partial class PortableStorageTests
         // records but the new name.
         public bool NoHash;
 
+        // No record of the moved Document gives its hash, in the system folder either, as an older release left it: this
+        // computer's Commit adds it, from the receipt it has of the file.
+        public bool NeverHash;
+
         // The kind the shipped part runs, when only one kind shows what the scenario is for.
         public string Shipped;
     }
@@ -354,6 +358,13 @@ internal static partial class PortableStorageTests
             Others = true,
             Shipped = "rename-sync",
         },
+        new SweepScenario
+        {
+            Name = "never-hash",
+            NeverHash = true,
+            Others = true,
+            Shipped = "rename-sync",
+        },
     };
 
     // What a second operator commits in between: an unrelated record (edit), the same move (same), or a Document of
@@ -426,6 +437,10 @@ internal static partial class PortableStorageTests
         public string Live;
         public string Saved;
         public string Database;
+
+        // The same with no hash in the record of Alpha (SweepScenario.NeverHash), made for the first case that needs it.
+        public string Bare;
+        public string BareDatabase;
         public MoveFixture Fixture;
         public readonly List<SweepDocument> Documents = new List<SweepDocument>();
         public readonly HashSet<string> Reached = new HashSet<string>(StringComparer.Ordinal);
@@ -531,15 +546,17 @@ internal static partial class PortableStorageTests
 
     private static SweepRun NewSweepRun(SweepBase start, SweepCase item)
     {
+        if (item.Scenario.NeverHash && start.Bare == null)
+            SweepAddBareBase(start);
         SweepDelete(start.Live);
-        SweepCopy(start.Saved, start.Live);
+        SweepCopy(item.Scenario.NeverHash ? start.Bare : start.Saved, start.Live);
         var run = new SweepRun
         {
             Base = start,
             Case = item,
             Fixture = start.Fixture,
             Where = "setup",
-            Page = Decode(start.Database),
+            Page = Decode(item.Scenario.NeverHash ? start.BareDatabase : start.Database),
             Documents = start
                 .Documents.Select(document => new SweepDocument
                 {
@@ -661,7 +678,7 @@ internal static partial class PortableStorageTests
             );
             return;
         }
-        string recorded = document.Recorded ? (string)SweepArtifact(run.Page, document.Name)["sha256"] : null;
+        string recorded = document.Recorded ? SweepHash(SweepArtifact(run.Page, document.Name)) : null;
         Dictionary<string, object> answer = Decode(
             kind == "archive-user"
                 ? SweepArchiveBatch(fixture, document.Source, recorded)
@@ -686,7 +703,7 @@ internal static partial class PortableStorageTests
     {
         MoveFixture fixture = run.Fixture;
         string kind = run.Case.Kind,
-            recorded = (string)SweepArtifact(run.Page, document.Name)["sha256"],
+            recorded = SweepHash(SweepArtifact(run.Page, document.Name)),
             source = document.Source,
             organization = kind == "relabel-matched" ? "EXT" : "GOV",
             filename = Path.GetFileName(SweepTarget(fixture, "relabel", source));
@@ -1593,8 +1610,9 @@ internal static partial class PortableStorageTests
     // The page that did not save the rework (rework-unsaved) has a record with one name in the local copy, and the
     // records in the system folder give the last one: after the second operator's same move, or, when another Document
     // moves too, after this computer's own, which Try Again has overtaken. Opening the system then asks the operator to
-    // reconcile the two, as after any other edit of the local copy. So does a record without the hash that it has after the
-    // second operator's same move (no-hash).
+    // reconcile the two, as after any other edit of the local copy. So does a record that lost the
+    // hash that the starting point has, after the second operator's same move (no-hash); one that never had a hash is
+    // merged (never-hash).
     private static bool SweepNeedsReconciling(SweepScenario scenario, string kind, string style, string other)
     {
         return (scenario.NoHash && other == "same")
@@ -1767,6 +1785,14 @@ internal static partial class PortableStorageTests
                 && item.Other == "same"
                 && item.Style == "reopen"
                     ? "corrected copy compressed, other same"
+                    : "",
+                // Stopped with the hash added to the record in the local copy only, and the second operator commits the
+                // same move without it.
+                item.Scenario.NeverHash
+                && item.Stop == "publication-prepared#1"
+                && item.Other == "same"
+                && item.Style == "reopen"
+                    ? "hash added, other same"
                     : "",
                 // Stopped with the receipts kept, with the records written, with the journal saying so, and with the old
                 // copy removed.

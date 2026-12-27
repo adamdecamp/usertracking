@@ -63,6 +63,7 @@ internal static partial class PortableStorageTests
             (scenario.Main != "Gamma" || !SweepPdfReworks.Contains(kind))
             && (scenario.Main != "Released" || kind != "rework-unsaved")
             && (!scenario.NoHash || kind == "rework-unsaved")
+            && !scenario.NeverHash
         );
     }
 

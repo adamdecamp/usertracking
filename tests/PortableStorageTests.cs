@@ -8685,6 +8685,8 @@ internal static partial class PortableStorageTests
         RunRecordReferences(Path.GetDirectoryName(root));
         RunRecordReferenceCases(Path.GetDirectoryName(root));
         RunRecordLocalFiles(Path.GetDirectoryName(root));
+        RunMergedRecordHashes(Path.GetDirectoryName(root));
+        RunMergedFileHashes(Path.GetDirectoryName(root));
         RunPathLength(Path.GetDirectoryName(root), args[1]);
         RunLongNames(Path.GetDirectoryName(root));
         RunLocalCopyPlace(Path.GetDirectoryName(root));
@@ -12304,7 +12306,7 @@ internal static partial class PortableStorageTests
         ((Dictionary<string, object>)((object[])mergeShared["systems"])[0])["name"] = "Shared System Name";
         Dictionary<string, object> mergedWorkspace =
                 (Dictionary<string, object>)
-                    mergeWorkspace.Invoke(storage, new object[] { mergeBase, mergeLocal, mergeShared }),
+                    mergeWorkspace.Invoke(storage, new object[] { mergeBase, mergeLocal, mergeShared, null }),
             mergedSystem = (Dictionary<string, object>)((object[])mergedWorkspace["systems"])[0],
             mergedUser = (Dictionary<string, object>)((object[])mergedWorkspace["users"])[0];
         Assert(
@@ -12319,7 +12321,7 @@ internal static partial class PortableStorageTests
         bool mergeConflictRejected = false;
         try
         {
-            mergeWorkspace.Invoke(storage, new object[] { conflictBase, conflictLocal, conflictShared });
+            mergeWorkspace.Invoke(storage, new object[] { conflictBase, conflictLocal, conflictShared, null });
         }
         catch (TargetInvocationException error)
         {
@@ -12353,7 +12355,7 @@ internal static partial class PortableStorageTests
                             (Dictionary<string, object>)
                                 mergeWorkspace.Invoke(
                                     storage,
-                                    new object[] { historyBase, historyLocal, historyShared }
+                                    new object[] { historyBase, historyLocal, historyShared, null }
                                 )
                         )["users"]
                 )[0];

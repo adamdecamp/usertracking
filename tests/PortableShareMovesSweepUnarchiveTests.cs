@@ -30,7 +30,7 @@ internal static partial class PortableStorageTests
     private static void SweepUnarchive(SweepRun run, SweepDocument document)
     {
         MoveFixture fixture = run.Fixture;
-        string recorded = (string)SweepArtifact(run.Page, document.Name)["sha256"];
+        string recorded = SweepHash(SweepArtifact(run.Page, document.Name));
         Dictionary<string, object> archived = Decode(
             fixture.Storage.ArchiveEvidence(fixture.SystemId, document.Source, "", false, recorded)
         );

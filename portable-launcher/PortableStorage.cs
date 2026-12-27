@@ -2887,7 +2887,12 @@ internal sealed partial class PortableStorage : IDisposable
                 Dictionary<string, object> latestSharedDatabase = ObjectDictionary(
                     json.DeserializeObject(json.Serialize(manifestDatabase))
                 );
-                manifestDatabase = MergeLocalWorkspaceDatabase(baseDatabase, localDatabase, latestSharedDatabase);
+                manifestDatabase = MergeLocalWorkspaceDatabase(
+                    baseDatabase,
+                    localDatabase,
+                    latestSharedDatabase,
+                    (path, sha256, local) => IsMergedFile(systemId, path, sha256, local)
+                );
                 SettleCommittedMoves(systemId, workspaceState, latestSharedDatabase);
                 ReviewShareMovesAfterRebase(systemId, baseDatabase, latestSharedDatabase, manifestDatabase);
                 WriteLocalWorkspaceBaseDatabase(workspaceRoot, latestSharedDatabase, manifestSha256);
