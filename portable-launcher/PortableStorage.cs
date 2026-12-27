@@ -2284,7 +2284,7 @@ internal sealed partial class PortableStorage : IDisposable
             );
             FailAfter("publication-manifest-committed");
             CommitFilesResult commitFiles = PublishCommitFiles(sharedRoot, workspaceRoot, commitFileWarnings);
-            int unarchived = PublishUnarchivedPdfs(sharedRoot, workspaceRoot, localEvidence, requireLease, commitFileWarnings);
+            int unarchived = PublishUnarchivedPdfs(sharedRoot, workspaceRoot, localEvidence, movePlan.Names, requireLease, commitFileWarnings);
             RetireShareMoves(movePlan, systemId, sharedRoot, localEvidence, requestedDatabase, requireLease);
             WriteLocalWorkspaceState(
                 workspaceRoot,

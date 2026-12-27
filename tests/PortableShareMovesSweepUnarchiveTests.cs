@@ -18,12 +18,14 @@ internal static partial class PortableStorageTests
 {
     private static readonly string[] SweepRecordedUnarchives = { "archive-unarchive", "unarchive-relabel" };
 
-    // Each kind once, with a scenario that shows it: an archive name taken on the system folder only (the ZIP gets _1,
-    // and the PDF is copied beside it), and a file removed from the system folder before Commit (no ZIP in the archive,
-    // so the PDF is listed for review).
+    // Each kind with a scenario that shows it: an archive name taken on the system folder only (the ZIP gets _1, and the
+    // PDF is copied beside it), the same with a ZIP that Commit restores from the local copy, which is another container
+    // (SweepShipped takes the cases that open the system once the records are written), and a file removed from the system
+    // folder before Commit (no ZIP in the archive, so the PDF is listed for review).
     private static readonly string[][] SweepShippedUnarchives =
     {
         new[] { "taken", "archive-unarchive" },
+        new[] { "container-changed-taken", "archive-unarchive" },
         new[] { "missing", "unarchive-relabel" },
     };
 
